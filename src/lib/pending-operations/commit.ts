@@ -506,11 +506,18 @@ function accountingMethodRefusal(method: { code: AccountingMethodUnavailableCode
 /**
  * Catch-body shared by the ledger-writing executors: a BookkeepingError is
  * rethrown so the dispatcher maps it to a structured code; anything else
- * becomes a plain failure with the executor's fallback text and status.
+ * becomes a plain failure with the executor's fallback text and status. A
+ * fiscal year gone since the proposal was made keeps its own code and sentence.
  */
 function failUnlessBookkeepingError(err: unknown, fallback: string, status: number): ExecutorResult {
   if (isBookkeepingError(err)) throw err
-  return { error: err instanceof Error ? err.message : fallback, status }
+  return missingPeriodRefusal(err) ?? { error: err instanceof Error ? err.message : fallback, status }
+}
+
+/** The refusal for a fiscal year gone since the proposal was made, or null for any other error. */
+function missingPeriodRefusal(err: unknown): ExecutorResult | null {
+  if ((err as { code?: unknown } | null)?.code !== 'PERIOD_NOT_FOUND') return null
+  return { error: getErrorMessage(err), errorCode: 'PERIOD_NOT_FOUND', status: 404 }
 }
 
 type ExecutorResult = {
@@ -670,18 +677,25 @@ async function commitRegisteredOperation(
       status: 400,
     }
   }
-  const outcome = await operation.run(
-    {
-      supabase,
-      companyId,
-      userId,
-      log: log.child({ operation: operation.id }),
-      pendingOperationId,
-      ...(acknowledgedWarnings?.length ? { acknowledgedWarnings } : {}),
-    },
-    parsed.data,
-    { dryRun: false },
-  )
+  let outcome: Awaited<ReturnType<typeof operation.run>>
+  try {
+    outcome = await operation.run(
+      {
+        supabase,
+        companyId,
+        userId,
+        log: log.child({ operation: operation.id }),
+        pendingOperationId,
+        ...(acknowledgedWarnings?.length ? { acknowledgedWarnings } : {}),
+      },
+      parsed.data,
+      { dryRun: false },
+    )
+  } catch (err) {
+    const refusal = missingPeriodRefusal(err)
+    if (refusal) return refusal
+    throw err
+  }
   if (!outcome.ok) return registeredOperationFailure(outcome)
   if (outcome.dryRun) return { data: outcome.preview }
   // The warnings the write answers at approval (a payment the bank came to

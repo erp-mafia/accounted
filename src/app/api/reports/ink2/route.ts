@@ -58,6 +58,11 @@ export const GET = withRouteContext(
           details: { reason: getUserErrorMessage(err) },
         })
       }
+      // The period is not the active company's (a page still holding the
+      // previous company's year after a company switch): a stale request.
+      if ((err as { code?: unknown } | null)?.code === 'PERIOD_NOT_FOUND') {
+        return errorResponseFromCode('PERIOD_NOT_FOUND', opLog, { requestId })
+      }
       if (err instanceof FilingIdentityError) return errorResponseFromCode(err.code, opLog, { requestId })
       opLog.error('ink2 declaration generation failed', err as Error)
       return errorResponseFromCode('TAX_DECL_GENERATION_FAILED', opLog, {

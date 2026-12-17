@@ -97,6 +97,7 @@ import type {
   TrialBalanceRow,
 } from '@/types'
 import { hasEnded, todayIsoStockholm } from '@/lib/dates/iso'
+import { fiscalPeriodNotFound, fiscalPeriodOrNull, requireFiscalPeriod } from '@/lib/bookkeeping/fiscal-period-row'
 
 /**
  * The year-end blockers of a kontantmetoden cut-off (BFL 5 kap 2 §), one per
@@ -288,12 +289,13 @@ export async function validateYearEndReadiness(
   const warnings: string[] = []
 
   // Fetch the period
-  const { data: period, error: fetchError } = await supabase
+  const periodRead = await supabase
     .from('fiscal_periods')
     .select('*')
     .eq('id', fiscalPeriodId)
     .eq('company_id', companyId)
     .single()
+  const period = fiscalPeriodOrNull(periodRead)
 
   // The blocker/warning strings below are Swedish: they render verbatim in the
   // bokslut wizard (a "stays Swedish" surface).
@@ -301,7 +303,7 @@ export async function validateYearEndReadiness(
   // message is safe. Adding a NEW code is not: the MCP year_end_readiness tool
   // maps every YearEndBlockerCode to its public `kind`, so a new code needs a
   // matching entry in extensions/general/mcp-server/server.ts.
-  if (fetchError || !period) {
+  if (!period) {
     const notFound: YearEndBlocker[] = [
       { code: 'PERIOD_NOT_FOUND', message: 'Räkenskapsperioden hittades inte' },
     ]
@@ -1075,20 +1077,19 @@ export async function executeYearEndClosing(
   // 1. Validate readiness
   const validation = await validateYearEndReadiness(supabase, companyId, userId, fiscalPeriodId)
   if (!validation.ready) {
+    // Not a year of this company: a 404 at every door, not a close that failed.
+    if (validation.blockers.some((blocker) => blocker.code === 'PERIOD_NOT_FOUND')) throw fiscalPeriodNotFound()
     throw new Error(`Bokslutet kan inte verkställas: ${validation.errors.join('; ')}`)
   }
 
   // Fetch the period for dates
-  const { data: period } = await supabase
+  const periodRead = await supabase
     .from('fiscal_periods')
     .select('*')
     .eq('id', fiscalPeriodId)
     .eq('company_id', companyId)
     .single()
-
-  if (!period) {
-    throw new Error('Fiscal period not found')
-  }
+  const period = requireFiscalPeriod(periodRead)
 
   // 2. Execute currency revaluation BEFORE closing entry
   //    Revaluation posts to 3960/7960 and, for the valutakonton, 8331/8336

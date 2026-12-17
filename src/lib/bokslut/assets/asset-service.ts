@@ -59,6 +59,7 @@ import type {
   JournalEntry,
   VatTreatment,
 } from '@/types'
+import { fiscalPeriodNotFound } from '@/lib/bookkeeping/fiscal-period-row'
 
 const log = createLogger('bokslut/asset-service')
 
@@ -1815,7 +1816,7 @@ export async function previewAssetDisposal(
     )
   }
   const fiscalPeriod = periods.find((period) => period.id === input.fiscal_period_id)
-  if (!fiscalPeriod) throw new Error('Fiscal period not found')
+  if (!fiscalPeriod) throw fiscalPeriodNotFound()
   // A component asset's posted history per component (K3 17.4).
   const componentSplits = componentAsset
     ? await loadComponentSplits(

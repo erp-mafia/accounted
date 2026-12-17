@@ -155,6 +155,7 @@ import {
   type AccountingFrameworkSource,
   type PreviousYearFramework,
 } from '@/lib/company/accounting-framework'
+import { requireFiscalPeriod } from '@/lib/bookkeeping/fiscal-period-row'
 
 /** Warning when the K3 kassaflödesanalys cannot be generated. Exported so
  *  buildCanonicalAnnualReport can drop it when the statement is omitted by
@@ -332,10 +333,7 @@ export async function buildArsredovisningReport(
     getFiscalPeriodFramework(supabase, companyId, fiscalPeriodId),
   ])
 
-  if (periodResult.error || !periodResult.data) {
-    throw new Error('Fiscal period not found')
-  }
-  const period = periodResult.data
+  const period = requireFiscalPeriod(periodResult)
   const accountingFramework = yearFramework.framework
   const settings = settingsResult.data
   // Avtal och åtaganden (Bolaget rollout): the registers write the

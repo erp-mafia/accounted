@@ -46,6 +46,7 @@ import type {
   IncomeStatementReport,
 } from '@/types'
 import { createLogger } from '@/lib/logger'
+import { requireFiscalPeriod } from '@/lib/bookkeeping/fiscal-period-row'
 
 const log = createLogger('reports/full-archive-export')
 
@@ -471,17 +472,13 @@ async function fetchSinglePeriod(
   companyId: string,
   periodId: string
 ): Promise<FiscalPeriodRow> {
-  const { data } = await supabase
+  const periodRead = await supabase
     .from('fiscal_periods')
     .select('id, period_start, period_end, opening_balance_entry_id')
     .eq('id', periodId)
     .eq('company_id', companyId)
     .single()
-
-  if (!data) {
-    throw new Error('Fiscal period not found')
-  }
-  return data as FiscalPeriodRow
+  return requireFiscalPeriod<FiscalPeriodRow>(periodRead)
 }
 
 async function fetchAllPeriods(
