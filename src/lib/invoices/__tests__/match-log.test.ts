@@ -26,6 +26,14 @@ describe('logMatchEvent', () => {
     expect(log.error).not.toHaveBeenCalled()
   })
 
+  it('names the company only when it is given one', async () => {
+    const { supabase, insert } = client({ error: null })
+    await logMatchEvent(supabase, 'user-1', 'tx-1', 'suggestion_cleared', { companyId: 'company-1' })
+    await logMatchEvent(supabase, 'user-1', 'tx-1', 'matched')
+    expect(insert).toHaveBeenNthCalledWith(1, expect.objectContaining({ company_id: 'company-1' }))
+    expect(insert).toHaveBeenNthCalledWith(2, expect.objectContaining({ company_id: null }))
+  })
+
   it('reports a refused insert, which supabase-js answers with an error instead of a throw', async () => {
     const { supabase } = client({ error: { code: '23514', message: 'violates check constraint "payment_match_log_action_check"' } })
     await expect(logMatchEvent(supabase, 'user-1', 'tx-1', 'auto_matched')).resolves.toBeUndefined()

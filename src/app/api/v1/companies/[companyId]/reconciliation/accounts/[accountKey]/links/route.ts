@@ -84,6 +84,7 @@ registerEndpoint({
     'Skattekonto direction: a positive row is money into the skattekonto and needs a verifikat that debits the account, a negative row one that credits it. A row against a verifikat that books nothing on its side is WRONG_DIRECTION, with or without allow_remainder: link it to another verifikat, or book the row.',
     'ALREADY_LINKED on a skattekonto verifikat carries linked_external_ids, the rows that hold it. Such a row can be missing from the open lists (an upcoming row, or one dated after the fetched saldo): the verifikat then lists held_by_uncounted_rows in unmatched_ledger. Unlink the holder with DELETE .../links/{linkId} when its link is the wrong one.',
     'Links never touch the ledger, so they succeed in locked periods; unlink with DELETE .../links/{linkId} (linkId = the outside row id, or the settlement_id of a ledger-only pair).',
+    'use_proposals without confidence_threshold links a bank account\'s proposals at 0.75 and above. A weaker one (an exact amount 4-5 days from the verifikat, auto_date_range at 0.7) stays proposed: name its pair, or pass a lower confidence_threshold. On the skattekonto every proposal is linked.',
     'A ledger-only pair (no external_ids) is never proposed and never applied by use_proposals: two verifikat of opposite amounts are not necessarily a correction of each other, so name them explicitly. It books nothing: a verifikat that is wrong and has no correction yet still needs one.',
     'Idempotency-Key is required; repeating the same key replays the first response.',
   ],

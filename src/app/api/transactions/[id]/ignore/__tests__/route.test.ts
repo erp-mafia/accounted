@@ -16,7 +16,7 @@ const { supabase: mockSupabase, enqueue, reset, findCalls } = createQueuedMockSu
 const requireAuthMock = vi.fn()
 // suggestion_log is recorded around every booking; its own reads and writes
 // are covered in lib/suggestion-log, not by this file's queued client.
-// The proposal after a restore is covered against a real database (tests/pg/transfer-suggestion-file-sync.pg.test.ts).
+// The proposal after a restore is covered against a real database (tests/pg/previous-system-sweep.pg.test.ts).
 const proposeMatchForRow = vi.fn().mockResolvedValue(null)
 vi.mock('@/lib/transactions/propose-match', () => ({ proposeMatchForRow: (...args: unknown[]) => proposeMatchForRow(...args) }))
 

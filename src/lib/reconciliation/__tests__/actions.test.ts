@@ -646,6 +646,31 @@ describe('matchPairs', () => {
     expect(result?.applied.map((a) => a.external_id)).not.toContain('tx-window')
   })
 
+  it('without a threshold a bank account links no proposal under 0.75, and the skattekonto every one', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    proposedBankRowsMock.mockResolvedValue([
+      // An exact amount 4-5 days off: the matcher only ever suggests it.
+      { transaction_id: R1, date: '2026-03-02', method: 'auto_date_range', proposal: oneToOne(E1, 0.7) },
+      { transaction_id: R2, date: '2026-03-03', method: 'auto_fuzzy', proposal: oneToOne(E2, 0.75) },
+    ])
+    manualLinkMock.mockResolvedValue({ success: true })
+
+    enqueue({ data: { ledger_account: '1930' } }) // cash_accounts lookup
+    const bank = await matchPairs(supabase as never, COMPANY, USER, `bank:${CASH}`, { use_proposals: true })
+    expect(bank?.considered).toBe(1)
+    expect(bank?.applied).toEqual([{ external_id: R2, journal_entry_id: E2 }])
+
+    // A lower threshold the caller names is the caller's choice.
+    enqueue({ data: { ledger_account: '1930' } }) // cash_accounts lookup
+    const asked = await matchPairs(supabase as never, COMPANY, USER, `bank:${CASH}`, { use_proposals: true, confidence_threshold: 0.7 })
+    expect(asked?.applied.map((a) => a.external_id)).toEqual([R1, R2])
+
+    skvStatusMock.mockResolvedValue({ items: { proposed: [{ item_id: R1, proposal: { journal_entry_id: E1, confidence: 0.6 } }] } })
+    linkMock.mockResolvedValue({ skattekonto_transaction_id: R1, journal_entry_id: E1, via: 'line' })
+    const skattekonto = await matchPairs(supabase as never, COMPANY, USER, 'skattekonto', { use_proposals: true })
+    expect(skattekonto?.applied.map((a) => a.external_id)).toEqual([R1])
+  })
+
   it('answers nothing to link for an account that is not the company\'s', async () => {
     const { supabase } = createQueuedMockSupabase()
     proposedBankRowsMock.mockResolvedValue(null)

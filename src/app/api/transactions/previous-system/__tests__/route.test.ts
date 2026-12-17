@@ -16,7 +16,7 @@ type Row = Record<string, unknown>
 type Mock = ReturnType<typeof createRowsMockSupabase>
 
 let db: Mock
-// The sweep that runs first is covered against a real database (tests/pg/transfer-suggestion-file-sync.pg.test.ts).
+// The sweep that runs first is covered against a real database (tests/pg/previous-system-sweep.pg.test.ts).
 vi.mock('@/lib/reconciliation/unattended-sweep', () => ({
   runUnattendedReconciliationSweep: vi.fn().mockResolvedValue({ accounts: [], applied: 0, errors: 0, skippedBelowThreshold: 0, suggested: 0, unmatched: 0, matchedTransactionIds: [], failedAccounts: 0 }),
 }))

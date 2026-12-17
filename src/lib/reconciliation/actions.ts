@@ -45,6 +45,7 @@ import {
   undoSkattekontoSettlement,
 } from './skattekonto-split'
 import { settleLedgerEntries, undoLedgerSettlement, type LedgerSettlement } from './ledger-settlement'
+import { BULK_PROPOSAL_CONFIDENCE_FLOOR } from './match-strength'
 import { parseAccountKey } from './schemas'
 import { readProposedBankRows } from './items'
 import { DEFAULT_SETTLEMENT_ACCOUNT } from './cash-account-scope'
@@ -151,7 +152,11 @@ export interface MatchPairsInput {
   pairs?: ReconciliationPair[]
   /** Use the persisted proposals (skattekonto) or potential matches (bank) as pairs. */
   use_proposals?: boolean
-  /** Only with use_proposals: skip proposals below this confidence. */
+  /**
+   * Only with use_proposals: skip proposals below this confidence. Without it
+   * a bank account's are skipped below BULK_PROPOSAL_CONFIDENCE_FLOOR, and the
+   * skattekonto's are all taken.
+   */
   confidence_threshold?: number
   /**
    * Only with use_proposals on a bank account: also skip sum-matched sets
@@ -595,7 +600,10 @@ export async function matchPairs(
         supabase,
         companyId,
         accountKey,
-        { proposal: input.confidence_threshold ?? 0, set: input.set_confidence_threshold ?? 0 },
+        {
+          proposal: input.confidence_threshold ?? (parsed.kind === 'bank' ? BULK_PROPOSAL_CONFIDENCE_FLOOR : 0),
+          set: input.set_confidence_threshold ?? 0,
+        },
         skattekontoAccount,
         bankProposals,
       )),

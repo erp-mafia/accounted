@@ -298,7 +298,9 @@ export async function rejectJournalEntrySuggestions(
     }
 
     result.rejected.push(transactionId)
+    // With its company: readRejectedPairs counts only those.
     await logMatchEvent(supabase, userId, transactionId, 'suggestion_cleared', {
+      companyId,
       previousState: {
         potential_journal_entry_id: tx.potential_journal_entry_id,
         potential_match_method: tx.potential_match_method,

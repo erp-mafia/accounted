@@ -564,6 +564,7 @@ exports[`ingestTransactions suggestion passes (characterisation) > an Open Payme
     {
       "payload": {
         "action": "auto_suggested",
+        "company_id": null,
         "invoice_id": "inv-ocr",
         "match_confidence": 0.99,
         "match_method": "OCR",
@@ -768,6 +769,7 @@ exports[`ingestTransactions suggestion passes (characterisation) > an Open Payme
     {
       "payload": {
         "action": "auto_suggested",
+        "company_id": null,
         "invoice_id": "inv-700",
         "match_confidence": 0.8,
         "match_method": "amount",
@@ -841,6 +843,7 @@ exports[`ingestTransactions suggestion passes (characterisation) > an Open Payme
     {
       "payload": {
         "action": "auto_suggested",
+        "company_id": null,
         "invoice_id": null,
         "match_confidence": 0.95,
         "match_method": "amount_skatteverket",
@@ -908,6 +911,7 @@ exports[`ingestTransactions suggestion passes (characterisation) > an Open Payme
     {
       "payload": {
         "action": "auto_suggested",
+        "company_id": null,
         "invoice_id": null,
         "match_confidence": 0.9,
         "match_method": "amount_sum_skatteverket",
@@ -1335,6 +1339,7 @@ exports[`ingestTransactions suggestion passes (characterisation) > an Open Payme
     {
       "payload": {
         "action": "auto_suggested",
+        "company_id": null,
         "invoice_id": null,
         "match_confidence": 0.95,
         "match_method": "payment_order",
@@ -1423,6 +1428,7 @@ exports[`ingestTransactions suggestion passes (characterisation) > an Open Payme
     {
       "payload": {
         "action": "auto_suggested",
+        "company_id": null,
         "invoice_id": null,
         "match_confidence": 0.7,
         "match_method": "fuzzy_name",
@@ -1519,6 +1525,7 @@ exports[`ingestTransactions suggestion passes (characterisation) > an Open Payme
     {
       "payload": {
         "action": "auto_suggested",
+        "company_id": null,
         "invoice_id": null,
         "match_confidence": 0.98,
         "match_method": "payment_reference",
@@ -1637,6 +1644,7 @@ exports[`ingestTransactions suggestion passes (characterisation) > an Open Payme
     {
       "payload": {
         "action": "auto_suggested",
+        "company_id": null,
         "invoice_id": null,
         "match_confidence": 0.7,
         "match_method": "fuzzy_name",
@@ -2043,6 +2051,7 @@ exports[`ingestTransactions suggestion passes (characterisation) > an Open Payme
     {
       "payload": {
         "action": "auto_suggested",
+        "company_id": null,
         "invoice_id": "inv-reread",
         "match_confidence": 0.99,
         "match_method": "OCR",
@@ -2382,6 +2391,7 @@ exports[`ingestTransactions suggestion passes (characterisation) > failures: an 
     {
       "payload": {
         "action": "auto_suggested",
+        "company_id": null,
         "invoice_id": null,
         "match_confidence": 0.98,
         "match_method": "payment_reference",

@@ -292,6 +292,10 @@ export type MarkPreviousSystemRowsOutcome =
  * review. Those leave the selection; only the rest are marked. Without
  * it a row the sweep after its import missed (a transfer whose other bank
  * row was already linked) went to Ignorerade with its verifikat right there.
+ *
+ * A verifikat a person has turned down for a row is not proposed for it
+ * again: made anew at every press, that proposal kept the row from ever being
+ * marked. Another verifikat that fits the row still takes it.
  */
 export async function markPreviousSystemRows(
   supabase: SupabaseClient,
@@ -315,6 +319,7 @@ export async function markPreviousSystemRows(
       dateFrom: addDaysIso(before.first_date, -MATCH_DATE_RANGE_DAYS),
       dateTo: before.cutoff,
       ...(ledgerAccounts ? { ledgerAccounts } : {}),
+      skipRejectedPairs: true,
     })
     // An account whose run threw was never matched: marking its rows would
     // ignore rows a verifikat may fit. Nothing is marked; a retry runs again.

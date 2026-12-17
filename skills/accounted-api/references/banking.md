@@ -2821,7 +2821,7 @@ Returns reconciliation items for one account. ?bucket selects one of proposed | 
 **Do not use for:** The totals: those are on GET /reconciliation/accounts/{accountKey}.
 
 **Pitfalls:**
-- An item in bucket proposed is NOT linked: it carries a proposal to link. Apply it with POST .../links { use_proposals: true } or explicit pairs.
+- An item in bucket proposed is NOT linked: it carries a proposal to link. Apply it with POST .../links { use_proposals: true } or explicit pairs. On a bank account use_proposals leaves a proposal under 0.75 confidence unless the call names a lower confidence_threshold.
 - actions lists what the row allows right now; an action not listed returns a structured error rather than silently doing nothing.
 - Ledger items are one per verifikat: several 1630/1930 lines of the same entry are netted, because a link settles the whole entry.
 - Pagination is ?limit (max 200) + ?cursor; next_cursor is null on the last page.
@@ -2990,6 +2990,7 @@ Body: { pairs: [{ external_ids: [id], journal_entry_ids: [id], allocations? }] }
 - Skattekonto direction: a positive row is money into the skattekonto and needs a verifikat that debits the account, a negative row one that credits it. A row against a verifikat that books nothing on its side is WRONG_DIRECTION, with or without allow_remainder: link it to another verifikat, or book the row.
 - ALREADY_LINKED on a skattekonto verifikat carries linked_external_ids, the rows that hold it. Such a row can be missing from the open lists (an upcoming row, or one dated after the fetched saldo): the verifikat then lists held_by_uncounted_rows in unmatched_ledger. Unlink the holder with DELETE .../links/{linkId} when its link is the wrong one.
 - Links never touch the ledger, so they succeed in locked periods; unlink with DELETE .../links/{linkId} (linkId = the outside row id, or the settlement_id of a ledger-only pair).
+- use_proposals without confidence_threshold links a bank account's proposals at 0.75 and above. A weaker one (an exact amount 4-5 days from the verifikat, auto_date_range at 0.7) stays proposed: name its pair, or pass a lower confidence_threshold. On the skattekonto every proposal is linked.
 - A ledger-only pair (no external_ids) is never proposed and never applied by use_proposals: two verifikat of opposite amounts are not necessarily a correction of each other, so name them explicitly. It books nothing: a verifikat that is wrong and has no correction yet still needs one.
 - Idempotency-Key is required; repeating the same key replays the first response.
 

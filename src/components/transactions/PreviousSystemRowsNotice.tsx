@@ -251,7 +251,9 @@ export function usePreviousSystemRowsNotice({
               })}
             </DialogDescription>
           </DialogHeader>
-          <p className="text-[13px] text-muted-foreground">{t('confirm_restore', { count: summary.count })}</p>
+          <p className="text-[13px] text-muted-foreground">
+            {t('confirm_match', { count: summary.count })} {t('confirm_restore', { count: summary.count })}
+          </p>
           <DialogFooter>
             <DialogConsequence role={failure ? 'alert' : undefined} className={failure ? 'text-destructive' : undefined}>
               {failure ?? t('consequence')}

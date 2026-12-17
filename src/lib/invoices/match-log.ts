@@ -31,6 +31,11 @@ export async function logMatchEvent(
   transactionId: string,
   action: MatchAction,
   opts?: {
+    /**
+     * The row's company, for an event that is read back: without it RLS hides
+     * the row from a session, and any signed-in user could have written it.
+     */
+    companyId?: string
     invoiceId?: string
     supplierInvoiceId?: string
     matchConfidence?: number
@@ -42,6 +47,7 @@ export async function logMatchEvent(
   try {
     const { error } = await supabase.from('payment_match_log').insert({
       user_id: userId,
+      company_id: opts?.companyId ?? null,
       transaction_id: transactionId,
       invoice_id: opts?.invoiceId ?? null,
       supplier_invoice_id: opts?.supplierInvoiceId ?? null,
