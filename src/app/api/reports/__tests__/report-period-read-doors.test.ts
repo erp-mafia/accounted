@@ -11,8 +11,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createMockRequest, createTableMockSupabase, parseJsonResponse } from '@/tests/helpers'
 
-const { supabase, setTable, reset, findCalls } = createTableMockSupabase({
+const { supabase, setTable, reset, findCalls, calls } = createTableMockSupabase({
   company_settings: { data: { company_name: 'Testbolaget', entity_type: 'aktiebolag' } },
+  companies: { data: { entity_type: 'aktiebolag' } },
   chart_of_accounts: { data: [{ account_number: '1930', account_name: 'Bank', account_class: 1 }] },
 })
 
@@ -114,8 +115,8 @@ describe.each(DOORS)('GET /api/reports/%s with a range chosen', (path, get, { qu
     )
 
   it('404 when the active company has no such period', async () => {
-    setTable('fiscal_periods', (calls) =>
-      calls.some((c) => c.method === 'single') ? { data: null, error: NO_ROW } : { data: null },
+    setTable('fiscal_periods', (chain) =>
+      chain.some((c) => c.method === 'single') ? { data: null, error: NO_ROW } : { data: null },
     )
     const { status, body } = await parseJsonResponse<{ error: { code: string } }>(await call())
     expect(status).toBe(404)
@@ -126,5 +127,41 @@ describe.each(DOORS)('GET /api/reports/%s with a range chosen', (path, get, { qu
   it('a failed period read is a server error: no report, and not "not found"', async () => {
     setTable('fiscal_periods', { data: null, error: TIMEOUT })
     expect((await call()).status).toBeGreaterThanOrEqual(500)
+  })
+})
+
+// The doors that take a range and had no test of one: the year is read, and
+// the chosen days are the ones the ledger is asked for.
+describe.each<[string, Door]>([
+  ['balance-sheet/pdf', balanceSheetPdf],
+  ['balance-sheet/xlsx', balanceSheetXlsx],
+  ['balansrapport/pdf', balansrapportPdf],
+  ['income-statement/pdf', incomeStatementPdf],
+  ['income-statement/xlsx', incomeStatementXlsx],
+  ['resultatrapport/pdf', resultatrapportPdf],
+])('GET /api/reports/%s for a year the company has', (path, get) => {
+  const call = (toDate: string) => {
+    setTable('fiscal_periods', (chain) =>
+      chain.some((c) => c.method === 'eq' && c.args[0] === 'id')
+        ? { data: { period_start: '2026-01-01', period_end: '2026-12-31', opening_balance_entry_id: null, previous_period_id: null } }
+        : { data: [] },
+    )
+    return get(
+      createMockRequest(`/api/reports/${path}`, { searchParams: { period_id: P, from_date: '2026-01-01', to_date: toDate } }),
+      { params: Promise.resolve({}) } as never,
+    )
+  }
+
+  it('makes the file of the chosen range', async () => {
+    const res = await call('2026-03-31')
+    expect(res.status).toBe(200)
+    expect(res.headers.get('Content-Disposition')).toContain('2026')
+    const asked = calls.filter((c) => c.table === 'rpc:get_trial_balance_aggregates').map((c) => c.args[0])
+    expect(asked.length).toBeGreaterThan(0)
+    expect(asked[0]).toMatchObject({ p_to_date: '2026-03-31' })
+  })
+
+  it('400 for a range outside the year', async () => {
+    expect((await call('2027-01-31')).status).toBe(400)
   })
 })

@@ -10,7 +10,7 @@ import { createLogger } from '@/lib/logger'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
 
 const log = createLogger('year-end-service')
-import { generateTrialBalance } from '@/lib/reports/trial-balance'
+import { generateTrialBalance, type TrialBalance } from '@/lib/reports/trial-balance'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import {
   fetchPaymentsAsOf,
@@ -1247,6 +1247,11 @@ export async function executeYearEndClosing(
   // 7. Lock the period
   await lockPeriod(supabase, companyId, userId, fiscalPeriodId)
 
+  // 7b. The figures step 9 opens the next year with, read while nothing more
+  //     can be posted and the close can still be stopped: a read that fails
+  //     after step 8 would leave a closed year without an IB after it.
+  const closedYear = await generateTrialBalance(supabase, companyId, fiscalPeriodId, { closingEntry: 'include' })
+
   // 8. Close the period: irreversible per BFL. Every guard that can fail
   //    on prior state must run before this point.
   await closePeriod(supabase, companyId, userId, fiscalPeriodId)
@@ -1259,6 +1264,7 @@ export async function executeYearEndClosing(
     fiscalPeriodId,
     nextPeriod.id,
     posting,
+    closedYear,
   )
 
   // 10. Validate IB/UB continuity and persist result.
@@ -1384,6 +1390,8 @@ export async function generateOpeningBalances(
   closedPeriodId: string,
   nextPeriodId: string,
   posting?: () => YearEndPostingContext,
+  /** The closed period's trial balance, every entry included, when the caller has read it. */
+  closedYear?: TrialBalance,
 ): Promise<JournalEntry> {
 
   // One IB per year (ÅRL 2:4: IB is the previous year's UB). Refused before
@@ -1404,7 +1412,7 @@ export async function generateOpeningBalances(
   }
 
   // Get trial balance of closed period (includes the closing entry)
-  const { rows } = await generateTrialBalance(supabase, companyId, closedPeriodId, { closingEntry: 'include' })
+  const { rows } = closedYear ?? (await generateTrialBalance(supabase, companyId, closedPeriodId, { closingEntry: 'include' }))
 
   // Filter to balance sheet accounts (class 1-2) with non-zero closing balance
   const balanceSheetAccounts = rows.filter(
