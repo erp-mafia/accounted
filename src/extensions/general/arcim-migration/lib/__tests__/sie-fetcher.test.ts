@@ -152,6 +152,38 @@ describe('fetchProviderSieFiles', () => {
       // The year past the limit is the last one read: nothing after it is downloaded.
       expect(downloads).toBe(2)
     })
+    it('preselects a start year only when every period starting in it fit the preview', async () => {
+      // A short year and the next both start in CY-1: the selection names
+      // CY-1 for both, so one fetched period alone does not make it fit.
+      const periods=[[`${CY-2}-01-01`,`${CY-2}-12-31`],[`${CY-1}-01-01`,`${CY-1}-06-30`],[`${CY-1}-07-01`,`${CY}-06-30`]]
+      routeFetch(fetchSpy,[{match:'/fiscal-years',respond:()=>jsonResponse({items:periods.map(([startDate,endDate])=>({id:`fy-${startDate}`,startDate,endDate})),currentPage:1,totalPages:1,totalItems:3})}])
+      const small='#FLAGGA 0\n'
+      const large='#FLAGGA 1\n'
+      const download=vi.spyOn(BokioClient.prototype,'getBytes')
+        .mockResolvedValueOnce({bytes:new TextEncoder().encode(small).buffer,contentType:'text/plain'})
+        .mockResolvedValueOnce({bytes:new TextEncoder().encode(small).buffer,contentType:'text/plain'})
+        .mockResolvedValue({bytes:new TextEncoder().encode(large).buffer,contentType:'text/plain'})
+      const realLength=Buffer.byteLength
+      const length=vi.spyOn(Buffer,'byteLength').mockImplementation((value,encoding)=>value===large ? 60*1024*1024 : realLength(value,encoding))
+      let result
+      try {result=await fetchProviderSieFiles('bokio','token','company-1',{stopAtByteLimit:true})}finally{length.mockRestore();download.mockRestore()}
+      expect(result.byteLimited).toBe(true)
+      expect(result.files.map(file=>file.fiscalYear)).toEqual([CY-2,CY-1])
+      expect(result.sourceYears.map(row=>[row.fromDate,row.inDefaultSelection])).toEqual([[`${CY-2}-01-01`,true],[`${CY-1}-01-01`,false],[`${CY-1}-07-01`,false]])
+    })
+    it('leaves the per-file limit to the submit when the caller filters the export first', async () => {
+      routeFetch(fetchSpy,[{match:'/fiscal-years',respond:()=>jsonResponse({items:[{id:'fy',startDate:`${CY}-01-01`,endDate:`${CY}-12-31`}],currentPage:1,totalPages:1,totalItems:1})}])
+      const content='#FLAGGA 0\n'
+      const download=vi.spyOn(BokioClient.prototype,'getBytes').mockResolvedValue({bytes:new TextEncoder().encode(content).buffer,contentType:'text/plain'})
+      const realLength=Buffer.byteLength
+      // Over the 50 MiB file limit, under the 64 MiB a request may carry.
+      const length=vi.spyOn(Buffer,'byteLength').mockImplementation((value,encoding)=>value===content ? 55*1024*1024 : realLength(value,encoding))
+      try {
+        await expect(fetchProviderSieFiles('bokio','token','company-1',{years:[CY]})).rejects.toThrow(/bytes limit 52428800/)
+        const result=await fetchProviderSieFiles('bokio','token','company-1',{years:[CY],fileLimitAtSubmit:true})
+        expect(result.files.map(file=>file.fiscalYear)).toEqual([CY])
+      }finally{length.mockRestore();download.mockRestore()}
+    })
     it('stops at the preview deadline with the years read so far preselected', async () => {
       const years=[CY-2,CY-1,CY]
       routeFetch(fetchSpy,[{match:'/fiscal-years',respond:()=>jsonResponse({items:years.map(year=>({id:`fy-${year}`,startDate:`${year}-01-01`,endDate:`${year}-12-31`})),currentPage:1,totalPages:1,totalItems:3})}])
