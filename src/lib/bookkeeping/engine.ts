@@ -1224,21 +1224,13 @@ async function postDraftEntry(
     throw new BookkeepingDatabaseError('commit_entry', commitError.message, commitError.code)
   }
 
-  // Fetch complete posted entry with lines
-  const { data: completeEntry } = await supabase
-    .from('journal_entries')
-    .select('*, lines:journal_entry_lines(*)')
-    .eq('id', entryId)
-    .single()
-
-  const result = completeEntry as JournalEntry
-
-  await eventBus.emit({
-    type: 'journal_entry.committed',
-    payload: { entry: result, userId, companyId },
+  // Posted from here on: a read that fails never answers "no verifikat", which
+  // callers take for a date without a fiscal year.
+  return reloadCommittedSqlEntry(supabase, companyId, userId, entryId, {
+    operation: 'commit_entry',
+    fetchOperation: 'fetch_committed_entry',
+    what: 'journal entry',
   })
-
-  return result
 }
 
 /**
@@ -1828,7 +1820,7 @@ async function cancelRefusedSqlDraft(
 }
 
 /**
- * Reload a voucher a SQL posting function has committed, and announce it.
+ * Reload a voucher the database has committed, and announce it.
  * Committed at this point: a transient reload failure must not read as a
  * failed posting, so retry once and log the divergence before throwing.
  */

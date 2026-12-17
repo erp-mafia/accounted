@@ -227,19 +227,18 @@ export async function bookInvoiceDeferred(opts: {
 }
 
 /**
- * The posted verifikat of a received självfaktura that names none: its
- * registration kept the invoice when the answer to its booking was lost, or
- * the link was not written (self-billed-sale.ts). Bokför links it, and never
- * posts a second one. Null for any other invoice, without a read. Not ok when
- * the books could not be read.
+ * The posted verifikat of an invoice that names none: the answer to its
+ * booking was lost, or the link was not written, when it was issued
+ * (issue-and-book-invoice.ts) or, a received självfaktura, registered
+ * (self-billed-sale.ts). It is linked, and a second one is never posted. Not
+ * ok when the books could not be read.
  */
 export async function standingSaleOf(
   supabase: SupabaseClient,
   companyId: string,
-  invoice: Pick<Invoice, 'id' | 'is_self_billed'>,
+  invoice: Pick<Invoice, 'id'>,
   log: Logger,
 ): Promise<{ ok: true; entry: { id: string } | null } | { ok: false }> {
-  if (!invoice.is_self_billed) return { ok: true, entry: null }
   try {
     const booked = await bookedEntryOf(supabase, companyId, 'invoice_created', invoice.id)
     return { ok: true, entry: booked?.status === 'posted' ? { id: booked.id } : null }
@@ -251,18 +250,17 @@ export async function standingSaleOf(
 
 /**
  * Whether another request linked this very verifikat to the invoice: one that
- * books a received självfaktura links a verifikat that stands (above), so it
- * may have taken the one posted here a moment ago. Unread, it is left
- * standing, and the log names it.
+ * books the same invoice links a verifikat that stands (above), so it may have
+ * taken the one posted here a moment ago. Unread, it is left standing, and the
+ * log names it.
  */
 async function isLinkedHere(
   supabase: SupabaseClient,
   companyId: string,
-  invoice: Pick<Invoice, 'id' | 'is_self_billed'>,
+  invoice: Pick<Invoice, 'id'>,
   journalEntryId: string,
   log: Logger,
 ): Promise<boolean> {
-  if (!invoice.is_self_billed) return false
   const { data, error } = await supabase
     .from('invoices')
     .select('journal_entry_id')
@@ -270,7 +268,7 @@ async function isLinkedHere(
     .eq('company_id', companyId)
     .maybeSingle()
   if (error) {
-    log.error('verifikat of a self-billed invoice left standing: whether the invoice names it could not be read', error, { invoiceId: invoice.id, journalEntryId })
+    log.error('verifikat of an invoice left standing: whether the invoice names it could not be read', error, { invoiceId: invoice.id, journalEntryId })
     return true
   }
   return (data as { journal_entry_id: string | null } | null)?.journal_entry_id === journalEntryId
