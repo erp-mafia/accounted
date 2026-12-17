@@ -237,6 +237,20 @@ describe('prepareExpensePayoutOrder', () => {
     expect(rpcCalls()).toEqual([])
   })
 
+  it('sends no money for a claim whose verifikat is not in the books, and pays one that only lacks the link', async () => {
+    db.setTable('expense_claims', { data: [claim('c-a'), claim('c-b', { journal_entry_id: null })] })
+    db.setTable('journal_entries', { data: null })
+    expect(await prepareExpensePayoutOrder(ctx, BASE)).toEqual({
+      ok: false,
+      code: 'EXPENSE_CLAIM_KEPT_UNREAD',
+      details: { expense_claim_id: 'c-b' },
+    })
+    expect(rpcCalls()).toEqual([])
+
+    db.setTable('journal_entries', { data: { id: 'je-b', status: 'posted' } })
+    expect(await prepareExpensePayoutOrder(ctx, BASE)).toMatchObject({ ok: true })
+  })
+
   it('refuses a claim on a payslip, and one already in a live bank payment', async () => {
     mock.payslipLines.mockResolvedValueOnce(new Map([['c-b', { line_id: 'li-1', salary_run: null }]]))
     expect(await prepareExpensePayoutOrder(ctx, BASE)).toMatchObject({ ok: false, code: 'EXPENSE_PAYOUT_ON_PAYSLIP', details: { claim_id: 'c-b' } })

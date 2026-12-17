@@ -73,6 +73,7 @@ export interface SaleFirstInvoice {
   document_type?: string | null
   credited_invoice_id?: string | null
   total?: number | null
+  is_self_billed?: boolean | null
 }
 
 type BookingSettings = Parameters<typeof invoiceBookingMoment>[0]
@@ -89,13 +90,18 @@ function lacksOwnVerifikat(invoice: SaleFirstInvoice | null | undefined): invoic
 /**
  * Whether settling this invoice must first book its sale: the company books
  * customer invoices in a separate step (faktureringsmetoden with
- * defer_invoice_booking) and the faktura has no verifikat of its own.
+ * defer_invoice_booking) and the faktura has no verifikat of its own. So does
+ * a received självfaktura under faktureringsmetoden, booked when it is
+ * registered: one that names no verifikat was kept when its booking failed
+ * (self-billed-sale.ts), and Bokför links the one that stands or books it.
  */
 export function settlementBooksSaleFirst(
   settings: BookingSettings,
   invoice: SaleFirstInvoice | null | undefined,
 ): boolean {
-  return lacksOwnVerifikat(invoice) && invoiceBookingMoment(settings) === 'manual'
+  if (!lacksOwnVerifikat(invoice)) return false
+  const moment = invoiceBookingMoment(settings)
+  return moment === 'manual' || (moment === 'issue' && invoice.is_self_billed === true)
 }
 
 /**
@@ -237,7 +243,7 @@ export async function planSaleBeforeSettlement(
 /**
  * planSaleBeforeSettlement for a door that holds only the invoice's id (a
  * link to an existing verifikat): the company setting is read first, and the
- * invoice only when the company books in a separate step. A missing invoice
+ * invoice only under faktureringsmetoden. A missing invoice
  * needs nothing booked: the door refuses it on its own terms. Writes nothing;
  * never throws.
  */
@@ -252,10 +258,10 @@ export async function planSaleBeforeSettlementById(
       ctx.log.error('sale-first: company settings unreadable', read.error, { invoiceId })
       return refusal(invoiceId, 'INVOICE_BOOK_FAILED')
     }
-    if (invoiceBookingMoment(read.settings) !== 'manual') return NOT_REQUIRED
+    if (invoiceBookingMoment(read.settings) === 'payment') return NOT_REQUIRED
     const { data, error } = await ctx.supabase
       .from('invoices')
-      .select('id, journal_entry_id, document_type, credited_invoice_id, total')
+      .select('id, journal_entry_id, document_type, credited_invoice_id, total, is_self_billed')
       .eq('id', invoiceId)
       .eq('company_id', ctx.companyId)
       .maybeSingle()
@@ -375,8 +381,8 @@ export async function planSalesBeforeBatchSettlement(
       ctx.log.error('sale-first: company settings unreadable', read.error)
       return { ok: false, code: 'INVOICE_BOOK_FAILED', details: { sale_first: true } }
     }
-    // Only a deferring company has anything to book: no invoice read otherwise.
-    if (invoiceBookingMoment(read.settings) !== 'manual') return { ok: true, plans: [] }
+    // Under kontantmetoden there is nothing to book first: no invoice read.
+    if (invoiceBookingMoment(read.settings) === 'payment') return { ok: true, plans: [] }
 
     // Read in slices: a full batch of ids in one `.in()` overruns the
     // gateway's URL limit.
@@ -384,7 +390,7 @@ export async function planSalesBeforeBatchSettlement(
     for (const part of chunk(ids, ID_READ_CHUNK)) {
       const { data, error } = await ctx.supabase
         .from('invoices')
-        .select('id, journal_entry_id, document_type, credited_invoice_id, total')
+        .select('id, journal_entry_id, document_type, credited_invoice_id, total, is_self_billed')
         .in('id', part)
         .eq('company_id', ctx.companyId)
       if (error) {

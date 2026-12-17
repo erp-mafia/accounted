@@ -106,6 +106,19 @@ describe('bookInvoiceDeferred', () => {
       expect(mockCancelOrphan).not.toHaveBeenCalled()
     })
 
+    it.each([
+      ['linked the verifikat posted here', { data: { journal_entry_id: 'je-1' } }, 0],
+      ['linked one of its own', { data: { journal_entry_id: 'je-other' } }, 1],
+      ['cannot be read for what it linked', { error: { message: 'statement timeout' } }, 0],
+    ])('when another request took the link and %s', async (_what, invoiceRead, cancelled) => {
+      enqueue({ data: null }) // nothing stands
+      mockCreateInvoiceJournalEntry.mockResolvedValue({ id: 'je-1' })
+      enqueue({ data: null, error: null }) // CAS link: no row
+      enqueue(invoiceRead)
+      expect(await book(selfBilled())).toMatchObject({ ok: false, errorCode: 'INVOICE_BOOK_CONFLICT' })
+      expect(mockCancelOrphan).toHaveBeenCalledTimes(cancelled)
+    })
+
     it('is booked under its own text when nothing stands, a reversed verifikat included', async () => {
       enqueue({ data: { id: 'je-old', status: 'reversed' } })
       mockCreateInvoiceJournalEntry.mockResolvedValue({ id: 'je-1' })

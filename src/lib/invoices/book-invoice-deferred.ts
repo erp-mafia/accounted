@@ -138,8 +138,9 @@ export async function bookInvoiceDeferred(opts: {
     .single()
 
   if (linkError || !linked) {
-    // Only a verifikat this call posted is taken back, never the one that stood.
-    if (!standing) {
+    // Only a verifikat this call posted is taken back: never the one that
+    // stood, nor one another request found and linked since it was posted here.
+    if (!standing && !(await isLinkedHere(supabase, companyId, invoice, journalEntry.id, log))) {
       await cancelOrphanedPaymentEntry(
         supabase,
         companyId,
@@ -229,4 +230,31 @@ export async function bookInvoiceDeferred(opts: {
   }
 
   return { ok: true, invoice: linked as Invoice, journalEntryId: journalEntry.id, warnings }
+}
+
+/**
+ * Whether another request linked this very verifikat to the invoice: one that
+ * books a received självfaktura links a verifikat that stands (above), so it
+ * may have taken the one posted here a moment ago. Unread, it is left
+ * standing, and the log names it.
+ */
+async function isLinkedHere(
+  supabase: SupabaseClient,
+  companyId: string,
+  invoice: Pick<Invoice, 'id' | 'is_self_billed'>,
+  journalEntryId: string,
+  log: Logger,
+): Promise<boolean> {
+  if (!invoice.is_self_billed) return false
+  const { data, error } = await supabase
+    .from('invoices')
+    .select('journal_entry_id')
+    .eq('id', invoice.id)
+    .eq('company_id', companyId)
+    .maybeSingle()
+  if (error) {
+    log.error('verifikat of a self-billed invoice left standing: whether the invoice names it could not be read', error, { invoiceId: invoice.id, journalEntryId })
+    return true
+  }
+  return (data as { journal_entry_id: string | null } | null)?.journal_entry_id === journalEntryId
 }
