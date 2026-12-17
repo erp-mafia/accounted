@@ -27,9 +27,9 @@ vi.mock('@/lib/auth/require-write', () => ({
   requireWritePermission: vi.fn().mockResolvedValue({ ok: true }),
 }))
 
-vi.mock('@/lib/skatteverket/skattekonto-ocr', () => ({
+vi.mock('@/lib/skatteverket/skattekonto-ocr', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/skatteverket/skattekonto-ocr')>()),
   resolveSkattekontoOcr: vi.fn().mockResolvedValue('1655446688087'),
-  SKATTEKONTO_BANKGIRO: '5050-1055',
 }))
 
 import { GET } from '../route'

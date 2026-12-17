@@ -52,11 +52,12 @@ export const DROPPED_READ_ERROR_HINT = [
 ]
 
 const AREAS =
-  'bookkeeping|bokslut|core/bookkeeping|expenses|invoices|pending-operations|reconciliation|salary|supplier-invoices|tax|transactions|vat'
+  'bookkeeping|bokslut|core/bookkeeping|expenses|invoices|payments|pending-operations|reconciliation|salary|supplier-invoices|tax|transactions|vat'
 /** The API folders that serve those areas: the session routes and the v1 routes name some of them differently. */
 const ROUTES =
-  'accrual-schedules|bookkeeping|expense-claims|fiscal-periods|invoices|journal-entries|pending-operations|reconciliation|' +
-  'recurring-invoice-schedules|salary|salary-runs|supplier-invoices|supplier-payment-batches|tax-deadlines|transactions|vat'
+  'accrual-schedules|betala|bookkeeping|expense-claims|fiscal-periods|invoices|journal-entries|payment-orders|payments|' +
+  'pending-operations|reconciliation|recurring-invoice-schedules|salary|salary-runs|skatteverket/tax-payments|' +
+  'supplier-invoices|supplier-payment-batches|tax-deadlines|transactions|vat'
 const MONEY_PATH = new RegExp(`^(?:lib/(?:${AREAS})|app/api/(?:v1/companies/\\[companyId\\]/)?(?:${ROUTES}))/`)
 
 const SCANNED_DIRS = ['lib', 'app/api']

@@ -326,6 +326,14 @@ describe('resolvePrimaryBankAccountRow', () => {
     })
   })
 
+  it('throws when the only enabled SEK account could not be read: 1930 may be a closed account', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: null }) // no primary
+    enqueue({ error: { message: 'canceling statement due to statement timeout' } })
+
+    await expect(resolvePrimaryBankAccountRow(supabase as never, 'company-1', noopLog)).rejects.toBeInstanceOf(BookkeepingDatabaseError)
+  })
+
   it('returns 1930 with no row when nothing answers, exactly what resolvePrimaryBankAccount books on', async () => {
     const a = createQueuedMockSupabase()
     a.enqueue({ data: null, error: null })

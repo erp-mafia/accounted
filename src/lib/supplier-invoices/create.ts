@@ -1420,7 +1420,8 @@ export async function createSupplierInvoice(
       passed('already_booked'),
       ...(documentId ? [passed('document_reuse')] : []),
       ...(booksOnRegistration || paidPrivately ? [passed('period_lock')] : []),
-      payeeWarning ? warned('payee_alert', payeeWarning.code) : passed('payee_alert'),
+      // Neither an alert nor a card that may be filled in: the two could not be compared, so no check is recorded.
+      ...(payeeWarning ? [warned('payee_alert', payeeWarning.code)] : payeeAssessment.alert || payeeAssessment.backfill ? [passed('payee_alert')] : []),
       ...(warnings.some((w) => w.code === 'REPRESENTATION_VAT_CAP') ? [warned('representation_vat_cap', 'REPRESENTATION_VAT_CAP')] : []),
     ]
     await recordInboxDecision(supabase, extractionSnapshot, {

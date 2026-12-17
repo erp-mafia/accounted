@@ -74,11 +74,14 @@ export const GET = withRouteContext<{ params: Promise<{ period: string }> }>(
     return NextResponse.json({ data: null })
   }
 
-  const { data: settings } = await supabase
+  const { data: settings, error: settingsError } = await supabase
     .from('company_settings')
     .select('vat_registered, vat_taxable_base_over_40m')
     .eq('company_id', companyId)
     .maybeSingle()
+  // Thrown, not read as "a small company": above 40 MSEK the due day differs, and
+  // a payment already made towards it would not be found (as in the payment file).
+  if (settingsError) throw settingsError
   const paymentDueDate = getAgiPaymentDueDate(periodYear, periodMonth, {
     vat_registered: settings?.vat_registered === true,
     vat_taxable_base_over_40m: settings?.vat_taxable_base_over_40m === true,

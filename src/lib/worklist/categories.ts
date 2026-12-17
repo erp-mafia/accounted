@@ -18,6 +18,7 @@ import { matchTransactionsToRotRutPayoutSets } from '@/lib/invoices/rot-rut-payo
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createLogger } from '@/lib/logger'
 import { supersededTwins, type TwinCandidate } from '@/lib/cash-accounts/twins'
+import { dbError } from '@/lib/errors/db-error'
 import { toError } from '@/lib/errors/to-error'
 import { roundOre } from '@/lib/money'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
@@ -1824,7 +1825,7 @@ const BALANCE_SNAPSHOT_KEY = 'skattekonto_balance_snapshot'
  * nothing. Without a snapshot (fetchedAtMs null) only the orders on their way
  * count, since nothing tells whether an executed one already reached the
  * charge the company reads. A failed read covers nothing, so the row keeps
- * showing the shortfall.
+ * showing the shortfall; `unread` throws instead where a payment is sized by it.
  */
 async function skattekontoPaymentsUnderway(
   supabase: SupabaseClient,
@@ -1832,6 +1833,7 @@ async function skattekontoPaymentsUnderway(
   due: string,
   fetchedAtMs: number | null,
   today: string,
+  unread: (error: unknown) => void,
 ): Promise<number> {
   const { data, error } = await supabase
     .from('payment_orders')
@@ -1842,7 +1844,7 @@ async function skattekontoPaymentsUnderway(
     .eq('purpose', 'skattekonto')
     .in('status', [...SKATTEKONTO_PAYMENT_COVER_STATUSES])
   if (error) {
-    logAndZero('skattekonto_payment_due', companyId, error)
+    unread(error)
     return 0
   }
   const orders = (data ?? []) as SkattekontoPaymentOrderCover[]
@@ -1860,7 +1862,7 @@ async function skattekontoPaymentsUnderway(
       .eq('status', 'booked')
       .gt('belopp_skatteverket', 0)
       .gte('transaktionsdatum', addDaysIso(today, -SKATTEKONTO_CREDIT_WINDOW_DAYS))
-    if (creditsRes.error) logAndZero('skattekonto_payment_due', companyId, creditsRes.error)
+    if (creditsRes.error) unread(creditsRes.error)
     else credits = (creditsRes.data ?? []) as SkattekontoCredit[]
   }
   return skattekontoPaymentsCovering(orders, due, fetchedAtMs, nowMs, credits)
@@ -1878,13 +1880,22 @@ async function skattekontoPaymentsUnderway(
  * saldo that covers it, or a payment on its way that does) is null, so the
  * Att göra row only appears when money actually has to move.
  *
- * Soft-fails to null with a logged error, like every other category.
+ * Soft-fails to null with a logged error, like every other category. With
+ * failClosed (a payment sized by the answer, prepare-skattekonto.ts) a read
+ * of the charge, the saldo or the payments on their way that fails throws:
+ * taken as none, it would pay a covered charge, or one already being paid
+ * a second time.
  */
 export async function listSkattekontoPaymentDue(
   supabase: SupabaseClient,
   companyId: string,
   today: string = todayIsoStockholm(),
+  options: { failClosed?: boolean } = {},
 ): Promise<SkattekontoPaymentDue | null> {
+  const unread = (error: unknown) => {
+    if (options.failClosed) throw dbError(error)
+    logAndZero('skattekonto_payment_due', companyId, error)
+  }
   type UpcomingRow = {
     transaktionsdatum: string
     forfallodatum: string | null
@@ -1905,9 +1916,10 @@ export async function listSkattekontoPaymentDue(
       .maybeSingle(),
   ])
   if (rowsRes.error) {
-    logAndZero('skattekonto_payment_due', companyId, rowsRes.error)
+    unread(rowsRes.error)
     return null
   }
+  if (snapshotRes.error && options.failClosed) unread(snapshotRes.error)
 
   const dueOf = (r: UpcomingRow) => r.forfallodatum ?? r.transaktionsdatum
   const upcoming = ((rowsRes.data ?? []) as UpcomingRow[]).filter((r) => dueOf(r) >= today)
@@ -1930,7 +1942,7 @@ export async function listSkattekontoPaymentDue(
   // A payment made through the bank is not in the saldo yet: Hem and the
   // payment dialog must never ask for it again.
   const fetchedAt = typeof snapshotValue?.fetchedAt === 'number' ? snapshotValue.fetchedAt : null
-  const amount = roundOre(shortfall - (await skattekontoPaymentsUnderway(supabase, companyId, due, fetchedAt, today)))
+  const amount = roundOre(shortfall - (await skattekontoPaymentsUnderway(supabase, companyId, due, fetchedAt, today, unread)))
   if (amount <= 0) return null
 
   const { data: company, error: companyError } = await supabase

@@ -25,6 +25,8 @@ async function resolveUnboundSettlementRow(
   companyId: string,
   currency: string,
   log: Logger,
+  /** Throw on a failed read instead of answering 1930. */
+  failClosed = false,
 ): Promise<SettlementAccountRow> {
   const fallback: SettlementAccountRow = { id: null, ledger_account: FALLBACK_ACCOUNT }
   // Banks only: a company card (kind 'card') is never where an unbound row's
@@ -41,6 +43,9 @@ async function resolveUnboundSettlementRow(
     .eq('currency', currency)
     .limit(2)
 
+  if (listError && failClosed) {
+    throw new BookkeepingDatabaseError('resolve_settlement_account', listError.message)
+  }
   if (listError) {
     // Unlike the explicit-cashAccountId branch below (which throws, #842),
     // this path historically never queried at all and always returned 1930,
@@ -173,9 +178,10 @@ export async function resolveSettlementAccount(
  * The dialogs read the same rule from the list they hold: paymentBankRow in
  * lib/cash-accounts/primary.ts, a mirror a test holds to this one.
  *
- * A failed primary lookup throws instead of degrading to 1930: a verifikat
- * booked on the wrong bank account needs a storno to correct (BFL 5 kap), a
- * retry does not.
+ * A failed lookup, of the primary or of the only enabled SEK account, throws
+ * instead of degrading to 1930: a verifikat booked on the wrong bank account
+ * needs a storno to correct (BFL 5 kap), and a payment file would pay from
+ * the account on 1930, closed or not. A retry does neither.
  */
 export async function resolvePrimaryBankAccountRow(
   supabase: SupabaseClient,
@@ -205,7 +211,7 @@ export async function resolvePrimaryBankAccountRow(
     })
   }
 
-  return resolveUnboundSettlementRow(supabase, companyId, 'SEK', log)
+  return resolveUnboundSettlementRow(supabase, companyId, 'SEK', log, true)
 }
 
 /** The ledger account of resolvePrimaryBankAccountRow: what a salary verifikat credits the net pay on. */
