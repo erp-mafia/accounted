@@ -8131,7 +8131,7 @@
     "confirm": "Link {count, plural, one {# event} other {# events}}",
     "cancel": "Cancel",
     "empty_title": "No exact proposals to link",
-    "empty_body": "No voucher on account {skattekonto} matches the events to the öre. Link them in Match manually under Reconciliation: whatever the voucher holds beyond the events stays as its remaining amount.",
+    "empty_body": "It cannot be worked out automatically which events belong to which voucher. Link them in Match manually under Reconciliation: whatever the voucher holds beyond the events stays as its remaining amount.",
     "manual_cta": "Open Match manually",
     "load_failed": "Could not load the proposals. Try again.",
     "done_title": "{count, plural, one {# event linked} other {# events linked}}",

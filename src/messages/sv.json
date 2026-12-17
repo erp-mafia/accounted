@@ -8131,7 +8131,7 @@
     "confirm": "Koppla {count, plural, one {# händelse} other {# händelser}}",
     "cancel": "Avbryt",
     "empty_title": "Inga exakta förslag att koppla",
-    "empty_body": "Inget verifikat på konto {skattekonto} motsvarar händelserna på öret. Koppla dem i Matcha manuellt under Avstämning: det verifikatet innehåller utöver händelserna står kvar som återstående belopp.",
+    "empty_body": "Det går inte att avgöra automatiskt vilka händelser som hör till vilket verifikat. Koppla dem i Matcha manuellt under Avstämning: det verifikatet innehåller utöver händelserna står kvar som återstående belopp.",
     "manual_cta": "Öppna Matcha manuellt",
     "load_failed": "Kunde inte hämta förslagen. Försök igen.",
     "done_title": "{count, plural, one {# händelse kopplad} other {# händelser kopplade}}",
