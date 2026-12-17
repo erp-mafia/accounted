@@ -38,6 +38,11 @@ describe('the provider migration archives SIE files for writers only', () => {
     expect(route('GET', '/sie-data')).toMatchObject({ requireWrite: true })
   })
 
+  it('refuses a viewer the provider reads of the migration review before the handler runs', () => {
+    expect(route('GET', '/unmatched-documents')).toMatchObject({ requireWrite: true })
+    expect(route('GET', '/migration-jobs/vat-document')).toMatchObject({ requireWrite: true })
+  })
+
   it('POST /import-sie keeps the default viewer refusal of a write method', () => {
     const importSie = route('POST', '/import-sie')
     expect(importSie).toBeDefined()

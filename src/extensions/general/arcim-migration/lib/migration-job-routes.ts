@@ -309,7 +309,9 @@ async function readEarlierReviews(ctx: ExtensionContext, latestId: string): Prom
 
 export const migrationJobRoutes: ApiRouteDefinition[] = [
   { method: 'POST', path: '/migration-jobs/vat', handler: confirmMigrationVat },
-  { method: 'GET', path: '/migration-jobs/vat-document', handler: readMigrationVatDocument },
+  // Downloads the provider's original document on the stored token: a
+  // writer's review step, like the provider reads in /preview and /sie-data.
+  { method: 'GET', path: '/migration-jobs/vat-document', requireWrite: true, handler: readMigrationVatDocument },
   { method: 'POST', path: '/migration-jobs/decision', handler: decideMigrationRecord },
   {
     method: 'POST', path: '/migration-jobs/finish-with-review',

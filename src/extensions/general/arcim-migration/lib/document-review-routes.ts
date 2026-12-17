@@ -13,6 +13,9 @@ const Query = z.object({
 /** The extension dispatcher enforces the session, MFA and active company. */
 export const documentReviewRoutes:ApiRouteDefinition[]=[{
   method:'GET',path:'/unmatched-documents',
+  // Reads the provider's documents on the company's stored token, for an
+  // import only a writer may run (as /preview and /sie-data): no viewer.
+  requireWrite:true,
   handler:async(request,ctx)=>{
     if(!ctx?.companyId||!ctx.userId) return NextResponse.json({error:{code:'UNAUTHORIZED'}},{status:401})
     const url=new URL(request.url)
