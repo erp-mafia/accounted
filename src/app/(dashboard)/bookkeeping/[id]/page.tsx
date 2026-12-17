@@ -204,13 +204,20 @@ export default function JournalEntryDetailPage({ params }: { params: Promise<{ i
   // linked to, corrected by storno, or a storno that released one, which
   // stays. No "Radera verifikat" then, only what to do instead.
   const [spendItemDeleteBlock, setSpendItemDeleteBlock] = useState<SpendItemDeleteBlock | null>(null)
-  const [attachmentCount, setAttachmentCount] = useState(0)
+  // null until the list is read whole: a failed read is not "none".
+  const [attachmentCount, setAttachmentCount] = useState<number | null>(null)
+  const [attachmentsComplete, setAttachmentsComplete] = useState(false)
+  const onAttachmentCount = useCallback((count: number | null, complete: boolean) => {
+    setAttachmentCount(count)
+    setAttachmentsComplete(complete)
+  }, [])
   const [attachmentsRead, setAttachmentsRead] = useState(false)
   const onAttachmentsRead = useCallback(() => setAttachmentsRead(true), [])
   // The width the underlag panel takes beside the verifikat: the person's, as
   // on the booking screen (DocumentSplit).
   const documentSplit = useDocumentSplit()
   const [references, setReferences] = useState<UnderlagReference[]>([])
+  const [referencesFailed, setReferencesFailed] = useState(false)
   // The object the verifikat books (an invoice, a periodisering, ...), from
   // the references GET: Vänd and Rätta lead with its own action first.
   const [owner, setOwner] = useState<VoucherOwner | null>(null)
@@ -314,6 +321,7 @@ export default function JournalEntryDetailPage({ params }: { params: Promise<{ i
         })
       // Underlag references (linked invoices), best-effort; the verifikat still
       // renders if this fails, it just falls back to documents-only.
+      setReferencesFailed(!refsRes.ok)
       if (refsRes.ok) {
         const { data: refData } = await refsRes.json()
         setReferences(refData?.references ?? [])
@@ -693,14 +701,20 @@ export default function JournalEntryDetailPage({ params }: { params: Promise<{ i
   const showStrikeButton = showRattelseGroup && paths.inline.includes('strike_lines')
 
   const underlagAside = (() => {
-    if (attachmentCount === 0 && references.length === 0) {
-      return <AttnLine>{t('no_attachments')}</AttnLine>
-    }
     const parts = [
-      attachmentCount > 0 ? t('attachments_count', { count: attachmentCount }) : null,
+      attachmentCount ? t('attachments_count', { count: attachmentCount }) : null,
       references.length > 0 ? t('references_count', { count: references.length }) : null,
     ].filter(Boolean)
-    return <span className="text-xs tabular-nums text-muted-foreground">{parts.join(' · ')}</span>
+    const held = parts.length > 0 ? <span className="text-xs tabular-nums text-muted-foreground">{parts.join(' · ')}</span> : undefined
+    // "None" only when both were read. The list says itself that its own read failed.
+    if (!attachmentsComplete) return held
+    if (!referencesFailed) return held ?? <AttnLine>{t('no_attachments')}</AttnLine>
+    return (
+      <div className="flex flex-wrap items-baseline justify-end gap-x-4 gap-y-1">
+        {held}
+        <AttnLine action={{ label: tCommon('retry'), onClick: () => void fetchData() }}>{t('references_load_failed')}</AttnLine>
+      </div>
+    )
   })()
 
   const statusChips = (
@@ -1174,7 +1188,7 @@ export default function JournalEntryDetailPage({ params }: { params: Promise<{ i
               )}
               <JournalEntryAttachments
                 journalEntryId={entry.id}
-                onCountChange={setAttachmentCount}
+                onCountChange={onAttachmentCount}
                 onRead={onAttachmentsRead}
                 variant="panel"
               />

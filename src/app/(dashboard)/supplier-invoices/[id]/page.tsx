@@ -230,12 +230,12 @@ function SupplierInvoiceDocument({ documentId, openLabel }: { documentId: string
  */
 function RegistrationUnderlag({ journalEntryId }: { journalEntryId: string }) {
   const t = useTranslations('supplier_invoice_detail')
-  const [count, setCount] = useState(0)
+  const [count, setCount] = useState<number | null>(null)
   return (
     <DetailSection
       kicker={t('underlag_title')}
       aside={
-        count > 0 ? (
+        count ? (
           <span className="text-xs tabular-nums text-muted-foreground">{t('underlag_count', { count })}</span>
         ) : undefined
       }

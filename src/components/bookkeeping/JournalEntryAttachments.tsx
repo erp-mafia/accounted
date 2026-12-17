@@ -6,6 +6,7 @@ import dynamic from 'next/dynamic'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Skeleton, LateReveal } from '@/components/ui/skeleton'
+import { AttnLine } from '@/components/ui/attn-line'
 import { LoadError } from '@/components/ui/empty-state'
 import {
   Dialog,
@@ -42,6 +43,7 @@ import { useViewerLock } from '@/components/ui/viewer-lock'
 import { useBranding } from '@/lib/branding/brand-context'
 import { DOCUMENT_UPLOAD_ACCEPT } from '@/lib/documents/upload-types'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
+import { knownUnderlagCount, readReferencedDocuments } from '@/components/bookkeeping/referenced-underlag'
 import { panelDocument } from '@/components/bookkeeping/underlag-panel'
 
 // "Fel verifikation": a dialog, mounted (and its code loaded) when an
@@ -87,7 +89,11 @@ interface StrikeRecord {
 
 interface JournalEntryAttachmentsProps {
   journalEntryId: string
-  onCountChange?: (count: number) => void
+  /**
+   * What the verifikat holds after a read: null when a failed read leaves it
+   * not known. `complete` is false when one failed, which the list says itself.
+   */
+  onCountChange?: (count: number | null, complete: boolean) => void
   /** The underlag are read (or could not be): how tall the list is, is now known. */
   onRead?: () => void
   /**
@@ -197,41 +203,12 @@ export default function JournalEntryAttachments({
         fetch(`/api/documents?journal_entry_id=${journalEntryId}&current_only=true`),
         fetch(`/api/bookkeeping/journal-entries/${journalEntryId}/references`),
       ])
-      if (!documentsRes.ok) {
-        if (latest()) setLoadFailed(true)
-        return
-      }
+      if (!documentsRes.ok) throw new Error(`documents ${documentsRes.status}`)
       const { data: directDocuments } = await documentsRes.json()
       const direct = (directDocuments || []) as DocumentRecord[]
       const directIds = new Set(direct.map((document) => document.id))
 
-      let referenced: DocumentRecord[] = []
-      if (referencesRes.ok) {
-        const { data: referenceData } = await referencesRes.json()
-        const documentIds = Array.from(new Set<string>(
-          (referenceData?.references || [])
-            .map((reference: { document_id?: string }) => reference.document_id)
-            .filter((documentId: string | undefined): documentId is string => (
-              Boolean(documentId) && !directIds.has(documentId as string)
-            )),
-        ))
-
-        const referencedDocuments = await Promise.all(
-          documentIds.map(async (documentId) => {
-            try {
-              const response = await fetch(`/api/documents/${documentId}`)
-              if (!response.ok) return null
-              const { data } = await response.json()
-              return data ? { ...data, referenced: true } as DocumentRecord : null
-            } catch {
-              return null
-            }
-          }),
-        )
-        referenced = referencedDocuments.filter(
-          (document): document is DocumentRecord => document !== null,
-        )
-      }
+      const { documents: referenced, complete } = await readReferencedDocuments<DocumentRecord>(referencesRes, directIds)
 
       const allDocuments = [...direct, ...referenced]
       // A struck link stays listed, struck through, with its record: who,
@@ -255,10 +232,14 @@ export default function JournalEntryAttachments({
       setStrikes(Object.fromEntries(records.filter((record) => record !== null)))
       setDocuments(allDocuments)
       // A struck link is not this verifikat's underlag: it does not count.
-      onCountChangeRef.current?.(underlagCount(allDocuments))
-      setLoadFailed(false)
+      onCountChangeRef.current?.(knownUnderlagCount(underlagCount(allDocuments), complete), complete)
+      setLoadFailed(!complete)
     } catch {
-      if (latest()) setLoadFailed(true)
+      if (latest()) {
+        setLoadFailed(true)
+        // An earlier answer ("none", say) no longer holds.
+        onCountChangeRef.current?.(null, false)
+      }
     } finally {
       setLoading(false)
       // A read a newer one replaced says nothing about the list on screen.
@@ -470,6 +451,11 @@ export default function JournalEntryAttachments({
         />
       </div>
 
+      {loadFailed && documents.length > 0 && (
+        <AttnLine className="mb-2" action={{ label: tCommon('retry'), onClick: () => void fetchDocuments() }}>
+          {t('load_incomplete')}
+        </AttnLine>
+      )}
       {loadFailed && documents.length === 0 ? (
         <LoadError title={t('load_failed')} onRetry={() => void fetchDocuments()} />
       ) : documents.length === 0 && !showUpload ? (
