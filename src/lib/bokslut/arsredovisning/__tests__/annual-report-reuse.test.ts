@@ -8,6 +8,7 @@
  * identical. The query counts pin what one report costs.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createTableMockSupabase } from '@/tests/helpers'
 import { createLedgerFakeDb } from '@/tests/ledger-fake-db'
 import { BOOKS_COMPANY_ID, reportBooks, type BooksForm } from '@/tests/fixtures/report-books'
 import { buildArsredovisningData } from '../build-data'
@@ -59,12 +60,9 @@ describe('an annual report whose company data cannot be read', () => {
   function withUnread(table: string) {
     const { supabase } = ledger('aktiebolag')
     const client = supabase as unknown as { from: (name: string) => unknown }
-    const answer = { data: null, error: { message: `${table} timed out`, code: '57014' } }
-    const unread: unknown = new Proxy(() => unread, {
-      get: (_target, prop) => (prop === 'then' ? (resolve: (value: unknown) => void) => resolve(answer) : () => unread),
-    })
+    const unread = createTableMockSupabase({ [table]: { error: { message: `${table} timed out`, code: '57014' } } }).supabase as unknown as typeof client
     return new Proxy(client, {
-      get: (target, prop) => (prop === 'from' ? (name: string) => (name === table ? unread : target.from(name)) : Reflect.get(target, prop)),
+      get: (target, prop) => (prop === 'from' ? (name: string) => (name === table ? unread : target).from(name) : Reflect.get(target, prop)),
     })
   }
 
