@@ -1,10 +1,12 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { ProviderMigrationJob, MigrationResource, MigrationResourceCounts } from '@/lib/providers/migration-contract'
 import type { SalesInvoiceDto } from '@/lib/providers/dto'
-import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { openMigrationPayload } from '@/lib/providers/migration-payload'
 import { readMigrationFieldDifferences } from './migration-field-differences'
 import { ownInvoiceNumber, invoicePartyName } from './invoice-review-labels'
+
+/** The skipped records one status read lists. */
+export const SKIPPED_LIMIT = 500
 
 export async function readMigrationExtraDetails(supabase:SupabaseClient, companyId:string, job:ProviderMigrationJob, counts:MigrationResourceCounts[]) {
   const ctx = {supabase,companyId}
@@ -14,10 +16,19 @@ export async function readMigrationExtraDetails(supabase:SupabaseClient, company
     .or('receipt->>imported.eq.true,receipt->>reason.eq.source_changed').order('resource_order').order('id').limit(500)
   if(error)throw error
   const issues: typeof changes = []
-  const skipped = (counts ?? []).some((row: MigrationResourceCounts) => row.skipped > 0) ? await fetchAllRows<{id:string;resource:MigrationResource;source_id:string;target_id:string|null;payload:string;receipt:{reason?:string}}>(({from,to}) => ctx.supabase
-    .from('migration_job_chunks').select('id,resource,source_id,target_id,payload,receipt')
-    .eq('company_id',ctx.companyId).eq('job_id',job.id).eq('state','skipped')
-    .neq('receipt->>reason','unchanged').order('id').range(from,to)) : []
+  // At most SKIPPED_LIMIT skipped records are listed (and their snapshots
+  // decrypted) per read, like the changes above: the page counts them from
+  // the resource counts, and this status is read again while it is polled.
+  type SkippedRow = {id:string;resource:MigrationResource;source_id:string;target_id:string|null;payload:string;receipt:{reason?:string}}
+  let skipped: SkippedRow[] = []
+  if ((counts ?? []).some((row: MigrationResourceCounts) => row.skipped > 0)) {
+    const {data,error:skippedError} = await ctx.supabase
+      .from('migration_job_chunks').select('id,resource,source_id,target_id,payload,receipt')
+      .eq('company_id',ctx.companyId).eq('job_id',job.id).eq('state','skipped')
+      .neq('receipt->>reason','unchanged').order('resource_order').order('id').limit(SKIPPED_LIMIT)
+    if (skippedError) throw skippedError
+    skipped = (data ?? []) as SkippedRow[]
+  }
   const comparisons = new Map<string, { differences?: import('@/lib/providers/migration-contract').MigrationFieldDifference[]; comparisonUnavailable?: boolean; targetUpdatedAt?: string }>()
   for (const row of (changes ?? []).filter(row => row.receipt?.reason === 'source_changed')) {
     try {
