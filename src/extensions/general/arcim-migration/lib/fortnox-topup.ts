@@ -412,11 +412,15 @@ function sourceSelectionYear(year: SIEAppendYear): number {
  * expiry stamped on it, so a refusal of the token asks once for a new one and
  * tries again, as the register import does.
  */
-/** The fetched exports; a year alone over the SIE request limit ends the fetch and is named. */
+/** The fetched exports; a year that ends the fetch after earlier years were fetched is named. */
 interface FortnoxYearFiles {
   files: ProviderSieFile[]
-  /** The first (source) year whose export alone passed the limit, and that refusal; later years were not fetched. */
-  tooLarge?: { year: number; error: SieRequestLimitError | ResponseByteLimitExceeded }
+  /**
+   * The first (source) year the fetch stopped on, and why: its export alone
+   * passed the limit, or its listing, export or deadline failed after earlier
+   * years were in. Later years were not fetched.
+   */
+  stoppedAt?: { year: number; error: unknown }
 }
 
 async function fetchFortnoxYears(companyId: string, consentId: string, years: number[]): Promise<FortnoxYearFiles> {
@@ -424,32 +428,39 @@ async function fetchFortnoxYears(companyId: string, consentId: string, years: nu
     // One request per year: each export stays within one SIE request's byte
     // limit on its own, so open years that are valid one by one never fail
     // together night after night (two 40 MiB years exceed the 64 MiB batch).
-    // A year over the limit ends the fetch but keeps the years before it:
-    // those are appended first and the large year is refused when the run
-    // reaches it, as a refusal at submit did before the per-year fetch.
+    // A year that fails ends the fetch but keeps the years before it: each
+    // request lists the years again, so a later listing, export or deadline
+    // must not cost the exports already in. Those are appended first and the
+    // year's error ends the run when it reaches that year, as a refusal at
+    // submit did before the per-year fetch. A year over the limit stops it
+    // the same way. Only a refused token throws at once, with nothing kept:
+    // the one replacement fetches every year again.
     const files: ProviderSieFile[] = []
-    const failedYears: Awaited<ReturnType<typeof fetchProviderSieFiles>>['failedYears'] = []
-    let tooLarge: FortnoxYearFiles['tooLarge']
+    let stoppedAt: FortnoxYearFiles['stoppedAt']
+    const stopsHere = (error: unknown) => error instanceof SieRequestLimitError || error instanceof ResponseByteLimitExceeded ||
+      (files.length > 0 && classifyProviderError(error) !== 'PROVIDER_AUTH_EXPIRED')
     for (const year of years) {
       let fetched: Awaited<ReturnType<typeof fetchProviderSieFiles>>
       try {
         fetched = await fetchProviderSieFiles('fortnox', accessToken, providerCompanyId, { years: [year], fileLimitAtSubmit: true })
       } catch (error) {
-        if (!(error instanceof SieRequestLimitError || error instanceof ResponseByteLimitExceeded)) throw error
-        tooLarge = { year, error }
+        if (!stopsHere(error)) throw error
+        stoppedAt = { year, error }
+        break
+      }
+      // A refused token first: it is the failure a new token can cure.
+      const failure = fetched.failedYears.find((y) => y.code === 'PROVIDER_AUTH_EXPIRED') ?? fetched.failedYears[0]
+      if (failure) {
+        const error = failure.code === 'PROVIDER_SIE_FETCH_FAILED'
+          ? new Error(`Fortnox SIE export failed for ${failure.year}: ${failure.error}`)
+          : new ProviderCallError(failure.code, 'fortnox', `Fortnox SIE export failed for ${failure.year}: ${failure.error}`)
+        if (!stopsHere(error)) throw error
+        stoppedAt = { year, error }
         break
       }
       files.push(...fetched.files)
-      failedYears.push(...fetched.failedYears)
     }
-    // A refused token first: it is the failure a new token can cure.
-    const failure = failedYears.find((year) => year.code === 'PROVIDER_AUTH_EXPIRED') ?? failedYears[0]
-    if (failure) {
-      throw failure.code === 'PROVIDER_SIE_FETCH_FAILED'
-        ? new Error(`Fortnox SIE export failed for ${failure.year}: ${failure.error}`)
-        : new ProviderCallError(failure.code, 'fortnox', `Fortnox SIE export failed for ${failure.year}: ${failure.error}`)
-    }
-    return { files, ...(tooLarge ? { tooLarge } : {}) }
+    return { files, ...(stoppedAt ? { stoppedAt } : {}) }
   }
   const connection = await resolveConsent(companyId, consentId)
   if (connection.consent.provider !== 'fortnox') throw new TopupStop(registryReason('PROVIDER_CONSENT_NOT_FOUND'))
@@ -651,8 +662,8 @@ async function topUpCompany(worker: Worker, candidate: Candidate, startedAt: str
     }
     const stored = await loadMappings(supabase, companyId)
     for (const year of years) {
-      // The years before an oversized one are in; from it on nothing was fetched.
-      if (fetched.tooLarge && sourceSelectionYear(year) >= fetched.tooLarge.year) throw fetched.tooLarge.error
+      // The years before the one the fetch stopped on are in; from it on nothing was fetched.
+      if (fetched.stoppedAt && sourceSelectionYear(year) >= fetched.stoppedAt.year) throw fetched.stoppedAt.error
       const found = fileForYear(year, filesFor(sourceSelectionYear(year)))
       const file = withoutSourceVouchers(found.raw, found.parsed, await reversedFortnoxVouchers(supabase, companyId, year), year.name)
       skippedReversed += file.dropped
