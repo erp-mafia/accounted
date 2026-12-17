@@ -78,6 +78,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   vi.stubEnv('SKATTEVERKET_ENABLED', 'true')
   vi.stubEnv('SKATTEVERKET_INKOMSTDEKLARATION_API_BASE_URL', 'https://api.test.skatteverket.se/foretag/inkomstdeklaration/v1')
+  vi.stubEnv('INCOME_TAX_FILING_COMPANY_IDS', '*')
   stored = []
   fetchAllRowsMock.mockResolvedValue([upload('company-1', FP_2025, '2025-12-31')])
   hasCapabilityMock.mockResolvedValue(true)
@@ -225,6 +226,16 @@ describe('checkUploadedIncomeTaxReturns', () => {
   it('answers nothing to ask before the table reaches the database', async () => {
     fetchAllRowsMock.mockRejectedValue(Object.assign(new Error('relation does not exist'), { code: '42P01' }))
     await expect(checkUploadedIncomeTaxReturns(makeSupabase(), { now: NOW })).resolves.toEqual([])
+  })
+
+  it('asks nothing for a company that is not switched on for the send step', async () => {
+    vi.stubEnv('INCOME_TAX_FILING_COMPANY_IDS', 'company-2')
+    fetchAllRowsMock.mockResolvedValue([upload('company-1', FP_2025, '2025-12-31'), upload('company-2', FP_2024, '2025-12-31')])
+    statusesMock.mockResolvedValue({ ok: true, statuses: [row('2025-12-31', 'Deklaration utskickad')] })
+
+    const results = await checkUploadedIncomeTaxReturns(makeSupabase(), { now: NOW })
+
+    expect(results).toEqual([{ companyId: 'company-2', fiscalPeriodId: FP_2024, outcome: 'waiting' }])
   })
 
   it('asks nothing while the API is off', async () => {

@@ -135,6 +135,10 @@ export const COMPANY_FEATURES = {
     allTokens: [],
     gates: 'K3 årsredovisning as if NEXT_PUBLIC_K3_ARSREDOVISNING_ENABLED and NEXT_PUBLIC_K3_IXBRL_ENABLED were on, for the company alone: a final K3 report (lock, BankID signatures, paper) and its K3 iXBRL document. Direct filing of K3 stays behind the global flags',
   },
+  income_tax_filing: {
+    env: 'INCOME_TAX_FILING_COMPANY_IDS',
+    gates: 'Sending the INK2 or INK3 to the company\'s eget utrymme at Skatteverket from the declaration page, and the status read back (where SKATTEVERKET_INKOMSTDEKLARATION_API_BASE_URL is set)',
+  },
   open_payments: {
     env: 'OPENPAYMENTS_COMPANY_IDS',
     gates: 'Bank payments through Open Payments, whatever the plan (unset variable: the paid plan decides)',

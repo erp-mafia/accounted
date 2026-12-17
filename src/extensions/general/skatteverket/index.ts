@@ -732,8 +732,8 @@ function readAuthFailureResponse(reason: 'no_token' | 'needs_reconsent'): NextRe
 
 /**
  * What every income tax route answers while the Inkomstdeklaration 2-4 API is
- * off here (incomeTaxApiAvailable): nothing to find, as if the route did not
- * exist, so the path stays hidden until its base URL is set.
+ * off for the company (incomeTaxApiAvailable): nothing to find, as if the
+ * route did not exist, so the path stays hidden until it is switched on.
  */
 function incomeTaxApiOffResponse(): NextResponse {
   return NextResponse.json(
@@ -2757,8 +2757,9 @@ export const skatteverketExtension: Extension = {
     // Inkomstdeklaration 2-4 routes (INK2, INK3)
     //
     // Hidden until SKATTEVERKET_INKOMSTDEKLARATION_API_BASE_URL names the
-    // API's base URL (incomeTaxApiAvailable): every route answers 404 without
-    // it. The calls, and what each of Skatteverket's answers means, are in
+    // API's base URL and, on the hosted app, the company is switched on for it
+    // (incomeTaxApiAvailable): every route answers 404 until then. The calls,
+    // and what each of Skatteverket's answers means, are in
     // lib/income-tax-client.ts.
     // ══════════════════════════════════════════════════════════════
 

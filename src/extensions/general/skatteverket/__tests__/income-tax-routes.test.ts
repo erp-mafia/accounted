@@ -83,6 +83,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   vi.stubEnv('SKATTEVERKET_ENABLED', 'true')
   vi.stubEnv('SKATTEVERKET_INKOMSTDEKLARATION_API_BASE_URL', BASE)
+  vi.stubEnv('INCOME_TAX_FILING_COMPANY_IDS', 'company-1')
   fiscalPeriod = { data: { period_end: '2025-12-31' }, error: null }
   entityType.mockResolvedValue('aktiebolag')
   redovisare.mockResolvedValue('165560000000')

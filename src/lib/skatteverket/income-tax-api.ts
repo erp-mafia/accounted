@@ -1,4 +1,6 @@
+import { companyFeatureOn } from '@/lib/company-features/rollout'
 import { skatteverketConnectorMode } from '@/lib/connect/instance/upstreams'
+import { isSelfHosted } from '@/lib/env/public-flags'
 import { isSkatteverketEnabled } from './enabled'
 
 /**
@@ -12,6 +14,12 @@ import { isSkatteverketEnabled } from './enabled'
  * the return leaves Accounted. Skatteverket's base URLs for its test and
  * production services are in Tjänstebeskrivning Inkomstdeklaration 2-4 v1.04
  * avsnitt 5.1 and in docs/SELF-HOSTING.md.
+ *
+ * On the hosted app it then opens per company: the base URL alone opens it for
+ * nobody, and the company_features key income_tax_filing
+ * (INCOME_TAX_FILING_COMPANY_IDS, `*` for every company) names the companies
+ * that have it. A self-hosted installation serves its own companies, so there
+ * the base URL is the whole switch.
  *
  * Connector mode (a self-host on the connector key, or a hosted company in
  * CONNECT_SKV_CANARY_COMPANIES) is left out: the broker's service allowlist
@@ -39,9 +47,15 @@ export function incomeTaxApiBaseUrl(): string | null {
 
 /**
  * Whether the company may send its income tax return through the API here:
- * the Skatteverket integration is on, the API's base URL is set, and the
- * company's Skatteverket calls do not go through the connector.
+ * the Skatteverket integration is on, the API's base URL is set, the company
+ * is switched on for it (every company on a self-hosted installation), and
+ * its Skatteverket calls do not go through the connector.
  */
 export function incomeTaxApiAvailable(companyId: string): boolean {
-  return isSkatteverketEnabled() && incomeTaxApiBaseUrl() !== null && skatteverketConnectorMode(companyId) === null
+  return (
+    isSkatteverketEnabled() &&
+    incomeTaxApiBaseUrl() !== null &&
+    (isSelfHosted() || companyFeatureOn('income_tax_filing', companyId)) &&
+    skatteverketConnectorMode(companyId) === null
+  )
 }
