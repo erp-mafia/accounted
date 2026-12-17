@@ -120,6 +120,10 @@ describe('dropped-read-error guard', () => {
       'lib/core/bookkeeping/b.ts',
       'app/api/transactions/[id]/book/route.ts',
       'app/api/v1/companies/[companyId]/journal-entries/route.ts',
+      'lib/payments/orders/e.ts',
+      'app/api/payments/orders/route.ts',
+      'app/api/skatteverket/tax-payments/[period]/route.ts',
+      'app/api/v1/companies/[companyId]/payment-orders/route.ts',
       // Not a money path, a test, a generated file.
       'lib/core/documents/c.ts',
       'lib/wiki/d.ts',
@@ -133,10 +137,14 @@ describe('dropped-read-error guard', () => {
     fs.writeFileSync(path.join(root, 'lib/invoices/generated.ts'), `// AUTO-GENERATED\n${source}`)
 
     expect(findDroppedReadErrors(root)).toEqual([
+      { file: 'app/api/payments/orders/route.ts', line: 2 },
+      { file: 'app/api/skatteverket/tax-payments/[period]/route.ts', line: 2 },
       { file: 'app/api/transactions/[id]/book/route.ts', line: 2 },
       { file: 'app/api/v1/companies/[companyId]/journal-entries/route.ts', line: 2 },
+      { file: 'app/api/v1/companies/[companyId]/payment-orders/route.ts', line: 2 },
       { file: 'lib/core/bookkeeping/b.ts', line: 2 },
       { file: 'lib/invoices/a.ts', line: 2 },
+      { file: 'lib/payments/orders/e.ts', line: 2 },
     ])
   })
 })
