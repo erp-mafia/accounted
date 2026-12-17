@@ -10,7 +10,7 @@ import { resolveOnboardingMappings } from '@/lib/onboarding-books/mappings'
 import { obsAccountsOf } from '@/lib/import/sie-preview-mappings'
 import { previewCountsForSelection } from '@/lib/providers/preview-counts'
 import { missingTokenCredential, tokenCredentials } from '@/lib/providers/catalog'
-import { defaultFiscalYearSelection, fiscalYearSelectionProblem, needsSeveralRuns, toggleFiscalYear } from '@/lib/providers/year-selection'
+import { defaultFiscalYearSelection, fiscalYearSelectionProblem, needsSeveralRuns, toggleFiscalYear, showsYearPicker } from '@/lib/providers/year-selection'
 import { jobProgress, type JobPhase } from '../lib/job-progress'
 import { invalidateReferenceData } from '@/lib/reference-data/invalidate'
 import { useCompanySettings } from '@/components/settings/useSettings'
@@ -634,7 +634,7 @@ export function ProviderStep({ ctx }: { ctx: BooksCtx }) {
                 : <dd className="later">{t('stat_counted_on_fetch')}</dd>}
             </div>
           </dl>
-          {sourceYears.length > 1 ? (
+          {showsYearPicker(sourceYears, preview.sieTooLarge) ? (
             <div className="imp-sec">
               <p className="imp-k">{t('years_label')}</p>
               <Pills>
@@ -658,9 +658,9 @@ export function ProviderStep({ ctx }: { ctx: BooksCtx }) {
               {!tooManyYears && needsSeveralRuns(sourceYears, maxYears) ? <p className="mt-2.5 text-center text-xs text-muted-foreground">{tx('ext_arcim_year_select_oldest_first', { max: maxYears })}</p> : null}
             </div>
           ) : null}
-          {/* The preview stopped at a request limit: say so, also with a
-              single source year (no picker), and offer the SIE upload when
-              not even one year fits. */}
+          {/* The preview stopped at a request limit: say so, and offer the
+              SIE upload when not even one year fits. The picker stays shown
+              then, also for a single source year: /sie-data decides. */}
           {preview?.sieTooLarge ? (
             <div className="imp-sec">
               <p className="jny-attn" role="status">
