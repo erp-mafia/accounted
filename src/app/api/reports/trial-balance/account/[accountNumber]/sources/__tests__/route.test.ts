@@ -288,7 +288,7 @@ describe('GET /api/reports/trial-balance/account/[accountNumber]/sources with a 
     expect(res.status).toBe(400)
   })
 
-  it.each([{}, { to_date: '2026-06-30' }])('returns 404 when the räkenskapsår is not the company\'s (%j)', async (range) => {
+  it.each<Record<string, string>>([{}, { to_date: '2026-06-30' }])('returns 404 when the räkenskapsår is not the company\'s (%j)', async (range) => {
     authOk(buildSupabase(ACCOUNT, [], null, null))
 
     const req = createMockRequest('/api/reports/trial-balance/account/1931/sources', {
