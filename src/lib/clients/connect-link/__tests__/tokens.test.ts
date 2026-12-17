@@ -61,7 +61,9 @@ describe('the sealed BankID session cookie', () => {
     expect(openBankIdSession(sealed, 'link-1', now)).toBe('tic-session-1')
     expect(openBankIdSession(sealed, 'link-2', now)).toBeNull()
     expect(openBankIdSession(sealed, 'link-1', now + 120_000)).toBeNull()
-    expect(openBankIdSession(sealed.slice(0, -2) + 'AA', 'link-1', now)).toBeNull()
+    // The first character, changed for certain: a fixed ending can spell the bytes already there.
+    const tampered = (sealed[0] === 'A' ? 'B' : 'A') + sealed.slice(1)
+    expect(openBankIdSession(tampered, 'link-1', now)).toBeNull()
     expect(openBankIdSession(undefined, 'link-1', now)).toBeNull()
   })
 })
