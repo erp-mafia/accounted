@@ -6,25 +6,28 @@
 -- provider's payment state. A stored draft took nothing, so it stayed a draft
 -- for good in two cases: the invoice was sent from the provider after the first
 -- import (a provider that numbers its drafts, as Fortnox does: a draft stored
--- without a number is not matched here), or the first import took an issued invoice for an unsent one (Fortnox
--- states neither Sent nor Booked on an invoice its own invoice service
--- delivers under kontantmetoden; the mapper reads that now). A draft is left
+-- without a number is not matched here), or the first import took an issued
+-- invoice for an unsent one (Fortnox states neither Sent nor Booked on an
+-- invoice its own invoice service delivers under kontantmetoden; the mapper
+-- reads that now). A draft is left
 -- out of the customer register, no payment or verifikat can be matched to it,
 -- and Skicka on it would issue and book the sale a second time.
 --
 -- The stored draft now takes the status, paid_amount, remaining_amount and
 -- paid_at the import writes for a new row, when it still is the provider's
--- invoice (number, dates, customer, total and currency) and has no deduction
--- and no payment recorded here. One the provider says went out and that is not,
--- is left a draft by this step, and its record's receipt says so
+-- invoice (number, dates, customer, total, VAT and currency) and has no
+-- deduction and no payment recorded here. One the provider says went out and
+-- that has another customer, due date, number, VAT or (found by its source map)
+-- invoice date is left a draft by this step, and its record's receipt says so
 -- (draftKeptHere); the link phase still issues it when the books hold the
--- verifikat that booked it, as before. A draft the
--- provider still calls a draft, or has voided, is left as it is. A credit note
--- the import paired, and the invoice it credits, move like any other while both
--- are drafts: a draft cannot be credited here, so that pair is always the
--- import's own. An invoice already issued that a credit note credits takes no
--- payment state from the provider, as before. The Autogiro number a draft carries is
--- cleared, as invoices_sync_autogiro_payer_number does for an invoice inserted
+-- verifikat that booked it, as before. One with another total or currency, or
+-- adopted on its number with another date, is refused before this step, as
+-- before (MIGRATION_INVOICE_CHANGED, MIGRATION_INVOICE_NUMBER_TAKEN). A draft
+-- the provider still calls a draft, or has voided, is left as it is. A draft
+-- credit note the import paired moves like any other, and so does a draft it
+-- credits. An invoice already issued that a credit note credits takes no
+-- payment state from the provider, as before. The Autogiro number a draft
+-- carries is cleared, as invoices_sync_autogiro_payer_number does for an invoice inserted
 -- already issued. No verifikat is written or linked and no payment row is
 -- made. The record's receipt notes it (issuedAtProvider).
 --
@@ -32,12 +35,16 @@
 -- nothing more from the provider: it would have owed the rest for good once the
 -- customer paid it there. The payment state 20261201193000 moves now moves on
 -- such an invoice too, when the provider reports more paid and the part payment
--- is the import's own: a receipt says the import wrote the invoice or its
--- payment state, and no payment row and no bank row here is tied to it.
+-- is the import's own: a receipt of the same provider record says the import
+-- wrote the invoice or its payment state, the customer is still the provider's,
+-- and no payment row and no bank row here is tied to it.
+--
+-- The invoice row is locked before either update, so a payment matched or an
+-- edit saved at the same moment is seen and not written over.
 --
 -- Nothing else changes: the body is copied verbatim from 20261201193000 with
--- that one block, its two variables and receipt keys, and the part-paid
--- condition added; privileges are kept by CREATE OR REPLACE. Applies from now
+-- that one block, the row lock, their variables and receipt keys, and the
+-- part-paid condition added; privileges are kept by CREATE OR REPLACE. Applies from now
 -- on. Nothing stored changes until a register job runs again.
 --
 -- pg-test: tests/pg/provider-migration-draft-issued-since.pg.test.ts
@@ -47,6 +54,7 @@ RETURNS void LANGUAGE plpgsql SECURITY INVOKER SET search_path = public AS $$
 DECLARE j public.migration_jobs; c public.migration_job_chunks; r jsonb; row_data jsonb; item jsonb;
   target uuid; party uuid; tbl text; ids uuid[]; row_result jsonb; was_new boolean; message text;
   legacy public.invoices; reused boolean; fortnox text; settled boolean; issued boolean; kept boolean;
+  own boolean; theirs boolean;
 BEGIN
   j:=lock_provider_migration_job(p_job_id,p_worker_id,p_attempt);
   IF j.phase<>'import' OR jsonb_array_length(p_records)>25 THEN RAISE EXCEPTION 'MIGRATION_PHASE_CONFLICT'; END IF;
@@ -281,13 +289,39 @@ BEGIN
           END IF;
         END IF;
       END IF;
+      -- A bank match or an edit saved at the same moment is waited for, so that
+      -- the two updates below see it. own: a receipt of this very provider
+      -- record says the import wrote the invoice or its payment state. theirs:
+      -- the provider's customer is the one on the invoice. The mapping alone
+      -- does not say so, because an invoice adopted on its number (above, or by
+      -- an earlier job) lends the record its own customer: without a record of
+      -- its own the two state the same org number, or the same name where one
+      -- of them states none.
+      own:=false;
+      theirs:=false;
+      IF c.resource='salesInvoices' AND NOT was_new THEN
+        PERFORM 1 FROM invoices WHERE id=target AND company_id=j.company_id FOR UPDATE;
+        own:=EXISTS(SELECT 1 FROM migration_job_chunks p JOIN migration_jobs pj ON pj.id=p.job_id
+          WHERE p.company_id=j.company_id AND pj.provider=j.provider AND pj.account_key=j.account_key
+            AND p.resource=c.resource AND p.source_id=c.source_id AND p.target_id=target
+            AND (p.receipt->>'imported'='true' OR p.receipt->>'paymentStateFromProvider'='true'
+              OR p.receipt->>'issuedAtProvider'='true'));
+        theirs:=EXISTS(SELECT 1 FROM migration_source_records m JOIN customers k ON k.id=m.target_id
+          CROSS JOIN LATERAL (SELECT public.party_org_key(k.org_number) AS here,
+            public.party_org_key(r->'party'->>'org_number') AS there) org
+          WHERE m.company_id=j.company_id AND m.provider=j.provider AND m.account_key=j.account_key
+            AND m.resource='customers' AND m.source_id=r->>'party_source_id' AND m.target_id=party
+            AND (org.here=org.there OR ((org.here IS NULL OR org.there IS NULL)
+              AND (own OR NULLIF(lower(btrim(regexp_replace(k.name,'\s+',' ','g'))),'')
+                =lower(btrim(regexp_replace(r->'party'->>'name','\s+',' ','g')))))));
+      END IF;
       -- A sales invoice stored before keeps its header, not a payment state
       -- the provider has moved past since. One the provider now reports paid
       -- or part paid takes the payment columns the import writes for a new
       -- row (resolveInvoiceSettlement), when nothing about its payment was
       -- decided here: still sent or overdue with nothing paid, or part paid with
-      -- less than the provider now reports, when a record's receipt says the
-      -- import wrote the invoice or its payment state and no bank row is matched
+      -- less than the provider now reports, when that part payment is this
+      -- record's own, the customer is the provider's and no bank row is matched
       -- to it (a match raises paid_amount a moment before its payment row is
       -- there); no payment row, not a credit note and none credits it, no
       -- deduction, no write-off, no collection case, no live autogiro debit, no
@@ -302,10 +336,8 @@ BEGIN
           WHERE id=target AND company_id=j.company_id
             AND ((status IN ('sent','overdue') AND COALESCE(paid_amount,0)=0)
               OR (status='partially_paid' AND paid_amount<(row_data->>'paid_amount')::numeric
-                AND NOT EXISTS(SELECT 1 FROM transactions t WHERE t.company_id=j.company_id AND t.invoice_id=target)
-                AND EXISTS(SELECT 1 FROM migration_job_chunks p WHERE p.company_id=j.company_id
-                  AND p.resource='salesInvoices' AND p.target_id=target AND (p.receipt->>'imported'='true'
-                    OR p.receipt->>'paymentStateFromProvider'='true' OR p.receipt->>'issuedAtProvider'='true'))))
+                AND own AND theirs AND customer_id=party
+                AND NOT EXISTS(SELECT 1 FROM transactions t WHERE t.company_id=j.company_id AND t.invoice_id=target)))
             AND deduction_total=0 AND credited_invoice_id IS NULL AND total>0
             AND NOT EXISTS(SELECT 1 FROM invoice_payments WHERE invoice_id=target)
             AND NOT EXISTS(SELECT 1 FROM invoices cn WHERE cn.credited_invoice_id=target)
@@ -320,11 +352,9 @@ BEGIN
       -- there since, or an earlier reading of the provider took it for unsent.
       -- It takes the status and the payment columns the import writes for a new
       -- row. Only a draft that still is the provider's invoice: the same number,
-      -- dates, total, currency and customer, with no deduction and no payment
-      -- recorded here. The customer is the one the provider's customer maps to,
-      -- and no other organization: an invoice adopted on its number lends the
-      -- record its own customer above, which says nothing about the provider's.
-      -- One that was changed, here or there, is not issued by this step, and
+      -- dates, total, VAT (when the provider's can be read), currency and
+      -- customer (theirs), with no deduction and no payment recorded here: an
+      -- issued invoice can no longer be edited. One that was changed, here or there, is not issued by this step, and
       -- the receipt says so (draftKeptHere). The Autogiro number a draft carries from
       -- the customer's mandate goes, as on an invoice imported already issued:
       -- the document the customer got never announced a debit.
@@ -336,13 +366,10 @@ BEGIN
           remaining_amount=(row_data->>'remaining_amount')::numeric,
           paid_at=NULLIF(row_data->>'paid_at','')::timestamptz,autogiro_payer_number=NULL
           WHERE id=target AND company_id=j.company_id AND status='draft' AND document_type='invoice'
-            AND invoice_number=row_data->>'invoice_number' AND customer_id=party
-            AND EXISTS(SELECT 1 FROM migration_source_records m WHERE m.company_id=j.company_id AND m.provider=j.provider
-              AND m.account_key=j.account_key AND m.resource='customers' AND m.source_id=r->>'party_source_id'
-              AND m.target_id=party)
-            AND NOT EXISTS(SELECT 1 FROM customers k WHERE k.id=party
-              AND public.party_org_key(k.org_number)<>public.party_org_key(r->'party'->>'org_number'))
+            AND invoice_number=row_data->>'invoice_number' AND theirs AND customer_id=party
             AND total=(row_data->>'total')::numeric AND currency=row_data->>'currency'
+            AND (COALESCE((r->'warnings'->>'vatUnresolved')::boolean,false)
+              OR abs(COALESCE(vat_amount,0)-COALESCE((row_data->>'vat_amount')::numeric,0))<0.01)
             AND invoice_date=(row_data->>'invoice_date')::date AND due_date=(row_data->>'due_date')::date
             AND (total>=0 OR row_data->>'status'='credited')
             AND COALESCE(paid_amount,0)=0 AND deduction_total=0
