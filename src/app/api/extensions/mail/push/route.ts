@@ -36,11 +36,12 @@ const log = createLogger('mail.push')
  * Gmail's base64 JSON {emailAddress, historyId}. The announcement names an
  * address and a history position, never a message, and comes for label
  * changes too. The consented Gmail mailboxes of that address in the
- * companies the mail_reader switch names are recorded as announced and
- * marked (mail-reader-state.ts, markPushed); only the announcement that set
- * a mark starts a read, after the answer (next/server after(),
- * readPushedMailboxes), with the cron's lease. The others are coalesced into
- * it. Pub/Sub wants a quick 2xx and delivers again otherwise:
+ * companies the mail_reader switch names (every company with `*`) are
+ * recorded as announced and marked (mail-reader-state.ts, markPushed); only
+ * the announcement that set a mark starts a read, after the answer
+ * (next/server after(), readPushedMailboxes), with the cron's lease. The
+ * others are coalesced into it. Pub/Sub wants a quick 2xx and delivers again
+ * otherwise:
  *
  *   204  read started, coalesced, or nothing to read (push off, the mail
  *        extension off, no company switched on, no consented mailbox of
@@ -85,10 +86,10 @@ export async function POST(request: Request) {
   }
   const addressTag = pushAddressTag(notification.emailAddress)
 
-  // The switch takes named companies only, as the cron's does: `*` opens nobody.
+  // `*` is every company, as for the cron: the address alone finds its mailboxes.
   const rollout = companyFeatureRollout('mail_reader')
-  const companyIds = rollout === 'all' ? [] : rollout.filter((id) => isUuid(id))
-  if (companyIds.length === 0 || !isGoogleMailConfigured() || !isMailConnectConfigured()) {
+  const companyIds = rollout === 'all' ? 'all' : rollout.filter((id) => isUuid(id))
+  if ((companyIds !== 'all' && companyIds.length === 0) || !isGoogleMailConfigured() || !isMailConnectConfigured()) {
     log.info('mail push read nothing: the reader is off here', { addressTag })
     return nothing()
   }

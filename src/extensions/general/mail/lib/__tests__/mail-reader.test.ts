@@ -11,6 +11,8 @@ import type { Logger } from '@/lib/logger'
 
 vi.mock('../mail-reader-state', () => ({
   listReadableMailboxes: vi.fn(),
+  listAllReadableMailboxes: vi.fn(),
+  companyOwnerIds: vi.fn(),
   claimMailbox: vi.fn(),
   releaseMailbox: vi.fn(),
   saveReadPosition: vi.fn(),
@@ -34,8 +36,10 @@ vi.mock('@/lib/intake/arrivals', async (importOriginal) => ({
 import {
   claimMailbox,
   companyOwnerId,
+  companyOwnerIds,
   forgetReadPosition,
   handledMessageIds,
+  listAllReadableMailboxes,
   listReadableMailboxes,
   recordReadFailure,
   recordReadWait,
@@ -48,6 +52,7 @@ import { inboxQuotaLeft } from '@/lib/rate-limits/inbox'
 import { recordArrival } from '@/lib/intake/arrivals'
 import { MAIL_FETCH_MAX } from '@accounted/connect-contract'
 import {
+  KEY_LIMITED_AFTER,
   MAILBOX_READER_DOOR,
   MAX_ATTEMPTS,
   MAX_LISTED_PER_MAILBOX,
@@ -291,6 +296,76 @@ describe('the switch', () => {
     expect(listReadableMailboxes).toHaveBeenCalledWith(expect.anything(), COMPANY)
     expect(summary.mailboxes).toBe(0)
     expect(accessToken).not.toHaveBeenCalled()
+    expect(connect.fetch).not.toHaveBeenCalled()
+  })
+})
+
+describe('every company (`*`)', () => {
+  const OTHER_COMPANY = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd'
+  const OTHER_OWNER = 'ffffffff-ffff-4fff-8fff-ffffffffffff'
+  const MAILBOX_C = '0c0c0c0c-0c0c-4c0c-8c0c-0c0c0c0c0c0c'
+  const inCompany = (box: ReadableMailbox, companyId: string): ReadableMailbox => ({
+    ...box,
+    connection: { ...box.connection, company_id: companyId },
+  })
+
+  it('reads the consented mailboxes of every company in one read, the one tried longest ago first, never a read per company', async () => {
+    const { connect, go } = setup([], [page([]), page([]), page([])])
+    vi.mocked(listAllReadableMailboxes).mockResolvedValue([
+      mailbox(MAILBOX_A, { lastAttemptAt: '2026-12-16T11:45:00Z' }),
+      inCompany(mailbox(MAILBOX_B, { lastAttemptAt: '2026-12-16T09:00:00Z' }), OTHER_COMPANY),
+      inCompany(mailbox(MAILBOX_C), OTHER_COMPANY),
+    ])
+    vi.mocked(companyOwnerIds).mockResolvedValue(
+      new Map([
+        [COMPANY, OWNER],
+        [OTHER_COMPANY, OTHER_OWNER],
+      ]),
+    )
+    const summary = await go({ companyIds: 'all' })
+    expect(listAllReadableMailboxes).toHaveBeenCalledTimes(1)
+    expect(listReadableMailboxes).not.toHaveBeenCalled()
+    expect(companyOwnerId).not.toHaveBeenCalled()
+    expect(companyOwnerIds).toHaveBeenCalledWith(expect.anything(), [COMPANY, OTHER_COMPANY, OTHER_COMPANY])
+    // Never tried, then the oldest attempt: whoever this run does not reach goes first next run.
+    expect(connect.messages.map((m) => m.body.mailbox)).toEqual([MAILBOX_C, MAILBOX_B, MAILBOX_A])
+    expect(connect.messages.map((m) => m.headers['X-Connector-Company'])).toEqual([OTHER_COMPANY, OTHER_COMPANY, COMPANY])
+    expect(summary).toMatchObject({ companies: 2, mailboxes: 3 })
+  })
+
+  it('files each mail as its own company\'s owner', async () => {
+    const { go } = setup([], [page([message('m1', 'Faktura 1')])])
+    vi.mocked(listAllReadableMailboxes).mockResolvedValue([inCompany(mailbox(MAILBOX_B), OTHER_COMPANY)])
+    vi.mocked(companyOwnerIds).mockResolvedValue(new Map([[OTHER_COMPANY, OTHER_OWNER]]))
+    await go({ companyIds: 'all' })
+    const [, input] = fileMail.mock.calls[0]
+    expect(input.targets).toEqual([expect.objectContaining({ companyId: OTHER_COMPANY, userId: OTHER_OWNER })])
+  })
+
+  it('leaves out the mailboxes of a company without an owner, or archived', async () => {
+    const { connect, go } = setup([], [page([])])
+    vi.mocked(listAllReadableMailboxes).mockResolvedValue([mailbox(MAILBOX_A), inCompany(mailbox(MAILBOX_B), OTHER_COMPANY)])
+    vi.mocked(companyOwnerIds).mockResolvedValue(new Map([[COMPANY, OWNER]]))
+    const summary = await go({ companyIds: 'all' })
+    expect(connect.messages.map((m) => m.body.mailbox)).toEqual([MAILBOX_A])
+    expect(summary).toMatchObject({ companies: 1, mailboxes: 1 })
+  })
+
+  it('reads the push columns with the cron\'s fallback only', async () => {
+    const { go } = setup([], [])
+    vi.mocked(listAllReadableMailboxes).mockResolvedValue([])
+    vi.mocked(companyOwnerIds).mockResolvedValue(new Map())
+    await go({ companyIds: 'all' })
+    expect(listAllReadableMailboxes).toHaveBeenLastCalledWith(expect.anything())
+    await go({ companyIds: 'all', pushFallback: { intervalMs: 3_600_000, pushSeenWithinMs: 21_600_000 } })
+    expect(listAllReadableMailboxes).toHaveBeenLastCalledWith(expect.anything(), { withWatch: true })
+  })
+
+  it('a failed read of the mailboxes reads nothing and says so', async () => {
+    const { connect, go } = setup([], [])
+    vi.mocked(listAllReadableMailboxes).mockRejectedValue(new Error('db down'))
+    const summary = await go({ companyIds: 'all' })
+    expect(summary).toMatchObject({ errors: 1, mailboxes: 0 })
     expect(connect.fetch).not.toHaveBeenCalled()
   })
 })
@@ -796,6 +871,53 @@ describe('Connect refusals', () => {
     ])
     expect(connect.messages.map((m) => m.body.mailbox)).toEqual([MAILBOX_A, MAILBOX_B])
     expect(connect.acknowledged).toEqual([['m1']])
+  })
+
+  it('RATE_LIMITED on one mailbox (its own budget at Connect): waits it out and reads the next mailbox', async () => {
+    const { connect, go } = setup(
+      [mailbox(MAILBOX_A), mailbox(MAILBOX_B)],
+      [refusal(429, 'CONNECTOR_RATE_LIMITED', { 'Retry-After': '40' }), page([message('m1', 'Faktura 1')])],
+    )
+    const summary = await go()
+    expect(summary.stopped).toBeNull()
+    expect(failuresRecorded()[0]).toEqual([
+      MAILBOX_A,
+      { code: 'CONNECTOR_RATE_LIMITED', now: NOW, nextReadAt: NOW + 40_000, failures: {}, newestFiledAt: null, pageFiled: [], onlyForGrant: undefined },
+    ])
+    expect(connect.messages.map((m) => m.body.mailbox)).toEqual([MAILBOX_A, MAILBOX_B])
+    expect(summary.filed).toBe(1)
+  })
+
+  it('RATE_LIMITED on a fetch, after its page was answered: that mailbox waits, the run goes on', async () => {
+    const { connect, go } = setup([mailbox(MAILBOX_A), mailbox(MAILBOX_B)], [page([message('m1', 'Faktura 1')]), page([])], {
+      fetchSteps: [refusal(429, 'CONNECTOR_RATE_LIMITED', { 'Retry-After': '30' })],
+    })
+    const summary = await go()
+    expect(summary.stopped).toBeNull()
+    expect(failuresRecorded()[0][1]).toMatchObject({ code: 'CONNECTOR_RATE_LIMITED', nextReadAt: NOW + 30_000 })
+    expect(connect.messages.map((m) => m.body.mailbox)).toEqual([MAILBOX_A, MAILBOX_B])
+  })
+
+  it('RATE_LIMITED on mailbox after mailbox, with nothing answered between: the key\'s limit, so the run stops', async () => {
+    const MAILBOX_C = '0c0c0c0c-0c0c-4c0c-8c0c-0c0c0c0c0c0c'
+    const limited = refusal(429, 'CONNECTOR_RATE_LIMITED', { 'Retry-After': '20' })
+    const { connect, go } = setup(
+      [mailbox(MAILBOX_A), mailbox(MAILBOX_B), mailbox(MAILBOX_C)],
+      Array.from({ length: KEY_LIMITED_AFTER }, () => limited).concat([page([])]),
+    )
+    const summary = await go()
+    expect(summary.stopped).toBe('CONNECTOR_RATE_LIMITED')
+    expect(connect.messages).toHaveLength(KEY_LIMITED_AFTER)
+    expect(failuresRecorded().map(([id]) => id)).toEqual([MAILBOX_A, MAILBOX_B])
+  })
+
+  it('an answered call between two refusals starts the count again', async () => {
+    const MAILBOX_C = '0c0c0c0c-0c0c-4c0c-8c0c-0c0c0c0c0c0c'
+    const limited = refusal(429, 'CONNECTOR_RATE_LIMITED', { 'Retry-After': '20' })
+    const { connect, go } = setup([mailbox(MAILBOX_A), mailbox(MAILBOX_B), mailbox(MAILBOX_C)], [limited, page([]), limited])
+    const summary = await go()
+    expect(summary.stopped).toBeNull()
+    expect(connect.messages.map((m) => m.body.mailbox)).toEqual([MAILBOX_A, MAILBOX_B, MAILBOX_C])
   })
 
   it('503 UPSTREAM_DISABLED: the family is off, so the run stops, records nothing and says so once', async () => {

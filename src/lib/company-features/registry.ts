@@ -103,10 +103,10 @@ export const COMPANY_FEATURES = {
   },
   mail_reader: {
     env: 'MAIL_READER_COMPANY_IDS',
-    // Named companies only: reading a mailbox on a schedule is switched on
-    // one company at a time, never for everyone at once.
-    allTokens: [],
-    gates: 'Reading the company\'s connected Gmail mailboxes on a schedule (the mail reader cron, through Connect\'s mail family), their business mail filed into the Inkorg',
+    // `*` opens it for every company. The switch only makes reading
+    // possible: a mailbox is read once the person who connected it agreed
+    // (reader_consented_at: connecting a new mailbox, or the switch on Vägar in).
+    gates: 'Reading the company\'s connected Gmail mailboxes whose owner consented (the mail reader cron and Gmail push, through Connect\'s mail family), their business mail filed into the Inkorg; connecting a new mailbox gives that consent',
   },
   inflow_sorter: {
     env: 'INFLOW_SORTER_COMPANY_IDS',

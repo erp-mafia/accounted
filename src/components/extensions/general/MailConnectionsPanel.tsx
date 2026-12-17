@@ -52,22 +52,24 @@ import { useReceiptHunt } from './use-receipt-hunt'
  * one that stopped, since when, with Koppla igen. Then "Leta i mejlen", the
  * search that runs only when pressed, and "Koppla en brevlåda till".
  *
- * While the company has the scheduled reader (its mail_reader switch), the
- * person who connected a mailbox gets one quiet line under it: "Läs nya
- * kvitton och fakturor automatiskt" with a switch, their consent
- * (reader_consented_at), and when it is on, when it last read or why it
- * stands still. Nobody else sees or sets it. With the switch off the page is
- * as it was.
+ * While the company has the reader (its mail_reader switch), connecting a
+ * new mailbox turns on automatic reading of it, and the line beside "Koppla
+ * Gmail" says so before Google is opened. The person who connected a
+ * mailbox gets one quiet line under it: "Läs nya kvitton och fakturor
+ * automatiskt" with a switch, their consent (reader_consented_at), and when
+ * it is on, when it last read or why it stands still. Nobody else sees or
+ * sets it. With the company switch off the page is as it was.
  *
  * Everything the page claims is what the backend does: the grant is
  * gmail.readonly and nothing else; a search reads only mails that may be the
  * receipt for a specific purchase without an underlag, and only when it is
- * asked for; a mailbox whose owner turned on automatic reading is looked at
- * every 15 minutes, by sender, subject and attachment names, and only mails
- * that look like receipts or invoices are opened (lib/mail-reader.ts); what
- * is found is filed with its sender, subject and date; disconnecting revokes
- * the grant at Google as well as deleting it here. A new claim on this page
- * needs the code behind it first.
+ * asked for; a mailbox read automatically is looked at as new mail comes in
+ * (Gmail's announcement, or the reader's run every 15 minutes), by sender,
+ * subject and attachment names, and only mails that look like receipts or
+ * invoices are opened (lib/mail-reader.ts); what is found is filed into
+ * Inkommande with the mail it came in; disconnecting revokes the grant at
+ * Google as well as deleting it here. A new claim on this page needs the
+ * code behind it first.
  */
 export function MailConnectionsPanel({
   notice,
@@ -276,7 +278,10 @@ export function MailConnectionsPanel({
         ) : connections.length === 0 ? (
           <SettingsRow label={t('none_label')} borderless>
             {summary.canConnect ? (
-              <SettingsRowEnd>{connectButton(t('connect'))}</SettingsRowEnd>
+              <>
+                {readsAutomatically(view) ? <SettingsRowNote fill>{t('connect_reads_automatically')}</SettingsRowNote> : null}
+                <SettingsRowEnd>{connectButton(t('connect'))}</SettingsRowEnd>
+              </>
             ) : view.configured ? (
               <>
                 <SettingsRowNote>{t('request_access')}</SettingsRowNote>
@@ -375,6 +380,7 @@ export function MailConnectionsPanel({
             ) : null}
             {summary.canConnect ? (
               <SettingsRow label={t('connect_another')} borderless>
+                {readsAutomatically(view) ? <SettingsRowNote fill>{t('connect_reads_automatically')}</SettingsRowNote> : null}
                 <SettingsRowEnd>{connectButton(t('connect'))}</SettingsRowEnd>
               </SettingsRow>
             ) : null}
@@ -431,7 +437,7 @@ function MailboxLabel({ connection }: { connection: MailConnection }) {
  */
 export function MailAccessFacts({ className, automatic = false }: { className?: string; automatic?: boolean }) {
   const t = useTranslations('mail')
-  // With a mailbox read on a schedule, what is read and kept says so.
+  // Where the company has automatic reading, what is read and kept says so.
   const facts = [
     ['access_read_label', 'access_read'],
     ['access_scope_label', automatic ? 'access_scope_auto' : 'access_scope'],

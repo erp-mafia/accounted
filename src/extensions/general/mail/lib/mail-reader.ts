@@ -4,14 +4,22 @@
  * Inkorg through the mailbox door.
  *
  * Dark by default, behind three locks. It reads nothing unless the company is
- * switched on (company feature `mail_reader`: MAIL_READER_COMPANY_IDS or an
- * enabled company_features row), then only a mailbox whose owner consented to
- * scheduled reading (reader_consented_at), and Connect answers nothing while
- * its own switch (MAIL_FAMILY_ENABLED) is off. With no company switched on the
- * cron reads no table beyond the switch and calls nothing.
+ * switched on (company feature `mail_reader`: MAIL_READER_COMPANY_IDS, `*`
+ * for every company, or an enabled company_features row), then only a
+ * mailbox whose owner consented to automatic reading (reader_consented_at:
+ * given by connecting a new mailbox, or with the switch on Vägar in) and is
+ * still a member of the live company (mail-reader-state.ts,
+ * consentStillStands), and Connect answers nothing while its own switch
+ * (MAIL_FAMILY_ENABLED) is off.
+ * With no company switched on the cron reads no table beyond the switch and
+ * calls nothing. With every company switched on it reads the consented
+ * mailboxes themselves, in one read (listAllReadableMailboxes), never a
+ * list of companies.
  *
  * One run, per consented mailbox of a switched-on company, the one tried
- * longest ago first:
+ * longest ago first (every claim stamps the attempt, so a mailbox the run
+ * did not reach goes first next run, and none waits behind the others for
+ * good):
  *
  *   1. Claim the mailbox (mail-reader-state.ts, a lease and the attempt's
  *      time), so two runs never read it at once. A mailbox whose wait has
@@ -43,12 +51,16 @@
  *      was handled is left out without a fetch.
  *
  * Bounds: at most MAX_LISTED_PER_MAILBOX messages per mailbox per run, small
- * pages, and no step started that could run past the run's deadline.
+ * pages, and no step started that could run past the run's deadline. Connect
+ * answers CONNECTOR_RATE_LIMITED both for one mailbox's own budget (a few
+ * calls a minute) and for the whole key: the first waits that mailbox out
+ * and the run goes on; KEY_LIMITED_AFTER refusals in a row, with no call
+ * answered between them, can only be the key's and stop the run.
  *
  * Two callers. The cron reads every consented mailbox of the switched-on
- * companies; while push is on (mail-push.ts) it leaves a mailbox whose
- * announcements demonstrably arrive to them and reads it at most hourly
- * (pushFallback). A push announcement reads only its own mailboxes
+ * companies, or of every company; while push is on (mail-push.ts) it leaves
+ * a mailbox whose announcements demonstrably arrive to them and reads it at
+ * most hourly (pushFallback). A push announcement reads only its own mailboxes
  * (mailboxIds). While push is on, every claim clears the mailbox's push mark
  * (push): the read that follows covers each announcement made before it.
  */
@@ -91,14 +103,17 @@ import { isBusinessDocumentMail } from './envelope-triage'
 import {
   claimMailbox,
   companyOwnerId,
+  companyOwnerIds,
   forgetReadPosition,
   handledMessageIds,
+  listAllReadableMailboxes,
   listReadableMailboxes,
   recordReadFailure,
   recordReadWait,
   releaseMailbox,
   saveReadPosition,
   type ReadableMailbox,
+  type ReaderCompanies,
 } from './mail-reader-state'
 import { canonicalOrigin } from './search-service'
 
@@ -123,6 +138,13 @@ export const FIRST_READ_LOOKBACK_DAYS = 30
 export const CURSOR_RESTART_MARGIN_DAYS = 2
 /** The wait after a rate limit that named no Retry-After: one cron interval. */
 export const DEFAULT_RATE_LIMIT_WAIT_SECONDS = 15 * 60
+/**
+ * Connect's CONNECTOR_RATE_LIMITED refusals in a row, on as many mailboxes,
+ * with no call answered between them, that stop the run: one mailbox's own
+ * budget never refuses another mailbox, so that is the key's limit, which
+ * every other mailbox would meet too.
+ */
+export const KEY_LIMITED_AFTER = 2
 /** How long a mailbox Connect cannot read for us (another account's token, no mailbox) is left before it is tried again. */
 export const READER_PAUSE_MS = 24 * 60 * 60 * 1000
 /**
@@ -218,8 +240,8 @@ export interface MailReaderDeps {
 
 export interface MailReaderRun {
   service: SupabaseClient
-  /** The companies the mail_reader switch names, in order. */
-  companyIds: readonly string[]
+  /** The companies the mail_reader switch names, in order, or every company (`*`). */
+  companyIds: ReaderCompanies
   /** The Inkorg's services (the invoice-inbox extension's registry entry); null when the extension is off. */
   services: Partial<ReceivedMailServices> | null
   /** Epoch ms no step may still be running past. */
@@ -429,7 +451,7 @@ export async function runMailReader(run: MailReaderRun, deps: MailReaderDeps = {
   const summary = emptySummary()
   const now = deps.now ?? Date.now
   const { service, log } = run
-  if (run.companyIds.length === 0) return { ...summary, skipped: 'no_company' }
+  if (run.companyIds !== 'all' && run.companyIds.length === 0) return { ...summary, skipped: 'no_company' }
 
   // Without the Inkorg there is nothing to file into, so nothing is read.
   const fileMail = run.services?.[FILE_RECEIVED_MAIL_SERVICE]
@@ -448,7 +470,31 @@ export async function runMailReader(run: MailReaderRun, deps: MailReaderDeps = {
   // first every run. The push columns are read only for the cron's fallback.
   const fallback = run.pushFallback ?? null
   const queue: Array<{ companyId: string; ownerId: string; mailbox: ReadableMailbox }> = []
-  for (const companyId of run.companyIds) {
+  if (run.companyIds === 'all') {
+    // Every company: the consented mailboxes in one read, their owners in a few more.
+    try {
+      const mailboxes =
+        fallback !== null ? await listAllReadableMailboxes(service, { withWatch: true }) : await listAllReadableMailboxes(service)
+      const owners = await companyOwnerIds(service, mailboxes.map((m) => m.connection.company_id))
+      const skipped = new Set<string>()
+      for (const mailbox of mailboxes) {
+        const companyId = mailbox.connection.company_id
+        const ownerId = owners.get(companyId)
+        if (!ownerId) {
+          skipped.add(companyId)
+          continue
+        }
+        if (run.mailboxIds && !run.mailboxIds.has(mailbox.connection.id)) continue
+        queue.push({ companyId, ownerId, mailbox })
+      }
+      summary.companies = owners.size
+      if (skipped.size > 0) log.warn('mail reader skipped companies without an owner, or archived', { companies: skipped.size })
+    } catch (error) {
+      summary.errors += 1
+      log.error('mail reader could not list the mailboxes', error instanceof Error ? error : new Error(String(error)))
+    }
+  }
+  for (const companyId of run.companyIds === 'all' ? [] : run.companyIds) {
     try {
       const ownerId = await companyOwnerId(service, companyId)
       if (!ownerId) {
@@ -475,6 +521,8 @@ export async function runMailReader(run: MailReaderRun, deps: MailReaderDeps = {
   const timeLeft = (): number => run.deadlineAt - now()
   // Companies short of Inkorg quota this run: their other mailboxes wait too.
   const quotaShort = new Set<string>()
+  // Connect's rate-limit refusals since a call was last answered (KEY_LIMITED_AFTER).
+  const pace = { limitedInARow: 0 }
 
   for (const { companyId, ownerId, mailbox } of queue) {
     // A page call is the longest step; none is started that could outlive the run.
@@ -509,6 +557,7 @@ export async function runMailReader(run: MailReaderRun, deps: MailReaderDeps = {
         readEml,
         connectOrigin,
         quotaShort,
+        pace,
         deps,
       })
     } catch (error) {
@@ -553,6 +602,8 @@ interface MailboxRead extends MailReaderRun {
   readEml: NonNullable<ReceivedMailServices[typeof RECEIVED_MAIL_FROM_EML_SERVICE]>
   connectOrigin: string | null
   quotaShort: Set<string>
+  /** Connect's CONNECTOR_RATE_LIMITED refusals since a call was last answered, across the run's mailboxes. */
+  pace: { limitedInARow: number }
   deps: MailReaderDeps
 }
 
@@ -600,6 +651,7 @@ async function readMailbox(read: MailboxRead): Promise<string | null> {
     for (;;) {
       try {
         const answer = await fetchMailCopies(companyId, token, { mailbox: connection.id, provider: 'gmail', ids }, read.deps.connect)
+        read.pace.limitedInARow = 0
         return { ok: true, ...answer }
       } catch (error) {
         if (!(error instanceof ConnectorCallError)) throw error
@@ -626,6 +678,7 @@ async function readMailbox(read: MailboxRead): Promise<string | null> {
     let page: MailMessagesResponse
     try {
       page = await listMailMessages(companyId, token, request, read.deps.connect)
+      read.pace.limitedInARow = 0
     } catch (error) {
       if (!(error instanceof ConnectorCallError)) throw error
       const code = error.code
@@ -661,8 +714,9 @@ async function readMailbox(read: MailboxRead): Promise<string | null> {
       if (code === 'CONNECTOR_MAIL_PROVIDER_RATE_LIMITED' || code === 'CONNECTOR_RATE_LIMITED') {
         const waitSeconds = error.retryAfterSeconds ?? DEFAULT_RATE_LIMIT_WAIT_SECONDS
         await fail(code, now() + waitSeconds * 1000)
-        // Connect's own limit is the key's: the other mailboxes would meet it too.
-        return code === 'CONNECTOR_RATE_LIMITED' ? code : null
+        // Connect's limit is this mailbox's own budget, or the key's when it
+        // refuses mailbox after mailbox: only then would the others meet it too.
+        return code === 'CONNECTOR_RATE_LIMITED' && keyLimited(read) ? code : null
       }
       log.warn('mail reader could not list a mailbox', { companyId, connectionId: connection.id, code, status: error.status })
       await fail(code)
@@ -754,8 +808,8 @@ async function readMailbox(read: MailboxRead): Promise<string | null> {
             const waitSeconds = code === READER_CODES.tokenUnavailable ? null : (answer.retryAfterSeconds ?? DEFAULT_RATE_LIMIT_WAIT_SECONDS)
             error ??= { code, nextReadAt: null }
             waitFrom ??= { nextReadAt: waitSeconds === null ? null : now() + waitSeconds * 1000 }
-            // Connect's own limit is the key's: the other mailboxes would meet it too.
-            if (code === 'CONNECTOR_RATE_LIMITED') stopRun = code
+            // This mailbox's own budget, or the key's when it refuses mailbox after mailbox.
+            if (code === 'CONNECTOR_RATE_LIMITED' && keyLimited(read)) stopRun = code
             carry()
             break
           }
@@ -846,6 +900,15 @@ async function readMailbox(read: MailboxRead): Promise<string | null> {
     if (!page.more) break
   }
   return null
+}
+
+/**
+ * One more CONNECTOR_RATE_LIMITED refusal: whether it is the key's limit,
+ * KEY_LIMITED_AFTER of them in a row with no call answered between them.
+ */
+function keyLimited(read: MailboxRead): boolean {
+  read.pace.limitedInARow += 1
+  return read.pace.limitedInARow >= KEY_LIMITED_AFTER
 }
 
 /** Tell Connect the run is done with these messages. A failed acknowledgement only leaves copies that expire on their own. */

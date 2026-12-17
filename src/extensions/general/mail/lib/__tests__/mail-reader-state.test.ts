@@ -7,13 +7,23 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
 
-vi.mock('../connections', () => ({ listActiveConnections: vi.fn(), findConnectionOwner: vi.fn() }))
+vi.mock('../connections', () => ({
+  SCOPE_MISSING: 'scope_missing',
+  listActiveConnections: vi.fn(),
+  findConnectionOwner: vi.fn(),
+  markNeedsReconsent: vi.fn(),
+  // The real rule: a Gmail grant whose scopes leave out gmail.readonly.
+  grantLacksMailScope: (row: { provider: string; scopes?: string[] | null }) =>
+    row.provider === 'gmail' && !!row.scopes?.length && !row.scopes.includes('https://www.googleapis.com/auth/gmail.readonly'),
+}))
 
-import { findConnectionOwner, listActiveConnections, type MailConnectionRow } from '../connections'
+import { findConnectionOwner, listActiveConnections, markNeedsReconsent, type MailConnectionRow } from '../connections'
 import {
   claimMailbox,
   clearReaderWatch,
+  companyOwnerIds,
   handledMessageIds,
+  listAllReadableMailboxes,
   listReadableMailboxes,
   liveWatchElsewhere,
   markPushed,
@@ -42,7 +52,7 @@ function client(answer: (call: Call) => { data: unknown; error: unknown }) {
       const call: Call = { table, ops: [] }
       calls.push(call)
       const chain: Record<string, unknown> = {}
-      for (const op of ['select', 'update', 'insert', 'eq', 'neq', 'in', 'not', 'is', 'lt', 'lte', 'gt', 'limit', 'maybeSingle']) {
+      for (const op of ['select', 'update', 'insert', 'eq', 'neq', 'in', 'not', 'is', 'lt', 'lte', 'gt', 'limit', 'maybeSingle', 'order', 'range']) {
         chain[op] = (...args: unknown[]) => {
           call.ops.push([op, ...args])
           return chain
@@ -69,6 +79,21 @@ function connection(id: string, provider: 'gmail' | 'microsoft' = 'gmail'): Mail
   }
 }
 
+/** Who connected the test mailboxes: the person whose consent reader_consented_at is. */
+const OWNER = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee'
+
+/**
+ * company_members as live companies answer it: every user asked about is a
+ * member of every company asked about, except the `gone` pairs
+ * (`company:user`), removed or in an archived company.
+ */
+function members(call: Call, gone: string[] = []) {
+  const companies = call.ops.find((op) => op[0] === 'in' && op[1] === 'company_id')?.[2] as string[]
+  const users = call.ops.find((op) => op[0] === 'in' && op[1] === 'user_id')?.[2] as string[]
+  const rows = companies.flatMap((c) => users.map((u) => ({ company_id: c, user_id: u })))
+  return { data: rows.filter((r) => !gone.includes(`${r.company_id}:${r.user_id}`)), error: null }
+}
+
 beforeEach(() => {
   vi.clearAllMocks()
 })
@@ -76,14 +101,18 @@ beforeEach(() => {
 describe('listReadableMailboxes', () => {
   it('reads only Gmail mailboxes whose owner consented to scheduled reading', async () => {
     vi.mocked(listActiveConnections).mockResolvedValue([connection('m-yes'), connection('m-no'), connection('m-ms', 'microsoft')])
-    const { supabase, calls } = client(() => ({
-      data: [
-        { id: 'm-yes', reader_consented_at: '2026-12-01T10:00:00Z', reader_cursor: 'c-1', reader_last_read_at: null, reader_last_attempt_at: null, reader_next_read_at: null, reader_failures: { x1: 2, bad: 'n' }, reader_newest_filed_at: null },
-        // A row the filter let through without a consent is still left out.
-        { id: 'm-no', reader_consented_at: null, reader_cursor: null, reader_last_read_at: null, reader_last_attempt_at: null, reader_next_read_at: null, reader_failures: {}, reader_newest_filed_at: null },
-      ],
-      error: null,
-    }))
+    const { supabase, calls } = client((call) =>
+      call.table === 'company_members'
+        ? members(call)
+        : {
+            data: [
+              { id: 'm-yes', connected_by: OWNER, reader_consented_at: '2026-12-01T10:00:00Z', reader_cursor: 'c-1', reader_last_read_at: null, reader_last_attempt_at: null, reader_next_read_at: null, reader_failures: { x1: 2, bad: 'n' }, reader_newest_filed_at: null },
+              // A row the filter let through without a consent is still left out.
+              { id: 'm-no', connected_by: OWNER, reader_consented_at: null, reader_cursor: null, reader_last_read_at: null, reader_last_attempt_at: null, reader_next_read_at: null, reader_failures: {}, reader_newest_filed_at: null },
+            ],
+            error: null,
+          },
+    )
     const boxes = await listReadableMailboxes(supabase, COMPANY)
     expect(boxes.map((b) => b.connection.id)).toEqual(['m-yes'])
     expect(boxes[0]).toMatchObject({ cursor: 'c-1', failures: { x1: 2 } })
@@ -98,16 +127,47 @@ describe('listReadableMailboxes', () => {
 
   it('reads the end of the watch only when asked to, so with push off it reads the columns it always read', async () => {
     vi.mocked(listActiveConnections).mockResolvedValue([connection('m-yes')])
-    const row = { id: 'm-yes', reader_consented_at: '2026-12-01T10:00:00Z', reader_cursor: null, reader_last_read_at: null, reader_last_attempt_at: null, reader_next_read_at: null, reader_failures: {}, reader_newest_filed_at: null, reader_watch_expires_at: '2026-12-20T10:00:00Z', reader_last_push_at: '2026-12-17T09:00:00Z', reader_push_pending_at: null }
-    const { supabase, calls } = client(() => ({ data: [row], error: null }))
+    const row = { id: 'm-yes', connected_by: OWNER, reader_consented_at: '2026-12-01T10:00:00Z', reader_cursor: null, reader_last_read_at: null, reader_last_attempt_at: null, reader_next_read_at: null, reader_failures: {}, reader_newest_filed_at: null, reader_watch_expires_at: '2026-12-20T10:00:00Z', reader_last_push_at: '2026-12-17T09:00:00Z', reader_push_pending_at: null }
+    const { supabase, calls } = client((call) => (call.table === 'company_members' ? members(call) : { data: [row], error: null }))
     const [plain] = await listReadableMailboxes(supabase, COMPANY)
-    const plainSelect = String(calls[0].ops.find((op) => op[0] === 'select')?.[1])
+    const states = calls.filter((c) => c.table === 'mail_connections')
+    const plainSelect = String(states[0].ops.find((op) => op[0] === 'select')?.[1])
     for (const column of ['reader_watch_expires_at', 'reader_last_push_at', 'reader_push_pending_at']) expect(plainSelect).not.toContain(column)
     expect('watchExpiresAt' in plain || 'lastPushAt' in plain || 'pushPendingAt' in plain).toBe(false)
     const [watched] = await listReadableMailboxes(supabase, COMPANY, { withWatch: true })
-    const watchSelect = String(calls[1].ops.find((op) => op[0] === 'select')?.[1])
+    const watchSelect = String(calls.filter((c) => c.table === 'mail_connections')[1].ops.find((op) => op[0] === 'select')?.[1])
     for (const column of ['reader_watch_expires_at', 'reader_last_push_at', 'reader_push_pending_at']) expect(watchSelect).toContain(column)
     expect(watched).toMatchObject({ watchExpiresAt: '2026-12-20T10:00:00Z', lastPushAt: '2026-12-17T09:00:00Z', pushPendingAt: null })
+  })
+
+  it('leaves out a mailbox whose connector is no longer a member of the live company, or is unknown', async () => {
+    const LEFT = '11111111-1111-4111-8111-111111111111'
+    vi.mocked(listActiveConnections).mockResolvedValue([connection('m-member'), connection('m-removed'), connection('m-nobody')])
+    const state = { reader_consented_at: '2026-12-01T10:00:00Z', reader_cursor: null, reader_last_read_at: null, reader_last_attempt_at: null, reader_next_read_at: null, reader_failures: {}, reader_newest_filed_at: null }
+    const { supabase, calls } = client((call) =>
+      call.table === 'company_members'
+        ? members(call, [`${COMPANY}:${LEFT}`])
+        : {
+            data: [
+              { id: 'm-member', connected_by: OWNER, ...state },
+              // Removed from the company: they can no longer turn the reading off here.
+              { id: 'm-removed', connected_by: LEFT, ...state },
+              // The account that connected it is gone (connected_by set null).
+              { id: 'm-nobody', connected_by: null, ...state },
+            ],
+            error: null,
+          },
+    )
+    const boxes = await listReadableMailboxes(supabase, COMPANY)
+    expect(boxes.map((b) => b.connection.id)).toEqual(['m-member'])
+    const membership = calls.find((c) => c.table === 'company_members')!
+    expect(membership.ops).toEqual(
+      expect.arrayContaining([
+        ['in', 'company_id', [COMPANY]],
+        ['in', 'user_id', [OWNER, LEFT]],
+        ['is', 'companies.archived_at', null],
+      ]),
+    )
   })
 
   it('reads no state at all for a company without a usable Gmail grant', async () => {
@@ -244,20 +304,137 @@ describe('setReaderConsent', () => {
   })
 })
 
+describe('listAllReadableMailboxes (every company)', () => {
+  const READONLY = 'https://www.googleapis.com/auth/gmail.readonly'
+  const state = { connected_by: OWNER, reader_consented_at: '2026-12-18T07:00:00Z', reader_cursor: null, reader_last_read_at: null, reader_last_attempt_at: '2026-12-18T07:15:00Z', reader_next_read_at: null, reader_failures: {}, reader_newest_filed_at: null, reader_page_filed: null }
+  const row = (id: string, companyId: string, over: Record<string, unknown> = {}) => ({
+    ...connection(id),
+    company_id: companyId,
+    scopes: [READONLY],
+    updated_at: '2026-12-18T07:00:00Z',
+    ...state,
+    ...over,
+  })
+
+  it('reads the consented, active Gmail grants of every company in one paged read, not company by company', async () => {
+    const OTHER = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd'
+    const { supabase, calls } = client((call) => (call.table === 'company_members' ? members(call) : { data: [row('m1', COMPANY), row('m2', OTHER)], error: null }))
+    const boxes = await listAllReadableMailboxes(supabase)
+    expect(listActiveConnections).not.toHaveBeenCalled()
+    // One read of the mailboxes, one of whether their connectors are still members.
+    expect(calls.map((c) => c.table)).toEqual(['mail_connections', 'company_members'])
+    expect(calls[0].ops).toEqual(
+      expect.arrayContaining([
+        ['eq', 'provider', 'gmail'],
+        ['eq', 'status', 'active'],
+        ['not', 'reader_consented_at', 'is', null],
+        ['order', 'id', { ascending: true }],
+        ['range', 0, expect.any(Number)],
+      ]),
+    )
+    expect(calls[0].ops.some((op) => op[0] === 'eq' && op[1] === 'company_id')).toBe(false)
+    expect(boxes.map((b) => [b.connection.id, b.connection.company_id, b.lastAttemptAt])).toEqual([
+      ['m1', COMPANY, '2026-12-18T07:15:00Z'],
+      ['m2', OTHER, '2026-12-18T07:15:00Z'],
+    ])
+    // The grant as a read needs it, without the columns only the listing used.
+    expect(boxes[0].connection).not.toHaveProperty('scopes')
+    expect(boxes[0]).not.toHaveProperty('watchExpiresAt')
+  })
+
+  it('parks a grant without the Gmail scope instead of reading it, as a company\'s own list does', async () => {
+    const { supabase } = client((call) => (call.table === 'company_members' ? members(call) : { data: [row('m1', COMPANY, { scopes: ['openid'] }), row('m2', COMPANY)], error: null }))
+    const boxes = await listAllReadableMailboxes(supabase)
+    expect(boxes.map((b) => b.connection.id)).toEqual(['m2'])
+    expect(markNeedsReconsent).toHaveBeenCalledWith(supabase, expect.objectContaining({ id: 'm1' }), 'scope_missing', { updatedAt: '2026-12-18T07:00:00Z' })
+  })
+
+  it('leaves out the mailboxes whose connector left their company, or whose company is archived, company by company', async () => {
+    const OTHER = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd'
+    // OWNER is still a member of COMPANY, but was removed from OTHER (or OTHER is archived).
+    const { supabase } = client((call) =>
+      call.table === 'company_members' ? members(call, [`${OTHER}:${OWNER}`]) : { data: [row('m1', COMPANY), row('m2', OTHER)], error: null },
+    )
+    const boxes = await listAllReadableMailboxes(supabase)
+    expect(boxes.map((b) => b.connection.id)).toEqual(['m1'])
+  })
+
+  it('answers the push state only when asked to', async () => {
+    const { supabase } = client((call) =>
+      call.table === 'company_members'
+        ? members(call)
+        : { data: [row('m1', COMPANY, { reader_watch_expires_at: '2026-12-24T00:00:00Z', reader_last_push_at: null, reader_push_pending_at: null })], error: null },
+    )
+    const [watched] = await listAllReadableMailboxes(supabase, { withWatch: true })
+    expect(watched).toMatchObject({ watchExpiresAt: '2026-12-24T00:00:00Z', lastPushAt: null, pushPendingAt: null })
+    const [plain] = await listAllReadableMailboxes(supabase)
+    expect('watchExpiresAt' in plain || 'lastPushAt' in plain || 'pushPendingAt' in plain).toBe(false)
+  })
+})
+
+describe('companyOwnerIds', () => {
+  it('reads the owners of many companies in a few reads, leaving out archived companies and those without an owner', async () => {
+    const ids = Array.from({ length: 150 }, (_, i) => `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`)
+    const { supabase, calls } = client((call) => {
+      const asked = call.ops.find((op) => op[0] === 'in')?.[2] as string[]
+      return { data: asked.map((id, i) => ({ id, created_by: i === 0 ? null : `owner-${id.slice(-3)}` })), error: null }
+    })
+    const owners = await companyOwnerIds(supabase, [...ids, ids[0]])
+    expect(calls).toHaveLength(2)
+    expect(calls[0].ops).toEqual([
+      ['select', 'id, created_by'],
+      ['in', 'id', ids.slice(0, 100)],
+      ['is', 'archived_at', null],
+    ])
+    expect((calls[1].ops[1][2] as string[]).length).toBe(50)
+    expect(owners.has(ids[0])).toBe(false)
+    expect(owners.get(ids[1])).toBe('owner-001')
+    expect(owners.size).toBe(148)
+  })
+
+  it('reads nothing for no company', async () => {
+    const { supabase, calls } = client(() => ({ data: [], error: null }))
+    await expect(companyOwnerIds(supabase, [])).resolves.toEqual(new Map())
+    expect(calls).toEqual([])
+  })
+})
+
 describe('the watch state', () => {
   const NOW_MS = Date.parse('2026-12-17T12:00:00Z')
 
   it('finds the consented, active Gmail mailboxes of an address in the switched-on companies only, case aside', async () => {
-    const { supabase, calls } = client(() => ({ data: [{ id: 'm1', company_id: COMPANY }], error: null }))
+    const { supabase, calls } = client((call) => (call.table === 'company_members' ? members(call) : { data: [{ id: 'm1', company_id: COMPANY, connected_by: OWNER }], error: null }))
     await expect(pushTargets(supabase, ' Ekonomi@Foretaget.Example ', [COMPANY])).resolves.toEqual([{ id: 'm1', companyId: COMPANY }])
     expect(calls[0].ops).toEqual([
-      ['select', 'id, company_id'],
+      ['select', 'id, company_id, connected_by'],
       ['in', 'company_id', [COMPANY]],
       ['eq', 'provider', 'gmail'],
       ['eq', 'status', 'active'],
       ['eq', 'email_address', 'ekonomi@foretaget.example'],
       ['not', 'reader_consented_at', 'is', null],
     ])
+  })
+
+  it('with every company switched on, finds the address\'s consented mailboxes in any company', async () => {
+    const { supabase, calls } = client((call) => (call.table === 'company_members' ? members(call) : { data: [{ id: 'm1', company_id: COMPANY, connected_by: OWNER }], error: null }))
+    await expect(pushTargets(supabase, 'Ekonomi@Foretaget.Example', 'all')).resolves.toEqual([{ id: 'm1', companyId: COMPANY }])
+    expect(calls[0].ops).toEqual([
+      ['select', 'id, company_id, connected_by'],
+      ['eq', 'provider', 'gmail'],
+      ['eq', 'status', 'active'],
+      ['eq', 'email_address', 'ekonomi@foretaget.example'],
+      ['not', 'reader_consented_at', 'is', null],
+    ])
+  })
+
+  it('leaves out an announced mailbox whose connector is no longer a member of its live company', async () => {
+    const OTHER = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd'
+    const { supabase } = client((call) =>
+      call.table === 'company_members'
+        ? members(call, [`${OTHER}:${OWNER}`])
+        : { data: [{ id: 'm1', company_id: COMPANY, connected_by: OWNER }, { id: 'm2', company_id: OTHER, connected_by: OWNER }], error: null },
+    )
+    await expect(pushTargets(supabase, 'ekonomi@foretaget.example', 'all')).resolves.toEqual([{ id: 'm1', companyId: COMPANY }])
   })
 
   it('asks nothing for an address when no company is switched on', async () => {

@@ -185,16 +185,17 @@ export default function PrivacyPolicyPage() {
 
       <LegalSection title="5. Kopplade e-postbrevlådor (Gmail)">
         <p>
-          Du kan själv koppla en Gmail-brevlåda under Inställningar, Kopplingar och Gmail. Kopplingen
-          görs via Googles medgivandeskärm och ger tjänsten enbart läsbehörighet (behörigheten{' '}
+          Du kan själv koppla en Gmail-brevlåda under Inställningar, Vägar in. Kopplingen görs via
+          Googles medgivandeskärm och ger tjänsten enbart läsbehörighet (behörigheten{' '}
           <code>gmail.readonly</code>). Tjänsten kan aldrig skicka, ändra, märka eller radera e-post.
-          Ingen brevlåda kopplas utan att dess ägare själv godkänt det.
+          Ingen brevlåda kopplas utan att dess ägare själv godkänt det. Kopplingen används på två
+          sätt.
         </p>
         <p>
-          Kopplingen används för en enda funktion, Kvittojakten: när du ber tjänsten leta efter
-          underlag söker den i brevlådan efter kvitton och fakturor som hör till köp som redan finns
-          i din bokföring men saknar underlag. Sökningen utgår från belopp, datum och motpart för
-          varje sådant köp. Rubrik, avsändare och text i de meddelanden som matchar sökningen läses i
+          <strong>Kvittojakten, när du ber om det.</strong> När du ber tjänsten leta efter underlag
+          söker den i brevlådan efter kvitton och fakturor som hör till köp som redan finns i din
+          bokföring men saknar underlag. Sökningen utgår från belopp, datum och motpart för varje
+          sådant köp. Rubrik, avsändare och text i de meddelanden som matchar sökningen läses i
           stunden, enbart för att avgöra om meddelandet innehåller kvittot till det köpet. Från
           meddelanden som inte är kvittot sparas ingenting. Endast den bilaga (eller det meddelande)
           som identifierats som kvitto hämtas och läggs i din dokumentinkorg, där du själv granskar
@@ -202,6 +203,36 @@ export default function PrivacyPolicyPage() {
           också varifrån det kom: brevlådans adress, meddelandets avsändare, ämnesrad, datum och
           Gmails meddelande-id. För att avgöra om ett meddelande är ett kvitto och läsa ut beloppet
           används en AI-modell som körs inom EU (se punkt 9).
+        </p>
+        <p>
+          <strong>Automatisk läsning, när den är påslagen.</strong> Den slås på när du kopplar en ny
+          brevlåda, vilket står bredvid knappen innan du kopplar, och du slår av eller på den när som
+          helst med valet Läs nya kvitton och fakturor automatiskt under brevlådan i Inställningar,
+          Vägar in. Bara den som kopplade brevlådan kan slå på den, och läsningen upphör om den
+          personen inte längre är medlem i företaget. En brevlåda som kopplades innan
+          den automatiska läsningen fanns läses inte automatiskt förrän dess ägare slår på den. När
+          läsningen är påslagen läser tjänsten nya meddelanden regelbundet, upp till var 15:e minut,
+          och kan dessutom läsa direkt när Gmail meddelar att något nytt har kommit in. Googles
+          meddelande innehåller bara brevlådans adress och ett löpnummer, inget innehåll. Första
+          gången läses meddelanden från de senaste 30 dagarna, därefter nya.
+        </p>
+        <p>
+          Av varje meddelande läser tjänsten först bara kuvertuppgifterna: avsändare, mottagare,
+          ämnesrad, datum och bilagornas filnamn, inte texten. Utifrån dem avgör fasta regler, utan
+          AI, om meddelandet ser ut som ett kvitto, en faktura eller en bekräftelse av en beställning,
+          bokning eller betalning. Meddelanden som ser ut som nyhetsbrev eller kalenderinbjudningar,
+          och meddelanden som brevlådan själv skickat, öppnas inte. Bara de meddelanden som valts ut
+          hämtas i sin helhet, med text och bilagor. De hämtas via vår kopplingstjänst, som raderar
+          sin kopia när vi har tagit emot den, och annars efter ungefär ett dygn. Det hämtade meddelandet
+          läggs i din dokumentinkorg (Inkommande) som det kom, med avsändare, mottagare, ämne, datum,
+          text och bilagor. Bilagorna, och texten när den själv är kvittot, blir underlag och läses
+          av AI-modellen inom EU (se punkt 9) för att läsa ut till exempel säljare, belopp och datum.
+        </p>
+        <p>
+          Från meddelanden som inte öppnas sparas ingenting, varken hos oss eller i kopplingstjänsten;
+          det enda som sparas är en markör för hur långt i brevlådan läsningen har kommit. Går ett
+          utvalt meddelande inte att hämta efter flera försök sparas bara dess kuvertuppgifter och
+          Gmails meddelande-id, så att du ser i dokumentinkorgen att det kom men inte hämtades.
         </p>
         <p>
           Innehåll från Gmail används aldrig för annonsering, aldrig för att träna AI-modeller och
@@ -214,7 +245,7 @@ export default function PrivacyPolicyPage() {
           rows={[
             [
               'Brevlådans adress, krypterad åtkomstnyckel (OAuth-token)',
-              'Hålla kopplingen aktiv så att sökningar kan göras när du ber om det',
+              'Hålla kopplingen aktiv för sökningar du ber om och för automatisk läsning när den är påslagen',
               'Samtycke (art. 6.1 a), lämnat på Googles medgivandeskärm',
               'Tills du kopplar från brevlådan; nycklarna raderas då och åtkomsten återkallas hos Google',
             ],
@@ -225,6 +256,24 @@ export default function PrivacyPolicyPage() {
               'Behandlas endast i arbetsminnet under sökningen; sparas inte, utom ursprunget för ett hämtat underlag',
             ],
             [
+              'Vid automatisk läsning: avsändare, mottagare, ämnesrad, datum och bilagornas filnamn i nya meddelanden',
+              'Avgöra om meddelandet ser ut som ett kvitto eller en faktura och ska hämtas',
+              'Samtycke (art. 6.1 a), lämnat i appen när du kopplar en ny brevlåda eller slår på automatisk läsning',
+              'Behandlas endast i arbetsminnet under läsningen; sparas inte för meddelanden som inte hämtas',
+            ],
+            [
+              'Vid automatisk läsning: hela meddelandet, med text och bilagor, när det ser ut som ett kvitto eller en faktura',
+              'Lägga kvittot eller fakturan i dokumentinkorgen, med meddelandet det kom i, så att det kan bli underlag',
+              'Samtycke (art. 6.1 a); för det som blir underlag samma som för underlaget',
+              'Kopplingstjänstens kopia tills vi tagit emot den, annars ungefär ett dygn; i dokumentinkorgen lika länge som underlaget sparas',
+            ],
+            [
+              'Avsändare, mottagare, ämnesrad, datum, bilagornas filnamn och meddelande-id för ett utvalt meddelande som inte gick att hämta',
+              'Visa i dokumentinkorgen att meddelandet kom men inte hämtades',
+              'Samtycke (art. 6.1 a)',
+              'Lika länge som uppgifterna om annat som kommit in till företaget',
+            ],
+            [
               'Brevlådans adress, avsändare, ämnesrad, datum och meddelande-id för ett hämtat underlag',
               'Visa varifrån underlaget kom, och undvika att samma kvitto hämtas två gånger',
               'Samma som för underlaget',
@@ -233,13 +282,14 @@ export default function PrivacyPolicyPage() {
           ]}
         />
         <p>
-          Du kan när som helst koppla från brevlådan i tjänsten, eller återkalla åtkomsten direkt hos
-          Google på{' '}
+          Du kan när som helst slå av den automatiska läsningen under brevlådan i Inställningar,
+          Vägar in; då läses inget mer automatiskt, och sökningar görs bara när du ber om dem. Du kan
+          också koppla från brevlådan i tjänsten, eller återkalla åtkomsten direkt hos Google på{' '}
           <a href="https://myaccount.google.com/permissions" className={link}>
             myaccount.google.com/permissions
           </a>
-          . Kvitton som redan hämtats ligger kvar i dokumentinkorgen, och de du godkänt som underlag
-          ingår i bokföringen.
+          . Kvitton och fakturor som redan hämtats ligger kvar i dokumentinkorgen, och de du godkänt
+          som underlag ingår i bokföringen.
         </p>
         <p lang="en">
           Accounted&apos;s use and transfer to any other app of information received from Google

@@ -9,9 +9,19 @@
  * there is no RLS on this path, so every statement names the company.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { liveMemberships, membershipKey } from '@/lib/company/company-access'
 import { MAILBOX_READER_ACTOR } from '@/lib/intake/received-mail'
 import { createLogger } from '@/lib/logger'
-import { findConnectionOwner, listActiveConnections, type MailConnectionRow } from './connections'
+import { fetchAllRows } from '@/lib/supabase/fetch-all'
+import { chunk } from '@/lib/utils'
+import {
+  SCOPE_MISSING,
+  findConnectionOwner,
+  grantLacksMailScope,
+  listActiveConnections,
+  markNeedsReconsent,
+  type MailConnectionRow,
+} from './connections'
 
 const log = createLogger('mail-reader-state')
 
@@ -38,6 +48,13 @@ export interface ReadableMailbox {
   pushPendingAt?: string | null
 }
 
+/**
+ * The companies a reader run covers: the ids the mail_reader switch names, or
+ * every company (`*`, registry.ts). Every company is never a list of ids: the
+ * run reads the consented mailboxes themselves (listAllReadableMailboxes).
+ */
+export type ReaderCompanies = readonly string[] | 'all'
+
 /** The stored failures, as counts by message id; anything else reads as none. */
 function failuresOf(value: unknown): Record<string, number> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
@@ -48,14 +65,61 @@ function failuresOf(value: unknown): Record<string, number> {
   return out
 }
 
+/** The reader's columns of a mailbox beside its id, and who connected it (whose consent it is). */
+const READER_STATE_COLUMNS =
+  'connected_by, reader_consented_at, reader_cursor, reader_last_read_at, reader_last_attempt_at, reader_next_read_at, reader_failures, reader_newest_filed_at, reader_page_filed'
+/** The push columns (migration 20261217153000), read only while push is on. */
+const READER_WATCH_COLUMNS = 'reader_watch_expires_at, reader_last_push_at, reader_push_pending_at'
+
+/** A mailbox's reader columns as read; the column list is chosen at run time, so its rows are named here. */
+interface ReaderStateRow {
+  id: string
+  /** Who connected the mailbox: the person whose consent reader_consented_at is. */
+  connected_by: string | null
+  reader_consented_at: string | null
+  reader_cursor: string | null
+  reader_last_read_at: string | null
+  reader_last_attempt_at: string | null
+  reader_next_read_at: string | null
+  reader_failures: unknown
+  reader_newest_filed_at: string | null
+  reader_page_filed: string[] | null
+  reader_watch_expires_at?: string | null
+  reader_last_push_at?: string | null
+  reader_push_pending_at?: string | null
+}
+
+/** One mailbox the reader may read, from its grant and its reader columns; null without its owner's consent. */
+function readableOf(connection: MailConnectionRow, state: ReaderStateRow | undefined, withWatch: boolean): ReadableMailbox | null {
+  if (!state?.reader_consented_at) return null
+  return {
+    connection,
+    cursor: state.reader_cursor,
+    lastReadAt: state.reader_last_read_at,
+    lastAttemptAt: state.reader_last_attempt_at,
+    nextReadAt: state.reader_next_read_at,
+    failures: failuresOf(state.reader_failures),
+    newestFiledAt: state.reader_newest_filed_at,
+    pageFiled: Array.isArray(state.reader_page_filed) ? state.reader_page_filed : [],
+    ...(withWatch
+      ? {
+          watchExpiresAt: state.reader_watch_expires_at ?? null,
+          lastPushAt: state.reader_last_push_at ?? null,
+          pushPendingAt: state.reader_push_pending_at ?? null,
+        }
+      : {}),
+  }
+}
+
 /**
  * The company's mailboxes the reader may read: the connections a search may
  * use (listActiveConnections: active, and a grant without the Gmail scope
  * parked as needing a reconnect), Gmail only, and only those whose
  * reader_consented_at is set. The company switch alone never reads a
- * colleague's mailbox: the person who connected it agrees first, in the
- * consent that comes with the new privacy text (to be set where a mailbox is
- * connected, extensions/general/mail/index.ts; nothing sets it yet).
+ * colleague's mailbox: the person who connected it agreed, by connecting it
+ * (extensions/general/mail/index.ts, the OAuth callback, for a mailbox new
+ * to the company) or with the switch on Vägar in (PUT /connections/reader),
+ * and is still a member of the live company (consentStillStands).
  *
  * `withWatch` reads the mailbox's push state too (reader_watch_expires_at,
  * reader_last_push_at, reader_push_pending_at; migration 20261217153000):
@@ -69,11 +133,10 @@ export async function listReadableMailboxes(
 ): Promise<ReadableMailbox[]> {
   const connections = (await listActiveConnections(service, companyId)).filter((c) => c.provider === 'gmail')
   if (connections.length === 0) return []
-  const columns =
-    'id, reader_consented_at, reader_cursor, reader_last_read_at, reader_last_attempt_at, reader_next_read_at, reader_failures, reader_newest_filed_at, reader_page_filed'
+  const withWatch = options.withWatch === true
   const { data, error } = await service
     .from('mail_connections')
-    .select(options.withWatch ? `${columns}, reader_watch_expires_at, reader_last_push_at, reader_push_pending_at` : columns)
+    .select(withWatch ? `id, ${READER_STATE_COLUMNS}, ${READER_WATCH_COLUMNS}` : `id, ${READER_STATE_COLUMNS}`)
     .eq('company_id', companyId)
     .in(
       'id',
@@ -81,71 +144,131 @@ export async function listReadableMailboxes(
     )
     .not('reader_consented_at', 'is', null)
   if (error) throw new Error(`mail reader state read failed: ${error.message}`)
-  const states = new Map(
-    // The column list is chosen at run time, so its rows are named here.
-    ((data ?? []) as unknown as Array<{
-      id: string
-      reader_consented_at: string | null
-      reader_cursor: string | null
-      reader_last_read_at: string | null
-      reader_last_attempt_at: string | null
-      reader_next_read_at: string | null
-      reader_failures: unknown
-      reader_newest_filed_at: string | null
-      reader_page_filed: string[] | null
-      reader_watch_expires_at?: string | null
-      reader_last_push_at?: string | null
-      reader_push_pending_at?: string | null
-    }>).map((row) => [row.id, row]),
-  )
-  return connections.flatMap((connection) => {
+  const states = new Map(((data ?? []) as unknown as ReaderStateRow[]).map((row) => [row.id, row]))
+  const consented = connections.flatMap((connection) => {
     const state = states.get(connection.id)
-    if (!state?.reader_consented_at) return []
-    return [
-      {
-        connection,
-        cursor: state.reader_cursor,
-        lastReadAt: state.reader_last_read_at,
-        lastAttemptAt: state.reader_last_attempt_at,
-        nextReadAt: state.reader_next_read_at,
-        failures: failuresOf(state.reader_failures),
-        newestFiledAt: state.reader_newest_filed_at,
-        pageFiled: Array.isArray(state.reader_page_filed) ? state.reader_page_filed : [],
-        ...(options.withWatch
-          ? {
-              watchExpiresAt: state.reader_watch_expires_at ?? null,
-              lastPushAt: state.reader_last_push_at ?? null,
-              pushPendingAt: state.reader_push_pending_at ?? null,
-            }
-          : {}),
-      },
-    ]
+    const mailbox = readableOf(connection, state, withWatch)
+    return mailbox && state ? [{ mailbox, connectedBy: state.connected_by }] : []
   })
+  return (await consentStillStands(service, consented, (c) => ({ companyId, connectedBy: c.connectedBy }))).map((c) => c.mailbox)
 }
 
 /**
- * The consented Gmail mailboxes of `address` in these companies: the ones a
- * push announcement for that account is about. The address is kept lower
- * case (connections.ts, saveConnection), so equality is case-insensitive.
- * Whether each may be read now (its grant, its wait) is the reader's to
- * decide; this only narrows a push to its mailboxes.
+ * The ones whose consent still stands: the person who connected the mailbox
+ * (connected_by, whose consent reader_consented_at is) is still a member of
+ * the mailbox's company, and the company is live (liveMemberships). Someone
+ * removed from a company can no longer turn the reading off there, so their
+ * mailbox is not read, announced or watched; its owners and admins can still
+ * disconnect it. Every read of the reader's mailboxes goes through here, in
+ * one batched read.
+ */
+async function consentStillStands<T>(
+  service: SupabaseClient,
+  items: readonly T[],
+  ownerOf: (item: T) => { companyId: string; connectedBy: string | null },
+): Promise<T[]> {
+  const pairs = items.flatMap((item) => {
+    const { companyId, connectedBy } = ownerOf(item)
+    return connectedBy ? [{ companyId, userId: connectedBy }] : []
+  })
+  if (pairs.length === 0) return []
+  const live = await liveMemberships(service, pairs)
+  return items.filter((item) => {
+    const { companyId, connectedBy } = ownerOf(item)
+    return connectedBy !== null && live.has(membershipKey(companyId, connectedBy))
+  })
+}
+
+/** The grant's columns a read needs (MailConnectionRow), and what tells a grant without the Gmail scope. */
+const GRANT_COLUMNS =
+  'id, company_id, provider, email_address, encrypted_refresh_token, encrypted_access_token, access_token_expires_at, scope_label, status, scopes, updated_at'
+
+/**
+ * What listAllReadableMailboxes reads: the grant and all of the reader's
+ * columns. The push columns are read whether push is on or not, their
+ * migration (20261217153000) having come before this read; they reach the
+ * answer only `withWatch`.
+ */
+const ALL_READABLE_COLUMNS = `${GRANT_COLUMNS}, ${READER_STATE_COLUMNS}, ${READER_WATCH_COLUMNS}`
+
+/**
+ * listReadableMailboxes for every company at once, for a run the switch
+ * opens to every company (`*`): the consented, active Gmail grants of the
+ * whole installation in one paged read, never a read per company. A grant
+ * without the Gmail scope is parked as needing a reconnect and left out, as
+ * listActiveConnections parks it for one company, and so is a mailbox whose
+ * consent no longer stands (consentStillStands).
+ */
+export async function listAllReadableMailboxes(
+  service: SupabaseClient,
+  options: { withWatch?: boolean } = {},
+): Promise<ReadableMailbox[]> {
+  const withWatch = options.withWatch === true
+  type Row = MailConnectionRow & ReaderStateRow & { scopes: string[] | null; updated_at: string }
+  const rows = await fetchAllRows<Row>(
+    ({ from, to }) =>
+      service
+        .from('mail_connections')
+        .select(ALL_READABLE_COLUMNS)
+        .eq('provider', 'gmail')
+        .eq('status', 'active')
+        .not('reader_consented_at', 'is', null)
+        .order('id', { ascending: true })
+        .range(from, to) as unknown as PromiseLike<{ data: Row[] | null; error: { message: string } | null }>,
+  )
+  const consented: Array<{ mailbox: ReadableMailbox; connectedBy: string | null }> = []
+  for (const row of rows) {
+    if (grantLacksMailScope(row)) {
+      await markNeedsReconsent(service, row, SCOPE_MISSING, { updatedAt: row.updated_at })
+      log.info('parked a mailbox whose grant cannot read Gmail', { connectionId: row.id, companyId: row.company_id })
+      continue
+    }
+    const connection: MailConnectionRow = {
+      id: row.id,
+      company_id: row.company_id,
+      provider: row.provider,
+      email_address: row.email_address,
+      encrypted_refresh_token: row.encrypted_refresh_token,
+      encrypted_access_token: row.encrypted_access_token,
+      access_token_expires_at: row.access_token_expires_at,
+      scope_label: row.scope_label,
+      status: row.status,
+    }
+    const mailbox = readableOf(connection, row, withWatch)
+    if (mailbox) consented.push({ mailbox, connectedBy: row.connected_by })
+  }
+  const standing = await consentStillStands(service, consented, (c) => ({
+    companyId: c.mailbox.connection.company_id,
+    connectedBy: c.connectedBy,
+  }))
+  return standing.map((c) => c.mailbox)
+}
+
+/**
+ * The consented Gmail mailboxes of `address` in these companies (every
+ * company when the switch is `*`): the ones a push announcement for that
+ * account is about. The address is kept lower case (connections.ts,
+ * saveConnection), so equality is case-insensitive. Only a mailbox whose
+ * consent still stands (consentStillStands). Whether each may be read now
+ * (its grant, its wait) is the reader's to decide; this only narrows a push
+ * to its mailboxes.
  */
 export async function pushTargets(
   service: SupabaseClient,
   address: string,
-  companyIds: readonly string[],
+  companies: ReaderCompanies,
 ): Promise<Array<{ id: string; companyId: string }>> {
-  if (companyIds.length === 0) return []
-  const { data, error } = await service
-    .from('mail_connections')
-    .select('id, company_id')
-    .in('company_id', [...companyIds])
+  if (companies !== 'all' && companies.length === 0) return []
+  const query = service.from('mail_connections').select('id, company_id, connected_by')
+  const { data, error } = await (companies === 'all' ? query : query.in('company_id', [...companies]))
     .eq('provider', 'gmail')
     .eq('status', 'active')
     .eq('email_address', address.trim().toLowerCase())
     .not('reader_consented_at', 'is', null)
   if (error) throw new Error(`mail push target read failed: ${error.message}`)
-  return ((data ?? []) as Array<{ id: string; company_id: string }>).map((row) => ({ id: row.id, companyId: row.company_id }))
+  const rows = (data ?? []) as Array<{ id: string; company_id: string; connected_by: string | null }>
+  const standing = await consentStillStands(service, rows, (row) => ({ companyId: row.company_id, connectedBy: row.connected_by }))
+  return standing.map((row) => ({ id: row.id, companyId: row.company_id }))
 }
 
 /** A push mark no read has claimed for this long is taken as abandoned: the next announcement takes it over. */
@@ -591,4 +714,25 @@ export async function companyOwnerId(service: SupabaseClient, companyId: string)
   const { data, error } = await service.from('companies').select('created_by').eq('id', companyId).maybeSingle()
   if (error) throw new Error(`company owner read failed: ${error.message}`)
   return (data as { created_by: string | null } | null)?.created_by ?? null
+}
+
+/** Company ids one owners read carries, so its URL stays short. */
+const OWNERS_PER_READ = 100
+
+/**
+ * The owner of each of these companies (companyOwnerId), in a read per
+ * OWNERS_PER_READ companies, for a run that covers every company. An
+ * archived company, which nobody sees, and one without an owner are left
+ * out: their mailboxes are not read.
+ */
+export async function companyOwnerIds(service: SupabaseClient, companyIds: readonly string[]): Promise<Map<string, string>> {
+  const owners = new Map<string, string>()
+  for (const ids of chunk([...new Set(companyIds)], OWNERS_PER_READ)) {
+    const { data, error } = await service.from('companies').select('id, created_by').in('id', ids).is('archived_at', null)
+    if (error) throw new Error(`company owners read failed: ${error.message}`)
+    for (const row of (data ?? []) as Array<{ id: string; created_by: string | null }>) {
+      if (row.created_by) owners.set(row.id, row.created_by)
+    }
+  }
+  return owners
 }

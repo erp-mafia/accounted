@@ -48,6 +48,7 @@ import {
 } from '@/components/inkorg/AddMailboxDialog'
 import {
   fetchMailConnections,
+  readsAutomatically,
   summarizeMailboxes,
   MAIL_SETTINGS_HREF,
   type MailboxSummary,
@@ -158,6 +159,8 @@ interface Status {
   peppol: 'receiving' | 'sending' | 'off'
   /** Null when the mailboxes could not be read (the row then shows no state). */
   mail: MailboxSummary | null
+  /** The company's mailboxes can be read automatically (mail-connections.ts, readsAutomatically): the row's help says so. */
+  mailReadsAutomatically: boolean
   /** The connected POS venue(s); null when none. */
   pos: { label: string; attention: boolean } | null
   /** The connected spend platform(s); null when none, 'unknown' when they could not be read. */
@@ -328,6 +331,7 @@ export function ConnectionsSettingsContent() {
         skv: skv.status === 'fulfilled' ? skv.value : 'unknown',
         peppol: peppolConnectionState(peppolData?.access, peppolData?.registration?.status),
         mail: mail.status === 'fulfilled' && mail.value ? summarizeMailboxes(mail.value) : null,
+        mailReadsAutomatically: mail.status === 'fulfilled' && readsAutomatically(mail.value),
         pos: (() => {
           const venues = pos.status === 'fulfilled' ? ((pos.value.data ?? []) as Array<{ venue_name: string; provider_name: string; health: string }>) : []
           if (venues.length === 0) return null
@@ -837,7 +841,7 @@ export function ConnectionsSettingsContent() {
           row({
             logo: <GoogleMark className="h-4 w-4" />,
             name: t('gmail'),
-            help: t('gmail_help'),
+            help: t(status?.mailReadsAutomatically ? 'gmail_help_auto' : 'gmail_help'),
             state: mailState,
             href: MAIL_SETTINGS_HREF,
             connected: mail ? mail.active.length + mail.needsReconnect.length > 0 : null,

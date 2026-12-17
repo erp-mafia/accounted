@@ -173,9 +173,14 @@ export function mailReaderLine(reader: MailReaderState | null): MailReaderLine {
   return reader.lastReadAt ? { kind: 'read', at: reader.lastReadAt } : { kind: 'not_yet' }
 }
 
-/** Whether any mailbox of the company is read on a schedule: the access text then says so. */
+/**
+ * Whether the company's mailboxes are read automatically once their owner
+ * agrees: the company has the reader (its mail_reader switch), connecting a
+ * new mailbox turns the reading on, and every owner has the switch. The
+ * access text, and the line beside Koppla Gmail, then say so.
+ */
 export function readsAutomatically(view: MailConnectionsView | null): boolean {
-  return !!view?.readerAvailable && view.connections.some((c) => c.reader?.consented === true)
+  return !!view?.readerAvailable
 }
 
 /** Give or take back the consent to read one's own mailbox on a schedule. Never throws. */

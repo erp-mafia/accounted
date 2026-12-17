@@ -105,6 +105,13 @@ describe('companyFeatureRollout', () => {
     expect(envCompanyRollout('signing', { SIGNING_ENABLED: 'true' })).toBe('all')
     expect(envCompanyRollout('receipt_hunt', { RECEIPT_HUNT_COMPANY_IDS: '*' })).toEqual(['*'])
   })
+
+  it('opens the mail reader for every company with `*`', () => {
+    expect(envCompanyRollout('mail_reader', { MAIL_READER_COMPANY_IDS: '*' })).toBe('all')
+    expect(companyFeatureRollout('mail_reader', { MAIL_READER_COMPANY_IDS: '*' })).toBe('all')
+    expect(companyFeatureOn('mail_reader', C, { MAIL_READER_COMPANY_IDS: '*' })).toBe(true)
+    expect(companyFeatureRollout('mail_reader', {})).toEqual([])
+  })
 })
 
 describe('the snapshot', () => {

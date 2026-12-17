@@ -20,6 +20,7 @@ vi.mock('../mail-reader-state', () => ({
   clearReaderWatch: vi.fn(),
   liveWatchElsewhere: vi.fn(),
   listReadableMailboxes: vi.fn(),
+  listAllReadableMailboxes: vi.fn(),
 }))
 vi.mock('../connections', () => ({ getAccessToken: vi.fn() }))
 vi.mock('../mail-reader', () => ({ runMailReader: vi.fn() }))
@@ -29,6 +30,7 @@ import { getAccessToken, type MailConnectionRow } from '../connections'
 import { runMailReader, type MailReaderSummary } from '../mail-reader'
 import {
   clearReaderWatch,
+  listAllReadableMailboxes,
   listReadableMailboxes,
   liveWatchElsewhere,
   pushStates,
@@ -49,6 +51,8 @@ import {
   pushAuthConfig,
   readPushedMailboxes,
   reconcileWatch,
+  RENEWAL_TURN_MS,
+  renewalOrder,
   renewWatches,
   startWatch,
   stopWatch,
@@ -354,9 +358,26 @@ describe('reconcileWatch', () => {
 })
 
 describe('renewWatches', () => {
-  const run = (over: Partial<{ companyIds: string[]; deadlineAt: number }> = {}) => ({ companyIds: [COMPANY], deadlineAt: NOW + 60_000, log, ...over })
+  const run = (over: Partial<{ companyIds: string[] | 'all'; deadlineAt: number }> = {}) => ({ companyIds: [COMPANY], deadlineAt: NOW + 60_000, log, ...over })
 
-  it('watches a mailbox without a watch and renews one ending within two days, leaving the rest', async () => {
+  it('for every company, lists the consented mailboxes in one read, the watch ending soonest first, then those without one', async () => {
+    const soon = new Date(NOW + 3_600_000).toISOString()
+    const later = new Date(NOW + 24 * 3_600_000).toISOString()
+    vi.mocked(listAllReadableMailboxes).mockResolvedValue([
+      readable(MAILBOX_A, { watchExpiresAt: later }),
+      { ...readable(MAILBOX_B, { watchExpiresAt: soon }), connection: connection(MAILBOX_B, OTHER) },
+      readable(OTHER, { watchExpiresAt: null }),
+    ])
+    const connect = fakeConnect()
+    await expect(renewWatches(service, run({ companyIds: 'all' }), connect.deps)).resolves.toEqual({ watched: 3, failed: 0, notSetUp: 0, stopped: null })
+    expect(listAllReadableMailboxes).toHaveBeenCalledWith(service, { withWatch: true })
+    expect(listReadableMailboxes).not.toHaveBeenCalled()
+    expect(connect.calls.map((c) => c.body.mailbox)).toEqual([MAILBOX_B, MAILBOX_A, OTHER])
+    // Each watch is asked for as its own company.
+    expect(connect.calls.map((c) => c.headers['X-Connector-Company'])).toEqual([OTHER, COMPANY, COMPANY])
+  })
+
+  it('renews a watch ending within two days and watches a mailbox without one, leaving the rest', async () => {
     vi.mocked(listReadableMailboxes).mockResolvedValue([
       readable(MAILBOX_A, { watchExpiresAt: null }),
       readable(MAILBOX_B, { watchExpiresAt: new Date(NOW + WATCH_RENEW_WITHIN_MS - 60_000).toISOString() }),
@@ -365,7 +386,22 @@ describe('renewWatches', () => {
     const connect = fakeConnect()
     await expect(renewWatches(service, run(), connect.deps)).resolves.toEqual({ watched: 2, failed: 0, notSetUp: 0, stopped: null })
     expect(listReadableMailboxes).toHaveBeenCalledWith(service, COMPANY, { withWatch: true })
-    expect(connect.calls.map((c) => c.body.mailbox)).toEqual([MAILBOX_A, MAILBOX_B])
+    expect(connect.calls.map((c) => c.body.mailbox)).toEqual([MAILBOX_B, MAILBOX_A])
+  })
+
+  it('takes the mailboxes without a watch in turn, so ones whose watch keeps failing never hold the others back', async () => {
+    const ids = Array.from({ length: MAX_WATCHES_PER_RUN * 2 + 5 }, (_, i) => `${String(i).padStart(8, '0')}-aaaa-4aaa-8aaa-aaaaaaaaaaaa`)
+    const boxes = ids.map((id) => readable(id))
+    const turn = Math.floor(NOW / RENEWAL_TURN_MS) * RENEWAL_TURN_MS
+    const firstOf = (at: number) => renewalOrder(boxes, at).slice(0, MAX_WATCHES_PER_RUN).map((b) => b.connection.id)
+    const runs = [0, 1, 2].map((i) => firstOf(turn + i * RENEWAL_TURN_MS))
+    // Every mailbox is among a run's first MAX_WATCHES_PER_RUN within ceil(n / MAX) runs.
+    expect(new Set(runs.flat())).toEqual(new Set(ids))
+    // Within one cron interval the order holds.
+    expect(firstOf(turn + RENEWAL_TURN_MS - 1)).toEqual(runs[0])
+    // A watch to renew still goes before them.
+    const renew = readable(MAILBOX_A, { watchExpiresAt: new Date(NOW + 3_600_000).toISOString() })
+    expect(renewalOrder([...boxes, renew], NOW)[0].connection.id).toBe(MAILBOX_A)
   })
 
   it('leaves a mailbox inside a wait until the reader may read it again', async () => {

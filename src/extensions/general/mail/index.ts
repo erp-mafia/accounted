@@ -70,6 +70,38 @@ async function mayStillConnect(userId: string, companyId: string): Promise<boole
   return writer.ok
 }
 
+/**
+ * Connecting a mailbox new to the company is the consent to read its new
+ * receipts and invoices automatically, while the company has the reader
+ * (its mail_reader switch): the text beside "Koppla Gmail" says so before
+ * Google is opened. Set as the switch on Vägar in sets it, by the person who
+ * connected it, with its audit entry and the watch after it; the switch
+ * stays, to turn it off. A mailbox connected again keeps the choice it had.
+ * A failure never undoes the connection: the switch is still there.
+ */
+async function consentToReading(
+  service: ReturnType<typeof createServiceClientNoCookies>,
+  companyId: string,
+  connectionId: string,
+  userId: string,
+): Promise<void> {
+  if (!companyFeatureOn('mail_reader', companyId)) return
+  try {
+    const result = await setReaderConsent(service, { companyId, connectionId, userId, on: true, now: Date.now() })
+    if (result !== 'ok') {
+      log.warn('a new mailbox was connected without automatic reading', { companyId, connectionId, result })
+      return
+    }
+    afterConsentChange(service, { companyId, connectionId, on: true })
+  } catch (err) {
+    log.warn('a new mailbox was connected without automatic reading', {
+      companyId,
+      connectionId,
+      reason: err instanceof Error ? err.message : String(err),
+    })
+  }
+}
+
 const ConnectionId = z.string().uuid()
 
 /** PUT /connections/reader: the consent to scheduled reading of one mailbox, on or off. */
@@ -195,7 +227,8 @@ export const mailExtension: Extension = {
             return NextResponse.redirect(`${settingsUrl}?mail=no_address`)
           }
 
-          const saved = await saveConnection(createServiceClientNoCookies(), {
+          const service = createServiceClientNoCookies()
+          const saved = await saveConnection(service, {
             companyId: verified.companyId,
             userId: verified.userId,
             provider: 'gmail',
@@ -212,6 +245,7 @@ export const mailExtension: Extension = {
           if (saved.alreadyActive) {
             return NextResponse.redirect(`${settingsUrl}?mail=already_connected&connection=${encodeURIComponent(saved.id)}`)
           }
+          if (saved.created) await consentToReading(service, verified.companyId, saved.id, verified.userId)
           return NextResponse.redirect(`${settingsUrl}?mail=connected`)
         } catch {
           return NextResponse.redirect(`${settingsUrl}?mail=failed`)
