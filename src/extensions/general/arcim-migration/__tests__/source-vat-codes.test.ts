@@ -13,7 +13,8 @@
 import { describe, it, expect, vi, beforeEach, type Mock } from 'vitest'
 import type { ExtensionContext } from '@/lib/extensions/types'
 import { createMockSupabase, createMockRequest, parseJsonResponse } from '@/tests/helpers'
-import { ResponseByteLimitExceeded } from '@/lib/http/execution-budget'
+import { currentExecutionBudget, ExecutionBudgetExceeded, ResponseByteLimitExceeded } from '@/lib/http/execution-budget'
+import { SIE_CHART_LIMITS } from '../lib/sie-request-limits'
 
 vi.mock('../lib/migration-orchestrator', () => ({
   executeMigration: vi.fn(),
@@ -178,14 +179,58 @@ describe('GET /sie-data: momskod from the source system (#2585)', () => {
     }
   })
 
-  it('ends the request on a request limit the chart fetch hits, instead of falling back to labels', async () => {
-    ;(fetchAccountingAccountsDirect as Mock).mockRejectedValue(new ResponseByteLimitExceeded(64 * 1024 * 1024))
+  it('falls back to labels when the chart passes its own byte quota, which is not the exports\'', async () => {
+    ;(fetchAccountingAccountsDirect as Mock).mockRejectedValue(new ResponseByteLimitExceeded(16 * 1024 * 1024))
+
+    const response = await sieData(request(), buildCtx())
+    expect(response.status).toBe(200)
+    const mappings = await mappingsFrom(response)
+    expect(mappings.get('3041')?.providerVatCode).toBeUndefined()
+  })
+
+  it('ends the request when the deadline runs out during the chart fetch, instead of falling back to labels', async () => {
+    ;(fetchAccountingAccountsDirect as Mock).mockRejectedValue(new ExecutionBudgetExceeded('provider-sie-data'))
 
     const response = await sieData(request(), buildCtx())
     const { status, body } = await parseJsonResponse<{ error: { details?: { field?: string } } }>(response)
 
     expect(status).toBe(400)
-    expect(body.error.details?.field).toBe('bytes')
+    expect(body.error.details?.field).toBe('duration')
+  })
+
+  it('reads the chart under its own byte quota, separate from the exports\' 64 MiB', async () => {
+    let quota: { response: number; total: number; used: number } | undefined
+    ;(fetchAccountingAccountsDirect as Mock).mockImplementation(async () => {
+      quota = currentExecutionBudget()?.bytes
+      return []
+    })
+    await sieData(request(), buildCtx())
+    expect(quota).toEqual({ ...SIE_CHART_LIMITS, used: 0 })
+  })
+
+  it('starts no new archive upload once the deadline has passed', async () => {
+    ;(fetchAccountingAccountsDirect as Mock).mockResolvedValue([])
+    ;(fetchProviderSieFiles as Mock).mockResolvedValue({
+      files: [{ fiscalYear: CY - 1, rawContent: SIE.replaceAll(String(CY), String(CY - 1)) }, { fiscalYear: CY, rawContent: SIE }],
+      sourceYears: [], failedYears: [], omittedYears: [],
+    })
+    const ctx = buildCtx()
+    // The first upload takes the rest of the request's time.
+    const realNow = Date.now.bind(Date); let skew = 0
+    const now = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + skew)
+    let uploads = 0
+    ;(ctx.supabase as unknown as { storage: unknown }).storage = {
+      from: () => ({
+        upload: vi.fn(async () => { uploads++; skew = 300_000; return { error: null } }),
+        download: vi.fn(async () => ({ data: null, error: { message: 'not found' } })),
+      }),
+    }
+    try {
+      const { status, body } = await parseJsonResponse<{ error: { details?: { field?: string } } }>(await sieData(request(), ctx))
+      expect(status).toBe(400)
+      expect(body.error.details?.field).toBe('duration')
+      expect(uploads).toBe(1)
+    } finally { now.mockRestore() }
   })
 
   it('changes nothing for a provider that reports no codes', async () => {
