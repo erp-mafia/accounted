@@ -29,7 +29,11 @@ export function fiscalPeriodNotFound(): Error {
   return codedRefusal('PERIOD_NOT_FOUND', 'Fiscal period not found')
 }
 
-/** The period, or null when the company has none with that id. Throws when the read failed. */
+/**
+ * The period, or null when the company has none with that id. Throws when the
+ * read failed. Await the query into a const first: written inside the call,
+ * its row type is inferred as null.
+ */
 export function fiscalPeriodOrNull<T>({ data, error }: PeriodRead<T>): T | null {
   if (data) return data
   if (error && !NO_ROW_CODES.has(error.code ?? '')) throw dbError(error, 'Fiscal period read failed')

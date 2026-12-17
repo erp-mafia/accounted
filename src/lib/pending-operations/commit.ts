@@ -506,10 +506,14 @@ function accountingMethodRefusal(method: { code: AccountingMethodUnavailableCode
 /**
  * Catch-body shared by the ledger-writing executors: a BookkeepingError is
  * rethrown so the dispatcher maps it to a structured code; anything else
- * becomes a plain failure with the executor's fallback text and status.
+ * becomes a plain failure with the executor's fallback text and status. A
+ * fiscal year gone since the proposal was made keeps its own code and sentence.
  */
 function failUnlessBookkeepingError(err: unknown, fallback: string, status: number): ExecutorResult {
   if (isBookkeepingError(err)) throw err
+  if ((err as { code?: unknown } | null)?.code === 'PERIOD_NOT_FOUND') {
+    return { error: getErrorMessage(err), errorCode: 'PERIOD_NOT_FOUND', status: 404 }
+  }
   return { error: err instanceof Error ? err.message : fallback, status }
 }
 

@@ -173,6 +173,7 @@ import { codedRefusal } from '@/lib/errors/refusal'
 import { parseSIEFile } from '@/lib/import/sie-parser'
 import { jobDatabaseError, requestSIEJobAction, submitSIEJob } from '@/lib/import/sie-jobs'
 import { commitAnnualPostings } from '@/lib/bokslut/assets/depreciation-engine'
+import { fiscalPeriodNotFound } from '@/lib/bookkeeping/fiscal-period-row'
 import { createSupplierCreditNoteEntry } from '@/lib/bookkeeping/supplier-invoice-entries'
 import { categorizeMatchedTransaction } from '@/lib/transactions/categorize-core'
 import { ensureInvoiceNumber } from '@/lib/invoices/ensure-invoice-number'
@@ -910,6 +911,26 @@ describe('commitPendingOperation: post_annual_depreciation', () => {
     expect(result.status).toBe('failed')
     expect(result.http_status).toBe(400)
     expect(commitAnnualPostings).not.toHaveBeenCalled()
+  })
+
+  it('a year gone since the proposal was made is refused as 404 with its own code and a Swedish sentence', async () => {
+    vi.mocked(commitAnnualPostings).mockRejectedValueOnce(fiscalPeriodNotFound())
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'op-1' }, error: null }) // CAS claim
+    enqueue({ data: null, error: null }) // reject update
+    const op = makePendingOp({
+      operation_type: 'post_annual_depreciation',
+      params: { fiscal_period_id: 'fp-1' },
+    })
+
+    const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', op)
+
+    expect(result).toMatchObject({
+      status: 'failed',
+      http_status: 404,
+      code: 'PERIOD_NOT_FOUND',
+      error: 'Räkenskapsperioden kunde inte hittas.',
+    })
   })
 
   it('surfaces engine errors (e.g. locked period) as a failed commit', async () => {

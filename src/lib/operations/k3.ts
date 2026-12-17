@@ -148,7 +148,7 @@ export const assetsComponentsReplace = defineOperation({
     ...ReplaceComponentSchema.shape,
   }),
   output: z.object({ asset_id: z.string(), journal_entry_id: z.string(), new_component_id: z.string().nullable() }),
-  errorCodes: ['ASSET_NOT_FOUND', 'ASSET_COMPONENT_NOT_FOUND', 'PERIOD_NOT_FOUND', 'ASSET_COMPONENT_REPLACEMENT_BLOCKED', 'INVALID_K3_COMPONENTS'],
+  errorCodes: ['ASSET_NOT_FOUND', 'ASSET_COMPONENT_NOT_FOUND', 'PERIOD_NOT_FOUND', 'ENTRY_DATE_OUTSIDE_FISCAL_PERIOD', 'ASSET_COMPONENT_REPLACEMENT_BLOCKED', 'INVALID_K3_COMPONENTS'],
   http: {
     method: 'POST',
     path: `${V}/assets/:id/components/:componentId/replace`,

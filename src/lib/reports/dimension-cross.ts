@@ -93,14 +93,13 @@ export async function generateDimensionCross(
   const ranged = options.accountFrom !== undefined && options.accountTo !== undefined
   const accounts = ranged ? { from: options.accountFrom!, to: options.accountTo! } : { ...RESULT_ACCOUNTS }
 
-  const period = requireFiscalPeriod(
-    await supabase
-      .from('fiscal_periods')
-      .select('period_start, period_end')
-      .eq('id', fiscalPeriodId)
-      .eq('company_id', companyId)
-      .single(),
-  )
+  const periodRead = await supabase
+    .from('fiscal_periods')
+    .select('period_start, period_end')
+    .eq('id', fiscalPeriodId)
+    .eq('company_id', companyId)
+    .single()
+  const period = requireFiscalPeriod(periodRead)
 
   const [pnlRows, bucketRows, registry] = await Promise.all([
     resultatrapportRows(supabase, companyId, fiscalPeriodId, { fromDate: options.fromDate, toDate: options.toDate }),

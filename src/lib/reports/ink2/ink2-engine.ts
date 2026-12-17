@@ -286,14 +286,13 @@ export async function generateINK2Declaration(
 ): Promise<INK2Declaration> {
 
   // Fetch fiscal period
-  const period = requireFiscalPeriod(
-    await supabase
-      .from('fiscal_periods')
-      .select('*')
-      .eq('id', fiscalPeriodId)
-      .eq('company_id', companyId)
-      .single(),
-  )
+  const periodRead = await supabase
+    .from('fiscal_periods')
+    .select('*')
+    .eq('id', fiscalPeriodId)
+    .eq('company_id', companyId)
+    .single()
+  const period = requireFiscalPeriod(periodRead)
 
   // Fetch company settings
   const { data: settings } = await supabase

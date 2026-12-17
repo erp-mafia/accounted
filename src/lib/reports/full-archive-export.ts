@@ -472,14 +472,13 @@ async function fetchSinglePeriod(
   companyId: string,
   periodId: string
 ): Promise<FiscalPeriodRow> {
-  return requireFiscalPeriod<FiscalPeriodRow>(
-    await supabase
-      .from('fiscal_periods')
-      .select('id, period_start, period_end, opening_balance_entry_id')
-      .eq('id', periodId)
-      .eq('company_id', companyId)
-      .single(),
-  )
+  const periodRead = await supabase
+    .from('fiscal_periods')
+    .select('id, period_start, period_end, opening_balance_entry_id')
+    .eq('id', periodId)
+    .eq('company_id', companyId)
+    .single()
+  return requireFiscalPeriod<FiscalPeriodRow>(periodRead)
 }
 
 async function fetchAllPeriods(

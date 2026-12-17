@@ -102,14 +102,13 @@ export async function planResultAppropriation(
 
   if (await hasLiveAppropriation(supabase, companyId, periodId)) return null
 
-  const period = requireFiscalPeriod(
-    await supabase
-      .from('fiscal_periods')
-      .select('period_start, name, opening_balance_entry_id')
-      .eq('id', periodId)
-      .eq('company_id', companyId)
-      .single(),
-  )
+  const periodRead = await supabase
+    .from('fiscal_periods')
+    .select('period_start, name, opening_balance_entry_id')
+    .eq('id', periodId)
+    .eq('company_id', companyId)
+    .single()
+  const period = requireFiscalPeriod(periodRead)
 
   // What is still carried on the result account: its ingående balans less
   // what a disposition already booked in this period moved (by the owner, or

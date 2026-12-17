@@ -532,14 +532,13 @@ export async function buildAccrualsProposal(
   fiscalPeriodId: string,
   options: { employeeDetail?: boolean } = {},
 ): Promise<AccrualsProposal> {
-  const period = requireFiscalPeriod(
-    await supabase
-      .from('fiscal_periods')
-      .select('id, name, period_start, period_end')
-      .eq('id', fiscalPeriodId)
-      .eq('company_id', companyId)
-      .single(),
-  )
+  const periodRead = await supabase
+    .from('fiscal_periods')
+    .select('id, name, period_start, period_end')
+    .eq('id', fiscalPeriodId)
+    .eq('company_id', companyId)
+    .single()
+  const period = requireFiscalPeriod(periodRead)
 
   const proposals: AccrualProposal[] = []
   const notices: string[] = []

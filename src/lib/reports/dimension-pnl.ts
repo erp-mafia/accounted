@@ -60,14 +60,13 @@ export async function generateDimensionPnl(
     throw new Error('sieDimNo must be a positive SIE dimension number')
   }
 
-  const period = requireFiscalPeriod(
-    await supabase
-      .from('fiscal_periods')
-      .select('period_start, period_end, opening_balance_entry_id')
-      .eq('id', fiscalPeriodId)
-      .eq('company_id', companyId)
-      .single(),
-  )
+  const periodRead = await supabase
+    .from('fiscal_periods')
+    .select('period_start, period_end, opening_balance_entry_id')
+    .eq('id', fiscalPeriodId)
+    .eq('company_id', companyId)
+    .single()
+  const period = requireFiscalPeriod(periodRead)
 
   // ── Totalt column: the resultatrapport for this window ─────────
   // Read from resultatrapport.ts, not restated here: window, year-end

@@ -305,14 +305,13 @@ export async function computeEfDeclarationPreview(
   const form = await resolveCompanyEntityType(supabase, companyId, input.entityType)
   if (filesIncomeReturn(form) !== 'NE') throw new EfDeclarationNotApplicableError(form)
 
-  const period = requireFiscalPeriod(
-    await supabase
-      .from('fiscal_periods')
-      .select('id, name, period_start, period_end')
-      .eq('id', fiscalPeriodId)
-      .eq('company_id', companyId)
-      .single(),
-  )
+  const periodRead = await supabase
+    .from('fiscal_periods')
+    .select('id, name, period_start, period_end')
+    .eq('id', fiscalPeriodId)
+    .eq('company_id', companyId)
+    .single()
+  const period = requireFiscalPeriod(periodRead)
 
   // The base is NE R11 (bokfört resultat), the figure the declaration starts
   // from. The operating income statement leaves out every year-end entry, so

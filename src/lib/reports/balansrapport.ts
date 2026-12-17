@@ -87,14 +87,13 @@ export async function generateBalansrapport(
   fiscalPeriodId: string,
   options?: { fromDate?: string; toDate?: string }
 ): Promise<BalansrapportReport> {
-  const period = requireFiscalPeriod(
-    await supabase
-      .from('fiscal_periods')
-      .select('period_start, period_end')
-      .eq('id', fiscalPeriodId)
-      .eq('company_id', companyId)
-      .single(),
-  )
+  const periodRead = await supabase
+    .from('fiscal_periods')
+    .select('period_start, period_end')
+    .eq('id', fiscalPeriodId)
+    .eq('company_id', companyId)
+    .single()
+  const period = requireFiscalPeriod(periodRead)
 
   const effectiveFromDate = options?.fromDate ?? period.period_start
   const effectiveToDate = options?.toDate ?? period.period_end

@@ -685,14 +685,13 @@ export async function generateInk3Underlag(
   companyId: string,
   fiscalPeriodId: string,
 ): Promise<Ink3Underlag> {
-  const period = requireFiscalPeriod(
-    await supabase
-      .from('fiscal_periods')
-      .select('id, name, period_start, period_end, is_closed, closing_entry_id')
-      .eq('id', fiscalPeriodId)
-      .eq('company_id', companyId)
-      .single(),
-  )
+  const periodRead = await supabase
+    .from('fiscal_periods')
+    .select('id, name, period_start, period_end, is_closed, closing_entry_id')
+    .eq('id', fiscalPeriodId)
+    .eq('company_id', companyId)
+    .single()
+  const period = requireFiscalPeriod(periodRead)
 
   const { data: settings } = await supabase
     .from('company_settings')

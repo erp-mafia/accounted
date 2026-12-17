@@ -97,9 +97,8 @@ export const GET = withRouteContext('report.full_archive', async (request, ctx) 
   // not the active company's can only cut the file off, and the estimate
   // would size an archive of nothing.
   if (scope === 'period') {
-    const period = fiscalPeriodOrNull(
-      await archiveClient.from('fiscal_periods').select('id').eq('id', periodId!).eq('company_id', companyId).maybeSingle(),
-    )
+    const periodRead = await archiveClient.from('fiscal_periods').select('id').eq('id', periodId!).eq('company_id', companyId).maybeSingle()
+    const period = fiscalPeriodOrNull(periodRead)
     if (!period) {
       return privateNoStore(errorResponseFromCode('PERIOD_NOT_FOUND', log.child({ periodId }), { requestId }))
     }

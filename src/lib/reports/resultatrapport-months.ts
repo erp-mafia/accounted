@@ -189,14 +189,13 @@ export async function generateResultatrapportMonths(
     today?: string
   },
 ): Promise<ResultatrapportMonthsReport> {
-  const period = requireFiscalPeriod(
-    await supabase
-      .from('fiscal_periods')
-      .select('period_start, period_end')
-      .eq('id', fiscalPeriodId)
-      .eq('company_id', companyId)
-      .single(),
-  )
+  const periodRead = await supabase
+    .from('fiscal_periods')
+    .select('period_start, period_end')
+    .eq('id', fiscalPeriodId)
+    .eq('company_id', companyId)
+    .single()
+  const period = requireFiscalPeriod(periodRead)
 
   const months = fiscalYearMonthWindows(period.period_start, period.period_end, options?.today ?? todayIsoStockholm())
   // One chart read for every window: it only labels the rows.

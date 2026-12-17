@@ -289,14 +289,13 @@ export async function validateYearEndReadiness(
   const warnings: string[] = []
 
   // Fetch the period
-  const period = fiscalPeriodOrNull(
-    await supabase
-      .from('fiscal_periods')
-      .select('*')
-      .eq('id', fiscalPeriodId)
-      .eq('company_id', companyId)
-      .single(),
-  )
+  const periodRead = await supabase
+    .from('fiscal_periods')
+    .select('*')
+    .eq('id', fiscalPeriodId)
+    .eq('company_id', companyId)
+    .single()
+  const period = fiscalPeriodOrNull(periodRead)
 
   // The blocker/warning strings below are Swedish: they render verbatim in the
   // bokslut wizard (a "stays Swedish" surface).
@@ -1084,14 +1083,13 @@ export async function executeYearEndClosing(
   }
 
   // Fetch the period for dates
-  const period = requireFiscalPeriod(
-    await supabase
-      .from('fiscal_periods')
-      .select('*')
-      .eq('id', fiscalPeriodId)
-      .eq('company_id', companyId)
-      .single(),
-  )
+  const periodRead = await supabase
+    .from('fiscal_periods')
+    .select('*')
+    .eq('id', fiscalPeriodId)
+    .eq('company_id', companyId)
+    .single()
+  const period = requireFiscalPeriod(periodRead)
 
   // 2. Execute currency revaluation BEFORE closing entry
   //    Revaluation posts to 3960/7960 and, for the valutakonton, 8331/8336

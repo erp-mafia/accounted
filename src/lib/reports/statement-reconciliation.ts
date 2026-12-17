@@ -78,14 +78,13 @@ export async function reconcileStatements(
   companyId: string,
   fiscalPeriodId: string,
 ): Promise<StatementReconciliation> {
-  const period = requireFiscalPeriod(
-    await supabase
-      .from('fiscal_periods')
-      .select('id, name, period_start, period_end, is_closed')
-      .eq('id', fiscalPeriodId)
-      .eq('company_id', companyId)
-      .single(),
-  )
+  const periodRead = await supabase
+    .from('fiscal_periods')
+    .select('id, name, period_start, period_end, is_closed')
+    .eq('id', fiscalPeriodId)
+    .eq('company_id', companyId)
+    .single()
+  const period = requireFiscalPeriod(periodRead)
 
   const figures: ReconciliationFigure[] = []
   const disagreements: string[] = []

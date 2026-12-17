@@ -30,14 +30,13 @@ export async function validateBalanceContinuity(
   fiscalPeriodId: string
 ): Promise<ContinuityCheckResult> {
   // Fetch target period
-  const period = requireFiscalPeriod(
-    await supabase
-      .from('fiscal_periods')
-      .select('id, name, period_start, previous_period_id, opening_balance_entry_id')
-      .eq('id', fiscalPeriodId)
-      .eq('company_id', companyId)
-      .single(),
-  )
+  const periodRead = await supabase
+    .from('fiscal_periods')
+    .select('id, name, period_start, previous_period_id, opening_balance_entry_id')
+    .eq('id', fiscalPeriodId)
+    .eq('company_id', companyId)
+    .single()
+  const period = requireFiscalPeriod(periodRead)
 
   // The year ending the day before this one starts (the continuity link when
   // it is adjacent, the date otherwise). None: a first year, nothing to

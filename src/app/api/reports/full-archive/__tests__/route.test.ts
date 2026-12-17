@@ -292,7 +292,7 @@ describe('GET /api/reports/full-archive', () => {
     expect(mockEstimate).not.toHaveBeenCalled()
   })
 
-  it.each([{ query: {} }, { query: { estimate: '1' } }])(
+  it.each<{ query: Record<string, string> }>([{ query: {} }, { query: { estimate: '1' } }])(
     'answers 404 before any bytes for a period that is not the active company\'s ($query)',
     async ({ query }) => {
       enqueueArchive({ data: null, error: null })

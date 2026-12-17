@@ -403,14 +403,13 @@ async function dispositionStateOnLedger(
   companyId: string,
   fiscalPeriodId: string,
 ): Promise<{ period: { id: string; period_start: string; period_end: string; opening_balance_entry_id: string | null }; state: DispositionState }> {
-  const period = requireFiscalPeriod(
-    await supabase
-      .from('fiscal_periods')
-      .select('id, period_start, period_end, opening_balance_entry_id')
-      .eq('id', fiscalPeriodId)
-      .eq('company_id', companyId)
-      .single(),
-  )
+  const periodRead = await supabase
+    .from('fiscal_periods')
+    .select('id, period_start, period_end, opening_balance_entry_id')
+    .eq('id', fiscalPeriodId)
+    .eq('company_id', companyId)
+    .single()
+  const period = requireFiscalPeriod(periodRead)
   const form = await resolveCompanyEntityType(supabase, companyId)
   return { period, state: await loadDispositionState(supabase, companyId, period, form) }
 }
@@ -450,14 +449,13 @@ export async function buildDispositionsProposal(
   fiscalPeriodId: string,
   choices: DispositionChoices = {},
 ): Promise<DispositionsProposal> {
-  const period = requireFiscalPeriod(
-    await supabase
-      .from('fiscal_periods')
-      .select('id, name, period_start, period_end, opening_balance_entry_id, previous_period_id')
-      .eq('id', fiscalPeriodId)
-      .eq('company_id', companyId)
-      .single(),
-  )
+  const periodRead = await supabase
+    .from('fiscal_periods')
+    .select('id, name, period_start, period_end, opening_balance_entry_id, previous_period_id')
+    .eq('id', fiscalPeriodId)
+    .eq('company_id', companyId)
+    .single()
+  const period = requireFiscalPeriod(periodRead)
 
   const { data: settings } = await supabase
     .from('company_settings')

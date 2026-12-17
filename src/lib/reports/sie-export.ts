@@ -69,14 +69,13 @@ export async function generateSIEExport(
 async function generateSIEExportSnapshot(supabase: SupabaseClient,companyId: string,options: SIEExportOptions): Promise<string> {
 
   // Fetch fiscal period
-  const period = requireFiscalPeriod(
-    await supabase
-      .from('fiscal_periods')
-      .select('*')
-      .eq('id', options.fiscal_period_id)
-      .eq('company_id', companyId)
-      .single(),
-  )
+  const periodRead = await supabase
+    .from('fiscal_periods')
+    .select('*')
+    .eq('id', options.fiscal_period_id)
+    .eq('company_id', companyId)
+    .single()
+  const period = requireFiscalPeriod(periodRead)
 
   // Part of the year (chosen dates or series) is a transaction file, SIE 4I:
   // verifikat alone, which another bookkeeping program adds to a ledger of

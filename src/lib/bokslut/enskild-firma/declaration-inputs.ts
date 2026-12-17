@@ -153,14 +153,13 @@ export async function loadNeDeclarationInputs(
   const saved = await savedInputs(supabase, companyId, fiscalPeriodId)
   if (saved) return { inputs: saved, source: 'saved' }
 
-  const period = requireFiscalPeriod(
-    await supabase
-      .from('fiscal_periods')
-      .select('period_start')
-      .eq('id', fiscalPeriodId)
-      .eq('company_id', companyId)
-      .single(),
-  )
+  const periodRead = await supabase
+    .from('fiscal_periods')
+    .select('period_start')
+    .eq('id', fiscalPeriodId)
+    .eq('company_id', companyId)
+    .single()
+  const period = requireFiscalPeriod(periodRead)
 
   const { data: previous, error: previousError } = await supabase
     .from('fiscal_periods')
