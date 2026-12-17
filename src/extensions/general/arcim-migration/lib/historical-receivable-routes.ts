@@ -75,6 +75,9 @@ export async function loadHistoricalReceivableFindings(ctx: ExtensionContext, jo
 export const historicalReceivableRoutes: ApiRouteDefinition[] = [
   {
     method: 'GET', path: '/migration-jobs/historical-findings',
+    // Writers only, like the rest of the migration review: every request
+    // reads the ledger and decrypts the job's source chunks before paging.
+    requireWrite: true,
     handler: async (request, ctx) => {
       if (!context(ctx)) return failure(401)
       const url = new URL(request.url)

@@ -43,6 +43,10 @@ describe('the provider migration archives SIE files for writers only', () => {
     expect(route('GET', '/migration-jobs/vat-document')).toMatchObject({ requireWrite: true })
   })
 
+  it('refuses a viewer the historical receivable findings, which decrypt the job\'s source data', () => {
+    expect(route('GET', '/migration-jobs/historical-findings')).toMatchObject({ requireWrite: true })
+  })
+
   it('POST /import-sie keeps the default viewer refusal of a write method', () => {
     const importSie = route('POST', '/import-sie')
     expect(importSie).toBeDefined()
