@@ -21446,7 +21446,7 @@
     "provider_SIGNING_SESSION_ONGOING": "Another signing session is already in progress. Wait a moment and try again.",
     "provider_SIGNING_SESSION_PSU_CANCELLED": "The signing was cancelled. Try again without cancelling.",
     "provider_SIGNING_UNSUCCESSFUL": "The signing was unsuccessful. Try again.",
-    "provider_SCA_FAILED": "The bank ended the signing without giving a reason. If you ran out of time, you can try again. If BankID never opened, check in the online bank that you have the right to sign payments from the account.",
+    "provider_SCA_FAILED": "The bank ended the signing without giving a reason. If you ran out of time, you can try again. If BankID never opened, check the payee's details and that you have the right to sign payments from the account.",
     "provider_AUTHENTICATION_SESSION_EXPIRED": "The BankID login at the bank expired: you have about 30 seconds. Try again.",
     "provider_AUTHENTICATION_SESSION_PSU_CANCELLED": "The BankID login was cancelled. Try again without cancelling.",
     "provider_AUTHENTICATION_SESSION_ONGOING": "Another BankID login is already in progress at the bank. Wait a few minutes and try again.",
