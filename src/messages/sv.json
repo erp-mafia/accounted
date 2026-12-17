@@ -18288,6 +18288,7 @@
     "no_transactions": "Inga transaktioner ännu. Synkronisera för att hämta skattekontot.",
     "chip_not_booked": "Ej bokförd",
     "chip_in_opening_balance": "ingår i ingående balans",
+    "linked_automatically": "kopplad automatiskt",
     "band_not_booked_count": "{count, plural, one {1 ej bokförd} other {# ej bokförda}}",
     "interest_from": "ränta fr.o.m. {date}",
     "chip_possible_duplicate": "Möjlig dublett av {voucher}",
