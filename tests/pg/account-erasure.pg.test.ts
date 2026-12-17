@@ -210,6 +210,7 @@ const RETAINED = new Set([
   'articles.user_id',
   'customers.user_id',
   'invoice_deliveries.user_id',
+  'invoice_inbox_items.handled_by', // Who marked a letter the inflow sorter made a task Klar; kept with the item.
   'invoice_inbox_items.user_id',
   'invoice_payments.user_id',
   'invoice_reminders.user_id',

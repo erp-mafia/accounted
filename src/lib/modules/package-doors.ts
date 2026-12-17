@@ -559,6 +559,11 @@ const RECEIPTS_AND_DOCUMENTS: PackageDoors = {
     'POST /api/inkorg/items/remove',
     // The removal undone: the item the inbox held comes back.
     'POST /api/inkorg/items/restore',
+    // The inflow sorter's two person decisions on an item already in the
+    // inbox: putting back what it linked or made a task, and a task's Klar.
+    // Both act on what the inbox holds; neither starts anything.
+    'POST /api/inkorg/items/:id/return',
+    'POST /api/inkorg/items/:id/handled',
     'DELETE /api/extensions/ext/mail/connections',
     'POST /api/extensions/ext/whatsapp-inbox/link/default-company',
     'POST /api/extensions/ext/whatsapp-inbox/link/questions',

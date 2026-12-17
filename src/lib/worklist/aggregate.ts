@@ -18,6 +18,7 @@ import type { OpenSuggestion } from '@/lib/suggestions/types'
 import { isArkivBrainEnabled, isArkivSectionEnabled } from '@/lib/arkiv/flag'
 import { inboxHref, isInkorgV2Enabled } from '@/lib/inkorg/flag'
 import { isBookingScreenEnabled } from '@/lib/env/booking-screen-switch'
+import { isInflowSorterEnabled } from '@/lib/env/inflow-sorter-switch'
 import { inboxCompanionIds } from './inbox-companions'
 import {
   countAttestedToPayDue,
@@ -200,7 +201,7 @@ export async function getWorklistCounts(
   } = await watchCountFailures(companyId, () => Promise.all([
     countUnbookedTransactions(supabase, companyId),
     countUnbookedSkattekontoRows(supabase, companyId),
-    countInboxDocuments(supabase, companyId, { companionIds: inboxCompanionIds(supabase, companyId) }),
+    countInboxDocuments(supabase, companyId, { companionIds: inboxCompanionIds(supabase, companyId), sorter: isInflowSorterEnabled(companyId) }),
     options.suggestedMatches
       ? Promise.resolve(options.suggestedMatches).then((m) => m.length)
       : countSuggestedMatches(supabase, companyId),

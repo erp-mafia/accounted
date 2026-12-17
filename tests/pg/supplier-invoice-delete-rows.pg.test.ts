@@ -170,6 +170,7 @@ describe('deleting a supplier invoice', () => {
       'bokio_supplier_completion_entries.invoice_id': 'c', // a retry receipt, goes along
       'cash_forecast_rows.supplier_invoice_id': 'n',
       'counterparty_setoffs.supplier_invoice_id': 'c', // never deleted (guard): asked first
+      'invoice_inbox_items.concerns_supplier_invoice_id': 'n', // the inflow sorter's link: the item goes back to Inkommande
       'invoice_inbox_items.created_supplier_invoice_id': 'n',
       'kontantmetod_cutoff_entries.supplier_invoice_id': 'r', // asked first: SI_DELETE_HAS_BOOKING
       'payment_match_log.supplier_invoice_id': 'n', // immutable (trigger): asked first

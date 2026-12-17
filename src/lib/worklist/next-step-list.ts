@@ -6,6 +6,9 @@
  *   - Svara: a question only the person can answer. An open question of the
  *     question list (Frågor), and a document the Inkorg asks who paid
  *     (focusDecision's who_paid);
+ *   - Hantera: a letter the inflow sorter made a task (lib/intake/sorter.ts),
+ *     until the person marks it Klar: read, handled outside the books, never
+ *     booked from here;
  *   - Betala: a supplier invoice that waits to be paid (waitsToBePaid, the
  *     Att betala tab's own read) and an unpaid invoice in the Inkorg
  *     (invoice_paid); overdue by isOverduePayable and the Inkorg's own
@@ -52,13 +55,14 @@
  */
 import type { ToBookBankRow, ToBookRow } from '@/lib/bookkeeping/to-book'
 import { isOverduePayable } from '@/lib/bookkeeping/supplier-invoice-rest-status'
-import { itemStage } from '@/lib/documents/inbox-item-state'
+import { isInboxItemUnbooked, itemStage } from '@/lib/documents/inbox-item-state'
+import { openTask } from '@/lib/intake/sorted-place'
 import { focusDecision, rowStatus, type DecisionQuestion } from '@/lib/inkorg/decision'
 import { itemHeadline, stillInInbox, type InkorgItem } from '@/lib/inkorg/items'
 import { claimedTransactionIds } from '@/lib/pending-operations/claimed-rows'
 
 /** The groups, in the order the list runs them. */
-export const NEXT_STEP_GROUPS = ['svara', 'betala', 'koppla', 'bokfor', 'hitta', 'godkann'] as const
+export const NEXT_STEP_GROUPS = ['svara', 'hantera', 'betala', 'koppla', 'bokfor', 'hitta', 'godkann'] as const
 export type NextStepGroup = (typeof NEXT_STEP_GROUPS)[number]
 
 /** Where a row goes: a group, or På väg at the foot, where nothing waits for the person. */
@@ -70,6 +74,8 @@ export type NextStepSubject =
   | { kind: 'to_book'; row: ToBookRow }
   /** A document the Inkorg is still reading. */
   | { kind: 'reading'; inboxItemId: string }
+  /** A letter the inflow sorter made a task: its file is opened to read it, Klar clears it. */
+  | { kind: 'task'; inboxItemId: string; documentId: string | null }
   | {
       kind: 'supplier_invoice'
       supplierInvoiceId: string
@@ -371,6 +377,23 @@ export function buildNextStepList(sources: NextStepSources): NextStepList {
         { due_date: invoice.dueDate, remaining_amount: invoice.remaining, is_credit_note: invoice.isCreditNote },
         sources.today,
       ),
+      exact: false,
+      takenIn: [],
+    })
+  }
+
+  // A letter to handle, until Klar: the sorter's task (never one of Att bokföra's rows, never in the Inkorg's queues).
+  for (const item of sources.inboxItems) {
+    if (!openTask(item) || !isInboxItemUnbooked(item)) continue
+    const head = itemHeadline(item)
+    rows.push({
+      key: `task:${item.id}`,
+      place: 'hantera',
+      subject: { kind: 'task', inboxItemId: item.id, documentId: item.document_id },
+      date: head.documentDate ?? item.created_at.slice(0, 10),
+      name: head.name ?? item.email_from?.trim() ?? '',
+      figure: NO_FIGURE,
+      overdue: false,
       exact: false,
       takenIn: [],
     })

@@ -24,6 +24,7 @@ import { isBookingScreenEnabled } from '@/lib/env/booking-screen-switch'
 import { commitmentsEnabledFor, commitmentsRollout } from '@/lib/env/commitments-switch'
 import { isCompanyQuestionsEnabled } from '@/lib/env/company-questions-switch'
 import { isInboxSupplierInvoiceProposalsEnabled } from '@/lib/env/inbox-supplier-invoice-proposals-switch'
+import { isInflowSorterEnabled } from '@/lib/env/inflow-sorter-switch'
 import { lossCarryforwardEnabledFor } from '@/lib/env/loss-carryforward-switch'
 import { isSalaryExtraRunsEnabled } from '@/lib/env/salary-extra-runs-switch'
 import { isSupplierPaymentAutoBookEnabled } from '@/lib/env/supplier-payment-auto-book-switch'
@@ -63,6 +64,7 @@ beforeEach(() => {
     'QUESTION_REPLY_READER_COMPANY_IDS', 'ANNUAL_REPORT_FLOW_COMPANY_IDS', 'NEXT_PUBLIC_SELF_HOSTED',
     'K3_ARSREDOVISNING_COMPANY_IDS', 'NEXT_PUBLIC_K3_ARSREDOVISNING_ENABLED', 'NEXT_PUBLIC_K3_IXBRL_ENABLED',
     'INCOME_TAX_FILING_COMPANY_IDS',
+    'INFLOW_SORTER_COMPANY_IDS',
   ]) {
     vi.stubEnv(name, '')
   }
@@ -191,5 +193,33 @@ describe('with the table empty', () => {
   it('shows the Agenter page outside Vercel production when its variable is unset', () => {
     vi.stubEnv('VERCEL_ENV', 'preview')
     expect(isAgentsPageEnabled(OFF)).toBe(true)
+  })
+})
+
+describe('the inflow sorter', () => {
+  const rows = (...keys: CompanyFeatureKey[]) => setCompanyFeatureRows(keys.map((feature_key) => ({ company_id: ON, feature_key })))
+
+  it('is on for a company switched on, only where Att göra and its booking screen are too', () => {
+    rows('inflow_sorter', 'att_gora_list', 'booking_screen')
+    expect(isInflowSorterEnabled(ON)).toBe(true)
+    expect(isInflowSorterEnabled(OFF)).toBe(false)
+  })
+
+  it('hides nothing where the screens it moves items into are off', () => {
+    rows('inflow_sorter')
+    expect(isInflowSorterEnabled(ON)).toBe(false)
+    rows('inflow_sorter', 'booking_screen')
+    expect(isInflowSorterEnabled(ON)).toBe(false)
+    rows('inflow_sorter', 'att_gora_list')
+    expect(isInflowSorterEnabled(ON)).toBe(false)
+  })
+
+  it('rolls out to named companies only, never to everyone at once', () => {
+    rows('att_gora_list', 'booking_screen')
+    vi.stubEnv('INFLOW_SORTER_COMPANY_IDS', '*')
+    expect(isInflowSorterEnabled(ON)).toBe(false)
+    vi.stubEnv('INFLOW_SORTER_COMPANY_IDS', ON)
+    expect(isInflowSorterEnabled(ON)).toBe(true)
+    expect(isInflowSorterEnabled(OFF)).toBe(false)
   })
 })

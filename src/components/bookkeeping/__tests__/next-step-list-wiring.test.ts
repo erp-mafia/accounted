@@ -56,9 +56,21 @@ describe('clearing a row', () => {
     expect(LIST).toContain('action: removed && putBack ? undoRemoval([inboxItemId]) : undefined,')
   })
 
+  it("marks a letter the inflow sorter made a task Klar through its own door, with Ångra, and only for whoever may write", () => {
+    expect(LIST).toContain("fetch(`/api/inkorg/items/${inboxItemId}/handled`, {")
+    expect(LIST).toContain('body: JSON.stringify({ handled }),')
+    expect(LIST).toContain('<ToastAction altText={t(\'undo\')} onClick={() => void setHandled(id, false)}>')
+    expect(LIST).toContain('{canWrite && (')
+  })
+
+  it("puts a mis-sorted letter back in Inkommande through the sorter's own door", () => {
+    expect(LIST).toContain('fetch(`/api/inkorg/items/${row.subject.inboxItemId}/return`, {')
+    expect(LIST).toContain("body: JSON.stringify({ from: 'task' }),")
+  })
+
   it('writes nothing else', () => {
     const writes = [...LIST.matchAll(/method: '(POST|DELETE|PATCH|PUT)'/g)].map((m) => m[1])
-    expect(writes).toEqual(['POST', 'DELETE'])
+    expect(writes).toEqual(['POST', 'DELETE', 'POST', 'POST'])
     expect(HOOK).not.toMatch(/method:/)
   })
 })
