@@ -93,7 +93,7 @@ export async function customerMatchExpectedLines(
       return null
     }
     const useCashEntry = !invoiceAlreadyBooked && accountingMethod === 'cash' && isFullyPaid
-    const paymentAccount = await resolveSettlementAccount(supabase, companyId, transaction.cash_account_id ?? null, log)
+    const paymentAccount = await resolveSettlementAccount(supabase, companyId, transaction.cash_account_id ?? null, log, txCurrency)
 
     let lines: CreateJournalEntryLineInput[]
     if (useCashEntry) {

@@ -162,6 +162,7 @@ export const GET = withRouteContext(
       companyId!,
       transaction.cash_account_id,
       log,
+      transaction.currency,
     )
 
     // Cross-currency FX preview. When tx.currency !== invoice.currency we fetch

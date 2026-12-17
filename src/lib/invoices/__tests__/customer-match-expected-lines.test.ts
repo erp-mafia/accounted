@@ -213,6 +213,11 @@ describe('customerMatchExpectedLines: the preview is what the approval posts', (
     expect(mockSettlementAccount.mock.calls[0]![2]).toBe('ca-2')
   })
 
+  it('the account is looked up in the row\'s own currency', async () => {
+    await preview({ row: { currency: 'EUR', exchange_rate: 11.5, amount_sek: 17250 }, invoice: { currency: 'EUR', exchange_rate: 11.5 } })
+    expect(mockSettlementAccount.mock.calls[0]![4]).toBe('EUR')
+  })
+
   it('kontantmetoden, an invoice never booked, paid in full: revenue and moms, no 1510', async () => {
     const w: World = {
       invoice: { journal_entry_id: null, vat_treatment: 'standard_25', vat_rate: 25 },
