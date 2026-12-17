@@ -89,6 +89,11 @@ describe('POST /api/byra/tasks/rules', () => {
       body({ month_day: 15 }),
       body({ cadence: 'monthly', weekday: null }),
       body({ cadence: 'monthly', weekday: null, month_day: 32 }),
+      body({ cadence: 'monthly', weekday: null, month_day: 12, month: 2 }),
+      body({ cadence: 'quarterly', weekday: null, month_day: 12 }),
+      body({ cadence: 'quarterly', month_day: 12, month: 2 }),
+      body({ cadence: 'yearly', weekday: null, month: 3 }),
+      body({ cadence: 'yearly', weekday: null, month_day: 31, month: 13 }),
       body({ assignee_user_id: undefined }),
       body({ note: 'x'.repeat(2001) }),
     ]) {
@@ -135,6 +140,7 @@ describe('POST /api/byra/tasks/rules', () => {
         cadence: 'weekly',
         weekday: 4,
         month_day: null,
+        month: null,
         assignee_user_id: OWNER,
         // Who created it: on a session the database records the signed-in user itself.
         created_by: OWNER,
@@ -170,6 +176,17 @@ describe('POST /api/byra/tasks/rules', () => {
       expect.objectContaining({ cadence: 'monthly', weekday: null, month_day: 15, note: 'Skicka före lunch' }),
       expect.objectContaining({ company_id: BETA }),
     ])
+  })
+
+  it('a quarterly task is kept as the first of its months, a yearly one names its month', async () => {
+    const sent = async (extra: Record<string, unknown>) => {
+      session.calls.length = 0
+      const { status } = await parseJsonResponse(await POST(request(body({ company_ids: [ALFA], weekday: null, ...extra })), params))
+      expect(status).toBe(201)
+      return (session.payloads('byra_task_rules', 'insert')[0] as Array<Record<string, unknown>>)[0]
+    }
+    expect(await sent({ cadence: 'quarterly', month: 5, month_day: 12 })).toMatchObject({ cadence: 'quarterly', weekday: null, month: 2, month_day: 12 })
+    expect(await sent({ cadence: 'yearly', month: 5, month_day: 12 })).toMatchObject({ cadence: 'yearly', weekday: null, month: 5, month_day: 12 })
   })
 
   it('answers 503 while the tables are not there yet', async () => {

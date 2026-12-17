@@ -7,6 +7,7 @@ vi.mock('@/lib/clients/fetch-client-overview', () => ({ getByraMembership: (...a
 vi.mock('@/lib/attribution/person-names', () => ({ resolvePersonNames: (...a: unknown[]) => mocks.names(...a) }))
 
 import { loadByraTasksForAgent, loadByraTasksPage, requestedWeekStart } from '../load'
+import { tickWindow } from '../week'
 
 const session = createTableMockSupabase()
 const service = { from: vi.fn() }
@@ -19,6 +20,7 @@ const RULE = {
   cadence: 'weekly',
   weekday: 4,
   month_day: null,
+  month: null,
   assignee_user_id: 'u-johan',
   starts_on: '2026-01-01',
   ended_on: null,
@@ -96,6 +98,26 @@ describe('loadByraTasksPage', () => {
     await load('2099-03-04')
     expect(session.findCall('byra_task_completions', 'gte')).toEqual(['occurrence_date', '2099-03-02'])
     expect(session.findCall('byra_task_completions', 'lte')).toEqual(['occurrence_date', '2099-03-08'])
+  })
+
+  it('reads the ticks of a yearly rule a year back on the current week, and of no other rule', async () => {
+    session.setTable('byra_task_rules', (chain) =>
+      chain.some((c) => c.method === 'is' && c.args[0] === 'ended_on')
+        ? { data: [RULE, { ...RULE, id: 'r-year', cadence: 'yearly', weekday: null, month: 3, month_day: 31 }] }
+        : { data: [] },
+    )
+    const current = (await load())!
+    const [shownFrom, yearlyFrom] = session.findCalls('byra_task_completions', 'gte').map(([, day]) => day as string)
+    expect(yearlyFrom).toBe(tickWindow(current.week.weekStart, current.today).yearlyFrom)
+    expect(session.findCall('byra_task_completions', 'lt')).toEqual(['occurrence_date', shownFrom])
+    expect(session.findCalls('byra_task_completions', 'in')).toEqual([
+      ['company_id', ['c-beta', 'c-alfa']],
+      ['rule_id', ['r-year']],
+    ])
+
+    session.calls.length = 0
+    await load('2099-03-04')
+    expect(session.findCalls('byra_task_completions', 'gte')).toHaveLength(1)
   })
 
   it('answers no tasks, not an error, while the tables are not there yet', async () => {

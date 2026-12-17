@@ -1,5 +1,5 @@
 /**
- * Dates of the Uppgifter page in the person's language: weekday names, day
+ * Dates of the Uppgifter page in the person's language: weekday and month names, day
  * headings, the week's range and when a task was ticked. Calendar dates
  * (YYYY-MM-DD) are read in UTC, so no zone moves a day; a tick's time is the
  * Swedish clock's.
@@ -21,6 +21,8 @@ function inBothLanguages(options: Intl.DateTimeFormatOptions): (locale: string) 
 }
 
 const WEEKDAY = inBothLanguages({ weekday: 'long', timeZone: 'UTC' })
+const MONTH = inBothLanguages({ month: 'long', timeZone: 'UTC' })
+const SHORT_MONTH = inBothLanguages({ month: 'short', timeZone: 'UTC' })
 const DAY_HEADING = inBothLanguages({ weekday: 'long', day: 'numeric', month: 'short', timeZone: 'UTC' })
 const SHORT_DATE = inBothLanguages({ day: 'numeric', month: 'short', timeZone: 'UTC' })
 const TICKED_AT = inBothLanguages({
@@ -39,6 +41,16 @@ export const capitalize = (text: string) => text.charAt(0).toLocaleUpperCase() +
 /** The name of ISO weekday 1 (Monday) to 7 (Sunday): "torsdag", "Thursday". */
 export function weekdayName(weekday: number, locale: string): string {
   return WEEKDAY(locale).format(utcDay(addDaysIso(A_MONDAY, weekday - 1)))
+}
+
+/** The name of month 1 (January) to 12 (December): "februari", "February". */
+export function monthName(month: number, locale: string): string {
+  return MONTH(locale).format(utcDay(`2026-${String(month).padStart(2, '0')}-01`))
+}
+
+/** Its short name, without the full stop Swedish writes: "feb", "Feb". */
+export function shortMonthName(month: number, locale: string): string {
+  return SHORT_MONTH(locale).format(utcDay(`2026-${String(month).padStart(2, '0')}-01`)).replace('.', '')
 }
 
 /** A day's heading: "Torsdag 26 nov.", "Thursday 26 Nov". */
