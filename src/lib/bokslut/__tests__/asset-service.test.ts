@@ -1,15 +1,15 @@
 
 import { describe, it, expect, vi } from 'vitest'
 import {
+  AssetAccountsNotDistinctError,
   AssetCorrectionBlockedError,
-  BAS_RANGES_BY_CATEGORY,
   DEFAULT_ACCOUNTS_BY_CATEGORY,
   createAsset,
   defaultAccountsForCategory,
   disposalAccounts,
-  inBasRange,
   updateAsset,
 } from '../assets/asset-service'
+import { BAS_RANGES_BY_CATEGORY, inBasRange } from '../assets/asset-account-ranges'
 import { CreateAssetSchema } from '../assets/asset-api'
 import { getBASReference } from '@/lib/bookkeeping/bas-reference'
 import type { AccountingFramework, Asset, AssetCategory } from '@/types'
@@ -540,6 +540,17 @@ describe('updateAsset: acquisition-basis correction guard', () => {
     })
   })
 
+  it('refuses moving the accumulated account onto the asset account with a registered code', async () => {
+    const { supabase, captured } = mockForUpdate(
+      makeAssetRow({ category: 'equipment', bas_asset_account: '1220', bas_accumulated_account: '1229', bas_expense_account: '7832' }),
+      { postedCount: 0 },
+    )
+    await expect(
+      updateAsset(asSupabase(supabase), 'co', 'asset-1', { bas_accumulated_account: '1220' }),
+    ).rejects.toBeInstanceOf(AssetAccountsNotDistinctError)
+    expect(captured.update).toBeNull()
+  })
+
   it('ends own development when the asset leaves 101x, and leaves it alone otherwise', async () => {
     const off = mockForUpdate(
       makeAssetRow({ category: 'immaterial', bas_asset_account: '1010', bas_accumulated_account: '1019', bas_expense_account: '7810', own_development: true }),
@@ -688,6 +699,40 @@ describe('createAsset: framework-aware immaterial defaults', () => {
     const merged = mockForCreate({ accountingFramework: 'k2' })
     await createAsset(asSupabase(merged.supabase), 'co', 'user-1', { ...baseInput, acquisition_type: 'merger' })
     expect(merged.captured.insert).toMatchObject({ acquisition_type: 'merger' })
+  })
+
+  it('refuses an account chosen for the cost that is the default of its accumulated depreciation', async () => {
+    // Only the cost account was chosen: the accumulated account is the
+    // category default, and the stored row would carry both on one account.
+    const equipment = mockForCreate({ accountingFramework: 'k2' })
+    await expect(
+      createAsset(asSupabase(equipment.supabase), 'co', 'user-1', {
+        ...baseInput,
+        category: 'equipment',
+        bas_asset_account: '1229',
+      }),
+    ).rejects.toBeInstanceOf(AssetAccountsNotDistinctError)
+    expect(equipment.captured.insert).toBeNull()
+
+    const immaterial = mockForCreate({ accountingFramework: 'k2' })
+    await expect(
+      createAsset(asSupabase(immaterial.supabase), 'co', 'user-1', { ...baseInput, bas_asset_account: '1099' }),
+    ).rejects.toBeInstanceOf(AssetAccountsNotDistinctError)
+    expect(immaterial.captured.insert).toBeNull()
+
+    const apart = mockForCreate({ accountingFramework: 'k2' })
+    await createAsset(asSupabase(apart.supabase), 'co', 'user-1', {
+      ...baseInput,
+      category: 'equipment',
+      bas_asset_account: '1230',
+      bas_accumulated_account: '1239',
+      bas_expense_account: '7833',
+    })
+    expect(apart.captured.insert).toMatchObject({
+      bas_asset_account: '1230',
+      bas_accumulated_account: '1239',
+      bas_expense_account: '7833',
+    })
   })
 
   it('books a K2 company immaterial asset on the acquired pair 1090/1099', async () => {

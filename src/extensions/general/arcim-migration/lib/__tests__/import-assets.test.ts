@@ -222,6 +222,14 @@ describe('mapFortnoxAsset', () => {
     expect(mapped.input.bas_expense_account).toBeUndefined()
   })
 
+  it('leaves the accumulated account to the category when the type writes off on the asset account', () => {
+    const type: FortnoxAssetType = { ...EQUIPMENT_TYPE, AccountDepreciation: EQUIPMENT_TYPE.AccountAsset }
+    const mapped = mapFortnoxAsset(LAPTOP, type)
+    if (!('input' in mapped)) throw new Error('expected mapped input')
+    expect(mapped.input.bas_asset_account).toBe(String(EQUIPMENT_TYPE.AccountAsset))
+    expect(mapped.input.bas_accumulated_account).toBeUndefined()
+  })
+
   it('reports assets without value or date as unsupported', () => {
     expect(mapFortnoxAsset({ ...LAPTOP, AcquisitionValue: 0 }, EQUIPMENT_TYPE)).toEqual({
       reason: 'unsupported',

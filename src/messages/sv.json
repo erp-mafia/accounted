@@ -3638,6 +3638,25 @@
       "help": "Den tid som återstår av tillgångens avskrivningstid från dagen den kom in, inte hela tiden från att den en gång anskaffades. Det som inte redan är avskrivet skrivs av linjärt över den.",
       "error": "Ange återstående avskrivningstid i hela månader (minst 1)."
     },
+    "accounts": {
+      "disclosure": "Välj egna konton",
+      "disclosure_edit": "Konton: {accounts}",
+      "title": "Konton",
+      "hint": "Lämna ett fält tomt för standardkontot. Ett BAS-konto som saknas i kontoplanen läggs till när du sparar.",
+      "asset_label": "Tillgångskonto",
+      "accumulated_label": "Ackumulerade avskrivningar",
+      "expense_label": "Avskrivningar",
+      "range": "Konto {from}-{to}",
+      "default_placeholder": "Standardkonto",
+      "not_activated": "Läggs till när du sparar",
+      "use_defaults": "Använd standardkontona",
+      "undo": "Ångra ändringen av kontona",
+      "error_range": "{label}: välj ett konto mellan {from} och {to}.",
+      "error_same": "Tillgångskonto och ackumulerade avskrivningar måste vara olika konton.",
+      "error_pair": "Välj både tillgångskonto och ackumulerade avskrivningar, eller lämna båda tomma för standardkontona.",
+      "error_partial": "Byter du kategori, välj alla tre konton eller lämna alla tomma för den nya kategorins standardkonton.",
+      "locked": "Kontona kan inte ändras när registret har bokfört på dem: en avskrivning, en utbytt komponent eller en avyttring."
+    },
     "opening": {
       "title": "Redan avskrivet (flytt från annat system)",
       "title_taken_over": "Redan avskrivet (följde med tillgången)",
