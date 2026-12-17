@@ -189,6 +189,7 @@ export const reportsInk2 = defineOperation({
           ink2r: { '7251': 250000, '7410': 1200000 },
           ink2s: { '7650': 146000, '7651': 38200, '7670': 184200 },
           totals: { totalAssets: 910000, totalEquityLiabilities: 910000, operatingResult: 190000, aretsResultat: 146000 },
+          resultWithOre: 145998.35,
           warnings: [],
           sru_file: { download: '/api/v1/companies/…/reports/ink2/sru?period_id=7c2b…', content_type: 'application/zip', files: ['INFO.SRU', 'BLANKETTER.SRU'] },
         },
@@ -210,6 +211,9 @@ export const reportsInk2 = defineOperation({
         operatingResult: z.number(),
         aretsResultat: z.number(),
       }),
+      resultWithOre: z
+        .number()
+        .describe('Årets resultat in the books, with its öre: what konto 2099 must hold in a closed year. totals.aretsResultat is the filed figure, whose rows each drop their öre.'),
       companyInfo: CompanyInfo,
       warnings: z.array(z.string()),
       sru_file: SruFileRef,
@@ -262,6 +266,7 @@ export const reportsNeBilaga = defineOperation({
         data: {
           fiscalYear: { fiscal_period_id: '7c2b…', name: '2025', start: '2025-01-01', end: '2025-12-31', isClosed: true },
           rutor: { R1: 480000, R2: 0, R3: 0, R4: 0, R5: 120000, R6: 95000, R7: 0, R8: 0, R9: 0, R10: 12000, R11: 253000 },
+          resultWithOre: 252998.4,
           balans: { B4: 36000, B7: 40000, B9: 210000, B10: 238000, B16: 48000 },
           companyInfo: { companyName: 'Anna Svensson Konsult', orgNumber: '19800101-XXXX', entityType: 'enskild_firma', addressLine1: null, postalCode: null, city: null, email: null },
           warnings: [],
@@ -276,6 +281,7 @@ export const reportsNeBilaga = defineOperation({
     .object({
       fiscalYear: FiscalYear,
       rutor: z.record(z.string(), z.number()),
+      resultWithOre: z.number().describe('R11 with the öre that R1-R10 each drop.'),
       balans: z.record(z.string(), z.number()),
       breakdown: Breakdown,
       companyInfo: CompanyInfo,

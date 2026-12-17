@@ -57,6 +57,9 @@ import { Ink2SruBlockedError } from '../sru-generator'
 
 const COMPANY_ID = 'company-1'
 const PERIOD_ID = 'period-1'
+
+/** The texts with ordinary spaces where an amount has no-break ones. */
+const plain = (texts: string[]) => texts.map((text) => text.replace(/\u00a0/g, ' '))
 const CLOSING_ENTRY_ID = 'closing-entry-1'
 
 /** Build a trial balance row from a debit-positive balance. */
@@ -1099,7 +1102,22 @@ describe('generateINK2Declaration: result moved into equity outside our year-end
     )
 
     expect(result.totals.totalEquityLiabilities).toBe(612_000)
-    expect(result.warnings.some((w) => w.includes('441000 kr av årets resultat finns kvar'))).toBe(true)
+    expect(plain(result.warnings)).toContainEqual(expect.stringContaining('441 000,00 kr finns kvar på resultatkontona'))
+  })
+
+  it('warns when a closed year has the whole result left there, as one closed in a previous system can', async () => {
+    stubTrialBalances(PRE_CLOSING_ROWS, PRE_CLOSING_ROWS)
+
+    const result = await generateINK2Declaration(
+      anySupabase(makeSupabase({ closingEntryId: null, isClosed: true })),
+      COMPANY_ID,
+      PERIOD_ID,
+    )
+
+    // 7302 as filed lacks the result; the page's total has it added.
+    expect(result.ink2r['7302']).toBe(0)
+    expect(result.totals.totalEquityLiabilities).toBe(612_000)
+    expect(plain(result.warnings)).toContainEqual(expect.stringContaining('442 000,00 kr finns kvar på resultatkontona'))
   })
 
   // One verifikat on the last day books the tax and moves the result:
@@ -1649,6 +1667,86 @@ describe('generateINK2Declaration: the SRU file is refused when the form does no
 
     expect(result.sruBlockers).toEqual([])
     expect(generateSRUSubmission(result).blanketterSru).toContain('#UPPGIFT 7104')
+  })
+
+  // Every row of the form drops its own öre. These books tie to the öre, but
+  // the rows add up to a result 5 kr and a balance sheet 4 kr from them.
+  describe('books with öre in many rows', () => {
+    const RESULT = 316_995.5
+    const PRE_CLOSING_ORE: Record<string, number> = {
+      '1220': 40_000.9, '1460': 10_000.9, '1510': 60_000.9, '1790': 5_000.9, '1930': 301_991.9,
+      '2081': -25_000, '2440': -15_000, '2512': -60_000,
+      '3001': -700_000, '4010': 100_000.9, '5010': 100_000.9, '7010': 100_000.9, '7832': 20_000.9, '8410': 3_000.9, '8910': 60_000,
+    }
+    const rowsOf = (balances: Record<string, number>) =>
+      Object.entries(balances).map(([account, balance]) => row(account, `Konto ${account}`, balance))
+    const closedBooks = (changes: Record<string, number> = {}) =>
+      rowsOf({
+        ...Object.fromEntries(Object.entries(PRE_CLOSING_ORE).map(([account, balance]) => [account, account < '3' ? balance : 0])),
+        '2099': -RESULT,
+        ...changes,
+      })
+
+    it('files a closed year, its rows and sums as before', async () => {
+      stubTrialBalances(closedBooks(), rowsOf(PRE_CLOSING_ORE))
+
+      const result = await generateINK2Declaration(anySupabase(makeSupabase()), COMPANY_ID, PERIOD_ID)
+
+      expect(result.sruBlockers).toEqual([])
+      expect(result.warnings.filter((w) => /inte i balans|stämmer inte med det bokförda resultatet/.test(w))).toEqual([])
+      expect(result.ink2r['7450']).toBe(317_000)
+      expect(result.totals).toMatchObject({ totalAssets: 416_991, totalEquityLiabilities: 416_995, aretsResultat: 317_000 })
+      expect(result.resultWithOre).toBe(RESULT)
+    })
+
+    it('files a year whose tax and result transfer are one verifikat, which both views hold', async () => {
+      const oneVoucher = rowsOf({ ...PRE_CLOSING_ORE, '2099': -RESULT, '8999': RESULT })
+      stubTrialBalances(oneVoucher, oneVoucher)
+
+      const result = await generateINK2Declaration(anySupabase(makeSupabase({ closingEntryId: null })), COMPANY_ID, PERIOD_ID)
+
+      expect(result.sruBlockers).toEqual([])
+      expect(result.totals).toMatchObject({ totalAssets: 416_991, totalEquityLiabilities: 416_995, aretsResultat: 317_000 })
+    })
+
+    it('files an open year, whose result is still on the result accounts', async () => {
+      stubTrialBalances(rowsOf(PRE_CLOSING_ORE), rowsOf(PRE_CLOSING_ORE))
+
+      const result = await generateINK2Declaration(
+        anySupabase(makeSupabase({ closingEntryId: null, isClosed: false })),
+        COMPANY_ID,
+        PERIOD_ID,
+      )
+
+      expect(result.sruBlockers).toEqual([])
+      expect(result.totals).toMatchObject({ totalAssets: 416_991, totalEquityLiabilities: 417_000 })
+    })
+
+    it.each([
+      ['3 kr less', -3, '316 992,50 kr). Differensen är 3,00 kr'],
+      // What the form says in whole kronor: the dropped öre hid this one.
+      ['4,50 kr more', 4.5, '317 000,00 kr). Differensen är 4,50 kr'],
+    ])('refuses a 2099 that holds %s than the result, and says by how much', async (_difference, difference, booked) => {
+      // 2091 takes the difference, so the balance sheet ties and only the result does not.
+      stubTrialBalances(closedBooks({ '2099': -(RESULT + difference), '2091': difference }), rowsOf(PRE_CLOSING_ORE))
+
+      const result = await generateINK2Declaration(anySupabase(makeSupabase()), COMPANY_ID, PERIOD_ID)
+
+      expect(result.ink2r['7450']).toBe(317_000)
+      expect(plain(result.sruBlockers)).toEqual([
+        expect.stringContaining(`(316 995,50 kr) stämmer inte med det bokförda resultatet på konto 2099 (${booked}`),
+      ])
+    })
+
+    it('refuses a balance sheet that is 3 kr apart, and names the difference in the books', async () => {
+      stubTrialBalances(closedBooks({ '1930': 301_994.9 }), rowsOf({ ...PRE_CLOSING_ORE, '1930': 301_994.9 }))
+
+      const result = await generateINK2Declaration(anySupabase(makeSupabase()), COMPANY_ID, PERIOD_ID)
+
+      expect(plain(result.sruBlockers)).toEqual([
+        'Balansräkningen är inte i balans. Tillgångar: 416 998,50 kr, eget kapital och skulder: 416 995,50 kr. Differensen är 3,00 kr, före avrundning till hela kronor.',
+      ])
+    })
   })
 })
 

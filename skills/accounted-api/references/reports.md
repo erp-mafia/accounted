@@ -2660,6 +2660,7 @@ Response `200`:
     ink2s: Record<string, number | string>,
     breakdown: Record<string, { accounts: { accountNumber: string, accountName: string, amount: number }[], total: number }>,
     totals: { totalAssets: number, totalEquityLiabilities: number, operatingResult: number, aretsResultat: number },
+    resultWithOre: number,
     companyInfo: { companyName: string, orgNumber: string | null, entityType: string, addressLine1: string | null, postalCode: string | null, city: string | null, email: string | null },
     warnings: string[],
     sru_file: { download: string, content_type: "application/zip", files: string[] }
@@ -2708,6 +2709,7 @@ Example response `200`:
       "operatingResult": 190000,
       "aretsResultat": 146000
     },
+    "resultWithOre": 145998.35,
     "warnings": [],
     "sru_file": {
       "download": "/api/v1/companies/…/reports/ink2/sru?period_id=7c2b…",
@@ -3153,6 +3155,7 @@ Response `200`:
   data: {
     fiscalYear: { fiscal_period_id: string, name: string, start: string, end: string, isClosed: boolean },
     rutor: Record<string, number>,
+    resultWithOre: number,
     balans: Record<string, number>,
     breakdown: Record<string, { accounts: { accountNumber: string, accountName: string, amount: number }[], total: number }>,
     companyInfo: { companyName: string, orgNumber: string | null, entityType: string, addressLine1: string | null, postalCode: string | null, city: string | null, email: string | null },
@@ -3195,6 +3198,7 @@ Example response `200`:
       "R10": 12000,
       "R11": 253000
     },
+    "resultWithOre": 252998.4,
     "balans": {
       "B4": 36000,
       "B7": 40000,

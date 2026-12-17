@@ -62,6 +62,7 @@ function makeDeclaration() {
     },
     breakdown: {},
     totals: { totalAssets: 0, totalEquityLiabilities: 0, operatingResult: 0, aretsResultat: 442_000 },
+    resultWithOre: 442_000,
     arsredovisningUpplysningar: { uppdragstagare: null, revision: null },
     confirmedFigures: [],
     companyInfo: {
