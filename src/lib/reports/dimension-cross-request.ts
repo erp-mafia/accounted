@@ -3,7 +3,7 @@ import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import { parseReportDateRange, type DateRange } from '@/lib/reports/date-range'
 import { DimensionCrossNotReadyError, dimensionCrossAxesError, type DimensionCrossAxes } from './dimension-cross'
 import type { RouteContext } from '@/lib/api/with-route-context'
-import { requireFiscalPeriod } from '@/lib/bookkeeping/fiscal-period-row'
+import { readReportPeriod } from '@/lib/reports/report-period'
 
 /**
  * The query every dashboard route of the dimension cross report takes:
@@ -33,13 +33,7 @@ export async function readDimensionCrossRequest(
   const invalid = dimensionCrossAxesError(axes)
   if (invalid) return { ok: false, response: NextResponse.json({ error: invalid }, { status: 400 }) }
 
-  const periodRead = await ctx.supabase
-    .from('fiscal_periods')
-    .select('period_start, period_end')
-    .eq('id', periodId)
-    .eq('company_id', ctx.companyId!)
-    .single()
-  const period = requireFiscalPeriod(periodRead)
+  const period = await readReportPeriod(ctx.supabase, ctx.companyId!, periodId)
   const parsed = parseReportDateRange(searchParams, period)
   if (!parsed.ok) return { ok: false, response: NextResponse.json({ error: parsed.error }, { status: 400 }) }
 

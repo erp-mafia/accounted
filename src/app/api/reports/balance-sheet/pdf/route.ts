@@ -6,7 +6,7 @@ import { parseReportDateRange } from '@/lib/reports/date-range'
 import type { CompanySettings } from '@/types'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
 import { fileResponse } from '@/lib/api/file-response'
-import { requireFiscalPeriod } from '@/lib/bookkeeping/fiscal-period-row'
+import { readReportPeriod } from '@/lib/reports/report-period'
 
 export const GET = withRouteContext('report.balance_sheet.pdf', async (request, { supabase, companyId }) => {
   const { searchParams } = new URL(request.url)
@@ -16,13 +16,8 @@ export const GET = withRouteContext('report.balance_sheet.pdf', async (request, 
     return NextResponse.json({ error: 'period_id is required' }, { status: 400 })
   }
 
-  const [periodRead, { data: companyRow }] = await Promise.all([
-    supabase
-      .from('fiscal_periods')
-      .select('period_start, period_end')
-      .eq('id', periodId)
-      .eq('company_id', companyId)
-      .single(),
+  const [period, { data: companyRow }] = await Promise.all([
+    readReportPeriod(supabase, companyId, periodId),
     supabase
       .from('company_settings')
       .select('*')
@@ -33,9 +28,6 @@ export const GET = withRouteContext('report.balance_sheet.pdf', async (request, 
   if (!companyRow) {
     return NextResponse.json({ error: 'Företagsinställningar saknas' }, { status: 404 })
   }
-  // An identifiable period is part of räkenskapsinformation (BFL 7 kap). Refuse
-  // to render a PDF that can't be archived with the period it refers to.
-  const period = requireFiscalPeriod(periodRead)
 
   const parsedRange = parseReportDateRange(searchParams, period)
   if (!parsedRange.ok) {

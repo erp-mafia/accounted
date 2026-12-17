@@ -121,13 +121,7 @@ export async function generateGeneralLedger(
       : undefined
 
   // Get fiscal period dates and opening_balance_entry_id
-  const periodRead = await supabase
-    .from('fiscal_periods')
-    .select('period_start, period_end, opening_balance_entry_id')
-    .eq('id', periodId)
-    .eq('company_id', companyId)
-    .single()
-  const period = requireFiscalPeriod(periodRead)
+  const period = await fetchLedgerPeriod(supabase, companyId, periodId)
 
   // ── Opening balances (IB) ──────────────────────────────────────
   const { balances: openingByAccount, obEntryId } = await getOpeningBalances(

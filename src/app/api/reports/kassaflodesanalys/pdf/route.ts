@@ -4,7 +4,7 @@ import { withRouteContext } from '@/lib/api/with-route-context'
 import type { CompanySettings } from '@/types'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
 import { fileResponse } from '@/lib/api/file-response'
-import { requireFiscalPeriod } from '@/lib/bookkeeping/fiscal-period-row'
+import { readReportPeriod } from '@/lib/reports/report-period'
 
 export const GET = withRouteContext('report.kassaflodesanalys.pdf', async (request, { supabase, companyId }) => {
   const { searchParams } = new URL(request.url)
@@ -14,13 +14,10 @@ export const GET = withRouteContext('report.kassaflodesanalys.pdf', async (reque
     return NextResponse.json({ error: 'period_id is required' }, { status: 400 })
   }
 
-  const [periodRead, { data: companyRow }] = await Promise.all([
-    supabase
-      .from('fiscal_periods')
-      .select('period_start, period_end')
-      .eq('id', periodId)
-      .eq('company_id', companyId)
-      .single(),
+  // An identifiable period is part of räkenskapsinformation (BFL 7 kap). Refuse
+  // to render a PDF that can't be archived with the period it refers to.
+  const [, { data: companyRow }] = await Promise.all([
+    readReportPeriod(supabase, companyId, periodId),
     supabase
       .from('company_settings')
       .select('*')
@@ -31,9 +28,6 @@ export const GET = withRouteContext('report.kassaflodesanalys.pdf', async (reque
   if (!companyRow) {
     return NextResponse.json({ error: 'Företagsinställningar saknas' }, { status: 404 })
   }
-  // An identifiable period is part of räkenskapsinformation (BFL 7 kap). Refuse
-  // to render a PDF that can't be archived with the period it refers to.
-  requireFiscalPeriod(periodRead)
 
   try {
     const report = await generateKassaflodesanalysWithStatement(supabase, companyId, periodId, { includePreviousYear: true })

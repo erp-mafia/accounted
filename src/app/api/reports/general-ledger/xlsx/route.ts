@@ -15,7 +15,7 @@ import {
 } from '@/lib/reports/xlsx-export'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
 import { fileResponse } from '@/lib/api/file-response'
-import { requireFiscalPeriod } from '@/lib/bookkeeping/fiscal-period-row'
+import { readReportPeriod } from '@/lib/reports/report-period'
 
 interface FlatRow {
   account_number: string
@@ -53,13 +53,7 @@ export const GET = withRouteContext('report.general_ledger.xlsx', async (request
   }
 
   // Validate the optional date sub-range against the fiscal period bounds.
-  const periodRead = await supabase
-    .from('fiscal_periods')
-    .select('period_start, period_end')
-    .eq('id', periodId)
-    .eq('company_id', companyId)
-    .single()
-  const period = requireFiscalPeriod(periodRead)
+  const period = await readReportPeriod(supabase, companyId, periodId)
 
   const parsed = parseReportDateRange(searchParams, period)
   if (!parsed.ok) {

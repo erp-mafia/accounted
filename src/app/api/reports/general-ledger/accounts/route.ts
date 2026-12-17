@@ -4,7 +4,7 @@ import { withRouteContext } from '@/lib/api/with-route-context'
 import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import { parseDimensionFilterParams } from '@/lib/reports/dimension-filter'
 import { parseReportDateRange } from '@/lib/reports/date-range'
-import { requireFiscalPeriod } from '@/lib/bookkeeping/fiscal-period-row'
+import { readReportPeriod } from '@/lib/reports/report-period'
 
 /**
  * The huvudbok view's accounts: per account the opening balance, the
@@ -32,13 +32,7 @@ export const GET = withRouteContext(
     }
 
     // Validate the optional date sub-range against the fiscal period bounds.
-    const periodRead = await supabase
-      .from('fiscal_periods')
-      .select('period_start, period_end')
-      .eq('id', periodId)
-      .eq('company_id', companyId!)
-      .single()
-    const period = requireFiscalPeriod(periodRead)
+    const period = await readReportPeriod(supabase, companyId!, periodId)
 
     const parsed = parseReportDateRange(searchParams, period)
     if (!parsed.ok) {

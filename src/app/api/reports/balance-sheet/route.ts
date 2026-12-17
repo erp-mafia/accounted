@@ -5,7 +5,7 @@ import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import { parseReportDateRange } from '@/lib/reports/date-range'
 import { buildReportDataStatus } from '@/lib/reports/data-status'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
-import { requireFiscalPeriod } from '@/lib/bookkeeping/fiscal-period-row'
+import { readReportPeriod } from '@/lib/reports/report-period'
 
 export const GET = withRouteContext(
   'report.balance_sheet',
@@ -21,13 +21,7 @@ export const GET = withRouteContext(
 
     const opLog = log.child({ periodId })
 
-    const periodRead = await supabase
-      .from('fiscal_periods')
-      .select('period_start, period_end')
-      .eq('id', periodId)
-      .eq('company_id', companyId)
-      .single()
-    const period = requireFiscalPeriod(periodRead)
+    const period = await readReportPeriod(supabase, companyId!, periodId)
 
     const parsed = parseReportDateRange(searchParams, period)
     if (!parsed.ok) {

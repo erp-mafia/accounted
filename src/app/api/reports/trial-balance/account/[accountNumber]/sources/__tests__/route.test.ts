@@ -250,7 +250,7 @@ describe('GET /api/reports/trial-balance/account/[accountNumber]/sources with a 
           return {
             select: vi.fn().mockReturnThis(),
             eq: vi.fn().mockReturnThis(),
-            maybeSingle: vi.fn().mockResolvedValue({ data: period, error: null }),
+            single: vi.fn().mockResolvedValue({ data: period, error: null }),
           }
         }
         return inner(table)
