@@ -250,6 +250,19 @@ describe('a registration whose booking step threw', () => {
     expect(await convert()).toMatchObject({ ok: false, code: 'SI_CREATE_FAILED' })
     expect(db.findCalls('supplier_invoices', 'delete')).toHaveLength(0)
     expect(db.payloads('supplier_invoices', 'update')).toContainEqual({ registration_journal_entry_id: 'je-posted' })
+    // Its own copy of the underlag: the original stays on the credited verifikat.
+    expect(archiveDocumentCopy).toHaveBeenCalledWith(db.supabase, 'company-1', 'user-1', 'doc-1', 'supplier-invoice:si-new')
+    expect(itemUpdates()).toEqual([{ created_supplier_invoice_id: 'si-new' }])
+  })
+
+  it('with a storno the invoice could not be marked after: the item is kept, so it is not registered beside it', async () => {
+    bookingThrows({ data: { id: 'je-posted' } })
+    db.setTable('supplier_invoices', (chain) =>
+      chain.some((c) => c.method === 'update' && (c.args[0] as { status?: string }).status === 'reversed')
+        ? { error: { code: '57014', message: 'canceling statement due to statement timeout' } }
+        : supplierInvoices('credited')(chain),
+    )
+    expect(await convert()).toMatchObject({ ok: false, code: 'SI_CREATE_FAILED' })
     expect(itemUpdates()).toEqual([{ created_supplier_invoice_id: 'si-new' }])
   })
 
@@ -262,6 +275,8 @@ describe('a registration whose booking step threw', () => {
     })
     expect(db.findCalls('supplier_invoices', 'delete')).toHaveLength(0)
     expect(storno).not.toHaveBeenCalled()
+    // Its own copy of the underlag: the original stays on the credited verifikat.
+    expect(archiveDocumentCopy).toHaveBeenCalledWith(db.supabase, 'company-1', 'user-1', 'doc-1', 'supplier-invoice:si-new')
     expect(itemUpdates()).toEqual([{ created_supplier_invoice_id: 'si-new' }])
   })
 })

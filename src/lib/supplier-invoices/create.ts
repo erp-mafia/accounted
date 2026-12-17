@@ -1260,6 +1260,9 @@ export async function createSupplierInvoice(
       entryId = journalEntry.id
     } catch (err) {
       const undone = await undoFailedRegistration(ctx, invoiceId, registrationDate, 'registration_journal_entry')
+      if (documentId && copyUnderlag && (undone === 'unread' || undone === 'standing')) {
+        await copyUnderlagForKeptInvoice(ctx, documentId, invoiceId)
+      }
       if (undone === 'unread') {
         log.error('registration failed and could not be undone; the invoice is kept', err as Error, { invoiceId })
         return { ok: false, code: 'SI_CREATE_KEPT_UNBOOKED', details: { supplier_invoice_id: invoiceId } }
@@ -1680,6 +1683,28 @@ async function duplicateOrInsertFailure(
   }
 }
 
+/**
+ * The own copy of a released underlag for an invoice that undoFailedRegistration
+ * kept. The original stays on the credited verifikat, so without the copy
+ * neither Bokför nor the nightly sweep has a document to put on the new one.
+ * Best effort: the registration has failed already, and the answer is about that.
+ */
+export async function copyUnderlagForKeptInvoice(
+  ctx: CreateSupplierInvoiceContext,
+  sourceDocumentId: string,
+  supplierInvoiceId: string,
+): Promise<void> {
+  try {
+    await copyReleasedUnderlag(ctx.supabase, ctx.companyId, ctx.userId, { sourceDocumentId, supplierInvoiceId, journalEntryId: null })
+  } catch (err) {
+    ctx.log.warn('kept supplier invoice got no copy of its released underlag', {
+      documentId: sourceDocumentId,
+      invoiceId: supplierInvoiceId,
+      error: err instanceof Error ? err.message : String(err),
+    })
+  }
+}
+
 /** Remove an invoice that never reached the books (no verifikat exists). */
 async function hardDeleteSupplierInvoice(
   supabase: SupabaseClient,
@@ -1711,8 +1736,8 @@ async function hardDeleteSupplierInvoice(
  * always soft-marked without a storno (leaving a live verifikat behind a
  * `reversed` invoice). The answer says what became of the invoice: 'unread'
  * when the books could not be asked, so it is kept as it was written and the
- * caller says so, and 'standing' when the storno failed, so it is kept on the
- * verifikat that stands.
+ * caller says so, and 'standing' when the storno failed, or the invoice could
+ * not be marked after it, so it is kept for whoever reconciles the two.
  */
 export async function undoFailedRegistration(
   ctx: CreateSupplierInvoiceContext,
@@ -1795,8 +1820,8 @@ export async function undoFailedRegistration(
       invoiceId,
       rollbackReason: reason,
     })
-  } else {
-    log.warn('supplier invoice rolled back (status=reversed)', { invoiceId, rollbackReason: reason })
+    return 'standing'
   }
+  log.warn('supplier invoice rolled back (status=reversed)', { invoiceId, rollbackReason: reason })
   return 'reversed'
 }

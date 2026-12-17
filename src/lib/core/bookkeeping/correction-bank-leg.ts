@@ -28,6 +28,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { CreateJournalEntryLineInput, JournalEntryLine } from '@/types'
 import { BookkeepingDatabaseError, CorrectionBankAccountChangedError } from '@/lib/bookkeeping/errors'
+import { readInSlices } from '@/lib/supabase/read-in-slices'
 
 type LineAmounts = Pick<CreateJournalEntryLineInput, 'account_number'> & {
   debit_amount?: number | string | null
@@ -94,13 +95,16 @@ async function loadAnchoredRows(
   const linkRows = (links.data ?? []) as Array<{ transaction_id: string; allocated_amount: number | null }>
   const linkedIds = linkRows.map((l) => l.transaction_id).filter((id) => !rows.has(id))
   if (linkedIds.length > 0) {
-    const { data, error } = await supabase
-      .from('transactions')
-      .select('id, amount, currency, cash_account_id')
-      .eq('company_id', companyId)
-      .in('id', linkedIds)
+    // In slices: a samlingsverifikat links every one of its bank rows here.
+    const { data, error } = await readInSlices<AnchoredRow>(linkedIds, (slice) =>
+      supabase
+        .from('transactions')
+        .select('id, amount, currency, cash_account_id')
+        .eq('company_id', companyId)
+        .in('id', slice),
+    )
     refuseUnread(error)
-    for (const r of (data ?? []) as AnchoredRow[]) {
+    for (const r of data) {
       // A 1:N slice books the row's share in the slice's direction.
       const slice = linkRows.find((l) => l.transaction_id === r.id)?.allocated_amount
       rows.set(r.id, { ...r, amount: slice != null ? Number(slice) : Number(r.amount) })

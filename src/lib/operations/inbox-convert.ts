@@ -55,9 +55,10 @@
  *   - a company that books on issue gets the registration verifikat through
  *     the engine at once; if that fails the invoice is removed again and the
  *     item given back, so it is never marked converted against an unbooked
- *     invoice. When a verifikat was posted all the same it is stornoed first,
- *     and when that cannot be read the invoice is kept and the answer says so
- *     (SI_CREATE_KEPT_UNBOOKED);
+ *     invoice. When a verifikat was posted all the same it is stornoed, the
+ *     invoice stays as reversed and the item is given back. The invoice keeps
+ *     the item when the storno fails, and when the books cannot be read, which
+ *     the answer says (SI_CREATE_KEPT_UNBOOKED);
  *   - a duplicate supplier invoice number answers the existing invoice.
  *
  * A dry run resolves the item, the supplier, the rules and the rate, and
@@ -119,6 +120,7 @@ import {
   reverseChargeDeductionRefusal,
   reverseChargeLineRateRefusal,
   supplierInvoicePayableTotal,
+  copyUnderlagForKeptInvoice,
   undoFailedRegistration,
   type ComputedSupplierInvoiceItem,
 } from '@/lib/supplier-invoices/create'
@@ -1131,7 +1133,7 @@ export async function convertInboxItemToSupplierInvoice(
             if ((scheduleResult.releasesFailed ?? 0) > 0) releaseFailed = true
           } catch (err) {
             // The registration verifikat is posted: a throw here must never
-            // reach the outer catch, which removes the invoice.
+            // reach the outer catch, which undoes the registration.
             log.error('accrual schedule creation threw on inbox convert', err as Error, {
               supplierInvoiceId: invoice.id,
             })
@@ -1162,6 +1164,9 @@ export async function convertInboxItemToSupplierInvoice(
         { remove: removeInvoice },
       )
       if (undone === 'reversed') await giveItemBack()
+      if (release.copy_from_document_id && (undone === 'unread' || undone === 'standing')) {
+        await copyUnderlagForKeptInvoice(ctx, release.copy_from_document_id, invoice.id as string)
+      }
       if (undone === 'unread') {
         // The item keeps naming the invoice: converted again it would be registered twice.
         log.error('inbox convert: registration failed and could not be undone; the invoice is kept', err as Error, { inboxItemId, supplierInvoiceId: invoice.id })
