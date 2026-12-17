@@ -155,7 +155,7 @@ describe('deliverMailboxDocument', () => {
       companyId: connection.company_id,
       kindHint: 'supplier_invoice',
       senderName: 'Leverantör AB',
-      channelContext: { intake_source: 'kivra', external_ref: 'c1' },
+      channelContext: { intake_source: 'kivra', external_ref: 'c1', mailbox_kind: 'invoice' },
       // The mailbox's fetch, never the person who connected it: a repeat is Kivra's, not their upload.
       systemActorId: 'kivra-mailbox',
       file: expect.objectContaining({ name: 'c1.pdf', type: 'application/pdf' }),
@@ -382,5 +382,130 @@ describe('resolveInboxOwner', () => {
     expect(await resolveInboxOwner(serviceStub({ members: [{ user_id: 'user-1', role: 'admin' }, { user_id: 'owner-1', role: 'owner' }] }).client, connection)).toBe('user-1')
     expect(await resolveInboxOwner(serviceStub({ members: [{ user_id: 'owner-1', role: 'owner' }] }).client, connection)).toBe('owner-1')
     expect(await resolveInboxOwner(serviceStub({ members: [] }).client, connection)).toBeNull()
+  })
+})
+
+/**
+ * What the Kivra and Billo door files, pinned for the inflow sorter's move
+ * (lib/intake/sorter.ts): the inbox delivery it hands the pipeline, the
+ * arrival, the further parts, and for a letter with no file part an arrival
+ * with nothing filed. The door never reads the inflow_sorter switch: it files
+ * the same with the switch off and on, and the sorter places the item where
+ * the reading lands (uploadAndExtract), from the item it reads back. The move
+ * added one key to what it files: the mailbox's own kind in channel_context
+ * (mailbox_kind), the door's word the sorter reads below the reading.
+ */
+describe('the digital mailbox door, pinned', () => {
+  const BILLO: DigitalMailboxConnection = { ...connection, id: 'conn-2', provider: 'billo' }
+
+  function deliveryOf(kind: 'invoice' | 'receipt' | 'letter' | 'other', files: Array<{ name: string; bytes: ArrayBuffer }>) {
+    return receiver({
+      getDocument: vi.fn(async (_account, ref: string) => ({
+        document: { ref, receivedAt: '2026-10-10T00:00:00Z', subject: `Brev ${ref}`, senderName: 'Avsändare AB', senderOrgNumber: '4420059216', kind, meta: { type: kind } },
+        files: files.map((f) => ({ name: f.name, contentType: 'application/pdf', bytes: f.bytes })),
+      })),
+    })
+  }
+
+  /** Everything the door handed on, file bytes aside. */
+  function handedOn() {
+    return {
+      delivered: fileInboxDelivery.mock.calls.map(([, input]) => ({ ...input, file: { name: input.file.name, type: input.file.type } })),
+      documentArrivals: recordDocumentArrival.mock.calls.map(([, input]) => ({ ...input })),
+      bareArrivals: recordArrival.mock.calls.map(([, input]) => ({ ...input })),
+      parts: uploadDocument.mock.calls.map(([, userId, companyId, file, options]) => ({ userId, companyId, name: file.name, options })),
+    }
+  }
+
+  const SWITCH = ['INFLOW_SORTER_COMPANY_IDS', 'ATT_GORA_LIST_COMPANY_IDS', 'BOOKING_SCREEN_COMPANY_IDS'] as const
+
+  it.each([
+    ['off', ''],
+    ['on', connection.company_id],
+  ])('files the same with the inflow sorter %s', async (_state, companies) => {
+    for (const name of SWITCH) vi.stubEnv(name, companies)
+    try {
+      const cases = [
+        { conn: connection, kind: 'invoice' as const, ref: 'k-invoice', kindHint: 'supplier_invoice' },
+        { conn: connection, kind: 'letter' as const, ref: 'k-letter', kindHint: null },
+        { conn: connection, kind: 'other' as const, ref: 'k-other', kindHint: null },
+        { conn: BILLO, kind: 'receipt' as const, ref: 'b-receipt', kindHint: 'receipt' },
+        { conn: BILLO, kind: 'letter' as const, ref: 'b-letter', kindHint: null },
+      ]
+      for (const c of cases) {
+        vi.clearAllMocks()
+        registryGet.mockResolvedValue({ services: { fileInboxDelivery } })
+        fileInboxDelivery.mockResolvedValue({ document_id: 'doc-1', inbox_item_id: 'item-1', deduplicated: false })
+        recordDocumentArrival.mockResolvedValue({ arrival: { id: 'arr-1', company_id: connection.company_id }, created: true })
+        uploadDocument.mockResolvedValue({ id: 'doc-2' })
+        const { client } = serviceStub()
+        const r = deliveryOf(c.kind, [
+          { name: `${c.ref}.pdf`, bytes: pdf('%PDF main') },
+          { name: `${c.ref}-bilaga.pdf`, bytes: pdf('%PDF part') },
+        ])
+        await expect(
+          deliverMailboxDocument(client, { connection: c.conn, receiver: r, ref: c.ref, ownerId: 'user-1', actor: { type: 'cron', label: 'run' }, log }),
+        ).resolves.toBe('filed')
+        const provider = c.conn.provider
+        expect(handedOn()).toEqual({
+          delivered: [
+            {
+              userId: 'user-1',
+              companyId: connection.company_id,
+              file: { name: `${c.ref}.pdf`, type: 'application/pdf' },
+              kindHint: c.kindHint,
+              senderName: 'Avsändare AB',
+              subject: `Brev ${c.ref}`,
+              receivedAt: '2026-10-10T00:00:00Z',
+              // The one key the inflow sorter's move added: the mailbox's own kind, the door's word, never a kind hint.
+              channelContext: { intake_source: provider, external_ref: c.ref, mailbox_kind: c.kind },
+              systemActorId: `${provider}-mailbox`,
+            },
+          ],
+          documentArrivals: [
+            {
+              companyId: connection.company_id,
+              source: provider,
+              documentId: 'doc-1',
+              inboxItemId: 'item-1',
+              sourceRef: c.ref,
+              fetchedBy: { type: 'cron', label: 'run' },
+              sender: { name: 'Avsändare AB', org_number: '4420059216' },
+              subject: `Brev ${c.ref}`,
+              receivedAt: '2026-10-10T00:00:00Z',
+              sourceMeta: { kind: c.kind, provider_meta: { type: c.kind } },
+            },
+          ],
+          bareArrivals: [],
+          parts: [{ userId: 'user-1', companyId: connection.company_id, name: `${c.ref}-bilaga.pdf`, options: { upload_source: 'api', dedupeByContent: true } }],
+        })
+      }
+
+      // A letter with no file part: an arrival with nothing filed, so it is not fetched again.
+      vi.clearAllMocks()
+      const { client } = serviceStub()
+      await expect(
+        deliverMailboxDocument(client, { connection: BILLO, receiver: deliveryOf('letter', []), ref: 'b-text', ownerId: 'user-1', actor: { type: 'cron', label: 'run' }, log }),
+      ).resolves.toBe('no_file')
+      expect(handedOn()).toEqual({
+        delivered: [],
+        documentArrivals: [],
+        bareArrivals: [
+          {
+            companyId: connection.company_id,
+            source: 'billo',
+            sourceRef: 'b-text',
+            receivedAt: '2026-10-10T00:00:00Z',
+            sender: { name: 'Avsändare AB', org_number: '4420059216' },
+            subject: 'Brev b-text',
+            fetchedBy: { type: 'cron', label: 'run' },
+            sourceMeta: { kind: 'letter', provider_meta: { type: 'letter' }, skipped: 'no_file_part' },
+          },
+        ],
+        parts: [],
+      })
+    } finally {
+      vi.unstubAllEnvs()
+    }
   })
 })

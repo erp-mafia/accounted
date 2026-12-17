@@ -15,7 +15,14 @@
  * The first filable part (PDF or image) is the inbox item; further parts
  * (a specification, terms) are archived as underlag beside it and linked to
  * the same arrival. A content with no file part (a plain-text letter) is
- * recorded as an arrival with nothing filed, so it is not fetched again.
+ * recorded as an arrival with nothing filed, so it is not fetched again: an
+ * item needs its underlag, and the letter's text is kept nowhere to be one.
+ *
+ * What the provider calls the document (invoice, receipt, letter) rides with
+ * the item as the door's word (channel_context.mailbox_kind), never as a kind
+ * hint, which would overrule the reading: the inflow sorter reads it below
+ * the reading, so a letter with nothing to book is a task by the rules every
+ * letter follows, and a bill stays in Inkommande (lib/intake/sorter.ts).
  *
  * Core: the pipeline is reached through the extension registry's services,
  * never imported (core builds with zero extensions).
@@ -57,6 +64,7 @@ export class InboxUnavailableError extends Error {
   readonly name = 'InboxUnavailableError'
 }
 
+/** The kind the delivery declares: an invoice or a receipt. A letter declares none, the reading decides (the mailbox's word rides as door context). */
 function kindHint(kind: MailboxDocument['kind']): InboxDeliveryKind | null {
   if (kind === 'invoice') return 'supplier_invoice'
   if (kind === 'receipt') return 'receipt'
@@ -182,7 +190,7 @@ export async function deliverMailboxDocument(
     senderName: document.senderName,
     subject: document.subject,
     receivedAt: document.receivedAt,
-    channelContext: { intake_source: source, external_ref: ref },
+    channelContext: { intake_source: source, external_ref: ref, mailbox_kind: document.kind },
     // The mailbox's own fetch, never the person who connected it: a file
     // that came in again is the mailbox's repeat, not their upload.
     systemActorId: `${source}-mailbox`,

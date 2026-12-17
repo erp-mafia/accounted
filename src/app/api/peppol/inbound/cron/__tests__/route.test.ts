@@ -47,6 +47,10 @@ const proposeMock = vi.fn()
 vi.mock('@/lib/operations/inbox-bank-match', () => ({
   proposeBankMatchForInboxItem: (...args: unknown[]) => proposeMock(...args),
 }))
+const sortMock = vi.fn()
+vi.mock('@/lib/operations/inbox-sort', () => ({
+  sortInboxItem: (...args: unknown[]) => sortMock(...args),
+}))
 
 import { GET } from '../route'
 
@@ -177,9 +181,13 @@ describe('GET /api/peppol/inbound/cron', () => {
     expect(deliverMock).toHaveBeenCalledTimes(1)
     // Match on arrival: the delivered e-invoice is checked against the bank at once.
     expect(proposeMock).toHaveBeenCalledWith(expect.anything(), 'c', 'item-1', expect.anything())
+    // Then the inflow sorter places it, as it places what every other door files.
+    expect(sortMock).toHaveBeenCalledWith(expect.anything(), 'c', 'item-1', expect.anything())
+    expect(proposeMock.mock.invocationCallOrder[0]).toBeLessThan(sortMock.mock.invocationCallOrder[0])
     deliverMock.mockResolvedValueOnce({ inboxItemId: null, xmlDocumentId: null, holdReason: 'awaiting_xml' })
     await syncArgs.deliver({ row: {}, companyId: 'c', document: {}, xml: null })
     expect(proposeMock).toHaveBeenCalledTimes(1)
+    expect(sortMock).toHaveBeenCalledTimes(1)
 
     expect(logMock.info).toHaveBeenCalledWith('peppol inbound reprocess complete', expect.objectContaining({ candidates: 2, errors: 0 }))
     expect(logMock.error).not.toHaveBeenCalled()

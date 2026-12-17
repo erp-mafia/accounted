@@ -3863,6 +3863,13 @@ export interface InboxChannelContext {
   partner_key_label?: string | null
   /** Partner delivery: the partner's own id for it (external_ref). */
   external_ref?: string | null
+  /**
+   * Kivra or Billo delivery (lib/digital-mailboxes/receive.ts): the mailbox's
+   * own kind of the document, what the door said it is before it was read.
+   * Never a kind hint: the inflow sorter reads it below the reading
+   * (lib/intake/sorter.ts doorContextOf).
+   */
+  mailbox_kind?: 'invoice' | 'receipt' | 'letter' | 'other' | null
   /** Set by lib/invoices/peppol-inbox-delivery.ts: provenance of a received e-invoice. */
   peppol_provider?: string | null
   /** The provider's id for the received document (Qvalia integrationId). */

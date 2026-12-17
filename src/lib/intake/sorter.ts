@@ -18,10 +18,11 @@
  *                  decides the place only: nothing here books, links, moves
  *                  or stores anything.
  *
- * The receipt hunt's pre-filter (looksLikeReceipt) and the inbox's view of a
- * bill (inboxSawABill, Arkiv's routing) and of a person's own upload
- * (putInUnderlagByAPerson) live here too, so the envelope's guess, Arkiv's
- * routing and the sorter read one vocabulary.
+ * The receipt hunt's pre-filter (looksLikeReceipt), the inbox's view of a
+ * bill (inboxSawABill) and of a person's own upload (putInUnderlagByAPerson),
+ * and the rule Arkiv's routing moves a record to Dokument by
+ * (leavesForDokument) live here too, so the envelope's guess, Arkiv's routing
+ * and the sorter read one vocabulary.
  *
  * Reason codes are codes from the closed lists below, never sender text.
  * Confidence is in the evidence words a person is shown (exact, strong,
@@ -128,9 +129,11 @@ export type SortReason = SortReasonOf<SortDestination>
  *   2  a task only on positive evidence and with nothing to book, never by the door; a reminder that asks
  *      for more than is left on its invoice stays in Inkommande;
  *   3  a reminder links by itself only when its total is read and is exactly what is left on its invoice,
- *      and no line names a reminder, a fee or interest.
+ *      and no line names a reminder, a fee or interest;
+ *   4  what a door said the document is before it was read (a digital mailbox's own word for a letter)
+ *      counts as its role where the reading names none (DoorContext).
  */
-export const SORT_RULES_VERSION = 3
+export const SORT_RULES_VERSION = 4
 
 /** How sure the sorter is of the place, in the words a person is shown. A person's own choice is not the sorter's. */
 export type SortConfidence = Exclude<EvidenceLevel, 'your_choice'>
@@ -306,6 +309,25 @@ export function putInUnderlagByAPerson(
   return item.channel_context?.intake_source == null && item.channel_context?.channel == null
 }
 
+/**
+ * Whether a document Arkiv typed as a record (an agreement, a decision, minutes) leaves Inkommande for Dokument,
+ * and on whose type: Arkiv's routing (route-from-arkiv.ts) moves an open item by it, and sortReading's rule 6
+ * decides by it, so the two never disagree. Only for a company that sees the Dokument section, never when the
+ * inbox reader saw a bill in it (inboxSawABill), and a person's own upload only on a person's type. Null when it
+ * stays. Whether the type is one Underlag books from, and whether the item is still open, are the caller's.
+ */
+export function leavesForDokument(input: {
+  reading: Record<string, unknown> | null | undefined
+  docType: string
+  decidedBy: 'model' | 'human'
+  personUpload: boolean
+  dokumentSectionOpen: boolean
+}): SortReasonOf<'dokument'> | null {
+  if (!input.dokumentSectionOpen || inboxSawABill(input.reading, input.docType)) return null
+  if (input.decidedBy === 'human') return 'person_arkiv_type'
+  return input.personUpload ? null : 'arkiv_type'
+}
+
 // ---------------------------------------------------------------------------
 // The content stage
 // ---------------------------------------------------------------------------
@@ -359,6 +381,26 @@ export interface SortFacts {
   dokumentSectionOpen?: boolean
 }
 
+/**
+ * What a door said the document is before anyone read it, kept with the item (doorContextOf): a digital
+ * mailbox's own word for it (Kivra, Billo). It ranks below the reading (person > xml > reading > door): it gives
+ * the document's role only where the reading names none, and only a role that fits the kind read
+ * (documentRoleOf). It is what was said about the document, never the door itself: whatever door said the same,
+ * the same reading sorts the same.
+ */
+export interface DoorContext {
+  role: ExtractedDocumentRole | null
+}
+
+/**
+ * The door context an item carries, from its channel_context: a digital mailbox's `letter`
+ * (channel_context.mailbox_kind, lib/digital-mailboxes/receive.ts) is a letter's role. Its other kinds say
+ * nothing more: an invoice or a receipt is declared as the kind (kind_hint) already, and `other` says nothing.
+ */
+export function doorContextOf(channelContext: { readonly [key: string]: unknown } | null | undefined): DoorContext | null {
+  return channelContext?.mailbox_kind === 'letter' ? { role: 'letter' } : null
+}
+
 export interface SortReadingInput {
   /** The door it came through: kept with the decision, never a rule of its own (the same reading sorts the same through every door). */
   door: IntakeSourceId | null
@@ -366,6 +408,8 @@ export interface SortReadingInput {
   reading: SortableReading | null
   /** The kind declared with the item (kind_hint): a door's +lev / +ver, Arkiv's queueing, a person's type. */
   kindHint?: string | null
+  /** What the door said the document is before it was read (doorContextOf): below the reading. */
+  doorContext?: DoorContext | null
   facts?: SortFacts
 }
 
@@ -374,10 +418,14 @@ export interface SortReadingInput {
  * for a reminder or a copy, the credit target for a credit note with a billing reference. A lookup not asked
  * for is never made: every door, and the backtest, asks these and no others.
  */
-export function sortLookups(reading: SortableReading | null, kindHint?: string | null): { registeredInvoice: boolean; creditTarget: boolean } {
+export function sortLookups(
+  reading: SortableReading | null,
+  kindHint?: string | null,
+  doorContext?: DoorContext | null,
+): { registeredInvoice: boolean; creditTarget: boolean } {
   if (!reading) return { registeredInvoice: false, creditTarget: false }
   const kind = sortableKind(reading, kindHint)
-  const role = documentRoleOf(reading, kind)
+  const role = documentRoleOf(reading, kind, doorContext?.role)
   return {
     registeredInvoice: role === 'reminder' || role === 'copy',
     creditTarget: kind === 'credit_note' && !!reading.invoice?.creditedInvoiceNumber?.trim(),
@@ -405,14 +453,21 @@ const REMINDER_LINE = /påminnelse|reminder/i
 
 /**
  * What the document is within its kind: the reading's documentRole when it
- * fits the kind, else what the reading's own fields show. Conservative when
- * absent: only a reminder is told from its lines (a line that charges or
- * names the reminder); a copy, a confirmation or a notice needs the role read.
+ * fits the kind, else what the reading's own fields show, else what the door
+ * said it is (DoorContext) when that fits the kind. Conservative when absent:
+ * only a reminder is told from its lines (a line that charges or names the
+ * reminder); a copy, a confirmation or a notice needs the role read, and a
+ * letter the role read or the door's word for it.
  */
-export function documentRoleOf(reading: SortableReading, kind: InboxDocumentKind | null): ExtractedDocumentRole | null {
+export function documentRoleOf(
+  reading: SortableReading,
+  kind: InboxDocumentKind | null,
+  doorRole: ExtractedDocumentRole | null = null,
+): ExtractedDocumentRole | null {
   const given = isExtractedDocumentRole(reading.documentRole) ? reading.documentRole : null
   if (given) return kind && ROLE_KINDS[given].includes(kind) ? given : null
   if (kind === 'supplier_invoice' && (reading.lineItems ?? []).some((line) => REMINDER_LINE.test(line.description ?? ''))) return 'reminder'
+  if (doorRole && kind && ROLE_KINDS[doorRole].includes(kind)) return doorRole
   return null
 }
 
@@ -570,16 +625,17 @@ function pairingConfidence(level: BankMatchEvidenceLevel | 'paired'): SortConfid
  *      (creditLink), else Inkommande;
  *   5. an order or booking confirmation is the underlag of the bank row that
  *      paid it, else Inkommande;
- *   6. a record Arkiv typed goes to Dokument under the conditions of Arkiv's
- *      routing (the section open, no bill seen);
+ *   6. a record Arkiv typed goes to Dokument by the rule Arkiv's routing
+ *      moves it by (leavesForDokument: the section open, no bill seen);
  *   7. a task only on positive evidence that the document is a letter to
  *      handle and carries nothing to book (nothingToBook: no amount, due
  *      date, OCR or giro anywhere on it): a government letter read as a
  *      letter or a notice, or typed by Arkiv as a decision from Skatteverket
  *      (AUTHORITY_LETTER_TYPES), and another document read as a notice.
  *      Never a skattekonto statement, never what Arkiv reads as underlag, and
- *      never by the door alone: a Kivra delivery is sorted as any other
- *      document;
+ *      never by the door alone: a Kivra or Billo delivery is sorted as any
+ *      other document, its mailbox's word that it is a letter counting as a
+ *      role the reading did not name (DoorContext);
  *   8. everything else: Inkommande. When in doubt, Inkommande.
  */
 export function sortReading(input: SortReadingInput): SortDecision {
@@ -587,18 +643,26 @@ export function sortReading(input: SortReadingInput): SortDecision {
   const facts = input.facts ?? {}
   const arkiv = facts.arkiv ?? null
   const extracted = reading as Record<string, unknown> | null
-  const toDokument = (by: 'model' | 'human'): boolean =>
-    !!arkiv && !arkiv.underlag && arkiv.decidedBy === by && facts.dokumentSectionOpen === true && !inboxSawABill(extracted, arkiv.docType)
+  const dokument =
+    arkiv && !arkiv.underlag
+      ? leavesForDokument({
+          reading: extracted,
+          docType: arkiv.docType,
+          decidedBy: arkiv.decidedBy,
+          personUpload: facts.personUpload === true,
+          dokumentSectionOpen: facts.dokumentSectionOpen === true,
+        })
+      : null
 
   if (facts.personUpload) {
-    if (toDokument('human')) return decide('dokument', 'person_arkiv_type', 'exact')
+    if (dokument === 'person_arkiv_type') return decide('dokument', 'person_arkiv_type', 'exact')
     return decide('inkommande', 'person_upload', 'exact')
   }
   if (!reading) return decide('inkommande', 'unread', 'likely')
   if (isOwnIssuedInvoice(reading)) return decide('inkommande', 'own_sale', 'strong')
 
   const kind = sortableKind(reading, input.kindHint)
-  const role = documentRoleOf(reading, kind)
+  const role = documentRoleOf(reading, kind, input.doorContext?.role)
 
   if (role === 'reminder' || role === 'copy') {
     const exact = exactInvoice(reading, facts.registeredInvoice)
@@ -616,8 +680,8 @@ export function sortReading(input: SortReadingInput): SortDecision {
     return decide('bank_pair', role, confidence, { transactionId: facts.bankMatch.transactionId })
   }
 
-  if (toDokument('human')) return decide('dokument', 'person_arkiv_type', 'exact')
-  if (toDokument('model')) return decide('dokument', 'arkiv_type', 'likely')
+  if (dokument === 'person_arkiv_type') return decide('dokument', 'person_arkiv_type', 'exact')
+  if (dokument === 'arkiv_type') return decide('dokument', 'arkiv_type', 'likely')
 
   const sawABill = inboxSawABill(extracted, 'other')
   const arkivAllowsATask = !arkiv || (!arkiv.underlag && arkiv.docType !== 'tax_account_statement')
