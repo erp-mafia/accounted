@@ -4,7 +4,7 @@ import { useState, type ReactNode } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useTranslations } from 'next-intl'
-import { BuildingLibraryIcon, CpuChipIcon } from '@/components/icons'
+import { CpuChipIcon } from '@/components/icons'
 import { AiConnectorDialog } from '@/components/onboarding/AiConnectorDialog'
 import { OtherClientDialog } from '@/components/onboarding/OtherClientDialog'
 import {
@@ -15,6 +15,8 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { ENABLED_EXTENSION_IDS } from '@/lib/extensions/_generated/enabled-extensions'
 import { useBranding } from '@/lib/branding/brand-context'
+import { bankLogoUrl } from '@/lib/cash-accounts/bank-logos'
+import { POPULAR_BANKS } from '@/lib/cash-accounts/popular-banks'
 import { useCapability, useCompanyOptional } from '@/contexts/CompanyContext'
 import { CAPABILITY } from '@/lib/entitlements/keys'
 import { AI_CLIENTS, agentChipView, aiConnectAction, aiPrefilledChatLink, openAiConnector, type AiClient, type AiConnection } from '@/lib/onboarding/ai-clients'
@@ -122,7 +124,7 @@ export function KopplingarChips({
               <span className="flex items-center -space-x-1">
                 {agentLogos.map((c) => (
                   // eslint-disable-next-line @next/next/no-img-element
-                  <img key={c.id} src={c.logo} alt="" className="h-4 w-4 rounded-full bg-background ring-1 ring-background" />
+                  <img key={c.id} src={c.logo} alt="" className="h-4 w-4 rounded-full bg-background ring-1 ring-background dark:bg-white" />
                 ))}
               </span>
             }
@@ -173,7 +175,16 @@ export function KopplingarChips({
         )}
         {showBank && (
           <Chip
-            icon={<BuildingLibraryIcon className="h-[13px] w-[13px] text-muted-foreground" aria-hidden />}
+            icon={
+              // The three banks companies here connect most. Side by side, not
+              // stacked like the agents' round marks: an overlap cuts SEB's name.
+              <span className="flex items-center gap-1" aria-hidden="true">
+                {POPULAR_BANKS.slice(0, 3).map((bank) => (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img key={bank.bic} src={bankLogoUrl(bank.name) ?? undefined} alt="" className="h-4 w-4 rounded-sm bg-white object-contain" />
+                ))}
+              </span>
+            }
             name={t('kopplingar_bank_short')}
             status={t('kopplingar_bank_off')}
             action={
