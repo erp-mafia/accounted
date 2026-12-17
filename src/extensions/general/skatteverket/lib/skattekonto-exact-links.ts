@@ -3,8 +3,8 @@ import { readSkattekontoInBooks } from '@/lib/company/skattekonto-in-books'
 import { addDaysIso, daysBetweenIso } from '@/lib/dates/iso'
 import { createLogger } from '@/lib/logger'
 import { roundOre } from '@/lib/money'
-import { RULE_LINK_BASES } from '@/lib/links/link-basis'
-import { linkSkattekontoRow, releaseRuleLinks, skattekontoEntryNet } from '@/lib/skatteverket/skattekonto-link'
+import { isRuleLinkBasis } from '@/lib/links/link-basis'
+import { linkSkattekontoRow, releaseLinksToReversed, skattekontoEntryNet } from '@/lib/skatteverket/skattekonto-link'
 import { whereSkatteverketRow } from '@/lib/skatteverket/skattekonto-open-rows'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { ID_READ_CHUNK } from '@/lib/supabase/read-in-slices'
@@ -39,8 +39,8 @@ const log = createLogger('skattekonto-exact-links')
  *
  * Linking changes no verifikat, so a locked period does not matter, and the
  * link is removed like any other (Avstämning, Koppla bort). It is recorded
- * with basis rule_amount_date, and lasts as long as its verifikat
- * (releaseReversedExactLinks).
+ * with basis rule_amount_date, and like every link it lasts as long as its
+ * verifikat (releaseReversedLinks).
  */
 export const EXACT_LINK_MAX_DAYS = 3
 const RIVAL_WINDOW_DAYS = 14
@@ -233,30 +233,51 @@ export async function linkExactSkattekontoMatches(
 }
 
 /**
- * Let go of the links above whose verifikat was reversed since, so the rows are
- * matched again: against the verifikat that replaced it, or not at all. A
- * storno in the app has done it already (tax-row-follows-correction.ts); an
- * undone SIE import reverses its verifikat in the database and tells nobody.
- * Best effort, never throws: a link that stays is flagged by the reconciliation
- * and tried again at the next sync.
+ * How long a person's link outlives its reversed verifikat. An accidental
+ * storno can be undone (Radera verifikat on the storno, while it is the last
+ * in its series), and the verifikat stands again. What the sync linked it
+ * links again by itself; several rows on one verifikat, or a row on a
+ * summarised one, only a person can.
  */
-export async function releaseReversedExactLinks(supabase: SupabaseClient, companyId: string): Promise<void> {
+const REVERSAL_UNDO_DAYS = 3
+
+/**
+ * Let go of every link whose verifikat was reversed since, whoever made it, so
+ * the rows are matched again: against the verifikat that replaced it, or not
+ * at all. A storno in the app has let go of the sync's own links already
+ * (tax-row-follows-correction.ts); an undone SIE import reverses its verifikat
+ * in the database and tells nobody. Best effort, never throws: a link that
+ * stays is flagged by the reconciliation and tried again at the next sync.
+ */
+export async function releaseReversedLinks(supabase: SupabaseClient, companyId: string): Promise<void> {
   try {
-    const gone = await fetchAllRows<{ id: string; journal_entry_id: string }>(
+    type Reversed = { updated_at: string }
+    const onReversed = await fetchAllRows<{
+      id: string
+      journal_entry_id: string
+      link_basis: string | null
+      entry: Reversed | Reversed[]
+    }>(
       ({ from, to }) =>
         supabase
           .from('skattekonto_transactions')
-          .select('id, journal_entry_id, entry:journal_entries!journal_entry_id!inner(status)')
+          .select('id, journal_entry_id, link_basis, entry:journal_entries!journal_entry_id!inner(status, updated_at)')
           .eq('company_id', companyId)
-          .in('link_basis', [...RULE_LINK_BASES])
           .eq('entry.status', 'reversed')
           .order('id', { ascending: true })
           .range(from, to),
       { dedupeBy: (r) => r.id },
     )
-    for (const part of chunk(gone, ID_READ_CHUNK)) {
-      await releaseRuleLinks(supabase, companyId, part.map((r) => r.journal_entry_id))
+    const undoable = Date.now() - REVERSAL_UNDO_DAYS * 24 * 3600 * 1000
+    const isPast = (r: (typeof onReversed)[number]) =>
+      Date.parse((Array.isArray(r.entry) ? r.entry[0] : r.entry).updated_at) < undoable
+    const release = async (rows: typeof onReversed, options?: { madeByRule: boolean }) => {
+      for (const part of chunk(rows, ID_READ_CHUNK)) {
+        await releaseLinksToReversed(supabase, companyId, part.map((r) => r.journal_entry_id), options)
+      }
     }
+    await release(onReversed.filter(isPast))
+    await release(onReversed.filter((r) => !isPast(r) && isRuleLinkBasis(r.link_basis)), { madeByRule: true })
   } catch (err) {
     log.warn('links to reversed verifikat not released', {
       companyId,

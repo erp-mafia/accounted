@@ -3977,16 +3977,18 @@ export async function reverseEntry(
   // Left in place, the row reads as booked against a voucher that no longer
   // stands: it is not open work, and booking it again is refused until
   // someone unlinks it by hand. Clearing the pointer is the module's own
-  // unlink (unlinkSkattekontoRow writes exactly this), and the row is open
-  // work again. Scoped to this entryId. A skattekonto booking is source_type
-  // 'tax_account', and 'system' when it was booked before that type existed
-  // (migration 20261109170200). Should the storno itself be deleted and this
+  // unlink, and the row is open work again. The evidence says that the link
+  // ended with its verifikat and was not taken off, so the sync may link the
+  // row again (releaseLinksToReversed writes the same). Scoped to this
+  // entryId. A skattekonto booking is source_type 'tax_account', and 'system'
+  // when it was booked before that type existed (migration 20261109170200).
+  // Should the storno itself be deleted and this
   // voucher stand again, journal_entries_system_source_live_unique refuses a
   // second live voucher for the row, so the release cannot book it twice.
   if (original.source_type === 'tax_account' || original.source_type === 'system') {
     const { error: taxRowReleaseError } = await supabase
       .from('skattekonto_transactions')
-      .update({ journal_entry_id: null })
+      .update({ journal_entry_id: null, link_evidence: { ended_with: 'verifikat' } })
       .eq('company_id', companyId)
       .eq('journal_entry_id', entryId)
     if (taxRowReleaseError) {

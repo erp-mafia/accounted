@@ -16,7 +16,7 @@ const linkMock = vi.fn()
 const releaseMock = vi.fn()
 vi.mock('../lib/skattekonto-exact-links', () => ({
   linkExactSkattekontoMatches: (...args: unknown[]) => linkMock(...args),
-  releaseReversedExactLinks: (...args: unknown[]) => releaseMock(...args),
+  releaseReversedLinks: (...args: unknown[]) => releaseMock(...args),
 }))
 
 import { refreshSkattekontoProposals } from '../lib/skattekonto-proposals'
