@@ -104,8 +104,8 @@ interface AccountOverviewProps {
   window: ReconciliationWindow
   /** Called after any write so the account table can refresh its statuses. */
   onChanged: () => void
-  /** Opens the manual match view. */
-  onMatchManually?: () => void
+  /** Opens Matcha manuellt; with a row's date, on the whole räkenskapsår it lies in instead of the period shown. */
+  onMatchManually?: (rowDate?: string) => void
   /**
    * The workspace's slot in the top bar, beside "Senast avstämt": the
    * sign-off details and Öppna igen render there, so the date is said once.
@@ -900,7 +900,7 @@ export function AccountOverview({ account, otherBankAccounts = [], window, onCha
             proposedCount > 0
               ? { label: t('action_match_proposals', { count: proposedCount }), onClick: () => setLinkAllOpen(true) }
               : onMatchManually
-                ? { label: t('mode_match'), onClick: onMatchManually }
+                ? { label: t('mode_match'), onClick: () => onMatchManually(status.skattekonto?.covered?.through_date) }
                 : undefined
           }
           trailing={
@@ -981,7 +981,7 @@ export function AccountOverview({ account, otherBankAccounts = [], window, onCha
           </button>
         )}
         {onMatchManually && (
-          <button type="button" className={QUIET_LINK_CLASS} onClick={onMatchManually} disabled={locked}>
+          <button type="button" className={QUIET_LINK_CLASS} onClick={() => onMatchManually()} disabled={locked}>
             {t('mode_match')}
           </button>
         )}
@@ -1078,7 +1078,7 @@ export function AccountOverview({ account, otherBankAccounts = [], window, onCha
                           {bucket === 'unmatched_ledger' && account.kind === 'bank' && currency === 'SEK' && onMatchManually && (
                             <button
                               type="button"
-                              onClick={onMatchManually}
+                              onClick={() => onMatchManually()}
                               disabled={locked}
                               className="normal-case tracking-normal text-xs font-normal text-muted-foreground underline decoration-foreground/25 underline-offset-4 hover:text-foreground"
                             >
@@ -1103,7 +1103,7 @@ export function AccountOverview({ account, otherBankAccounts = [], window, onCha
                           onIgnore={() => void setIgnored(item, true)}
                           onUnignore={() => void setIgnored(item, false)}
                           onBook={() => setBookRow(item)}
-                          onLinkInstead={isSkv ? onMatchManually : undefined}
+                          onLinkInstead={isSkv && onMatchManually ? () => onMatchManually(item.date ?? undefined) : undefined}
                           onMarkIb={!isSkv && item.side === 'ledger' && (item.bucket === 'unmatched_ledger' || item.bucket === 'before_history') && item.ib_eligible ? () => void markOpeningBalance(item) : undefined}
                           moveTargets={!isSkv && item.item_type === 'transaction' && item.bucket === 'unmatched_external' ? otherBankAccounts : []}
                           onMove={(target) => void moveToAccount(item, target)}

@@ -12,7 +12,9 @@ import { Skeleton, LateReveal } from '@/components/ui/skeleton'
 import { EmptyNoFiscalYear, LoadError } from '@/components/ui/empty-state'
 import { useFiscalScope } from '@/components/providers/FiscalScopeProvider'
 import { ReportDateRange, type DateRangeValue } from '@/components/common/ReportDateRange'
+import { manualMatchDate, withManualMatch } from '@/lib/reconciliation/manual-match-href'
 import type { ReconciliationAccount } from '@/lib/reconciliation/schemas'
+import { periodForWindow } from '@/lib/reports/report-drilldown'
 import { AccountOverview, type ReconciliationWindow } from './AccountOverview'
 import { ManualMatchMode } from './ManualMatchMode'
 
@@ -28,7 +30,8 @@ import { ManualMatchMode } from './ManualMatchMode'
  * bridge and the item windows and sets the default sign-off date. The range
  * keeps its own preset memory, separate from the reports: reconciling is a
  * monthly ritual, so it opens on this month rather than on whatever range a
- * report left behind.
+ * report left behind. A link to Matcha manuellt for one row opens on the
+ * whole year that row lies in instead (manual-match-href.ts).
  */
 
 const RANGE_STORAGE_KEY_PREFIX = 'Accounted:recon-page-range-preset:'
@@ -44,10 +47,22 @@ export function ReconciliationWorkspace() {
   const [accounts, setAccounts] = useState<ReconciliationAccount[] | null>(null)
   const [loadError, setLoadError] = useState(false)
   // The year is app-wide context (the sidebar); reconciling needs one started year.
-  const { periodId, period, ready: fyReady } = useFiscalScope({ allowAll: false, hideFuture: true })
+  const { periodId, period, periods, ready: fyReady, followPeriodId } = useFiscalScope({ allowAll: false, hideFuture: true })
+  // The row a link to Matcha manuellt is about: its year opens and the sidebar
+  // follows for this visit. Nothing is read before that, so the lists never
+  // show another year first.
+  const linkedDate = manualMatchDate(searchParams)
+  const [adoptedDate, setAdoptedDate] = useState<string | null>(null)
+  const adopting = linkedDate !== null && linkedDate !== adoptedDate
+  useEffect(() => {
+    if (!fyReady || !adopting) return
+    setAdoptedDate(linkedDate)
+    const linked = periodForWindow(periods, { fromDate: linkedDate, toDate: linkedDate })
+    if (linked && linked.id !== periodId) followPeriodId(linked.id)
+  }, [fyReady, adopting, linkedDate, periods, periodId, followPeriodId])
   const periodBounds = useMemo(
-    () => (period ? { start: period.period_start, end: period.period_end } : null),
-    [period],
+    () => (period && !adopting ? { start: period.period_start, end: period.period_end } : null),
+    [period, adopting],
   )
   const [dateRange, setDateRange] = useState<DateRangeValue>({})
   // Another year starts on its own default range (adjusting state during render).
@@ -102,10 +117,10 @@ export function ReconciliationWorkspace() {
   const requestedKey = searchParams.get('account')
   const mode: 'overview' | 'match' = searchParams.get('mode') === 'match' ? 'match' : 'overview'
   const setMode = useCallback(
-    (next: 'overview' | 'match') => {
-      const params = new URLSearchParams(searchParams.toString())
-      if (next === 'match') params.set('mode', 'match')
-      else params.delete('mode')
+    (next: 'overview' | 'match', rowDate?: string | null) => {
+      const current = new URLSearchParams(searchParams.toString())
+      const params = next === 'match' ? withManualMatch(current, rowDate) : current
+      if (next === 'overview') params.delete('mode')
       router.replace(`${pathname}?${params.toString()}`, { scroll: false })
     },
     [pathname, router, searchParams],
@@ -152,6 +167,8 @@ export function ReconciliationWorkspace() {
           </button>
           {periodBounds && (
             <ReportDateRange
+              key={linkedDate ?? ''}
+              initialValue={linkedDate ? { fromDate: periodBounds.start, toDate: periodBounds.end } : undefined}
               periodStart={periodBounds.start}
               periodEnd={periodBounds.end}
               value={dateRange}
@@ -225,7 +242,7 @@ export function ReconciliationWorkspace() {
           otherBankAccounts={(accounts ?? []).filter((a) => a.kind === 'bank' && a.account_key !== flowAccount.account_key && !a.superseded_by)}
           window={window}
           onChanged={() => void load()}
-          onMatchManually={flowAccount.kind === 'manual' ? undefined : () => setMode('match')}
+          onMatchManually={flowAccount.kind === 'manual' ? undefined : (rowDate) => setMode('match', rowDate)}
           headerSlot={signoffSlot}
           primarySlot={primarySlot}
         />

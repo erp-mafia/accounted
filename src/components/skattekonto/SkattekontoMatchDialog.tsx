@@ -30,6 +30,7 @@ import { roundOre } from '@/lib/money'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import type { StoredSkattekontoTransaction } from '@/types/skatteverket'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
+import { skattekontoManualMatchHref } from '@/lib/reconciliation/manual-match-href'
 import type { SkattekontoLedgerAccount } from '@/lib/skatteverket/skattekonto-account'
 
 interface MatchCandidate {
@@ -58,9 +59,6 @@ function candidateKey(c: MatchCandidate): string {
 }
 
 const TRANSACTIONS_API = '/api/extensions/ext/skatteverket/skattekonto/transaktioner'
-
-/** Where rows are linked to a summarised verifikat: the Avstämning manual match view. */
-const MANUAL_MATCH_HREF = '/reconciliation?account=skattekonto&mode=match'
 
 /**
  * Shared dialog for linking a skattekonto_transactions row to an existing
@@ -107,6 +105,8 @@ export function SkattekontoMatchDialog({
   const groupTotal = group
     ? roundOre(group.reduce((s, r) => s + Number(r.belopp_skatteverket), 0))
     : 0
+  // Matcha manuellt opens on the year of the latest row picked.
+  const latestDate = (group ?? (row ? [row] : [])).map((r) => r.transaktionsdatum).sort().at(-1)
   // How the search works, and what to do when it finds nothing, sits behind
   // the "?" (convention 7): the body states only what was found.
   const help =
@@ -272,7 +272,7 @@ export function SkattekontoMatchDialog({
           <div className="space-y-2 py-4 text-sm">
             <p>{t('covered_title', { count: group ? group.length : 1, skattekonto: skattekontoAccount })}</p>
             <p>
-              <Link href={MANUAL_MATCH_HREF} className="underline underline-offset-4" onClick={onClose}>
+              <Link href={skattekontoManualMatchHref(latestDate)} className="underline underline-offset-4" onClick={onClose}>
                 {t('covered_cta')}
               </Link>
             </p>
