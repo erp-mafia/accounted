@@ -1260,7 +1260,7 @@ export async function createSupplierInvoice(
       entryId = journalEntry.id
     } catch (err) {
       const undone = await undoFailedRegistration(ctx, invoiceId, registrationDate, 'registration_journal_entry')
-      if (!undone) {
+      if (undone === 'unread') {
         log.error('registration failed and could not be undone; the invoice is kept', err as Error, { invoiceId })
         return { ok: false, code: 'SI_CREATE_KEPT_UNBOOKED', details: { supplier_invoice_id: invoiceId } }
       }
@@ -1286,7 +1286,7 @@ export async function createSupplierInvoice(
         invoiceId,
         journalEntryId: entryId,
       })
-      await undoFailedRegistration(ctx, invoiceId, registrationDate, 'registration_journal_entry_link', entryId)
+      await undoFailedRegistration(ctx, invoiceId, registrationDate, 'registration_journal_entry_link', { knownEntryId: entryId })
       return { ok: false, code: 'SI_CREATE_FAILED', details: { step: 'registration_journal_entry_link' } }
     }
     registrationJournalEntryId = entryId
@@ -1709,19 +1709,25 @@ async function hardDeleteSupplierInvoice(
  * was booked and the row is removed. The earlier copies guessed in opposite
  * directions: one always deleted (orphaning a posted verifikat), the other
  * always soft-marked without a storno (leaving a live verifikat behind a
- * `reversed` invoice). False when the books could not be asked: the invoice is
- * kept as it was written, and the caller says so.
+ * `reversed` invoice). The answer says what became of the invoice: 'unread'
+ * when the books could not be asked, so it is kept as it was written and the
+ * caller says so, and 'standing' when the storno failed, so it is kept on the
+ * verifikat that stands.
  */
-async function undoFailedRegistration(
+export async function undoFailedRegistration(
   ctx: CreateSupplierInvoiceContext,
   invoiceId: string,
   /** The registration verifikat's own date: the storno is dated on it. */
   registrationDate: string,
   reason: string,
-  knownEntryId?: string,
-): Promise<boolean> {
+  options: {
+    knownEntryId?: string
+    /** How the caller takes the unbooked invoice out again, when more than its row is undone. */
+    remove?: () => Promise<void>
+  } = {},
+): Promise<'removed' | 'reversed' | 'standing' | 'unread'> {
   const { supabase, companyId, userId, log } = ctx
-  let entryId = knownEntryId ?? null
+  let entryId = options.knownEntryId ?? null
   if (!entryId) {
     const { data: posted, error: postedError } = await supabase
       .from('journal_entries')
@@ -1741,14 +1747,15 @@ async function undoFailedRegistration(
         invoiceId,
         rollbackReason: reason,
       })
-      return false
+      return 'unread'
     }
     entryId = (posted?.id as string | undefined) ?? null
   }
 
   if (!entryId) {
-    await hardDeleteSupplierInvoice(supabase, companyId, invoiceId, log, reason)
-    return true
+    if (options.remove) await options.remove()
+    else await hardDeleteSupplierInvoice(supabase, companyId, invoiceId, log, reason)
+    return 'removed'
   }
 
   try {
@@ -1776,7 +1783,7 @@ async function undoFailedRegistration(
       .update({ registration_journal_entry_id: entryId })
       .eq('id', invoiceId)
       .eq('company_id', companyId)
-    return true
+    return 'standing'
   }
   const { error } = await supabase
     .from('supplier_invoices')
@@ -1791,5 +1798,5 @@ async function undoFailedRegistration(
   } else {
     log.warn('supplier invoice rolled back (status=reversed)', { invoiceId, rollbackReason: reason })
   }
-  return true
+  return 'reversed'
 }

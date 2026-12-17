@@ -713,6 +713,7 @@ export const inboxItemsConvertToSupplierInvoice = defineOperation({
     'SI_CREATE_NO_FISCAL_PERIOD',
     'DIMENSION_VALIDATION_FAILED',
     'SI_CREATE_FAILED',
+    'SI_CREATE_KEPT_UNBOOKED',
   ],
   http: {
     method: 'POST',

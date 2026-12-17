@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { assertCorrectionKeepsBankAccount } from '../correction-bank-leg'
-import { CorrectionBankAccountChangedError } from '@/lib/bookkeeping/errors'
+import { BookkeepingDatabaseError, CorrectionBankAccountChangedError } from '@/lib/bookkeeping/errors'
 
 interface Row {
   id: string
@@ -13,10 +13,14 @@ interface Setup {
   pointer?: Row[]
   links?: Array<{ transaction_id: string; allocated_amount: number | null }>
   linked?: Row[]
-  /** Settlement account per cash_account_id; 'error' makes the RPC fail. */
-  ledgers?: Record<string, string> | 'error'
+  /** Settlement account per cash_account_id; 'changed' is the RPC's own refusal to name one. */
+  ledgers?: Record<string, string> | 'changed'
   cashLedgers?: string[]
+  /** The read that times out: 'linked' is the second read of transactions, by id. */
+  timesOut?: 'transactions' | 'transaction_voucher_links' | 'linked' | 'cash_accounts' | 'rpc'
 }
+
+const TIMEOUT = { code: '57014', message: 'canceling statement due to statement timeout' }
 
 function makeClient(setup: Setup) {
   const tablesRead: string[] = []
@@ -31,6 +35,8 @@ function makeClient(setup: Setup) {
     })
     b.then = (resolve: (v: unknown) => void) => {
       tablesRead.push(table)
+      const read = table === 'transactions' && filteredById ? 'linked' : table
+      if (setup.timesOut === read) return resolve({ data: null, error: TIMEOUT })
       let data: unknown = []
       if (table === 'transactions') data = filteredById ? (setup.linked ?? []) : (setup.pointer ?? [])
       if (table === 'transaction_voucher_links') data = setup.links ?? []
@@ -40,7 +46,8 @@ function makeClient(setup: Setup) {
     return b
   })
   const rpc = vi.fn(async (_fn: string, args: { p_cash_account_id: string | null }) => {
-    if (setup.ledgers === 'error') return { data: null, error: { message: 'BANK_ANCHOR_CASH_ACCOUNT_CHANGED' } }
+    if (setup.timesOut === 'rpc') return { data: null, error: TIMEOUT }
+    if (setup.ledgers === 'changed') return { data: null, error: { code: 'PT409', message: 'BANK_ANCHOR_CASH_ACCOUNT_CHANGED' } }
     return { data: setup.ledgers?.[args.p_cash_account_id ?? ''] ?? '1930', error: null }
   })
   return { client: { from, rpc } as never, tablesRead, rpc }
@@ -179,7 +186,7 @@ describe('assertCorrectionKeepsBankAccount', () => {
   })
 
   it('does not judge a row whose settlement account cannot be resolved', async () => {
-    const { client } = makeClient({ pointer: [withdrawal], ledgers: 'error', cashLedgers: ['1930', '1931'] })
+    const { client } = makeClient({ pointer: [withdrawal], ledgers: 'changed', cashLedgers: ['1930', '1931'] })
     const moved = [
       { account_number: '5420', debit_amount: 1999, credit_amount: 0 },
       { account_number: '1931', debit_amount: 0, credit_amount: 1999 },
@@ -187,4 +194,23 @@ describe('assertCorrectionKeepsBankAccount', () => {
 
     await expect(assertCorrectionKeepsBankAccount(client, 'co-1', 'orig-1', original, moved)).resolves.toBeUndefined()
   })
+
+  // A read that failed is not "no bank row" or "not a bank account": the moved
+  // leg would pass, and its bank row would go back to Att bokföra to be booked again.
+  it.each(['transactions', 'transaction_voucher_links', 'linked', 'cash_accounts', 'rpc'] as const)(
+    'refuses the correction when a read times out (%s)',
+    async (timesOut) => {
+      const anchored =
+        timesOut === 'linked' ? { links: [{ transaction_id: 'tx-1', allocated_amount: -1999 }], linked: [withdrawal] } : { pointer: [withdrawal] }
+      const { client } = makeClient({ ...anchored, ledgers: { 'ca-1930': '1930' }, cashLedgers: ['1930', '1630'], timesOut })
+      const moved = [
+        { account_number: '5420', debit_amount: 1999, credit_amount: 0 },
+        { account_number: '1630', debit_amount: 0, credit_amount: 1999 },
+      ]
+
+      await expect(assertCorrectionKeepsBankAccount(client, 'co-1', 'orig-1', original, moved)).rejects.toBeInstanceOf(
+        BookkeepingDatabaseError,
+      )
+    },
+  )
 })
