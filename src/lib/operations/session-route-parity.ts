@@ -175,7 +175,7 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'POST /api/clients/take-in': uiOnly('a byrå asks the owner of an existing company to move it into the client list; the owner answers in the app'),
   'POST /api/clients/:companyId/access': uiOnly("a byrå chooses who pays for a client's full access: its own card through Stripe Checkout, or a mail asking the client to pay"),
   'DELETE /api/clients/:companyId/access': uiOnly("a byrå stops paying for a client's full access on its own subscription"),
-  'POST /api/clients/:companyId/connect-link': gap('P2', "a byrå sends a client the connect link (BankID, bank, Skatteverket, Kivra); a byrå's own portal or agent cannot send it yet"),
+  'POST /api/clients/:companyId/connect-link': covered([`POST ${V}/client-links`], 'the client connect link (operation client-links.send): the REST door for a firm\'s own portal; an agent\'s staged send is a later change'),
   'POST /api/clients/:companyId/kyc': uiOnly("a byrå person's own kundkännedom of a client under the anti-money-laundering act (risk profile, PEP answer), recorded as theirs; an agent or API key never makes that assessment"),
   'POST /api/clients/billing/portal': uiOnly("opens Stripe's card change for the byrå's own subscription, a browser redirect"),
 
@@ -1431,8 +1431,5 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
  * 174 -> 176: handing supplier invoices over to a connected payment provider
  * and taking one back (POST .../payment-feeds/supplier-invoices and
  * .../take-back), new and dashboard first as the rest of payment feeds.
- * 176 -> 177: a byrå sends a client the connect link
- * (POST /api/clients/:companyId/connect-link), dashboard first; the v1 and
- * MCP door for a byrå's own portal or agent follows.
  */
-export const GAP_CEILING = 177
+export const GAP_CEILING = 176

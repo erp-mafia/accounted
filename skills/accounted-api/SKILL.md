@@ -8,7 +8,7 @@ description: >-
   transactions and reconciliation, payroll (lön), VAT/moms and financial
   reports, SIE import/export, documents, webhooks. Covers auth with
   gnubok_sk_ API keys, conventions (dry-run, idempotency, cursor
-  pagination, scopes), and all 539 endpoints.
+  pagination, scopes), and all 540 endpoints.
 ---
 
 <!-- GENERATED FILE, do not edit. Source: lib/api/v1 registry + scripts/api-skill/overlays. Regenerate with `npm run apiskill:generate`. -->
@@ -225,7 +225,7 @@ call can undo it, e.g. invoice credit).
 
 ## Endpoint index
 
-API version `2026-05-12`, 539 operations. Paths are shown without
+API version `2026-05-12`, 540 operations. Paths are shown without
 their `/api/v1` prefix (full base URL: `https://app.accounted.se/api/v1`).
 
 ### Core (25)
@@ -898,6 +898,14 @@ POST /companies/{companyId}/byra-tasks : Create a recurring task of the accounti
 PATCH /companies/{companyId}/byra-tasks/{id} : Change a recurring task's title, note, owner or schedule [scope:tasks:write risk:low idempotent dry-run reversible]
 DELETE /companies/{companyId}/byra-tasks/{id} : Remove a recurring task: it no longer falls due from today [scope:tasks:write risk:low idempotent dry-run]
 POST /companies/{companyId}/byra-tasks/{id}/complete : Tick the task of one day done, or take the tick back [scope:tasks:write risk:low idempotent dry-run reversible]
+```
+
+### Client links (1)
+
+Full detail: [references/client-links.md](references/client-links.md)
+
+```text
+POST /companies/{companyId}/client-links : Send the client company's representative one link that connects the company without an Accounted account [scope:companies:write risk:medium idempotent dry-run]
 ```
 
 ## Gotchas (Swedish accounting domain)

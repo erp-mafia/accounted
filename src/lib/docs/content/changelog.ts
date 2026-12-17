@@ -35,6 +35,10 @@ The first stable release of the public REST API. Six phases of development cover
 - **Reads**: \`GET /accounts\`, \`GET /fiscal-periods\`.
 - All write surfaces honour strict-mode (commit fully or error with no side effects).
 
+### Client links (2026-12)
+
+- **New: \`POST /client-links\`** (2026-12-16): an accounting firm sends its client company's representative one link (\`/anslut/<token>\`, valid 30 days) where the person, without an Accounted account, identifies with BankID, answers the firm's question about politically exposed positions and connects the bank, Skatteverket and Kivra. \`steps\` chooses what to ask for; left out, what the company still needs. The bank and Kivra only from an owner or admin of the client company. Dry-runnable.
+
 ### Webshop orders: orders from Nyehandel (2026-12)
 
 - **New: \`platform\` can be \`nyehandel\`** (2026-12-16) on the rows of \`GET /webshop-orders\`, as a filter there, and in \`POST /webshop-orders/book-day\`: the orders and refunds of a connected Nyehandel store. A row has the same fields as a Shopify or WooCommerce one and books the same way. \`PUT /webshop-orders\` answers \`held_elsewhere\` for an order a connected Nyehandel store already delivered.
