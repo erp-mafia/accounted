@@ -2752,7 +2752,7 @@ export default function TransactionsPage() {
       if (!response.ok) {
         // A booked row is not a failure to toast: the dialog says which
         // verifikat books it, and how the row opens again.
-        const refusal = (result as { error?: { code?: unknown; details?: { journal_entry_id?: unknown; voucher?: unknown; storno_allowed?: unknown } } })?.error
+        const refusal = (result as { error?: { code?: unknown; details?: { journal_entry_id?: unknown; voucher?: unknown; storno_allowed?: unknown; row_released?: unknown } } })?.error
         if (refusal?.code === (isSupplier ? 'MATCH_SI_TX_ALREADY_BOOKED' : 'MATCH_INVOICE_TX_ALREADY_BOOKED')) {
           setMatchAlreadyBooked({
             transactionId: selectedTransaction.id,
@@ -2763,6 +2763,18 @@ export default function TransactionsPage() {
           })
           setIsConfirmingMatch(false)
           return
+        }
+        // Another booking took the row after the storno: the offer to reverse
+        // named the old verifikat, so it goes; the next try names the new one.
+        if (refusal?.code === 'MATCH_SI_ROW_TAKEN_AFTER_STORNO') setMatchAlreadyBooked(null)
+        // The row's categorization was reversed and the payment did not book:
+        // the row is unbooked now, so the dialog's own button matches it.
+        if (refusal?.code === 'MATCH_SI_PAYMENT_FAILED_AFTER_STORNO' && refusal.details?.row_released !== false) {
+          setMatchAlreadyBooked(null)
+          const unbooked = <T extends { id: string }>(t: T): T =>
+            t.id === selectedTransaction.id ? { ...t, journal_entry_id: null, is_business: null } : t
+          setTransactions((prev) => prev.map(unbooked))
+          setSelectedTransaction((prev) => (prev ? unbooked(prev) : prev))
         }
         toast({
           title: isSupplier ? 'Leverantörsfakturamatchning misslyckades' : 'Fakturamatchning misslyckades',

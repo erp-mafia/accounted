@@ -403,7 +403,7 @@ export interface BankRowRefusal {
 export type BankRowRebooking =
   /** `currency`: read by decideBankRowRebookingById, for a door that takes kronor rows only. */
   | { outcome: 'open'; currency?: string | null }
-  | { outcome: 'replace'; journalEntryId: string }
+  | { outcome: 'replace'; journalEntryId: string; voucher: string | null }
   | BankRowRefusal
 
 /**
@@ -486,7 +486,7 @@ export async function decideBankRowRebooking(
     const named = await readNamingEntries(supabase, companyId, tx)
     if (named === 'read_error') return readError
     const other = named.find((entry) => entry.id !== pointer.id)
-    return other ? refuse('named', other, 'reverse_voucher') : { outcome: 'replace', journalEntryId: pointer.id }
+    return other ? refuse('named', other, 'reverse_voucher') : { outcome: 'replace', journalEntryId: pointer.id, voucher: anchorVoucherLabel(pointer) }
   }
   return refuse('pointer', pointer, 'uncategorize', own)
 }

@@ -406,6 +406,7 @@ describe('decideBankRowRebooking', () => {
     expect(await decideBankRowRebooking(supabase as never, 'company-1', BOOKED, { replace: true })).toEqual({
       outcome: 'replace',
       journalEntryId: 'je-own',
+      voucher: 'A12',
     })
   })
 
@@ -545,7 +546,7 @@ describe('decideBankRowRebooking', () => {
     enqueue({ data: [OWN] })
     enqueue({ data: [OWN] }) // booked from the row: the pointer's only
     expect(await decideBankRowRebooking(supabase as never, 'company-1', BOOKED, { replace: true }))
-      .toEqual({ outcome: 'replace', journalEntryId: 'je-own' })
+      .toEqual({ outcome: 'replace', journalEntryId: 'je-own', voucher: 'A12' })
   })
 
   it('fails closed when the booked-from read fails', async () => {
