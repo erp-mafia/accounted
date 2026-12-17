@@ -190,6 +190,29 @@ describe('linkSkattekontoRow', () => {
     expect(await linkAs()).toEqual([['journal_entry_id', null]])
   })
 
+  it('a rule links only what explains the whole verifikat, a person may link one line of it', async () => {
+    const linkAs = async (linkBasis?: { basis: 'rule_amount_date' }) => {
+      const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+      enqueue({ data: row() })
+      // 5 000 in and 1 000 out: corrected after the rule read a single 5 000.
+      enqueue({
+        data: entry([
+          { account_number: '1630', debit_amount: 5000, credit_amount: 0 },
+          { account_number: '1630', debit_amount: 0, credit_amount: 1000 },
+        ]),
+      })
+      enqueue({ data: null })
+      enqueue({ data: [{ id: ROW }] })
+      const result = linkSkattekontoRow(supabase as never, COMPANY, ROW, ENTRY, { account: '1630', linkBasis })
+      return { result, updates: () => findCalls('skattekonto_transactions', 'update') }
+    }
+    const byRule = await linkAs({ basis: 'rule_amount_date' })
+    await expect(byRule.result).rejects.toMatchObject({ code: 'INVALID_CANDIDATE' })
+    expect(byRule.updates()).toHaveLength(0)
+    const byPerson = await linkAs()
+    await expect(byPerson.result).resolves.toMatchObject({ via: 'line', remainder: -1000 })
+  })
+
   it('reports a lost race when the guarded update touches no row', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: row() })
