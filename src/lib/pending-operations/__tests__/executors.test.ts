@@ -926,7 +926,7 @@ describe('commitPendingOperation: post_annual_depreciation', () => {
     const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', op)
 
     expect(result).toMatchObject({
-      status: 'failed',
+      status: 'rejected',
       http_status: 404,
       code: 'PERIOD_NOT_FOUND',
       error: 'Räkenskapsperioden kunde inte hittas.',
