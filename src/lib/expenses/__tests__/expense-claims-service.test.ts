@@ -470,6 +470,7 @@ describe('registerExpenseClaim', () => {
     enqueue({ data: { id: 'claim-2' } }) // insert
     enqueue({ data: null }) // journal_entry_id update
     enqueue({ data: [] }) // inbox item claim: the other registration stamped first
+    enqueue({ data: { created_journal_entry_id: 'je-winner', created_supplier_invoice_id: null } }) // who holds it
     enqueue({ data: { id: 'claim-2', status: 'registered', journal_entry_id: 'je-1' } }) // delete: claim read
     enqueue({ data: { status: 'posted', reversed_by_id: null } }) // delete: entry status
     enqueue({ data: null }) // delete: claim row
@@ -481,6 +482,39 @@ describe('registerExpenseClaim', () => {
     expect(findCall('expense_claims', 'delete')).toBeTruthy()
     expect(linkToJournalEntryMock).not.toHaveBeenCalled()
     expect(findCall('document_attachments', 'insert')).toBeUndefined()
+  })
+
+  it('takes nothing back when the claim matched no row and nobody holds the item', async () => {
+    enqueue({ data: { entity_type: 'aktiebolag' } }) // companies entity_type
+    enqueue({ data: { created_journal_entry_id: null, created_supplier_invoice_id: null } }) // unbooked
+    enqueue({ data: { id: 'claim-2' } }) // insert
+    enqueue({ data: null }) // journal_entry_id update
+    enqueue({ data: [] }) // inbox item claim: no row
+    enqueue({ data: { created_journal_entry_id: null, created_supplier_invoice_id: null } }) // still free
+
+    const result = await registerExpenseClaim(sb, COMPANY, USER, INBOX_CLAIM_INPUT)
+
+    expect(result).toMatchObject({ ok: false, code: 'LINK_WRITE_FAILED' })
+    expect(reverseEntryMock).not.toHaveBeenCalled()
+    expect(findCall('expense_claims', 'delete')).toBeUndefined()
+  })
+
+  it('never says the item was booked elsewhere and nothing more when its own verifikat could not be taken back', async () => {
+    reverseEntryMock.mockRejectedValue(new Error('new row violates row-level security policy'))
+    findPayslipLineForClaimMock.mockResolvedValue(null)
+    enqueue({ data: { entity_type: 'aktiebolag' } }) // companies entity_type
+    enqueue({ data: { created_journal_entry_id: null, created_supplier_invoice_id: null } }) // unbooked
+    enqueue({ data: { id: 'claim-2' } }) // insert
+    enqueue({ data: null }) // journal_entry_id update
+    enqueue({ data: [] }) // inbox item claim: no row
+    enqueue({ data: { created_journal_entry_id: 'je-winner', created_supplier_invoice_id: null } }) // who holds it
+    enqueue({ data: { id: 'claim-2', status: 'registered', journal_entry_id: 'je-1' } }) // delete: claim read
+    enqueue({ data: { status: 'posted', reversed_by_id: null } }) // delete: entry status
+
+    const result = await registerExpenseClaim(sb, COMPANY, USER, INBOX_CLAIM_INPUT)
+
+    expect(result).toMatchObject({ ok: false, code: 'LINK_WRITE_FAILED' })
+    expect(findCall('expense_claims', 'delete')).toBeUndefined()
   })
 
   it('replaces a stale pointer at a reversed verifikat, exactly that value', async () => {

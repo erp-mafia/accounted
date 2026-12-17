@@ -1772,9 +1772,17 @@ export async function categorizeTransaction(
   await decisionRecorded
   clock.lap('link')
   if (updateError || !updated || updated.length === 0) {
-    await reverseOrphanedJournalEntry(supabase, companyId, userId, bookedEntry.id, ORPHAN_REVERSAL_NOTE)
+    const storno = await reverseOrphanedJournalEntry(supabase, companyId, userId, bookedEntry.id, ORPHAN_REVERSAL_NOTE)
     if (clearingBooking && input.clearing_ref) {
       await releaseClearingAfterOrphan(supabase, companyId, clearingBooking, input.clearing_ref, txId, bookedEntry.id, txLog)
+    }
+    // Not reversed: the verifikat still books the row's event. Said so, never
+    // answered as a race or a retry, which would book it a second time.
+    if (storno === 'stands') {
+      txLog.error('verifikat posted but not linked to its bank row, and not reversed', updateError ?? new Error('the link matched no row'), {
+        journalEntryId: bookedEntry.id,
+      })
+      return refuseFor('VOUCHER_POSTED_NOT_LINKED', { journal_entry_id: bookedEntry.id, transaction_id: txId }, { cause: updateError ?? undefined })
     }
     if (updateError) {
       // Still busy after the retries: the retryable 409 the person can act
@@ -2315,6 +2323,8 @@ export function coreResultFromRefusal(refusal: CategorizeRefusal): CategorizeCor
     error: refusal.message?.sv ?? entry?.message_sv ?? refusal.code,
     errorCode: refusal.code,
     status,
+    // The verifikat that stands: the approval ends as failed_partial naming it.
+    ...(refusal.code === 'VOUCHER_POSTED_NOT_LINKED' && refusal.details ? { data: refusal.details } : {}),
   }
 }
 
@@ -2581,6 +2591,8 @@ export async function bulkBookMatchedInboxItems(
           : result.errorCode === 'TX_MISSING_SEK_VALUE' ? 'missing_sek_value'
           // A booking review rule matches (accounted#130): a person books it from its review.
           : result.errorCode === 'TX_CATEGORIZE_REVIEW_REQUIRED' || result.errorCode === 'BOOKING_REVIEW_REQUIRED' ? 'booking_review_required'
+          // Booked by this call but not tied to its row: the detail says what stands.
+          : result.errorCode === 'VOUCHER_POSTED_NOT_LINKED' ? 'error'
           : result.status === 404 ? 'transaction_not_found'
           : result.status === 409 ? 'already_booked_or_duplicate'
           : result.status === 400 ? 'no_account_mapping'

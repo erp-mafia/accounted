@@ -177,7 +177,7 @@ const SCENARIOS: Scenario[] = [
       lines: LINES,
     },
     tables: {
-      invoice_inbox_items: [{ data: { created_journal_entry_id: null, created_supplier_invoice_id: null } }, { data: [] }],
+      invoice_inbox_items: [{ data: { created_journal_entry_id: null, created_supplier_invoice_id: null } }, { data: [] }, { data: { created_journal_entry_id: 'je-winner', created_supplier_invoice_id: null } }],
     },
   },
   {

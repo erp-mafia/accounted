@@ -169,6 +169,8 @@ function supabaseFor(s: Scenario, opts: RunOptions) {
         },
       },
       { data: s.claimLost ? [] : [{ id: itemId(s.index) }] },
+      // Who holds it, read after a claim that matched no row.
+      ...(s.claimLost ? [{ data: { created_journal_entry_id: 'je-winner', created_supplier_invoice_id: null } }] : []),
     ],
     transactions: [{ data: transaction }, { data: s.linkLost ? [] : [{ id: transaction.id }] }],
   })

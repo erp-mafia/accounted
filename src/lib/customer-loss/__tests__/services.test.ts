@@ -356,6 +356,17 @@ describe('konstaterad kundförlust', () => {
     expect(await recordConfirmedLoss(supabase, COMPANY, USER, params)).toMatchObject({ ok: false, code: 'CUSTOMER_LOSS_RECORD_FAILED' })
     expect(reverseOrphanedJournalEntry).toHaveBeenCalledWith(supabase, COMPANY, USER, 'je-loss', expect.any(String))
   })
+
+  it('never says the voucher was reversed when its storno failed', async () => {
+    vi.mocked(loadCustomerLossState).mockResolvedValue({ ok: true, state: makeState() })
+    vi.mocked(reverseOrphanedJournalEntry).mockResolvedValueOnce('stands')
+    const { supabase } = mockSupabase({ rpcError: { message: 'boom', code: 'XX000' } })
+    expect(await recordConfirmedLoss(supabase, COMPANY, USER, params)).toMatchObject({
+      ok: false,
+      code: 'VOUCHER_POSTED_NOT_LINKED',
+      details: { journal_entry_id: 'je-loss' },
+    })
+  })
 })
 
 describe('återvunnen kundförlust', () => {

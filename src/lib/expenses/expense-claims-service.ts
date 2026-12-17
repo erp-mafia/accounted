@@ -654,6 +654,15 @@ export async function registerExpenseClaim(
     const itemClaim = await claimInboxItemForEntry(supabase, companyId, input.inbox_item_id, journalEntryId, {
       expected: replacesEntryId,
     })
+    if (itemClaim.status === 'unsettled') {
+      // Nobody is known to hold the receipt: the claim and its verifikat may
+      // be its only booking, so nothing is taken back on a guess.
+      return {
+        ok: false,
+        code: 'LINK_WRITE_FAILED',
+        detail: `claim ${claim.id} posted as entry ${journalEntryId}, its inbox item was not settled: ${itemClaim.error.message}`,
+      }
+    }
     if (itemClaim.status !== 'claimed') {
       if (itemClaim.status === 'failed') {
         await releaseInboxItemClaim(supabase, companyId, input.inbox_item_id, journalEntryId, replacesEntryId)
@@ -675,6 +684,11 @@ export async function registerExpenseClaim(
           inbox_item_id: input.inbox_item_id,
           detail: undone.detail,
         })
+        return {
+          ok: false,
+          code: 'LINK_WRITE_FAILED',
+          detail: `claim ${claim.id} posted as entry ${journalEntryId}, its inbox item was not won and the claim could not be removed`,
+        }
       }
       return itemClaim.status === 'taken'
         ? { ok: false, code: 'INBOX_ITEM_BOOKED' }
