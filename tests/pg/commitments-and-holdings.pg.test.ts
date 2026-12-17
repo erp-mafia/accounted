@@ -5,8 +5,10 @@
  * CHECK, the expanded kind CHECK, member writes on manual rows only, the
  * writer role, the audit of manual rows), the expected payments of a manual
  * agreement, the securities_and_contingencies and company_group_links
- * registers (RLS isolation, writer role, CHECKs, same-company references,
- * no delete), and the asset identification columns.
+ * registers (RLS isolation, writer role, CHECKs, same-company references, no
+ * delete of a security), and the asset identification columns. Also
+ * 20261217162730_company_group_links_delete.sql: a group link entered by
+ * mistake can be removed, and the log keeps it.
  */
 import { randomUUID } from 'node:crypto'
 import type { PoolClient } from 'pg'
@@ -236,6 +238,33 @@ describe('company_group_links', () => {
     ).rejects.toMatchObject({ code: '42501' })
     const updated = await withUserContext(a.userId, (client) => client.query(`UPDATE public.company_group_links SET ownership_percent = 50 WHERE id = $1`, [id]))
     expect(updated.rowCount).toBe(1)
+  })
+
+  it('lets a writing member remove a link, and keeps the removed row in the log with who removed it', async () => {
+    const { rows } = await insert(a.companyId, a.userId, { counterparty_name: 'Fel håll AB', relation: 'subsidiary' })
+    const id = rows[0].id
+    const { removed, logged } = await withUserContext(a.userId, async (client) => {
+      const deletion = await client.query(`DELETE FROM public.company_group_links WHERE id = $1`, [id])
+      const log = await client.query(
+        `SELECT user_id, company_id, old_state ->> 'counterparty_name' AS name, old_state ->> 'relation' AS relation
+           FROM public.audit_log WHERE table_name = 'company_group_links' AND record_id = $1 AND action = 'DELETE'`,
+        [id],
+      )
+      return { removed: deletion.rowCount, logged: log.rows }
+    })
+    expect(removed).toBe(1)
+    expect(logged).toEqual([{ user_id: a.userId, company_id: a.companyId, name: 'Fel håll AB', relation: 'subsidiary' }])
+  })
+
+  it('removes nothing for a viewer, another company or a visitor without a session', async () => {
+    const { rows } = await insert(a.companyId, a.userId)
+    const id = rows[0].id
+    const remove = (client: PoolClient) => client.query(`DELETE FROM public.company_group_links WHERE id = $1`, [id])
+    expect((await withUserContext(viewerId, remove)).rowCount).toBe(0)
+    expect((await withUserContext(b.userId, remove)).rowCount).toBe(0)
+    const { rows: anon } = await getPool().query(`SELECT has_table_privilege('anon', 'public.company_group_links', 'DELETE') AS can`)
+    expect(anon[0].can).toBe(false)
+    expect((await getPool().query(`SELECT 1 FROM public.company_group_links WHERE id = $1`, [id])).rowCount).toBe(1)
   })
 })
 

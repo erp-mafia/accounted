@@ -25929,6 +25929,11 @@
     "group_edit": "Ändra koncernföretag",
     "group_created": "Koncernföretaget är registrerat",
     "group_updated": "Koncernföretaget är ändrat",
+    "group_remove": "Ta bort",
+    "group_remove_title": "Ta bort {name}?",
+    "group_remove_description": "För ett koncernföretag som lagts in av misstag. En koppling som har upphört får ett datum i Gäller till i stället, så finns den kvar i historiken.",
+    "group_removed": "Koncernföretaget är borttaget",
+    "group_remove_failed": "Kunde inte ta bort koncernföretaget",
     "group_hint": "Ett moderföretag som gäller på balansdagen skrivs in i noten om koncernförhållanden med namn, organisationsnummer och säte. Kontot är det 13xx-konto innehavet är bokfört på.",
     "relation": {
       "parent": "Moderföretag",
