@@ -24,9 +24,13 @@
  *   - assets_disposal_journal_entry_id_fkey: avyttring or utrangering.
  *   - accrual_schedule_installments_journal_entry_id_fkey: a periodisering's
  *     monthly upplösning (7 refusals).
- *   - accrual_schedules_origin_journal_entry_id_fkey: the invoice booking a
- *     periodisering starts from. Crediting the invoice cancels the schedule
- *     and reverses its upplösningar (cancelSchedulesForSource).
+ *   - accrual_schedules_origin_journal_entry_id_fkey: the verifikat a
+ *     periodisering starts from. The constraint does not say which kind of
+ *     plan, so the sentence answers both: an invoice's booking, where
+ *     crediting the invoice cancels the schedule and reverses its
+ *     upplösningar (cancelSchedulesForSource), and the verifikat of a plan
+ *     set up by hand, which names no invoice and where a storno does the
+ *     same (cancelManualSchedulesForOrigin).
  *   - salary_runs_*_entry_id_fkey: the four verifikat a booked payroll run
  *     posts (2 refusals). The run's own storno (Korrigera lönekörning,
  *     gnubok_correct_salary_run, v1 POST /salary-runs/{id}/correct)
@@ -124,12 +128,11 @@ const ACCRUAL_RELEASE_VOUCHER: MappedRefusal = {
 const ACCRUAL_ORIGIN_VOUCHER: MappedRefusal = {
   code: 'JOURNAL_ENTRY_DELETE_BLOCKED_BY_REGISTER',
   register: 'accrual_origin',
-  sv: 'Verifikatet bokför en faktura som periodiseras och kan inte raderas. Kreditera fakturan i stället, så avbryts periodiseringen.',
-  en: 'This voucher books an invoice that is being accrued and cannot be deleted. Credit the invoice instead, which cancels the accrual.',
+  sv: 'En periodisering utgår från verifikatet, så det kan inte raderas. Återför det med storno, så avbryts periodiseringen. Bokför verifikatet en faktura krediterar du fakturan i stället.',
+  en: 'An accrual starts from this voucher, so it cannot be deleted. Reverse it (storno), which cancels the accrual. If the voucher books an invoice, credit the invoice instead.',
   remediation: {
     description:
-      'Credit the invoice this voucher books (gnubok_credit_supplier_invoice for a supplier invoice, gnubok_credit_invoice for a customer invoice). Crediting cancels the accrual schedule and reverses its posted releases.',
-    tool: 'gnubok_credit_supplier_invoice',
+      'A voucher that books an invoice: credit the invoice (gnubok_credit_supplier_invoice for a supplier invoice, gnubok_credit_invoice for a customer invoice), which cancels its accrual schedule and reverses the posted releases. Any other voucher, the origin of an accrual set up by hand: reverse it with storno (gnubok_reverse_journal_entry), which does the same.',
   },
 }
 const PAYROLL_VOUCHER: MappedRefusal = {
