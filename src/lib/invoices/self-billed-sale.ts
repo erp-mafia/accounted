@@ -18,6 +18,7 @@ import { resolveCompanyEntityType } from '@/lib/company/entity-type'
 import { getVatRules, getPermittedVatRates } from '@/lib/invoices/vat-rules'
 import { sekOfForeign } from '@/lib/bookkeeping/currency-utils'
 import { fetchExchangeRate } from '@/lib/currency/riksbanken'
+import { bookedEntryOf } from '@/lib/bookkeeping/booked-entry-of'
 import { createInvoiceJournalEntry } from '@/lib/bookkeeping/invoice-entries'
 import { eventBus } from '@/lib/events'
 import { selfBilledSaleAmounts } from '@/lib/invoices/self-billed-amounts'
@@ -68,6 +69,8 @@ export type SelfBilledSaleFailure =
   | { code: 'insert_failed'; stage?: string; pgCode?: string; pgMessage?: string }
   | { code: 'items_failed'; pgCode?: string; pgMessage?: string }
   | { code: 'no_fiscal_period' }
+  /** The booking failed and the books could not be asked whether it was posted: the invoice is kept. */
+  | { code: 'kept_unread'; invoiceId: string }
   | { code: 'vat_breakdown_mismatch'; details: DocumentVatMismatch['details'] }
 
 interface SelfBilledCustomer {
@@ -375,9 +378,27 @@ export async function createSelfBilledSaleInvoice(
       )
       journalEntryId = journalEntry?.id ?? null
     } catch (err) {
-      await supabase.from('invoices').delete().eq('id', invoice.id)
-      log.error('failed to book self-billed invoice; rolled back', err as Error, { invoiceId: invoice.id })
-      throw err
+      // The engine can throw after the verifikat was posted, so the books are
+      // asked before the invoice goes. Posted, the registration goes on with it.
+      try {
+        journalEntryId = (await bookedEntryOf(supabase, companyId, 'invoice_created', invoice.id as string))?.id ?? null
+      } catch (lookupError) {
+        log.error('self-billed invoice kept: whether its verifikat was posted could not be read', lookupError as Error, {
+          invoiceId: invoice.id,
+          bookingError: err instanceof Error ? err.message : String(err),
+        })
+        return { ok: false, failure: { code: 'kept_unread', invoiceId: invoice.id as string } }
+      }
+      if (!journalEntryId) {
+        await supabase.from('invoices').delete().eq('id', invoice.id)
+        log.error('failed to book self-billed invoice; rolled back', err as Error, { invoiceId: invoice.id })
+        throw err
+      }
+      log.warn('self-billed invoice booked although its booking threw', {
+        invoiceId: invoice.id,
+        journalEntryId,
+        error: err instanceof Error ? err.message : String(err),
+      })
     }
     if (!journalEntryId) {
       await supabase.from('invoices').delete().eq('id', invoice.id)

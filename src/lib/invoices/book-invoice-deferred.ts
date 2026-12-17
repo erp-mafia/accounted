@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { bookedEntryOf } from '@/lib/bookkeeping/booked-entry-of'
 import { isBookkeepingError } from '@/lib/bookkeeping/errors'
-import { createInvoiceJournalEntry } from '@/lib/bookkeeping/invoice-entries'
+import { createInvoiceJournalEntry, type InvoiceJournalEntryOptions } from '@/lib/bookkeeping/invoice-entries'
 import {
   ACCRUAL_RELEASE_FAILED_WARNING,
   createSchedulesForCustomerInvoice,
@@ -20,6 +21,13 @@ import { linkBasisColumns } from '@/lib/links/stamp'
 // rättelse. Every settlement door now books the sale first, through
 // bookInvoice, while the invoice is still in one of these statuses.
 export const INVOICE_BOOKABLE_STATUSES = ['sent', 'overdue']
+
+/** The text of the verifikat of a received självfaktura, as its registration writes it; nothing for our own invoice. */
+export function invoiceEntryText(
+  invoice: Pick<Invoice, 'is_self_billed' | 'external_invoice_number'>,
+): Pick<InvoiceJournalEntryOptions, 'descriptionPrefix' | 'numberOverride'> {
+  return invoice.is_self_billed ? { descriptionPrefix: 'Självfaktura', numberOverride: invoice.external_invoice_number ?? null } : {}
+}
 
 export interface BookDeferredWarning {
   code: string
@@ -68,9 +76,23 @@ export async function bookInvoiceDeferred(opts: {
   const { supabase, companyId, userId, invoice, entityType, log } = opts
   const id = invoice.id
 
-  let journalEntry
+  // A received självfaktura can stand registered with its verifikat posted and
+  // not named on it (self-billed-sale.ts): that one is linked, never a second
+  // one posted.
+  let standing: { id: string } | null = null
+  if (invoice.is_self_billed) {
+    try {
+      const booked = await bookedEntryOf(supabase, companyId, 'invoice_created', id)
+      if (booked?.status === 'posted') standing = { id: booked.id }
+    } catch (err) {
+      log.error('deferred invoice booking stopped: a verifikat already posted could not be ruled out', err as Error, { invoiceId: id })
+      return { ok: false, kind: 'code', errorCode: 'INVOICE_BOOK_FAILED' }
+    }
+  }
+
+  let journalEntry: { id: string } | null
   try {
-    journalEntry = await createInvoiceJournalEntry(
+    journalEntry = standing ?? await createInvoiceJournalEntry(
       supabase,
       companyId,
       userId,
@@ -79,7 +101,7 @@ export async function bookInvoiceDeferred(opts: {
       invoice.customer?.name,
       // The posting port's event, while POSTING_EVENTS is on: the person (or
       // the approved operation) booked the invoice with the Bokför step.
-      { posting: () => ({ linkBasis: linkBasisColumns('user_created') }) },
+      { ...invoiceEntryText(invoice), posting: () => ({ linkBasis: linkBasisColumns('user_created') }) },
     )
   } catch (err) {
     if (isBookkeepingError(err)) {
@@ -116,13 +138,16 @@ export async function bookInvoiceDeferred(opts: {
     .single()
 
   if (linkError || !linked) {
-    await cancelOrphanedPaymentEntry(
-      supabase,
-      companyId,
-      userId,
-      journalEntry.id,
-      'Bokföring av kundfaktura avbröts: fakturan bokfördes samtidigt av en annan begäran.',
-    )
+    // Only a verifikat this call posted is taken back, never the one that stood.
+    if (!standing) {
+      await cancelOrphanedPaymentEntry(
+        supabase,
+        companyId,
+        userId,
+        journalEntry.id,
+        'Bokföring av kundfaktura avbröts: fakturan bokfördes samtidigt av en annan begäran.',
+      )
+    }
     return { ok: false, kind: 'code', errorCode: 'INVOICE_BOOK_CONFLICT' }
   }
 

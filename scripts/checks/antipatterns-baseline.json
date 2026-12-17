@@ -1455,7 +1455,7 @@
     }
   },
   "droppedReadError": {
-    "count": 260,
+    "count": 259,
     "files": {
       "app/api/bookkeeping/accounts/export/route.ts": 1,
       "app/api/bookkeeping/fiscal-periods/[id]/arsredovisning/accounts/route.ts": 1,
@@ -1514,7 +1514,7 @@
       "lib/core/bookkeeping/voucher-delete-guard.ts": 2,
       "lib/core/bookkeeping/voucher-owner.ts": 8,
       "lib/core/bookkeeping/year-end-service.ts": 7,
-      "lib/expenses/expense-claims-service.ts": 4,
+      "lib/expenses/expense-claims-service.ts": 3,
       "lib/invoices/batch-cash-single-supplier.ts": 1,
       "lib/invoices/book-customer-bank-match.ts": 1,
       "lib/invoices/book-service.ts": 1,

@@ -42,7 +42,7 @@ import { resolveCompanyEntityType } from '@/lib/company/entity-type'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { failedForCompanyContext } from '@/lib/company/company-context-refusal'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
-import { bookInvoiceDeferred, INVOICE_BOOKABLE_STATUSES } from '@/lib/invoices/book-invoice-deferred'
+import { bookInvoiceDeferred, invoiceEntryText, INVOICE_BOOKABLE_STATUSES } from '@/lib/invoices/book-invoice-deferred'
 import { isCreditNoteDocument } from '@/lib/bookkeeping/credit-note-state'
 import { issuable, issueAndBookInvoice, type IssuableInvoice } from '@/lib/invoices/issue-and-book-invoice'
 import type { OperationContext, OperationOutcome, OperationWarning } from '@/lib/operations/types'
@@ -105,7 +105,7 @@ async function previewInvoiceEntry(
       invoice as Invoice,
       entityType,
       invoice.customer?.name,
-      { findPeriod: fiscalPeriodForInvoicePreview },
+      { ...invoiceEntryText(invoice as Invoice), findPeriod: fiscalPeriodForInvoicePreview },
     )
     if (!input) {
       return { ok: false, code: 'INVOICE_BOOK_NO_FISCAL_PERIOD', details: { invoiceDate: invoice.invoice_date } }

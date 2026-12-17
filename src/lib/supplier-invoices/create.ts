@@ -1520,6 +1520,8 @@ function privatelyPaidClaimFailure(
   if (failure.code === 'INBOX_ITEM_PAIR_BOOKED') {
     return { ok: false, code: 'INBOX_ITEM_PAIR_ALREADY_BOOKED', details: { reason: failure.detail ?? failure.code } }
   }
+  // The claim is kept, and says itself how it is finished. Its verifikat names the claim, never this invoice.
+  if (failure.code === 'KEPT_UNREAD') return { ok: false, code: 'EXPENSE_CLAIM_KEPT_UNREAD' }
   if (failure.code === 'INVALID_LINES') {
     return invalid('expense_claim_lines_invalid', { detail: failure.detail ?? null })
   }
