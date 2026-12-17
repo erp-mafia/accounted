@@ -219,7 +219,7 @@ export const expenseClaimsCreate = defineOperation({
     title: 'Create Expense Claim',
     description:
       'Stage an utlägg: a cost the owner or an employee paid privately. Approval posts the verifikat (cost + 2641 against 2893/2018/2890 owner or 2820 employee). Pass document_id to attach the receipt. reverse_charge: a SaaS-like service from abroad without VAT, never travel or meals.',
-    keywords: ['utlägg', 'registrera utlägg', 'privat betalt', 'betalade privat', 'eget kort', 'kvitto privat', 'vem betalade'],
+    keywords: ['utlägg', 'registrera utlägg', 'privat utlägg', 'privat betalt', 'betalade privat', 'eget kort', 'kvitto privat', 'vem betalade'],
     stage: {
       pendingType: 'create_expense_claim',
       title: (input) => stagedTitle('create_expense_claim')`Utlägg: ${String(input.description)}`,

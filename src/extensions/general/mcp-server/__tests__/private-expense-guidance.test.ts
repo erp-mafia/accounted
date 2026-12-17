@@ -1,0 +1,56 @@
+import { describe, it, expect } from 'vitest'
+import { tools } from '../server'
+import { bookkeepSkill } from '@/lib/agent-skills/workflows/bookkeep'
+import { ALL_SCOPES } from '@/lib/auth/api-keys'
+
+/**
+ * A business cost somebody paid privately (utlägg) is registered with
+ * gnubok_create_expense_claim: it books the verifikat and puts the person in
+ * the register of who is owed (Utlägg). Booked with gnubok_create_voucher the
+ * debt is on the right account, but nobody is in the register to pay back.
+ *
+ * The expense tool came after the guidance that named the voucher tool for a
+ * private purchase, and is not in tools/list, so an assistant finds it only
+ * where the listed tools and the bookkeeping workflow name it.
+ */
+const VOUCHER = 'gnubok_create_voucher'
+const CLAIM = 'gnubok_create_expense_claim'
+
+const descriptionOf = (name: string) => tools.find((t) => t.name === name)!.description
+const speaksOfPrivateExpense = (text: string) => /utlägg|paid privately/i.test(text)
+
+describe('guidance for a purchase somebody paid privately', () => {
+  it.each(['gnubok_create_transactions', 'gnubok_categorize_transaction', VOUCHER])(
+    '%s sends it to the expense claim tool',
+    (name) => {
+      expect(descriptionOf(name)).toContain(CLAIM)
+    },
+  )
+
+  it('no tool description that speaks of utlägg names the voucher tool without the claim tool', () => {
+    const misleading = tools.filter(
+      (t) => speaksOfPrivateExpense(t.description) && t.description.includes(VOUCHER) && !t.description.includes(CLAIM),
+    )
+    expect(misleading.map((t) => t.name)).toEqual([])
+  })
+
+  it('no paragraph of the bookkeeping workflow does either', () => {
+    const misleading = bookkeepSkill.body
+      .split('\n')
+      .filter((line) => speaksOfPrivateExpense(line) && line.includes(VOUCHER) && !line.includes(CLAIM))
+    expect(misleading).toEqual([])
+    expect(bookkeepSkill.body).toContain(CLAIM)
+  })
+
+  it('a search for a private purchase answers the claim tool first', async () => {
+    const search = tools.find((t) => t.name === 'gnubok_search_tools')!
+    const result = (await search.execute(
+      { query: 'privat utlägg', detail: 'name', __keyScopes: ALL_SCOPES },
+      'company-id',
+      'user-id',
+      {} as never,
+      { type: 'api_key' },
+    )) as { tools: Array<{ name: string }> }
+    expect(result.tools[0]?.name).toBe(CLAIM)
+  })
+})
