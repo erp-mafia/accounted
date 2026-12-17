@@ -22,8 +22,8 @@
  * books the vouchers of an undone import again, so an undone night would
  * come back the next night.
  *
- * Stopping. A refusal answers the same the next night: a changed voucher, an
- * #IB that differs, a new voucher behind the lock date, an unbalanced or
+ * Stopping. A refusal answers the same the next night: a changed voucher,
+ * new vouchers under an #IB the books do not explain, a new voucher behind the lock date, an unbalanced or
  * unmapped new voucher, no open year left, a connection Fortnox refuses or one
  * that is gone, a member who can no longer book. The top-up stops at once,
  * keeps why, and the connection says so until someone turns it on again.
