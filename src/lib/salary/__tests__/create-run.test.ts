@@ -374,7 +374,7 @@ describe('createSalaryRunWithEmployees', () => {
 
   // Read as "no employees", the run was created empty.
   it('creates no run when the employees could not be read', async () => {
-    const { client, deletes } = mockDb({ failEmployees: true })
+    const { client, inserts } = mockDb({ failEmployees: true })
 
     await expect(
       createSalaryRunWithEmployees(client, 'company-1', 'user-1', {
@@ -384,7 +384,7 @@ describe('createSalaryRunWithEmployees', () => {
       }),
     ).rejects.toThrow('Employees read failed')
 
-    expect(deletes).toContain('salary_runs')
+    expect(inserts.salary_runs).toBeUndefined()
     expect(mockEmit).not.toHaveBeenCalled()
   })
 

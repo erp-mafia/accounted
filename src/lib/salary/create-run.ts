@@ -184,6 +184,16 @@ export async function createSalaryRunWithEmployees(
     runNumber !== null ? { samePeriod: { periodYear: params.periodYear, periodMonth: params.periodMonth } } : undefined,
   )
   const voucherSeries = await resolveSalaryRunSeries(supabase, companyId, params.voucherSeries)
+  const { data: employees, error: employeesError } = params.seedEmployees === false
+    ? { data: [], error: null }
+    : await supabase
+        .from('employees')
+        .select('*')
+        .eq('company_id', companyId)
+        .eq('is_active', true)
+  // Before the run is written: read as "no employees", the run was created
+  // empty, and an empty run can be approved and filed as a nolldeklaration.
+  if (employeesError) throw dbError(employeesError, 'Employees read failed')
 
   const { data: run, error: runError } = await supabase
     .from('salary_runs')
@@ -224,17 +234,6 @@ export async function createSalaryRunWithEmployees(
 
   let employeeCount = 0
   try {
-    const { data: employees, error: employeesError } = params.seedEmployees === false
-      ? { data: [], error: null }
-      : await supabase
-          .from('employees')
-          .select('*')
-          .eq('company_id', companyId)
-          .eq('is_active', true)
-    // Unread is not "no employees": the run would be created empty, and an
-    // empty run can be approved and filed as a nolldeklaration.
-    if (employeesError) throw dbError(employeesError, 'Employees read failed')
-
     // Pay period bounds (inclusive): used to skip employees whose employment
     // does not overlap the run. employment_start is NOT NULL on employees;
     // employment_end is nullable for ongoing employments.

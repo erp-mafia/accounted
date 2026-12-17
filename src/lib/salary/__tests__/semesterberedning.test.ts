@@ -170,16 +170,12 @@ describe('previewVacationYearClose: beredning math', () => {
     expect(row.saved_days_after).toEqual({ '2022': 2 })
   })
 
-  // Priced by the default convention, the close booked the difference as drift.
-  it('closes nothing when the day-value convention could not be read', async () => {
-    mockCreateJournalEntry.mockResolvedValue({ id: 'je-adjust-1' })
+  // Priced by the default convention, the report showed, and the close booked,
+  // the difference as drift.
+  it('reports no drift when the day-value convention could not be read', async () => {
     queuePreview({ policyError: { code: '57014', message: 'canceling statement due to statement timeout' } })
 
-    const result = await commitVacationYearClose(supabase, COMPANY_ID, 'user-1', '2025-01-01', { bookAdjustment: true })
-
-    expect(result).toMatchObject({ ok: false, code: 'INTERNAL_ERROR' })
-    expect(mock.findCall('vacation_year_closures', 'insert')).toBeUndefined()
-    expect(mockCreateJournalEntry).not.toHaveBeenCalled()
+    expect(await previewVacationYearClose(supabase, COMPANY_ID, '2025-01-01')).toMatchObject({ ok: false, code: 'INTERNAL_ERROR' })
   })
 
   it('computes the SEK drift against the booked 2920/2940', async () => {
@@ -273,12 +269,25 @@ describe('previewVacationYearClose: beredning math', () => {
 
 describe('commitVacationYearClose', () => {
   function queueCommitAfterPreview() {
+    mock.enqueue({ data: { id: 'fp-2025' } }) // fiscal period for adjustment
     mock.enqueue({ data: { id: 'closure-1' } }) // closure insert
     mock.enqueue({ data: null }) // ledger close update
     mock.enqueue({ data: null }) // next-year upsert
-    mock.enqueue({ data: { id: 'fp-2025' } }) // fiscal period for adjustment
     mock.enqueue({ data: null }) // closure update with entry id
   }
+
+  // Asked after the close, a failed read left the year closed without its
+  // adjustment, and a second close answers "already closed".
+  it('leaves the year open when the fiscal period of the adjustment could not be read', async () => {
+    queuePreview()
+    mock.enqueue({ data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } })
+
+    const result = await commitVacationYearClose(supabase, COMPANY_ID, 'user-1', '2025-01-01', { bookAdjustment: true })
+
+    expect(result).toMatchObject({ ok: false, code: 'INTERNAL_ERROR' })
+    expect(mock.findCall('vacation_year_closures', 'insert')).toBeUndefined()
+    expect(mockCreateJournalEntry).not.toHaveBeenCalled()
+  })
 
   it('closes the year, rolls balances, and books the drift adjustment', async () => {
     queuePreview({
