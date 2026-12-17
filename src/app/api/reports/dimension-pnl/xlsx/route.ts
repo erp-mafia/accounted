@@ -14,6 +14,7 @@ import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-m
 import { fileResponse } from '@/lib/api/file-response'
 import { budgetDisclosure, parseBudgetParam, ReportBudgetError } from '@/lib/budgets/report-budget'
 import { dimensionPnlMeasure, type DimensionPnlMeasure } from '@/lib/reports/dimension-pnl-measure'
+import { requireFiscalPeriod } from '@/lib/bookkeeping/fiscal-period-row'
 
 // One row per account; the dimension values are dynamic columns, exactly as
 // the on-screen matrix renders. Column labels stay Swedish (report surface).
@@ -42,7 +43,7 @@ export const GET = withRouteContext(
       return NextResponse.json({ error: 'dim_no must be an SIE dimension number' }, { status: 400 })
     }
 
-    const [{ data: companyRow }, { data: period }] = await Promise.all([
+    const [{ data: companyRow }, periodRead] = await Promise.all([
       supabase
         .from('company_settings')
         .select('company_name')
@@ -56,9 +57,7 @@ export const GET = withRouteContext(
         .single(),
     ])
 
-    if (!period) {
-      return NextResponse.json({ error: 'Fiscal period not found' }, { status: 404 })
-    }
+    const period = requireFiscalPeriod(periodRead)
 
     const parsed = parseReportDateRange(searchParams, period)
     if (!parsed.ok) {

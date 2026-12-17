@@ -7,6 +7,7 @@ import { isIsoDateShaped } from '@/lib/invariants'
 import { isUuid } from '@/lib/invariants/uuid'
 import { parseReportDateRange, type DateRange } from '@/lib/reports/date-range'
 import type { ReportSourceLine } from '@/lib/reports/source-lines'
+import { requireFiscalPeriod } from '@/lib/bookkeeping/fiscal-period-row'
 
 /**
  * GET /api/reports/trial-balance/account/[accountNumber]/sources
@@ -65,15 +66,13 @@ export const GET = withRouteContext<{ params: Promise<{ accountNumber: string }>
   // own Förändring. Read the period only when a range was asked for.
   let range: DateRange = {}
   if (searchParams.has('from_date') || searchParams.has('to_date')) {
-    const { data: period } = await supabase
+    const periodRead = await supabase
       .from('fiscal_periods')
       .select('period_start, period_end')
       .eq('id', fiscalPeriodId)
       .eq('company_id', companyId)
       .maybeSingle()
-    if (!period) {
-      return NextResponse.json({ error: 'Räkenskapsåret saknas' }, { status: 404 })
-    }
+    const period = requireFiscalPeriod(periodRead)
     const parsed = parseReportDateRange(searchParams, period)
     if (!parsed.ok) {
       return NextResponse.json({ error: parsed.error }, { status: 400 })

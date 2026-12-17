@@ -7,6 +7,7 @@ import type { CompanySettings } from '@/types'
 import { parseDimensionSelectionParams, dimensionFilterDisclosure, dimensionFilterFileSuffix } from '@/lib/reports/dimension-filter'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
 import { fileResponse } from '@/lib/api/file-response'
+import { requireFiscalPeriod } from '@/lib/bookkeeping/fiscal-period-row'
 
 export const GET = withRouteContext('report.income_statement.pdf', async (request, { supabase, companyId }) => {
   const { searchParams } = new URL(request.url)
@@ -16,7 +17,7 @@ export const GET = withRouteContext('report.income_statement.pdf', async (reques
     return NextResponse.json({ error: 'period_id is required' }, { status: 400 })
   }
 
-  const [{ data: period }, { data: companyRow }] = await Promise.all([
+  const [periodRead, { data: companyRow }] = await Promise.all([
     supabase
       .from('fiscal_periods')
       .select('period_start, period_end')
@@ -35,12 +36,7 @@ export const GET = withRouteContext('report.income_statement.pdf', async (reques
   }
   // An identifiable period is part of räkenskapsinformation (BFL 7 kap). Refuse
   // to render a PDF that can't be archived with the period it refers to.
-  if (!period) {
-    return NextResponse.json(
-      { error: 'Räkenskapsperioden kunde inte läsas. Välj en befintlig period innan du genererar PDF.' },
-      { status: 400 }
-    )
-  }
+  const period = requireFiscalPeriod(periodRead)
 
   const parsedRange = parseReportDateRange(searchParams, period)
   if (!parsedRange.ok) {

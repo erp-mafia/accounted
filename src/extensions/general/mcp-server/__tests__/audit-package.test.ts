@@ -54,7 +54,7 @@ function makePeriodMock(period: Record<string, unknown> | null) {
           eq: vi.fn().mockReturnValue({
             single: vi.fn().mockResolvedValue({
               data: period,
-              error: period ? null : { message: 'not found' },
+              error: period ? null : { code: 'PGRST116', message: 'no rows returned' },
             }),
           }),
         }),

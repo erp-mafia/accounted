@@ -741,6 +741,7 @@ import { fiscalPeriodForPreview } from '@/lib/bookkeeping/booking-period'
 import { validateBalance } from '@/lib/bookkeeping/engine'
 import { fiscalYearToOpen } from '@/lib/bookkeeping/next-fiscal-year'
 import { EXTEND_FIRST_FISCAL_YEAR_EN } from '@/lib/errors/missing-fiscal-year'
+import { fiscalPeriodOrNull } from '@/lib/bookkeeping/fiscal-period-row'
 import { countUnbookedInPeriod, findNextPeriod, resolvePeriodLockForDate, type PeriodLockForDate, type PeriodStatusForDate } from '@/lib/core/bookkeeping/period-service'
 import { periodLockVerdict } from '@/lib/core/bookkeeping/period-status'
 import { stagedPeriodLockNote } from '@/lib/pending-operations/period-lock'
@@ -5277,7 +5278,7 @@ async function findFiscalPeriodContaining(
   companyId: string,
   date: string,
 ): Promise<{ id: string; name: string; period_start: string; period_end: string } | null> {
-  const { data } = await supabase
+  const periodRead = await supabase
     .from('fiscal_periods')
     .select('id, name, period_start, period_end')
     .eq('company_id', companyId)
@@ -5286,16 +5287,17 @@ async function findFiscalPeriodContaining(
     .order('period_start', { ascending: false })
     .limit(1)
     .maybeSingle()
-  return data ?? null
+  return fiscalPeriodOrNull(periodRead)
 }
 
 /** "the company's fiscal periods span A to B", for an error that names a date no period covers. */
 async function describeFiscalPeriodSpan(supabase: SupabaseClient, companyId: string): Promise<string> {
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from('fiscal_periods')
     .select('period_start, period_end')
     .eq('company_id', companyId)
     .order('period_start', { ascending: true })
+  if (error) throw dbError(error)
   const rows = (data ?? []) as { period_start: string; period_end: string }[]
   if (rows.length === 0) return 'the company has no fiscal periods'
   return `the company's fiscal periods span ${rows[0].period_start} to ${rows[rows.length - 1].period_end}`
@@ -5339,24 +5341,28 @@ async function resolveReportPeriod(
     const years = () => supabase.from('fiscal_periods').select('id').eq('company_id', companyId)
     // The newest year that has begun: one its first booking opened ahead of
     // New Year is still empty. A company with only a coming year reads that.
-    const { data: begun } = await years()
+    const begunRead = await years()
       .lte('period_start', todayIsoStockholm())
       .order('period_start', { ascending: false })
       .limit(1)
       .maybeSingle()
-    const newest = begun ?? (await years().order('period_start', { ascending: false }).limit(1).maybeSingle()).data
+    let newest = fiscalPeriodOrNull(begunRead)
+    if (!newest) {
+      const newestRead = await years().order('period_start', { ascending: false }).limit(1).maybeSingle()
+      newest = fiscalPeriodOrNull(newestRead)
+    }
 
     if (!newest) throw codedRefusal('PERIOD_NOT_FOUND', noPeriodsMessage)
     periodId = newest.id
   }
 
-  const { data: period } = await supabase
+  const periodRead = await supabase
     .from('fiscal_periods')
     .select('id, name, period_start, period_end')
     .eq('id', periodId)
     .eq('company_id', companyId)
     .single()
-
+  const period = fiscalPeriodOrNull(periodRead)
   if (!period) throw periodNotFound()
   return period
 }
@@ -26830,13 +26836,14 @@ export const tools: McpTool[] = [
       const SIZE_LIMIT_BYTES = AUDIT_PACKAGE_MAX_BYTES
 
       // Verify period belongs to the company
-      const { data: period, error: periodErr } = await supabase
+      const periodRead = await supabase
         .from('fiscal_periods')
         .select('id, name, period_start, period_end')
         .eq('id', fiscalPeriodId)
         .eq('company_id', companyId)
         .single()
-      if (periodErr || !period) throw periodNotFound()
+      const period = fiscalPeriodOrNull(periodRead)
+      if (!period) throw periodNotFound()
 
       const generatedAt = new Date().toISOString()
 
@@ -27023,12 +27030,13 @@ export const tools: McpTool[] = [
 
       // Fetch period for context (the validate function returns errors if not found,
       // but agents benefit from period metadata in the response)
-      const { data: period } = await supabase
+      const periodRead = await supabase
         .from('fiscal_periods')
         .select('id, name, period_start, period_end, is_closed, locked_at, closing_entry_id, continuity_verified')
         .eq('id', fiscalPeriodId)
         .eq('company_id', companyId)
         .single()
+      const period = fiscalPeriodOrNull(periodRead)
 
       if (!period) throw periodNotFound()
 

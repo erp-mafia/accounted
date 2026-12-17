@@ -3,6 +3,7 @@ import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { fetchEntryLines, type EntryLinesQuery } from '@/lib/bookkeeping/entry-lines'
 import { dbError } from '@/lib/errors/db-error'
 import { roundOre } from '@/lib/money'
+import { requireFiscalPeriod } from '@/lib/bookkeeping/fiscal-period-row'
 
 export interface JournalRegisterLine {
   account_number: string
@@ -51,16 +52,13 @@ export async function generateJournalRegister(
 ): Promise<JournalRegisterReport> {
 
   // Get fiscal period dates
-  const { data: period } = await supabase
+  const periodRead = await supabase
     .from('fiscal_periods')
     .select('period_start, period_end')
     .eq('id', periodId)
     .eq('company_id', companyId)
     .single()
-
-  if (!period) {
-    return { entries: [], total_entries: 0, total_debit: 0, total_credit: 0, period: { start: '', end: '' } }
-  }
+  const period = requireFiscalPeriod(periodRead)
 
   // Fetch entries and their lines via the two-step entry-lines fetch: both
   // sides paginated, lines chunked by entry id, no truncation at 1000 rows.
@@ -222,7 +220,7 @@ export async function generateJournalRegisterPage(
   const limit = options?.limit ?? JOURNAL_REGISTER_PAGE_SIZE
   const first = !options?.after
 
-  const [page, accounts, period, totals] = await Promise.all([
+  const [page, accounts, periodRead, totals] = await Promise.all([
     supabase.rpc('get_journal_register_page', {
       p_company_id: companyId,
       p_fiscal_period_id: periodId,
@@ -247,6 +245,7 @@ export async function generateJournalRegisterPage(
       ? supabase.rpc('get_journal_register_totals', { p_company_id: companyId, p_fiscal_period_id: periodId })
       : Promise.resolve(null),
   ])
+  const period = periodRead && requireFiscalPeriod(periodRead)
   if (page.error) throw dbError(page.error, 'get_journal_register_page failed')
   if (totals?.error) throw dbError(totals.error, 'get_journal_register_totals failed')
 
@@ -281,14 +280,13 @@ export async function generateJournalRegisterPage(
       ? { voucher_series: last.voucher_series || 'A', voucher_number: last.voucher_number, id: last.id }
       : null,
   }
-  if (first) {
+  if (period) {
     const t = (totals?.data ?? {}) as { total_entries?: unknown; total_debit?: unknown; total_credit?: unknown }
-    const p = period?.data as { period_start: string; period_end: string } | null | undefined
     result.totals = {
       total_entries: Number(t.total_entries) || 0,
       total_debit: roundOre(Number(t.total_debit) || 0),
       total_credit: roundOre(Number(t.total_credit) || 0),
-      period: { start: p?.period_start ?? '', end: p?.period_end ?? '' },
+      period: { start: period.period_start, end: period.period_end },
     }
   }
   return result

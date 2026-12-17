@@ -9,6 +9,7 @@ import {
 import { fetchDynamicVatAccounts } from '@/lib/reports/vat-revenue-accounts'
 import type { ReportSourceLine } from '@/lib/reports/source-lines'
 import type { VatDeclarationRutor, VatPeriodType } from '@/types'
+import { requireFiscalPeriod } from '@/lib/bookkeeping/fiscal-period-row'
 
 /**
  * GET /api/reports/vat-declaration/ruta/[ruta]/sources
@@ -100,15 +101,13 @@ export const GET = withRouteContext<{ params: Promise<{ ruta: string }> }>(
     start = dates.start
     end = dates.end
   } else if (fiscalPeriodId) {
-    const { data: period } = await supabase
+    const periodRead = await supabase
       .from('fiscal_periods')
       .select('period_start, period_end')
       .eq('id', fiscalPeriodId)
       .eq('company_id', companyId)
       .maybeSingle()
-    if (!period) {
-      return NextResponse.json({ error: 'Period saknas' }, { status: 404 })
-    }
+    const period = requireFiscalPeriod(periodRead)
     start = period.period_start
     end = period.period_end
   } else {
