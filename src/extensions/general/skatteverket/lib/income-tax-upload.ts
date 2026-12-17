@@ -6,10 +6,10 @@ import { generateInk3Underlag } from '@/lib/reports/ink3/ink3-engine'
 import { buildIncomeTaxPackage, buildInk2Xbrl, buildInk3Xbrl, taxonomyFor } from '@/lib/reports/income-tax-xbrl'
 import { uploadDocument } from '@/lib/core/documents/document-service'
 import { createLogger } from '@/lib/logger'
+import { incomeTaxApiEnvironment } from '@/lib/skatteverket/income-tax-api'
 import { skvUnavailableAnswer, skvUnreachable } from './api-client'
 import { uploadIncomeTaxUnderlag, type IncomeTaxFilframstallare } from './income-tax-client'
 import { recordIncomeTaxSubmission, type IncomeTaxUploadResult } from './income-tax-submissions'
-import { currentSkvEnvironment } from './resolve-auth'
 
 const log = createLogger('skatteverket-income-tax-upload')
 
@@ -104,7 +104,7 @@ export async function uploadIncomeTaxReturn(
     form: year.form,
     raTom: year.raTom,
     taxonomyVersion: taxonomyFor(year.form, year.raTom)?.taxonomyVersion ?? 'unknown',
-    environment: currentSkvEnvironment(),
+    environment: incomeTaxApiEnvironment(),
     result,
     xbrlSha256: xbrlSha256(underlag.xbrl),
     documentId,

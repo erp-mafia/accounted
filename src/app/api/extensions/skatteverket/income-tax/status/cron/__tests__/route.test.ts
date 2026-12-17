@@ -72,6 +72,6 @@ describe('GET /api/extensions/skatteverket/income-tax/status/cron', () => {
 
     expect(res.status).toBe(200)
     await expect(res.json()).resolves.toEqual({ processed: 3, filed: 1, waiting: 1, noConnection: 1, errors: 0 })
-    expect(check).toHaveBeenCalledWith(expect.anything(), { budgetMs: 15_000 })
+    expect(check).toHaveBeenCalledWith(expect.anything(), { budgetMs: 60_000 })
   })
 })

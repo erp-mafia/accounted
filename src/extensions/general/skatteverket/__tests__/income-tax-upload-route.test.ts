@@ -106,6 +106,7 @@ const filed = (status: string) =>
     form: 'INK2',
     current: { raTom: '2025-12-31', deklarationstyp: 'INK2', status, statusDatum: '2026-05-04' },
     checkedAt: '2026-05-05T08:00:00.000Z',
+    environment: 'test',
   })
 
 beforeEach(() => {

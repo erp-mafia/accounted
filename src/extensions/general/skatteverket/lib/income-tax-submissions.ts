@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { isMissingTableError } from '@/lib/bookkeeping/business-event-link'
 import { createLogger } from '@/lib/logger'
+import { incomeTaxApiEnvironment } from '@/lib/skatteverket/income-tax-api'
 import type { IncomeTaxUploadOutcome } from './income-tax-client'
 
 const log = createLogger('skatteverket-income-tax-submissions')
@@ -89,8 +90,10 @@ export async function recordIncomeTaxSubmission(
 
 /**
  * The year's newest attempt, and its newest saved one (the underlag that is,
- * or was, waiting in eget utrymme: a later refused attempt leaves it there).
- * Both null when there are none, and while the table is not there yet.
+ * or was, waiting in eget utrymme: a later refused attempt leaves it there),
+ * at the Skatteverket service asked here: an upload to the test service is
+ * never shown as one waiting at the real one. Both null when there are none,
+ * and while the table is not there yet.
  */
 export async function latestIncomeTaxSubmissions(
   supabase: SupabaseClient,
@@ -103,6 +106,7 @@ export async function latestIncomeTaxSubmissions(
       .select(COLUMNS)
       .eq('company_id', companyId)
       .eq('fiscal_period_id', fiscalPeriodId)
+      .eq('environment', incomeTaxApiEnvironment())
     return (savedOnly ? query.eq('outcome', 'saved') : query)
       .order('created_at', { ascending: false })
       .limit(1)
