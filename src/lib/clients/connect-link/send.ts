@@ -141,8 +141,9 @@ export async function loadClientLinkDialog(supabase: SupabaseClient, service: Su
   }
 }
 
+/** What a send came to; a dry run makes no link and answers what it would ask for, with no URL. */
 export type SendClientLinkOutcome =
-  | { ok: true; data: { url: string; expires_at: string; email_sent: boolean; steps: ClientLinkStep[] } }
+  | { ok: true; data: { url: string | null; expires_at: string | null; email_sent: boolean; steps: ClientLinkStep[] } }
   | { ok: false; code: 'CLIENT_LINK_NOTHING_TO_ASK' | 'RATE_LIMITED'; details?: Record<string, unknown> }
 
 /**
@@ -166,7 +167,8 @@ async function sentToday(service: SupabaseClient, companyId: string, now: number
  * Make the link and mail it. The steps asked for are the byrå's choice, less
  * any that cannot be offered for the company here or that this sender may not
  * ask for; left out, every step the company still needs. A link with nothing
- * to ask is not made, nor one past CLIENT_LINK_SENDS_PER_DAY.
+ * to ask is not made, nor one past CLIENT_LINK_SENDS_PER_DAY. A dry run makes
+ * every one of these checks and no link.
  */
 export async function sendClientLink(
   supabase: SupabaseClient,
@@ -174,6 +176,7 @@ export async function sendClientLink(
   scope: ClientLinkScope,
   input: SendClientLinkInput,
   log: Logger,
+  options: { dryRun?: boolean } = {},
 ): Promise<SendClientLinkOutcome> {
   const [connections, kyc, senderAdmin] = await Promise.all([
     readCompanyConnections(service, scope.companyId),
@@ -187,9 +190,11 @@ export async function sendClientLink(
   if ((await sentToday(service, scope.companyId, Date.now())) >= CLIENT_LINK_SENDS_PER_DAY) {
     return { ok: false, code: 'RATE_LIMITED', details: { limit: CLIENT_LINK_SENDS_PER_DAY, window: '24h' } }
   }
+  if (options.dryRun) return { ok: true, data: { url: null, expires_at: null, email_sent: false, steps } }
 
   const created = await createClientLink({
     supabase,
+    createdBy: scope.userId,
     service,
     teamId: scope.teamId,
     companyId: scope.companyId,

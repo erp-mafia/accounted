@@ -65,8 +65,14 @@ export function toClientLinkRow(raw: Record<string, unknown>): ClientLinkRow {
 }
 
 export interface CreateClientLinkInput {
-  /** The sender's own session: the guard checks their reach and stamps them as the sender. */
+  /**
+   * The sender's own session, whose guard checks their reach and stamps them
+   * as the sender; or, for the API door, the service role after the door has
+   * checked the reach itself (byra_task_clients_for).
+   */
   supabase: SupabaseClient
+  /** The sender. A session's insert is stamped with auth.uid() whatever is sent. */
+  createdBy: string
   service: SupabaseClient
   teamId: string
   companyId: string
@@ -96,6 +102,7 @@ export async function createClientLink(input: CreateClientLinkInput): Promise<Cr
     .insert({
       team_id: input.teamId,
       company_id: input.companyId,
+      created_by: input.createdBy,
       token_hash: hash,
       steps: orderSteps(input.steps),
       recipient_email: input.recipientEmail,

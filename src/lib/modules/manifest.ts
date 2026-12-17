@@ -738,8 +738,9 @@ const DEFINITIONS: readonly ModuleDefinition[] = [
     // byra-billing: the firm chooses which clients keep full access and who pays.
     libFolders: ['byra', 'byra-billing', 'clients', 'portfolio'],
     // The firm's recurring tasks for agents (#4166): the writes per client, the week across them.
-    operationPrefixes: ['byra-tasks'],
-    v1Segments: ['portfolio', 'byra', 'byra-tasks'],
+    // The client connect link for a firm's own portal (lib/clients/connect-link).
+    operationPrefixes: ['byra-tasks', 'client-links'],
+    v1Segments: ['portfolio', 'byra', 'byra-tasks', 'client-links'],
     jurisdictions: [],
   },
 ]
