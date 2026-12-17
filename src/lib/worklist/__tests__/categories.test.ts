@@ -32,7 +32,6 @@ import {
   countSuggestedMatches,
   countHeldDocuments,
   countUnclassifiedDocuments,
-  REVIEW_RECENT_DAYS,
   countSupplierInvoicesAwaitingApproval,
   countUnbookedSkattekontoRows,
   countUnbookedTransactions,
@@ -47,6 +46,7 @@ import {
   listSuggestedMatches,
   watchCountFailures,
 } from '../categories'
+import { REVIEW_RECENT_DAYS } from '@/lib/documents/type-questions'
 import {
   ATTESTABLE_SUPPLIER_INVOICE_STATUSES,
   canApproveSupplierInvoice,
@@ -1637,6 +1637,7 @@ describe('countUnclassifiedDocuments', () => {
     const days = (Date.now() - new Date(since![1]).getTime()) / 86_400_000
     expect(Math.round(days)).toBe(REVIEW_RECENT_DAYS)
     expect(findCalls('document_classifications', 'is')).toEqual(expect.arrayContaining([['document_attachments.journal_entry_id', null]]))
+    expect(findCalls('document_classifications', 'eq')).toEqual(expect.arrayContaining([['document_attachments.admission_state', 'admitted']]))
   })
 
   // The receipt of an expense an employee sent in is decided under Utlägg while its report is open

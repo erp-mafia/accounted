@@ -26,6 +26,7 @@ import { listExpenseClaimsAwaitingPayout } from '@/lib/salary/expense-claim-payo
 import { INBOX_ITEM_DOCUMENT_HOLD, isOpenInboxItem, whereInboxItemOpen, withDocumentHold, type DocumentHoldRow } from '@/lib/documents/inbox-item-state'
 import { BANK_ROW_PAIRING_LEVELS } from '@/lib/documents/inbox-bank-match'
 import { documentsHeldByOpenExpenseReports } from '@/lib/documents/expense-report-hold'
+import { filterTypeQuestions } from '@/lib/documents/type-questions'
 import {
   groupExpenseClaimsByPerson,
   matchTransactionsToExpensePayouts,
@@ -622,29 +623,15 @@ export async function countHeldDocuments(supabase: SupabaseClient, companyId: st
   return withoutReceiptsDecidedUnderUtlagg(supabase, companyId, count ?? 0, (ids) => queue().in('id', ids))
 }
 
-/**
- * How far back "say what this is" reaches. The read backfill types years of history, and asking about every
- * old document it could not name would bury Att göra. Older ones stay in Dokument's folders, unasked.
- */
-export const REVIEW_RECENT_DAYS = 60
-export const reviewSince = (now = new Date()): string => new Date(now.getTime() - REVIEW_RECENT_DAYS * 86_400_000).toISOString()
-
-/** Arkiv: recently uploaded, admitted documents whose current model classification is 'other' or uncertain. */
+/** Arkiv: the documents waiting for a type (lib/documents/type-questions.ts), the ones Granska asks about. */
 export async function countUnclassifiedDocuments(supabase: SupabaseClient, companyId: string): Promise<number> {
-  const since = reviewSince()
   const queue = () =>
-    supabase
-      .from('document_classifications')
-      .select('id, document_attachments!inner(created_at)', { count: 'exact', head: true })
-      .eq('company_id', companyId)
-      .eq('is_current', true)
-      .eq('decided_by', 'model')
-      .eq('relevance', 'relevant')
-      .or('doc_type.eq.other,confidence.lt.0.6')
-      .gte('document_attachments.created_at', since)
-      // A booked document is never asked about: the verifikat already says what it is.
-      .is('document_attachments.journal_entry_id', null)
-      .is('document_attachments.journal_entry_line_id', null)
+    filterTypeQuestions(
+      supabase
+        .from('document_classifications')
+        .select('id, document_attachments!inner(created_at)', { count: 'exact', head: true })
+        .eq('company_id', companyId),
+    )
   const { count, error } = await queue()
   if (error) return logAndZero('document_unclassified', companyId, error)
   return withoutReceiptsDecidedUnderUtlagg(supabase, companyId, count ?? 0, (ids) => queue().in('document_id', ids))
