@@ -111,7 +111,7 @@ describe('MCP tool errors (getStructuredError)', () => {
     const structured = getStructuredError(ACCRUAL_ORIGIN)
     expect(structured.code).toBe('JOURNAL_ENTRY_DELETE_BLOCKED_BY_REGISTER')
     expect(structured.remediation?.description).toMatch(
-      /gnubok_credit_supplier_invoice.*gnubok_credit_invoice.*gnubok_cancel_accrual_schedule.*gnubok_reverse_journal_entry/,
+      /gnubok_credit_supplier_invoice.*gnubok_credit_invoice.*gnubok_cancel_accrual_schedule.*gnubok_reverse_journal_entry.*itself a storno.*gnubok_cancel_accrual_schedule/,
     )
   })
 
@@ -170,10 +170,10 @@ describe('v1 and session API errors (errorResponse)', () => {
   it('the dashboard shows the envelope its own sentence, in either language', async () => {
     const body = await errorResponse(ACCRUAL_ORIGIN, log).json()
     expect(getErrorMessage(body)).toBe(
-      'En periodisering utgår från verifikatet, så det kan inte raderas. Om verifikatet bokför en faktura krediterar du fakturan, och ångrar periodiseringen om den ligger kvar. Annars återför du verifikatet med storno, så avbryts periodiseringen.',
+      'En periodisering utgår från verifikatet, så det kan inte raderas. Om verifikatet bokför en faktura krediterar du fakturan, annars återför du verifikatet med storno. Ligger en periodisering som lagts upp för hand kvar ångrar du den under Periodiseringar.',
     )
     expect(getErrorMessage(body, { locale: 'en' })).toBe(
-      'An accrual starts from this voucher, so it cannot be deleted. If the voucher books an invoice, credit the invoice, and undo the accrual if it is still there. Otherwise reverse the voucher (storno), which cancels the accrual.',
+      'An accrual starts from this voucher, so it cannot be deleted. If the voucher books an invoice, credit the invoice, otherwise reverse the voucher (storno). If an accrual set up by hand is still there, undo it under Accruals.',
     )
   })
 })

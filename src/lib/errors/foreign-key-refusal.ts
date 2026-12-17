@@ -31,7 +31,9 @@
  *     upplösningar (cancelSchedulesForSource), but not a plan set up by hand
  *     on that verifikat, which is undone by itself (cancelManualSchedule).
  *     Any other verifikat: a storno cancels its plans set up by hand
- *     (cancelManualSchedulesForOrigin), and never an invoice's.
+ *     (cancelManualSchedulesForOrigin), and never an invoice's. Such a plan is
+ *     undone by itself too when the origin is a storno, which reverseEntry
+ *     refuses, or when a posted month could not be reversed with it.
  *   - salary_runs_*_entry_id_fkey: the four verifikat a booked payroll run
  *     posts (2 refusals). The run's own storno (Korrigera lönekörning,
  *     gnubok_correct_salary_run, v1 POST /salary-runs/{id}/correct)
@@ -129,11 +131,11 @@ const ACCRUAL_RELEASE_VOUCHER: MappedRefusal = {
 const ACCRUAL_ORIGIN_VOUCHER: MappedRefusal = {
   code: 'JOURNAL_ENTRY_DELETE_BLOCKED_BY_REGISTER',
   register: 'accrual_origin',
-  sv: 'En periodisering utgår från verifikatet, så det kan inte raderas. Om verifikatet bokför en faktura krediterar du fakturan, och ångrar periodiseringen om den ligger kvar. Annars återför du verifikatet med storno, så avbryts periodiseringen.',
-  en: 'An accrual starts from this voucher, so it cannot be deleted. If the voucher books an invoice, credit the invoice, and undo the accrual if it is still there. Otherwise reverse the voucher (storno), which cancels the accrual.',
+  sv: 'En periodisering utgår från verifikatet, så det kan inte raderas. Om verifikatet bokför en faktura krediterar du fakturan, annars återför du verifikatet med storno. Ligger en periodisering som lagts upp för hand kvar ångrar du den under Periodiseringar.',
+  en: 'An accrual starts from this voucher, so it cannot be deleted. If the voucher books an invoice, credit the invoice, otherwise reverse the voucher (storno). If an accrual set up by hand is still there, undo it under Accruals.',
   remediation: {
     description:
-      'A voucher that books an invoice: credit the invoice (gnubok_credit_supplier_invoice for a supplier invoice, gnubok_credit_invoice for a customer invoice), which cancels the accrual schedule the invoice set up and reverses its posted releases. An accrual set up by hand on that voucher is not cancelled by the credit: undo it with gnubok_cancel_accrual_schedule. Any other voucher: reverse it with storno (gnubok_reverse_journal_entry), which cancels the accrual set up by hand and reverses its posted releases.',
+      'A voucher that books an invoice: credit the invoice (gnubok_credit_supplier_invoice for a supplier invoice, gnubok_credit_invoice for a customer invoice), which cancels the accrual schedule the invoice set up and reverses its posted releases. An accrual set up by hand on that voucher is not cancelled by the credit: undo it with gnubok_cancel_accrual_schedule. Any other voucher: reverse it with storno (gnubok_reverse_journal_entry), which cancels the accrual set up by hand and reverses its posted releases. A voucher that is itself a storno cannot be reversed, and a release that could not be reversed leaves the accrual active: undo an accrual set up by hand with gnubok_cancel_accrual_schedule in both cases. The voucher stays either way.',
   },
 }
 const PAYROLL_VOUCHER: MappedRefusal = {
