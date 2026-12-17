@@ -162,7 +162,8 @@
   --sh-drawer: 0 0 0 0.5px rgb(28 24 18 / 0.08), -16px 0 40px -16px rgb(28 24 18 / 0.22);
   /* The page panel's own edge on the frame (no border). */
   --sh-panel: 0 0 0 0.5px rgb(28 24 18 / 0.07), 0 1px 2px 0 rgb(28 24 18 / 0.04);
-  --material: rgb(255 255 255 / 0.72);
+  /* From the page's own colour, so the bars follow every palette, light and dark. */
+  --material: color-mix(in srgb, hsl(var(--background)) 72%, transparent);
   /* The veil behind a dialog: dims the whole window, sidebar included. */
   --veil: rgb(28 24 18 / 0.16);
 
@@ -312,7 +313,6 @@
   --sh-pop: 0 0 0 0.5px rgb(255 255 255 / 0.1), 0 16px 36px -12px rgb(0 0 0 / 0.7), 0 1px 2px 0 rgb(0 0 0 / 0.5);
   --sh-drawer: 0 0 0 0.5px rgb(255 255 255 / 0.1), -16px 0 40px -16px rgb(0 0 0 / 0.7);
   --sh-panel: 0 0 0 0.5px rgb(255 255 255 / 0.06);
-  --material: rgb(30 30 32 / 0.72);
   --veil: rgb(0 0 0 / 0.55);
 }
 

@@ -294,6 +294,11 @@ describe('globals.css', () => {
     expect(PALETTE_TOKEN_NAMES.filter((n) => a[n] !== b[n])).toEqual([])
   })
 
+  // A colour of its own here stood as a light band over every tinted page.
+  it('draws the frosted bars from the page colour of the palette, in one place', () => {
+    expect(css.match(/--material:[^;]+;/g)).toEqual(['--material: color-mix(in srgb, hsl(var(--background)) 72%, transparent);'])
+  })
+
   // A preview of one palette inside a page in another shows only the tokens
   // its block sets: every block sets them all.
   it.each(PALETTE_VALUES.flatMap((p) => [[p, `:root[data-palette="${p}"]`], [p, `.dark[data-palette="${p}"]`]]))(
