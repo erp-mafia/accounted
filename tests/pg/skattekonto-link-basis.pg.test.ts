@@ -19,8 +19,8 @@ import { getPool } from './setup'
  * The last block drives the sync's matching step itself (the real matcher,
  * rule and link code on a supabase-js client over the pool): an exact match is
  * linked, everything uncertain is proposed, a removed link stays removed at
- * the next sync, and a reversed verifikat lets its row go to the one that
- * replaces it.
+ * the next sync, and a reversed verifikat lets its rows go to the ones that
+ * replace it.
  */
 
 type Owner = Awaited<ReturnType<typeof seedCompany>>
@@ -41,6 +41,19 @@ async function openRow(companyId: string, belopp = 1000, date = '2026-06-15', st
 
 const reverse = (entryId: string) =>
   getPool().query(`UPDATE public.journal_entries SET status = 'reversed' WHERE id = $1`, [entryId])
+
+/** Dates the reversals four days back: a write no trigger sees. */
+async function reversedFourDaysAgo(...entryIds: string[]): Promise<void> {
+  const client = await getPool().connect()
+  try {
+    await client.query('BEGIN')
+    await client.query(`SET LOCAL session_replication_role = replica`)
+    await client.query(`UPDATE public.journal_entries SET updated_at = now() - interval '4 days' WHERE id = ANY($1::uuid[])`, [entryIds])
+    await client.query('COMMIT')
+  } finally {
+    client.release()
+  }
+}
 
 async function linkByRule(rowId: string, entryId: string): Promise<void> {
   await getPool().query(
@@ -123,6 +136,18 @@ describe('skattekonto_transactions_link_ends', () => {
     await linkByRule(row, entry)
     await letGo()
     expect((await stateOf(row)).link_removed_at).toEqual(marked)
+  })
+
+  it('a link from before the basis was recorded can end with its verifikat too: the evidence says so', async () => {
+    const owner = await seedCompany()
+    const entry = await postedEntry(owner, 1)
+    const row = await openRow(owner.companyId)
+    await getPool().query(`UPDATE public.skattekonto_transactions SET journal_entry_id = $2 WHERE id = $1`, [row, entry])
+    await getPool().query(
+      `UPDATE public.skattekonto_transactions SET journal_entry_id = NULL, link_evidence = '{"ended_with":"verifikat"}' WHERE id = $1`,
+      [row],
+    )
+    expect(await stateOf(row)).toEqual({ journal_entry_id: null, link_basis: null, link_evidence: null, link_removed_at: null })
   })
 
   it('a person who takes the link off a reversed verifikat is marked too: it can stand again', async () => {
@@ -279,26 +304,70 @@ describe("the sync's matching step", () => {
     expect(unsupported).toEqual([])
   })
 
-  it("lets go of its own link when the verifikat is reversed, links the one that replaces it, and leaves a person's link", async () => {
+  it('lets go of a link when its verifikat is reversed, whoever made it, and links the one that replaces it', async () => {
     const owner = await seedCompany()
-    const undone = await payment(owner, 1, 5000, '2026-06-15')
-    const chosen = await payment(owner, 2, 700, '2026-06-15')
-    const [row, byHand] = [await openRow(owner.companyId, 5000), await openRow(owner.companyId, 700)]
+    const entries = [await payment(owner, 1, 5000, '2026-06-15'), await payment(owner, 2, 700, '2026-06-15'), await payment(owner, 3, 60, '2026-06-15')]
+    const [byRule, byHand, before] = [await openRow(owner.companyId, 5000), await openRow(owner.companyId, 700), await openRow(owner.companyId, 60)]
     const { supabase, unsupported } = serviceClient()
-    await linkSkattekontoRow(supabase, owner.companyId, byHand, chosen, { account: '1630' })
+    await linkSkattekontoRow(supabase, owner.companyId, byHand, entries[1], { account: '1630' })
+    // Linked before the basis was recorded.
+    await getPool().query(`UPDATE public.skattekonto_transactions SET journal_entry_id = $2 WHERE id = $1`, [before, entries[2]])
     expect((await refreshSkattekontoProposals(supabase, owner.companyId, '1630')).linked).toHaveLength(1)
 
-    await reverse(undone)
-    await reverse(chosen)
+    for (const entry of entries) await reverse(entry)
     expect((await refreshSkattekontoProposals(supabase, owner.companyId, '1630')).linked).toEqual([])
-    expect(await stateOf(row)).toMatchObject({ journal_entry_id: null, link_basis: null, link_removed_at: null })
-    expect(await stateOf(byHand)).toMatchObject({ journal_entry_id: chosen, link_basis: 'user_confirmed' })
+    // The sync's own link ends at once. A person's is given the days a storno can be undone in.
+    expect((await stateOf(byRule)).journal_entry_id).toBeNull()
+    expect((await stateOf(byHand)).journal_entry_id).toBe(entries[1])
+    expect((await stateOf(before)).journal_entry_id).toBe(entries[2])
 
-    const replacement = await payment(owner, 3, 5000, '2026-06-15')
-    expect((await refreshSkattekontoProposals(supabase, owner.companyId, '1630')).linked).toEqual([
-      { skattekonto_transaction_id: row, journal_entry_id: replacement },
-    ])
-    expect(await stateOf(row)).toMatchObject({ journal_entry_id: replacement, link_basis: 'rule_amount_date' })
+    await reversedFourDaysAgo(...entries)
+    expect((await refreshSkattekontoProposals(supabase, owner.companyId, '1630')).linked).toEqual([])
+    for (const row of [byRule, byHand, before]) {
+      expect(await stateOf(row)).toEqual({ journal_entry_id: null, link_basis: null, link_evidence: null, link_removed_at: null })
+    }
+
+    const again = [await payment(owner, 4, 5000, '2026-06-15'), await payment(owner, 5, 700, '2026-06-15'), await payment(owner, 6, 60, '2026-06-15')]
+    expect((await refreshSkattekontoProposals(supabase, owner.companyId, '1630')).linked).toHaveLength(3)
+    for (const [i, row] of [byRule, byHand, before].entries()) {
+      expect(await stateOf(row)).toMatchObject({ journal_entry_id: again[i], link_basis: 'rule_amount_date' })
+    }
+    expect(unsupported).toEqual([])
+  })
+
+  it('a row split over several verifikat stays until the split is undone, a settlement on a bank account holds nothing', async () => {
+    const owner = await seedCompany()
+    const [primary, rest] = [await payment(owner, 1, 37, '2026-06-15'), await payment(owner, 2, 8, '2026-06-15')]
+    const [onBank, other] = [await payment(owner, 3, 60, '2026-06-15'), await payment(owner, 4, 61, '2026-06-15')]
+    const [row, plain] = [await openRow(owner.companyId, 29), await openRow(owner.companyId, 60)]
+    const { supabase, unsupported } = serviceClient()
+    for (const [r, entry] of [[row, primary], [plain, onBank]]) {
+      await getPool().query(`UPDATE public.skattekonto_transactions SET journal_entry_id = $2, link_basis = 'user_confirmed' WHERE id = $1`, [r, entry])
+    }
+    const settle = async (account: string, members: Array<[string, number]>) => {
+      const id = randomUUID()
+      for (const [entry, amount] of members) {
+        await getPool().query(
+          `INSERT INTO public.account_reconciliation_settlements
+             (company_id, settlement_id, account_number, journal_entry_id, amount, settled_by)
+           VALUES ($1, $2, $3, $4, $5, $6)`,
+          [owner.companyId, id, account, entry, amount, owner.userId],
+        )
+      }
+      return id
+    }
+    const settlement = await settle('1630', [[primary, 8], [rest, -8]])
+    await settle('1930', [[onBank, -60], [other, 60]])
+    await reverse(primary)
+    await reverse(onBank)
+    await reversedFourDaysAgo(primary, onBank)
+    await refreshSkattekontoProposals(supabase, owner.companyId, '1630')
+    expect(await stateOf(row)).toMatchObject({ journal_entry_id: primary, link_basis: 'user_confirmed' })
+    expect((await stateOf(plain)).journal_entry_id).toBeNull()
+
+    await getPool().query(`UPDATE public.account_reconciliation_settlements SET undone_at = now(), undone_by = $2 WHERE settlement_id = $1`, [settlement, owner.userId])
+    await refreshSkattekontoProposals(supabase, owner.companyId, '1630')
+    expect((await stateOf(row)).journal_entry_id).toBeNull()
     expect(unsupported).toEqual([])
   })
 

@@ -331,6 +331,17 @@ describe('preparePaymentOrders', () => {
     expect(db.findCall('rpc:create_payment_orders', 'rpc')).toBeUndefined()
   })
 
+  it.each(['supplier_payment_batch_items', 'payment_orders'])(
+    'proposes nothing when %s cannot be read: the dry run never meets the check the database makes',
+    async (table) => {
+      db.setTable('supplier_invoices', { data: [invoice('a')] })
+      db.setTable(table, { error: { message: 'canceling statement due to statement timeout' } })
+      await expect(
+        preparePaymentOrders(ctx, { supplierInvoiceIds: ['a'], cashAccountId: 'acct-1', today: '2026-09-30', dryRun: true }),
+      ).rejects.toMatchObject({ message: 'canceling statement due to statement timeout' })
+    },
+  )
+
   it('replaces a draft nobody approved instead of refusing the invoice', async () => {
     db.setTable('supplier_invoices', { data: [invoice('a')] })
     db.setTable('payment_orders', { data: [{ id: 'old-draft', supplier_invoice_id: 'a', status: 'draft', supplier_invoice_payment_id: null }] })

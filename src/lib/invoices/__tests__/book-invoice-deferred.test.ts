@@ -80,6 +80,55 @@ describe('bookInvoiceDeferred', () => {
     expect(INVOICE_BOOKABLE_STATUSES).toEqual(['sent', 'overdue'])
   })
 
+  describe('a received självfaktura', () => {
+    const selfBilled = () => makeSentInvoice({ is_self_billed: true, invoice_number: null, external_invoice_number: 'KUND-55012' })
+
+    it('is linked to the verifikat its registration posted, and no second one is posted', async () => {
+      enqueue({ data: { id: 'je-standing', status: 'posted' } }) // journal_entries by source_id
+      enqueue({ data: { ...selfBilled(), journal_entry_id: 'je-standing' }, error: null }) // CAS link
+      enqueue({ data: [], error: null }) // deliveries
+
+      expect(await book(selfBilled())).toMatchObject({ ok: true, journalEntryId: 'je-standing' })
+      expect(mockCreateInvoiceJournalEntry).not.toHaveBeenCalled()
+    })
+
+    it('is not booked when that cannot be read', async () => {
+      enqueue({ error: { message: 'canceling statement due to statement timeout' } })
+      enqueue({ error: { message: 'canceling statement due to statement timeout' } })
+      expect(await book(selfBilled())).toEqual({ ok: false, kind: 'code', errorCode: 'INVOICE_BOOK_FAILED' })
+      expect(mockCreateInvoiceJournalEntry).not.toHaveBeenCalled()
+    })
+
+    it('keeps the verifikat that stood when the link is lost to another request', async () => {
+      enqueue({ data: { id: 'je-standing', status: 'posted' } })
+      enqueue({ data: null, error: null }) // CAS link: no row
+      expect(await book(selfBilled())).toMatchObject({ ok: false, errorCode: 'INVOICE_BOOK_CONFLICT' })
+      expect(mockCancelOrphan).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      ['linked the verifikat posted here', { data: { journal_entry_id: 'je-1' } }, 0],
+      ['linked one of its own', { data: { journal_entry_id: 'je-other' } }, 1],
+      ['cannot be read for what it linked', { error: { message: 'statement timeout' } }, 0],
+    ])('when another request took the link and %s', async (_what, invoiceRead, cancelled) => {
+      enqueue({ data: null }) // nothing stands
+      mockCreateInvoiceJournalEntry.mockResolvedValue({ id: 'je-1' })
+      enqueue({ data: null, error: null }) // CAS link: no row
+      enqueue(invoiceRead)
+      expect(await book(selfBilled())).toMatchObject({ ok: false, errorCode: 'INVOICE_BOOK_CONFLICT' })
+      expect(mockCancelOrphan).toHaveBeenCalledTimes(cancelled)
+    })
+
+    it('is booked under its own text when nothing stands, a reversed verifikat included', async () => {
+      enqueue({ data: { id: 'je-old', status: 'reversed' } })
+      mockCreateInvoiceJournalEntry.mockResolvedValue({ id: 'je-1' })
+      enqueue({ data: { ...selfBilled(), journal_entry_id: 'je-1' }, error: null })
+      enqueue({ data: [], error: null })
+      expect(await book(selfBilled())).toMatchObject({ ok: true, journalEntryId: 'je-1' })
+      expect(mockCreateInvoiceJournalEntry.mock.calls[0][6]).toMatchObject({ descriptionPrefix: 'Självfaktura', numberOverride: 'KUND-55012' })
+    })
+  })
+
   it('books the revenue entry, claims the invoice and links the delivered PDF', async () => {
     const invoice = makeSentInvoice()
     mockCreateInvoiceJournalEntry.mockResolvedValue({ id: 'je-1' })

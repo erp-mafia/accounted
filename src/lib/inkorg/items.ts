@@ -11,6 +11,7 @@ import { INTAKE_SOURCE_IDS, intakeSourceForInboxItem, type IntakeSourceId } from
 import { MAIL_SOURCES, parseMailbox } from '@/lib/intake/arrival-display'
 import { isInboxItemUnbooked, itemStage } from '@/lib/documents/inbox-item-state'
 import { resolveInboxKind, type InboxDocumentKind } from '@/lib/documents/inbox-kind'
+import { linkedBySorter, sortedOutOfInbox, type SortedItemFields } from '@/lib/intake/sorted-place'
 import type { BankMatch } from '@/lib/documents/inbox-bank-match'
 import { readableName } from './names'
 import type { InboxPairing } from './pairs'
@@ -33,8 +34,13 @@ export type UnderlagStatus = 'anchored' | 'unlinked' | 'unlinked_locked' | 'anch
  */
 export type ReadingRetry = 'scheduled' | 'scheduled_later' | 'exhausted'
 
-/** One row of GET /items, as far as the page reads it. */
-export interface InkorgItem {
+/**
+ * One row of GET /items, as far as the page reads it. The inflow sorter's
+ * decision (SortedItemFields) is on the row only for a company the switch is
+ * on for (lib/env/inflow-sorter-switch.ts); without it every reading here
+ * answers as before.
+ */
+export interface InkorgItem extends SortedItemFields {
   id: string
   status: 'received' | 'processing' | 'error'
   source: string
@@ -116,6 +122,8 @@ export function companionOf(item: InkorgItem, items: readonly InkorgItem[]): Ink
  */
 export function needsYou(item: InkorgItem): boolean {
   if (routedAway(item) || isCompanionReceipt(item) || isBookedCompanion(item)) return false
+  // A reminder or a copy the sorter linked waits for nobody; a task waits in Att göra's Hantera.
+  if (sortedOutOfInbox(item)) return false
   const stage = itemStage(item)
   return stage === 'needs_action' || stage === 'linked' || stage === 'error'
 }
@@ -123,10 +131,22 @@ export function needsYou(item: InkorgItem): boolean {
 /**
  * Still in the inbox: came in and is not handled yet. Booked items live in
  * Dokument and on their verifikat; a companion receipt is in the inbox on
- * its invoice's row.
+ * its invoice's row. What the inflow sorter took out (a reminder or a copy
+ * it linked, a task) is not either.
  */
 export function stillInInbox(item: InkorgItem): boolean {
-  return isInboxItemUnbooked(item) && !isCompanionReceipt(item)
+  return isInboxItemUnbooked(item) && !isCompanionReceipt(item) && !sortedOutOfInbox(item)
+}
+
+/**
+ * A reminder or a copy the sorter linked within the notice window: its door
+ * names it, with the link, for as long as Arkiv's moves are named
+ * (ROUTED_AWAY_NOTICE_MS), so what came in is seen to have gone somewhere.
+ */
+export function linkedRecently(item: InkorgItem, now: number = Date.now()): boolean {
+  if (!linkedBySorter(item) || !isInboxItemUnbooked(item) || !item.sorted_at) return false
+  const at = Date.parse(item.sorted_at)
+  return Number.isFinite(at) && now - at <= ROUTED_AWAY_NOTICE_MS
 }
 
 /** The door the item came through, by the one vocabulary (lib/intake/sources.ts). */
@@ -211,7 +231,7 @@ export function queueFor(items: readonly InkorgItem[], view: InkorgView): Inkorg
   const inView =
     view.kind === 'need'
       ? items.filter(needsYou)
-      : items.filter((item) => stillInInbox(item) && doorOf(item) === view.door)
+      : items.filter((item) => (stillInInbox(item) || linkedRecently(item)) && doorOf(item) === view.door)
   return orderByArrival(inView)
 }
 

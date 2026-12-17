@@ -53,7 +53,8 @@ export function createClientLinkClient(token: string) {
     pollIdentify: (signal?: AbortSignal) => call<IdentifyPoll>(token, 'identify/poll', { method: 'POST', signal }),
     state: () => call<ClientLinkView>(token, 'state'),
     answer: (pep: boolean, note: string | null) => call<ClientLinkView>(token, 'answer', { method: 'POST', body: JSON.stringify({ pep, note }) }),
-    bank: () => call<{ url: string }>(token, 'bank', { method: 'POST' }),
+    /** The bank step; `bic` is the bank chosen on the link's tiles, null for the bank list. */
+    bank: (bic: string | null = null) => call<{ url: string }>(token, 'bank', { method: 'POST', ...(bic ? { body: JSON.stringify({ bic }) } : {}) }),
     skatteverket: () => call<{ already_appointed: boolean; url?: string }>(token, 'skatteverket', { method: 'POST' }),
     checkSkatteverket: () => call<ClientLinkView>(token, 'skatteverket/check', { method: 'POST' }),
     kivra: () => call<{ url: string | null }>(token, 'kivra', { method: 'POST' }),

@@ -22,6 +22,7 @@ import { removeInboxItems } from '@/components/inkorg/remove-items-client'
 import { useUndoRemoval } from '@/components/inkorg/use-undo-removal'
 import { INKORG_HREF, LEGACY_INBOX_HREF } from '@/lib/inkorg/flag'
 import { offersRemoval } from '@/lib/inkorg/decision'
+import { creditLinkNumber } from '@/lib/inkorg/sorted-line'
 import { removalCanBePutBack } from '@/lib/documents/inbox-item-state'
 import { removalUndoSentence, summariseRemovals } from '@/lib/inkorg/remove-items'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
@@ -206,6 +207,9 @@ export function NextStepList({ inkorgV2Enabled, questionsEnabled }: { inkorgV2En
         return toBookDoor(row.subject.row)
       case 'reading':
         return { href: inboxBase }
+      case 'task':
+        // The letter itself, to read: a task is never one of the Inkorg's queues.
+        return row.subject.documentId ? { href: `/api/documents/${row.subject.documentId}/inline` } : { href: inboxBase }
       case 'supplier_invoice':
         // Its payment already in the books: the invoice's Befintlig verifikation, that verifikat picked.
         if (row.subject.bookedVerifikat) return { href: `/supplier-invoices/${row.subject.supplierInvoiceId}?action=link` }
@@ -295,6 +299,67 @@ export function NextStepList({ inkorgV2Enabled, questionsEnabled }: { inkorgV2En
     )
   }
 
+  async function setHandled(inboxItemId: string, handled: boolean): Promise<boolean> {
+    const res = await fetch(`/api/inkorg/items/${inboxItemId}/handled`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ handled }),
+    }).catch((error: unknown) => {
+      console.error('[att-gora-list] handled failed', error)
+      return null
+    })
+    if (!res?.ok) {
+      const body = res ? ((await res.json().catch(() => null)) as { error?: unknown } | null) : null
+      toast({
+        title: handled ? t('klar_failed') : t('unklar_failed'),
+        description: body && res ? getErrorMessage(body, { locale, statusCode: res.status }) : undefined,
+        variant: 'destructive',
+      })
+      return false
+    }
+    await toBook.refreshDocuments()
+    return true
+  }
+
+  async function markHandled(row: NextStepRow) {
+    if (row.subject.kind !== 'task') return
+    const id = row.subject.inboxItemId
+    if (!(await setHandled(id, true))) return
+    toast({
+      title: t('klar_done'),
+      description: row.name || undefined,
+      action: (
+        <ToastAction altText={t('undo')} onClick={() => void setHandled(id, false)}>
+          {t('undo')}
+        </ToastAction>
+      ),
+    })
+  }
+
+  // A letter the sorter mis-sorted: back in Inkommande as the person's own decision, never a task again.
+  async function returnToInbox(row: NextStepRow) {
+    if (row.subject.kind !== 'task') return
+    const res = await fetch(`/api/inkorg/items/${row.subject.inboxItemId}/return`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ from: 'task' }),
+    }).catch((error: unknown) => {
+      console.error('[att-gora-list] return to inbox failed', error)
+      return null
+    })
+    if (!res?.ok) {
+      const body = res ? ((await res.json().catch(() => null)) as { error?: unknown } | null) : null
+      toast({
+        title: t('to_inbox_failed'),
+        description: body && res ? getErrorMessage(body, { locale, statusCode: res.status }) : undefined,
+        variant: 'destructive',
+      })
+      return
+    }
+    await toBook.refreshDocuments()
+    toast({ title: t('to_inbox_done'), description: row.name || undefined })
+  }
+
   /** The row's own way off the list, where one exists today: ignore a bank row, take a document out of the Inkorg. */
   const clearOf = (row: NextStepRow): ReactNode => {
     if (!canWrite || row.subject.kind !== 'to_book') return null
@@ -324,6 +389,7 @@ export function NextStepList({ inkorgV2Enabled, questionsEnabled }: { inkorgV2En
 
   const groupLabel: Record<NextStepPlace, string> = {
     svara: t('group_svara'),
+    hantera: t('group_hantera'),
     betala: t('group_betala'),
     koppla: t('group_koppla'),
     bokfor: t('group_bokfor'),
@@ -336,7 +402,13 @@ export function NextStepList({ inkorgV2Enabled, questionsEnabled }: { inkorgV2En
     const door = doorOf(row)
     const toBookRow = row.subject.kind === 'to_book' ? row.subject.row : null
     const nameClass = cn('min-w-0 truncate text-left after:absolute after:inset-0', quiet ? 'text-muted-foreground' : 'text-strong')
-    const name = row.name || tList('unnamed')
+    // A letter to handle says so, and who it is from; every other row is named as Att bokföra names it.
+    const name =
+      row.subject.kind === 'task' ? (row.name ? t('hantera_row', { sender: row.name }) : t('hantera_row_unnamed')) : row.name || tList('unnamed')
+    const taskFile = row.subject.kind === 'task' && row.subject.documentId
+    // A credit note the sorter linked to the invoice it credits: the Kreditera it waits for, with that invoice.
+    const docItem = toBookRow?.kind === 'document' && toBookRow.inboxItemId ? items.get(toBookRow.inboxItemId) : undefined
+    const credit = docItem ? creditLinkNumber(docItem) : null
     const showTick = canWrite && row.exact && toBookRow?.transactionId
     return (
       <tr key={row.key} className="group relative hover:bg-secondary/35">
@@ -360,7 +432,11 @@ export function NextStepList({ inkorgV2Enabled, questionsEnabled }: { inkorgV2En
                 className="relative z-10 shrink-0"
               />
             )}
-            {'href' in door ? (
+            {'href' in door && taskFile ? (
+              <a href={door.href} target="_blank" rel="noreferrer" className={nameClass} data-ph-mask="">
+                {name}
+              </a>
+            ) : 'href' in door ? (
               <Link href={door.href} className={nameClass} data-ph-mask="">
                 {name}
               </Link>
@@ -375,14 +451,45 @@ export function NextStepList({ inkorgV2Enabled, questionsEnabled }: { inkorgV2En
                 {suggestionLabel(toBookRow.suggestion)}
               </Badge>
             )}
+            {/* On a phone the row is Datum, Vad and Belopp: the chip waits for a wider screen. */}
+            {credit && (
+              <Badge variant="outline" className="hidden shrink-0 sm:inline-flex" data-ph-mask="">
+                {credit.number ? t('credit_chip', { number: credit.number }) : t('credit_chip_plain')}
+              </Badge>
+            )}
             {/* A supplier invoice whose payment a verifikat already books: the invoice's own chip. */}
             {row.subject.kind === 'supplier_invoice' && row.subject.bookedVerifikat && (
               <Badge variant="outline" className="shrink-0 text-attn">
                 {tSupplier('chip_looks_booked', { voucher: row.subject.bookedVerifikat.voucher })}
               </Badge>
             )}
-            {/* The row's way off the list, at the end of its name on hover; on a phone it is where the row opens. */}
-            <span className="-my-1 ml-auto hidden shrink-0 sm:inline-flex">{clearOf(row)}</span>
+            {/* A letter to handle: Öppna reads it, Klar clears it, on every screen. */}
+            {row.subject.kind === 'task' ? (
+              <span className="-my-1 ml-auto inline-flex shrink-0 gap-1">
+                {/* On a phone the name opens the letter: Klar alone keeps the name readable. */}
+                {taskFile && 'href' in door && (
+                  <Button asChild variant="row" className="relative z-10 hidden sm:inline-flex">
+                    <a href={door.href} target="_blank" rel="noreferrer">
+                      {t('open')}
+                    </a>
+                  </Button>
+                )}
+                {/* Not a letter to handle after all: back in Inkommande (a wider screen; on a phone it opens there too). */}
+                {canWrite && (
+                  <Button variant="row" onClick={() => void returnToInbox(row)} className="relative z-10 hidden sm:inline-flex">
+                    {t('to_inbox')}
+                  </Button>
+                )}
+                {canWrite && (
+                  <Button variant="row-primary" onClick={() => void markHandled(row)} className="relative z-10">
+                    {t('klar')}
+                  </Button>
+                )}
+              </span>
+            ) : (
+              /* The row's way off the list, at the end of its name on hover; on a phone it is where the row opens. */
+              <span className="-my-1 ml-auto hidden shrink-0 sm:inline-flex">{clearOf(row)}</span>
+            )}
           </div>
         </td>
         {showPayment && (

@@ -39,6 +39,7 @@ import { loadDocumentReading } from '@/lib/documents/reading/load'
 import { peppolReader } from '@/lib/invoices/peppol-reading'
 import { BankMatchNoMatchReasonSchema, BankMatchSchema } from '@/lib/documents/inbox-bank-match'
 import { proposeBankMatchForInboxItem } from './inbox-bank-match'
+import { sortInboxItem } from './inbox-sort'
 import { defineOperation } from './types'
 import { stagedTitle, titleWithin, type StagedTitle } from '@/lib/pending-operations/staged-title'
 
@@ -528,6 +529,8 @@ export const inboxItemsUpdateExtractedData = defineOperation({
     if (!outcome.ok || outcome.dryRun) return outcome
     // A corrected amount, OCR or giro can pair another bank row, or none.
     await proposeBankMatchForInboxItem(ctx.supabase, ctx.companyId, inbox_item_id, ctx.log)
+    // And it can change where the item belongs: the inflow sorter reads it again. Never throws.
+    await sortInboxItem(ctx.supabase, ctx.companyId, inbox_item_id, ctx.log)
     return { ok: true, data: { inbox_item_id: outcome.data.id, extracted_data: outcome.data.extracted_data } }
   },
 })

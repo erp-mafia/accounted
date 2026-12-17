@@ -402,7 +402,7 @@ export const GET = withRouteContext(
 
     const { data: invoice, error } = await supabase
       .from('invoices')
-      .select('id, currency, total, paid_amount, remaining_amount, journal_entry_id, document_type, credited_invoice_id')
+      .select('id, currency, total, paid_amount, remaining_amount, journal_entry_id, document_type, credited_invoice_id, is_self_billed')
       .eq('id', id)
       .eq('company_id', companyId)
       .single()

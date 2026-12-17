@@ -44,6 +44,13 @@
  *
  * Bounds: at most MAX_LISTED_PER_MAILBOX messages per mailbox per run, small
  * pages, and no step started that could run past the run's deadline.
+ *
+ * Two callers. The cron reads every consented mailbox of the switched-on
+ * companies; while push is on (mail-push.ts) it leaves a mailbox whose
+ * announcements demonstrably arrive to them and reads it at most hourly
+ * (pushFallback). A push announcement reads only its own mailboxes
+ * (mailboxIds). While push is on, every claim clears the mailbox's push mark
+ * (push): the read that follows covers each announcement made before it.
  */
 import { createHash } from 'node:crypto'
 import type { SupabaseClient } from '@supabase/supabase-js'
@@ -175,6 +182,8 @@ export interface MailReaderSummary {
   held: number
   /** Mailboxes still inside a wait (Retry-After, pause, or the company's Inkorg quota). */
   waiting: number
+  /** Mailboxes left to their announcements this run (the cron while push is on, pushFallback). */
+  watched: number
   listed: number
   chosen: number
   /** Chosen mails the mailbox door had already handled: left out without a download. */
@@ -216,6 +225,20 @@ export interface MailReaderRun {
   /** Epoch ms no step may still be running past. */
   deadlineAt: number
   log: Logger
+  /** Only these mailboxes (connection ids), for a push; every consented mailbox of the companies when absent. */
+  mailboxIds?: ReadonlySet<string>
+  /** Push is on: each claim also clears the mailbox's push mark, the read covering every announcement made before it. */
+  push?: boolean
+  /**
+   * While push is on, the cron's fallback. A mailbox is left to its
+   * announcements, read here only every `intervalMs`, while all of these
+   * hold: a live watch, a verified announcement within `pushSeenWithinMs`
+   * (announcements demonstrably arrive), no announcement waiting uncovered,
+   * and a read that ended well within `intervalMs`. Any of them missing, it
+   * is read every run as before. Null or absent reads every mailbox, and no
+   * push column is read.
+   */
+  pushFallback?: { intervalMs: number; pushSeenWithinMs: number } | null
 }
 
 /** What became of one chosen mail. */
@@ -236,6 +259,7 @@ function emptySummary(): MailReaderSummary {
     mailboxes: 0,
     held: 0,
     waiting: 0,
+    watched: 0,
     listed: 0,
     chosen: 0,
     alreadyHandled: 0,
@@ -367,6 +391,28 @@ export async function downloadMessage(
   }
 }
 
+/**
+ * Whether the cron may leave this mailbox to its announcements this run
+ * (MailReaderRun.pushFallback): a live watch, a verified announcement within
+ * `pushSeenWithinMs`, none waiting uncovered, and a read that ended well
+ * within `intervalMs`. A wrong push audience or a broken subscription stops
+ * the announcements, so within `pushSeenWithinMs` the mailbox is read every
+ * run again.
+ */
+export function leftToPush(
+  mailbox: Pick<ReadableMailbox, 'watchExpiresAt' | 'lastPushAt' | 'pushPendingAt' | 'lastReadAt'>,
+  fallback: { intervalMs: number; pushSeenWithinMs: number },
+  now: number,
+): boolean {
+  const since = (at: string | null | undefined): number | null => (at ? now - Date.parse(at) : null)
+  if (!mailbox.watchExpiresAt || Date.parse(mailbox.watchExpiresAt) <= now) return false
+  const pushAge = since(mailbox.lastPushAt)
+  if (pushAge === null || pushAge > fallback.pushSeenWithinMs) return false
+  if (mailbox.pushPendingAt) return false
+  const readAge = since(mailbox.lastReadAt)
+  return readAge !== null && readAge < fallback.intervalMs
+}
+
 /** Run the reader over the switched-on companies' consented mailboxes. */
 export async function runMailReader(run: MailReaderRun, deps: MailReaderDeps = {}): Promise<MailReaderSummary> {
   const summary = emptySummary()
@@ -386,8 +432,10 @@ export async function runMailReader(run: MailReaderRun, deps: MailReaderDeps = {
   // A copy's link must be on the mail copies' storage origin and signed path.
   const connectOrigin = deps.mailCopiesOrigin !== undefined ? deps.mailCopiesOrigin : mailCopiesOrigin()
 
-  // Every consented mailbox of every switched-on company, the one tried
-  // longest ago first, so a stuck mailbox never goes first every run.
+  // Every consented mailbox of every switched-on company (or the ones a push
+  // names), the one tried longest ago first, so a stuck mailbox never goes
+  // first every run. The push columns are read only for the cron's fallback.
+  const fallback = run.pushFallback ?? null
   const queue: Array<{ companyId: string; ownerId: string; mailbox: ReadableMailbox }> = []
   for (const companyId of run.companyIds) {
     try {
@@ -397,7 +445,14 @@ export async function runMailReader(run: MailReaderRun, deps: MailReaderDeps = {
         continue
       }
       summary.companies += 1
-      for (const mailbox of await listReadableMailboxes(service, companyId)) queue.push({ companyId, ownerId, mailbox })
+      const mailboxes =
+        fallback !== null
+          ? await listReadableMailboxes(service, companyId, { withWatch: true })
+          : await listReadableMailboxes(service, companyId)
+      for (const mailbox of mailboxes) {
+        if (run.mailboxIds && !run.mailboxIds.has(mailbox.connection.id)) continue
+        queue.push({ companyId, ownerId, mailbox })
+      }
     } catch (error) {
       summary.errors += 1
       log.error('mail reader could not list a company\'s mailboxes', error instanceof Error ? error : new Error(String(error)), { companyId })
@@ -413,6 +468,10 @@ export async function runMailReader(run: MailReaderRun, deps: MailReaderDeps = {
   for (const { companyId, ownerId, mailbox } of queue) {
     // A page call is the longest step; none is started that could outlive the run.
     if (timeLeft() < MAIL_TIMEOUT_MS.messages) break
+    if (fallback !== null && leftToPush(mailbox, fallback, now())) {
+      summary.watched += 1
+      continue
+    }
     if (quotaShort.has(companyId) || (mailbox.nextReadAt && Date.parse(mailbox.nextReadAt) > now())) {
       summary.waiting += 1
       continue
@@ -421,7 +480,7 @@ export async function runMailReader(run: MailReaderRun, deps: MailReaderDeps = {
     let lease: string | null = null
     let stop: string | null = null
     try {
-      lease = await claimMailbox(service, connection, now())
+      lease = run.push ? await claimMailbox(service, connection, now(), { clearPushMark: true }) : await claimMailbox(service, connection, now())
       if (!lease) {
         summary.held += 1
         continue

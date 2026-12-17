@@ -2336,7 +2336,7 @@ describe('counterLineOf / ledgerDirectMessage', () => {
   it('says what the verifikat books: the payment on the bank, a tax account against the bank', () => {
     const holder = { journal_entry_id: 'j', voucher_series: 'A', voucher_number: 172, entry_date: '2026-09-02', description: '', status: 'posted' as const }
     expect(ledgerDirectMessage([holder], { account: '1930', net: -618 }, '1630')).toMatch(
-      /verifikat A172 \(2026-09-02\) bokför redan betalningen, 618,00\s*kr på konto 1930, utan någon rad på konto 1630/,
+      /verifikat A172 \(2026-09-02\) bokför redan betalningen, 618,00\s*kr, utan någon rad på konto 1630/,
     )
     expect(ledgerDirectMessage([holder, { ...holder, voucher_number: 0, entry_date: '2026-09-05' }], { account: '2510', net: 618 }, '2012')).toMatch(
       /verifikat A172 \(2026-09-02\) och ett utkast \(2026-09-05\) bokför redan 618,00\s*kr på konto 2510 direkt mot banken, utan någon rad på konto 2012/,

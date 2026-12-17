@@ -67,6 +67,9 @@ import {
 } from '@/lib/company/home-domain'
 import HomeDomainSignpost from '@/components/dashboard/HomeDomainSignpost'
 import { LegalAcceptanceGate } from '@/components/legal/LegalAcceptanceGate'
+import { AccountLookProvider } from '@/components/theme/AccountLookProvider'
+import { lookOwner } from '@/lib/theme/look-owner'
+import type { LookAccount } from '@/lib/theme/look-record'
 import { readAcceptanceState } from '@/lib/legal/acceptance'
 import type { AccountingFramework, EntityType, CompanyRole, Team } from '@/types'
 import { parseEntityType } from '@/lib/company/entity-type'
@@ -165,7 +168,7 @@ export default async function DashboardLayout({
     headerStore,
     teamMemberships,
     { data: userProfile },
-    { data: userPrefs },
+    { data: userPrefs, error: userPrefsError },
     { data: allMemberships },
     acceptance,
     bankIdEnrichment,
@@ -229,6 +232,13 @@ export default async function DashboardLayout({
   // to every shell below for the same reason: a hidden sidebar is never drawn
   // on first paint.
   const navSideHidden = ((userPrefs?.ui_state ?? {}) as import('@/types').UserUiState).nav_side_hidden === true
+  // The person's look (ui_state.look), for every shell below: the palette
+  // choices, and the check that this browser shows it. A read that failed
+  // says nothing about it.
+  const lookAccount: LookAccount = {
+    owner: lookOwner(user.id),
+    look: userPrefsError ? undefined : (((userPrefs?.ui_state ?? {}) as import('@/types').UserUiState).look ?? null),
+  }
 
   const pathname = headerStore.get('x-pathname') ?? ''
   // Dashboard pages that stay reachable without an active company (Profil
@@ -313,6 +323,7 @@ export default async function DashboardLayout({
 
     return (
       <AllMessagesProvider>
+      <AccountLookProvider account={lookAccount}>
       <CompanyProvider
         value={{
           company: null,
@@ -365,6 +376,7 @@ export default async function DashboardLayout({
         </AgentSheetProvider>
         </FiscalScopeProvider>
       </CompanyProvider>
+      </AccountLookProvider>
       </AllMessagesProvider>
     )
   }
@@ -522,6 +534,7 @@ export default async function DashboardLayout({
 
     return (
       <AllMessagesProvider>
+      <AccountLookProvider account={lookAccount}>
       <CompanyProvider value={companyContextValue}>
         <SessionTimeoutController />
         <BrowserSessionGuard />
@@ -551,6 +564,7 @@ export default async function DashboardLayout({
         </AgentSheetProvider>
         </FiscalScopeProvider>
       </CompanyProvider>
+      </AccountLookProvider>
       </AllMessagesProvider>
     )
   }
@@ -759,6 +773,7 @@ export default async function DashboardLayout({
 
   return (
     <AllMessagesProvider>
+    <AccountLookProvider account={lookAccount}>
     <CompanyProvider value={companyContextValue}>
       <ReferenceDataSeed
         companyId={companyId}
@@ -918,6 +933,7 @@ export default async function DashboardLayout({
       </FiscalScopeProvider>
       </ReferenceDataSeed>
     </CompanyProvider>
+    </AccountLookProvider>
     </AllMessagesProvider>
   )
 }

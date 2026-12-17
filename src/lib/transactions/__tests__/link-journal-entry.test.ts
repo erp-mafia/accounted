@@ -393,6 +393,8 @@ describe('linkTransactionToJournalEntry: the payment plan', () => {
     enqueue({ data: lines, error: null })
     // The sale-first plan reads the booking settings before the payment is planned.
     enqueue({ data: { accounting_method: 'accrual', defer_invoice_booking: false }, error: null })
+    // And whether the invoice names its own verifikat.
+    enqueue({ data: { id: 'inv-1', journal_entry_id: 'je-issue', document_type: 'invoice' }, error: null })
   }
   const link = (supabase: unknown) =>
     linkTransactionToJournalEntry(supabase as never, 'user-1', 'company-1', {

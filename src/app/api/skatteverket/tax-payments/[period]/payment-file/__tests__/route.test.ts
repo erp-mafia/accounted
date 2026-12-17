@@ -50,9 +50,9 @@ vi.mock('@/lib/branding/service', () => ({
   getBranding: () => ({ appName: 'Accounted' }),
 }))
 
-vi.mock('@/lib/skatteverket/skattekonto-ocr', () => ({
+vi.mock('@/lib/skatteverket/skattekonto-ocr', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/skatteverket/skattekonto-ocr')>()),
   resolveSkattekontoOcr: vi.fn().mockResolvedValue('1655446688087'),
-  SKATTEKONTO_BANKGIRO: '5050-1055',
 }))
 
 vi.mock('@/lib/bankgiro/luhn', () => ({
@@ -75,7 +75,7 @@ vi.mock('@/lib/deadlines/agi-payable-declaration', () => ({
 }))
 
 import { GET } from '../route'
-import { resolveSkattekontoOcr } from '@/lib/skatteverket/skattekonto-ocr'
+import { ReportedOcrUnreadError, resolveSkattekontoOcr } from '@/lib/skatteverket/skattekonto-ocr'
 import { FilingIdentityError } from '@/lib/invariants/org-number'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
@@ -150,6 +150,21 @@ describe('GET /api/skatteverket/tax-payments/[period]/payment-file', () => {
     expect(response.headers.get('Content-Disposition')).toContain('skatt-2026-04.txt')
     expect(mockGenerateBgLb).toHaveBeenCalledTimes(1)
     expect(mockGenerateBgLb.mock.calls[0][1]).toMatchObject({ amount: 1500 })
+  })
+
+  it('makes no file when the OCR Skatteverket reported could not be read', async () => {
+    vi.mocked(resolveSkattekontoOcr).mockRejectedValueOnce(new ReportedOcrUnreadError({ message: 'statement timeout', code: '57014' }))
+    enqueue({ data: { id: 'agi-1', total_tax: 1000, total_avgifter: 500 } }) // agi
+    enqueue({ data: { name: 'Test AB', org_number: '5566778899', entity_type: 'aktiebolag' } }) // companies
+    enqueue({ data: { org_number: '5566778899' } }) // company_settings: the number's reader
+
+    const response = await GET(
+      createMockRequest('/api/skatteverket/tax-payments/2026-04/payment-file'),
+      createMockRouteParams({ period: '2026-04' }),
+    )
+
+    expect(response.status).toBeGreaterThanOrEqual(500)
+    expect(mockGenerateBgLb).not.toHaveBeenCalled()
   })
 
   // The money leaves the banking day before the period's due day

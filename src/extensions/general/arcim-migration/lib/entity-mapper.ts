@@ -23,6 +23,7 @@ import {
 } from '@/lib/invariants/org-number'
 import { accountClass, isAccountNumber } from '@/lib/invariants/account-number'
 import { sumLineVat, lineVatFromPercent } from '@/lib/providers/amounts'
+import { formatCurrency } from '@/lib/utils'
 import { CURRENCIES, type Currency, type CustomerType, type ExchangeRate, type SupplierType, type VatTreatment } from '@/types'
 import { CREDIT_NOTE_TYPE_CODE } from '@/lib/providers/dto'
 import { NOTHING_SETTLED, resolveInvoiceSettlement } from '@/lib/providers/settlement'
@@ -1059,7 +1060,14 @@ export function mapSalesInvoice(
     vat_rate: vat.rate,
     your_reference: null,
     our_reference: null,
-    notes: isCreditNote ? creditNoteNote(dto.note, dto.creditedInvoiceRef) : (dto.note || null),
+    notes: isCreditNote
+      ? creditNoteNote(
+        dto.note,
+        dto.creditedInvoiceRef,
+        // A draft or a voided credit note has credited nothing, so nothing of it is open.
+        status === 'credited' ? openCreditText(dto.creditOpenAmount, dto.currencyCode) : null,
+      )
+      : (dto.note || null),
     // Always 'invoice'. invoices_document_type_check allows only
     // ('invoice', 'proforma', 'delivery_note'), and Accounted models a
     // kreditfaktura as an invoice row with reversed amounts plus
@@ -1098,19 +1106,37 @@ export function mapSalesInvoice(
  * credited invoice's number is written into `notes` when the provider sent
  * it, whether or not the pairing pass then finds that invoice here, and the
  * absence of any reference is disclosed when it did not. Whatever note the
- * provider sent is preserved above it.
+ * provider sent is preserved above it, and `openCredit` (openCreditText) is
+ * added last.
  */
 function creditNoteNote(
   providerNote: string | null | undefined,
   ref: CreditedInvoiceRefDto | null | undefined,
+  openCredit: string | null = null,
 ): string {
   const creditedNumber = ref?.invoiceNumber?.trim()
   const disclosure = creditedNumber
     ? `Kreditfaktura importerad vid systembyte. Krediterar faktura ${creditedNumber} i källsystemet.`
     : 'Kreditfaktura importerad vid systembyte. Referens till ursprungsfakturan '
       + 'saknas: källsystemet skickade ingen sådan referens vid migreringen.'
+  const text = openCredit ? `${disclosure} ${openCredit}` : disclosure
   const existing = (providerNote || '').trim()
-  return existing ? `${existing}\n\n${disclosure}` : disclosure
+  return existing ? `${existing}\n\n${text}` : text
+}
+
+/**
+ * What the source still had open on a migrated kreditfaktura, as a sentence
+ * for its note. The row itself lands settled (NOTHING_SETTLED): an open one
+ * would be carried against revenue and moms by the kontantmetod year-end
+ * although the imported books already hold the amount, for instance as a
+ * double payment on 2420. Without the sentence a part-refunded credit note
+ * and a fully refunded one read alike.
+ */
+function openCreditText(open: number | undefined, currency: string | undefined): string | null {
+  if (!open) return null
+  // Plain spaces: the note is also text in a PDF, an e-invoice and the API.
+  const shown = formatCurrency(open, currency).replace(/\s/g, ' ')
+  return `Öppet belopp i källsystemet vid importen: ${shown}.`
 }
 
 /**

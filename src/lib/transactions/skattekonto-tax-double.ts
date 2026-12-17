@@ -50,9 +50,13 @@ import { fetchEntryLines, type EntryLinesQuery } from '@/lib/bookkeeping/entry-l
 import { roundOre } from '@/lib/money'
 import { createLogger } from '@/lib/logger'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
+import { daysBetweenIso } from '@/lib/dates/iso'
+import { PAYMENT_DOUBLE_WINDOW_DAYS, detectSkattekontoPaymentDouble } from '@/lib/transactions/skattekonto-payment-double'
 import {
   SKATTEKONTO_LEDGER_ACCOUNT_SET,
   SKATTEKONTO_TAX_ACCOUNTS,
+  isCashAccount,
+  isSkatteverketSideAccount,
   sameTaxEventAccounts,
 } from '@/lib/transactions/skattekonto-tax-accounts'
 import {
@@ -76,13 +80,17 @@ export interface KonteringBookingTarget extends BookingTarget {
   counter_lines?: ReadonlyArray<BookingCounterLine>
 }
 
-/** What the skattekonto half found (kr, ledger sign of the tax line). */
-export interface SkattekontoTaxDoubleFacts {
-  /** The tax account the booking would clear a second time. */
-  tax_account: string
-  /** The skattekonto account the verifikat found moves (1630 or 2012). */
-  skattekonto_account: string
-}
+/** What the skattekonto half found: a tax cleared twice, or the payment itself booked from another account. */
+export type SkattekontoTaxDoubleFacts =
+  | {
+      /** The tax account the booking would clear a second time. */
+      tax_account: string
+      /** The skattekonto account the verifikat found moves (1630 or 2012). */
+      skattekonto_account: string
+      paid_from?: undefined
+    }
+  /** The bank account the verifikat found books this payment on (./skattekonto-payment-double.ts). */
+  | { paid_from: string }
 
 export type SkattekontoTaxDoubleCandidate = BookedDuplicateCandidate & { skattekonto: SkattekontoTaxDoubleFacts }
 
@@ -261,9 +269,26 @@ export async function detectSkattekontoTaxDouble(
 }
 
 /**
+ * The skattekonto half as the doors ask it: the same tax cleared through the
+ * skattekonto, then the same payment booked from another bank account.
+ */
+export async function detectSkattekontoDouble(
+  supabase: SupabaseClient,
+  companyId: string,
+  target: KonteringBookingTarget,
+  opts?: BookingDuplicateExclusions,
+): Promise<SkattekontoTaxDoubleCandidate | null> {
+  return (
+    (await detectSkattekontoTaxDouble(supabase, companyId, target, opts)) ??
+    (await detectSkattekontoPaymentDouble(supabase, companyId, target, opts))
+  )
+}
+
+/**
  * Whether `journalEntryId` can be a skattekonto candidate for a bank line of
- * `bookingDate`: a live verifikat of the same calendar month, no storno, with
- * a line on the skattekonto account and one on a tax account. The
+ * `bookingDate`: a live verifikat, no storno, with either a line on the
+ * skattekonto account and one on a tax account in the same calendar month, or
+ * a payment between a bank account and Skatteverket a few days away. The
  * categorize door asks this before its kontering is known, when force names
  * a verifikat the bank-line halves did not detect: a plausible one is bound
  * once the kontering is known (runSkattekontoTaxGuard re-detects it exactly);
@@ -293,9 +318,13 @@ export async function isSkattekontoTaxCandidateFor(
     } | null
     if (!entry?.entry_date || !['draft', 'posted'].includes(entry.status ?? '')) return false
     if (entry.reverses_id || entry.source_type === 'opening_balance') return false
-    if (entry.entry_date < month.from || entry.entry_date > month.to) return false
     const accounts = (entry.journal_entry_lines ?? []).map((l) => l.account_number)
-    return accounts.some((a) => SKATTEKONTO_LEDGER_ACCOUNT_SET.has(a)) && accounts.some((a) => SKATTEKONTO_TAX_ACCOUNTS.has(a))
+    const sameMonth = entry.entry_date >= month.from && entry.entry_date <= month.to
+    const fewDays = Math.abs(daysBetweenIso(entry.entry_date, bookingDate)) <= PAYMENT_DOUBLE_WINDOW_DAYS
+    return (
+      (sameMonth && accounts.some((a) => SKATTEKONTO_LEDGER_ACCOUNT_SET.has(a)) && accounts.some((a) => SKATTEKONTO_TAX_ACCOUNTS.has(a))) ||
+      (fewDays && accounts.some(isCashAccount) && accounts.some(isSkatteverketSideAccount))
+    )
   } catch (err) {
     log.warn('skattekonto tax candidate check failed: treated as no candidate', err)
     return false
@@ -315,7 +344,7 @@ export async function detectKonteringBookingDuplicate(
 ): Promise<BookedDuplicateCandidate | null> {
   const found = await detectBookingDuplicate(supabase, companyId, target, opts)
   if (found) return found
-  return detectSkattekontoTaxDouble(supabase, companyId, target, opts)
+  return detectSkattekontoDouble(supabase, companyId, target, opts)
 }
 
 /** The agent doors' refusal text for a skattekonto candidate (Swedish, like agentDuplicateMessage). */
@@ -325,6 +354,15 @@ export function skattekontoTaxDoubleAgentMessage(candidate: SkattekontoTaxDouble
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   })
+  if (candidate.skattekonto.paid_from !== undefined) {
+    return (
+      `Möjlig dubbelbokförd betalning till eller från Skatteverket: ${voucher} (${candidate.entry_date}) bokför redan ` +
+      `${amount} kr på bankkonto ${candidate.skattekonto.paid_from}, och ingen bankrad är kopplad till det. ` +
+      'Är det samma betalning: bokför inte transaktionen. Verifikatets bankkonto ska då rättas till kontot som ' +
+      'transaktionen ligger på, och transaktionen kopplas till verifikatet. ' +
+      'Kör om med allow_duplicate=true bara om det är två olika betalningar.'
+    )
+  }
   return (
     `Möjlig dubbelbokförd skatt: ${voucher} (${candidate.entry_date}) bokför redan ${amount} kr på ` +
     `${candidate.skattekonto.tax_account} mot skattekontot (${candidate.skattekonto.skattekonto_account}) samma månad. ` +

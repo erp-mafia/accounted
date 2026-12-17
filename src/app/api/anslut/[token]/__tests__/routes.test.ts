@@ -41,6 +41,7 @@ import { POST as startPost } from '../identify/start/route'
 import { POST as pollPost } from '../identify/poll/route'
 import { POST as answerPost } from '../answer/route'
 import { POST as kivraPost } from '../kivra/route'
+import { POST as bankPost } from '../bank/route'
 import { bankIdCookieName, sittingCookieName } from '@/lib/clients/connect-link/tokens'
 
 const CLIENT_LINK_BANKID_COOKIE = bankIdCookieName('link-1')
@@ -178,5 +179,36 @@ describe('POST /api/anslut/:token/kivra', () => {
     const res = await kivraPost(req(), params)
     expect(res.status).toBe(403)
     expect(((await parseJsonResponse<{ error: { code: string } }>(res)).body).error.code).toBe('CLIENT_LINK_NOT_SIGNATORY')
+  })
+})
+
+describe('POST /api/anslut/:token/bank', () => {
+  it('starts the bank step with the bank chosen on the tiles', async () => {
+    mocks.bank.mockResolvedValue({ ok: true, data: { url: 'https://app.test/koppla/K?chosen=1' } })
+    const res = await bankPost(req({ bic: 'ESSESESS' }), params)
+    expect(res.status).toBe(200)
+    expect((await parseJsonResponse<{ data: { url: string } }>(res)).body.data.url).toBe('https://app.test/koppla/K?chosen=1')
+    expect(mocks.bank).toHaveBeenCalledWith(expect.objectContaining({ link: LINK }), { bic: 'ESSESESS' })
+  })
+
+  it('starts it without a bank when nothing was chosen (Annan bank), body or not', async () => {
+    mocks.bank.mockResolvedValue({ ok: true, data: { url: 'https://app.test/koppla/K' } })
+    expect((await bankPost(req(), params)).status).toBe(200)
+    expect(mocks.bank).toHaveBeenLastCalledWith(expect.anything(), { bic: null })
+    expect((await bankPost(req({}), params)).status).toBe(200)
+    expect(mocks.bank).toHaveBeenLastCalledWith(expect.anything(), { bic: null })
+  })
+
+  it('answers 400 to something that is not a BIC, and starts nothing', async () => {
+    const res = await bankPost(req({ bic: 'ess' }), params)
+    expect(res.status).toBe(400)
+    expect(mocks.bank).not.toHaveBeenCalled()
+  })
+
+  it('answers 401 without the BankID sitting', async () => {
+    mocks.readSitting.mockResolvedValue(null)
+    const res = await bankPost(req({ bic: 'ESSESESS' }), params)
+    expect(res.status).toBe(401)
+    expect(mocks.bank).not.toHaveBeenCalled()
   })
 })

@@ -1092,6 +1092,11 @@ export default function ExpenseClaimsPage() {
           description: getErrorMessage(result, { statusCode: res.status }),
           variant: 'destructive',
         })
+        // The claim was saved: it is in the list, to be taken out there, and never sent again from here.
+        if (result?.error?.code === 'EXPENSE_CLAIM_KEPT_UNREAD') {
+          resetCreate()
+          await load()
+        }
       }
     } catch {
       toast({ title: t('create_failed'), variant: 'destructive' })

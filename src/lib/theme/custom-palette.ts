@@ -18,8 +18,8 @@
  * values as written (whole HSL numbers, blended and drawn as 8-bit sRGB), with
  * the app's contrast formula (lib/invoices/contrast-check).
  *
- * Kept per device, as the palette choice and light or dark are
- * (palette-store.ts). Not part of what every page loads: only onboarding,
+ * Kept on the person's account, with a copy in each browser
+ * (account-look.ts, palette-store.ts). Not part of what every page loads: only onboarding,
  * Settings and a person whose chosen palette is their own need it
  * (components/providers/PaletteProvider.tsx).
  */
@@ -86,6 +86,8 @@ export interface CustomPalette {
   main: string
   /** '#RRGGBB' */
   background: string
+  /** When it was made, in ms: the order of the list on every device, also after an undo. */
+  at: number
 }
 
 /** How many the maker lets a person make. A list that grew past it in two tabs at once is still read whole. */
@@ -418,6 +420,11 @@ export function newCustomPaletteId(existing: readonly CustomPalette[], random: (
   }
 }
 
+/** What a palette made now gets besides what was picked: its id and its time. */
+export function newCustomPalette(existing: readonly CustomPalette[]): Pick<CustomPalette, 'id' | 'at'> {
+  return { id: newCustomPaletteId(existing), at: Date.now() }
+}
+
 /** A name as typed, trimmed and cut to the limit; empty stays empty (the caller names it). */
 export function cleanPaletteName(name: string): string {
   return toSingleLine(name).slice(0, CUSTOM_PALETTE_NAME_MAX).trim()
@@ -451,12 +458,16 @@ export function readCustomPalettes(raw: string | null | undefined): CustomPalett
     // A value this build cannot parse (edited by hand, or cut short): no saved palettes, as documented above.
     return []
   }
-  if (!Array.isArray(parsed)) return []
+  return Array.isArray(parsed) ? validPalettes(parsed) : []
+}
+
+/** The entries that are palettes, as readCustomPalettes says, in the order they were made. */
+export function validPalettes(entries: readonly unknown[]): CustomPalette[] {
   const out: CustomPalette[] = []
   const seen = new Set<string>()
-  for (const entry of parsed) {
+  for (const entry of entries) {
     if (!entry || typeof entry !== 'object') continue
-    const { id, name, main, background } = entry as Record<string, unknown>
+    const { id, name, main, background, at } = entry as Record<string, unknown>
     if (typeof id !== 'string' || !ID_PATTERN.test(id) || seen.has(id)) continue
     if (typeof name !== 'string' || typeof main !== 'string' || typeof background !== 'string') continue
     const m = normalizeHex(main)
@@ -464,9 +475,15 @@ export function readCustomPalettes(raw: string | null | undefined): CustomPalett
     const n = cleanPaletteName(name)
     if (!m || !b || !n) continue
     seen.add(id)
-    out.push({ id, name: n, main: m, background: b })
+    // Made before the time was kept: by its place in the list, before every one that has it.
+    out.push({ id, name: n, main: m, background: b, at: typeof at === 'number' && Number.isSafeInteger(at) && at >= 0 ? at : out.length })
   }
-  return out
+  return inOrderMade(out)
+}
+
+/** In the order they were made, the same on every device. */
+export function inOrderMade(palettes: readonly CustomPalette[]): CustomPalette[] {
+  return [...palettes].sort((a, b) => a.at - b.at || (a.id < b.id ? -1 : 1))
 }
 
 /** An HSL triplet as generatePalette writes one, with an optional alpha. */

@@ -25,8 +25,10 @@ function builder(table: string) {
       call.filters.push([column, values])
       return chain
     },
+    is: () => chain,
     maybeSingle: async () => statusAnswer,
-    then: (resolve: (value: Answer) => unknown) => Promise.resolve(updateAnswer).then(resolve),
+    then: (resolve: (value: Answer) => unknown) =>
+      Promise.resolve(call.op === 'update' ? updateAnswer : { data: [], error: null }).then(resolve),
   }
   return chain
 }
@@ -61,17 +63,17 @@ describe('releaseRuleLinksOnReversal', () => {
     companyId: 'company-1',
   } as unknown as EventPayload<'journal_entry.reversed'>
 
-  it("ends the links a rule made to the reversed verifikat, and no person's", async () => {
+  it("ends the sync's own links to the reversed verifikat, company-scoped, and leaves a person's for now", async () => {
     await releaseRuleLinksOnReversal(reversed)
-    expect(calls).toEqual([
+    expect(calls.filter((c) => c.op === 'update')).toEqual([
       {
         table: 'skattekonto_transactions',
         op: 'update',
-        values: { journal_entry_id: null, link_basis: null, link_evidence: null },
+        values: { journal_entry_id: null, link_basis: null, link_evidence: { ended_with: 'verifikat' } },
         filters: [
           ['company_id', 'company-1'],
-          ['link_basis', ['rule_ocr_reference', 'rule_amount_date', 'rule_counterparty']],
           ['journal_entry_id', ['orig-1']],
+          ['link_basis', ['rule_ocr_reference', 'rule_amount_date', 'rule_counterparty']],
         ],
       },
     ])
@@ -80,6 +82,7 @@ describe('releaseRuleLinksOnReversal', () => {
   it('does not throw when the write fails or the client cannot be made', async () => {
     updateAnswer = { error: { message: 'permission denied' } }
     await expect(releaseRuleLinksOnReversal(reversed)).resolves.toBeUndefined()
+    expect(calls.some((c) => c.op === 'update')).toBe(true)
     createClient.mockImplementationOnce(() => {
       throw new Error('no service key')
     })

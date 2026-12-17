@@ -23,6 +23,7 @@ import {
   type SkattekontoLedgerCover,
   type SkattekontoPlannedHold,
 } from '@/lib/reconciliation/skattekonto-reconciliation'
+import { isCashAccount } from '@/lib/transactions/skattekonto-tax-accounts'
 import { formatCurrency } from '@/lib/utils'
 import { VAT_REFUND_ACCOUNT, VAT_ROUNDING_ACCOUNT, VAT_SETTLEMENT_ACCOUNT } from '@/lib/reports/vat-settlement'
 import { SALARY_ACCOUNTS } from '@/lib/salary/account-mapping'
@@ -50,7 +51,6 @@ import {
 import {
   findDirectLedgerHolders,
   findDirectLedgerHoldersForIds,
-  isCashAccount,
   sameCounterLine,
   type SkattekontoCounterLine,
 } from './skattekonto-direct'
@@ -1305,7 +1305,7 @@ export function ledgerDirectMessage(
 ): string {
   const amount = formatCurrency(Math.abs(counter.net), 'SEK', { minimumFractionDigits: 2 })
   const what = isCashAccount(counter.account)
-    ? `betalningen, ${amount} på konto ${counter.account},`
+    ? `betalningen, ${amount},`
     : `${amount} på konto ${counter.account} direkt mot banken,`
   return (
     `Händelsen finns redan i bokföringen utan skattekontot: ${verifikatList(holders)} bokför redan ${what} utan någon rad på konto ${account}. ` +

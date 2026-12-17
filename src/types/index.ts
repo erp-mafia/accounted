@@ -327,6 +327,9 @@ export interface UserUiState {
   // for every byrå and device. Read through readClientSort: a value this build
   // does not know reads as urgency.
   client_sort?: 'urgent' | 'client_number' | 'name'
+  // Ditt utseende: the chosen palette and the palettes this person made, by
+  // id (lib/theme/account-look.ts). Written by the route from a LookChange.
+  look?: import('@/lib/theme/look-record').AccountLook
 }
 
 export type AgentPanelMode = 'docked' | 'floating'
@@ -5519,6 +5522,23 @@ export type ExtractedDocumentKind =
   | 'credit_note'
   | 'government_letter'
   | 'other'
+/**
+ * What a document is within its kind, read by the inflow sorter
+ * (lib/intake/sorter.ts): a supplier invoice is an invoice, a reminder of one
+ * or a copy of one; a receipt is a receipt or the confirmation of an order or
+ * a booking; a government letter or another document is a notice or a letter.
+ */
+export const EXTRACTED_DOCUMENT_ROLES = [
+  'invoice',
+  'reminder',
+  'copy',
+  'receipt',
+  'order_confirmation',
+  'booking_confirmation',
+  'notice',
+  'letter',
+] as const
+export type ExtractedDocumentRole = (typeof EXTRACTED_DOCUMENT_ROLES)[number]
 export type ExtractedPaymentMethod = 'card' | 'swish' | 'cash' | 'invoice' | 'other'
 export type ExtractedMerchantCategory =
   | 'restaurant'
@@ -5536,6 +5556,10 @@ export interface InvoiceExtractionResult {
   // before they existed lack them. They route UI emphasis and clarifying
   // questions only: never bookings.
   documentKind?: ExtractedDocumentKind | null
+  // Refines documentKind (a reminder, a copy, an order confirmation, a
+  // notice). Optional and additive: no reader asks the model for it yet, and
+  // the sorter infers what it can when it is absent.
+  documentRole?: ExtractedDocumentRole | null
   merchantCategory?: ExtractedMerchantCategory | null
   legibility?: ExtractedLegibility | null
   purchaseTime?: string | null

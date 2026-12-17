@@ -8,8 +8,8 @@ import {
   PALETTE_STORAGE_KEY,
 } from '@/lib/theme/palettes'
 
-const malm: CustomPalette = { id: 'ab12cd34', name: 'Studio Malm', main: '#1B6F8A', background: '#FBF4EE' }
-const norr: CustomPalette = { id: 'ef56gh78', name: 'Byrå Norr', main: '#7A3E9D', background: '#F4F7FB' }
+const malm: CustomPalette = { id: 'ab12cd34', name: 'Studio Malm', main: '#1B6F8A', background: '#FBF4EE', at: 2 }
+const norr: CustomPalette = { id: 'ef56gh78', name: 'Byrå Norr', main: '#7A3E9D', background: '#F4F7FB', at: 1 }
 const cssOf = (p: CustomPalette) => customPaletteCss(generatePalette(p.main, p.background))
 
 /** A page with storage, <html> and <head>, as far as the store touches them. */

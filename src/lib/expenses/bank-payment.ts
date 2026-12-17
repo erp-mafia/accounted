@@ -28,6 +28,7 @@
  */
 
 import { randomUUID } from 'node:crypto'
+import { bookedEntryOf } from '@/lib/bookkeeping/booked-entry-of'
 import { PAYMENT_ATTEST_GATE } from '@/lib/composition/payment-attest-gate'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import { earliestExecutionDateIso, executionDateFor } from '@/lib/payments/bank-days'
@@ -91,6 +92,7 @@ interface ClaimRow {
   employee_id: string | null
   liability_account: string
   amount_sek: number | string
+  journal_entry_id: string | null
 }
 
 interface EmployeeRow {
@@ -142,7 +144,7 @@ export async function prepareExpensePayoutOrder(
   // database function checks every one of these again under a lock.
   const { data: claimData, error: claimError } = await supabase
     .from('expense_claims')
-    .select('id, status, employee_id, liability_account, amount_sek')
+    .select('id, status, employee_id, liability_account, amount_sek, journal_entry_id')
     .eq('company_id', companyId)
     .in('id', claimIds)
   if (claimError) throw claimError
@@ -150,6 +152,14 @@ export async function prepareExpensePayoutOrder(
   if (claims.length !== claimIds.length) return { ok: false, code: 'EXPENSE_PAYOUT_CLAIMS_NOT_FOUND' }
   const notOpen = claims.find((c) => c.status !== 'registered')
   if (notOpen) return { ok: false, code: 'EXPENSE_PAYOUT_ALREADY_PAID', details: { claim_id: notOpen.id } }
+  // A claim that names no verifikat may never have been booked (its booking
+  // failed and the books could not be read): no money leaves for it until it
+  // is settled. One whose verifikat stands only lacks the link.
+  for (const claim of claims) {
+    if (claim.journal_entry_id !== null) continue
+    const booked = await bookedEntryOf(supabase, companyId, 'expense_claim', claim.id)
+    if (booked?.status !== 'posted') return { ok: false, code: 'EXPENSE_CLAIM_KEPT_UNREAD', details: { expense_claim_id: claim.id } }
+  }
   // An owner's claim has no employee card; one on the owner's own account
   // (enskild firma) is refused by the database function too.
   const owners = claims.find((c) => !c.employee_id)
