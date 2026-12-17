@@ -25898,6 +25898,11 @@
     "group_edit": "Edit group company",
     "group_created": "The group company is registered",
     "group_updated": "The group company is updated",
+    "group_remove": "Remove",
+    "group_remove_title": "Remove {name}?",
+    "group_remove_description": "For a group company entered by mistake. A link that has ended gets a date in Valid until instead, so it stays in the history.",
+    "group_removed": "The group company is removed",
+    "group_remove_failed": "Could not remove the group company",
     "group_hint": "A parent company that holds on the balance date is written into the group relations note with its name, organisation number and registered office. The account is the 13xx account the holding is booked on.",
     "relation": {
       "parent": "Parent company",

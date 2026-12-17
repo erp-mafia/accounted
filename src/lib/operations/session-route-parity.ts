@@ -766,6 +766,9 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'PATCH /api/commitments/securities/:id': covered([`PATCH ${V}/securities/:id`, 'gnubok_update_security']),
   'POST /api/commitments/group-links': covered([`POST ${V}/group-links`, 'gnubok_create_group_link']),
   'PATCH /api/commitments/group-links/:id': covered([`PATCH ${V}/group-links/:id`, 'gnubok_update_group_link']),
+  'DELETE /api/commitments/group-links/:id': uiOnly(
+    'a person removes a row entered by mistake; an agent corrects the link or ends it with valid_to through gnubok_update_group_link, so nothing it does drops a row from the register',
+  ),
   // The group map's refresh: fetches the public ownership trees the page shows, nothing a machine door records.
   'POST /api/commitments/group-map/refresh': uiOnly('refreshes the public ownership trees behind the Koncern page; the trees are a cache of the public register, read by that page only'),
   'POST /api/signing-requests': covered([`POST ${V}/signing-requests`, 'gnubok_request_signature']),
