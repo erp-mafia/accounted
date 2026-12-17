@@ -3638,6 +3638,25 @@
       "help": "The time left of the asset's depreciation period from the day it came in, not the whole period from when it was first acquired. What is not already depreciated is depreciated on a straight-line basis over it.",
       "error": "Enter the remaining depreciation period in whole months (at least 1)."
     },
+    "accounts": {
+      "disclosure": "Choose your own accounts",
+      "disclosure_edit": "Accounts: {accounts}",
+      "title": "Accounts",
+      "hint": "Leave a field empty for the default account. A BAS account missing from the chart of accounts is added when you save.",
+      "asset_label": "Asset account",
+      "accumulated_label": "Accumulated depreciation",
+      "expense_label": "Depreciation",
+      "range": "Account {from}-{to}",
+      "default_placeholder": "Default account",
+      "not_activated": "Added when you save",
+      "use_defaults": "Use the default accounts",
+      "undo": "Undo the account changes",
+      "error_range": "{label}: choose an account between {from} and {to}.",
+      "error_same": "The asset account and the accumulated depreciation account must be different accounts.",
+      "error_pair": "Choose both the asset account and the accumulated depreciation account, or leave both empty for the default accounts.",
+      "error_partial": "When you change the category, choose all three accounts or leave all three empty for the new category's default accounts.",
+      "locked": "The accounts cannot change once the register has posted to them: a depreciation, a replaced component or a disposal."
+    },
     "opening": {
       "title": "Already depreciated (moving from another system)",
       "title_taken_over": "Already depreciated (came with the asset)",
