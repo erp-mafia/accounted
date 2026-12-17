@@ -1628,6 +1628,21 @@ export function sieErrorRemedy(sieError: SieFetchFailure): SieErrorRemedy {
 }
 
 /**
+ * What the error block offers after a read the provider refused. A dead
+ * connection (expired/revoked refresh token) is recoverable in place:
+ * "Återanslut" is the whole fix. A missing Fortnox integration license or an
+ * inactive Visma API module shows the same button but keeps the SIE file,
+ * because re-auth loops until the customer fixes the subscription (re-orders
+ * the license / activates the API module). So does a refused right, whose text
+ * says to sign in again as a user who has it.
+ */
+export function refusalOffer(code: string | null): { reconnect: boolean; fileToo: boolean } {
+  const mayNotHelp =
+    code === 'PROVIDER_LICENSE_MISSING' || code === 'PROVIDER_API_MODULE_INACTIVE' || code === 'PROVIDER_RESOURCE_FORBIDDEN'
+  return { reconnect: mayNotHelp || code === 'PROVIDER_AUTH_EXPIRED', fileToo: mayNotHelp }
+}
+
+/**
  * A provider that serves SIE over the API did not hand the bookkeeping over:
  * the cause and the way forward, in place of "SIE-import krävs", which asked
  * for a file the provider can serve (crm#1118). The SIE upload stays on offer
@@ -1687,7 +1702,7 @@ export function PreviewStep({
   isLoading,
   error,
   authExpired,
-  licenseMissing,
+  reconnectMayNotHelp,
   selectedYears,
   onSelectedYearsChange,
   onReconnect,
@@ -1699,7 +1714,7 @@ export function PreviewStep({
   isLoading: boolean
   error: string | null
   authExpired: boolean
-  licenseMissing: boolean
+  reconnectMayNotHelp: boolean
   /** Fiscal years (start years) ticked in the picker; default = the three latest. */
   selectedYears: number[]
   onSelectedYearsChange: (years: number[]) => void
@@ -1831,10 +1846,9 @@ export function PreviewStep({
               Återanslut {providerName}
             </Button>
           )}
-          {/* License-missing keeps the SIE fallback visible: re-auth loops
-              until the customer re-orders the Fortnox Integration license,
-              so a manual SIE import is the reliable escape hatch. */}
-          {(!authExpired || licenseMissing) && (
+          {/* Where signing in again may not be enough (refusalOffer), a manual
+              SIE import is the reliable escape hatch. */}
+          {(!authExpired || reconnectMayNotHelp) && (
             <SieFallbackLine message="Du kan också importera din bokföringsdata manuellt via en SIE-fil." />
           )}
         </div>
@@ -3903,10 +3917,10 @@ export default function ArcimMigrationWorkspace({
   // (dead refresh token → PROVIDER_AUTH_EXPIRED). Drives the "Återanslut"
   // affordance so the user can re-authorize in place instead of disconnecting.
   const [authExpired, setAuthExpired] = useState(false)
-  // Set when the failure is specifically a missing/inactive Fortnox integration
-  // license (PROVIDER_LICENSE_MISSING). Re-auth alone can't fix it, so the SIE
-  // fallback stays available alongside the "Återanslut" CTA.
-  const [licenseMissing, setLicenseMissing] = useState(false)
+  // Set when signing in again may not be enough: a missing/inactive license or
+  // API module, or a right the user who connected does not have. The SIE
+  // fallback then stays available alongside the "Återanslut" CTA.
+  const [reconnectMayNotHelp, setReconnectMayNotHelp] = useState(false)
 
   // SIE data state (held between mapping and execution steps)
   const [fetchedSieData, setSieData] = useState<SIEData | null>(null)
@@ -4068,6 +4082,15 @@ export default function ArcimMigrationWorkspace({
 
   // ── Step handlers ──────────────────────────────────────────────
 
+  // Flags what the preview step's error block offers after a refused read, and
+  // answers whether that is signing in again.
+  const offerReconnect = useCallback((code: string | null): boolean => {
+    const { reconnect, fileToo } = refusalOffer(code)
+    setAuthExpired(reconnect)
+    setReconnectMayNotHelp(fileToo)
+    return reconnect
+  }, [])
+
   // `previewOnly`: the preview step's own "Försök igen" after a failed SIE
   // fetch (crm#1118) reloads the preview. Every other caller (connect, the
   // OAuth return, the token submit, Synka igen) resumes a pending job instead.
@@ -4076,7 +4099,7 @@ export default function ArcimMigrationWorkspace({
     setIsLoading(true)
     setError(null)
     setAuthExpired(false)
-    setLicenseMissing(false)
+    setReconnectMayNotHelp(false)
     setConsentId(cId)
 
     try {
@@ -4093,23 +4116,7 @@ export default function ArcimMigrationWorkspace({
       const res = await fetch(`/api/extensions/ext/arcim-migration/preview?consentId=${cId}`)
       if (!res.ok) {
         const data = await res.json().catch(() => ({}))
-        // A dead connection (expired/revoked refresh token) is recoverable in
-        // place: flag it so the UI offers "Återanslut" instead of a dead end.
-        // A missing Fortnox integration license or an inactive Visma API
-        // module shows the same CTA but keeps the SIE fallback, because
-        // re-auth loops until the customer fixes the subscription (re-orders
-        // the license / activates the API module).
-        const code = apiErrorCode(data)
-        if (
-          code === 'PROVIDER_AUTH_EXPIRED' ||
-          code === 'PROVIDER_LICENSE_MISSING' ||
-          code === 'PROVIDER_API_MODULE_INACTIVE'
-        ) {
-          setAuthExpired(true)
-        }
-        if (code === 'PROVIDER_LICENSE_MISSING' || code === 'PROVIDER_API_MODULE_INACTIVE') {
-          setLicenseMissing(true)
-        }
+        offerReconnect(apiErrorCode(data))
         throw new Error(apiErrorMessage(data, `HTTP ${res.status}`))
       }
 
@@ -4129,7 +4136,7 @@ export default function ArcimMigrationWorkspace({
     } finally {
       setIsLoading(false)
     }
-  }, [])
+  }, [offerReconnect])
 
   // The /connect request that opened the connect step: its provider window
   // repeats it, so every window carries a state of its own.
@@ -4291,7 +4298,7 @@ export default function ArcimMigrationWorkspace({
   ) => {
     setError(null)
     setAuthExpired(false)
-    setLicenseMissing(false)
+    setReconnectMayNotHelp(false)
     setIsLoading(true)
     setSelectedProvider(provider)
 
@@ -4724,6 +4731,7 @@ export default function ArcimMigrationWorkspace({
     setIsLoading(true)
     setError(null)
     setErrorDetails(null)
+    offerReconnect(null)
 
     try {
       // The picker's selection travels as `years`; without a picker (no
@@ -4742,6 +4750,8 @@ export default function ArcimMigrationWorkspace({
             'Bokföringsdatan hos leverantören klarade inte valideringen. Felen nedan måste rättas i källsystemet innan importen kan fortsätta.'
           )
         }
+        // The way forward is a button on the preview step, so say it there.
+        if (offerReconnect(apiErrorCode(data))) setStep('preview')
         throw apiError(data, `HTTP ${res.status}`)
       }
 
@@ -4768,7 +4778,7 @@ export default function ArcimMigrationWorkspace({
     } finally {
       setIsLoading(false)
     }
-  }, [consentId, refreshCompanyAccounts, selectedYears, vatRegistered])
+  }, [consentId, offerReconnect, refreshCompanyAccounts, selectedYears, vatRegistered])
 
   const handlePreviewContinue = useCallback(() => {
     if (preview?.sieAvailable) {
@@ -5213,7 +5223,7 @@ export default function ArcimMigrationWorkspace({
           isLoading={isLoading}
           error={error}
           authExpired={authExpired}
-          licenseMissing={licenseMissing}
+          reconnectMayNotHelp={reconnectMayNotHelp}
           selectedYears={selectedYears}
           onSelectedYearsChange={setSelectedYears}
           onReconnect={() => {
