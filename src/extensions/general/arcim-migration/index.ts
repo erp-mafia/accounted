@@ -1469,6 +1469,12 @@ export const arcimMigrationExtension: Extension = {
           }
           const { files: sieFiles, failedYears, omittedYears } = fetched
 
+          if (sieFiles.length === 0 && failedYears.length > 0) {
+            // The years exist and no export came back: the first failed year
+            // says why, as in /preview. "No years" is for a source without them.
+            return errorResponseFromCode(failedYears[0].code, moduleLog, { details: { failedYears } })
+          }
+
           if (sieFiles.length === 0) {
             // Name the selection: the explicit years when the picker sent
             // them, else the rolling default window (interpolated so the
@@ -1480,7 +1486,6 @@ export const arcimMigrationExtension: Extension = {
             return errorResponseFromCode('PROVIDER_SIE_NO_YEARS', moduleLog, {
               messageSv: `Inga räkenskapsår ${range} hittades hos leverantören.`,
               messageEn: `No fiscal years available for ${range}.`,
-              ...(failedYears.length > 0 ? { details: { failedYears } } : {}),
             })
           }
 

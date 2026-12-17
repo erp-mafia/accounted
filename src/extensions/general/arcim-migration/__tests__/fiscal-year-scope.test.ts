@@ -377,6 +377,34 @@ describe('GET /sie-data: the ticked years are fetched, the rest are named (#2211
     expect(body.error.message).toContain(String(CY - 7))
   })
 
+  // The years are there, the provider refused their exports: "no fiscal years
+  // found" sent the person looking for years that exist.
+  it.each([
+    ['PROVIDER_AUTH_EXPIRED', 401],
+    ['PROVIDER_RESOURCE_FORBIDDEN', 403],
+    ['PROVIDER_RATE_LIMITED', 429],
+    ['PROVIDER_SIE_FETCH_FAILED', 502],
+  ])('answers with the reason (%s) when every ticked year failed at the provider, never that there are none', async (code, expectedStatus) => {
+    const failedYears = [
+      { year: CY - 1, error: 'Fortnox API error', code },
+      { year: CY, error: 'Fortnox API error: 503', code: 'PROVIDER_UPSTREAM_ERROR' },
+    ]
+    ;(fetchProviderSieFiles as Mock).mockResolvedValue({ files: [], sourceYears: SOURCE_YEARS, failedYears, omittedYears: [] })
+
+    const res = await handler('/sie-data')(
+      createMockRequest('http://localhost/api/extensions/ext/arcim-migration/sie-data', {
+        searchParams: { consentId: 'consent-1', years: `${CY - 1},${CY}` },
+      }),
+      buildCtx(),
+    )
+    const { status, body } = await parseJsonResponse<{ error: { code: string; message: string; details: unknown } }>(res)
+
+    expect(status).toBe(expectedStatus)
+    expect(body.error.code).toBe(code)
+    expect(body.error.message).not.toContain('räkenskapsår')
+    expect(body.error.details).toEqual({ failedYears })
+  })
+
   it('names the selection in PROVIDER_SIE_NO_YEARS when none of the ticked years exist at the source', async () => {
     ;(fetchProviderSieFiles as Mock).mockResolvedValue({
       files: [],

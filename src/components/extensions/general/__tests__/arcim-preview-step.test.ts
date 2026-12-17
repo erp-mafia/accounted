@@ -30,7 +30,7 @@ vi.mock('@/components/ui/button', async (importOriginal) => {
   return { ...actual, Button }
 })
 
-import { PreviewStep, optionsAfterPreview, sieErrorRemedy, type SieErrorRemedy } from '../ArcimMigrationWorkspace'
+import { PreviewStep, optionsAfterPreview, refusalOffer, sieErrorRemedy, type SieErrorRemedy } from '../ArcimMigrationWorkspace'
 
 const IntlProvider = NextIntlClientProvider as (
   props: Omit<ComponentProps<typeof NextIntlClientProvider>, 'children'>,
@@ -63,7 +63,7 @@ function render(data: Preview, locale: 'sv' | 'en' = 'sv', props: Partial<StepPr
     isLoading: false,
     error: null,
     authExpired: false,
-    licenseMissing: false,
+    reconnectMayNotHelp: false,
     selectedYears: [],
     onSelectedYearsChange: () => {},
     onReconnect: () => {},
@@ -253,6 +253,22 @@ describe('sieErrorRemedy', () => {
     [{ code: 'PROVIDER_CONFIGURATION_ERROR' }, { kind: 'failed', action: 'retry', file: 'provider' }],
   ])('%o asks for %o', (sieError, remedy) => {
     expect(sieErrorRemedy(sieError)).toEqual(remedy)
+  })
+})
+
+describe('a read the provider refused', () => {
+  const offered = (code: string) => {
+    const { reconnect, fileToo } = refusalOffer(code)
+    const html = render(preview(), 'sv', { error: 'Nej', authExpired: reconnect, reconnectMayNotHelp: fileToo })
+    return { reconnect: actionButtons().some((b) => labelOf(b) === 'Återanslut Fortnox'), file: html.includes('manuellt via en SIE-fil') }
+  }
+
+  it('is answered with signing in again, with the SIE file beside it where that may not be enough', () => {
+    expect(offered('PROVIDER_AUTH_EXPIRED')).toEqual({ reconnect: true, file: false })
+    // "Koppla om och logga in som en användare som har behörigheten": the button it talks about is there.
+    for (const code of ['PROVIDER_RESOURCE_FORBIDDEN', 'PROVIDER_LICENSE_MISSING', 'PROVIDER_API_MODULE_INACTIVE'])
+      expect(offered(code), code).toEqual({ reconnect: true, file: true })
+    expect(offered('PROVIDER_RATE_LIMITED')).toEqual({ reconnect: false, file: true })
   })
 })
 
