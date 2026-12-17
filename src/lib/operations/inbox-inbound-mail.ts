@@ -44,7 +44,7 @@ const InboundMailAttachmentOut = z.object({
 
 const InboundMailOut = z.object({
   event_id: z.string().describe('The history event of this mail and inbox.'),
-  email_id: z.string().describe('The mail\'s id at the mail provider: one mail sent to two inboxes is two rows with the same email_id.'),
+  email_id: z.string().describe('The mail\'s id at the mail provider, after mailbox: for a mail read from a connected mailbox, or the file\'s hash after upload: for an uploaded mail. One mail sent to two inboxes is two rows with the same email_id.'),
   occurred_at: z.string().describe('When the mail was received (ISO 8601).'),
   inbox_id: z.string().nullable().describe('The company inbox the mail reached.'),
   inbox_local_part: z

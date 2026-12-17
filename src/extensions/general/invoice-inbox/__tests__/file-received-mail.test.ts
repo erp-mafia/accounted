@@ -24,6 +24,7 @@ import { checkInboxUploadRateLimit } from '@/lib/rate-limits/inbox'
 import { appendProcessingHistory } from '@/lib/processing-history/append'
 import {
   FILE_RECEIVED_MAIL_SERVICE,
+  receivedMailHistoryId,
   type FileReceivedMailInput,
   type ReceivedMail,
   type ReceivedMailAttachment,
@@ -37,6 +38,8 @@ const EXISTING_ITEM = '10000000-0000-4000-8000-000000000009'
 /** The mailbox's own id of the mail, and its key where doors share a column. */
 const MESSAGE_ID = 'msg-1'
 const KEY = 'mailbox:msg-1'
+/** The uuid its history events carry: processing_history takes no other id. */
+const HISTORY_ID = receivedMailHistoryId(KEY)
 
 const RESEND_DOOR: ReceivedMailDoor = {
   arrivalSource: 'intake_email',
@@ -171,10 +174,10 @@ describe('fileReceivedMail', () => {
     const [received] = historyEvents('InboundMailReceived')
     expect(received).toMatchObject({
       companyId: COMPANY,
-      correlationId: KEY,
-      aggregateId: KEY,
+      correlationId: HISTORY_ID,
+      aggregateId: HISTORY_ID,
       actor: { type: 'system', id: 'mailbox-reader' },
-      payload: { inbox_id: null, tags: [], outcome: 'attachments', attachment_count: 1 },
+      payload: { inbox_id: null, tags: [], outcome: 'attachments', attachment_count: 1, door: 'mailbox', mail_key: KEY },
     })
 
     const [arrival] = payloads('arrivals', 'upsert') as Array<Record<string, unknown>>
@@ -408,7 +411,10 @@ describe("fileReceivedMail as a person's own upload", () => {
     const [arrival] = payloads('arrivals', 'upsert') as Array<Record<string, unknown>>
     expect(arrival).toMatchObject({ source: 'upload', source_ref: 'abc', fetched_by: { type: 'user', user_id: 'person-1' } })
     expect(vi.mocked(uploadAndExtract).mock.calls[0][5]).toMatchObject({ resendEmailId: 'upload:abc' })
-    expect(historyEvents('InboundMailReceived')[0]).toMatchObject({ correlationId: 'upload:abc', payload: { door: 'upload', inbox_id: null } })
+    expect(historyEvents('InboundMailReceived')[0]).toMatchObject({
+      correlationId: receivedMailHistoryId('upload:abc'),
+      payload: { door: 'upload', mail_key: 'upload:abc', inbox_id: null },
+    })
   })
 })
 
@@ -431,7 +437,7 @@ describe('fileReceivedMail keeps two doors apart', () => {
 
     expect(findCalls('invoice_inbox_items', 'eq')).toEqual(expect.arrayContaining([['resend_email_id', KEY]]))
     expect(vi.mocked(uploadAndExtract).mock.calls[0][5]).toMatchObject({ resendEmailId: KEY })
-    expect(historyEvents('InboundMailReceived')[0]).toMatchObject({ correlationId: KEY, payload: { door: 'mailbox' } })
+    expect(historyEvents('InboundMailReceived')[0]).toMatchObject({ correlationId: HISTORY_ID, payload: { door: 'mailbox', mail_key: KEY } })
     // One arrival per message across the receipt hunt and a reader: ('mailbox', <message id>).
     expect(payloads('arrivals', 'upsert')[0]).toMatchObject({ source: 'mailbox', source_ref: MESSAGE_ID })
   })
@@ -512,7 +518,7 @@ describe('fileReceivedMail: a forwarded mail of many parts, per door', () => {
     expect(keys).toEqual(Array.from({ length: 20 }, (_, i) => `fwd-1#${i}`))
     expect(historyEvents('AttachmentsTruncated')).toEqual([
       expect.objectContaining({
-        correlationId: KEY,
+        correlationId: HISTORY_ID,
         actor: { type: 'system', id: 'mailbox-reader' },
         payload: { total: 30, processed: 20, dropped: 10, forwarded: true },
       }),
@@ -774,7 +780,7 @@ describe('fileReceivedMail: one mail whose body is the receipt, through two door
     expect(result).toMatchObject({ filings: [{ reason: 'email_body_duplicate', inbox_item_id: EXISTING_ITEM }] })
     expect(historyEvents('DocumentDuplicateSkipped')).toEqual([])
     expect(findCalls('processing_history', 'eq')).toEqual(
-      expect.arrayContaining([['event_type', 'DocumentDuplicateSkipped'], ['correlation_id', KEY], ['payload->>inbox_item_id', EXISTING_ITEM]]),
+      expect.arrayContaining([['event_type', 'DocumentDuplicateSkipped'], ['correlation_id', HISTORY_ID], ['payload->>inbox_item_id', EXISTING_ITEM]]),
     )
   })
 

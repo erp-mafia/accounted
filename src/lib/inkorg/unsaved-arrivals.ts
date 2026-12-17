@@ -2,7 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { duplicateItemState, SPENT_ENTRY_STATUSES, type DuplicateItemState } from '@/lib/documents/inbox-item-state'
 import { readInSlices } from '@/lib/supabase/read-in-slices'
-import { MAILBOX_READER_ACTOR, receivedMailKeyParts } from '@/lib/intake/received-mail'
+import { MAILBOX_READER_ACTOR, receivedMailHistoryId, receivedMailKeyParts } from '@/lib/intake/received-mail'
 import { INBOUND_MAIL_HISTORY_DEFAULT_DAYS, readInboundMailHistory, type InboundMailHistoryRow } from './inbound-mail-history'
 
 /**
@@ -334,8 +334,8 @@ async function readMailedLines(
 
 /**
  * Files past the attachment cap per mail (AttachmentsTruncated), for the mails
- * in `emailIds`, by mail id in slices: a window read would stop at PostgREST's
- * 1000 rows. The window still bounds it, and starts with the history's own: the
+ * in `emailIds`, by the mails' history ids in slices: a window read would stop
+ * at PostgREST's 1000 rows. The window still bounds it, and starts with the history's own: the
  * webhook appends the event while it files the mail, before the mail's own
  * history event.
  */
@@ -346,7 +346,8 @@ async function readDroppedPerMail(
   emailIds: string[],
 ): Promise<Map<string, number>> {
   const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString()
-  const { data, error } = await readInSlices<{ correlation_id: string; payload: unknown }>(emailIds, (slice) =>
+  const mailOf = new Map(emailIds.map((key) => [receivedMailHistoryId(key), key]))
+  const { data, error } = await readInSlices<{ correlation_id: string; payload: unknown }>([...mailOf.keys()], (slice) =>
     supabase
       .from('processing_history')
       .select('correlation_id, payload')
@@ -356,16 +357,16 @@ async function readDroppedPerMail(
       .in('correlation_id', slice),
   )
   if (error) fail('truncation read', error)
-  const wanted = new Set(emailIds)
   // A mail can drop its own parts and a forwarded mail's parts: two records,
   // each counted once (a redelivery records the same drop again).
   const perKind = new Map<string, { mailId: string; count: number }>()
   for (const row of data) {
-    if (!wanted.has(row.correlation_id)) continue
+    const mailId = mailOf.get(row.correlation_id)
+    if (mailId === undefined) continue
     const payload = row.payload as { dropped?: unknown; forwarded?: unknown } | null
     const count = payload?.dropped
-    const key = `${payload?.forwarded === true ? 'forwarded' : 'own'}:${row.correlation_id}`
-    if (typeof count === 'number' && count > 0 && !perKind.has(key)) perKind.set(key, { mailId: row.correlation_id, count })
+    const key = `${payload?.forwarded === true ? 'forwarded' : 'own'}:${mailId}`
+    if (typeof count === 'number' && count > 0 && !perKind.has(key)) perKind.set(key, { mailId, count })
   }
   const dropped = new Map<string, number>()
   for (const { mailId, count } of perKind.values()) dropped.set(mailId, (dropped.get(mailId) ?? 0) + count)

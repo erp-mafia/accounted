@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { receivedMailHistoryId } from '@/lib/intake/received-mail'
 import { createTableMockSupabase } from '@/tests/helpers'
 
 import { readUnsavedArrivals } from '../unsaved-arrivals'
@@ -230,12 +231,14 @@ describe('readUnsavedArrivals', () => {
     const { supabase, findCalls } = createTableMockSupabase({
       processing_history: history(
         [
-          mailEvent('ev-m', 'mailbox:msg-1', '2026-12-05T10:00:00+00:00', {
+          mailEvent('ev-m', receivedMailHistoryId('mailbox:msg-1'), '2026-12-05T10:00:00+00:00', {
+            door: 'mailbox',
+            mail_key: 'mailbox:msg-1',
             attachment_count: 3,
             attachments: [{ id: 'att-1', outcome: 'filed', inbox_item_id: 'item-1' }],
           }),
         ],
-        [{ correlation_id: 'mailbox:msg-1', payload: { total: 3, processed: 1, dropped: 2 } }],
+        [{ correlation_id: receivedMailHistoryId('mailbox:msg-1'), payload: { total: 3, processed: 1, dropped: 2 } }],
       ),
       arrivals: (calls: Call[]) => ({
         // Each door's arrivals keep the bare id under their own source.

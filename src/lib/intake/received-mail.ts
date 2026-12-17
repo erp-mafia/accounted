@@ -20,6 +20,7 @@
  *
  * Core lib: no extension imports.
  */
+import { createHash } from 'node:crypto'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { arrivalSourceRef, type ArrivalActor, type ArrivalOriginalBytes, type ArrivalSource } from '@/lib/intake/arrivals'
 import type { InboxDeliveryKind } from '@/lib/intake/partner-delivery'
@@ -167,8 +168,9 @@ export interface FileReceivedMailInput {
    * reader and the receipt hunt record one arrival per message. Where doors
    * share a column, the id goes under the door's prefix (receivedMailKey):
    * the inbox items' resend_email_id (each part's key as
-   * resend_attachment_id), the history events' correlation id and a mailed
-   * SIE file's proposal. An id receivedMailKeyProblem refuses is not filed.
+   * resend_attachment_id), the history events' ids (receivedMailHistoryId)
+   * and a mailed SIE file's proposal. An id receivedMailKeyProblem refuses is
+   * not filed.
    */
   dedupeKey: string
   door: ReceivedMailDoor
@@ -251,9 +253,9 @@ export type FileReceivedMail = (
 ) => Promise<FileReceivedMailResult>
 
 /**
- * A mail's key where doors share a column (the inbox items' resend_email_id,
- * the history's correlation id): the door's own id of the mail under the
- * door's prefix (`mailbox:<message id>`). The intake address's keys are
+ * A mail's key where doors share a column (the inbox items' resend_email_id;
+ * the history's ids are read from it, receivedMailHistoryId): the door's own
+ * id of the mail under the door's prefix (`mailbox:<message id>`). The intake address's keys are
  * Resend's email ids as they have always been stored, so a Resend retry of a
  * mail filed before there were other doors still finds it; no other door's
  * key can equal one, since only they carry a prefix. The arrival keeps the
@@ -306,6 +308,25 @@ export function receivedMailKeyParts(key: string): { door: ReceivedMailDoorId; r
   const door = colon > 0 ? key.slice(0, colon) : ''
   if (PREFIXED_DOORS.has(door)) return { door: door as ReceivedMailDoorId, ref: key.slice(colon + 1) }
   return { door: 'intake_email', ref: key }
+}
+
+/**
+ * The id a mail's history events carry as correlation and aggregate id.
+ * Both columns of processing_history are uuid: the intake address's key is
+ * Resend's email id, a uuid, and is stored as it is; another door's key
+ * (receivedMailKey) is none, so its events carry a uuid derived from it, the
+ * same on every delivery: the key's SHA-256 in RFC 9562's version 8 layout.
+ * Fixed: a changed rule separates a mail from the events it already has. The
+ * mail's InboundMailReceived event names the key itself in its payload
+ * (mail_key).
+ */
+export function receivedMailHistoryId(key: string): string {
+  if (receivedMailKeyParts(key).door === 'intake_email') return key
+  const bytes = createHash('sha256').update(`accounted:received-mail:${key}`, 'utf8').digest().subarray(0, 16)
+  bytes[6] = (bytes[6]! & 0x0f) | 0x80
+  bytes[8] = (bytes[8]! & 0x3f) | 0x80
+  const hex = bytes.toString('hex')
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
 }
 
 /**
