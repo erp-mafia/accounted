@@ -8126,7 +8126,7 @@
     "body": "{count, plural, one {# skattekontohändelse} other {# skattekontohändelser}} på totalt {total} finns redan i {vouchers, plural, one {# verifikat} other {# verifikat}} på konto {skattekonto}, på öret. De kopplas dit och försvinner från Att bokföra. Inget verifikat skapas eller ändras.",
     "voucher_rows": "{count, plural, one {# händelse} other {# händelser}}",
     "more_pairs": "och {count, plural, one {# verifikat till} other {# verifikat till}}",
-    "focus_outside": "Händelsen du öppnade ingår inte, eftersom inget verifikat motsvarar den på öret. Koppla den för hand:",
+    "focus_outside": "Händelsen du öppnade ingår inte, eftersom det inte går att avgöra automatiskt vilket verifikat den hör till. Koppla den för hand:",
     "undo_hint": "Du kan ångra direkt efteråt, eller per rad under Avstämning, Skattekonto.",
     "confirm": "Koppla {count, plural, one {# händelse} other {# händelser}}",
     "cancel": "Avbryt",
