@@ -34,6 +34,8 @@ describe('dropped-read-error guard', () => {
     ['the answer read off the await', `const rows = (await ${READ}).data ?? []`],
     ['an answer taken in then', `const p = ${READ}.then(({ data }) => data ?? [])`],
     ['a choice between two reads', `const { data } = await (a ? ${READ} : ${READ}.limit(1)).order('id')`],
+    ['a choice with a read in one branch', `const { data } = a ? { data: null } : await ${READ}`],
+    ['a choice made inside the await', `const { data } = await (a ? ${READ} : Promise.resolve({ data: null }))`],
     ['a read in slices', `const { data } = await readInSlices<Row>(ids, (slice) => ${READ}.in('id', slice))`],
     ['a filter that is chained on', `const { data } = await onlyOpen(${READ}).limit(1)`],
   ])('flags %s', (_name, body) => {
@@ -48,6 +50,7 @@ describe('dropped-read-error guard', () => {
   it('flags the elements of a Promise.all that let error go, up to a spread', () => {
     const all = `const [{ data: a }, { data: b, error }, c] = await Promise.all([\n${READ},\n${READ},\n${READ},\n])`
     expect(flagged(all)).toEqual([1])
+    expect(flagged(`const [{ data }] = await Promise.all([a ? ${READ} : Promise.resolve({ data: null })])`)).toEqual([1])
     expect(flagged(`const [x, { data }] = await Promise.all([...others, ${READ}])`)).toEqual([])
     expect(flagged(`const [rows, { data }] = await Promise.all([readRows(), readOther()])`)).toEqual([])
   })
@@ -69,6 +72,7 @@ describe('dropped-read-error guard', () => {
     ['a helper that is handed the query', `const { data } = await readOrThrow(${READ})`],
     ['a fetch body', `const { data } = await res.json()`],
     ['a parameter of the same name as a query', `const query = ${READ}\nconst g = async (query: Q) => { const { data } = await query }`],
+    ['a choice that keeps the error', `const { data, error } = a ? { data: null, error: null } : await ${READ}`],
     ['only the status', `const { status } = await ${READ}`],
   ])('leaves alone %s', (_name, body) => {
     expect(flagged(body)).toEqual([])
@@ -85,10 +89,17 @@ describe('dropped-read-error guard', () => {
 
   it('does not take a marker without a reason, or one that belongs to another statement', () => {
     expect(flagged(`// read-error-ignored:\nconst { data } = await ${READ}`)).toEqual([2])
+    expect(flagged(`// read-error-ignored: <reason>\nconst { data } = await ${READ}`)).toEqual([2])
     expect(flagged(`// the error is ignored here\nconst { data } = await ${READ}`)).toEqual([2])
     expect(
       flagged(`// read-error-ignored: a label\nconst { data: a } = await ${READ}\nconst { data: b } = await ${READ}`),
     ).toEqual([3])
+  })
+
+  it('spends one marker on one read, so a read added beside a marked one is found', () => {
+    const marker = '// read-error-ignored: a label'
+    expect(flagged(`${marker}\nconst [{ data: a }, { data: b }] = await Promise.all([${READ}, ${READ}])`)).toEqual([2])
+    expect(flagged(`${marker}\nreturn {\na: (await ${READ}).data,\nb: (await ${READ}).data,\n}`)).toEqual([4])
   })
 
   it('scans the money paths and their routes only, skipping tests and generated files', () => {

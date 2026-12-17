@@ -22,15 +22,17 @@
  * (`onlyOpen(supabase.from(...).select(...)).limit(1)`).
  *
  * Not flagged, because nothing is known to be dropped:
- *   - `const read = await ...`, whatever follows: the error is in `read`;
+ *   - `const read = await ...`, whatever follows: the error is in `read`. Code
+ *     that then never looks at `read.error` is the same bug, and this guard
+ *     does not see it;
  *   - a rest element (`{ data, ...rest }`), and a chain with `.throwOnError()`;
  *   - a write (`.insert/.update/.upsert/.delete`, with or without `.select()`),
  *     storage, auth, and a helper that returns `{ data }` of its own.
  *
  * Where ignoring the error is right (the answer only fills a label), say so
- * on the statement, or on the line above it:
+ * on the line the read is taken, or above it or its statement:
  *   // read-error-ignored: <why a failed read may pass for an empty one here>
- * A marker without a reason does not count.
+ * A marker without a reason does not count, and one marker covers one read.
  *
  * Ratchet: per file count, a file may only go down and a new file may not
  * introduce one.
@@ -44,6 +46,7 @@ import ts from 'typescript'
 export const DROPPED_READ_ERROR_HINT = [
   'Take `error` too and stop on it before the answer is used: return the code the door already has, or',
   'throw dbError(error, ...) (src/lib/errors/db-error.ts). A list can be read with fetchAllRows(), which throws.',
+  'Where a missing row is a normal answer, read with .maybeSingle(): .single() answers it as an error.',
   'Where a failed read may pass for an empty one, say why on the line above:',
   '  // read-error-ignored: <reason>',
 ]
@@ -59,7 +62,7 @@ const MONEY_PATH = new RegExp(`^(?:lib/(?:${AREAS})|app/api/(?:v1/companies/\\[c
 const SCANNED_DIRS = ['lib', 'app/api']
 const IGNORE_DIRS = new Set(['node_modules', '__tests__', '__fixtures__', '_generated'])
 const GENERATED_HEADER = /AUTO-GENERATED|@generated|DO NOT EDIT/
-const MARKER = /(?:\/\/|\/\*|^\s*\*)\s*read-error-ignored:\s*[^\s*]/
+const MARKER = /(?:\/\/|\/\*|^\s*\*)\s*read-error-ignored:\s*[^\s*<]/
 
 function* walk(dir) {
   if (!fs.existsSync(dir)) return
@@ -109,8 +112,9 @@ const WRITES = ['insert', 'update', 'upsert', 'delete']
 function isRead(expr, called = new Set(), depth = 0) {
   if (depth > 5) return false
   expr = unwrap(expr)
+  // Either branch: `cond ? <read> : Promise.resolve({ data: null })` drops the read's error too.
   if (ts.isConditionalExpression(expr)) {
-    return isRead(expr.whenTrue, new Set(called), depth + 1) && isRead(expr.whenFalse, new Set(called), depth + 1)
+    return isRead(expr.whenTrue, new Set(called), depth + 1) || isRead(expr.whenFalse, new Set(called), depth + 1)
   }
   if (ts.isIdentifier(expr)) {
     const initializer = initializerOf(expr.text, expr)
@@ -138,6 +142,13 @@ function isRead(expr, called = new Set(), depth = 0) {
   return isRead(callee.expression, called, depth)
 }
 
+/** `await <read>`, or a choice with one in a branch: `cond ? { data: null } : await <read>`. */
+function isAwaitedRead(expr) {
+  expr = unwrap(expr)
+  if (ts.isConditionalExpression(expr)) return isAwaitedRead(expr.whenTrue) || isAwaitedRead(expr.whenFalse)
+  return ts.isAwaitExpression(expr) && isRead(expr.expression)
+}
+
 /** The binding takes `data` or `count` and lets `error` go. */
 function dropsError(pattern) {
   if (!ts.isObjectBindingPattern(pattern)) return false
@@ -159,15 +170,25 @@ export function findDroppedReadErrorsInSource(fileName, src) {
   const lineAt = (pos) => source.getLineAndCharacterOfPosition(pos).line
   const findings = []
 
-  /** The marker stands above the statement, or beside the site. */
+  /**
+   * A marker stands beside the site, or above it or its statement. Each is
+   * spent on the first read it covers, so a read added to a marked statement
+   * later still needs its own.
+   */
+  const spent = new Set()
+  const takeMarker = (line) => {
+    if (spent.has(line) || !MARKER.test(lines[line])) return false
+    spent.add(line)
+    return true
+  }
   const isMarked = (node) => {
     const at = lineAt(node.getStart(source))
     let statement = node
     while (statement.parent && !ts.isStatement(statement)) statement = statement.parent
-    if (MARKER.test(lines[at])) return true
+    if (takeMarker(at)) return true
     for (const start of new Set([at, lineAt(statement.getStart(source))])) {
       for (let line = start - 1; line >= 0 && /^\s*(?:\/\/|\/\*|\*)/.test(lines[line]); line--) {
-        if (MARKER.test(lines[line])) return true
+        if (takeMarker(line)) return true
       }
     }
     return false
@@ -179,11 +200,11 @@ export function findDroppedReadErrorsInSource(fileName, src) {
   const visit = (node) => {
     if (ts.isVariableDeclaration(node) && node.initializer) {
       const initializer = unwrap(node.initializer)
-      if (ts.isAwaitExpression(initializer)) {
+      if (dropsError(node.name)) {
+        if (isAwaitedRead(initializer)) report(node)
+      } else if (ts.isAwaitExpression(initializer)) {
         const awaited = unwrap(initializer.expression)
-        if (dropsError(node.name)) {
-          if (isRead(awaited)) report(node)
-        } else if (
+        if (
           ts.isArrayBindingPattern(node.name) &&
           ts.isCallExpression(awaited) &&
           awaited.expression.getText(source) === 'Promise.all' &&
@@ -199,8 +220,7 @@ export function findDroppedReadErrorsInSource(fileName, src) {
         }
       }
     } else if (ts.isPropertyAccessExpression(node) && (node.name.text === 'data' || node.name.text === 'count')) {
-      const target = unwrap(node.expression)
-      if (ts.isAwaitExpression(target) && isRead(target.expression)) report(node)
+      if (isAwaitedRead(node.expression)) report(node)
     } else if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === 'then') {
       const [handler] = node.arguments
       const param = handler && (ts.isArrowFunction(handler) || ts.isFunctionExpression(handler)) ? handler.parameters[0] : undefined
