@@ -72,22 +72,17 @@ export async function bookInvoiceDeferred(opts: {
   }
   entityType: EntityType
   log: Logger
+  /** The verifikat that stands for the sale (standingSaleOf), when the caller has asked; it is linked whatever the invoice's status. */
+  standing?: { id: string } | null
 }): Promise<BookInvoiceDeferredResult> {
   const { supabase, companyId, userId, invoice, entityType, log } = opts
   const id = invoice.id
 
-  // A received självfaktura can stand registered with its verifikat posted and
-  // not named on it (self-billed-sale.ts): that one is linked, never a second
-  // one posted.
-  let standing: { id: string } | null = null
-  if (invoice.is_self_billed) {
-    try {
-      const booked = await bookedEntryOf(supabase, companyId, 'invoice_created', id)
-      if (booked?.status === 'posted') standing = { id: booked.id }
-    } catch (err) {
-      log.error('deferred invoice booking stopped: a verifikat already posted could not be ruled out', err as Error, { invoiceId: id })
-      return { ok: false, kind: 'code', errorCode: 'INVOICE_BOOK_FAILED' }
-    }
+  let standing = opts.standing ?? null
+  if (opts.standing === undefined) {
+    const found = await standingSaleOf(supabase, companyId, invoice, log)
+    if (!found.ok) return { ok: false, kind: 'code', errorCode: 'INVOICE_BOOK_FAILED' }
+    standing = found.entry
   }
 
   let journalEntry: { id: string } | null
@@ -126,16 +121,15 @@ export async function bookInvoiceDeferred(opts: {
   // in a bookable status, and still uncredited. A concurrent
   // book/mark-paid/credit that got there first would otherwise leave this
   // entry double-posting revenue, so cancel it.
-  const { data: linked, error: linkError } = await supabase
+  let claim = supabase
     .from('invoices')
     .update({ journal_entry_id: journalEntry.id })
     .eq('id', id)
     .eq('company_id', companyId)
     .is('journal_entry_id', null)
-    .in('status', INVOICE_BOOKABLE_STATUSES)
     .is('credited_invoice_id', null)
-    .select()
-    .single()
+  if (!standing) claim = claim.in('status', INVOICE_BOOKABLE_STATUSES)
+  const { data: linked, error: linkError } = await claim.select().single()
 
   if (linkError || !linked) {
     // Only a verifikat this call posted is taken back: never the one that
@@ -230,6 +224,29 @@ export async function bookInvoiceDeferred(opts: {
   }
 
   return { ok: true, invoice: linked as Invoice, journalEntryId: journalEntry.id, warnings }
+}
+
+/**
+ * The posted verifikat of a received självfaktura that names none: its
+ * registration kept the invoice when the answer to its booking was lost, or
+ * the link was not written (self-billed-sale.ts). Bokför links it, and never
+ * posts a second one. Null for any other invoice, without a read. Not ok when
+ * the books could not be read.
+ */
+export async function standingSaleOf(
+  supabase: SupabaseClient,
+  companyId: string,
+  invoice: Pick<Invoice, 'id' | 'is_self_billed'>,
+  log: Logger,
+): Promise<{ ok: true; entry: { id: string } | null } | { ok: false }> {
+  if (!invoice.is_self_billed) return { ok: true, entry: null }
+  try {
+    const booked = await bookedEntryOf(supabase, companyId, 'invoice_created', invoice.id)
+    return { ok: true, entry: booked?.status === 'posted' ? { id: booked.id } : null }
+  } catch (err) {
+    log.error('invoice booking stopped: a verifikat already posted could not be ruled out', err as Error, { invoiceId: invoice.id })
+    return { ok: false }
+  }
 }
 
 /**
