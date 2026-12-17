@@ -1374,6 +1374,20 @@ export async function cancelSchedules(
         .eq('company_id', companyId)
         .eq('schedule_id', schedule.id)
         .eq('status', 'posted')
+      // The schedule stays active, so the cron still reads it: the months not
+      // posted yet are cancelled once more, in case the write above failed too.
+      const { error: pendingError } = await supabase
+        .from('accrual_schedule_installments')
+        .update({ status: 'cancelled' })
+        .eq('company_id', companyId)
+        .eq('schedule_id', schedule.id)
+        .eq('status', 'pending')
+      if (pendingError) {
+        log.error('could not cancel the remaining months of an accrual schedule that stays active', pendingError, {
+          companyId,
+          scheduleId: schedule.id,
+        })
+      }
       continue
     }
 

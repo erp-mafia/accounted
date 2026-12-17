@@ -848,9 +848,10 @@ describe('cancelSchedulesForSource', () => {
     expect(mockReverseEntry).not.toHaveBeenCalled()
     expect(findCalls('accrual_schedules', 'update')).toEqual([])
     // The months say why, as after a storno that failed.
-    expect(findCalls('accrual_schedule_installments', 'update').at(-1)).toEqual([
-      { last_error: expect.stringContaining('Storno vid kreditering misslyckades') },
-    ])
+    const updates = findCalls('accrual_schedule_installments', 'update')
+    expect(updates[1]).toEqual([{ last_error: expect.stringContaining('Storno vid kreditering misslyckades') }])
+    // An active schedule is one the cron posts: its remaining months are cancelled again.
+    expect(updates[2]).toEqual([{ status: 'cancelled' }])
   })
 
   // A storno is numbered and booked in its original's year (BFL 5 kap 5 §,
