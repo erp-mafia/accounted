@@ -403,7 +403,9 @@ export async function moveSupplierInvoiceItemAccount(
   })
   if (!corrected.ok) {
     await revert()
-    return corrected
+    // Not "nothing was written": if the revert failed too, the row holds the
+    // new account, and the same approval given again would find nothing to do.
+    return { ...corrected, returnToPending: false }
   }
   return { ok: true, data: { changed: true, corrected: true } }
 }

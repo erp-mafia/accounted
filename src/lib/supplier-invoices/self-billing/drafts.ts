@@ -320,6 +320,18 @@ async function invoiceIssuedFrom(
   return { ok: true, row: (data as IssuedRow | null) ?? null }
 }
 
+/**
+ * Kept by a registration whose verifikat could not be looked up when it failed
+ * (SI_CREATE_KEPT_UNBOOKED): neither booked nor archived, so nothing says it was
+ * issued in full. Bokför on the invoice settles it, and the draft goes after.
+ */
+function keptUnbooked(row: IssuedRow): boolean {
+  return row.status === 'registered' && !row.registration_journal_entry_id && !row.document_id
+}
+
+const keptUnbookedRefusal = (row: IssuedRow) =>
+  ({ ok: false, code: 'SI_CREATE_KEPT_UNBOOKED', details: { supplier_invoice_id: row.id } }) as const
+
 function issuedView(draftId: string, row: IssuedRow, alreadyIssued: boolean): SelfBillingDraftIssued {
   return {
     draft_id: draftId,
@@ -363,6 +375,7 @@ export async function issueSelfBillingDraft(
   const prior = await invoiceIssuedFrom(supabase, companyId, draftId)
   if (!prior.ok) return internal(prior.error)
   if (prior.row && prior.row.status !== 'reversed') {
+    if (keptUnbooked(prior.row)) return keptUnbookedRefusal(prior.row)
     if (options.dryRun) return { ok: false, code: 'SI_SELF_BILL_DRAFT_ALREADY_ISSUED', details: { supplier_invoice_id: prior.row.id } }
     await removeIssuedDraft(ctx, draftId)
     return { ok: true, data: issuedView(draftId, prior.row, true) }

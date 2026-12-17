@@ -1929,6 +1929,22 @@ describe('POST /api/supplier-invoices: unified registration guards', () => {
     expect(mockReverseEntry).not.toHaveBeenCalled()
   })
 
+  it('a failed registration keeps the invoice when the books could not be asked for its verifikat', async () => {
+    stubRegistration()
+    mockCreateSupplierInvoiceRegistrationEntry.mockRejectedValue(new Error('engine boom after commit'))
+    setTable('journal_entries', { data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } })
+
+    const response = await POST(createMockRequest('/api/supplier-invoices', { method: 'POST', body: body() }))
+    const { status, body: responseBody } = await parseJsonResponse<{ error: { code: string; details?: unknown } }>(response)
+
+    // Its own answer: "could not be created" would have the person register it again.
+    expect(status).toBe(500)
+    expect(responseBody.error.code).toBe('SI_CREATE_KEPT_UNBOOKED')
+    expect(responseBody.error.details).toHaveProperty('supplier_invoice_id')
+    expect(findCall('supplier_invoices', 'delete')).toBeUndefined()
+    expect(mockReverseEntry).not.toHaveBeenCalled()
+  })
+
   it('a failed registration whose verifikat was posted is stornoed and the invoice marked reversed', async () => {
     stubRegistration()
     mockCreateSupplierInvoiceRegistrationEntry.mockRejectedValue(new Error('engine boom after commit'))
