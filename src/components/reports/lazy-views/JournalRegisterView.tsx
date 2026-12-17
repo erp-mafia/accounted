@@ -7,6 +7,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { AccountNumber } from '@/components/ui/account-number'
+import { useSourceTypeLabels } from '@/components/bookkeeping/JournalEntryStatusBadge'
 import { ReportExportMenu } from '@/components/reports/ReportExportMenu'
 import {
   ReportEmptyState,
@@ -51,6 +52,7 @@ const NO_ENTRIES: ReadonlySet<number> = new Set()
 export default function JournalRegisterView({ periodId }: { periodId: string }) {
   const t = useTranslations('journal_register')
   const tCommon = useTranslations('common')
+  const sourceTypeLabels = useSourceTypeLabels()
   const first = periodId ? `/api/reports/journal-register/page?${new URLSearchParams({ period_id: periodId })}` : null
   const { pages, loading, error, hasMore, loadMore, retry } = useReportPages<JournalRegisterPageData>(
     first,
@@ -155,7 +157,7 @@ export default function JournalRegisterView({ periodId }: { periodId: string }) 
                           <Badge variant="outline" className="ml-2 text-xs">Makulerad</Badge>
                         )}
                       </td>
-                      <td className="py-2 text-xs text-muted-foreground">{entry.source_type}</td>
+                      <td className="py-2 text-xs text-muted-foreground">{sourceTypeLabels[entry.source_type] || entry.source_type}</td>
                       <td className="py-2 text-right tabular-nums">{formatAmount(entry.total_debit)}</td>
                       <td className="py-2 text-right tabular-nums">{formatAmount(entry.total_credit)}</td>
                     </tr>
