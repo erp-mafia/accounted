@@ -6029,7 +6029,7 @@
     "per_account_disabled_title": "Account disabled",
     "per_account_disabled_body": "{account} no longer shows in Accounts or in the voucher series above. Enable it again here if you need it back.",
     "per_account_disabled_heading": "Disabled bank accounts",
-    "per_account_disabled_help": "Accounts never connected to a bank and no longer in use, for example the default 1930 when bookkeeping runs manually on a different account number.",
+    "per_account_disabled_help": "Accounts not connected to a bank and no longer in use, for example the default 1930 when bookkeeping runs manually on a different account number.",
     "per_account_primary_label": "Primary",
     "per_account_make_primary": "Make primary",
     "per_account_make_primary_aria": "Make {account} the primary bank account",
