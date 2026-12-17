@@ -1,7 +1,9 @@
 /**
  * Once commit_journal_entry has posted, a verifikat that cannot be read back
  * is posted all the same. commitEntry answered null, which every caller reads
- * as a date without a fiscal year, and announced a verifikat of null.
+ * as a date without a fiscal year, and announced a verifikat of null. A throw
+ * would be as wrong: the callers that claimed a row (a trip, a dividend) let
+ * go of it and book it again.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createTableMockSupabase } from '@/tests/helpers'
@@ -11,20 +13,21 @@ vi.mock('@/lib/events', () => ({ eventBus: { emit } }))
 
 import { commitEntry } from '../engine'
 
-const header = { data: { source_type: 'manual' } }
+const draft = { id: 'je-1', status: 'draft', source_type: 'manual', voucher_number: 0, lines: [{ account_number: '1930' }] }
 const timeout = { error: { message: 'canceling statement due to statement timeout', code: '57014' } }
-const posted = { id: 'je-1', status: 'posted', voucher_number: 7, lines: [] }
+const posted = { ...draft, status: 'posted', voucher_number: 7, committed_at: '2026-06-01T10:00:00Z' }
 
 describe('commitEntry: the posted verifikat is read back', () => {
   beforeEach(() => vi.clearAllMocks())
 
-  const commit = (...reloads: object[]) => {
+  const commitAnswering = (answer: object, ...reloads: object[]) => {
     const db = createTableMockSupabase({
-      journal_entries: [header, ...reloads],
-      'rpc:commit_journal_entry': { data: [{ voucher_number: 7 }] },
+      journal_entries: [{ data: draft }, ...reloads],
+      'rpc:commit_journal_entry': answer,
     })
     return commitEntry(db.supabase as never, 'company-1', 'user-1', 'je-1')
   }
+  const commit = (...reloads: object[]) => commitAnswering({ data: [{ voucher_number: 7 }] }, ...reloads)
 
   it('asks once more when the read fails', async () => {
     await expect(commit(timeout, { data: posted })).resolves.toEqual(posted)
@@ -34,8 +37,17 @@ describe('commitEntry: the posted verifikat is read back', () => {
     })
   })
 
-  it('says it is committed when it cannot be read, and never answers or announces none', async () => {
-    await expect(commit(timeout, timeout)).rejects.toMatchObject({
+  it('answers and announces what it knows of the verifikat when it cannot be read', async () => {
+    const known = { ...draft, status: 'posted', voucher_number: 7 }
+    await expect(commit(timeout, timeout)).resolves.toEqual(known)
+    expect(emit).toHaveBeenCalledExactlyOnceWith({
+      type: 'journal_entry.committed',
+      payload: { entry: known, userId: 'user-1', companyId: 'company-1' },
+    })
+  })
+
+  it('says it is committed when its number is not known either', async () => {
+    await expect(commitAnswering({ data: null }, timeout, timeout)).rejects.toMatchObject({
       operation: 'fetch_committed_entry',
       message: expect.stringContaining('committed but could not be reloaded'),
     })

@@ -707,6 +707,8 @@ export default function SendInvoiceDialog({
           if (numbered) onInvoiceChanged?.()
           return
         }
+        // Issued all the same, and the refusal sends the person to its Bokför.
+        if (!numbered && refusal?.error?.code === 'INVOICE_MARK_SENT_BOOKING_UNREAD') onInvoiceChanged?.()
         throw new Error(await getResponseErrorMessage(response, 'invoice', locale))
       }
       const data = await response.json()
