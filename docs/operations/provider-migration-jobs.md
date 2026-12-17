@@ -116,6 +116,11 @@ writes the amounts only onto invoices the followup linked; the receipt keeps
 the previous values in `registration.sourceRate`. Further apart than 10%, the
 record stays in review as an amount mismatch.
 
+An issued sales credit note lands `credited` with nothing paid and nothing
+remaining, also when the source still has part of it open (Visma's
+`RemainingAmount`). That amount is written in the credit note's note and changes
+no status, reskontra or VAT figure: the imported books already hold it.
+
 A supplier credit note (#2838) is stored the way Kreditera writes one: the
 magnitudes of the invoice it reverses beside `is_credit_note`, status `credited`,
 nothing paid and nothing remaining, whatever sign the provider states. It is
