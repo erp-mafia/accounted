@@ -550,6 +550,11 @@ export async function linkSkattekontoRow(
   }
 
   const linkBasis = options.linkBasis ?? CHOSEN_BY_A_PERSON
+  // A rule links only what explains the whole verifikat, also when its lines
+  // were corrected after the rule read them.
+  if (isRuleLinkBasis(linkBasis.basis) && settles.remainder !== 0) {
+    throw new SkattekontoLinkError('Verifikatets belopp på skattekontot har ändrats.', 'INVALID_CANDIDATE')
+  }
   let write = supabase
     .from('skattekonto_transactions')
     .update({
