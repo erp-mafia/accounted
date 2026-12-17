@@ -3,9 +3,10 @@ import { NextResponse } from 'next/server'
 import { createTableMockSupabase, parseJsonResponse } from '@/tests/helpers'
 
 const session = createTableMockSupabase()
-const mocks = vi.hoisted(() => ({ requireAuth: vi.fn(), membership: vi.fn(), run: vi.fn() }))
+const mocks = vi.hoisted(() => ({ requireAuth: vi.fn(), membership: vi.fn(), run: vi.fn(), limit: vi.fn() }))
 vi.mock('@/lib/auth/require-auth', () => ({ requireAuth: (...a: unknown[]) => mocks.requireAuth(...a) }))
 vi.mock('@/lib/clients/fetch-client-overview', () => ({ getByraMembership: (...a: unknown[]) => mocks.membership(...a) }))
+vi.mock('@/lib/auth/rate-limit-http', () => ({ checkRateLimit: (...a: unknown[]) => mocks.limit(...a) }))
 vi.mock('@/lib/clients/register-check', () => ({ runRegisterCheck: (...a: unknown[]) => mocks.run(...a) }))
 vi.mock('@/lib/supabase/server', () => ({ createServiceClient: vi.fn(() => 'service') }))
 
@@ -24,6 +25,7 @@ beforeEach(() => {
   session.setTable('companies', { data: { id: CLIENT } })
   session.setTable('rpc:byra_task_clients', { data: [{ team_id: 'team-1', company_id: CLIENT }] })
   mocks.run.mockResolvedValue({ status: 'checked', check: { id: 'check-1' } })
+  mocks.limit.mockResolvedValue({ ok: true })
 })
 
 describe('POST /api/clients/:companyId/kyc/register-check', () => {
@@ -54,6 +56,14 @@ describe('POST /api/clients/:companyId/kyc/register-check', () => {
     expect(status).toBe(200)
     expect(body.data).toEqual({ status: 'checked', check: { id: 'check-1' } })
     expect(mocks.run).toHaveBeenCalledWith(session.supabase, 'service', { teamId: 'team-1', companyId: CLIENT }, 'user-1')
+  })
+
+  it('stops after five asks about one client in a day, counted for the team, and spends no read (429)', async () => {
+    mocks.limit.mockResolvedValue({ ok: false })
+    const { status, body } = await parseJsonResponse<ErrorBody>(await post())
+    expect([status, body.error.code]).toEqual([429, 'RATE_LIMITED'])
+    expect(mocks.limit).toHaveBeenCalledWith({ prefix: 'kyc:register-check', identifier: `team-1:${CLIENT}`, maxRequests: 5, windowMs: 86_400_000 })
+    expect(mocks.run).not.toHaveBeenCalled()
   })
 
   it('answers 503 when the registers give no answer, or the table is not there yet', async () => {
