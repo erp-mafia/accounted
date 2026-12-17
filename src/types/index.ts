@@ -327,6 +327,9 @@ export interface UserUiState {
   // for every byrå and device. Read through readClientSort: a value this build
   // does not know reads as urgency.
   client_sort?: 'urgent' | 'client_number' | 'name'
+  // Ditt utseende: the chosen palette and the palettes this person made, by
+  // id (lib/theme/account-look.ts). Written by the route from a LookChange.
+  look?: import('@/lib/theme/look-record').AccountLook
 }
 
 export type AgentPanelMode = 'docked' | 'floating'
