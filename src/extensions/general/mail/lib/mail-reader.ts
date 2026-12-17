@@ -7,8 +7,10 @@
  * switched on (company feature `mail_reader`: MAIL_READER_COMPANY_IDS, `*`
  * for every company, or an enabled company_features row), then only a
  * mailbox whose owner consented to automatic reading (reader_consented_at:
- * given by connecting a new mailbox, or with the switch on Vägar in), and
- * Connect answers nothing while its own switch (MAIL_FAMILY_ENABLED) is off.
+ * given by connecting a new mailbox, or with the switch on Vägar in) and is
+ * still a member of the live company (mail-reader-state.ts,
+ * consentStillStands), and Connect answers nothing while its own switch
+ * (MAIL_FAMILY_ENABLED) is off.
  * With no company switched on the cron reads no table beyond the switch and
  * calls nothing. With every company switched on it reads the consented
  * mailboxes themselves, in one read (listAllReadableMailboxes), never a

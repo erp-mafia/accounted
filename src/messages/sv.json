@@ -12303,7 +12303,7 @@
     "ext_zettle_long_description": "Anslut ditt Zettle-konto så hämtas betalda köp och återbetalningar automatiskt varje natt till Ordersidan, med belopp, betalsätt, moms per sats och radunderlag. Inget bokförs automatiskt: du bokför varje köp själv från Ordersidan.",
     "ext_mail_name": "Brevlådor",
     "ext_mail_description": "Kvitton och fakturor från era brevlådor till Inkommande",
-    "ext_mail_long_description": "Koppla en eller flera brevlådor, så läses nya kvitton och fakturor in automatiskt, och Kvittojakten letar upp kvitton till kortköp som saknar underlag. Åtkomsten är läsbehörighet: vi kan aldrig skicka, ändra eller radera något i din mejl. Brevlådan kopieras aldrig: vi tittar på avsändare, ämne och bilagornas namn, och bara mejl som ser ut som kvitton eller fakturor hämtas. Den automatiska läsningen kan stängas av för varje brevlåda. Det som hämtas hamnar i Inkommande, där du granskar det innan något bokförs."
+    "ext_mail_long_description": "Koppla en eller flera brevlådor, så letar Kvittojakten upp kvitton till kortköp som saknar underlag. Med automatisk läsning, som går att stänga av för varje brevlåda, läses dessutom nya kvitton och fakturor in av sig själva. Åtkomsten är läsbehörighet: vi kan aldrig skicka, ändra eller radera något i din mejl. Brevlådan kopieras aldrig: bara mejl som kan vara kvitton eller fakturor hämtas. Det som hämtas hamnar i Inkommande, där du granskar det innan något bokförs."
   },
   "fiscal_year": {
     "label": "Räkenskapsår",
@@ -21095,7 +21095,8 @@
     "whatsapp": "WhatsApp",
     "whatsapp_help": "Skicka kvitton och fakturor som foto eller PDF direkt i WhatsApp.",
     "gmail": "Gmail",
-    "gmail_help": "Kvitton och fakturor i din mejl hämtas till Inkommande. Kopplingen kan bara läsa, aldrig skicka, ändra eller radera.",
+    "gmail_help": "Kvitton till köp som saknar underlag letas upp i din mejl. Kopplingen kan bara läsa, aldrig skicka, ändra eller radera.",
+    "gmail_help_auto": "Nya kvitton och fakturor i din mejl kan läsas in automatiskt till Inkommande, och kvitton till köp som saknar underlag letas upp när du ber om det. Kopplingen kan bara läsa, aldrig skicka, ändra eller radera.",
     "inbox_address": "Inkorgsadress",
     "inbox_address_help": "Vidarebefordra kvitton och fakturor hit, för hand eller med en regel i din mejl, så hamnar de i dokumentinkorgen. Ett mejl utan bilaga sparas som underlag i sig.",
     "inbox_address_off": "Inte aktiverad",

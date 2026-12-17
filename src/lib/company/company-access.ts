@@ -57,3 +57,44 @@ export async function readLiveMembership(
   if (!data) return null
   return { role: data.role as string, companyName: embeddedCompanyName((data as { companies?: unknown }).companies) }
 }
+
+/** Pairs one live-membership read carries, so its URL stays short. */
+const LIVE_PAIRS_PER_READ = 50
+
+/** The key liveMemberships answers a pair under. */
+export function membershipKey(companyId: string, userId: string): string {
+  return `${companyId.toLowerCase()}:${userId.toLowerCase()}`
+}
+
+/**
+ * readLiveMembership for many (company, user) pairs at once, for the service
+ * role reading on behalf of many people: the pairs (membershipKey) whose user
+ * is still a member of a live company. A pair whose user left the company,
+ * was removed from it, or whose company is archived is not in the answer.
+ * Batched, each read scoped to the pairs' own companies and users. Throws
+ * when a read failed: "could not check" is not "no".
+ */
+export async function liveMemberships(
+  supabase: SupabaseClient,
+  pairs: ReadonlyArray<{ companyId: string; userId: string }>,
+): Promise<Set<string>> {
+  const live = new Set<string>()
+  const unique = [...new Map(pairs.map((p) => [membershipKey(p.companyId, p.userId), p])).values()]
+  for (let i = 0; i < unique.length; i += LIVE_PAIRS_PER_READ) {
+    const slice = unique.slice(i, i + LIVE_PAIRS_PER_READ)
+    const asked = new Set(slice.map((p) => membershipKey(p.companyId, p.userId)))
+    const { data, error } = await supabase
+      .from('company_members')
+      .select('company_id, user_id, companies!inner(archived_at)')
+      .in('company_id', [...new Set(slice.map((p) => p.companyId))])
+      .in('user_id', [...new Set(slice.map((p) => p.userId))])
+      .is('companies.archived_at', null)
+    if (error) throw error
+    for (const row of (data ?? []) as Array<{ company_id: string; user_id: string }>) {
+      // The read crosses the slice's companies and users: only the pairs asked for count.
+      const key = membershipKey(row.company_id, row.user_id)
+      if (asked.has(key)) live.add(key)
+    }
+  }
+  return live
+}

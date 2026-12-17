@@ -9,6 +9,7 @@
  * there is no RLS on this path, so every statement names the company.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { liveMemberships, membershipKey } from '@/lib/company/company-access'
 import { MAILBOX_READER_ACTOR } from '@/lib/intake/received-mail'
 import { createLogger } from '@/lib/logger'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
@@ -64,15 +65,17 @@ function failuresOf(value: unknown): Record<string, number> {
   return out
 }
 
-/** The reader's columns of a mailbox, beside its id. */
+/** The reader's columns of a mailbox beside its id, and who connected it (whose consent it is). */
 const READER_STATE_COLUMNS =
-  'reader_consented_at, reader_cursor, reader_last_read_at, reader_last_attempt_at, reader_next_read_at, reader_failures, reader_newest_filed_at, reader_page_filed'
+  'connected_by, reader_consented_at, reader_cursor, reader_last_read_at, reader_last_attempt_at, reader_next_read_at, reader_failures, reader_newest_filed_at, reader_page_filed'
 /** The push columns (migration 20261217153000), read only while push is on. */
 const READER_WATCH_COLUMNS = 'reader_watch_expires_at, reader_last_push_at, reader_push_pending_at'
 
 /** A mailbox's reader columns as read; the column list is chosen at run time, so its rows are named here. */
 interface ReaderStateRow {
   id: string
+  /** Who connected the mailbox: the person whose consent reader_consented_at is. */
+  connected_by: string | null
   reader_consented_at: string | null
   reader_cursor: string | null
   reader_last_read_at: string | null
@@ -115,7 +118,8 @@ function readableOf(connection: MailConnectionRow, state: ReaderStateRow | undef
  * reader_consented_at is set. The company switch alone never reads a
  * colleague's mailbox: the person who connected it agreed, by connecting it
  * (extensions/general/mail/index.ts, the OAuth callback, for a mailbox new
- * to the company) or with the switch on Vägar in (PUT /connections/reader).
+ * to the company) or with the switch on Vägar in (PUT /connections/reader),
+ * and is still a member of the live company (consentStillStands).
  *
  * `withWatch` reads the mailbox's push state too (reader_watch_expires_at,
  * reader_last_push_at, reader_push_pending_at; migration 20261217153000):
@@ -141,9 +145,37 @@ export async function listReadableMailboxes(
     .not('reader_consented_at', 'is', null)
   if (error) throw new Error(`mail reader state read failed: ${error.message}`)
   const states = new Map(((data ?? []) as unknown as ReaderStateRow[]).map((row) => [row.id, row]))
-  return connections.flatMap((connection) => {
-    const mailbox = readableOf(connection, states.get(connection.id), withWatch)
-    return mailbox ? [mailbox] : []
+  const consented = connections.flatMap((connection) => {
+    const state = states.get(connection.id)
+    const mailbox = readableOf(connection, state, withWatch)
+    return mailbox && state ? [{ mailbox, connectedBy: state.connected_by }] : []
+  })
+  return (await consentStillStands(service, consented, (c) => ({ companyId, connectedBy: c.connectedBy }))).map((c) => c.mailbox)
+}
+
+/**
+ * The ones whose consent still stands: the person who connected the mailbox
+ * (connected_by, whose consent reader_consented_at is) is still a member of
+ * the mailbox's company, and the company is live (liveMemberships). Someone
+ * removed from a company can no longer turn the reading off there, so their
+ * mailbox is not read, announced or watched; its owners and admins can still
+ * disconnect it. Every read of the reader's mailboxes goes through here, in
+ * one batched read.
+ */
+async function consentStillStands<T>(
+  service: SupabaseClient,
+  items: readonly T[],
+  ownerOf: (item: T) => { companyId: string; connectedBy: string | null },
+): Promise<T[]> {
+  const pairs = items.flatMap((item) => {
+    const { companyId, connectedBy } = ownerOf(item)
+    return connectedBy ? [{ companyId, userId: connectedBy }] : []
+  })
+  if (pairs.length === 0) return []
+  const live = await liveMemberships(service, pairs)
+  return items.filter((item) => {
+    const { companyId, connectedBy } = ownerOf(item)
+    return connectedBy !== null && live.has(membershipKey(companyId, connectedBy))
   })
 }
 
@@ -164,7 +196,8 @@ const ALL_READABLE_COLUMNS = `${GRANT_COLUMNS}, ${READER_STATE_COLUMNS}, ${READE
  * opens to every company (`*`): the consented, active Gmail grants of the
  * whole installation in one paged read, never a read per company. A grant
  * without the Gmail scope is parked as needing a reconnect and left out, as
- * listActiveConnections parks it for one company.
+ * listActiveConnections parks it for one company, and so is a mailbox whose
+ * consent no longer stands (consentStillStands).
  */
 export async function listAllReadableMailboxes(
   service: SupabaseClient,
@@ -183,7 +216,7 @@ export async function listAllReadableMailboxes(
         .order('id', { ascending: true })
         .range(from, to) as unknown as PromiseLike<{ data: Row[] | null; error: { message: string } | null }>,
   )
-  const mailboxes: ReadableMailbox[] = []
+  const consented: Array<{ mailbox: ReadableMailbox; connectedBy: string | null }> = []
   for (const row of rows) {
     if (grantLacksMailScope(row)) {
       await markNeedsReconsent(service, row, SCOPE_MISSING, { updatedAt: row.updated_at })
@@ -202,18 +235,23 @@ export async function listAllReadableMailboxes(
       status: row.status,
     }
     const mailbox = readableOf(connection, row, withWatch)
-    if (mailbox) mailboxes.push(mailbox)
+    if (mailbox) consented.push({ mailbox, connectedBy: row.connected_by })
   }
-  return mailboxes
+  const standing = await consentStillStands(service, consented, (c) => ({
+    companyId: c.mailbox.connection.company_id,
+    connectedBy: c.connectedBy,
+  }))
+  return standing.map((c) => c.mailbox)
 }
 
 /**
  * The consented Gmail mailboxes of `address` in these companies (every
  * company when the switch is `*`): the ones a push announcement for that
  * account is about. The address is kept lower case (connections.ts,
- * saveConnection), so equality is case-insensitive. Whether each may be read
- * now (its grant, its wait) is the reader's to decide; this only narrows a
- * push to its mailboxes.
+ * saveConnection), so equality is case-insensitive. Only a mailbox whose
+ * consent still stands (consentStillStands). Whether each may be read now
+ * (its grant, its wait) is the reader's to decide; this only narrows a push
+ * to its mailboxes.
  */
 export async function pushTargets(
   service: SupabaseClient,
@@ -221,14 +259,16 @@ export async function pushTargets(
   companies: ReaderCompanies,
 ): Promise<Array<{ id: string; companyId: string }>> {
   if (companies !== 'all' && companies.length === 0) return []
-  const query = service.from('mail_connections').select('id, company_id')
+  const query = service.from('mail_connections').select('id, company_id, connected_by')
   const { data, error } = await (companies === 'all' ? query : query.in('company_id', [...companies]))
     .eq('provider', 'gmail')
     .eq('status', 'active')
     .eq('email_address', address.trim().toLowerCase())
     .not('reader_consented_at', 'is', null)
   if (error) throw new Error(`mail push target read failed: ${error.message}`)
-  return ((data ?? []) as Array<{ id: string; company_id: string }>).map((row) => ({ id: row.id, companyId: row.company_id }))
+  const rows = (data ?? []) as Array<{ id: string; company_id: string; connected_by: string | null }>
+  const standing = await consentStillStands(service, rows, (row) => ({ companyId: row.company_id, connectedBy: row.connected_by }))
+  return standing.map((row) => ({ id: row.id, companyId: row.company_id }))
 }
 
 /** A push mark no read has claimed for this long is taken as abandoned: the next announcement takes it over. */

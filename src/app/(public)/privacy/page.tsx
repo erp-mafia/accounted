@@ -208,7 +208,8 @@ export default function PrivacyPolicyPage() {
           <strong>Automatisk läsning, när den är påslagen.</strong> Den slås på när du kopplar en ny
           brevlåda, vilket står bredvid knappen innan du kopplar, och du slår av eller på den när som
           helst med valet Läs nya kvitton och fakturor automatiskt under brevlådan i Inställningar,
-          Vägar in. Bara den som kopplade brevlådan kan slå på den. En brevlåda som kopplades innan
+          Vägar in. Bara den som kopplade brevlådan kan slå på den, och läsningen upphör om den
+          personen inte längre är medlem i företaget. En brevlåda som kopplades innan
           den automatiska läsningen fanns läses inte automatiskt förrän dess ägare slår på den. När
           läsningen är påslagen läser tjänsten nya meddelanden regelbundet, upp till var 15:e minut,
           och kan dessutom läsa direkt när Gmail meddelar att något nytt har kommit in. Googles
@@ -222,7 +223,7 @@ export default function PrivacyPolicyPage() {
           bokning eller betalning. Meddelanden som ser ut som nyhetsbrev eller kalenderinbjudningar,
           och meddelanden som brevlådan själv skickat, öppnas inte. Bara de meddelanden som valts ut
           hämtas i sin helhet, med text och bilagor. De hämtas via vår kopplingstjänst, som raderar
-          sin kopia när vi har tagit emot den och senast efter 24 timmar. Det hämtade meddelandet
+          sin kopia när vi har tagit emot den, och annars efter ungefär ett dygn. Det hämtade meddelandet
           läggs i din dokumentinkorg (Inkommande) som det kom, med avsändare, mottagare, ämne, datum,
           text och bilagor. Bilagorna, och texten när den själv är kvittot, blir underlag och läses
           av AI-modellen inom EU (se punkt 9) för att läsa ut till exempel säljare, belopp och datum.
@@ -264,7 +265,7 @@ export default function PrivacyPolicyPage() {
               'Vid automatisk läsning: hela meddelandet, med text och bilagor, när det ser ut som ett kvitto eller en faktura',
               'Lägga kvittot eller fakturan i dokumentinkorgen, med meddelandet det kom i, så att det kan bli underlag',
               'Samtycke (art. 6.1 a); för det som blir underlag samma som för underlaget',
-              'Kopplingstjänstens kopia högst 24 timmar; i dokumentinkorgen lika länge som underlaget sparas',
+              'Kopplingstjänstens kopia tills vi tagit emot den, annars ungefär ett dygn; i dokumentinkorgen lika länge som underlaget sparas',
             ],
             [
               'Avsändare, mottagare, ämnesrad, datum, bilagornas filnamn och meddelande-id för ett utvalt meddelande som inte gick att hämta',

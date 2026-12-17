@@ -12303,7 +12303,7 @@
     "ext_zettle_long_description": "Connect your Zettle account and paid purchases and refunds are fetched automatically every night into the Orders page, with amount, payment method, VAT per rate and line details. Nothing is booked automatically: you book each purchase yourself from the Orders page.",
     "ext_mail_name": "Mailboxes",
     "ext_mail_description": "Receipts and invoices from your mailboxes into Incoming",
-    "ext_mail_long_description": "Connect one or more mailboxes and new receipts and invoices are read in automatically, and Kvittojakten finds receipts for card purchases that lack documentation. Access is read-only: we can never send, change or delete anything in your mail. The mailbox is never copied: we look at the sender, subject and attachment names, and only messages that look like receipts or invoices are fetched. Automatic reading can be turned off for each mailbox. What is fetched lands in Incoming, where you review it before anything is posted."
+    "ext_mail_long_description": "Connect one or more mailboxes and Kvittojakten finds receipts for card purchases that lack documentation. With automatic reading, which can be turned off for each mailbox, new receipts and invoices are also read in on their own. Access is read-only: we can never send, change or delete anything in your mail. The mailbox is never copied: only messages that may be receipts or invoices are fetched. What is fetched lands in Incoming, where you review it before anything is posted."
   },
   "fiscal_year": {
     "label": "Fiscal year",
@@ -21095,7 +21095,8 @@
     "whatsapp": "WhatsApp",
     "whatsapp_help": "Send receipts and invoices as a photo or PDF straight from WhatsApp.",
     "gmail": "Gmail",
-    "gmail_help": "Receipts and invoices in your email are brought into Incoming. The connection can only read, never send, change or delete.",
+    "gmail_help": "Receipts for purchases without a document are looked up in your email. The connection can only read, never send, change or delete.",
+    "gmail_help_auto": "New receipts and invoices in your email can be read into Incoming automatically, and receipts for purchases without a document are looked up when you ask. The connection can only read, never send, change or delete.",
     "inbox_address": "Inbox address",
     "inbox_address_help": "Forward receipts and invoices here, by hand or with a rule in your email, and they land in the document inbox. A mail without an attachment is kept as a document itself.",
     "inbox_address_off": "Not activated",

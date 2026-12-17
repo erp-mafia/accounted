@@ -370,13 +370,14 @@ export interface WatchRenewalSummary {
 /**
  * The cron's part: every consented mailbox of the switched-on companies (or
  * of every company) without a live watch, or whose watch ends within
- * WATCH_RENEW_WITHIN_MS, gets one, at most MAX_WATCHES_PER_RUN a run; for
- * every company, the mailboxes without a watch first, then the watch that
- * ends soonest, so the ones a run leaves are the first of the next. A
- * mailbox inside a wait (paused, rate-limited) is left until the reader may
- * read it again. A mailbox's own refusal, and Connect's push topic missing
- * or refused, never stop the others (the topic is alerted once a run); only
- * Connect itself being unavailable (CONNECT_DOWN_CODES) ends the pass.
+ * WATCH_RENEW_WITHIN_MS, gets one, at most MAX_WATCHES_PER_RUN a run, in
+ * renewalOrder: the watch that ends soonest first, then the mailboxes
+ * without one, taken in turn from run to run, so mailboxes whose watch keeps
+ * failing never hold the others back. A mailbox inside a wait (paused,
+ * rate-limited) is left until the reader may read it again. A mailbox's own
+ * refusal, and Connect's push topic missing or refused, never stop the
+ * others (the topic is alerted once a run); only Connect itself being
+ * unavailable (CONNECT_DOWN_CODES) ends the pass.
  */
 export async function renewWatches(
   service: SupabaseClient,
@@ -389,12 +390,12 @@ export async function renewWatches(
   // Every company: one read of the consented mailboxes, never a read per company.
   const groups: Array<{ companyId: string | null; list: () => Promise<ReadableMailbox[]> }> =
     run.companyIds === 'all'
-      ? [{ companyId: null, list: async () => byWatchEnd(await listAllReadableMailboxes(service, { withWatch: true })) }]
+      ? [{ companyId: null, list: () => listAllReadableMailboxes(service, { withWatch: true }) }]
       : run.companyIds.map((companyId) => ({ companyId, list: () => listReadableMailboxes(service, companyId, { withWatch: true }) }))
   for (const { companyId: listed, list } of groups) {
     let mailboxes
     try {
-      mailboxes = await list()
+      mailboxes = renewalOrder(await list(), now())
     } catch (error) {
       run.log.warn('mail watch renewal could not list the mailboxes', {
         companyId: listed,
@@ -443,9 +444,25 @@ export async function renewWatches(
   return summary
 }
 
-/** Mailboxes without a watch first, then the watch that ends soonest. */
-function byWatchEnd(mailboxes: ReadableMailbox[]): ReadableMailbox[] {
-  return [...mailboxes].sort((a, b) => (a.watchExpiresAt ?? '').localeCompare(b.watchExpiresAt ?? ''))
+/** How often the cron runs: the step the mailboxes without a watch are taken in turn by. */
+export const RENEWAL_TURN_MS = 15 * 60 * 1000
+
+/**
+ * The order watches are made in: the watches that end soonest first (they
+ * worked, and a renewal moves them out of the way for days), then the
+ * mailboxes without one, by id, starting MAX_WATCHES_PER_RUN further along
+ * every cron run and wrapping round. A failed watch records nothing, so
+ * without the turn the same failing mailboxes would come first every run and
+ * the rest would wait behind them; with it each gets its turn within
+ * ceil(mailboxes / MAX_WATCHES_PER_RUN) runs.
+ */
+export function renewalOrder(mailboxes: readonly ReadableMailbox[], now: number): ReadableMailbox[] {
+  const watched = mailboxes
+    .filter((m) => m.watchExpiresAt)
+    .sort((a, b) => (a.watchExpiresAt ?? '').localeCompare(b.watchExpiresAt ?? ''))
+  const unwatched = mailboxes.filter((m) => !m.watchExpiresAt).sort((a, b) => a.connection.id.localeCompare(b.connection.id))
+  const start = unwatched.length === 0 ? 0 : (Math.floor(now / RENEWAL_TURN_MS) * MAX_WATCHES_PER_RUN) % unwatched.length
+  return [...watched, ...unwatched.slice(start), ...unwatched.slice(0, start)]
 }
 
 export interface PushReadRun {
