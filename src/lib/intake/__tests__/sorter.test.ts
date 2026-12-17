@@ -1,0 +1,470 @@
+/**
+ * The inflow sorter: the envelope stage answers exactly as the mailbox door's
+ * envelope triage did, and the content stage puts each kind of document in
+ * its place, with the negatives the design names: a reused invoice number is
+ * no exact link, a letter with a bill stays in Inkommande, and a person's own
+ * upload stays where the person put it.
+ */
+import { describe, it, expect } from 'vitest'
+import type { MailEnvelope } from '@accounted/connect-contract'
+import type { CreditTargetCandidate } from '@/lib/supplier-invoices/credit-target'
+import type { RegisteredSupplierInvoice } from '@/lib/supplier-invoices/duplicate-lookup'
+import {
+  SORT_DESTINATIONS,
+  SORT_REASONS,
+  documentRoleOf,
+  inboxSawABill,
+  looksLikeReceipt,
+  sortEnvelope,
+  sortReading,
+  type SortableReading,
+  type SortFacts,
+  type SortReadingInput,
+} from '../sorter'
+
+// ---------------------------------------------------------------------------
+// The envelope stage against the triage it replaced
+// ---------------------------------------------------------------------------
+
+/**
+ * The mailbox door's envelope triage as it stood before the sorter
+ * (extensions/general/mail/lib/envelope-triage.ts at e90d91a6bb), frozen here
+ * word for word as the oracle the sorter's envelope stage must agree with.
+ */
+const previousTriage = (() => {
+  const OBVIOUS_NON_RECEIPT = /\b(nyhetsbrev|newsletter|unsubscribe|prenumerera|kalender|calendar invite|inbjudan)\b/i
+  function looksLikeReceiptBefore(subject: string | null, from: string | null): boolean {
+    const haystack = `${subject ?? ''} ${from ?? ''}`
+    if (OBVIOUS_NON_RECEIPT.test(haystack)) return false
+    return true
+  }
+  const DOCUMENT_WORDS =
+    /(faktur|kvitto|kreditnota|orderbekräftelse|bokningsbekräftelse|betalningsbekräftelse|köpbekräftelse|beställningsbekräftelse|din beställning|ditt köp|betalning mottagen|hyresavi|\bräkning|underlag|verifikat|invoice|receipt|credit note|credit memo|order confirmation|booking confirmation|payment confirmation|purchase confirmation|your order|your purchase|payment received|billing statement)/i
+  function addressOf(value: string | null): string | null {
+    if (!value) return null
+    const angled = /<([^<>\s]+@[^<>\s]+)>\s*$/.exec(value)
+    const bare = angled ? angled[1] : value.trim()
+    return bare.includes('@') && !/\s/.test(bare) ? bare.toLowerCase() : null
+  }
+  function namesADocument(envelope: Pick<MailEnvelope, 'subject' | 'attachmentNames'>): boolean {
+    if (envelope.subject && DOCUMENT_WORDS.test(envelope.subject)) return true
+    return envelope.attachmentNames.some((name) => DOCUMENT_WORDS.test(name))
+  }
+  function isBusinessDocumentMailBefore(envelope: Pick<MailEnvelope, 'from' | 'subject' | 'attachmentNames'>, mailboxAddress: string): boolean {
+    const sender = addressOf(envelope.from)
+    if (sender !== null && sender === mailboxAddress.trim().toLowerCase()) return false
+    if (!looksLikeReceiptBefore(envelope.subject, envelope.from)) return false
+    return namesADocument(envelope)
+  }
+  return { looksLikeReceipt: looksLikeReceiptBefore, isBusinessDocumentMail: isBusinessDocumentMailBefore }
+})()
+
+const MAILBOX = 'ekonomi@foretaget.example'
+
+function envelope(over: { from?: string | null; subject?: string | null; attachmentNames?: string[] } = {}) {
+  return {
+    from: over.from === undefined ? 'Leverantören AB <faktura@leverantoren.example>' : over.from,
+    subject: over.subject === undefined ? null : over.subject,
+    attachmentNames: over.attachmentNames ?? [],
+  }
+}
+
+/** The cases of envelope-triage.test.ts, and every word of the old vocabulary alone. */
+const ENVELOPE_CASES = [
+  ...[
+    'Faktura 10023 från Leverantören AB',
+    'Fakturan för november',
+    'Ditt kvitto från Circle K',
+    'Your receipt from Anthropic, PBC',
+    'Invoice #A-2041',
+    'Orderbekräftelse 55120',
+    'Bokningsbekräftelse: Scandic Malmö',
+    'Payment confirmation for your subscription',
+    'Kreditnota 77',
+    'Din räkning för december',
+    'Tack för din beställning!',
+  ].map((subject) => envelope({ subject })),
+  envelope({ subject: 'Hej!', attachmentNames: ['Faktura_10023.pdf'] }),
+  envelope({ subject: null, attachmentNames: ['logo.png', 'receipt-2041.pdf'] }),
+  envelope({ subject: 'Lunch på fredag?' }),
+  envelope({ subject: 'Fwd: från Lisa', attachmentNames: ['scan0001.pdf'] }),
+  envelope({ subject: 'Beräkning av budget' }),
+  envelope({ subject: 'Nyhetsbrev: nya fakturamallar' }),
+  envelope({ subject: 'Calendar invite: invoice review' }),
+  envelope({ from: 'Företaget <Ekonomi@Foretaget.example>', subject: 'Faktura 1001' }),
+  envelope({ from: 'ekonomi@foretaget.example', subject: 'Faktura 1001' }),
+  envelope({ from: null, subject: 'Kvitto' }),
+  ...[
+    'faktur',
+    'kvitto',
+    'kreditnota',
+    'orderbekräftelse',
+    'bokningsbekräftelse',
+    'betalningsbekräftelse',
+    'köpbekräftelse',
+    'beställningsbekräftelse',
+    'din beställning',
+    'ditt köp',
+    'betalning mottagen',
+    'hyresavi',
+    'räkning',
+    'underlag',
+    'verifikat',
+    'invoice',
+    'receipt',
+    'credit note',
+    'credit memo',
+    'order confirmation',
+    'booking confirmation',
+    'payment confirmation',
+    'purchase confirmation',
+    'your order',
+    'your purchase',
+    'payment received',
+    'billing statement',
+  ].flatMap((word) => [
+    envelope({ subject: word.toUpperCase() }),
+    envelope({ subject: 'Hej', attachmentNames: [`${word}.pdf`] }),
+    envelope({ subject: `Om ${word}`, from: 'Nyhetsbrev <news@leverantoren.example>' }),
+  ]),
+  envelope({ subject: 'Beräkningsunderlag', from: 'Leverantören <ekonomi@foretaget.example >' }),
+  envelope({ subject: 'Prenumerera på vår faktura-guide' }),
+  envelope({ subject: 'Ny inbjudan: kvitto-workshop' }),
+  envelope({ subject: null, attachmentNames: [] }),
+  envelope({ from: 'Utan adress', subject: 'Faktura 9' }),
+]
+
+describe('sortEnvelope: the mailbox door opens exactly what it opened before', () => {
+  it.each(ENVELOPE_CASES.map((e) => [e.subject ?? `(${e.attachmentNames.join(', ') || 'no subject'})`, e] as const))(
+    '%s',
+    (_label, mail) => {
+      const before = previousTriage.isBusinessDocumentMail(mail, MAILBOX)
+      expect(sortEnvelope(mail, { id: 'mailbox', mailboxAddress: MAILBOX }).open).toBe(before)
+    },
+  )
+
+  it('keeps the receipt hunt on the same pre-filter', () => {
+    for (const mail of ENVELOPE_CASES) {
+      const before = previousTriage.looksLikeReceipt(mail.subject, mail.from)
+      expect(looksLikeReceipt(mail.subject, mail.from)).toBe(before)
+    }
+  })
+
+  it('says why a mail stays unread, in codes only', () => {
+    const door = { id: 'mailbox' as const, mailboxAddress: MAILBOX }
+    expect(sortEnvelope(envelope({ from: MAILBOX, subject: 'Faktura 1001' }), door)).toEqual({ open: false, reason: 'sent_by_mailbox' })
+    expect(sortEnvelope(envelope({ subject: 'Nyhetsbrev: nya fakturamallar' }), door)).toEqual({ open: false, reason: 'newsletter_or_calendar' })
+    expect(sortEnvelope(envelope({ subject: 'Lunch på fredag?' }), door)).toEqual({ open: false, reason: 'names_no_document' })
+  })
+
+  it('says what an opened mail is expected to hold, subject before attachment names', () => {
+    const door = { id: 'mailbox' as const, mailboxAddress: MAILBOX }
+    const expectOf = (mail: ReturnType<typeof envelope>) => {
+      const sorted = sortEnvelope(mail, door)
+      return sorted.open ? sorted.expect : null
+    }
+    expect(expectOf(envelope({ subject: 'Kreditnota 77' }))).toEqual({ kind: 'credit_note', role: null })
+    expect(expectOf(envelope({ subject: 'Orderbekräftelse 55120' }))).toEqual({ kind: 'receipt', role: 'order_confirmation' })
+    expect(expectOf(envelope({ subject: 'Bokningsbekräftelse: hotellet' }))).toEqual({ kind: 'receipt', role: 'booking_confirmation' })
+    expect(expectOf(envelope({ subject: 'Ditt kvitto' }))).toEqual({ kind: 'receipt', role: 'receipt' })
+    expect(expectOf(envelope({ subject: 'Faktura 10023' }))).toEqual({ kind: 'supplier_invoice', role: null })
+    expect(expectOf(envelope({ subject: 'Hej', attachmentNames: ['underlag.pdf'] }))).toEqual({ kind: null, role: null })
+    expect(expectOf(envelope({ subject: 'Faktura 10023', attachmentNames: ['kvitto.pdf'] }))).toEqual({ kind: 'supplier_invoice', role: null })
+  })
+})
+
+// ---------------------------------------------------------------------------
+// The content stage
+// ---------------------------------------------------------------------------
+
+const SUPPLIER = 'supplier-card-1'
+const INVOICE_ID = 'supplier-invoice-1'
+const BANK_ROW = 'bank-row-1'
+
+function invoiceReading(over: Partial<SortableReading> = {}, invoice: NonNullable<SortableReading['invoice']> = {}): SortableReading {
+  return {
+    documentKind: 'supplier_invoice',
+    supplier: { name: 'Leverantören AB' },
+    invoice: { invoiceNumber: '1234', invoiceDate: '2026-11-02', ...invoice },
+    totals: { subtotal: 800, vatAmount: 200, total: 1000 },
+    lineItems: [{ description: 'Konsulttimmar' }],
+    ...over,
+  }
+}
+
+function registered(over: Partial<RegisteredSupplierInvoice> = {}): RegisteredSupplierInvoice {
+  return {
+    id: INVOICE_ID,
+    supplier_invoice_number: '1234',
+    arrival_number: 17,
+    invoice_date: '2026-11-02',
+    total: 1000,
+    currency: 'SEK',
+    ore_rounding: null,
+    status: 'registered',
+    voucher: null,
+    payment: { state: 'unpaid' },
+    ...over,
+  }
+}
+
+function creditCandidate(over: Partial<CreditTargetCandidate> = {}): CreditTargetCandidate {
+  return {
+    supplier_invoice_id: INVOICE_ID,
+    supplier_invoice_number: '1234',
+    arrival_number: 17,
+    supplier_id: SUPPLIER,
+    supplier_name: 'Leverantören AB',
+    invoice_date: '2026-11-02',
+    status: 'registered',
+    currency: 'SEK',
+    total: 1000,
+    ...over,
+  }
+}
+
+const sort = (reading: SortableReading | null, facts: SortFacts = {}, over: Partial<SortReadingInput> = {}) =>
+  sortReading({ door: 'intake_email', reading, facts, ...over })
+
+const REMINDER_LINES = [{ description: 'Konsulttimmar' }, { description: 'Påminnelseavgift' }]
+
+describe('sortReading: every reason belongs to its destination', () => {
+  it('names a closed list of codes per destination, each code once', () => {
+    const all = SORT_DESTINATIONS.flatMap((d) => [...SORT_REASONS[d]])
+    expect(new Set(all).size).toBe(all.length)
+    for (const code of all) expect(code).toMatch(/^[a-z_]+$/)
+  })
+})
+
+describe('sortReading: inkommande', () => {
+  it('keeps a receipt and a supplier invoice there', () => {
+    expect(sort(invoiceReading())).toEqual({ destination: 'inkommande', reason: 'purchase', confidence: 'strong' })
+    expect(sort({ documentKind: 'receipt', totals: { total: 129 } })).toMatchObject({ destination: 'inkommande', reason: 'purchase' })
+  })
+
+  it('keeps the unread, the own sale and the unknown there', () => {
+    expect(sort(null)).toMatchObject({ destination: 'inkommande', reason: 'unread' })
+    expect(sort({ documentKind: 'other', sellerIsOwnCompany: true, supplier: { name: null }, totals: { total: 500 } })).toMatchObject({
+      destination: 'inkommande',
+      reason: 'own_sale',
+    })
+    expect(sort({ documentKind: 'other' })).toMatchObject({ destination: 'inkommande', reason: 'unknown' })
+  })
+})
+
+describe('sortReading: link_invoice', () => {
+  it('links a reminder to the supplier card invoice with its number and date', () => {
+    const reading = invoiceReading({ lineItems: REMINDER_LINES })
+    expect(sort(reading, { supplierId: SUPPLIER, registeredInvoice: { number: registered(), reference: null } })).toEqual({
+      destination: 'link_invoice',
+      reason: 'reminder_invoice_number',
+      confidence: 'exact',
+      target: { supplierInvoiceId: INVOICE_ID },
+    })
+  })
+
+  it('links a copy read as one, and a reminder that is the same document again by OCR, date and amount', () => {
+    const copy = invoiceReading({ documentRole: 'copy' })
+    expect(sort(copy, { registeredInvoice: { number: registered(), reference: null } })).toMatchObject({
+      destination: 'link_invoice',
+      reason: 'copy_invoice_number',
+      confidence: 'exact',
+    })
+    const twin = registered({ id: 'supplier-invoice-2', supplier_invoice_number: '9' })
+    const reminder = invoiceReading({ documentRole: 'reminder' }, { invoiceNumber: null })
+    expect(sort(reminder, { registeredInvoice: { number: null, reference: { invoice: twin, count: 1, twin, needs_acknowledgement: true } } })).toEqual({
+      destination: 'link_invoice',
+      reason: 'reminder_same_document',
+      confidence: 'exact',
+      target: { supplierInvoiceId: 'supplier-invoice-2' },
+    })
+  })
+
+  it('links a credit note to the invoice its billing reference names on its supplier card', () => {
+    const credit = { documentKind: 'credit_note', invoice: { creditedInvoiceNumber: '1234' }, totals: { total: -1000 } }
+    const full = { status: 'matched' as const, matched_on: 'invoice_number' as const, invoice: creditCandidate() }
+    expect(sort(credit, { supplierId: SUPPLIER, creditTarget: full })).toEqual({
+      destination: 'link_invoice',
+      reason: 'credit_billing_reference',
+      confidence: 'exact',
+      target: { supplierInvoiceId: INVOICE_ID },
+    })
+    expect(sort(credit, { supplierId: SUPPLIER, creditTarget: { ...full, status: 'partial' } })).toMatchObject({
+      destination: 'link_invoice',
+      confidence: 'strong',
+    })
+  })
+
+  it('does not take a reused invoice number for an exact link: the dates differ, or the reading has none', () => {
+    const reminder = invoiceReading({ lineItems: REMINDER_LINES })
+    const lastYears = registered({ invoice_date: '2025-11-02' })
+    expect(sort(reminder, { registeredInvoice: { number: lastYears, reference: null } })).toEqual({
+      destination: 'inkommande',
+      reason: 'reminder_unmatched',
+      confidence: 'likely',
+    })
+    const undated = invoiceReading({ lineItems: REMINDER_LINES }, { invoiceDate: null })
+    expect(sort(undated, { registeredInvoice: { number: registered(), reference: null } })).toMatchObject({ reason: 'reminder_unmatched' })
+    // A reference shared with another invoice that is not the same document again is no link either.
+    const shared = registered({ id: 'supplier-invoice-3', supplier_invoice_number: '77' })
+    expect(sort(reminder, { registeredInvoice: { number: null, reference: { invoice: shared, count: 3, twin: null, needs_acknowledgement: false } } })).toMatchObject({
+      destination: 'inkommande',
+      reason: 'reminder_unmatched',
+    })
+  })
+
+  it('leaves a supplier invoice that matches a registered one to a person unless it reads as a reminder or a copy', () => {
+    expect(sort(invoiceReading(), { registeredInvoice: { number: registered(), reference: null } })).toMatchObject({
+      destination: 'inkommande',
+      reason: 'purchase',
+    })
+  })
+
+  it('leaves a credit note to a person without a reference on its supplier card, or when the amount is off', () => {
+    const credit = { documentKind: 'credit_note', invoice: { creditedInvoiceNumber: '1234' }, totals: { total: -1000 } }
+    const target = { status: 'matched' as const, matched_on: 'invoice_number' as const, invoice: creditCandidate() }
+    expect(sort(credit, { creditTarget: target })).toMatchObject({ destination: 'inkommande', reason: 'credit_unmatched' })
+    expect(sort(credit, { supplierId: 'another-card', creditTarget: target })).toMatchObject({ reason: 'credit_unmatched' })
+    expect(sort(credit, { supplierId: SUPPLIER, creditTarget: { ...target, status: 'amount_differs' } })).toMatchObject({ reason: 'credit_unmatched' })
+    expect(sort(credit, { supplierId: SUPPLIER, creditTarget: { ...target, matched_on: 'supplier_amount' } })).toMatchObject({ reason: 'credit_unmatched' })
+    const unreferenced = { documentKind: 'credit_note', totals: { total: -1000 } }
+    expect(sort(unreferenced, { supplierId: SUPPLIER, creditTarget: target })).toMatchObject({ reason: 'credit_unmatched' })
+  })
+})
+
+describe('sortReading: task', () => {
+  it('makes a letter from an authority with nothing to pay a task', () => {
+    expect(sort({ documentKind: 'government_letter', supplier: { name: 'Bolagsverket' } })).toEqual({
+      destination: 'task',
+      reason: 'authority_letter',
+      confidence: 'likely',
+    })
+  })
+
+  it('makes a Kivra delivery and a notice with nothing to pay a task', () => {
+    expect(sort({ documentKind: 'other' }, {}, { door: 'kivra' })).toMatchObject({ destination: 'task', reason: 'kivra_notice' })
+    expect(sort({ documentKind: 'other', documentRole: 'notice' })).toMatchObject({ destination: 'task', reason: 'bank_notice' })
+  })
+
+  it('keeps a letter with a bill on it in Inkommande, whatever giro it names, the skattekonto too', () => {
+    for (const total of [86, -86, '420']) {
+      expect(sort({ documentKind: 'government_letter', totals: { total } })).toEqual({
+        destination: 'inkommande',
+        reason: 'bill_seen',
+        confidence: 'strong',
+      })
+    }
+    expect(sort({ documentKind: 'other', totals: { total: 299 } }, {}, { door: 'kivra' })).toMatchObject({ destination: 'inkommande', reason: 'bill_seen' })
+    expect(sort({ documentKind: 'other', documentRole: 'notice', totals: { total: 1500 } })).toMatchObject({ destination: 'inkommande' })
+  })
+
+  it('keeps a letter Arkiv reads as underlag in Inkommande: where the readers disagree, a person decides', () => {
+    const arkiv = { docType: 'supplier_invoice', underlag: true, decidedBy: 'model' as const }
+    expect(sort({ documentKind: 'government_letter' }, { arkiv })).toMatchObject({ destination: 'inkommande', reason: 'unknown' })
+  })
+
+  it('reads a declared receipt as a receipt, never as a letter', () => {
+    expect(sort({ documentKind: 'government_letter' }, {}, { kindHint: 'receipt' })).toMatchObject({ destination: 'inkommande', reason: 'purchase' })
+  })
+})
+
+describe('sortReading: bank_pair', () => {
+  const confirmation = { documentKind: 'receipt', documentRole: 'order_confirmation', totals: { total: 1299 } }
+
+  it('pairs an order or booking confirmation with the bank row that paid it', () => {
+    expect(sort(confirmation, { bankMatch: { transactionId: BANK_ROW, level: 'stark' } })).toEqual({
+      destination: 'bank_pair',
+      reason: 'order_confirmation',
+      confidence: 'strong',
+      target: { transactionId: BANK_ROW },
+    })
+    expect(sort({ ...confirmation, documentRole: 'booking_confirmation' }, { bankMatch: { transactionId: BANK_ROW, level: 'paired' } })).toMatchObject({
+      destination: 'bank_pair',
+      reason: 'booking_confirmation',
+      confidence: 'exact',
+    })
+  })
+
+  it('keeps a confirmation in Inkommande without a bank row, or with one that rests on the amount alone', () => {
+    expect(sort(confirmation)).toMatchObject({ destination: 'inkommande', reason: 'confirmation_unpaired' })
+    expect(sort(confirmation, { bankMatch: { transactionId: BANK_ROW, level: 'mojlig' } })).toMatchObject({ reason: 'confirmation_unpaired' })
+  })
+
+  it('does not trust a role given against the kind', () => {
+    expect(sort({ ...confirmation, documentKind: 'supplier_invoice' }, { bankMatch: { transactionId: BANK_ROW, level: 'exakt' } })).toMatchObject({
+      destination: 'inkommande',
+      reason: 'purchase',
+    })
+  })
+})
+
+describe('sortReading: dokument', () => {
+  const agreement = { documentKind: 'other' }
+  const arkiv = { docType: 'agreement.rental', underlag: false, decidedBy: 'model' as const }
+
+  it('sends a record Arkiv typed to Dokument when the company sees the section', () => {
+    expect(sort(agreement, { arkiv, dokumentSectionOpen: true })).toEqual({ destination: 'dokument', reason: 'arkiv_type', confidence: 'likely' })
+    expect(sort(agreement, { arkiv: { ...arkiv, decidedBy: 'human' }, dokumentSectionOpen: true })).toEqual({
+      destination: 'dokument',
+      reason: 'person_arkiv_type',
+      confidence: 'exact',
+    })
+  })
+
+  it('keeps it out of Dokument when the section is closed or the inbox saw a bill, as Arkiv routing does', () => {
+    expect(sort(agreement, { arkiv })).toMatchObject({ destination: 'inkommande' })
+    expect(sort({ documentKind: 'other', totals: { total: 5000 } }, { arkiv: { ...arkiv, docType: 'other' }, dokumentSectionOpen: true })).toMatchObject({
+      destination: 'inkommande',
+      reason: 'bill_seen',
+    })
+    expect(sort({ documentKind: 'receipt' }, { arkiv, dokumentSectionOpen: true })).toMatchObject({ destination: 'inkommande', reason: 'purchase' })
+  })
+})
+
+describe("sortReading: a person's own upload", () => {
+  const person: SortFacts = { personUpload: true }
+
+  it('stays in Inkommande whatever the reading and the machine facts say', () => {
+    const cases: Array<[SortableReading | null, SortFacts]> = [
+      [invoiceReading({ lineItems: REMINDER_LINES }), { supplierId: SUPPLIER, registeredInvoice: { number: registered(), reference: null } }],
+      [{ documentKind: 'credit_note', invoice: { creditedInvoiceNumber: '1234' } }, { supplierId: SUPPLIER, creditTarget: { status: 'matched', matched_on: 'invoice_number', invoice: creditCandidate() } }],
+      [{ documentKind: 'government_letter' }, {}],
+      [{ documentKind: 'receipt', documentRole: 'order_confirmation' }, { bankMatch: { transactionId: BANK_ROW, level: 'exakt' } }],
+      [{ documentKind: 'other' }, { arkiv: { docType: 'minutes.board', underlag: false, decidedBy: 'model' }, dokumentSectionOpen: true }],
+      [null, {}],
+    ]
+    for (const [reading, facts] of cases) {
+      expect(sort(reading, { ...facts, ...person }, { door: 'upload' })).toEqual({ destination: 'inkommande', reason: 'person_upload', confidence: 'exact' })
+    }
+    expect(sort({ documentKind: 'other' }, person, { door: 'kivra' })).toMatchObject({ reason: 'person_upload' })
+  })
+
+  it("leaves it only for the person's own type in Dokument, as Arkiv routing does", () => {
+    const typed = { arkiv: { docType: 'minutes.board', underlag: false, decidedBy: 'human' as const }, dokumentSectionOpen: true }
+    expect(sort({ documentKind: 'other' }, { ...typed, ...person }, { door: 'upload' })).toMatchObject({ destination: 'dokument', reason: 'person_arkiv_type' })
+    expect(sort({ documentKind: 'receipt' }, { ...typed, ...person }, { door: 'upload' })).toMatchObject({ destination: 'inkommande', reason: 'person_upload' })
+  })
+})
+
+describe('documentRoleOf', () => {
+  it('takes the role read when it fits the kind, and tells only a reminder from the lines without one', () => {
+    expect(documentRoleOf({ documentRole: 'copy' }, 'supplier_invoice')).toBe('copy')
+    expect(documentRoleOf({ documentRole: 'copy' }, 'receipt')).toBeNull()
+    expect(documentRoleOf({ documentRole: 'something' }, 'supplier_invoice')).toBeNull()
+    expect(documentRoleOf({ lineItems: [{ description: 'Reminder fee' }] }, 'supplier_invoice')).toBe('reminder')
+    expect(documentRoleOf({ lineItems: [{ description: 'Betalningspåminnelse' }] }, 'supplier_invoice')).toBe('reminder')
+    expect(documentRoleOf({ lineItems: [{ description: 'Påminnelseavgift' }] }, 'receipt')).toBeNull()
+    expect(documentRoleOf({ lineItems: [{ description: 'Dröjsmålsränta' }] }, 'supplier_invoice')).toBeNull()
+    expect(documentRoleOf({}, 'supplier_invoice')).toBeNull()
+  })
+})
+
+describe('inboxSawABill (moved here from Arkiv routing)', () => {
+  it('reads as it did for Arkiv routing', () => {
+    expect(inboxSawABill({ documentKind: 'supplier_invoice' }, 'customer_invoice')).toBe(true)
+    expect(inboxSawABill({ documentKind: 'government_letter', totals: { total: 86 } }, 'decision.skatteverket')).toBe(true)
+    expect(inboxSawABill({ documentKind: 'other', totals: { total: 5000 } }, 'minutes.board')).toBe(false)
+    expect(inboxSawABill({ documentKind: 'other', totals: { total: 5000 } }, 'other')).toBe(true)
+    expect(inboxSawABill(null, 'other')).toBe(false)
+  })
+})
