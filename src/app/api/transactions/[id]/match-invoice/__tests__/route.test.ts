@@ -1505,6 +1505,21 @@ describe('POST /api/transactions/[id]/match-invoice', () => {
     expect(mockCreateJournalEntry).not.toHaveBeenCalled()
   })
 
+  // Read as "no payment voucher", the same payment was booked a second time.
+  it('returns 503 and books nothing when the payment rows could not be read', async () => {
+    enqueue({ data: makeTransaction({ id: 'tx-1', amount: 12500, invoice_id: null }), error: null })
+    enqueue({ data: makeInvoice({ id: VALID_UUID, status: 'sent', total: 12500, remaining_amount: 12500 }), error: null })
+    enqueue({ data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } })
+
+    const request = createMockRequest('/api/transactions/tx-1/match-invoice', { method: 'POST', body: { invoice_id: VALID_UUID } })
+    const response = await POST(request, createMockRouteParams({ id: 'tx-1' }))
+    const { status, body } = await parseJsonResponse<{ error: { code: string } }>(response)
+
+    expect(status).toBe(503)
+    expect(body.error.code).toBe('BANK_ROW_READ_FAILED')
+    expect(mockCreateJournalEntry).not.toHaveBeenCalled()
+  })
+
   it('does NOT run hard-duplicate guard for partially_paid invoices (legitimate additional payment)', async () => {
     const tx = makeTransaction({ id: 'tx-1', amount: 2500, invoice_id: null, date: '2024-06-15' })
     const invoice = makeInvoice({

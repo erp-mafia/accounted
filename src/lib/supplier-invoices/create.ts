@@ -1718,7 +1718,7 @@ async function undoFailedRegistration(
   const { supabase, companyId, userId, log } = ctx
   let entryId = knownEntryId ?? null
   if (!entryId) {
-    const { data: posted } = await supabase
+    const { data: posted, error: postedError } = await supabase
       .from('journal_entries')
       .select('id')
       .eq('company_id', companyId)
@@ -1727,6 +1727,16 @@ async function undoFailedRegistration(
       .eq('status', 'posted')
       .limit(1)
       .maybeSingle()
+    if (postedError) {
+      // Whether the verifikat reached the books is not known. Deleting the
+      // invoice could leave a posted verifikat with no invoice behind it, so
+      // the row stays for whoever reconciles it.
+      log.error('registration entry lookup failed during rollback, invoice kept, manual reconciliation required', postedError, {
+        invoiceId,
+        rollbackReason: reason,
+      })
+      return
+    }
     entryId = (posted?.id as string | undefined) ?? null
   }
 

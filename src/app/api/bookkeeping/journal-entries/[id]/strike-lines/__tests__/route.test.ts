@@ -226,6 +226,27 @@ describe('POST /api/bookkeeping/journal-entries/[id]/strike-lines', () => {
     expect(rpcMock).toHaveBeenCalledWith('correct_entry_lines_inline', expect.objectContaining({ p_entry_id: 'entry-1' }))
   })
 
+  // The RPC knows no momsrutor: past a failed read, nothing asked the
+  // importmoms rule and the lines were replaced unjudged.
+  it('replaces no line when the verifikat could not be read for the importmoms rule', async () => {
+    rpcMock.mockResolvedValue({ data: { log_id: 'log-1', struck_count: 1, added_count: 1 }, error: null })
+    enqueueMany([
+      { data: [] }, // standingStornoOf
+      { data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } },
+    ])
+
+    const response = await POST(
+      makeRequest({ strike_line_ids: [LINE_ID], lines: [{ account_number: '2645', debit_amount: 500 }] }),
+      params(),
+    )
+    const { body } = await parseJsonResponse<{ error: { code: string } }>(response)
+
+    expect(response.status).toBe(500)
+    expect(body.error.code).toBe('JOURNAL_RATTELSE_FAILED')
+    expect(backfillMock).not.toHaveBeenCalled()
+    expect(rpcMock).not.toHaveBeenCalled()
+  })
+
   it('maps the tenant guard (42501) to 403', async () => {
     rpcMock.mockResolvedValue({
       data: null,

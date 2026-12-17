@@ -204,13 +204,15 @@ export async function refuseCustomerBankMatch(
   // double-credit 1510 and double-debit 1930. Partially paid invoices pass:
   // further payments are legitimate.
   if (invoice.status === 'sent' || invoice.status === 'overdue') {
-    const { data: existingPayments } = await supabase
+    const { data: existingPayments, error: existingPaymentsError } = await supabase
       .from('invoice_payments')
       .select('journal_entry_id')
       .eq('company_id', companyId)
       .eq('invoice_id', invoice.id)
       .not('journal_entry_id', 'is', null)
       .limit(1)
+    // Unread is not "no payment voucher": the same payment would be booked twice.
+    if (existingPaymentsError) return { ok: false, code: 'BANK_ROW_READ_FAILED', details: { read: 'invoice_payments' } }
     if (existingPayments && existingPayments.length > 0) {
       return {
         ok: false,

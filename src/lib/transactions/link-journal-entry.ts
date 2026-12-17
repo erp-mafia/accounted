@@ -238,12 +238,24 @@ export async function linkTransactionToJournalEntry(
   // linked); a person linking it in the app has the verifikat in front of them.
   const linkActor = getActor()
   if (linkActor && !isPersonReview(linkActor)) {
-    const rules = await loadActiveBookingReviewRules(supabase, companyId)
+    // No commit follows to hold the rules in the database (the verifikat is
+    // posted already), so an unread rule or line refuses the link here.
+    const rulesRead = await loadActiveBookingReviewRules(supabase, companyId, { failClosed: true })
+      .then((loaded) => ({ ok: true as const, rules: loaded }), (error: unknown) => ({ ok: false as const, error }))
+    if (!rulesRead.ok) {
+      log.error('link refused: the booking review rules could not be read', rulesRead.error, { companyId, transactionId })
+      return { ok: false, code: 'TRANSIENT_ERROR' }
+    }
+    const { rules } = rulesRead
     if (rules.length > 0) {
-      const { data: entryLines } = await supabase
+      const { data: entryLines, error: entryLinesError } = await supabase
         .from('journal_entry_lines')
         .select('account_number, debit_amount, credit_amount')
         .eq('journal_entry_id', journalEntryId)
+      if (entryLinesError) {
+        log.error('link refused: the lines its booking review rules are judged on could not be read', entryLinesError, { companyId, transactionId })
+        return { ok: false, code: 'TRANSIENT_ERROR' }
+      }
       const matched = await matchBookingOfRows(
         supabase,
         companyId,

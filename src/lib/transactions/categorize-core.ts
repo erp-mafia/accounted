@@ -496,11 +496,14 @@ export async function resolveCategorizeContext(
   companyId: string,
   input: Pick<CategorizeInput, 'is_business' | 'category' | 'template_id'>,
 ): Promise<{ ok: true; context: CategorizeContext } | CategorizeRefusal> {
-  const { data: settings } = await supabase
+  const { data: settings, error: settingsError } = await supabase
     .from('company_settings')
     .select('entity_type, fiscal_year_start_month, vat_registered')
     .eq('company_id', companyId)
-    .single()
+    .maybeSingle()
+  // A failed read is not an unknown registration: read as registered, a company
+  // outside the VAT register had ingående moms booked that it may not deduct.
+  if (settingsError) return refuse('TRANSIENT_ERROR', undefined, { cause: settingsError })
   const entityType = await resolveCompanyEntityType(supabase, companyId, settings?.entity_type)
   // Icke momsregistrerad verksamhet books no moms line on a bank transaction
   // (lib/bookkeeping/vat-registration.ts); the flag is passed as loaded.
@@ -2113,6 +2116,8 @@ export interface CategorizeCoreResult {
    */
   errorCode?: string
   status?: number
+  /** A read failed before any write: the approval goes back to pending (commit.ts). */
+  returnToPending?: boolean
   /** On a booking: the guards it ran (never persisted in result_data; the bulk-inbox driver records them). */
   checks?: DecisionCheck[]
 }
@@ -2334,6 +2339,7 @@ export function coreResultFromRefusal(refusal: CategorizeRefusal): CategorizeCor
     status,
     // The verifikat that stands: the approval ends as failed_partial naming it.
     ...(refusal.code === 'VOUCHER_POSTED_NOT_LINKED' && refusal.details ? { data: refusal.details } : {}),
+    ...(refusal.code === 'TRANSIENT_ERROR' ? { returnToPending: true } : {}),
   }
 }
 
