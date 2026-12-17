@@ -1257,6 +1257,8 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'POST /api/extensions/ext/whatsapp-inbox/link/unmute': uiOnly('links the logged-in person\'s own WhatsApp number'),
   'POST /api/extensions/ext/whatsapp-inbox/link/questions': uiOnly('the logged-in person\'s own choice for the questions sent to their WhatsApp number'),
   'POST /api/extensions/ext/whatsapp-inbox/link/default-company': uiOnly('links the logged-in person\'s own WhatsApp number'),
+  'POST /api/extensions/ext/whatsapp-inbox/company-link/start': gap('P3', 'the link a customer without a login opens to send underlag to the company over WhatsApp'),
+  'POST /api/extensions/ext/whatsapp-inbox/company-link/revoke': gap('P3', 'disconnect a customer\'s WhatsApp number from the company'),
 
   // woocommerce
   'POST /api/extensions/ext/woocommerce/connect': uiOnly(OAUTH_CONNECT),
@@ -1447,5 +1449,8 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
  * 176 -> 178: putting back what the inflow sorter linked or made a task, and
  * Klar on a task (POST /api/inkorg/items/:id/return and .../handled),
  * dashboard first while the sorter rolls out per company.
+ * 178 -> 180: the WhatsApp link a company gives a customer without a login,
+ * and disconnecting that number (POST .../whatsapp-inbox/company-link/start
+ * and .../revoke), dashboard first like the inbox address's rotate.
  */
-export const GAP_CEILING = 178
+export const GAP_CEILING = 180
