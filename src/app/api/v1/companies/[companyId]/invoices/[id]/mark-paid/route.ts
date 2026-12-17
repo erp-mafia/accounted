@@ -522,6 +522,7 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
           companyId: ctx.companyId!,
           invoice: {
             invoice_number: typed.invoice_number,
+            invoice_date: typed.invoice_date ?? null,
             customer_name: customerName,
             currency: typed.currency ?? null,
             total: typed.total ?? null,

@@ -13588,6 +13588,7 @@ export const tools: McpTool[] = [
           companyId,
           invoice: {
             invoice_number: invoice.invoice_number,
+            invoice_date: invoice.invoice_date ?? null,
             customer_name: invoice.customer.name,
             currency: invoice.currency ?? null,
             total: invoice.total ?? null,
