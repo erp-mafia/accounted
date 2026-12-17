@@ -66,7 +66,8 @@ const QUIET_LINK = 'text-muted-foreground underline underline-offset-2 transitio
 /**
  * Step 2, BankID: before the start, the BankID mark and (when unknown) the
  * personnummer of the person signing (what to expect sits behind the title's
- * "?"; the title row names the bank with its mark), then the bank's
+ * "?"; the title row names the bank with its mark), with the bank step's
+ * prerequisite and guide when the flow opened here, then the bank's
  * challenge: the animated QR or the same-device button, the bank's step, the
  * new-QR attention line and the 30 s countdown. A bank that signs on its own
  * page gets one line and one button, Fortsätt till {bank}; coming back from
@@ -148,14 +149,35 @@ export function BankIdStep({
     />
   )
 
+  // What prevents a refusal at this bank, and its guide: said before the
+  // BankID on the bank step, and again here where the bank said no.
+  const prerequisite = state.bank ? bankPrerequisiteKey(state.bank) : null
+  const guideUrl = state.bank ? bankGuideUrl(state.bank) : null
+
   // Before the start (never for a resumed connection: the bank already holds it).
   if (state.attempt === null && state.mode !== 'resume') {
     const disabled = state.starting || (!signerKnown && state.personalNumber.trim().length === 0)
+    // The flow opened here with the bank chosen before (Hem's bank tiles): the
+    // bank step's two lines about the bank, its prerequisite and its guide,
+    // are said here instead, before the BankID they are about.
+    const bankLines = state.bankStepSkipped && state.bank && (prerequisite || guideUrl) && (
+      <div className="space-y-2">
+        {prerequisite && <AttnLine className="px-1">{t(`help_${prerequisite}`)}</AttnLine>}
+        {guideUrl && (
+          <p className="px-1 text-xs">
+            <a href={guideUrl} target="_blank" rel="noopener noreferrer" className={QUIET_LINK}>
+              {t('guide_link', { bank: state.bank.name })}
+            </a>
+          </p>
+        )}
+      </div>
+    )
     if (approach === 'redirect') {
       return (
         <div className="space-y-4">
           <BankIdMark className="mx-auto" size={24} />
           <p className="text-center text-[13px] leading-relaxed">{t('redirect_intro', { bank: bankName })}</p>
+          {bankLines}
           {personalNumberField}
           {otherSignerLine('other_signer')}
           {psuAuthoriserField}
@@ -179,6 +201,7 @@ export function BankIdStep({
     return (
       <div className="space-y-4">
         <BankIdMark className="mx-auto" size={24} />
+        {bankLines}
         {personalNumberField}
         {otherSignerLine('other_signer')}
         {psuAuthoriserField}
@@ -198,10 +221,6 @@ export function BankIdStep({
   }
 
   const failed = consentRefused(state)
-  // What prevents a refusal at this bank, and its guide: said before the
-  // BankID on the bank step, and again here where the bank said no.
-  const prerequisite = state.bank ? bankPrerequisiteKey(state.bank) : null
-  const guideUrl = state.bank ? bankGuideUrl(state.bank) : null
   // The poll gave up (crm#1355): the connection is gone or nothing answers.
   const pollError = state.pollError
   // A refusal the person resolves in the online bank: the text, no Försök igen.

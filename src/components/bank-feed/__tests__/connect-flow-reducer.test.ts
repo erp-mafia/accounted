@@ -106,6 +106,58 @@ describe('openFlow', () => {
   })
 })
 
+describe('a bank chosen before the flow opened (Hem\'s bank tiles)', () => {
+  const SEB = { bic: 'ESSESESS', name: 'SEB', decoupled: true, redirect: false }
+
+  it('opens at its BankID, the bank step skipped, when nothing is left to choose there', () => {
+    const chosen = openFlow('new', { bank: SEB, bankChosen: true })
+    expect(chosen.step).toBe('bankid')
+    expect(chosen.bankStepSkipped).toBe(true)
+    expect(chosen.bank).toEqual(SEB)
+    expect(chosen.bankLocked).toBe(false)
+    // Swedbank's own row goes without a sparbank: the bank looks in whichever of its banks holds the accounts.
+    expect(openFlow('new', { bank: { ...SWEDBANK, decoupled: true, redirect: false }, bankChosen: true }).step).toBe('bankid')
+    // Nothing else changes: Företagskonto, a fresh start, the BankID not yet running.
+    expect(flowAccountContext(chosen)).toBe('corporate')
+    expect(chosen.attempt).toBeNull()
+    expect(pollingActive(chosen)).toBe(false)
+  })
+
+  it('opens at the bank step for an enskild firma, which chooses the account type there', () => {
+    const soleTrader = openFlow('new', { bank: SEB, bankChosen: true }, true)
+    expect(soleTrader.step).toBe('bank')
+    expect(soleTrader.bankStepSkipped).toBe(false)
+    expect(soleTrader.bank).toEqual(SEB)
+  })
+
+  it('opens at the bank step where the bank was only preselected, or is not known by its BIC', () => {
+    // The onboarding's bank pills preselect without choosing.
+    expect(openFlow('new', { bank: SEB }).step).toBe('bank')
+    expect(openFlow('new', { bank: { bic: '', name: 'SEB' }, bankChosen: true }).step).toBe('bank')
+    expect(openFlow('new', { bankChosen: true }).step).toBe('bank')
+  })
+
+  it('opens at the bank step for a bank that needs one of its offices, or signs neither way', () => {
+    expect(openFlow('new', { bank: { bic: 'RESUSE2H', name: 'Resurs Bank', decoupled: false, redirect: true }, bankChosen: true }).step).toBe('bank')
+    expect(openFlow('new', { bank: { bic: 'NOWAYSES', name: 'No Way Bank', decoupled: false, redirect: false }, bankChosen: true }).step).toBe('bank')
+  })
+
+  it('never changes where a switch, a renewal or a resume opens', () => {
+    expect(openFlow('switch', { bank: SWEDBANK, replaceConnectionId: 'old', bankChosen: true }).step).toBe('intro')
+    expect(openFlow('renew', { bank: SWEDBANK, replaceConnectionId: 'old', bankChosen: true }).step).toBe('bank')
+    expect(openFlow('resume', { connectionId: 'c-9', bankChosen: true }).bankStepSkipped).toBe(false)
+  })
+
+  it('Börja om after a refused poll goes back to the same BankID start', () => {
+    const started = run(openFlow('new', { bank: SEB, bankChosen: true }), { type: 'start' }, { type: 'started', result: { connection_id: 'c-1', attempt: attempt() } })
+    const again = run(started, { type: 'poll_gave_up', reason: 'refused', text: 'Borta' }, { type: 'start_over' })
+    expect(again.step).toBe('bankid')
+    expect(again.bank).toEqual(SEB)
+    expect(again.connectionId).toBeNull()
+    expect(again.bankStepSkipped).toBe(true)
+  })
+})
+
 describe('the bank step', () => {
   it('picks a bank, an affiliate and a context, and moves on only with a bank', () => {
     const noBank = flowReducer(openFlow('new'), { type: 'to_bankid' })
