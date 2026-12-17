@@ -12,6 +12,7 @@ import { Label } from '@/components/ui/label'
 import { SegmentedControl } from '@/components/ui/segmented-control'
 import { cn } from '@/lib/utils'
 import {
+  BACKGROUND_RANGE,
   CUSTOM_PALETTE_NAME_MAX,
   NEW_PALETTE_BACKGROUND,
   NEW_PALETTE_MAIN,
@@ -29,22 +30,19 @@ import './look.css'
 type Target = 'main' | 'background'
 const TARGETS = ['main', 'background'] as const
 
-/**
- * The colour field's range: saturation across, value (brightness) down. A
- * background is only ever a light tint, so its field holds just those.
- */
+/** The colour field's range: saturation across, value (brightness) down. */
 const RANGE: Record<Target, { sMax: number; vMin: number }> = {
   main: { sMax: 1, vMin: 0 },
-  background: { sMax: 0.14, vMin: 0.95 },
+  background: BACKGROUND_RANGE,
 }
 
 const clamp01 = (x: number) => Math.max(0, Math.min(1, x))
 
+/** The colours of that range, as the field draws them: white over the hue from the left, black over both from the top. */
 function fieldBackground(target: Target, hue: number): string {
-  const pure = hsvToHex([hue, 1, 1])
-  return target === 'main'
-    ? `linear-gradient(to top, #000, rgb(0 0 0 / 0)), linear-gradient(to right, #fff, rgb(255 255 255 / 0)), ${pure}`
-    : `linear-gradient(to bottom, rgb(0 0 0 / 0), rgb(0 0 0 / 0.05)), linear-gradient(to right, rgb(255 255 255 / 1), rgb(255 255 255 / 0.86)), ${pure}`
+  const { sMax, vMin } = RANGE[target]
+  const share = (n: number) => Number(n.toFixed(2))
+  return `linear-gradient(to bottom, rgb(0 0 0 / 0), rgb(0 0 0 / ${share(1 - vMin)})), linear-gradient(to right, #fff, rgb(255 255 255 / ${share(1 - sMax)})), ${hsvToHex([hue, 1, 1])}`
 }
 
 export interface PaletteMakerValues {

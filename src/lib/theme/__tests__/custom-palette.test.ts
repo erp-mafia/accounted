@@ -3,12 +3,14 @@ import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { getContrastRatio } from '@/lib/invoices/contrast-check'
 import {
+  BACKGROUND_RANGE,
   BUTTON_FILL,
   MAX_CUSTOM_PALETTES,
   NEW_PALETTE_BACKGROUND,
   NEW_PALETTE_MAIN,
   PALETTE_TOKEN_NAMES,
   READABLE_CONTRAST,
+  STATUS_TAG,
   TOKEN_VALUE_PATTERN,
   cleanPaletteName,
   customPaletteChoice,
@@ -65,6 +67,8 @@ function readings(t: PaletteTokens): [string, string, string][] {
   return out
 }
 
+const hslOf = (token: string) => token.match(/\d+/g)!.slice(0, 3).map(Number)
+
 // A fixed sequence, so a failure names inputs that reproduce.
 function seeded(seed: number) {
   let s = seed
@@ -72,6 +76,19 @@ function seeded(seed: number) {
     s = (s * 1664525 + 1013904223) % 4294967296
     return s / 4294967296
   }
+}
+
+/** The colours that say something, as text on the pages and on a tag in their own colour. */
+function statusReadings(t: PaletteTokens): [string, string, string][] {
+  return (['background', 'card'] as const).flatMap((name) =>
+    (['success', 'attn', 'destructive'] as const).flatMap((status): [string, string, string][] => {
+      const plain = paint(t[name])
+      return [
+        [`${status} on ${name}`, paint(t[status]), plain],
+        [`${status} on its own tag on ${name}`, paint(t[status]), paint(t[status], plain, STATUS_TAG)],
+      ]
+    }),
+  )
 }
 
 const EDGE_COLOURS = ['#000000', '#FFFFFF', '#FFFF00', '#00FFFF', '#FF0000', '#0000FF', '#808080', '#17140F', '#F7F5EF', '#C23B6B', '#FBF4EE', '#1F5FA8', '#7FFF00']
@@ -91,7 +108,7 @@ describe('generatePalette', () => {
         failures.push(`${main} on ${bg}: the CSS is not what the no-flash script accepts`)
       }
       for (const mode of ['light', 'dark'] as const) {
-        for (const [what, text, surface] of readings(generated[mode])) {
+        for (const [what, text, surface] of [...readings(generated[mode]), ...statusReadings(generated[mode])]) {
           const ratio = getContrastRatio(text, surface)
           if (ratio < READABLE_CONTRAST) failures.push(`${main} on ${bg}, ${mode}: ${what} is ${ratio.toFixed(2)}`)
         }
@@ -119,6 +136,49 @@ describe('generatePalette', () => {
     expect(generated.light.secondary).toBe('212 69% 39% / 0.1')
   })
 
+  it('makes a background that is a real colour the side menu, as picked, with the page a lighter shade of it', () => {
+    const { light, notes } = generatePalette('#8A0A57', '#FB89A7')
+    expect(notes).toEqual({ lightenedBackground: false, darkenedMain: false })
+    // #FB89A7 is hsl(344 93% 76%).
+    expect(light.frame).toBe('344 93% 76%')
+    const [h, s, l] = hslOf(light.background)
+    expect([h, s]).toEqual([344, 93])
+    expect(l).toBeGreaterThanOrEqual(84)
+    expect(l).toBeLessThanOrEqual(88)
+  })
+
+  it('gets stronger as the background does, without a jump, all the way across the colour field', () => {
+    for (let hue = 0; hue < 360; hue += 24) {
+      let before: { menu: number; page: number } | null = null
+      for (let s = 0; s <= BACKGROUND_RANGE.sMax; s += 0.01) {
+        const { light } = generatePalette('#8A0A57', hsvToHex([hue, s, 1]))
+        const now = { menu: hslOf(light.frame)[2], page: hslOf(light.background)[2] }
+        if (before) {
+          expect(now.menu, `menu at hue ${hue}, saturation ${s.toFixed(2)}`).toBeLessThanOrEqual(before.menu + 1)
+          expect(Math.abs(now.menu - before.menu)).toBeLessThanOrEqual(2)
+          expect(now.page, `page at hue ${hue}, saturation ${s.toFixed(2)}`).toBeLessThanOrEqual(before.page + 1)
+          expect(Math.abs(now.page - before.page)).toBeLessThanOrEqual(2)
+        }
+        expect(now.page, 'the page stays lighter than the side menu').toBeGreaterThan(now.menu)
+        before = now
+      }
+    }
+  })
+
+  it('keeps the colours that say something as good as the app has them on a light page, and darkens them on a strong one', () => {
+    const css = readFileSync(path.join(process.cwd(), 'src/app/globals.css'), 'utf8')
+    const shipped = (name: string) => [...css.matchAll(new RegExp(`^  --${name}: ([^;]+);`, 'gm'))].map((m) => m[1])
+    const { light, dark } = generatePalette('#1F5FA8', '#F4F7FB')
+    const strong = generatePalette('#8A0A57', '#FB89A7').light
+    for (const name of ['success', 'attn', 'destructive'] as const) {
+      const [h, s, l] = hslOf(shipped(name)[0])
+      expect(hslOf(light[name]).slice(0, 2)).toEqual([h, s])
+      expect(l - hslOf(light[name])[2]).toBeLessThanOrEqual(1)
+      expect(dark[name]).toBe(shipped(name)[1])
+      expect(hslOf(strong[name])[2]).toBeLessThan(hslOf(light[name])[2])
+    }
+  })
+
   it('says when it lightened a dark background or darkened a light main colour', () => {
     expect(generatePalette('#1F5FA8', '#333333').notes.lightenedBackground).toBe(true)
     expect(generatePalette('#FFD54F', '#FFFFFF').notes.darkenedMain).toBe(true)
@@ -134,14 +194,28 @@ describe('generatePalette', () => {
 describe('the ready colours', () => {
   const { main, background } = PALETTE_SWATCHES
 
-  it('read as they are, every main colour on every background', () => {
-    const moved = main.flatMap((m) =>
-      background.filter((b) => {
-        const { notes } = generatePalette(m.hex, b.hex)
-        return notes.darkenedMain || notes.lightenedBackground
-      }).map((b) => `${m.key} on ${b.key}`),
-    )
-    expect(moved).toEqual([])
+  const changed = (note: 'darkenedMain' | 'lightenedBackground', backgrounds: typeof background) =>
+    main.flatMap((m) => backgrounds.filter((b) => generatePalette(m.hex, b.hex).notes[note]).map((b) => `${m.key} on ${b.key}`))
+  const tints = background.filter((b) => hexToHsv(b.hex)[1] < 0.1)
+
+  it('are five light tints and five real colours for a background', () => {
+    expect([tints.length, background.length]).toEqual([5, 10])
+  })
+
+  it('every background has its place in the colour field, so a drag starts from the dot that was picked', () => {
+    for (const { hex } of background) {
+      const [, s, v] = hexToHsv(hex)
+      expect(s, hex).toBeLessThanOrEqual(BACKGROUND_RANGE.sMax + 0.002)
+      expect(v, hex).toBeGreaterThanOrEqual(BACKGROUND_RANGE.vMin)
+    }
+  })
+
+  it('every background stays as it is under every main colour', () => {
+    expect(changed('lightenedBackground', background)).toEqual([])
+  })
+
+  it('every main colour reads as it is on every tint', () => {
+    expect(changed('darkenedMain', tints)).toEqual([])
   })
 
   it('come back from the colour field as themselves, so the picked one keeps its check', () => {

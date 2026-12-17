@@ -1,7 +1,10 @@
 /**
- * The ready colours of the palette maker ("Make your own colours"). Every main
- * colour reads on every background here as it is (custom-palette.test.ts), so
- * a ready choice is never made darker than the dot that was picked.
+ * The ready colours of the palette maker ("Make your own colours"). The
+ * backgrounds are five light tints and five real colours. Every main colour
+ * reads on every tint as it is, and every background is kept as it is under
+ * every main colour (custom-palette.test.ts), so a ready background is never
+ * another than the dot that was picked; on a real colour, a main colour too
+ * light to read is darkened, as any other.
  */
 
 import { getContrastRatio } from '@/lib/invoices/contrast-check'
@@ -32,5 +35,10 @@ export const PALETTE_SWATCHES = {
     ['#F4F7FB', 'cool'],
     ['#F3F8F3', 'mint'],
     ['#FBF4EE', 'peach'],
+    ['#FB8EAB', 'pink'],
+    ['#FBD364', 'yellow'],
+    ['#73DEAC', 'green'],
+    ['#84CCF6', 'blue'],
+    ['#C09FF9', 'purple'],
   ]),
 }
