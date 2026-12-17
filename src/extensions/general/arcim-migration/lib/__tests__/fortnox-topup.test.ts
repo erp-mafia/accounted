@@ -27,6 +27,16 @@ vi.mock('@/lib/import/sie-jobs', async (importOriginal) => ({
   runsSIEJobs: vi.fn(),
 }))
 vi.mock('@/lib/import/sie-job-worker', () => ({ runSIEWorker: vi.fn() }))
+// A plain wrapper (not a vi.fn, which resetAllMocks would empty) that records
+// which exports were parsed, in order with the submits.
+const events: string[] = []
+vi.mock('@/lib/import/sie-parser', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/import/sie-parser')>()
+  return { ...actual, parseSIEFile: (...args: Parameters<typeof actual.parseSIEFile>) => {
+    events.push(`parse ${args[0]}`)
+    return actual.parseSIEFile(...args)
+  } }
+})
 vi.mock('@/lib/import/sie-import', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/import/sie-import')>()),
   loadMappings: vi.fn(),
@@ -141,6 +151,7 @@ const sweep = (supabase: SupabaseClient) => runFortnoxTopups({
 
 beforeEach(() => {
   vi.resetAllMocks()
+  events.length = 0
   clock = NOW
   vi.mocked(acceptsSIEJobs).mockReturnValue(true)
   vi.mocked(runsSIEJobs).mockReturnValue(true)
@@ -163,7 +174,7 @@ describe('a night of the top-up', () => {
     const { supabase, payloads } = books([settingRow('company-1')])
     const result = await sweep(supabase)
 
-    expect(fetchProviderSieFiles).toHaveBeenCalledWith('fortnox', 'token-1', undefined, { years: [2026] })
+    expect(fetchProviderSieFiles).toHaveBeenCalledWith('fortnox', 'token-1', undefined, { years: [2026], fileLimitAtSubmit: true })
     expect(submitSIEJob).toHaveBeenCalledWith(supabase, 'company-1', 'user-1', SIE_2026, expect.any(Array),
       { filename: 'fortnox-2026-11-26.se', createFiscalPeriod: false, importOpeningBalances: false,
         importTransactions: true, onExistingPeriod: 'append' },
@@ -194,9 +205,32 @@ describe('a night of the top-up', () => {
     const { supabase, payloads } = books([settingRow('company-1')])
     await sweep(supabase)
 
-    expect(vi.mocked(fetchProviderSieFiles).mock.calls.map((call) => call[3])).toEqual([{ years: [2025] }, { years: [2026] }])
+    expect(vi.mocked(fetchProviderSieFiles).mock.calls.map((call) => call[3])).toEqual([{ years: [2025], fileLimitAtSubmit: true }, { years: [2026], fileLimitAtSubmit: true }])
     expect(vi.mocked(submitSIEJob).mock.calls.map((call) => call[3])).toEqual([sie2025, SIE_2026])
     expect(finalRun(payloads)).toMatchObject({ outcome: 'added' })
+  })
+
+  it('parses each source year when the run reaches it, not every open year up front', async () => {
+    const year2025 = { ...YEAR_2026, fiscalPeriodId: 'p-2025', name: '2025', start: '2025-01-01', end: '2025-12-31', baseImportId: 'base-2025',
+      sourceYear: { start: '2025-01-01', end: '2025-12-31' } }
+    const sie2025 = SIE_2026.replaceAll('2026', '2025')
+    vi.mocked(appendableSIEYears).mockResolvedValue([year2025, YEAR_2026])
+    vi.mocked(fetchProviderSieFiles).mockImplementation(async (_provider, _token, _company, opts) => {
+      const year = opts!.years![0]
+      return { files: [{ fiscalYear: year, rawContent: year === 2025 ? sie2025 : SIE_2026 }], failedYears: [], sourceYears: [], omittedYears: [] }
+    })
+    vi.mocked(submitSIEJob).mockImplementation(async (_supabase, _company, _user, raw) => {
+      events.push(`submit ${raw}`)
+      return { id: 'import-1', job_state: 'queued' } as never
+    })
+    const { supabase } = books([settingRow('company-1')])
+    await sweep(supabase)
+
+    const at = (event: string) => events.indexOf(event)
+    expect(at(`submit ${sie2025}`)).toBeGreaterThan(-1)
+    // 2026 is parsed only after 2025 went to the import: one parsed ledger at a time.
+    expect(at(`parse ${SIE_2026}`)).toBeGreaterThan(at(`submit ${sie2025}`))
+    expect(events.filter((event) => event === `parse ${sie2025}`)).toHaveLength(1)
   })
 
   it('appends the years before one too large for a fetch, then stops on that year without fetching the rest', async () => {
@@ -213,7 +247,7 @@ describe('a night of the top-up', () => {
     const { supabase, payloads } = books([settingRow('company-1')])
     await sweep(supabase)
 
-    expect(vi.mocked(fetchProviderSieFiles).mock.calls.map((call) => call[3])).toEqual([{ years: [2024] }, { years: [2025] }])
+    expect(vi.mocked(fetchProviderSieFiles).mock.calls.map((call) => call[3])).toEqual([{ years: [2024], fileLimitAtSubmit: true }, { years: [2025], fileLimitAtSubmit: true }])
     expect(vi.mocked(submitSIEJob).mock.calls.map((call) => call[3])).toEqual([sie2024])
     expect(finalRun(payloads)).toMatchObject({ outcome: 'stopped', added: 3, reason: expect.objectContaining({ code: 'FORTNOX_TOPUP_SIE_TOO_LARGE' }) })
   })
@@ -333,7 +367,7 @@ describe('a night of the top-up', () => {
     const { supabase, payloads } = books([settingRow('company-1')])
     await sweep(supabase)
     expect(resolveConsent).toHaveBeenLastCalledWith('company-1', 'consent-1', { rejectedAccessToken: 'old' })
-    expect(fetchProviderSieFiles).toHaveBeenLastCalledWith('fortnox', 'new', undefined, { years: [2026] })
+    expect(fetchProviderSieFiles).toHaveBeenLastCalledWith('fortnox', 'new', undefined, { years: [2026], fileLimitAtSubmit: true })
     expect(finalRun(payloads)).toMatchObject({ outcome: 'added', added: 3 })
   })
 

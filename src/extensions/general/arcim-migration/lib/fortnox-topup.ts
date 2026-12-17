@@ -433,7 +433,7 @@ async function fetchFortnoxYears(companyId: string, consentId: string, years: nu
     for (const year of years) {
       let fetched: Awaited<ReturnType<typeof fetchProviderSieFiles>>
       try {
-        fetched = await fetchProviderSieFiles('fortnox', accessToken, providerCompanyId, { years: [year] })
+        fetched = await fetchProviderSieFiles('fortnox', accessToken, providerCompanyId, { years: [year], fileLimitAtSubmit: true })
       } catch (error) {
         if (!(error instanceof SieRequestLimitError || error instanceof ResponseByteLimitExceeded)) throw error
         tooLarge = { year, error }
@@ -637,12 +637,23 @@ async function topUpCompany(worker: Worker, candidate: Candidate, startedAt: str
     // deadline on the clock the execution budget keeps.
     const fetched = await withExecutionDeadline(Date.now() + (until - now()) - IMPORT_RESERVE_MS, 'fortnox-topup',
       () => fetchFortnoxYears(companyId, setting.consentId, selection))
-    const files = fetched.files.map((file) => ({ raw: file.rawContent, parsed: parseSIEFile(file.rawContent) }))
+    // Parsed one source year at a time, when the run reaches it: a parsed
+    // ledger is many times its file, and several open years must not be
+    // resident together. Local periods sharing a source year share the parse.
+    let parsedSource: { year: number; files: { raw: string; parsed: ReturnType<typeof parseSIEFile> }[] } | null = null
+    const filesFor = (sourceYear: number) => {
+      if (parsedSource?.year !== sourceYear) {
+        parsedSource = null // the previous year's parse can go before the next is built
+        parsedSource = { year: sourceYear, files: fetched.files.filter((file) => file.fiscalYear === sourceYear)
+          .map((file) => ({ raw: file.rawContent, parsed: parseSIEFile(file.rawContent) })) }
+      }
+      return parsedSource.files
+    }
     const stored = await loadMappings(supabase, companyId)
     for (const year of years) {
       // The years before an oversized one are in; from it on nothing was fetched.
       if (fetched.tooLarge && sourceSelectionYear(year) >= fetched.tooLarge.year) throw fetched.tooLarge.error
-      const found = fileForYear(year, files)
+      const found = fileForYear(year, filesFor(sourceSelectionYear(year)))
       const file = withoutSourceVouchers(found.raw, found.parsed, await reversedFortnoxVouchers(supabase, companyId, year), year.name)
       skippedReversed += file.dropped
       // Switched off or changed since the run began: nothing more is booked.

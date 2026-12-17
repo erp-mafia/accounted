@@ -220,7 +220,19 @@ export async function fetchProviderSieFiles(
   provider: ProviderName,
   accessToken: string,
   providerCompanyId: string | undefined,
-  opts?: { latestOnly?: boolean; years?: number[]; stopAtByteLimit?: boolean; skipYears?: readonly number[] },
+  opts?: {
+    latestOnly?: boolean
+    years?: number[]
+    stopAtByteLimit?: boolean
+    skipYears?: readonly number[]
+    /**
+     * The caller filters each export before it submits it, and the submit
+     * holds what is left to the import's file limit (the Fortnox top-up drops
+     * the vouchers already reversed here). The request's byte limit still
+     * bounds every export.
+     */
+    fileLimitAtSubmit?: boolean
+  },
 ): Promise<ProviderSieFetchResult> {
   checkExecutionBudget()
   if (opts?.years && new Set(opts.years).size > MAX_SELECTED_FISCAL_YEARS) throw new SieRequestLimitError('years', MAX_SELECTED_FISCAL_YEARS)
@@ -287,7 +299,7 @@ export async function fetchProviderSieFiles(
       if (rawContent) {
         const bytes = Buffer.byteLength(rawContent, 'utf8')
         totalBytes += bytes
-        if (bytes > SIE_REQUEST_LIMITS.fileBytes) throw new SieRequestLimitError('bytes', SIE_REQUEST_LIMITS.fileBytes)
+        if (!opts?.fileLimitAtSubmit && bytes > SIE_REQUEST_LIMITS.fileBytes) throw new SieRequestLimitError('bytes', SIE_REQUEST_LIMITS.fileBytes)
         if (totalBytes > SIE_REQUEST_LIMITS.bytes) throw new SieRequestLimitError('bytes', SIE_REQUEST_LIMITS.bytes)
         files.push({ fiscalYear: fy.year, rawContent })
       } else {
@@ -338,7 +350,12 @@ export async function fetchProviderSieFiles(
 
   files.sort((a, b) => a.fiscalYear - b.fiscalYear)
   if (byteLimited || timeLimited) {
-    const fits = new Set(files.map((f) => f.fiscalYear))
+    // The selection names start years: a year fits only when every period
+    // that starts in it was fetched (a short year and the next can share one).
+    const fetchedPeriods = new Map<number, number>()
+    for (const f of files) fetchedPeriods.set(f.fiscalYear, (fetchedPeriods.get(f.fiscalYear) ?? 0) + 1)
+    const fits = new Set(allowedYears.map((fy) => fy.year)
+      .filter((year) => fetchedPeriods.get(year) === allowedYears.filter((fy) => fy.year === year).length))
     sourceYears = sourceYears.map((fy) => ({ ...fy, inDefaultSelection: fits.has(fy.year) }))
     return { files, availableYears, sourceYears, failedYears, omittedYears, ...(byteLimited ? { byteLimited } : { timeLimited }) }
   }
