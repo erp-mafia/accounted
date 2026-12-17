@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react'
-import { customPaletteCss, customPaletteOf, generatePalette, readCustomPalettes, type CustomPalette } from './custom-palette'
+import { customPaletteCss, customPaletteOf, generatePalette, inOrderMade, readCustomPalettes, type CustomPalette } from './custom-palette'
 import { putPalette } from './palette-page'
 import {
   CUSTOM_PALETTES_STORAGE_KEY,
@@ -13,7 +13,7 @@ import {
 export interface PaletteState {
   /** The chosen palette: always a shipped one or a palette in `customPalettes`. */
   palette: PaletteChoice
-  /** The palettes this person made, on this device. */
+  /** The palettes this person made, in the order they were made. */
   customPalettes: CustomPalette[]
 }
 
@@ -82,7 +82,7 @@ function hold(state: PaletteState): void {
   showChosenPalette()
 }
 
-/** Chooses a palette. The one already chosen is put on the page again, should the page have missed it. */
+/** Chooses a palette in this browser. The one already chosen is put on the page again, should the page have missed it. */
 export function setPalette(choice: PaletteChoice): void {
   const { customPalettes } = getPaletteState()
   const palette = resolveChoice(choice, customPalettes)
@@ -91,15 +91,33 @@ export function setPalette(choice: PaletteChoice): void {
 }
 
 /**
- * Changes the palettes this person made (add, change, remove, undo), from the
+ * Changes the palettes in this browser (add, change, remove, undo), from the
  * list as it is now, another tab's changes included, and, given `choose`,
  * chooses that palette in the same change. When the chosen palette is no
  * longer in the list, the default is chosen.
  */
 export function changeCustomPalettes(change: (now: CustomPalette[]) => CustomPalette[], choose?: PaletteChoice): void {
   const now = getPaletteState()
-  const customPalettes = change(now.customPalettes)
-  const palette = resolveChoice(choose ?? now.palette, customPalettes)
+  store(choose ?? now.palette, inOrderMade(change(now.customPalettes)))
+}
+
+/** Puts another state in place of this one, when it is another (the account's look, account-look.ts). */
+export function replacePaletteState(next: PaletteState): void {
+  const now = getPaletteState()
+  const same = JSON.stringify(now.customPalettes) === JSON.stringify(next.customPalettes) && now.palette === resolveChoice(next.palette, next.customPalettes)
+  if (!same) store(next.palette, next.customPalettes)
+}
+
+/** Whether the next load would show the same: storage took the state, or never had to. */
+export function isPaletteStateStored(): boolean {
+  const { palette, customPalettes } = getPaletteState()
+  const { choice, list } = stored()
+  const listed = readCustomPalettes(list)
+  return JSON.stringify(listed) === JSON.stringify(customPalettes) && resolveChoice(choice, listed) === palette
+}
+
+function store(choice: PaletteChoice, customPalettes: CustomPalette[]): void {
+  const palette = resolveChoice(choice, customPalettes)
   save(CUSTOM_PALETTES_STORAGE_KEY, JSON.stringify(customPalettes))
   saveChoice(palette)
   hold({ palette, customPalettes })
@@ -114,7 +132,7 @@ function subscribe(onChange: () => void): () => void {
   }
 }
 
-/** The chosen palette and the palettes this person made, kept current. Change them with setPalette and changeCustomPalettes. */
+/** The chosen palette and the palettes this person made, kept current. Change them through account-look.ts, which saves them too. */
 export function usePaletteState(): PaletteState {
   return useSyncExternalStore(subscribe, getPaletteState, () => NOTHING_CHOSEN)
 }

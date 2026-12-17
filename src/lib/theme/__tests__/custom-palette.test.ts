@@ -187,17 +187,24 @@ describe('colour codes', () => {
 })
 
 describe('stored palettes', () => {
-  const good = { id: 'ab12cd34', name: 'Studio Malm', main: '#1f5fa8', background: 'FBF4EE' }
+  const good = { id: 'ab12cd34', name: 'Studio Malm', main: '#1f5fa8', background: 'FBF4EE', at: 1797500000000 }
 
   it('reads valid entries and writes their colour codes the one way', () => {
     expect(readCustomPalettes(JSON.stringify([good]))).toEqual([
-      { id: 'ab12cd34', name: 'Studio Malm', main: '#1F5FA8', background: '#FBF4EE' },
+      { id: 'ab12cd34', name: 'Studio Malm', main: '#1F5FA8', background: '#FBF4EE', at: 1797500000000 },
     ])
   })
 
   it('reads back every palette that was stored, also more than the maker lets a person make', () => {
-    const many = Array.from({ length: MAX_CUSTOM_PALETTES + 3 }, (_, i) => ({ ...good, id: `p${i}` }))
+    const many = Array.from({ length: MAX_CUSTOM_PALETTES + 3 }, (_, i) => ({ ...good, id: `p${i}`, at: i }))
     expect(readCustomPalettes(JSON.stringify(many)).map((p) => p.id)).toEqual(many.map((p) => p.id))
+  })
+
+  it('puts them in the order they were made; one without a time, by its place and before the rest', () => {
+    const { at: _at, ...old } = good
+    const list = [{ ...good, id: 'b2', at: 1797500000002 }, { ...old, id: 'a1' }, { ...old, id: 'a2' }, { ...good, id: 'b1', at: 1797500000001 }]
+    expect(readCustomPalettes(JSON.stringify(list)).map((p) => p.id)).toEqual(['a1', 'a2', 'b1', 'b2'])
+    for (const at of [-1, 1.5, 'soon', null]) expect(readCustomPalettes(JSON.stringify([{ ...good, at }]))[0].at).toBe(0)
   })
 
   it('drops what it cannot read and the second of a repeated id', () => {

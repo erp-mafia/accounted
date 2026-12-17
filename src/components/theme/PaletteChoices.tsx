@@ -1,6 +1,6 @@
 'use client'
 
-import { useId, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type MouseEvent } from 'react'
+import { useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type MouseEvent } from 'react'
 import { useTranslations } from 'next-intl'
 import { useTheme } from 'next-themes'
 import { CheckIcon, PencilIcon } from '@/components/icons'
@@ -11,19 +11,20 @@ import {
   cleanPaletteName,
   customPaletteChoice,
   generatePalette,
-  newCustomPaletteId,
+  newCustomPalette,
   nextPaletteName,
   paletteStyle,
   type CustomPalette,
 } from '@/lib/theme/custom-palette'
-import { changeCustomPalettes, setPalette, usePaletteState } from '@/lib/theme/palette-store'
+import { changePalettes, choosePalette, settleLook } from '@/lib/theme/account-look'
+import { usePaletteState } from '@/lib/theme/palette-store'
 import { PALETTE_VALUES, type PaletteChoice } from '@/lib/theme/palettes'
+import { useLookAccount } from './AccountLookProvider'
 import { PaletteMakerDialog, type PaletteMakerValues } from './PaletteMakerDialog'
 import './look.css'
 
 interface Removed {
   palette: CustomPalette
-  index: number
   wasChosen: boolean
 }
 
@@ -34,26 +35,34 @@ const noSubscription = () => () => {}
  * made, each a tile drawn in its own colours, then "Make your own colours".
  * A tile a person made has Change, which opens the maker on it (Remove is
  * there, with an undo here after). Picking applies at once, everywhere, as
- * the palette has always done. Shared by the onboarding Your look step and
- * Settings > Appearance. Drawn unseen until the browser's own choice is known
- * (it lives in this device's storage), so no wrong tile shows as chosen.
+ * the palette has always done, and is saved on the person's account. Shared
+ * by the onboarding Your look step and Settings > Appearance. Drawn unseen until the browser's own choice is known
+ * (its copy is in this browser's storage), so no wrong tile shows as chosen.
  */
-export function PaletteChoices({
-  'aria-label': ariaLabel,
-  companyName,
-  className,
-}: {
+export function PaletteChoices(props: PaletteChoicesProps) {
+  // Another person can sign in from another tab: what was being made, or could be undone, was the last one's.
+  return <Choices key={useLookAccount()?.owner} {...props} />
+}
+
+interface PaletteChoicesProps {
   'aria-label': string
   /** Shown in the maker's picture of the app. */
   companyName?: string
   className?: string
-}) {
+}
+
+function Choices({
+  'aria-label': ariaLabel,
+  companyName,
+  className,
+}: PaletteChoicesProps) {
   const t = useTranslations('look')
   const tSettings = useTranslations('settings')
   const tCommon = useTranslations('common')
   const mounted = useSyncExternalStore(noSubscription, () => true, () => false)
   const { resolvedTheme } = useTheme()
   const dark = resolvedTheme === 'dark'
+  const account = useLookAccount()
   const { palette, customPalettes } = usePaletteState()
   const ids = useId()
   const [maker, setMaker] = useState<{ open: boolean; editing: CustomPalette | null }>({ open: false, editing: null })
@@ -63,6 +72,11 @@ export function PaletteChoices({
   // Where the focus goes when the maker closes: back to the button that
   // opened it, unless a save or a removal says otherwise.
   const focusAfterClose = useRef<(() => void) | null>(null)
+
+  // Before the first paint: this person's palettes, never those of the last one here.
+  useLayoutEffect(() => {
+    if (account) void settleLook(account)
+  }, [account])
 
   // A palette a person made, drawn in its own colours for the mode on screen.
   const customStyles = useMemo(
@@ -86,7 +100,7 @@ export function PaletteChoices({
     event.preventDefault()
     const at = choices.findIndex((c) => c.choice === palette)
     const next = choices[(at + dir + choices.length) % choices.length].choice
-    setPalette(next)
+    choosePalette(next)
     focusTile(next)
   }
 
@@ -101,10 +115,10 @@ export function PaletteChoices({
   }
 
   function save(values: PaletteMakerValues) {
-    const id = maker.editing?.id ?? newCustomPaletteId(customPalettes)
-    const entry = { ...values, id, name: cleanPaletteName(values.name) || defaultName }
+    const { id, at } = maker.editing ?? newCustomPalette(customPalettes)
+    const entry = { ...values, id, at, name: cleanPaletteName(values.name) || defaultName }
     // Added when the list does not have it: a new one, or one removed in another tab while it was changed here.
-    changeCustomPalettes(
+    changePalettes(
       (now) => (now.some((p) => p.id === id) ? now.map((p) => (p.id === id ? entry : p)) : [...now, entry]),
       customPaletteChoice(id),
     )
@@ -116,11 +130,11 @@ export function PaletteChoices({
   function remove() {
     const editing = maker.editing
     if (!editing) return
-    const index = customPalettes.findIndex((p) => p.id === editing.id)
+    const current = customPalettes.find((p) => p.id === editing.id)
     // Not in the list: another tab has removed it already, and there is nothing to undo here.
-    if (index >= 0) {
-      setRemoved({ palette: customPalettes[index], index, wasChosen: palette === customPaletteChoice(editing.id) })
-      changeCustomPalettes((now) => now.filter((p) => p.id !== editing.id))
+    if (current) {
+      setRemoved({ palette: current, wasChosen: palette === customPaletteChoice(editing.id) })
+      changePalettes((now) => now.filter((p) => p.id !== editing.id))
       focusAfterClose.current = () => noteRef.current?.querySelector<HTMLButtonElement>('button')?.focus()
     }
     setMaker((m) => ({ ...m, open: false }))
@@ -129,12 +143,9 @@ export function PaletteChoices({
   function undo() {
     if (!removed) return
     const choice = customPaletteChoice(removed.palette.id)
-    changeCustomPalettes(
+    changePalettes(
       // Saved again from another tab meanwhile: that one stays.
-      (now) =>
-        now.some((p) => p.id === removed.palette.id)
-          ? now
-          : [...now.slice(0, removed.index), removed.palette, ...now.slice(removed.index)],
+      (now) => (now.some((p) => p.id === removed.palette.id) ? now : [...now, removed.palette]),
       removed.wasChosen ? choice : undefined,
     )
     setRemoved(null)
@@ -162,7 +173,7 @@ export function PaletteChoices({
                 tabIndex={chosen ? 0 : -1}
                 data-palette-choice={choice}
                 className="lk-tile lk-pal"
-                onClick={() => setPalette(choice)}
+                onClick={() => choosePalette(choice)}
               >
                 <span className="lk-plate" aria-hidden="true">
                   <CheckIcon className="size-3.5" strokeWidth={2.5} />
