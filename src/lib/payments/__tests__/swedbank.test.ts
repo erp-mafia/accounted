@@ -125,7 +125,7 @@ describe('swedbankIso2PaysPayee', () => {
 
 describe('swedbankClearingMissesFifthDigit', () => {
   it('is a four-digit clearing starting with 8, paid from a bank Swedbank names as taking all five digits', () => {
-    for (const bic of ['HANDSESS', 'NDEASESS', 'ESSESESS', 'ELLFSESS', 'handsess', 'ESSESESSXXX']) {
+    for (const bic of ['HANDSESS', 'NDEASESS', 'ESSESESS', 'ELLFSESS', 'SWEDSESS', 'handsess', 'ESSESESSXXX']) {
       expect(swedbankClearingMissesFifthDigit('8327', '1234567890', bic), bic).toBe(true)
     }
     expect(swedbankClearingMissesFifthDigit(' 83-27 ', '123 456 789', 'HANDSESS')).toBe(true)
@@ -136,8 +136,8 @@ describe('swedbankClearingMissesFifthDigit', () => {
     expect(swedbankClearingMissesFifthDigit('8327-9', '1234567890', 'HANDSESS')).toBe(false)
     expect(swedbankClearingMissesFifthDigit('6000', '1234567890', 'HANDSESS')).toBe(false)
     expect(swedbankClearingMissesFifthDigit('7000', '1234567890', 'NDEASESS')).toBe(false)
-    // Danske Bank takes the first four digits; Swedbank and the rest are not judged.
-    for (const bic of ['DABASESX', 'SWEDSESS', 'LUNADK2B', null, '']) {
+    // Danske Bank takes the first four digits; the rest are not judged.
+    for (const bic of ['DABASESX', 'LUNADK2B', null, '']) {
       expect(swedbankClearingMissesFifthDigit('8327', '1234567890', bic), String(bic)).toBe(false)
     }
     expect(swedbankClearingMissesFifthDigit(null, '1234567890', 'HANDSESS')).toBe(false)
@@ -145,7 +145,19 @@ describe('swedbankClearingMissesFifthDigit', () => {
     expect(swedbankClearingMissesFifthDigit('8327', '9123456789', 'HANDSESS')).toBe(false)
     expect(swedbankClearingMissesFifthDigit('8327', '9-123 456 789', 'ESSESESS')).toBe(false)
     // Typed with the clearing repeated in front: the account itself still leads with the fifth digit.
-    expect(swedbankClearingMissesFifthDigit('8327', '83279123456', 'HANDSESS')).toBe(false)
+    expect(swedbankClearingMissesFifthDigit('8327', '83279123455', 'HANDSESS')).toBe(false)
     expect(swedbankClearingMissesFifthDigit('8327', '83271234567', 'HANDSESS')).toBe(true)
+  })
+
+  it('tells an account that happens to start with the fifth digit from one that carries it, by the check digit', () => {
+    // 9123456783 passes mod 10 as it stands: it is the whole account, and 8327 still misses its 9.
+    for (const bic of ['SWEDSESS', 'HANDSESS']) {
+      expect(swedbankClearingMissesFifthDigit('8327', '9123456783', bic), bic).toBe(true)
+      expect(swedbankClearingMissesFifthDigit('83279', '9123456783', bic), bic).toBe(false)
+      // 123456782 passes without the leading 9: the 9 is the clearing's.
+      expect(swedbankClearingMissesFifthDigit('8327', '9123456782', bic), bic).toBe(false)
+    }
+    // A fifth digit of 0 reads the same either way: the account is the same number with or without it.
+    expect(swedbankClearingMissesFifthDigit('8303', '0123456782', 'SWEDSESS')).toBe(false)
   })
 })

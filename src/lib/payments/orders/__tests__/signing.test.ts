@@ -494,12 +494,16 @@ describe('startPaymentSigning', () => {
     )
   })
 
-  it('fails, before anything reaches the bank, a payment to a Swedbank clearing that misses the fifth digit its paying bank needs', async () => {
+  it.each([
     // Handelsbanken refused a salary to an 8xxx clearing with four digits; the same account with all five went through.
+    ['Handelsbanken', 'HANDSESS', '1234567890'],
+    // So did Swedbank, at the start of the signing and without a reason, for an account that starts with the missing digit.
+    ['Swedbank, to an account that starts with that digit', 'SWEDSESS', '9123456783'],
+  ])('fails, before anything reaches the bank, a payment to a Swedbank clearing that misses the fifth digit its paying bank needs: %s', async (_name, payerBic, account) => {
     const provider = fakeProvider()
     registerPaymentInitiationProvider(provider)
     const single = batch({ signing_target: 'payment', order_count: 1 })
-    const payee = { payee_type: 'bank_account' as const, payee_bankgiro: null, payee_clearing: '8327', payee_account: '1234567890', reference_type: 'message' as const, reference: 'Lön 2026-10' }
+    const payee = { payee_type: 'bank_account' as const, payee_bankgiro: null, payee_clearing: '8327', payee_account: account, reference_type: 'message' as const, reference: 'Lön 2026-10', debtor_snapshot: { ...order('o1').debtor_snapshot, bic: payerBic } }
     const refused = claimedOrder('o1', { ...payee, status: 'failed' })
     db.setTable('payment_orders', [
       { data: [order('o1', payee)] }, // preview
@@ -541,7 +545,7 @@ describe('startPaymentSigning', () => {
 
   it.each([
     ['a Swedbank clearing with all five digits', '83279', 'ESSESESS'],
-    ['a four-digit Swedbank clearing from a bank Swedbank does not name as needing all five', '8327', 'SWEDSESS'],
+    ['a four-digit Swedbank clearing from a bank that takes the first four', '8327', 'DABASESX'],
     ['a four-digit clearing of another bank', '6000', 'ESSESESS'],
   ])('sends %s to the bank as it is', async (_name, clearing, payerBic) => {
     const provider = fakeProvider({ createPayment: vi.fn().mockRejectedValue(new PaymentProviderError('busy', 'RATE_LIMITED', true, 429)) })
