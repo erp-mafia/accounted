@@ -2356,7 +2356,14 @@ export interface BulkBookInboxInput {
 export interface BulkBookInboxResult {
   booked: Array<{ item_id: string; transaction_id: string; journal_entry_id: string | null }>
   /** `warning` rides with reason filed_vat_period: what the person is asked to confirm. */
-  skipped: Array<{ item_id: string; reason: string; detail?: string; warning?: VoucherWarning }>
+  skipped: Array<{
+    item_id: string
+    reason: string
+    detail?: string
+    warning?: VoucherWarning
+    /** A verifikat this item posted that stands, tied to neither its bank row nor its underlag. */
+    standing_journal_entry_id?: string
+  }>
 }
 
 /**
@@ -2606,7 +2613,13 @@ export async function bulkBookMatchedInboxItems(
           : result.status === 409 ? 'already_booked_or_duplicate'
           : result.status === 400 ? 'no_account_mapping'
           : 'error'
-      skipped.push({ item_id: itemId, reason, detail: result.error })
+      const standing = result.errorCode === 'VOUCHER_POSTED_NOT_LINKED' ? result.data?.journal_entry_id : undefined
+      skipped.push({
+        item_id: itemId,
+        reason,
+        detail: result.error,
+        ...(typeof standing === 'string' ? { standing_journal_entry_id: standing } : {}),
+      })
       continue
     }
 

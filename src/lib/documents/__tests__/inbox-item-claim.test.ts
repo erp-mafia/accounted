@@ -69,6 +69,14 @@ describe('claimInboxItemForEntry', () => {
     expect(await claimInboxItemForEntry(sb, COMPANY, 'item-1', 'je-1')).toEqual({ status: 'claimed' })
   })
 
+  it('is not won when the item names this verifikat without the bank row settled with it', async () => {
+    const { sb, enqueue } = client()
+    enqueue({ data: [] })
+    enqueue({ data: { created_journal_entry_id: 'je-1', matched_transaction_id: null } })
+    const claim = await claimInboxItemForEntry(sb, COMPANY, 'item-1', 'je-1', { also: { matched_transaction_id: 'tx-1' } })
+    expect(claim.status).toBe('unsettled')
+  })
+
   it('a stale pointer the door may replace holds nothing', async () => {
     const { sb, enqueue } = client()
     enqueue({ data: [] })

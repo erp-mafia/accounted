@@ -168,14 +168,13 @@ export type RegisterExpenseClaimResult =
         | 'CLAIM_INSERT_FAILED'
         | 'COMPANY_NOT_FOUND'
         | 'LINK_WRITE_FAILED'
-        /** The claim and its verifikat stand, but the underlag is not theirs; journal_entry_id names it. */
-        | 'INBOX_ITEM_NOT_SETTLED'
         | 'INBOX_ITEM_NOT_FOUND'
         | 'INBOX_ITEM_BOOKED'
         | 'INBOX_ITEM_PAIR_BOOKED'
       detail?: string
-      journal_entry_id?: string
     }
+  /** The claim and its verifikat stand, but their underlag was not settled on them. */
+  | { ok: false; code: 'INBOX_ITEM_NOT_SETTLED'; claim: ExpenseClaimRow; detail?: string }
 
 export type RegisterExpenseClaimFailure = Extract<RegisterExpenseClaimResult, { ok: false }>
 
@@ -664,7 +663,7 @@ export async function registerExpenseClaim(
       return {
         ok: false,
         code: 'INBOX_ITEM_NOT_SETTLED',
-        journal_entry_id: journalEntryId,
+        claim: { ...(claim as ExpenseClaimRow), journal_entry_id: journalEntryId },
         detail: `claim ${claim.id} posted as entry ${journalEntryId}, its inbox item was not settled: ${itemClaim.error.message}`,
       }
     }
@@ -693,7 +692,7 @@ export async function registerExpenseClaim(
           return {
             ok: false,
             code: 'INBOX_ITEM_NOT_SETTLED',
-            journal_entry_id: journalEntryId,
+            claim: { ...(claim as ExpenseClaimRow), journal_entry_id: journalEntryId },
             detail: `claim ${claim.id} posted as entry ${journalEntryId}, its inbox item was not won and the claim could not be removed`,
           }
         }

@@ -1416,7 +1416,7 @@ describe('POST /api/supplier-invoices', () => {
   it('never says the invoice could not be created when it, its claim and the verifikat stand', async () => {
     stubRegistration({ invoice: makeSupplierInvoice({ id: 'si-priv-7', status: 'paid' }), arrival: 18 })
     setTable('companies', { data: { entity_type: 'aktiebolag' } })
-    mockRegisterExpenseClaim.mockResolvedValue({ ok: false, code: 'INBOX_ITEM_NOT_SETTLED', journal_entry_id: 'je-claim', detail: 'x' })
+    mockRegisterExpenseClaim.mockResolvedValue({ ok: false, code: 'INBOX_ITEM_NOT_SETTLED', claim: { ...claimOk().claim, journal_entry_id: 'je-claim' }, detail: 'x' })
 
     const response = await POST(createMockRequest('/api/supplier-invoices', { method: 'POST', body: privatelyPaidBody() }))
     const { status, body } = await parseJsonResponse<{ error: { code: string; details?: unknown } }>(response)
@@ -1424,6 +1424,9 @@ describe('POST /api/supplier-invoices', () => {
     expect(status).toBe(409)
     expect(body.error).toMatchObject({ code: 'VOUCHER_POSTED_NOT_LINKED', details: { journal_entry_id: 'je-claim' } })
     expect(findCall('supplier_invoices', 'delete')).toBeUndefined()
+    // Tied to its payment all the same: a later storno of the utlägg reopens it.
+    expect(findCalls('supplier_invoices', 'update')).toContainEqual([{ payment_journal_entry_id: 'je-claim' }])
+    expect(findCall('supplier_invoice_payments', 'insert')).toBeDefined()
   })
 
   it('a posted-but-unlinked claim is never rolled back: the verifikat is immutable', async () => {

@@ -494,7 +494,7 @@ describe('registerExpenseClaim', () => {
 
     const result = await registerExpenseClaim(sb, COMPANY, USER, INBOX_CLAIM_INPUT)
 
-    expect(result).toMatchObject({ ok: false, code: 'INBOX_ITEM_NOT_SETTLED', journal_entry_id: 'je-1' })
+    expect(result).toMatchObject({ ok: false, code: 'INBOX_ITEM_NOT_SETTLED', claim: { journal_entry_id: 'je-1' } })
     expect(reverseEntryMock).not.toHaveBeenCalled()
     expect(findCall('expense_claims', 'delete')).toBeUndefined()
   })
@@ -513,7 +513,7 @@ describe('registerExpenseClaim', () => {
 
     const result = await registerExpenseClaim(sb, COMPANY, USER, INBOX_CLAIM_INPUT)
 
-    expect(result).toMatchObject({ ok: false, code: 'INBOX_ITEM_NOT_SETTLED', journal_entry_id: 'je-1' })
+    expect(result).toMatchObject({ ok: false, code: 'INBOX_ITEM_NOT_SETTLED', claim: { journal_entry_id: 'je-1' } })
     expect(findCall('expense_claims', 'delete')).toBeUndefined()
   })
 

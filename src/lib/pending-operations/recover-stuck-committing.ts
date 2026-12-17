@@ -29,7 +29,7 @@
  *    some pairs linked and some not goes to terminal 'failed_partial', with
  *    how many are linked and the pairs that are not. Calling it 'unknown'
  *    said nothing posted while most of the batch had. The same for a
- *    create_voucher whose verifikat stands without its underlag: it names
+ *    create_voucher whose verifikat stands without its document: it names
  *    the verifikat.
  *
  *  - Rows with no detectable evidence go to terminal 'unknown'. NEVER back to
@@ -68,7 +68,6 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { createLogger, type Logger } from '@/lib/logger'
 import { readStagedPairsLinked, stagedMatchPairs } from '@/lib/reconciliation/approval-batch'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
-import { SPENT_ENTRY_STATUSES } from '@/lib/documents/inbox-item-state'
 import { roundOre } from '@/lib/money'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { emitProposalsResolved } from './events'
@@ -116,10 +115,11 @@ export interface VoucherPosted {
   journalEntryId: string
 }
 
-/** A verifikat the sweep can name. */
+/** A verifikat the sweep can name. `matches`: it carries what the operation was staged with. */
 export interface NamedEntry {
   id: string
   voucher: string
+  matches?: true
 }
 
 /**
@@ -131,7 +131,6 @@ export interface PartialEvidence {
   evidence:
     | 'reconciliation_pairs_partly_linked'
     | 'voucher_posted_underlag_not_linked'
-    | 'voucher_posted_underlag_booked_elsewhere'
     | 'voucher_posted_then_reversed'
   message: string
   detail: Record<string, unknown>
@@ -174,13 +173,13 @@ export interface RecoverySummary {
  *  - reconciliation_match: every staged pair stands linked as staged
  *    (readStagedPairsLinked). Some of them, and the batch was cut off part
  *    way: PartialEvidence naming the pairs that are not. None: null.
- *  - create_voucher: a verifikat with the staged date, text and lines was
- *    posted while the approval ran and no other operation names it. With an
- *    inbox item, the item must point at it and its document be linked to it;
- *    when not, or the verifikat was reversed, PartialEvidence names the
- *    verifikat and what to do. Two or more that fit and no pointer to tell
- *    them apart: null. An opening balance: null, as its year may not point at
- *    it yet; the note names it.
+ *  - create_voucher with an inbox item: the item points at a verifikat that
+ *    was posted while the approval ran and carries the staged date, text and
+ *    lines. Reversed since, or without its document: PartialEvidence naming
+ *    the verifikat and what to do. Without that pointer nothing says whose the
+ *    verifikat is (the same voucher can be booked by hand, or by a second
+ *    proposal), so the row is 'unknown' and its note names the verifikat that
+ *    matches.
  *
  * Everything else returns null by design: the other create_* ops don't know the id of
  * the row they would have created, and state-flag types (period locks,
@@ -299,7 +298,7 @@ interface EntryOfRun {
  * The verifikat that took a number in the company while the approval could
  * still run (its claim is the row's updated_at), except those another
  * operation names as its own: in a bulk approval each verifikat belongs to
- * one operation. Throws on a failed read, so the row waits for the next run.
+ * one operation. A link operation names a verifikat it did not post. Throws on a failed read, so the row waits for the next run.
  */
 async function entriesPostedDuringRun(supabase: SupabaseClient, row: StuckCommittingRow): Promise<EntryOfRun[]> {
   const until = new Date(new Date(row.updated_at).getTime() + COMMIT_RUN_MINUTES * 60_000).toISOString()
@@ -318,17 +317,17 @@ async function entriesPostedDuringRun(supabase: SupabaseClient, row: StuckCommit
   )
   if (entries.length === 0) return []
 
-  const others = await fetchAllRows<{ id: string; booked: string | null; posted: string | null }>(({ from, to }) =>
+  const others = await fetchAllRows<{ id: string; operation_type: string; booked: string | null; posted: string | null }>(({ from, to }) =>
     supabase
       .from('pending_operations')
-      .select('id, booked:result_data->>journal_entry_id, posted:result_data->posted_ids->>journal_entry_id')
+      .select('id, operation_type, booked:result_data->>journal_entry_id, posted:result_data->posted_ids->>journal_entry_id')
       .eq('company_id', row.company_id)
       .neq('id', row.id)
       .gte('updated_at', row.updated_at)
       .order('id', { ascending: true })
       .range(from, to),
   )
-  const claimed = new Set(others.flatMap((op) => [op.booked, op.posted]))
+  const claimed = new Set(others.filter((op) => !op.operation_type.startsWith('link_')).flatMap((op) => [op.booked, op.posted]))
   return entries.filter((entry) => !claimed.has(entry.id))
 }
 
@@ -352,41 +351,37 @@ function lineKey(lines: unknown): string {
     .join(';')
 }
 
+/** Whether the verifikat carries what the voucher was staged with. */
+function matchesStagedVoucher(params: Record<string, unknown>, entry: EntryOfRun): boolean {
+  const staged = lineKey(params.lines)
+  return (
+    staged !== '' &&
+    entry.entry_date === params.entry_date &&
+    entry.description === params.description &&
+    lineKey(entry.journal_entry_lines) === staged
+  )
+}
+
 async function findPostedVoucher(
   supabase: SupabaseClient,
   row: StuckCommittingRow,
 ): Promise<PostedEvidence | PartialEvidence | null> {
   const params = row.params ?? {}
-  const staged = lineKey(params.lines)
-  if (!staged || typeof params.entry_date !== 'string' || params.is_opening_balance === true) return null
-  const matches = (await entriesPostedDuringRun(supabase, row)).filter(
-    (entry) =>
-      entry.entry_date === params.entry_date &&
-      entry.description === params.description &&
-      entry.source_type === 'manual' &&
-      lineKey(entry.journal_entry_lines) === staged,
-  )
-  if (matches.length === 0) return null
+  if (typeof params.inbox_item_id !== 'string') return null
+  const { data: item, error } = await supabase
+    .from('invoice_inbox_items')
+    .select('created_journal_entry_id')
+    .eq('id', params.inbox_item_id)
+    .eq('company_id', row.company_id)
+    .maybeSingle()
+  if (error) throw new Error(`invoice_inbox_items probe failed: ${error.message}`)
+  const pointer = (item as { created_journal_entry_id?: string | null } | null)?.created_journal_entry_id
+  if (!pointer) return null
 
-  const inboxItemId = typeof params.inbox_item_id === 'string' ? params.inbox_item_id : null
-  let pointer: string | null = null
-  let supplierInvoiceId: string | null = null
-  if (inboxItemId) {
-    const { data: item, error } = await supabase
-      .from('invoice_inbox_items')
-      .select('created_journal_entry_id, created_supplier_invoice_id')
-      .eq('id', inboxItemId)
-      .eq('company_id', row.company_id)
-      .maybeSingle()
-    if (error) throw new Error(`invoice_inbox_items probe failed: ${error.message}`)
-    const held = item as { created_journal_entry_id?: string | null; created_supplier_invoice_id?: string | null } | null
-    pointer = held?.created_journal_entry_id ?? null
-    supplierInvoiceId = held?.created_supplier_invoice_id ?? null
-  }
-
-  const entry = matches.find((match) => match.id === pointer) ?? (matches.length === 1 ? matches[0]! : null)
-  if (!entry) return null
+  const entry = (await entriesPostedDuringRun(supabase, row)).find((posted) => posted.id === pointer)
+  if (!entry || !matchesStagedVoucher(params, entry)) return null
   const { id, voucher } = namedEntry(entry)
+  const detail = { journal_entry_id: id, voucher, inbox_item_id: params.inbox_item_id }
 
   if (entry.status === 'reversed') {
     return {
@@ -394,53 +389,22 @@ async function findPostedVoucher(
       message:
         `The approval was cut off: verifikat ${voucher} was posted and has been reversed (storno), so nothing of it remains in effect. ` +
         'Check whether the event is booked elsewhere before staging it again.',
-      detail: { journal_entry_id: id, voucher },
+      detail,
       postedIds: { journal_entry_id: id },
     }
   }
-  if (inboxItemId) {
-    const detail = {
-      journal_entry_id: id,
-      voucher,
-      inbox_item_id: inboxItemId,
-      inbox_item_booked_by: pointer,
-      inbox_item_supplier_invoice_id: supplierInvoiceId,
-    }
-    if (pointer !== id && (supplierInvoiceId || (pointer && (await entryBooks(supabase, row.company_id, pointer))))) {
-      return {
-        evidence: 'voucher_posted_underlag_booked_elsewhere',
-        message:
-          `The approval was cut off: verifikat ${voucher} is posted and stands, but another booking holds its underlag, ` +
-          `so the same event may be in the books twice. Compare the two and reverse ${voucher} (storno) when it is the duplicate.`,
-        detail,
-        postedIds: { journal_entry_id: id },
-      }
-    }
-    if (pointer !== id || !(await documentLinked(supabase, row.company_id, params.document_id, id))) {
-      return {
-        evidence: 'voucher_posted_underlag_not_linked',
-        message:
-          `The approval was cut off: verifikat ${voucher} is posted and stands, but its underlag was not linked to it. ` +
-          'Link the document with gnubok_link_document_to_voucher (copy: true when it already sits on a reversed verifikat). Do not stage the voucher again: that would book it twice.',
-        detail,
-        postedIds: { journal_entry_id: id },
-      }
+  if (!(await documentLinked(supabase, row.company_id, params.document_id, id))) {
+    return {
+      evidence: 'voucher_posted_underlag_not_linked',
+      message:
+        `The approval was cut off: verifikat ${voucher} is posted and stands, but its document was not linked to it. ` +
+        'Link the document with gnubok_link_document_to_voucher (copy: true when it already sits on a reversed verifikat). ' +
+        'Do not stage the voucher again: that would book it twice.',
+      detail,
+      postedIds: { journal_entry_id: id },
     }
   }
   return { evidence: 'voucher_posted', journalEntryId: id }
-}
-
-/** Whether the verifikat an item points at still books it: a pointer at a reversed one is stale. */
-async function entryBooks(supabase: SupabaseClient, companyId: string, entryId: string): Promise<boolean> {
-  const { data, error } = await supabase
-    .from('journal_entries')
-    .select('status')
-    .eq('id', entryId)
-    .eq('company_id', companyId)
-    .maybeSingle()
-  if (error) throw new Error(`journal_entries probe failed: ${error.message}`)
-  const status = (data as { status?: string } | null)?.status
-  return status !== undefined && !SPENT_ENTRY_STATUSES.has(status)
 }
 
 /** Whether the staged document sits on the verifikat; true when none was staged. */
@@ -471,6 +435,15 @@ function unknownNote(unclaimed: readonly NamedEntry[]): string {
   const closed = 'Closed without re-execution; verify the target entities manually before re-staging.'
   if (unclaimed.length === 0) {
     return `Operation was interrupted and no trace of posted side effects was found. ${closed}`
+  }
+  const matching = unclaimed.filter((entry) => entry.matches)
+  if (matching.length > 0) {
+    return (
+      'Operation was interrupted and its outcome could not be established. ' +
+      `Posted in the company while it ran, with exactly the date, text and lines staged: verifikat ${matching.map((entry) => entry.voucher).join(', ')}. ` +
+      'Most likely that is this operation. Check that it has its underlag and that the event is not booked twice. ' +
+      'Do not stage the voucher again unless that verifikat belongs to something else.'
+    )
   }
   const named = unclaimed.slice(0, NAMED_ENTRIES_MAX).map((entry) => entry.voucher).join(', ')
   const more = unclaimed.length > NAMED_ENTRIES_MAX ? ` and ${unclaimed.length - NAMED_ENTRIES_MAX} more` : ''
@@ -533,7 +506,7 @@ export function buildRecoveryUpdate(
       recovery: {
         ...recovery,
         note: unknownNote(unclaimed),
-        ...(unclaimed.length > 0 ? { verifikat_posted_meanwhile: unclaimed.slice(0, NAMED_ENTRIES_MAX) } : {}),
+        ...(unclaimed.length > 0 ? { verifikat_posted_meanwhile: [...unclaimed].sort((a, b) => Number(b.matches ?? 0) - Number(a.matches ?? 0)).slice(0, NAMED_ENTRIES_MAX) } : {}),
       },
     },
   }
@@ -593,7 +566,13 @@ export async function recoverStuckCommittingOperations(
     let unclaimed: NamedEntry[] = []
     try {
       evidence = await findPostedEvidence(supabase, row)
-      if (evidence === null) unclaimed = (await entriesPostedDuringRun(supabase, row)).map(namedEntry)
+      if (evidence === null) {
+        unclaimed = (await entriesPostedDuringRun(supabase, row)).map((entry) =>
+          row.operation_type === 'create_voucher' && matchesStagedVoucher(row.params ?? {}, entry)
+            ? { ...namedEntry(entry), matches: true }
+            : namedEntry(entry),
+        )
+      }
     } catch (err) {
       // Transient probe failure: leave the row 'committing' for the next
       // run rather than rejecting on incomplete information.

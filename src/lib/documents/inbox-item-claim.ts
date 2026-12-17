@@ -111,7 +111,7 @@ export async function claimInboxItemForEntry(
   ).select('id')
   if (!error && data && data.length > 0) return { status: 'claimed' }
 
-  const holder = await readInboxItemHolder(supabase, companyId, inboxItemId, journalEntryId, expected, options.ignoreSupplierInvoice === true)
+  const holder = await readInboxItemHolder(supabase, companyId, inboxItemId, journalEntryId, options)
   switch (holder.holder) {
     case 'this_entry':
       return { status: 'claimed' }
@@ -140,22 +140,33 @@ async function readInboxItemHolder(
   companyId: string,
   inboxItemId: string,
   journalEntryId: string,
-  expected: string | null,
-  ignoreSupplierInvoice: boolean,
+  options: ClaimOptions,
 ): Promise<InboxItemHolder> {
   try {
     const { data, error } = await supabase
       .from('invoice_inbox_items')
-      .select('created_journal_entry_id, created_supplier_invoice_id')
+      .select('created_journal_entry_id, created_supplier_invoice_id, matched_transaction_id')
       .eq('id', inboxItemId)
       .eq('company_id', companyId)
       .maybeSingle()
     if (error) return { holder: 'unknown', error }
     if (!data) return { holder: 'unknown', error: { message: 'The inbox item could not be read after the write to it' } }
-    const item = data as { created_journal_entry_id?: string | null; created_supplier_invoice_id?: string | null }
+    const item = data as {
+      created_journal_entry_id?: string | null
+      created_supplier_invoice_id?: string | null
+      matched_transaction_id?: string | null
+    }
     const pointer = item.created_journal_entry_id ?? null
-    if (pointer === journalEntryId) return { holder: 'this_entry' }
-    if (pointer !== expected || (item.created_supplier_invoice_id && !ignoreSupplierInvoice)) return { holder: 'another' }
+    if (pointer === journalEntryId) {
+      // Won only when the whole write is there, the bank row it carried too.
+      const bankRow = options.also?.matched_transaction_id
+      return bankRow && item.matched_transaction_id !== bankRow
+        ? { holder: 'unknown', error: { message: 'The inbox item names this verifikat but not the bank row settled with it' } }
+        : { holder: 'this_entry' }
+    }
+    if (pointer !== (options.expected ?? null) || (item.created_supplier_invoice_id && !options.ignoreSupplierInvoice)) {
+      return { holder: 'another' }
+    }
     return { holder: 'nobody' }
   } catch (err) {
     return { holder: 'unknown', error: { message: err instanceof Error ? err.message : String(err) } }

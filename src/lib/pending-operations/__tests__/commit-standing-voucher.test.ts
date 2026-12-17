@@ -8,10 +8,11 @@ import { createQueuedMockSupabase } from '@/tests/helpers'
 import { eventBus } from '@/lib/events/bus'
 import type { PendingOperation } from '@/types'
 
-const { categorize } = vi.hoisted(() => ({ categorize: vi.fn() }))
+const { categorize, bulk } = vi.hoisted(() => ({ categorize: vi.fn(), bulk: vi.fn() }))
 vi.mock('@/lib/transactions/categorize-core', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/transactions/categorize-core')>()),
   categorizeMatchedTransaction: (...args: unknown[]) => categorize(...args),
+  bulkBookMatchedInboxItems: (...args: unknown[]) => bulk(...args),
 }))
 vi.mock('@/lib/booking-review/rules', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/booking-review/rules')>()),
@@ -48,5 +49,27 @@ describe('commitPendingOperation: a verifikat that stands without its bank row',
     expect(result).toMatchObject({ operation_status: status })
     expect(findCalls('pending_operations', 'update')).toContainEqual([expect.objectContaining({ status })])
     if (status === 'failed_partial') expect(result.data).toEqual({ posted_ids: { journal_entry_id: 'je-1' } })
+  })
+
+  it('a bulk booking with one such verifikat is partly done, naming it and what was booked', async () => {
+    const items = ['11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222']
+    bulk.mockResolvedValue({
+      booked: [{ item_id: items[0], transaction_id: 'tx-1', journal_entry_id: 'je-booked' }],
+      skipped: [{ item_id: items[1], reason: 'error', detail: 'Verifikation A19 är bokförd.', standing_journal_entry_id: 'je-stands' }],
+    })
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'op-1', updated_at: '2026-12-14T10:00:00Z' }, error: null }) // the claim
+
+    const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', {
+      ...operation,
+      operation_type: 'bulk_book_inbox_items',
+      params: { item_ids: items, category: 'expense_office' },
+    } as unknown as PendingOperation)
+
+    expect(result).toMatchObject({
+      operation_status: 'failed_partial',
+      error: '1 av 2 underlag bokfördes. Verifikation A19 är bokförd.',
+      data: { posted_ids: { not_linked_1: 'je-stands', booked_1: 'je-booked' } },
+    })
   })
 })

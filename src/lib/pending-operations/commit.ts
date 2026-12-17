@@ -6857,6 +6857,22 @@ async function commitBulkBookInboxItems(
     skippedCount: skipped.length,
   })
 
+  // An item that posted a verifikat which could be neither tied to its bank
+  // row nor reversed is no skip: the approval is partly done, and names it
+  // beside what it booked.
+  const standing = skipped.filter((item) => item.standing_journal_entry_id)
+  if (standing.length > 0) {
+    return {
+      error: [`${booked.length} av ${parsed.data.item_ids.length} underlag bokfördes.`, ...standing.map((item) => item.detail)].join(' '),
+      errorCode: 'VOUCHER_POSTED_NOT_LINKED',
+      status: 409,
+      partialPostedIds: Object.fromEntries([
+        ...standing.map((item, index) => [`not_linked_${index + 1}`, item.standing_journal_entry_id!]),
+        ...booked.flatMap((item, index) => (item.journal_entry_id ? [[`booked_${index + 1}`, item.journal_entry_id]] : [])),
+      ]),
+    }
+  }
+
   return {
     data: {
       booked_count: booked.length,
