@@ -120,6 +120,12 @@ import { z } from 'zod'
  * and no key holds its scope. A new version would only make every call of
  * every family from a newer installation look ahead of a service not yet
  * re-pinned.
+ *
+ * The mail family took push without a new version too (2026-12-17): the
+ * `watch` and `stop` operations, new paths and schemas only, nothing that
+ * existed changed shape. An installation that never calls them reads exactly
+ * as before, and a service without them answers their paths
+ * CONNECTOR_PATH_NOT_ALLOWED, which an installation reads as no push.
  */
 
 export const CONTRACT_VERSION = '2026-11-30'
@@ -3955,9 +3961,28 @@ export type PaymentFeedsErrorCode = (typeof PAYMENT_FEEDS_ERROR_CODES)[number]
  *   done with it, fetched or not, and the service deletes its copies. A copy
  *   is kept at most MAIL_COPY_RETENTION_HOURS, acknowledged or not; a
  *   message whose copy is gone is fetched again.
+ * - Push, optional: `watch` asks the provider to announce changes to the
+ *   mailbox's inbox as they happen, and answers when the watch ends
+ *   (`expiration`, at most seven days ahead at Gmail); `watch` again before
+ *   then renews it. The provider publishes each announcement to the push
+ *   topic the service names, in the provider project of the OAuth client
+ *   that issued the token, and a push subscription the operator set up
+ *   delivers it to the installation. An announcement names the account and a
+ *   history position, never a message: the installation reads with
+ *   `messages` as usual. A watch belongs to the provider account, not to the
+ *   reference: the provider keeps one per account for the service, so `stop`
+ *   ends it for every reference that reads the account, and an installation
+ *   stops only when none of its mailboxes of that account still wants
+ *   announcements. `watch` binds the reference as `messages` does; `stop`
+ *   never binds, and answers `stopped: false` without asking the provider
+ *   for a reference the service never watched or read. Both carry the
+ *   access token. A service with no push topic answers `watch` with
+ *   CONNECTOR_UPSTREAM_UNCONFIGURED, as it does when the provider refuses
+ *   the topic: the installation reads on its own schedule.
  * - Reads only: nothing in this family writes to the mailbox. A message
  *   stays as it was there (an unread one stays unread), and `acknowledge`
- *   deletes the service's copies only.
+ *   deletes the service's copies only. `watch` and `stop` change only
+ *   whether the provider announces new mail.
  */
 export const MAIL_BASE_PATH = '/api/connect/mail'
 
@@ -4134,6 +4159,34 @@ export const mailAcknowledgeResponseSchema = z.object({
 })
 export type MailAcknowledgeResponse = z.infer<typeof mailAcknowledgeResponseSchema>
 
+/** The mailbox whose inbox the provider should announce changes to. */
+export const mailWatchRequestSchema = z.object({
+  mailbox: mailMailboxRefSchema,
+  provider: mailProviderSchema,
+})
+export type MailWatchRequest = z.infer<typeof mailWatchRequestSchema>
+
+export const mailWatchResponseSchema = z.object({
+  /** The provider's position in the mailbox's history when the watch was made; an announcement names a later one. */
+  historyId: z.string().regex(/^[0-9]{1,30}$/, 'a history position: digits only'),
+  /** When the provider stops announcing, unless `watch` is called again before. */
+  expiration: isoTimestampSchema,
+})
+export type MailWatchResponse = z.infer<typeof mailWatchResponseSchema>
+
+/** The mailbox whose account's announcements should end. */
+export const mailStopRequestSchema = z.object({
+  mailbox: mailMailboxRefSchema,
+  provider: mailProviderSchema,
+})
+export type MailStopRequest = z.infer<typeof mailStopRequestSchema>
+
+export const mailStopResponseSchema = z.object({
+  /** False when the service never watched or read this mailbox, so the provider was not asked. */
+  stopped: z.boolean(),
+})
+export type MailStopResponse = z.infer<typeof mailStopResponseSchema>
+
 /**
  * The operation table, paths under MAIL_BASE_PATH. No operation carries a
  * connection handle (`mailbox` is in the body); `upstreamAuthorization` marks
@@ -4143,6 +4196,8 @@ export const MAIL_OPERATIONS = {
   messages: { method: 'POST', path: '/messages', company: true, connection: false, upstreamAuthorization: true, request: mailMessagesRequestSchema, response: mailMessagesResponseSchema },
   fetch: { method: 'POST', path: '/fetch', company: true, connection: false, upstreamAuthorization: true, request: mailFetchRequestSchema, response: mailFetchResponseSchema },
   acknowledge: { method: 'POST', path: '/acknowledge', company: true, connection: false, upstreamAuthorization: false, request: mailAcknowledgeRequestSchema, response: mailAcknowledgeResponseSchema },
+  watch: { method: 'POST', path: '/watch', company: true, connection: false, upstreamAuthorization: true, request: mailWatchRequestSchema, response: mailWatchResponseSchema },
+  stop: { method: 'POST', path: '/stop', company: true, connection: false, upstreamAuthorization: true, request: mailStopRequestSchema, response: mailStopResponseSchema },
 } as const
 export type MailOperation = keyof typeof MAIL_OPERATIONS
 

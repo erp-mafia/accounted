@@ -22,6 +22,10 @@ import {
   mailMessageSchema,
   mailMessagesRequestSchema,
   mailMessagesResponseSchema,
+  mailStopRequestSchema,
+  mailStopResponseSchema,
+  mailWatchRequestSchema,
+  mailWatchResponseSchema,
   type MailCopy,
   type MailMessage,
 } from '../index'
@@ -58,8 +62,8 @@ describe('mail family', () => {
     expect(MAIL_PROVIDERS).toEqual(['gmail'])
   })
 
-  it('lists its operations as company POSTs, and only the reads carry the access token', () => {
-    expect(Object.keys(MAIL_OPERATIONS).sort()).toEqual(['acknowledge', 'fetch', 'messages'])
+  it('lists its operations as company POSTs, and only the calls that reach the provider carry the access token', () => {
+    expect(Object.keys(MAIL_OPERATIONS).sort()).toEqual(['acknowledge', 'fetch', 'messages', 'stop', 'watch'])
     for (const [name, op] of Object.entries(MAIL_OPERATIONS)) {
       expect(op.method, name).toBe('POST')
       expect(op.company, name).toBe(true)
@@ -71,6 +75,8 @@ describe('mail family', () => {
     expect(MAIL_OPERATIONS.messages.upstreamAuthorization).toBe(true)
     expect(MAIL_OPERATIONS.fetch.upstreamAuthorization).toBe(true)
     expect(MAIL_OPERATIONS.acknowledge.upstreamAuthorization).toBe(false)
+    expect(MAIL_OPERATIONS.watch.upstreamAuthorization).toBe(true)
+    expect(MAIL_OPERATIONS.stop.upstreamAuthorization).toBe(true)
     expect(new Set(Object.values(MAIL_OPERATIONS).map((op) => op.path)).size).toBe(Object.keys(MAIL_OPERATIONS).length)
   })
 
@@ -236,5 +242,40 @@ describe('mail family: fetch', () => {
     expect(mailCopySchema.safeParse({ ...copy, size: 10.5 }).success).toBe(false)
     expect(mailCopySchema.safeParse({ ...copy, downloadExpiresAt: 'soon' }).success).toBe(false)
     expect(mailCopySchema.safeParse({ ...copy, id: 'a b' }).success).toBe(false)
+  })
+})
+
+describe('mail family: watch and stop', () => {
+  it('names the mailbox and its provider, and never keeps an access token sent in the body', () => {
+    for (const schema of [mailWatchRequestSchema, mailStopRequestSchema]) {
+      expect(schema.safeParse({ mailbox, provider: 'gmail' }).success).toBe(true)
+      expect(schema.safeParse({ mailbox, provider: 'outlook' }).success).toBe(false)
+      expect(schema.safeParse({ mailbox: 'short', provider: 'gmail' }).success).toBe(false)
+      expect(schema.safeParse({ provider: 'gmail' }).success).toBe(false)
+      const parsed = schema.parse({ mailbox, provider: 'gmail', accessToken: 'ya29.secret', topicName: 'projects/x/topics/y' })
+      expect(Object.keys(parsed).sort()).toEqual(['mailbox', 'provider'])
+    }
+  })
+
+  it('answers a watch with the history position it started at and when it ends', () => {
+    expect(mailWatchResponseSchema.safeParse({ historyId: '1234567', expiration: '2026-12-24T08:00:00.000Z' }).success).toBe(true)
+    // The provider's epoch milliseconds are no timestamp: the service converts them.
+    expect(mailWatchResponseSchema.safeParse({ historyId: '1234567', expiration: '1766563200000' }).success).toBe(false)
+    expect(mailWatchResponseSchema.safeParse({ historyId: '12a', expiration: '2026-12-24T08:00:00Z' }).success).toBe(false)
+    expect(mailWatchResponseSchema.safeParse({ historyId: '', expiration: '2026-12-24T08:00:00Z' }).success).toBe(false)
+    expect(mailWatchResponseSchema.safeParse({ historyId: 1234567, expiration: '2026-12-24T08:00:00Z' }).success).toBe(false)
+    expect(mailWatchResponseSchema.safeParse({ historyId: '1234567' }).success).toBe(false)
+  })
+
+  it('answers a stop with whether the provider was asked', () => {
+    expect(mailStopResponseSchema.safeParse({ stopped: true }).success).toBe(true)
+    expect(mailStopResponseSchema.safeParse({ stopped: false }).success).toBe(true)
+    expect(mailStopResponseSchema.safeParse({}).success).toBe(false)
+  })
+
+  it('answers a missing push topic with a shared code an installation already reads as not set up', () => {
+    expect(CONNECTOR_ERROR_CODES as readonly string[]).toContain('CONNECTOR_UPSTREAM_UNCONFIGURED')
+    expect(MAIL_OPERATIONS.watch.path).toBe('/watch')
+    expect(MAIL_OPERATIONS.stop.path).toBe('/stop')
   })
 })

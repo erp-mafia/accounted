@@ -62,12 +62,15 @@ export class MailConnectError extends ConnectorCallError {
 /**
  * Connect's mail route answers within its 180 s; a `fetch` copies each
  * message it names before it answers, so the reader asks for small pages and
- * few copies at a time, and waits at most this long for either.
+ * few copies at a time, and waits at most this long for either. A watch
+ * and its stop are one provider call each.
  */
 export const MAIL_TIMEOUT_MS: Record<MailOperation, number> = {
   messages: 90_000,
   fetch: 90_000,
   acknowledge: 20_000,
+  watch: 20_000,
+  stop: 20_000,
 }
 
 export interface MailConnectDeps {
