@@ -21,8 +21,12 @@
 export const PRESERVED_LOCAL_STORAGE_KEYS: readonly string[] = [
   // next-themes: light / dark / system.
   'theme',
-  // Colour palette (lib/theme/palettes.ts).
+  // Colour palette (lib/theme/palettes.ts), the palettes a person made on
+  // this device and the CSS of the chosen one (lib/theme/custom-palette.ts):
+  // colours and the names given to them.
   'accounted-palette',
+  'accounted-custom-palettes',
+  'accounted-palette-css',
   // Assistant chat sidebar collapsed or not (components/agent/ChatSidebar).
   'Accounted:chat-sidebar-collapsed',
   // Where "open in Claude" links go on this device: web or desktop
