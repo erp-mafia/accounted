@@ -13,7 +13,8 @@ const destinations: { path: string; ready: (page: Page) => Promise<unknown> }[] 
   { path: '/suppliers', ready: page => page.getByRole('link', { name: 'Testleverantor 001 AB', exact: true }).waitFor({ state: 'visible' }) },
   { path: '/articles', ready: page => page.getByRole('link', { name: 'Testtjanst 001', exact: true }).waitFor({ state: 'visible' }) },
   { path: '/invoices', ready: page => page.getByText(/E2E-C-\d+/).first().waitFor({ state: 'visible' }) },
-  { path: '/supplier-invoices', ready: page => page.getByText(/E2E-S-\d+/).first().waitFor({ state: 'visible' }) },
+  // The number column is hidden on phones; the populated row remains visible.
+  { path: '/supplier-invoices', ready: page => page.locator('main tbody tr').filter({ hasText: /E2E-S-\d+/ }).first().waitFor({ state: 'visible' }) },
   { path: '/bookkeeping', ready: page => page.locator('main tbody td').filter({ hasText: /^E2E / }).first().waitFor({ state: 'visible' }) },
   { path: '/chart-of-accounts', ready: page => page.getByRole('row').filter({ hasText: /\b[1-8]\d{3}\b/ }).first().waitFor({ state: 'visible' }) },
   { path: '/reports/huvudbok', ready: page => page.getByRole('table').or(page.getByRole('button', { name: /^Expandera konto / })).first().waitFor({ state: 'visible' }) },
