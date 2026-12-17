@@ -1,6 +1,12 @@
 import type { BASAccount } from '@/types'
 import { RC_BASIS_BOXES, isReverseChargeBasisAccount } from '@/lib/bookkeeping/vat-entries'
 import {
+  NO_VAT_TREATMENT,
+  isNotVatRegistered,
+  vatTreatmentForRegistration,
+  type VatRegistration,
+} from '@/lib/bookkeeping/vat-registration'
+import {
   defaultRateForVatTreatment,
   resolveVatTreatmentRuta,
   suggestVatTreatment,
@@ -482,4 +488,42 @@ export function applyVatTreatmentReviewAll(mappings: AccountMapping[]): AccountM
         }
       : mapping
   )
+}
+
+/**
+ * The mappings as a company outside the VAT register has to review them.
+ *
+ * A momskod says which ruta of the momsdeklaration an account reaches, and
+ * every booking resolves a rate-bearing momskod to exempt for a company that
+ * is not registered (vatTreatmentForRegistration). A row whose suggestion is
+ * such a momskod, or none at all, therefore has no question to answer: it
+ * leaves the review with no momskod and unreviewed, so buildSIEVatDefaults
+ * writes nothing for it onto the kontoplan.
+ *
+ * Still asked: a momskod the registration does not settle (reverse charge,
+ * which a buyer outside the register can owe too: ML 16 kap. 9 §, and the
+ * others that pass through the same rule), and an account the file itself
+ * books with utgående moms, where the file contradicts the setting. A row the
+ * user answered keeps its answer.
+ *
+ * Apply it where the rows are read, not where they are stored: a setting that
+ * loads after the file then still counts.
+ */
+export function vatReviewForRegistration(
+  mappings: AccountMapping[],
+  vatRegistered: VatRegistration,
+): AccountMapping[] {
+  if (!isNotVatRegistered(vatRegistered)) return mappings
+  return mappings.map((mapping) => {
+    if (!mapping.requiresVatTreatmentReview || mapping.vatTreatmentReviewed || mapping.soldWithOutputVat) return mapping
+    const treatment = vatTreatmentForRegistration(mapping.defaultVatTreatment, vatRegistered)
+    if (treatment && treatment !== NO_VAT_TREATMENT) return mapping
+    return {
+      ...mapping,
+      defaultVatTreatment: null,
+      defaultVatRate: null,
+      vatTreatmentSuggested: false,
+      requiresVatTreatmentReview: false,
+    }
+  })
 }

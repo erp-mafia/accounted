@@ -4,9 +4,9 @@ import { SIEJobFailedError, waitForSIEJob } from '@/lib/import/sie-job-client'
 import InvoiceCompletionRecovery from './InvoiceCompletionRecovery'
 import { FortnoxTopupSwitch } from './FortnoxTopupSwitch'
 import { describeImportResponseFailure, formatImportFailure } from '@/lib/import/import-failure'
-import { createContext, useState, useCallback, useContext, useEffect, useReducer, useRef } from 'react'
+import { createContext, useState, useCallback, useContext, useEffect, useMemo, useReducer, useRef } from 'react'
 import { useOAuthPopup } from '@/lib/hooks/use-oauth-popup'
-import { useAccounts } from '@/lib/reference-data/hooks'
+import { useAccounts, useCompanySettings } from '@/lib/reference-data/hooks'
 import { invalidateReferenceData } from '@/lib/reference-data/invalidate'
 import { useTranslations } from 'next-intl'
 import { MigrationRestartOffer } from '@/components/import/MigrationRestartOffer'
@@ -397,6 +397,7 @@ import {
   applyVatTreatmentReviewAll,
   enrichChangedAccountMappingWithVat,
   enrichAccountMappingsWithVat,
+  vatReviewForRegistration,
 } from '@/lib/import/account-vat-treatment'
 import { skippedVouchersSentence } from '@/lib/import/skipped-vouchers'
 import type { TheaterModel } from '@/lib/import/theater-model'
@@ -3908,7 +3909,15 @@ export default function ArcimMigrationWorkspace({
   const [licenseMissing, setLicenseMissing] = useState(false)
 
   // SIE data state (held between mapping and execution steps)
-  const [sieData, setSieData] = useState<SIEData | null>(null)
+  const [fetchedSieData, setSieData] = useState<SIEData | null>(null)
+  const { settings: companySettings } = useCompanySettings()
+  // The run stores a VAT number the source system states and registers the
+  // company with it (migration-orchestrator), so the setting is not the answer yet.
+  const vatRegistered = preview?.companyInfo?.vat_number ? undefined : companySettings?.vat_registered
+  const sieData = useMemo(
+    () => fetchedSieData && { ...fetchedSieData, mappings: vatReviewForRegistration(fetchedSieData.mappings, vatRegistered) },
+    [fetchedSieData, vatRegistered],
+  )
   const companyAccountsForVatRef = useRef<BASAccount[]>([])
   // Chart of accounts incl. inactive, from the session cache
   // (lib/reference-data). Re-read when the mapping step opens because the
@@ -4753,7 +4762,7 @@ export default function ArcimMigrationWorkspace({
 
       // Auto-skip only when the page has nothing to ask: no blank target, no
       // VAT review, and no class 9 account suggested onto 2999 OBS-konto.
-      if (canSkipMappingStep(enrichedMappings, { unmapped: data.mappingStats.unmapped, allImported: data.allImported })) {
+      if (canSkipMappingStep(vatReviewForRegistration(enrichedMappings, vatRegistered), { unmapped: data.mappingStats.unmapped, allImported: data.allImported })) {
         setStep('options')
       }
     } catch (err) {
@@ -4761,7 +4770,7 @@ export default function ArcimMigrationWorkspace({
     } finally {
       setIsLoading(false)
     }
-  }, [consentId, refreshCompanyAccounts, selectedYears])
+  }, [consentId, refreshCompanyAccounts, selectedYears, vatRegistered])
 
   const handlePreviewContinue = useCallback(() => {
     if (preview?.sieAvailable) {
@@ -4774,10 +4783,10 @@ export default function ArcimMigrationWorkspace({
   }, [preview, loadSIEData])
 
   const handleMappingChange = useCallback((sourceAccount: string, targetAccount: string, targetName: string) => {
-    if (!sieData) return
+    if (!fetchedSieData) return
 
     const updatedMappings = enrichChangedAccountMappingWithVat(
-      sieData.mappings.map(m =>
+      fetchedSieData.mappings.map(m =>
         m.sourceAccount === sourceAccount
           ? { ...m, targetAccount, targetName, isOverride: true, matchType: 'manual' as const, confidence: 1 }
           : m
@@ -4794,7 +4803,7 @@ export default function ArcimMigrationWorkspace({
         mapped: updatedMappings.filter(m => m.targetAccount).length,
       },
     } : null)
-  }, [sieData])
+  }, [fetchedSieData])
 
   const handleVatTreatmentChange = useCallback((
     sourceAccount: string,
@@ -4810,9 +4819,9 @@ export default function ArcimMigrationWorkspace({
   const handleConfirmAllVatTreatments = useCallback(() => {
     setSieData(prev => prev ? {
       ...prev,
-      mappings: applyVatTreatmentReviewAll(prev.mappings),
+      mappings: applyVatTreatmentReviewAll(vatReviewForRegistration(prev.mappings, vatRegistered)),
     } : null)
-  }, [])
+  }, [vatRegistered])
 
   const handleMappingContinue = useCallback(() => {
     setStep('options')
