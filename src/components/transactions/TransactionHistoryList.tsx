@@ -50,6 +50,21 @@ import type {
   StoredSkattekontoTransaction,
 } from '@/types/skatteverket'
 
+/**
+ * A row in a narrow list (below @xl, 576px): a phone, or a tablet beside the
+ * two menus. With every column in place the table was wider than its box:
+ * Granska, the verifikat link and the menu lay outside the screen, and a marker
+ * took the description's whole place. There the date, the status word, the
+ * invoice a row may match and the marker are a line under the description, as
+ * the date is on the unbooked Skattekonto rows, and the last column holds the
+ * actions only. The list's own width decides, not the screen's: the menus take
+ * 350px of a tablet.
+ */
+const DATE_CELL_CLASS = cn(TD_CLASS, 'hidden !pl-0 whitespace-nowrap date-figures text-muted-foreground @xl:table-cell')
+const DESCRIPTION_CELL_CLASS = cn(TD_CLASS, 'max-w-0 w-full overflow-hidden @max-xl:pl-0')
+const NARROW_LINE_CLASS =
+  'row-collapsible [--row-collapsible-max:9rem] flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground @xl:hidden'
+
 type HistoryRow =
   | { source: 'bank'; date: string; amount: number; data: TransactionWithInvoice }
   | { source: 'skatteverket'; date: string; amount: number; data: SkattekontoTransactionWithSuggestion }
@@ -238,13 +253,14 @@ export default function TransactionHistoryList({
             <thead>
               <tr>
                 <th className={cn(TH_CLASS, 'w-0 !p-0')} aria-hidden="true"></th>
+                {/* In a narrow list this heads the description, whose second line is the date. */}
                 <SortableTh
                   label={t('th_date')}
                   direction={sort.column === 'date' ? sort.direction : null}
                   onSort={() => onSort('date')}
                   className="!pl-0"
                 />
-                <th className={cn(TH_CLASS, 'w-full')}>{t('th_description')}</th>
+                <th className={cn(TH_CLASS, 'hidden w-full @xl:table-cell')}>{t('th_description')}</th>
                 <SortableTh
                   label={t('th_amount')}
                   direction={sort.column === 'amount' ? sort.direction : null}
@@ -411,6 +427,21 @@ function BankHistoryRow({
 
   const isPrivate = transaction.is_business === false
   const categoryLabel = bankRowCategoryLabel(transaction)
+  const matchText = hasInvoiceMatch
+    ? t('possible_match_invoice', { number: transaction.potential_invoice!.invoice_number ?? '' })
+    : null
+  const underlagMarker = (
+    <TransactionAttachmentIndicator
+      documentId={transaction.document_id}
+      journalEntryId={primaryEntryId}
+      hasJeDoc={hasJeDoc}
+      missing={missingUnderlag}
+      earlierSystem={underlagInEarlierSystem}
+      onAttach={
+        showAttachItem ? () => onOpenAttachDocument!(transaction) : undefined
+      }
+    />
+  )
 
   return (
     <tr
@@ -425,51 +456,46 @@ function BankHistoryRow({
       inert={isExiting || undefined}
     >
       <td className={cn(TD_CLASS, 'w-0 !p-0')} aria-hidden="true"></td>
-      <td className={cn(TD_CLASS, '!pl-0 whitespace-nowrap date-figures text-muted-foreground')}>
+      <td className={DATE_CELL_CLASS}>
         {formatDate(transaction.date)}
       </td>
       {/* overflow-hidden: see #2003, the shrink-0 markers below cannot
           truncate and would paint over Belopp. */}
-      <td className={cn(TD_CLASS, 'max-w-0 w-full overflow-hidden')}>
+      <td className={DESCRIPTION_CELL_CLASS}>
         <span className="row-collapsible flex min-w-0 items-center gap-2">
           <span className="truncate">{bankRowTitle(transaction)}</span>
           {giroCounterparty && (
             <span
-              className="hidden max-w-[16rem] shrink-0 truncate text-xs text-muted-foreground md:inline-block"
+              className="hidden max-w-[16rem] shrink-0 truncate text-xs text-muted-foreground @xl:md:inline-block"
               title={giroText.sentence(giroCounterparty)}
             >
               {giroText.short(giroCounterparty)}
             </span>
           )}
-          <TransactionAttachmentIndicator
-            documentId={transaction.document_id}
-            journalEntryId={primaryEntryId}
-            hasJeDoc={hasJeDoc}
-            missing={missingUnderlag}
-            earlierSystem={underlagInEarlierSystem}
-            onAttach={
-              showAttachItem ? () => onOpenAttachDocument!(transaction) : undefined
-            }
-          />
+          <span className="hidden @xl:contents">{underlagMarker}</span>
           {categoryLabel && (
-            <span className="hidden shrink-0 text-xs text-muted-foreground lg:inline">
+            <span className="hidden shrink-0 text-xs text-muted-foreground @xl:lg:inline">
               {categoryLabel}
             </span>
           )}
           {isLinkedToInvoice && (
-            <span className="hidden shrink-0 items-center gap-1 text-xs text-muted-foreground md:inline-flex">
+            <span className="hidden shrink-0 items-center gap-1 text-xs text-muted-foreground @xl:md:inline-flex">
               <LinkIcon className="h-3 w-3" />
               {t('linked_to_invoice')}
             </span>
           )}
           {hasInvoiceMatch && (
-            <Badge data-ph-mask="" variant="secondary" className="hidden shrink-0 gap-1 font-normal md:inline-flex">
+            <Badge data-ph-mask="" variant="secondary" className="hidden shrink-0 gap-1 font-normal @xl:md:inline-flex">
               <DocumentTextIcon className="h-3 w-3" />
-              {t('possible_match_invoice', {
-                number: transaction.potential_invoice!.invoice_number ?? '',
-              })}
+              {matchText}
             </Badge>
           )}
+        </span>
+        <span className={NARROW_LINE_CLASS}>
+          <span className="date-figures">{formatDate(transaction.date)}</span>
+          {isIgnored ? <span>{t('ignored_badge')}</span> : isPrivate ? <span>{t('private_badge')}</span> : null}
+          {hasInvoiceMatch && <span data-ph-mask="">{matchText}</span>}
+          {underlagMarker}
         </span>
       </td>
       <td
@@ -491,7 +517,7 @@ function BankHistoryRow({
         <span className="row-collapsible inline-flex items-center justify-end gap-2">
           {isBooked ? (
             <>
-              <span className="text-muted-foreground">
+              <span className="hidden text-muted-foreground @xl:inline">
                 {isPrivate ? t('private_badge') : t('posted')}
               </span>
               {/* One link per verifikat the row is anchored to (pointer first,
@@ -514,7 +540,7 @@ function BankHistoryRow({
             </>
           ) : isIgnored ? (
             <>
-              <span className="text-muted-foreground">{t('ignored_badge')}</span>
+              <span className="hidden text-muted-foreground @xl:inline">{t('ignored_badge')}</span>
               {canWrite && onUnignore && (
                 <button
                   type="button"
@@ -526,7 +552,7 @@ function BankHistoryRow({
               )}
             </>
           ) : isPrivate ? (
-            <span className="text-muted-foreground">{t('private_badge')}</span>
+            <span className="hidden text-muted-foreground @xl:inline">{t('private_badge')}</span>
           ) : (
             // One signal per row: the button already says the row is not
             // booked, so no "Ej bokförd" chip beside it. It opens the booking
@@ -630,28 +656,33 @@ function SkattekontoHistoryRow({
   const amount = Number(row.belopp_skatteverket)
   const isIncome = amount > 0
   const isBooked = !!row.journal_entry_id
+  const duplicateMarker = !isBooked && row.match_suggestion && (
+    <Badge variant="warning" className="h-4 max-w-full shrink-0 px-1.5 py-0 text-xs">
+      <span className="truncate">{t('possible_duplicate')}</span>
+    </Badge>
+  )
 
   return (
     <tr data-tx-id={row.id} className="group transition-colors duration-150 hover:bg-secondary/35">
       <td className={cn(TD_CLASS, 'w-0 !p-0')} aria-hidden="true"></td>
-      <td className={cn(TD_CLASS, '!pl-0 whitespace-nowrap date-figures text-muted-foreground')}>
+      <td className={DATE_CELL_CLASS}>
         {formatDate(row.transaktionsdatum)}
       </td>
       {/* overflow-hidden: see the bank row above. */}
-      <td className={cn(TD_CLASS, 'max-w-0 w-full overflow-hidden')}>
+      <td className={DESCRIPTION_CELL_CLASS}>
         <span className="flex min-w-0 items-center gap-2">
           <span className="truncate">{row.transaktionstext}</span>
           {/* Source marker, not an exception: muted text instead of a chip
               that would repeat on every Skatteverket row. */}
-          <span className="hidden shrink-0 items-center gap-1 text-xs text-muted-foreground md:inline-flex">
+          <span className="hidden shrink-0 items-center gap-1 text-xs text-muted-foreground @xl:md:inline-flex">
             <BuildingLibraryIcon className="h-3 w-3" />
             {t('skv_badge')}
           </span>
-          {!isBooked && row.match_suggestion && (
-            <Badge variant="warning" className="h-4 shrink-0 px-1.5 py-0 text-xs">
-              {t('possible_duplicate')}
-            </Badge>
-          )}
+          {duplicateMarker && <span className="hidden @xl:contents">{duplicateMarker}</span>}
+        </span>
+        <span className={NARROW_LINE_CLASS}>
+          <span className="date-figures">{formatDate(row.transaktionsdatum)}</span>
+          {duplicateMarker}
         </span>
       </td>
       <td
@@ -668,7 +699,7 @@ function SkattekontoHistoryRow({
         <span className="inline-flex items-center justify-end gap-2">
           {row.journal_entry_id ? (
             <>
-              <span className="text-muted-foreground">{t('posted')}</span>
+              <span className="hidden text-muted-foreground @xl:inline">{t('posted')}</span>
               <VoucherPeekLink entryId={row.journal_entry_id} className={QUIET_LINK_CLASS}>
                 {t('view_voucher_short')}
               </VoucherPeekLink>
