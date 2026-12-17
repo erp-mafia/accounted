@@ -26,6 +26,7 @@ import {
 import { resolveCallbackOrigin } from '@/lib/auth/callback-origin'
 import { isMailConnectEnabled } from './lib/connect-gate'
 import { readerStatusOf, setReaderConsent } from './lib/mail-reader-state'
+import { afterConsentChange, gmailPushEnabled, stopWatch } from './lib/mail-push'
 import { companyFeatureOn } from '@/lib/company-features/rollout'
 import { requireFlowInitiator } from '@/lib/auth/oauth-flow-binding'
 import { resolveRequestAppOrigin } from '@/lib/domains/trusted-app-origin'
@@ -263,7 +264,8 @@ export const mailExtension: Extension = {
           const refused = await refuseViewer(ctx)
           if (refused) return refused
         }
-        const result = await setReaderConsent(createServiceClientNoCookies(), {
+        const service = createServiceClientNoCookies()
+        const result = await setReaderConsent(service, {
           companyId: ctx.companyId,
           connectionId: parsed.data.id,
           userId: ctx.userId,
@@ -272,6 +274,9 @@ export const mailExtension: Extension = {
         })
         if (result === 'not_found') return jsonError('not_found', 404)
         if (result === 'not_owner') return jsonError('not_owner', 403)
+        // Mail push (lib/mail-push.ts): the watch follows the consent, after
+        // the answer. Nothing while GMAIL_PUSH_ENABLED is off.
+        afterConsentChange(service, { companyId: ctx.companyId, connectionId: parsed.data.id, on: parsed.data.on })
         return NextResponse.json({ data: { consented: parsed.data.on } })
       },
     },
@@ -297,6 +302,19 @@ export const mailExtension: Extension = {
         // to cut off.
         if (connection.connectedBy !== ctx.userId && !(await isCompanyAdmin(ctx.supabase, ctx.companyId))) {
           return jsonError('disconnect_not_allowed', 403)
+        }
+        // Mail push: the watch is stopped while the grant can still ask for
+        // it; disconnect revokes the grant. A failure never keeps anyone
+        // from disconnecting, and a watch left behind ends by itself.
+        if (gmailPushEnabled()) {
+          try {
+            await stopWatch(supabase, { companyId: ctx.companyId, connectionId: id })
+          } catch (err) {
+            ctx.log.warn('mail watch not stopped before disconnect', {
+              connectionId: id,
+              reason: err instanceof Error ? err.message : String(err),
+            })
+          }
         }
         await disconnect(supabase, ctx.companyId, id, ctx.userId)
         return NextResponse.json({ data: { disconnected: true } })

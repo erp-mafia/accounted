@@ -1086,6 +1086,7 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'POST /api/webhooks/kivra': machine(WEBHOOK),
   'POST /api/webhooks/billo': machine(WEBHOOK),
   'POST /api/extensions/woocommerce/callback': machine(WEBHOOK),
+  'POST /api/extensions/mail/push': machine('machine endpoint: Google Pub/Sub announces new Gmail mail (OIDC-verified push)'),
   'POST /api/connector/sync': machine('machine endpoint: self-hosted entitlement sync trigger (operator)'),
   'PUT /api/storage/:path*': machine('machine endpoint: signed-URL storage proxy that MCP document uploads PUT bytes to'),
 

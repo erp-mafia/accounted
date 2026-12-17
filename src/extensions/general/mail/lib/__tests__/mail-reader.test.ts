@@ -58,6 +58,7 @@ import {
   runMailReader,
   type MailReaderRun,
   isMailCopyLink,
+  leftToPush,
   mailCopiesOrigin,
 } from '../mail-reader'
 
@@ -856,6 +857,81 @@ describe('the lease', () => {
     expect(summary.errors).toBe(1)
     expect(releaseMailbox).toHaveBeenCalledTimes(1)
     expect(connect.messages.map((m) => m.body.mailbox)).toEqual([MAILBOX_B])
+  })
+})
+
+describe('push and its fallback', () => {
+  const HOUR = 60 * 60 * 1000
+  const FALLBACK = { intervalMs: HOUR, pushSeenWithinMs: 6 * HOUR }
+  const iso = (ms: number) => new Date(ms).toISOString()
+  /** A mailbox whose announcements demonstrably arrive and which was read 20 minutes ago. */
+  const pushed = (id: string, over: Partial<ReadableMailbox> = {}) =>
+    mailbox(id, {
+      watchExpiresAt: iso(NOW + 5 * 24 * HOUR),
+      lastPushAt: iso(NOW - 10 * 60_000),
+      pushPendingAt: null,
+      lastReadAt: iso(NOW - 20 * 60_000),
+      lastAttemptAt: iso(NOW - 20 * 60_000),
+      ...over,
+    })
+
+  it('reads only the mailboxes a push names, and its claims clear the push marks they cover', async () => {
+    const { connect, go } = setup([mailbox(MAILBOX_A), mailbox(MAILBOX_B)], [page([])])
+    const summary = await go({ mailboxIds: new Set([MAILBOX_B]), push: true })
+    expect(summary.mailboxes).toBe(1)
+    expect(connect.messages.map((m) => m.body.mailbox)).toEqual([MAILBOX_B])
+    expect(claimMailbox).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ id: MAILBOX_B }), NOW, { clearPushMark: true })
+    // A push reads no push column itself: the columns read are the ones the cron always read.
+    expect(listReadableMailboxes).toHaveBeenCalledWith(expect.anything(), COMPANY)
+  })
+
+  it('with push off, a claim writes no push column', async () => {
+    const { go } = setup([mailbox(MAILBOX_A)], [page([])])
+    await go()
+    expect(claimMailbox).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ id: MAILBOX_A }), NOW)
+  })
+
+  it('with push on, the cron leaves a mailbox to its announcements only while they arrive', async () => {
+    const { connect, go } = setup([pushed(MAILBOX_A), mailbox(MAILBOX_B, { watchExpiresAt: null })], [page([])])
+    const summary = await go({ push: true, pushFallback: FALLBACK })
+    expect(listReadableMailboxes).toHaveBeenCalledWith(expect.anything(), COMPANY, { withWatch: true })
+    expect(summary.watched).toBe(1)
+    expect(connect.messages.map((m) => m.body.mailbox)).toEqual([MAILBOX_B])
+  })
+
+  it('reads a watched mailbox every run again when no announcement came for six hours (a wrong audience, a broken subscription)', async () => {
+    const { connect, go } = setup([pushed(MAILBOX_A, { lastPushAt: iso(NOW - 6 * HOUR - 1) }), pushed(MAILBOX_B, { lastPushAt: null })], [page([]), page([])])
+    const summary = await go({ push: true, pushFallback: FALLBACK })
+    expect(summary.watched).toBe(0)
+    expect(connect.messages).toHaveLength(2)
+  })
+
+  it('reads a watched mailbox when an announcement waits uncovered, its last good read is an hour old, or its watch has ended', async () => {
+    const pending = pushed(MAILBOX_A, { pushPendingAt: iso(NOW - 5 * 60_000) })
+    const stale = pushed(MAILBOX_B, { lastReadAt: iso(NOW - HOUR - 1) })
+    const ended = pushed('dddddddd-dddd-4ddd-8ddd-dddddddddddd', { watchExpiresAt: iso(NOW - 1) })
+    const neverRead = pushed('eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee1', { lastReadAt: null })
+    const { connect, go } = setup([pending, stale, ended, neverRead], [page([]), page([]), page([]), page([])])
+    const summary = await go({ push: true, pushFallback: FALLBACK })
+    expect(summary.watched).toBe(0)
+    expect(connect.messages).toHaveLength(4)
+  })
+
+  it('leftToPush asks for every condition at once', () => {
+    const base = { watchExpiresAt: iso(NOW + HOUR), lastPushAt: iso(NOW - HOUR), pushPendingAt: null, lastReadAt: iso(NOW - 60_000) }
+    expect(leftToPush(base, FALLBACK, NOW)).toBe(true)
+    expect(leftToPush({ ...base, watchExpiresAt: null }, FALLBACK, NOW)).toBe(false)
+    expect(leftToPush({ ...base, lastPushAt: iso(NOW - 7 * HOUR) }, FALLBACK, NOW)).toBe(false)
+    expect(leftToPush({ ...base, pushPendingAt: iso(NOW) }, FALLBACK, NOW)).toBe(false)
+    expect(leftToPush({ ...base, lastReadAt: iso(NOW - 2 * HOUR) }, FALLBACK, NOW)).toBe(false)
+  })
+
+  it('with push off reads every mailbox every run, watch or not', async () => {
+    const { connect, go } = setup([pushed(MAILBOX_A)], [page([])])
+    const summary = await go({ pushFallback: null })
+    expect(summary.watched).toBe(0)
+    expect(connect.messages).toHaveLength(1)
+    expect(listReadableMailboxes).toHaveBeenCalledWith(expect.anything(), COMPANY)
   })
 })
 

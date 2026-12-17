@@ -7,6 +7,10 @@ import {
   type MailMessagesRequest,
   type MailMessagesResponse,
   type MailOperation,
+  type MailStopRequest,
+  type MailStopResponse,
+  type MailWatchRequest,
+  type MailWatchResponse,
 } from '@accounted/connect-contract'
 import { getConnectorConfig } from '@/lib/connect/instance/config'
 import {
@@ -62,12 +66,15 @@ export class MailConnectError extends ConnectorCallError {
 /**
  * Connect's mail route answers within its 180 s; a `fetch` copies each
  * message it names before it answers, so the reader asks for small pages and
- * few copies at a time, and waits at most this long for either.
+ * few copies at a time, and waits at most this long for either. A watch
+ * and its stop are one provider call each.
  */
 export const MAIL_TIMEOUT_MS: Record<MailOperation, number> = {
   messages: 90_000,
   fetch: 90_000,
   acknowledge: 20_000,
+  watch: 20_000,
+  stop: 20_000,
 }
 
 export interface MailConnectDeps {
@@ -151,4 +158,33 @@ export function acknowledgeMailMessages(
   deps: MailConnectDeps = {},
 ): Promise<MailAcknowledgeResponse> {
   return call<MailAcknowledgeResponse>('acknowledge', { mailbox, ids }, { companyId }, deps)
+}
+
+/**
+ * Have the provider announce changes to the mailbox's inbox on Connect's
+ * push topic, or renew that: answers when the announcements end. Reads no
+ * mail. A Connect without a push topic answers CONNECTOR_UPSTREAM_UNCONFIGURED.
+ */
+export function watchMailbox(
+  companyId: string,
+  accessToken: string,
+  request: MailWatchRequest,
+  deps: MailConnectDeps = {},
+): Promise<MailWatchResponse> {
+  return call<MailWatchResponse>('watch', request, { companyId, accessToken }, deps)
+}
+
+/**
+ * End the announcements for the mailbox's account. The provider keeps one
+ * watch per account, so this ends it for every mailbox of that account:
+ * mail-push.ts asks only when no other consented mailbox of the address
+ * still holds one.
+ */
+export function stopMailboxWatch(
+  companyId: string,
+  accessToken: string,
+  request: MailStopRequest,
+  deps: MailConnectDeps = {},
+): Promise<MailStopResponse> {
+  return call<MailStopResponse>('stop', request, { companyId, accessToken }, deps)
 }
