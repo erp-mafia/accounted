@@ -45,7 +45,7 @@ export type TicCallPurpose = (typeof TIC_CALL_PURPOSES)[number]
 /** What a caller passes down to the Lens client. */
 export interface TicCallContext {
   purpose?: TicCallPurpose
-  /** Who spends (an API key id) for a per-subject daily cap; only mcp_lookup has one. */
+  /** Who spends, for a per-subject daily cap: an API key id for mcp_lookup, a byrå team id for kyc. The other purposes have none. */
   subject?: string | null
 }
 
@@ -89,6 +89,7 @@ export interface TicBudgetCaps {
   /** null = no purpose cap (bounded by the total only). */
   purpose: Record<TicCallPurpose, number | null>
   mcpLookupPerKeyDaily: number
+  kycPerTeamDaily: number
   cycleResetDay: number
 }
 
@@ -106,6 +107,8 @@ export function ticBudgetCaps(): TicBudgetCaps {
     onboardingReserve: Math.min(intFromEnv('TIC_BUDGET_ONBOARDING_RESERVE', 500), total),
     purpose,
     mcpLookupPerKeyDaily: intFromEnv('TIC_MCP_LOOKUP_DAILY_PER_KEY', 20),
+    // Four calls per client: 25 clients a day, so one byrå cannot spend the others' share.
+    kycPerTeamDaily: intFromEnv('TIC_KYC_DAILY_PER_TEAM', 100),
     // Day 29-31 does not exist in every month; clamp so every month has a reset.
     cycleResetDay: Math.min(Math.max(resetDay, 1), 28),
   }
@@ -142,6 +145,13 @@ export function ticTotalCapFor(purpose: TicCallPurpose, caps: TicBudgetCaps = ti
   return PRIORITY_PURPOSES.has(purpose) ? caps.total : caps.total - caps.onboardingReserve
 }
 
+/** The daily cap of the one who spends, for the purposes that have one; null for the rest. */
+function ticSubjectDailyCap(purpose: TicCallPurpose, caps: TicBudgetCaps): number | null {
+  if (purpose === 'mcp_lookup') return caps.mcpLookupPerKeyDaily
+  if (purpose === 'kyc') return caps.kycPerTeamDaily
+  return null
+}
+
 /** Which cap refused a call: the cycle total, the purpose's share, or the subject's day. */
 export type TicRefusalScope = 'total' | 'purpose' | 'subject'
 
@@ -167,7 +177,7 @@ export async function reserveTicCall(
   const purpose = toTicCallPurpose(ctx.purpose)
   const caps = ticBudgetCaps()
   const totalCap = ticTotalCapFor(purpose, caps)
-  const subjectCap = purpose === 'mcp_lookup' && ctx.subject ? caps.mcpLookupPerKeyDaily : null
+  const subjectCap = ctx.subject ? ticSubjectDailyCap(purpose, caps) : null
 
   try {
     const { data, error } = await client.rpc('reserve_external_call', {

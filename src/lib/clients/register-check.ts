@@ -147,7 +147,7 @@ export async function runRegisterCheck(
   const latest = await latestCheckRow(supabase, scope)
   if (latest && isFresh(latest, orgNumber, now)) return { status: 'checked', check: toCheck(latest) }
 
-  const answer = await fetchRegisterFacts(orgNumber, { purpose: 'kyc', subject: null })
+  const answer = await fetchRegisterFacts(orgNumber, { purpose: 'kyc', subject: scope.teamId })
   if (answer.status !== 'found') return answer
   const { data, error } = await service
     .from('byra_client_register_checks')

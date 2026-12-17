@@ -42,7 +42,7 @@ describe('runRegisterCheck', () => {
   it('reads the registers by the client\'s own number and keeps the answer, by the service role', async () => {
     const result = await run()
     expect(result).toEqual({ status: 'checked', check: { id: 'check-2', facts: FACTS, checked_on: '2026-12-17' } })
-    expect(registry.fetchRegisterFacts).toHaveBeenCalledWith('5560360793', { purpose: 'kyc', subject: null })
+    expect(registry.fetchRegisterFacts).toHaveBeenCalledWith('5560360793', { purpose: 'kyc', subject: 'team-1' })
     expect(service.payloads('byra_client_register_checks', 'insert')).toEqual([
       { team_id: 'team-1', company_id: 'company-1', org_number: '5560360793', facts: FACTS, checked_by: 'user-1' },
     ])
