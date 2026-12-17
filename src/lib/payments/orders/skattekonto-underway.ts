@@ -1,13 +1,17 @@
 /**
  * What the company's bank payments to the skattekonto (payment_orders with
- * purpose 'skattekonto') already cover and the synced saldo cannot show yet.
- * Dependency-free on purpose: Hem's Betala row and the payment dialog read it
- * on the server (lib/worklist/categories.ts), the Skattekonto page's own
- * shortfall line in the browser, and the two must never disagree.
+ * purpose 'skattekonto', and the bank rows of payments made outside the app)
+ * already cover and the synced saldo cannot show yet. Read on the
+ * server by lib/worklist/categories.ts, for Hem, the skattekonto page and the
+ * payment, and by the forecast adapters. Nothing here is server-only.
  */
 import { roundOre, sumOre } from '@/lib/money'
+import { isSkatteverketPayment, MAY_PAY_SKATTEVERKET } from '@/lib/bookkeeping/skatteverket-payment'
+import { debitInExecutionWindow } from '@/lib/dates/debit-window'
 import { addDaysIso, todayIsoStockholm } from '@/lib/dates/iso'
 import { executionDateFor } from '@/lib/payments/bank-days'
+import { dbError } from '@/lib/errors/db-error'
+import type { SupabaseDataClient } from '@/lib/supabase/data-client'
 import { isKeptInStoppedSigning, isSignableAgain, SIGNING_FINISHED_BATCH_STATUSES, UNANSWERED_SIGNING_MINUTES } from './status'
 
 /**
@@ -143,7 +147,8 @@ export function mayAwaitSkattekontoCredit(order: Pick<SkattekontoPaymentOrderCov
 /**
  * The executed orders Skatteverket has not booked yet. Each booked deposit
  * answers one order: same amount to the öre, booked on or after the
- * Stockholm day the bank executed it; the orders are matched oldest first.
+ * Stockholm day the bank executed it; orders and deposits are matched oldest
+ * first, so two equal payments each find their own.
  */
 function executedNotYetCredited(
   orders: readonly SkattekontoPaymentOrderCover[],
@@ -153,6 +158,7 @@ function executedNotYetCredited(
   const unused = credits
     .map((c) => ({ day: c.transaktionsdatum, amount: roundOre(Number(c.belopp_skatteverket)), used: false }))
     .filter((c) => c.amount > 0)
+    .sort((a, b) => a.day.localeCompare(b.day))
   const executed = orders
     .filter((o) => mayAwaitSkattekontoCredit(o, nowMs))
     .sort((a, b) => Date.parse(a.executed_at!) - Date.parse(b.executed_at!))
@@ -201,11 +207,99 @@ export function skattekontoPaymentsCovering(
   return sumOre([...underway, ...afterFetch, ...notCredited].map((order) => Number(order.amount)))
 }
 
+/** Far more rows naming Skatteverket than any company has in SKATTEKONTO_CREDIT_WINDOW_DAYS. */
+const MAX_BANK_ROWS = 500
+
+/** A bank row that may pay Skatteverket, as skattekontoBankRowCovers reads it. */
+export interface SkattekontoBankRow {
+  date: string
+  value_date: string | null
+  amount: number | string
+  merchant_name: string | null
+  original_description: string | null
+  description: string
+  counterparty_account: string | null
+}
+
+/**
+ * The company's bank rows that may pay Skatteverket (MAY_PAY_SKATTEVERKET;
+ * skattekontoBankRowCovers keeps the ones that do), as far back as a deposit
+ * may still be missing from the saldo (SKATTEKONTO_CREDIT_WINDOW_DAYS), booked
+ * or not: booking a payment here does not bring it to Skatteverket any sooner.
+ * Never an ignored row: that is how the copy of a payment is set aside.
+ * One read, capped at MAX_BANK_ROWS, earliest first. Throws on a failed read.
+ */
+export async function readSkattekontoBankRows(
+  supabase: SupabaseDataClient,
+  companyId: string,
+  today: string,
+): Promise<SkattekontoBankRow[]> {
+  const { data, error } = await supabase
+    .from('transactions')
+    .select('date, value_date, amount, merchant_name, original_description, description, counterparty_account')
+    .eq('company_id', companyId)
+    .eq('currency', 'SEK')
+    .eq('is_ignored', false)
+    .lt('amount', 0)
+    .gte('date', addDaysIso(today, -SKATTEKONTO_CREDIT_WINDOW_DAYS))
+    .lte('date', today)
+    .or(MAY_PAY_SKATTEVERKET)
+    .order('date', { ascending: false })
+    .order('id', { ascending: true })
+    .limit(MAX_BANK_ROWS)
+  if (error) throw dbError(error)
+  return ((data ?? []) as SkattekontoBankRow[]).reverse()
+}
+
+/**
+ * The payments to Skatteverket made outside the app (the bank's own app, a
+ * payment file), which show only as bank rows. Each is on its way to the
+ * skattekonto as surely as an order the bank executed, booked here or not, so
+ * it covers as one until Skatteverket books its deposit. The bank row of one
+ * of the app's own orders (same amount, debitInExecutionWindow) is that order
+ * already and adds nothing. An order that pays nothing (a
+ * signing nobody finished) has no row: the one found is the payment made
+ * instead of it.
+ *
+ * A row may pay another skattekonto (the owner's private tax), so the caller
+ * lets these answer what stands below zero and never a coming charge, which
+ * they would hide until it is drawn. `rows` come earliest first.
+ */
+export function skattekontoBankRowCovers(
+  rows: readonly SkattekontoBankRow[],
+  orders: readonly SkattekontoPaymentOrderCover[],
+  nowMs: number,
+): SkattekontoPaymentOrderCover[] {
+  // Earliest first on both sides, so two equal payments each find their own row.
+  const own = orders
+    .filter((order) => order.status === 'executed' || isSkattekontoPaymentUnderway(order, nowMs))
+    .sort((a, b) => a.requested_execution_date.localeCompare(b.requested_execution_date))
+  const paidOf = (row: SkattekontoBankRow) => roundOre(-Number(row.amount))
+  const notAnOrders = (fits: (row: SkattekontoBankRow, order: SkattekontoPaymentOrderCover) => boolean) => (row: SkattekontoBankRow) => {
+    const order = own.findIndex((o) => roundOre(Number(o.amount)) === paidOf(row) && fits(row, o))
+    if (order >= 0) own.splice(order, 1)
+    return order < 0
+  }
+  return rows
+    .filter((row) => isSkatteverketPayment({ ...row, amount: Number(row.amount) }))
+    // The bank nearly always pays on the day asked for: those rows find their order first.
+    .filter(notAnOrders((row, order) => row.date === order.requested_execution_date))
+    .filter(notAnOrders(debitInExecutionWindow))
+    .map((row) => ({
+      amount: paidOf(row),
+      status: 'executed',
+      requested_execution_date: row.date,
+      // From the start of its day: a saldo fetched that day may hold the deposit, and the booked rows say whether it does.
+      executed_at: `${row.date}T00:00:00Z`,
+      signing: null,
+    }))
+}
+
 /**
  * The order possible_duplicate payments are named in, the first being the
  * attention line: those the bank pays first (one signed and not yet out before
  * one executed, which may be an earlier period's), then those waiting for a
- * person to approve or sign them. Dependency-free: the server orders its read
+ * person to approve or sign them. Pure: the server orders its read
  * by it (skattekonto-day.ts), and the browser the lines of several payments
  * signed together.
  */

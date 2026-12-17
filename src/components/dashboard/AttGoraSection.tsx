@@ -708,16 +708,22 @@ export default function AttGoraSection({
       group: 'pay',
       icon: BuildingLibraryIcon,
       label: t('row_skattekonto_payment'),
-      detail: skattekontoPayment.ocr
-        ? t('row_skattekonto_payment_detail', { bankgiro: skattekontoPayment.bankgiro, ocr: skattekontoPayment.ocr, date: formatDate(skattekontoPayment.due) })
-        : t('row_skattekonto_payment_detail_no_ocr', { bankgiro: skattekontoPayment.bankgiro, date: formatDate(skattekontoPayment.due) }),
+      // A saldo below zero is due now: there is no last day to name.
+      detail:
+        skattekontoPayment.kind === 'negative_balance'
+          ? skattekontoPayment.ocr
+            ? t('row_skattekonto_payment_detail_negative', { bankgiro: skattekontoPayment.bankgiro, ocr: skattekontoPayment.ocr })
+            : t('row_skattekonto_payment_detail_negative_no_ocr', { bankgiro: skattekontoPayment.bankgiro })
+          : skattekontoPayment.ocr
+            ? t('row_skattekonto_payment_detail', { bankgiro: skattekontoPayment.bankgiro, ocr: skattekontoPayment.ocr, date: formatDate(skattekontoPayment.due) })
+            : t('row_skattekonto_payment_detail_no_ocr', { bankgiro: skattekontoPayment.bankgiro, date: formatDate(skattekontoPayment.due) }),
       href: '/skattekonto?betala=1',
       due: skattekontoPayment.due,
       amount: { value: skattekontoPayment.amount },
       facts: [
         ...fact('bankgiro', skattekontoPayment.bankgiro),
         ...fact('ocr', skattekontoPayment.ocr),
-        ...fact('due', formatDate(skattekontoPayment.due)),
+        ...fact('due', skattekontoPayment.kind === 'charge' ? formatDate(skattekontoPayment.due) : null),
       ],
     })
   }

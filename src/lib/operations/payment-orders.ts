@@ -681,10 +681,12 @@ export const paymentOrdersPrepare = defineOperation({
       'date) and checks (same, differs or missing) for the account and the reference against what would be paid. ' +
       'With skattekonto instead of supplier_invoice_ids it creates one draft payment in to the skattekonto: Skatteverket\'s bankgiro ' +
       '5050-1055 with the company\'s OCR number (set by Accounted, never typed). skattekonto.source names what it pays: next_charge ' +
-      '(default: what the synced skattekonto lacks for its next charge), vat_declaration (ruta 49 of the momsdeklaration as filed, due ' +
+      '(default: a skattekonto that has stood below zero for three banking days, else what it lacks for its next charge, less payments ' +
+      'on their way), vat_declaration (ruta 49 of the momsdeklaration as filed, due ' +
       'on its deadline), agi (avdragen skatt + arbetsgivaravgifter of the arbetsgivardeklaration, due the 12th, 17th in January and ' +
       'August) or due_date (everything declared due on skattekonto.due_date as one payment, its parts in skattekonto.combined); ' +
-      'skattekonto.amount pays another amount instead. The day defaults to the banking day before the due date. The synced ' +
+      'skattekonto.amount pays another amount instead. The day defaults to the banking day before the due date, and for a ' +
+      'skattekonto below zero to the earliest day the bank takes. The synced ' +
       'saldo comes back as information and is never netted. Nothing is booked when the order is made or paid: the bank row to ' +
       'Skatteverket is booked like any other, against the skattekonto account (1630).',
     useWhen:

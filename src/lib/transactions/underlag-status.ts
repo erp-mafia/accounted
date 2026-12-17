@@ -1,5 +1,5 @@
-import { NEEDS_DOC_SOURCE_TYPES } from '@/lib/worklist/categories'
-import { underlagInEarlierSystem } from '@/lib/worklist/types'
+// From types, never from lib/worklist/categories: Transaktioner ships this file, and that one is server code.
+import { NEEDS_DOC_SOURCE_TYPES, underlagInEarlierSystem } from '@/lib/worklist/types'
 
 /**
  * Row-level underlag status for a booked transaction's journal entry.

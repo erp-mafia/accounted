@@ -87,6 +87,7 @@ import { isSkvSessionRefreshable } from '@/lib/skatteverket/session-lifetime'
 import { ombudAppointment } from '@/lib/skatteverket/ombud-appointment'
 import { ombudVerifyRetryAfterSeconds } from '@/lib/skatteverket/ombud-verify-retry'
 import { resolveSkattekontoAccount, type SkattekontoLedgerAccount } from '@/lib/skatteverket/skattekonto-account'
+import { listSkattekontoPaymentDue } from '@/lib/worklist/categories'
 import { readSkattekontoOpeningDate, whereSkatteverketRow } from '@/lib/skatteverket/skattekonto-open-rows'
 import { isSkattekontoNotInBooksRefusal, readSkattekontoInBooksOrDefault } from '@/lib/company/skattekonto-in-books'
 import { getErrorEntry, type StructuredErrorEntry } from '@/lib/errors/structured-errors'
@@ -2956,10 +2957,23 @@ export const skatteverketExtension: Extension = {
         }
         const snapshot = await ctx.settings.get<SkattekontoBalanceSnapshot>(SKATTEKONTO_BALANCE_SNAPSHOT_KEY)
         const lastSyncedAt = await ctx.settings.get<string>(SKATTEKONTO_LAST_SYNCED_AT_KEY)
+        // What has to be paid in, the answer Hem shows. The page makes a
+        // bank-app code of it, so a failed read answers null, never an amount
+        // that leaves out the saldo or a payment on its way.
+        const paymentDue = snapshot
+          ? await listSkattekontoPaymentDue(ctx.supabase, ctx.companyId, undefined, { failClosed: true }).catch((error) => {
+              log.warn('skattekonto payment due read failed', {
+                companyId: ctx.companyId,
+                error: error instanceof Error ? error.message : String(error),
+              })
+              return null
+            })
+          : null
         return NextResponse.json({
           data: snapshot?.saldo ?? null,
           fetchedAt: snapshot ? new Date(snapshot.fetchedAt).toISOString() : null,
           lastSyncedAt: lastSyncedAt ?? null,
+          payment_due: paymentDue,
         })
       },
     },

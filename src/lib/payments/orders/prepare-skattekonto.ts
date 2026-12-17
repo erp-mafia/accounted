@@ -4,7 +4,8 @@
  * one of the company's own accounts.
  *
  * What it pays by default is what Hem asks for (listSkattekontoPaymentDue):
- * the next charge the synced saldo does not cover, less the bank payments
+ * a debt standing on the skattekonto, else the next charge the synced saldo
+ * does not cover, less the bank payments
  * already on their way. Named from a declaration (source: a momsdeklaration
  * or an AGI, skattekonto-sources.ts), it pays what that declaration asks
  * for, by its due date, and the synced saldo is shown, never netted. Named
@@ -70,9 +71,9 @@ export const SKATTEKONTO_PAYEE_NAME = 'Skatteverket'
 
 export interface PrepareSkattekontoPaymentInput {
   cashAccountId: string
-  /** What to pay in, in kronor and öre. Defaults to what the skattekonto lacks for the next charge. */
+  /** What to pay in, in kronor and öre. Defaults to what Hem asks for (listSkattekontoPaymentDue). */
   amount?: number | null
-  /** YYYY-MM-DD. Defaults to the last banking day before Skatteverket draws the next charge. */
+  /** YYYY-MM-DD. Defaults to the last banking day before Skatteverket draws the charge, or the earliest day for a debt. */
   executionDate?: string | null
   /** YYYY-MM-DD in Stockholm; injected so tests and the preview agree. */
   today: string
@@ -255,9 +256,9 @@ export async function prepareSkattekontoPaymentOrder(
   if (!debtor.ok) return { ok: false, code: 'PAYMENT_ORDERS_ACCOUNT_NOT_PAYABLE', details: { reason: debtor.reason } }
 
   // A declaration names its own amount and due date; a day names every
-  // declaration due on it, summed. Without either, what Hem asks for: the
-  // next charge, the shortfall against the saldo, and the bank payments
-  // already covering part of it.
+  // declaration due on it, summed. Without either, what Hem asks for: a debt
+  // standing on the skattekonto, or what it lacks for the next charge, less
+  // the bank payments already on their way.
   let source: SkattekontoSourceDue | null = null
   let combined: SkattekontoDueDateDue | null = null
   /** The declarations the payment pays, for the filing and duplicate warnings. */
@@ -309,7 +310,8 @@ export async function prepareSkattekontoPaymentOrder(
     }
     return { ok: false, code: 'SKATTEKONTO_PAYMENT_NOTHING_DUE' }
   }
-  const dueDate = combined ? combined.due_date : source ? source.due_date : (due?.due ?? null)
+  // A debt already standing has no draw to be in time for: the earliest day, never "late".
+  const dueDate = combined ? combined.due_date : source ? source.due_date : due?.kind === 'charge' ? due.due : null
 
   const ocr = due?.ocr ?? (await skattekontoOcr(supabase, companyId, log))
   if (!ocr) return { ok: false, code: 'SKATTEKONTO_PAYMENT_OCR_MISSING' }
@@ -399,7 +401,7 @@ export async function prepareSkattekontoPaymentOrder(
     currency: debtor.debtor.currency,
     requested_execution_date: executionDate,
     date_moved_from: input.executionDate && executionDate !== input.executionDate ? input.executionDate : null,
-    due: due ? { date: due.due, charge: due.charge, balance: due.balance, amount: due.amount } : null,
+    due: due ? { kind: due.kind, date: due.due, charge: due.charge, balance: due.balance, amount: due.amount } : null,
     source,
     ...(combined ? { combined } : {}),
     balance,

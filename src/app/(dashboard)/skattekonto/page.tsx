@@ -53,9 +53,8 @@ import {
   type SkvStatusLike,
 } from '@/lib/notices/predicates'
 import { ArrowPathIcon, Square2StackIcon } from '@/components/icons'
-import { useCapability, useCompany } from '@/contexts/CompanyContext'
-import { createClient } from '@/lib/supabase/client'
-import { SKATTEKONTO_PAYMENT_COVER_STATUSES, skattekontoPaymentsCovering, type SkattekontoPaymentOrderCover } from '@/lib/payments/orders/skattekonto-underway'
+import { useCapability } from '@/contexts/CompanyContext'
+import type { SkattekontoPaymentDue } from '@/lib/worklist/types'
 import { CAPABILITY } from '@/lib/entitlements/keys'
 import type {
   SkatteverketSaldoResponse,
@@ -68,6 +67,7 @@ import { todayIsoStockholm } from '@/lib/dates/iso'
 import { SKATTEKONTO_ACCOUNT_DEFAULT, isSkattekontoLedgerAccount } from '@/lib/skatteverket/skattekonto-account'
 import { isOpenSkattekontoRow, isSkattekontoRowBeforeHistory } from '@/lib/skatteverket/skattekonto-open-rows'
 import { bookSkattekontoRows, splitSkattekontoBulk } from '@/lib/skatteverket/skattekonto-bulk-book'
+import { nextSkattekontoCharge } from '@/lib/skatteverket/skattekonto-next-charge'
 import { refreshWorklistBadges } from '@/lib/hooks/use-worklist-badges'
 import { useSkattekontoLedgerProposalCount } from '@/components/skattekonto/use-ledger-proposal-count'
 import { useSkattekontoBulkOutcome } from '@/components/skattekonto/use-skattekonto-bulk-outcome'
@@ -110,6 +110,8 @@ interface SaldoEnvelope {
   data: SkatteverketSaldoResponse | null
   fetchedAt: string | null
   lastSyncedAt: string | null
+  /** What has to be paid in, the answer Hem shows (listSkattekontoPaymentDue); null when nothing has. */
+  payment_due?: SkattekontoPaymentDue | null
 }
 
 interface TransaktionerEnvelope {
@@ -147,30 +149,6 @@ export default function SkattekontoPage() {
     () => typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('betala') === '1',
   )
   const [saldo, setSaldo] = useState<SaldoEnvelope | null>(null)
-  // The company's bank payments to the skattekonto that the saldo may not
-  // show yet, each with its signing and the columns that tell one a stopped
-  // signing kept at the bank unsigned (members read payment_orders and
-  // payment_order_batches; a failed read counts nothing).
-  const companyId = useCompany().company?.id ?? null
-  const [skattekontoOrders, setSkattekontoOrders] = useState<SkattekontoPaymentOrderCover[]>([])
-  useEffect(() => {
-    if (!companyId) return
-    let cancelled = false
-    createClient()
-      .from('payment_orders')
-      .select(
-        'amount, status, requested_execution_date, executed_at, provider_payment_id, outcome_unknown_at, batch_id, signing:payment_order_batches!fk_payment_orders_batch(status, signing_started_at, created_at)',
-      )
-      .eq('company_id', companyId)
-      .eq('purpose', 'skattekonto')
-      .in('status', [...SKATTEKONTO_PAYMENT_COVER_STATUSES])
-      .then(({ data, error }) => {
-        if (!cancelled && !error) setSkattekontoOrders((data ?? []) as SkattekontoPaymentOrderCover[])
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [companyId, saldo])
   const [tx, setTx] = useState<TransaktionerEnvelope['data'] | null>(null)
   // The company's skattekonto account (1630, or 2012 for an enskild firma that
   // runs it there), as the rows' list route reports it.
@@ -686,25 +664,17 @@ export default function SkattekontoPage() {
     await reload()
   }
 
-  // Next charge (concept attn line): the earliest upcoming due date and the
-  // sum of everything Skatteverket draws that day. Ignored rows stay out of
-  // the work-list buckets, but SKV draws an upcoming charge regardless of our
-  // ignore flag, so the saldo-coverage math re-includes them here (same
-  // future-due predicate the server bucket applies to unignored rows).
-  const nextCharge = useMemo(() => {
-    const dueOf = (r: StoredSkattekontoTransaction) =>
-      r.forfallodatum ?? r.transaktionsdatum
-    const today = todayIsoStockholm()
-    const ignoredUpcoming = (tx?.ignored ?? []).filter(
-      (r) => r.status !== 'booked' && dueOf(r) >= today,
-    )
-    const upcoming = [...(tx?.upcoming ?? []), ...ignoredUpcoming]
-    const due = upcoming.map(dueOf).sort()[0]
-    if (!due) return null
-    const rows = upcoming.filter((r) => dueOf(r) === due)
-    const amount = rows.reduce((sum, r) => sum + Number(r.belopp_skatteverket), 0)
-    return { due, count: rows.length, amount: Math.round(Math.abs(amount) * 100) / 100 }
-  }, [tx])
+  // Nästa dragning (nextSkattekontoCharge). Ignored rows stay out of the
+  // work-list buckets, but SKV draws an upcoming charge regardless of our
+  // ignore flag, so it takes them back in.
+  const nextCharge = useMemo(
+    () =>
+      nextSkattekontoCharge(
+        [...(tx?.upcoming ?? []), ...(tx?.ignored ?? []).filter((r) => r.status !== 'booked')],
+        todayIsoStockholm(),
+      ),
+    [tx],
+  )
 
   // Ignorable rows in rendered order (upcoming, overdue, then the unbooked
   // rows of Genomförda): the order shift-range selection follows. Booked
@@ -750,27 +720,6 @@ export default function SkattekontoPage() {
   // "2 saknar bokföringsförslag, 1 är en möjlig dublett"
   const bulkHeldReasons = bulkSplit.held.map(({ reason, count }) => t(`bulk_held_${reason}`, { count })).join(', ')
   const toggleSelect = selection.toggle
-
-  const saldoNow = saldo?.data ? saldo.data.saldoSkatteverket : null
-  // A bank payment to the skattekonto is not in the saldo until Skatteverket
-  // books its deposit: the shortfall counts it, by the rule Hem and the
-  // payment dialog use (lib/payments/orders/skattekonto-underway.ts), so this
-  // line never asks for money already on its way. The booked rows say which
-  // deposits Skatteverket has booked; before they load, only a payment
-  // executed after the fetch counts.
-  const fetchedAtMs = saldo?.fetchedAt ? Date.parse(saldo.fetchedAt) : Number.NaN
-  const paymentsCovering = skattekontoPaymentsCovering(
-    skattekontoOrders,
-    nextCharge?.due ?? null,
-    Number.isFinite(fetchedAtMs) ? fetchedAtMs : null,
-    Date.now(),
-    tx ? tx.booked : null,
-  )
-  const missing =
-    nextCharge && saldoNow !== null && saldoNow < nextCharge.amount
-      ? Math.round((nextCharge.amount - saldoNow - paymentsCovering) * 100) / 100
-      : null
-  const shortfall = missing !== null && missing > 0 ? missing : null
 
   const helpNode = (
     <HelpPopover>
@@ -825,22 +774,27 @@ export default function SkattekontoPage() {
   }
 
   const data = saldo?.data ?? null
-  // Betalningsuppgifter's bank-app code: what the next charge lacks, with the
-  // company's OCR, on the banking day before Skatteverket draws. Nothing
-  // missing, no code.
+  // What is missing on the skattekonto, as Hem says it: a saldo below zero, or
+  // the next charge it does not cover. The server counts the payments already
+  // on their way, so this page never asks for the same money twice.
+  const paymentDue = data ? (saldo?.payment_due ?? null) : null
+  const belowZero = paymentDue?.kind === 'negative_balance'
+  // Betalningsuppgifter's bank-app code: what is missing, with the company's
+  // OCR, today for a saldo below zero, else on the banking day before
+  // Skatteverket draws. Nothing missing, no code.
   const bankAppQr =
-    data && nextCharge && shortfall !== null
+    data && paymentDue
       ? skattekontoBankAppQr({
           ocr: data.ocrNummer,
-          amount: shortfall,
-          date: skattekontoBankAppQrDay(nextCharge.due, todayIsoStockholm()),
+          amount: paymentDue.amount,
+          date: belowZero ? paymentDue.due : skattekontoBankAppQrDay(paymentDue.due, todayIsoStockholm()),
         })
       : null
   // The page's one ochre line (convention 6). The shortfall outranks the
   // ledger proposals: it has a date and costs kostnadsränta if missed, while
   // linking the imported rows can wait. The proposals then stay as a quiet
   // line, since hiding them invites a second booking of the same events.
-  const showShortfall = !notConnected && data !== null && shortfall !== null && nextCharge !== null
+  const showShortfall = !notConnected && paymentDue !== null
 
   return (
     <div className="space-y-8">
@@ -999,15 +953,17 @@ export default function SkattekontoPage() {
                 shown while a reconnect is pending: it is the warning that
                 prevents kostnadsränta, and its action is this page's only
                 route to the bankgiro and OCR. */}
-            {shortfall !== null && nextCharge ? (
+            {paymentDue ? (
               <AttnLine
                 action={{ label: t('attn_show_payment'), onClick: () => setShowPayment(true) }}
               >
-                {t('attn_shortfall', {
-                  date: formatDateLong(nextCharge.due),
-                  charge: formatCurrency(nextCharge.amount),
-                  missing: formatCurrency(shortfall),
-                })}
+                {belowZero
+                  ? t('attn_negative_balance', { missing: formatCurrency(paymentDue.amount) })
+                  : t('attn_shortfall', {
+                      date: formatDateLong(paymentDue.due),
+                      charge: formatCurrency(paymentDue.charge),
+                      missing: formatCurrency(paymentDue.amount),
+                    })}
               </AttnLine>
             ) : null}
 
@@ -1192,14 +1148,18 @@ export default function SkattekontoPage() {
             <DialogTitle className="text-lg">
               {t('payment_title')}
             </DialogTitle>
-            {nextCharge && (
+            {belowZero ? (
+              <DialogDescription className="text-[13px] leading-relaxed">
+                {t('payment_description_negative')}
+              </DialogDescription>
+            ) : nextCharge ? (
               <DialogDescription className="text-[13px] leading-relaxed">
                 {t('payment_description', {
                   date: formatDateLong(nextCharge.due),
                   charge: formatCurrency(nextCharge.amount),
                 })}
               </DialogDescription>
-            )}
+            ) : null}
           </DialogHeader>
           <dl className="space-y-3 text-sm">
             <div className="flex items-baseline justify-between gap-4">
@@ -1222,10 +1182,10 @@ export default function SkattekontoPage() {
                 )}
               </dd>
             </div>
-            {shortfall !== null && (
+            {paymentDue && (
               <div className="flex items-baseline justify-between gap-4">
                 <dt className="text-muted-foreground">{t('payment_shortfall_label')}</dt>
-                <dd className="font-medium tabular-nums">{formatCurrency(shortfall)}</dd>
+                <dd className="font-medium tabular-nums">{formatCurrency(paymentDue.amount)}</dd>
               </div>
             )}
           </dl>

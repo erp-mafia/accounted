@@ -19,6 +19,12 @@ vi.mock('../lib/skattekonto-sync', async (importOriginal) => {
   return { ...actual, syncSkattekonto: (...args: unknown[]) => mockSyncSkattekonto(...args) }
 })
 
+const mockPaymentDue = vi.fn()
+vi.mock('@/lib/worklist/categories', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/worklist/categories')>()
+  return { ...actual, listSkattekontoPaymentDue: (...args: unknown[]) => mockPaymentDue(...args) }
+})
+
 import { skatteverketExtension } from '../index'
 import type { ExtensionContext } from '@/lib/extensions/types'
 import { companyMembersChain } from '@/tests/helpers'
@@ -80,6 +86,7 @@ const B_ROW: TokenRow = { user_id: B, status: 'active', created_at: '2026-08-18T
 
 beforeEach(() => {
   vi.clearAllMocks()
+  mockPaymentDue.mockResolvedValue(null)
   mockSyncSkattekonto.mockResolvedValue({
     booked: 1,
     upcoming: 0,
@@ -124,6 +131,22 @@ describe('GET /skattekonto/saldo: company-scoped connected check', () => {
       makeContext(B, [{ ...A_ROW, status: 'needs_reconsent' }]),
     )
     expect(res.status).toBe(200)
+  })
+
+  it('answers what has to be paid in, as Hem says it; the saldo still shows when that cannot be read', async () => {
+    const handler = route('GET', '/skattekonto/saldo').handler
+    const due = { kind: 'negative_balance', due: '2026-12-17', charge: 0, balance: -3943, amount: 3943, count: 0, ocr: '1', bankgiro: '5050-1055' }
+    mockPaymentDue.mockResolvedValueOnce(due)
+    const ctx = makeContext(A, [A_ROW])
+    const res = await handler(req('GET', '/skattekonto/saldo'), ctx)
+    expect(await res.json()).toMatchObject({ payment_due: due })
+    // The page makes a bank-app code of the amount: no figure is guessed from a failed read.
+    expect(mockPaymentDue).toHaveBeenCalledWith(ctx.supabase, COMPANY, undefined, { failClosed: true })
+
+    mockPaymentDue.mockRejectedValueOnce(new Error('timeout'))
+    const failed = await handler(req('GET', '/skattekonto/saldo'), makeContext(A, [A_ROW]))
+    expect(failed.status).toBe(200)
+    expect(await failed.json()).toMatchObject({ data: { saldoSkatteverket: 1234.5 }, payment_due: null })
   })
 })
 
