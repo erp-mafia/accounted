@@ -44,6 +44,13 @@
  *
  * Bounds: at most MAX_LISTED_PER_MAILBOX messages per mailbox per run, small
  * pages, and no step started that could run past the run's deadline.
+ *
+ * Two callers. The cron reads every consented mailbox of the switched-on
+ * companies; while push is on (mail-push.ts) it leaves a mailbox with a live
+ * watch to its announcements and reads it at most hourly
+ * (watchedFallbackMs). A push announcement reads only its own mailboxes
+ * (mailboxIds), and passes over one a run claimed after the announced change
+ * (changedAt): that read already listed past it.
  */
 import { createHash } from 'node:crypto'
 import type { SupabaseClient } from '@supabase/supabase-js'
@@ -175,6 +182,10 @@ export interface MailReaderSummary {
   held: number
   /** Mailboxes still inside a wait (Retry-After, pause, or the company's Inkorg quota). */
   waiting: number
+  /** Mailboxes a run claimed after the announced change: already read past it (a push read only). */
+  covered: number
+  /** Mailboxes left to their announcements: a live watch and a read within watchedFallbackMs (the cron while push is on). */
+  watched: number
   listed: number
   chosen: number
   /** Chosen mails the mailbox door had already handled: left out without a download. */
@@ -216,6 +227,16 @@ export interface MailReaderRun {
   /** Epoch ms no step may still be running past. */
   deadlineAt: number
   log: Logger
+  /** Only these mailboxes (connection ids), for a push; every consented mailbox of the companies when absent. */
+  mailboxIds?: ReadonlySet<string>
+  /** Epoch ms of the change a push announced: a mailbox a run claimed at or after it was read past the change already. */
+  changedAt?: number
+  /**
+   * While push is on, the cron's fallback interval: a mailbox with a live
+   * watch is read here only when its last attempt is older than this. Null
+   * or absent reads every mailbox, and the watch is not read at all.
+   */
+  watchedFallbackMs?: number | null
 }
 
 /** What became of one chosen mail. */
@@ -236,6 +257,8 @@ function emptySummary(): MailReaderSummary {
     mailboxes: 0,
     held: 0,
     waiting: 0,
+    covered: 0,
+    watched: 0,
     listed: 0,
     chosen: 0,
     alreadyHandled: 0,
@@ -386,8 +409,10 @@ export async function runMailReader(run: MailReaderRun, deps: MailReaderDeps = {
   // A copy's link must be on the mail copies' storage origin and signed path.
   const connectOrigin = deps.mailCopiesOrigin !== undefined ? deps.mailCopiesOrigin : mailCopiesOrigin()
 
-  // Every consented mailbox of every switched-on company, the one tried
-  // longest ago first, so a stuck mailbox never goes first every run.
+  // Every consented mailbox of every switched-on company (or the ones a push
+  // names), the one tried longest ago first, so a stuck mailbox never goes
+  // first every run. The watch is read only for the cron's fallback.
+  const fallbackMs = run.watchedFallbackMs ?? null
   const queue: Array<{ companyId: string; ownerId: string; mailbox: ReadableMailbox }> = []
   for (const companyId of run.companyIds) {
     try {
@@ -397,7 +422,14 @@ export async function runMailReader(run: MailReaderRun, deps: MailReaderDeps = {
         continue
       }
       summary.companies += 1
-      for (const mailbox of await listReadableMailboxes(service, companyId)) queue.push({ companyId, ownerId, mailbox })
+      const mailboxes =
+        fallbackMs !== null
+          ? await listReadableMailboxes(service, companyId, { withWatch: true })
+          : await listReadableMailboxes(service, companyId)
+      for (const mailbox of mailboxes) {
+        if (run.mailboxIds && !run.mailboxIds.has(mailbox.connection.id)) continue
+        queue.push({ companyId, ownerId, mailbox })
+      }
     } catch (error) {
       summary.errors += 1
       log.error('mail reader could not list a company\'s mailboxes', error instanceof Error ? error : new Error(String(error)), { companyId })
@@ -413,6 +445,21 @@ export async function runMailReader(run: MailReaderRun, deps: MailReaderDeps = {
   for (const { companyId, ownerId, mailbox } of queue) {
     // A page call is the longest step; none is started that could outlive the run.
     if (timeLeft() < MAIL_TIMEOUT_MS.messages) break
+    const lastAttempt = mailbox.lastAttemptAt ? Date.parse(mailbox.lastAttemptAt) : null
+    if (run.changedAt !== undefined && lastAttempt !== null && lastAttempt >= run.changedAt) {
+      summary.covered += 1
+      continue
+    }
+    if (
+      fallbackMs !== null &&
+      mailbox.watchExpiresAt &&
+      Date.parse(mailbox.watchExpiresAt) > now() &&
+      lastAttempt !== null &&
+      now() - lastAttempt < fallbackMs
+    ) {
+      summary.watched += 1
+      continue
+    }
     if (quotaShort.has(companyId) || (mailbox.nextReadAt && Date.parse(mailbox.nextReadAt) > now())) {
       summary.waiting += 1
       continue

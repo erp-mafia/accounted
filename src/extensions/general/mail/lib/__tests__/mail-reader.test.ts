@@ -859,6 +859,60 @@ describe('the lease', () => {
   })
 })
 
+describe('push and its fallback', () => {
+  const HOUR = 60 * 60 * 1000
+  const iso = (ms: number) => new Date(ms).toISOString()
+
+  it('reads only the mailboxes a push names', async () => {
+    const { connect, go } = setup([mailbox(MAILBOX_A), mailbox(MAILBOX_B)], [page([])])
+    const summary = await go({ mailboxIds: new Set([MAILBOX_B]), changedAt: NOW - 1000 })
+    expect(summary.mailboxes).toBe(1)
+    expect(connect.messages.map((m) => m.body.mailbox)).toEqual([MAILBOX_B])
+    // A push reads no watch: the columns read are the ones the cron always read.
+    expect(listReadableMailboxes).toHaveBeenCalledWith(expect.anything(), COMPANY)
+  })
+
+  it('passes over a mailbox a run claimed after the announced change: that read already listed past it', async () => {
+    const { connect, go } = setup(
+      [mailbox(MAILBOX_A, { lastAttemptAt: iso(NOW - 5_000) }), mailbox(MAILBOX_B, { lastAttemptAt: iso(NOW - 60_000) })],
+      [page([])],
+    )
+    const summary = await go({ mailboxIds: new Set([MAILBOX_A, MAILBOX_B]), changedAt: NOW - 10_000 })
+    expect(summary.covered).toBe(1)
+    expect(claimMailbox).toHaveBeenCalledTimes(1)
+    expect(connect.messages.map((m) => m.body.mailbox)).toEqual([MAILBOX_B])
+  })
+
+  it('with push on, the cron leaves a watched mailbox read within the hour to its announcements and reads the others', async () => {
+    const watchedRecently = mailbox(MAILBOX_A, { watchExpiresAt: iso(NOW + 5 * 24 * HOUR), lastAttemptAt: iso(NOW - 20 * 60_000) })
+    const unwatched = mailbox(MAILBOX_B, { watchExpiresAt: null, lastAttemptAt: iso(NOW - 20 * 60_000) })
+    const { connect, go } = setup([watchedRecently, unwatched], [page([])])
+    const summary = await go({ watchedFallbackMs: HOUR })
+    expect(listReadableMailboxes).toHaveBeenCalledWith(expect.anything(), COMPANY, { withWatch: true })
+    expect(summary.watched).toBe(1)
+    expect(connect.messages.map((m) => m.body.mailbox)).toEqual([MAILBOX_B])
+  })
+
+  it('reads a watched mailbox once its last read is an hour old, and one whose watch has ended or that was never read', async () => {
+    const stale = mailbox(MAILBOX_A, { watchExpiresAt: iso(NOW + 24 * HOUR), lastAttemptAt: iso(NOW - HOUR - 1) })
+    const ended = mailbox(MAILBOX_B, { watchExpiresAt: iso(NOW - 1), lastAttemptAt: iso(NOW - 60_000) })
+    const first = mailbox('dddddddd-dddd-4ddd-8ddd-dddddddddddd', { watchExpiresAt: iso(NOW + 24 * HOUR), lastAttemptAt: null })
+    const { connect, go } = setup([stale, ended, first], [page([]), page([]), page([])])
+    const summary = await go({ watchedFallbackMs: HOUR })
+    expect(summary.watched).toBe(0)
+    expect(connect.messages).toHaveLength(3)
+  })
+
+  it('with push off reads every mailbox every run, watch or not', async () => {
+    const watched = mailbox(MAILBOX_A, { watchExpiresAt: iso(NOW + 24 * HOUR), lastAttemptAt: iso(NOW - 60_000) })
+    const { connect, go } = setup([watched], [page([])])
+    const summary = await go({ watchedFallbackMs: null })
+    expect(summary.watched).toBe(0)
+    expect(connect.messages).toHaveLength(1)
+    expect(listReadableMailboxes).toHaveBeenCalledWith(expect.anything(), COMPANY)
+  })
+})
+
 describe('bounds', () => {
   it('lists at most MAX_LISTED_PER_MAILBOX messages of one mailbox per run, in pages of PAGE_LIMIT', async () => {
     const pages = Array.from({ length: 10 }, (_, p) =>
