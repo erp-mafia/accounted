@@ -102,6 +102,14 @@ vi.mock('@/lib/import/sie-parser', () => ({
   calculateFileHash: vi.fn(async () => 'mock-hash'),
 }))
 
+vi.mock('@/lib/bokslut/assets/value-adjustment-service', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/bokslut/assets/value-adjustment-service')>()),
+  postValueAdjustment: vi.fn(),
+}))
+vi.mock('@/lib/bokslut/assets/component-service', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/bokslut/assets/component-service')>()),
+  replaceAssetComponent: vi.fn(),
+}))
 vi.mock('@/lib/bokslut/assets/depreciation-engine', () => ({
   commitAnnualPostings: vi.fn(),
 }))
@@ -173,6 +181,9 @@ import { codedRefusal } from '@/lib/errors/refusal'
 import { parseSIEFile } from '@/lib/import/sie-parser'
 import { jobDatabaseError, requestSIEJobAction, submitSIEJob } from '@/lib/import/sie-jobs'
 import { commitAnnualPostings } from '@/lib/bokslut/assets/depreciation-engine'
+import { postValueAdjustment } from '@/lib/bokslut/assets/value-adjustment-service'
+import { replaceAssetComponent } from '@/lib/bokslut/assets/component-service'
+import { fiscalPeriodNotFound } from '@/lib/bookkeeping/fiscal-period-row'
 import { createSupplierCreditNoteEntry } from '@/lib/bookkeeping/supplier-invoice-entries'
 import { categorizeMatchedTransaction } from '@/lib/transactions/categorize-core'
 import { ensureInvoiceNumber } from '@/lib/invoices/ensure-invoice-number'
@@ -863,6 +874,41 @@ describe('commitPendingOperation: invoice send recipient limit', () => {
     expect(result.http_status).toBe(400)
     expect(mockReserveInvoiceDelivery).not.toHaveBeenCalled()
     expect(ensureInvoiceNumber).not.toHaveBeenCalled()
+  })
+})
+
+// ─── A fiscal year gone since the proposal was made ─────────────────
+
+describe('commitPendingOperation: the fiscal year is gone', () => {
+  const ID = '11111111-1111-4111-8111-111111111111'
+  it.each([
+    ['post_annual_depreciation', { fiscal_period_id: ID }, commitAnnualPostings],
+    [
+      'post_asset_value_adjustment',
+      { asset_id: ID, fiscal_period_id: ID, kind: 'impairment', recoverable_amount: 1000, reason: 'Skadad' },
+      postValueAdjustment,
+    ],
+    [
+      'replace_asset_component',
+      { asset_id: ID, component_id: ID, fiscal_period_id: ID, replaced_at: '2026-06-30' },
+      replaceAssetComponent,
+    ],
+  ] as const)('%s is refused as 404 with its own code and a Swedish sentence', async (operationType, params, write) => {
+    vi.mocked(write as () => Promise<never>).mockRejectedValueOnce(fiscalPeriodNotFound())
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'op-1' }, error: null }) // CAS claim
+    enqueue({ data: null, error: null }) // reject update
+
+    const op = makePendingOp({ operation_type: operationType, params: { ...params } })
+    const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', op)
+
+    expect(write).toHaveBeenCalled()
+    expect(result).toMatchObject({
+      status: 'rejected',
+      http_status: 404,
+      code: 'PERIOD_NOT_FOUND',
+      error: 'Räkenskapsperioden kunde inte hittas.',
+    })
   })
 })
 

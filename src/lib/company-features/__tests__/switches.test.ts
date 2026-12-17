@@ -24,6 +24,7 @@ import { isBookingScreenEnabled } from '@/lib/env/booking-screen-switch'
 import { commitmentsEnabledFor, commitmentsRollout } from '@/lib/env/commitments-switch'
 import { isCompanyQuestionsEnabled } from '@/lib/env/company-questions-switch'
 import { isInboxSupplierInvoiceProposalsEnabled } from '@/lib/env/inbox-supplier-invoice-proposals-switch'
+import { isInflowSorterEnabled } from '@/lib/env/inflow-sorter-switch'
 import { lossCarryforwardEnabledFor } from '@/lib/env/loss-carryforward-switch'
 import { isSalaryExtraRunsEnabled } from '@/lib/env/salary-extra-runs-switch'
 import { isSupplierPaymentAutoBookEnabled } from '@/lib/env/supplier-payment-auto-book-switch'
@@ -33,6 +34,7 @@ import { isInkorgV2Enabled } from '@/lib/inkorg/flag'
 import { isAutogiroEnabled } from '@/lib/invoices/autogiro/flag'
 import { crossBorderPaymentsAdmitted, paymentsAdmitted } from '@/lib/payments/orders/pilot'
 import { hasReplyReader } from '@/lib/questions/reply-reader'
+import { incomeTaxApiAvailable } from '@/lib/skatteverket/income-tax-api'
 import { resetCompanyFeatureSnapshot, setCompanyFeatureRows } from '../rollout'
 import type { CompanyFeatureKey } from '../registry'
 
@@ -61,6 +63,8 @@ beforeEach(() => {
     'OPENPAYMENTS_READING_COMPANY_IDS', 'OPENPAYMENTS_UNCOVERED_PILOT_COMPANY_IDS', 'COLLECTIONS_PILOT_COMPANIES',
     'QUESTION_REPLY_READER_COMPANY_IDS', 'ANNUAL_REPORT_FLOW_COMPANY_IDS', 'NEXT_PUBLIC_SELF_HOSTED',
     'K3_ARSREDOVISNING_COMPANY_IDS', 'NEXT_PUBLIC_K3_ARSREDOVISNING_ENABLED', 'NEXT_PUBLIC_K3_IXBRL_ENABLED',
+    'INCOME_TAX_FILING_COMPANY_IDS',
+    'INFLOW_SORTER_COMPANY_IDS',
   ]) {
     vi.stubEnv(name, '')
   }
@@ -147,6 +151,19 @@ describe('a company switched on in company_features', () => {
     expect(hasReplyReader(OFF)).toBe(false)
   })
 
+  it('offers that company the INK2 and INK3 send step where the API is set up', () => {
+    vi.stubEnv('SKATTEVERKET_ENABLED', 'true')
+    vi.stubEnv('SKATTEVERKET_INKOMSTDEKLARATION_API_BASE_URL', 'https://api.example/foretag/inkomstdeklaration/v1')
+    vi.stubEnv('SKATTEVERKET_OAUTH2_CLIENT_ID', 'own-client')
+    vi.stubEnv('SKATTEVERKET_APIGW_CLIENT_ID', 'own-gateway')
+    vi.stubEnv('GNUBOK_CONNECTOR_KEY', '')
+    vi.stubEnv('CONNECT_SKV_CANARY_COMPANIES', '')
+    expect(incomeTaxApiAvailable(ON)).toBe(false)
+    switchOn('income_tax_filing')
+    expect(incomeTaxApiAvailable(ON)).toBe(true)
+    expect(incomeTaxApiAvailable(OFF)).toBe(false)
+  })
+
   it('admits that company to bank payments whatever its plan, and leaves the plan to decide for others', async () => {
     hasCapability.mockResolvedValue(false)
     const supabase = {} as never
@@ -176,5 +193,33 @@ describe('with the table empty', () => {
   it('shows the Agenter page outside Vercel production when its variable is unset', () => {
     vi.stubEnv('VERCEL_ENV', 'preview')
     expect(isAgentsPageEnabled(OFF)).toBe(true)
+  })
+})
+
+describe('the inflow sorter', () => {
+  const rows = (...keys: CompanyFeatureKey[]) => setCompanyFeatureRows(keys.map((feature_key) => ({ company_id: ON, feature_key })))
+
+  it('is on for a company switched on, only where Att göra and its booking screen are too', () => {
+    rows('inflow_sorter', 'att_gora_list', 'booking_screen')
+    expect(isInflowSorterEnabled(ON)).toBe(true)
+    expect(isInflowSorterEnabled(OFF)).toBe(false)
+  })
+
+  it('hides nothing where the screens it moves items into are off', () => {
+    rows('inflow_sorter')
+    expect(isInflowSorterEnabled(ON)).toBe(false)
+    rows('inflow_sorter', 'booking_screen')
+    expect(isInflowSorterEnabled(ON)).toBe(false)
+    rows('inflow_sorter', 'att_gora_list')
+    expect(isInflowSorterEnabled(ON)).toBe(false)
+  })
+
+  it('rolls out to named companies only, never to everyone at once', () => {
+    rows('att_gora_list', 'booking_screen')
+    vi.stubEnv('INFLOW_SORTER_COMPANY_IDS', '*')
+    expect(isInflowSorterEnabled(ON)).toBe(false)
+    vi.stubEnv('INFLOW_SORTER_COMPANY_IDS', ON)
+    expect(isInflowSorterEnabled(ON)).toBe(true)
+    expect(isInflowSorterEnabled(OFF)).toBe(false)
   })
 })

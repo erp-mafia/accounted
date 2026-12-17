@@ -224,4 +224,197 @@ describe('planSkattekontoLedgerLinks', () => {
     })
     expect(planned).toEqual([expect.objectContaining({ journal_entry_id: 'M', event_ids: ['a'] })])
   })
+
+  describe('several verifikat of the same amount', () => {
+    // The same payroll tax two months running. May's declaration is booked
+    // on 18 June, June's on 20 July, and Skatteverket draws May's on 13 July. An interest row nobody booked keeps the
+    // running gap from closing on May's verifikat, so the arithmetic
+    // closes on the next one that fits: June's.
+    const MAY = v('agi-maj', '2026-06-18', -20000)
+    const JUNE = v('agi-jun', '2026-07-20', -20000)
+    const INTEREST = r('ranta', '2026-07-04', -12)
+    const MAY_DRAW = [r('skatt', '2026-07-13', -12000), r('avgift', '2026-07-13', -8000)]
+
+    it('names the earlier, still open verifikat on the link: which of the two holds the rows is a choice', () => {
+      const planned = planSkattekontoLedgerLinks({ rows: [INTEREST, ...MAY_DRAW], entries: [MAY, JUNE] })
+      expect(planned).toEqual([
+        {
+          journal_entry_id: 'agi-jun',
+          event_ids: ['avgift', 'skatt'],
+          total: -20000,
+          from_date: '2026-07-13',
+          to_date: '2026-07-20',
+          rival_entry_ids: ['agi-maj'],
+        },
+      ])
+    })
+
+    it('names nobody when the earlier verifikat has its own rows', () => {
+      const planned = planSkattekontoLedgerLinks({
+        rows: [...MAY_DRAW, r('skatt-jun', '2026-08-17', -12000), r('avgift-jun', '2026-08-17', -8000)],
+        entries: [MAY, JUNE],
+      })
+      expect(planned.map((p) => [p.journal_entry_id, p.event_ids, p.rival_entry_ids])).toEqual([
+        ['agi-maj', ['avgift', 'skatt'], undefined],
+        ['agi-jun', ['avgift-jun', 'skatt-jun'], undefined],
+      ])
+    })
+
+    it('does not doubt a link because the next month is booked already', () => {
+      const planned = planSkattekontoLedgerLinks({ rows: MAY_DRAW, entries: [MAY, JUNE] })
+      expect(planned).toEqual([expect.objectContaining({ journal_entry_id: 'agi-maj' })])
+      expect(planned[0].rival_entry_ids).toBeUndefined()
+    })
+
+    it.each([
+      ['of another amount', v('annan', '2026-06-18', -20000.01)],
+      ['of the opposite sign', v('inbetalning', '2026-06-18', 20000)],
+      ['a link refuses (reversed)', v('makulerad', '2026-06-18', -20000, false)],
+      ['more than two months before the rows', v('gammal', '2026-05-11', -20000)],
+    ])('an earlier verifikat %s is no rival', (_label, other) => {
+      const planned = planSkattekontoLedgerLinks({ rows: [INTEREST, ...MAY_DRAW], entries: [other, JUNE] })
+      expect(planned).toEqual([expect.objectContaining({ journal_entry_id: 'agi-jun' })])
+      expect(planned[0].rival_entry_ids).toBeUndefined()
+    })
+
+    // Fixed salaries: booked on the 25th, drawn the month after.
+    const booked = (id: string, month: string) => v(id, `2026-${month}-25`, -20000)
+    const drawn = (id: string, date: string) => r(id, date, -20000)
+    const YEAR = {
+      entries: [booked('jan', '01'), booked('feb', '02'), booked('mar', '03'), booked('apr', '04'), booked('maj', '05'), booked('jun', '06')],
+      rows: [
+        drawn('d-jan', '2026-02-12'),
+        drawn('d-feb', '2026-03-12'),
+        drawn('d-mar', '2026-04-13'),
+        drawn('d-apr', '2026-05-12'),
+        drawn('d-maj', '2026-06-12'),
+      ],
+    }
+    const APRIL_INTEREST = r('ranta', '2026-04-04', -12)
+
+    it('links every month of a fixed salary when nothing is missing', () => {
+      const planned = planSkattekontoLedgerLinks(YEAR)
+      expect(planned.map((p) => [p.event_ids[0], p.journal_entry_id, p.rival_entry_ids])).toEqual([
+        ['d-jan', 'jan', undefined],
+        ['d-feb', 'feb', undefined],
+        ['d-mar', 'mar', undefined],
+        ['d-apr', 'apr', undefined],
+        ['d-maj', 'maj', undefined],
+      ])
+    })
+
+    it('doubts every month after the one that shifted, offers the right verifikat each time, and keeps the months before', () => {
+      const planned = planSkattekontoLedgerLinks({ ...YEAR, rows: [...YEAR.rows, APRIL_INTEREST] })
+      const byRow = new Map(planned.map((p) => [p.event_ids[0], p]))
+      expect(byRow.get('d-jan')).toMatchObject({ journal_entry_id: 'jan' })
+      expect(byRow.get('d-feb')).toMatchObject({ journal_entry_id: 'feb' })
+      expect(byRow.get('d-jan')?.rival_entry_ids).toBeUndefined()
+      expect(byRow.get('d-feb')?.rival_entry_ids).toBeUndefined()
+      for (const month of ['mar', 'apr', 'maj']) {
+        const planned = byRow.get(`d-${month}`)
+        // The walk lands one month late; the right one is among the others.
+        expect(planned?.journal_entry_id).not.toBe(month)
+        expect(planned?.rival_entry_ids).toContain(month)
+      }
+    })
+
+    it('doubts a link that passes a verifikat whose own rows could not be split', () => {
+      // February's salary and a fee booked the same day: which rows they hold
+      // is not shown, and March's draw closes on January's verifikat.
+      const planned = planSkattekontoLedgerLinks({
+        entries: [booked('jan', '01'), booked('feb', '02'), v('avgift', '2026-02-25', -12), booked('mar', '03')],
+        rows: [
+          r('avgift-rad', '2026-02-04', -12),
+          r('a-jan', '2026-02-12', -12000), r('b-jan', '2026-02-12', -8000),
+          r('a-feb', '2026-03-12', -12000), r('b-feb', '2026-03-12', -8000),
+        ],
+      })
+      expect(planned.map((p) => [p.event_ids, p.journal_entry_id, p.rival_entry_ids])).toEqual([
+        [['a-feb', 'b-feb'], 'jan', ['feb', 'mar']],
+      ])
+    })
+
+    it('names the right verifikat also when a link that stands took it', () => {
+      // January was never booked, so its draw takes February's verifikat and
+      // February's and March's draws close crosswise.
+      const planned = planSkattekontoLedgerLinks({
+        entries: [v('feb', '2026-02-24', -20000), v('mar', '2026-04-13', -20000), v('apr', '2026-05-06', -20000)],
+        rows: [drawn('d-jan', '2026-02-14'), drawn('d-feb', '2026-03-15'), drawn('d-mar', '2026-04-13')],
+      })
+      const byRow = new Map(planned.map((p) => [p.event_ids[0], p]))
+      expect(byRow.get('d-jan')).toMatchObject({ journal_entry_id: 'feb' })
+      expect(byRow.get('d-jan')?.rival_entry_ids).toBeUndefined()
+      expect(byRow.get('d-feb')).toMatchObject({ journal_entry_id: 'apr', rival_entry_ids: ['feb', 'mar'] })
+    })
+
+    it('stays fast with many verifikat of one amount', () => {
+      const day = (n: number) => new Date(Date.UTC(2026, 0, 2 + n)).toISOString().slice(0, 10)
+      const days = Array.from({ length: 60 }, (_, n) => n)
+      const planned = planSkattekontoLedgerLinks({
+        entries: [
+          ...Array.from({ length: 2000 }, (_, n) => v(`kvar-${n}`, '2026-01-01', -100)),
+          ...days.map((n) => v(`v-${n}`, day(n), -100)),
+        ],
+        rows: days.map((n) => r(`r-${n}`, day(n), -100)),
+      })
+      expect(planned).toHaveLength(60)
+      expect(planned.every((p) => (p.rival_entry_ids?.length ?? 0) >= 2000)).toBe(true)
+    })
+
+    it('a doubt ends after a gap: an old double does not hold back later months', () => {
+      const planned = planSkattekontoLedgerLinks({
+        entries: [v('dubbel-1', '2024-03-24', -20000), v('dubbel-2', '2024-03-25', -20000), ...YEAR.entries],
+        rows: [drawn('d-2024', '2024-04-12'), ...YEAR.rows],
+      })
+      const byRow = new Map(planned.map((p) => [p.event_ids[0], p]))
+      expect(byRow.get('d-2024')?.rival_entry_ids).toHaveLength(1)
+      for (const month of ['jan', 'feb', 'mar', 'apr', 'maj']) {
+        expect(byRow.get(`d-${month}`)).toMatchObject({ journal_entry_id: month })
+        expect(byRow.get(`d-${month}`)?.rival_entry_ids).toBeUndefined()
+      }
+    })
+
+    it('links the rest again once the shifted month is linked by hand', () => {
+      const planned = planSkattekontoLedgerLinks({
+        entries: YEAR.entries.filter((e) => e.id !== 'mar'),
+        rows: [...YEAR.rows.filter((row) => row.id !== 'd-mar'), APRIL_INTEREST],
+      })
+      expect(planned.map((p) => [p.event_ids[0], p.journal_entry_id, p.rival_entry_ids])).toEqual([
+        ['d-jan', 'jan', undefined],
+        ['d-feb', 'feb', undefined],
+        ['d-apr', 'apr', undefined],
+        ['d-maj', 'maj', undefined],
+      ])
+    })
+
+    it('doubts both links when two months close crosswise', () => {
+      // Equal moms booked on the period ends, each drawn six weeks later.
+      const planned = planSkattekontoLedgerLinks({
+        entries: [v('moms-mar', '2026-03-31', -5000), v('moms-apr', '2026-04-30', -5000)],
+        rows: [r('d-mar', '2026-05-12', -5000), r('d-apr', '2026-06-12', -5000)],
+      })
+      expect(planned.map((p) => [p.event_ids[0], p.journal_entry_id, p.rival_entry_ids])).toEqual([
+        ['d-mar', 'moms-apr', ['moms-mar']],
+        ['d-apr', 'moms-mar', ['moms-apr']],
+      ])
+    })
+
+    it('doubts a link that reaches back past months other rows took', () => {
+      // January's moms is paid in the day it is drawn, so its own draw nets
+      // out, and the last draw would close on January's verifikat.
+      const planned = planSkattekontoLedgerLinks({
+        entries: [
+          v('m1', '2026-01-31', -5000), v('m2', '2026-02-28', -5000), v('in', '2026-03-12', 5000),
+          v('m3', '2026-03-31', -5000), v('m4', '2026-04-30', -5000),
+        ],
+        rows: [
+          r('d1', '2026-03-12', -5000), r('p1', '2026-03-12', 5000),
+          r('d2', '2026-04-12', -5000), r('d3', '2026-05-12', -5000), r('d4', '2026-06-12', -5000),
+        ],
+      })
+      const last = planned.find((p) => p.event_ids[0] === 'd4')
+      if (last) expect([last.journal_entry_id, ...(last.rival_entry_ids ?? [])]).toContain('m4')
+      for (const p of planned) if (!p.rival_entry_ids) expect(p.journal_entry_id).toBe(p.event_ids[0].replace('d', 'm'))
+    })
+  })
 })

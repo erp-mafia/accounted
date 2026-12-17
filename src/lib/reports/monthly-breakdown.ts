@@ -5,6 +5,7 @@ import { roundOre } from '@/lib/money'
 import { isAretsResultatAccount } from '@/lib/bookkeeping/bas-data/result-accounts'
 import { excludeYearEndChain, fetchYearEndEntryIds } from './trial-balance'
 import { dimensionFilterBags, type DimensionSelection } from './dimension-filter'
+import { requireFiscalPeriod } from '@/lib/bookkeeping/fiscal-period-row'
 
 export interface MonthlyBreakdownMonth {
   /** "Jan" to "Dec"; "Jul 2025" when the months span calendar years. */
@@ -139,19 +140,13 @@ export async function generateMonthlyBreakdown(
   }
 ): Promise<MonthlyBreakdown> {
 
-  // Get the fiscal period date range. An unknown period is an empty chart;
-  // a failed read is an error, not a chart of zeros.
-  const { data: period, error: periodError } = await supabase
+  const periodRead = await supabase
     .from('fiscal_periods')
     .select('period_start, period_end')
     .eq('id', fiscalPeriodId)
     .eq('company_id', companyId)
     .maybeSingle()
-
-  if (periodError) throw dbError(periodError, 'monthly breakdown: fiscal period read failed')
-  if (!period) {
-    return { months: [] }
-  }
+  const period = requireFiscalPeriod(periodRead)
 
   const dimensionBags = dimensionFilterBags(options?.dimensions)
   if (dimensionBags.length === 0) {

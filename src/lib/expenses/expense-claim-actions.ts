@@ -37,6 +37,7 @@ import {
 import { readFriskvardAllowance } from '@/lib/expenses/friskvard-allowance-read'
 import { checkPeriodLock } from '@/lib/api/v1/check-period-lock'
 import { checkBookingPeriod } from '@/lib/bookkeeping/booking-period'
+import { bookedEntryOf } from '@/lib/bookkeeping/booked-entry-of'
 import { fiscalYearToOpen } from '@/lib/bookkeeping/next-fiscal-year'
 import { decodeDefaultCursor, encodeDefaultCursor } from '@/lib/api/v1/pagination'
 import { resolveSettlementAccount } from '@/lib/bookkeeping/settlement-account'
@@ -215,6 +216,8 @@ const REGISTER_CODES: Record<RegisterExpenseClaimFailure['code'], string> = {
   CLAIM_INSERT_FAILED: 'EXPENSE_CLAIM_SAVE_FAILED',
   COMPANY_NOT_FOUND: 'COMPANY_NOT_FOUND',
   LINK_WRITE_FAILED: 'EXPENSE_CLAIM_LINK_FAILED',
+  KEPT_UNREAD: 'EXPENSE_CLAIM_KEPT_UNREAD',
+  INBOX_ITEM_NOT_SETTLED: 'VOUCHER_POSTED_NOT_LINKED',
   INBOX_ITEM_NOT_FOUND: 'EXPENSE_CLAIM_INBOX_ITEM_NOT_FOUND',
   INBOX_ITEM_BOOKED: 'INBOX_ITEM_ALREADY_BOOKED',
   INBOX_ITEM_PAIR_BOOKED: 'INBOX_ITEM_PAIR_ALREADY_BOOKED',
@@ -222,13 +225,15 @@ const REGISTER_CODES: Record<RegisterExpenseClaimFailure['code'], string> = {
 
 function registerFailure(ctx: OperationContext, failure: RegisterExpenseClaimFailure): Failure {
   const code = REGISTER_CODES[failure.code] ?? 'EXPENSE_CLAIM_SAVE_FAILED'
-  if (code === 'EXPENSE_CLAIM_SAVE_FAILED' || code === 'EXPENSE_CLAIM_LINK_FAILED') {
+  if (code === 'EXPENSE_CLAIM_SAVE_FAILED' || code === 'EXPENSE_CLAIM_LINK_FAILED' || code === 'EXPENSE_CLAIM_KEPT_UNREAD' || code === 'VOUCHER_POSTED_NOT_LINKED') {
     ctx.log.error('expense claim registration failed', new Error(failure.detail ?? failure.code))
   }
   return {
     ok: false,
     code,
     ...(failure.code === 'INVALID_LINES' && failure.detail ? { details: { reason: failure.detail } } : {}),
+    ...(failure.code === 'INBOX_ITEM_NOT_SETTLED' ? { details: { journal_entry_id: failure.claim.journal_entry_id } } : {}),
+    ...(failure.code === 'KEPT_UNREAD' ? { details: { expense_claim_id: failure.claimId } } : {}),
     // The pair guard's sentence names the verifikat the other half is on.
     ...(failure.code === 'INBOX_ITEM_PAIR_BOOKED' && failure.detail ? { messageSv: failure.detail } : {}),
   }
@@ -489,15 +494,8 @@ async function previewDeletion(
 
   let entryId = (claim.journal_entry_id as string | null) ?? null
   if (!entryId) {
-    const { data: sourced, error: sourcedError } = await supabase
-      .from('journal_entries')
-      .select('id')
-      .eq('company_id', companyId)
-      .eq('source_type', 'expense_claim')
-      .eq('source_id', claimId)
-      .maybeSingle()
-    if (sourcedError) return failed(sourcedError)
-    entryId = (sourced?.id as string | undefined) ?? null
+    // A failed read throws: removeExpenseClaim answers it, as its other ones.
+    entryId = (await bookedEntryOf(supabase, companyId, 'expense_claim', claimId))?.id ?? null
   }
   let entryStatus: string | null = null
   if (entryId) {

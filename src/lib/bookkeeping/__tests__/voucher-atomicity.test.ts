@@ -19,9 +19,12 @@ import { commitEntry, allocateVoucherNumber, createJournalEntry } from '../engin
 import { runWithActor } from '../actor-context-node'
 import { BookkeepingDatabaseError } from '../errors'
 
+/** The entry with its lines. */
+const WHOLE = '*, lines:journal_entry_lines(*)'
+
 /**
- * journal_entries as commitEntry reads it: the draft's source_type first (a
- * periodisering draft is refused before the RPC), then, once posted, the
+ * journal_entries as commitEntry reads it: the draft first (a periodisering
+ * draft is refused before the RPC, by its source_type), then, once posted, the
  * entry with its lines. Every other table answers nothing, so the dimension
  * rule probe fails open as it does on a bare client.
  */
@@ -106,12 +109,13 @@ describe('voucher number atomicity', () => {
       p_actor_label: null,
     })
 
-    // No line or entry fetch around the commit: the RPC handles everything
-    // atomically. The one read before it is the draft's source_type, which
-    // keeps a periodisering draft out of this generic commit. (PR10:
+    // Nothing is fetched to commit: the RPC handles everything atomically.
+    // The one read before it is the draft, whose source_type keeps a
+    // periodisering draft out of this generic commit and which stands in for
+    // the verifikat when that cannot be read back. (PR10:
     // commitEntry also probes account_dimension_rules first; the bare mock
     // makes that probe fail open, which is exactly the posture.)
-    expect(entrySelects(supabase)).toEqual(['source_type'])
+    expect(entrySelects(supabase)).toEqual([WHOLE])
     expect(supabase.from).not.toHaveBeenCalledWith('journal_entry_lines')
   })
 
@@ -141,8 +145,8 @@ describe('voucher number atomicity', () => {
       p_actor_type: null,
       p_actor_label: null,
     })
-    // The source_type check before the RPC, then the complete entry with lines.
-    expect(entrySelects(supabase)).toEqual(['source_type', '*, lines:journal_entry_lines(*)'])
+    // The draft before the RPC, then the posted entry.
+    expect(entrySelects(supabase)).toEqual([WHOLE, WHOLE])
   })
 
   it('preserves a bank source conflict so REST and MCP can request refreshed inputs', async () => {
@@ -153,8 +157,8 @@ describe('voucher number atomicity', () => {
       code: 'BANK_BOOKING_SOURCE_CHANGED', pgCode: 'PT409', operation: 'commit_entry',
     })
     expect(supabase.rpc).toHaveBeenCalledTimes(1)
-    // Nothing is read after the refused commit; before it, only the source_type.
-    expect(entrySelects(supabase)).toEqual(['source_type'])
+    // Nothing is read after the refused commit; before it, only the draft.
+    expect(entrySelects(supabase)).toEqual([WHOLE])
   })
 
   /**

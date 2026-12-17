@@ -42,6 +42,11 @@ export interface InboxDeliveryInput {
   /** ISO timestamp the partner received it; the item shows it as its arrival time. */
   receivedAt?: string | null
   channelContext: InboxChannelContext
+  /**
+   * The door's own system actor on the document's history events (a digital
+   * mailbox's fetch, which no person made). Omitted, they name userId.
+   */
+  systemActorId?: string
 }
 
 export interface InboxDeliveryResult {

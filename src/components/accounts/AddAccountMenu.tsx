@@ -3,7 +3,7 @@
 import { Fragment, useState } from 'react'
 import Link from 'next/link'
 import { useTranslations } from 'next-intl'
-import { BuildingLibraryIcon, CreditCardIcon, PlusIcon, ShoppingCartIcon, WalletIcon } from '@/components/icons'
+import { BuildingLibraryIcon, CreditCardIcon, PlusIcon, WalletIcon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { useViewerLock } from '@/components/ui/viewer-lock'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -30,7 +30,7 @@ const SOURCES: ReadonlyArray<{ key: string; href: string; logo: string | null; e
   { key: 'stripe', href: '/import?mode=stripe', logo: '/logos/banks/stripe.png', extension: 'stripe' },
   { key: 'shopify', href: '/import?mode=shopify', logo: '/logos/shopify.svg', extension: 'shopify' },
   { key: 'woocommerce', href: '/import?mode=woocommerce', logo: '/logos/woocommerce.svg', extension: 'woocommerce' },
-  { key: 'nyehandel', href: '/import?mode=nyehandel', logo: null, extension: 'nyehandel' },
+  { key: 'nyehandel', href: '/import?mode=nyehandel', logo: '/logos/nyehandel.png', extension: 'nyehandel' },
   { key: 'zettle', href: '/import?mode=zettle', logo: '/logos/zettle.svg', extension: 'zettle' },
 ]
 
@@ -88,7 +88,7 @@ export default function AddAccountMenu() {
                       <img src={s.logo} alt="" className="h-8 w-8 shrink-0 rounded-sm object-contain" />
                     ) : (
                       <IconTile>
-                        {s.key === 'bank' ? <BuildingLibraryIcon className="h-4 w-4" /> : <ShoppingCartIcon className="h-4 w-4" />}
+                        <BuildingLibraryIcon className="h-4 w-4" />
                       </IconTile>
                     )}
                     <RowText title={t(`add_${s.key}`)} description={t(`add_${s.key}_desc`)} />

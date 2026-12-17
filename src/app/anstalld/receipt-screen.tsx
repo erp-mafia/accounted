@@ -156,7 +156,7 @@ export function ReceiptScreen({
   const statusLine = () => {
     if (!report) return null
     if (report.status === 'approved') {
-      if (!report.claim) return t('status_removed')
+      if (!report.claim) return t('status_removed', { company })
       return claimMoneyWords(report.claim, t, (day) => dayInWords(day, locale), todayIsoStockholm())
     }
     if (report.status === 'rejected') return paidByCompanyCard(report) ? t('status_company_card') : t('status_rejected')

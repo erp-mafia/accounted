@@ -3,6 +3,7 @@ import { generateVacationLiability, type VacationLiabilityRow } from '@/lib/repo
 import { generateTrialBalance } from '@/lib/reports/trial-balance'
 import { splitVacationLiabilityChange } from '@/lib/salary/account-mapping'
 import type { AccrualProposal, AccrualsProposal, VacationProposalEmployee } from './types'
+import { requireFiscalPeriod } from '@/lib/bookkeeping/fiscal-period-row'
 
 /** Sociala avgifter on accrued salary/vacation (K3 BFNAR 2012:1 ch.19,
  *  K2 BFNAR 2016:10 ch.16). Same rate as the regular AGI calculation. */
@@ -531,13 +532,13 @@ export async function buildAccrualsProposal(
   fiscalPeriodId: string,
   options: { employeeDetail?: boolean } = {},
 ): Promise<AccrualsProposal> {
-  const { data: period, error } = await supabase
+  const periodRead = await supabase
     .from('fiscal_periods')
     .select('id, name, period_start, period_end')
     .eq('id', fiscalPeriodId)
     .eq('company_id', companyId)
     .single()
-  if (error || !period) throw new Error('Fiscal period not found')
+  const period = requireFiscalPeriod(periodRead)
 
   const proposals: AccrualProposal[] = []
   const notices: string[] = []

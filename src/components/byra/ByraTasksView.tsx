@@ -18,7 +18,8 @@ import { ChevronLeftIcon, ChevronRightIcon, ClipboardDocumentCheckIcon, PencilIc
 import { cn } from '@/lib/utils'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { addDaysIso } from '@/lib/dates/iso'
-import { dayHeading, weekNumber, weekRange, weekdayName } from '@/lib/byra/tasks/format'
+import { dayHeading, monthName, shortMonthName, weekNumber, weekRange, weekdayName } from '@/lib/byra/tasks/format'
+import { quarterlyMonths } from '@/lib/byra/tasks/schedule'
 import { filterWeekByOwner, matchesOwner, weekCounts, withTicks, type OwnerFilter, type TaskOccurrence } from '@/lib/byra/tasks/week'
 import type { ByraTaskRuleView, ByraTasksPageData } from '@/lib/byra/tasks/load'
 import { TaskRow } from './TaskRow'
@@ -103,9 +104,13 @@ export default function ByraTasksView({ data }: { data: ByraTasksPageData }) {
 
   const scheduleOf = (rule: ByraTaskRuleView | undefined): string | null => {
     if (!rule) return null
-    return rule.cadence === 'weekly' && rule.weekday
-      ? t('schedule_weekly', { weekday: weekdayName(rule.weekday, locale) })
-      : t('schedule_monthly', { day: rule.month_day ?? 0 })
+    const day = rule.month_day ?? 0
+    if (rule.cadence === 'weekly' && rule.weekday) return t('schedule_weekly', { weekday: weekdayName(rule.weekday, locale) })
+    if (rule.cadence === 'quarterly' && rule.month) {
+      return t('schedule_quarterly', { day, months: quarterlyMonths(rule.month).map((m) => shortMonthName(m, locale)).join(', ') })
+    }
+    if (rule.cadence === 'yearly' && rule.month) return t('schedule_yearly', { day, month: monthName(rule.month, locale) })
+    return t('schedule_monthly', { day })
   }
 
   const showError = (json: unknown) =>
@@ -200,6 +205,7 @@ export default function ByraTasksView({ data }: { data: ByraTasksPageData }) {
     const rule = rulesById.get(task.ruleId)
     return {
       task,
+      today: data.today,
       ownerName: nameOf(task.ownerId),
       doneByName: nameOf(task.done?.byId),
       schedule: scheduleOf(rule),

@@ -6,7 +6,7 @@ import { generateSupplierPain001 } from '@/lib/payments/pain001-supplier'
 import { paysThroughSwedbankIso2, resolveBatchDebtor, supplierPain001Debtor } from '@/lib/payments/batch-service'
 import { NORDEA_AGREEMENT_ID_MISSING_SV, NORDEA_SIGNER_ID_MISSING_SV } from '@/lib/payments/nordea'
 import { payingAccountMissingSv } from '@/lib/payments/paying-account'
-import { resolveSkattekontoOcr, SKATTEKONTO_BANKGIRO } from '@/lib/skatteverket/skattekonto-ocr'
+import { ReportedOcrUnreadError, resolveSkattekontoOcr, SKATTEKONTO_BANKGIRO } from '@/lib/skatteverket/skattekonto-ocr'
 import { parseEntityType } from '@/lib/company/entity-type'
 import { bankFileIdOrg, readCompanyOrgNumber } from '@/lib/company/org-number'
 import { orgNumberKey } from '@/lib/invariants/org-number'
@@ -140,6 +140,8 @@ export const GET = withRouteContext<{ params: Promise<{ period: string }> }>(
       parseEntityType(company.entity_type),
     )
   } catch (err) {
+    // The OCR Skatteverket reported could not be read: the wrapper answers it.
+    if (err instanceof ReportedOcrUnreadError) throw err
     return NextResponse.json({ error: getErrorMessage(err) }, { status: 400 })
   }
 

@@ -2,7 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { duplicateItemState, SPENT_ENTRY_STATUSES, type DuplicateItemState } from '@/lib/documents/inbox-item-state'
 import { readInSlices } from '@/lib/supabase/read-in-slices'
-import { MAILBOX_READER_ACTOR } from '@/lib/intake/received-mail'
+import { MAILBOX_READER_ACTOR, receivedMailHistoryId, receivedMailKeyParts } from '@/lib/intake/received-mail'
 import { INBOUND_MAIL_HISTORY_DEFAULT_DAYS, readInboundMailHistory, type InboundMailHistoryRow } from './inbound-mail-history'
 
 /**
@@ -334,8 +334,8 @@ async function readMailedLines(
 
 /**
  * Files past the attachment cap per mail (AttachmentsTruncated), for the mails
- * in `emailIds`, by mail id in slices: a window read would stop at PostgREST's
- * 1000 rows. The window still bounds it, and starts with the history's own: the
+ * in `emailIds`, by the mails' history ids in slices: a window read would stop
+ * at PostgREST's 1000 rows. The window still bounds it, and starts with the history's own: the
  * webhook appends the event while it files the mail, before the mail's own
  * history event.
  */
@@ -346,7 +346,8 @@ async function readDroppedPerMail(
   emailIds: string[],
 ): Promise<Map<string, number>> {
   const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString()
-  const { data, error } = await readInSlices<{ correlation_id: string; payload: unknown }>(emailIds, (slice) =>
+  const mailOf = new Map(emailIds.map((key) => [receivedMailHistoryId(key), key]))
+  const { data, error } = await readInSlices<{ correlation_id: string; payload: unknown }>([...mailOf.keys()], (slice) =>
     supabase
       .from('processing_history')
       .select('correlation_id, payload')
@@ -356,14 +357,19 @@ async function readDroppedPerMail(
       .in('correlation_id', slice),
   )
   if (error) fail('truncation read', error)
-  const wanted = new Set(emailIds)
-  const dropped = new Map<string, number>()
+  // A mail can drop its own parts and a forwarded mail's parts: two records,
+  // each counted once (a redelivery records the same drop again).
+  const perKind = new Map<string, { mailId: string; count: number }>()
   for (const row of data) {
-    if (!wanted.has(row.correlation_id)) continue
-    const count = (row.payload as { dropped?: unknown } | null)?.dropped
-    // A redelivery records the same drop again: one count per mail.
-    if (typeof count === 'number' && count > 0 && !dropped.has(row.correlation_id)) dropped.set(row.correlation_id, count)
+    const mailId = mailOf.get(row.correlation_id)
+    if (mailId === undefined) continue
+    const payload = row.payload as { dropped?: unknown; forwarded?: unknown } | null
+    const count = payload?.dropped
+    const key = `${payload?.forwarded === true ? 'forwarded' : 'own'}:${mailId}`
+    if (typeof count === 'number' && count > 0 && !perKind.has(key)) perKind.set(key, { mailId, count })
   }
+  const dropped = new Map<string, number>()
+  for (const { mailId, count } of perKind.values()) dropped.set(mailId, (dropped.get(mailId) ?? 0) + count)
   return dropped
 }
 
@@ -381,32 +387,47 @@ export async function readEarlierItems(supabase: SupabaseClient, companyId: stri
   return new Map(data.map((row) => [row.id, row]))
 }
 
-/** Each mail's attachments as it carried them, from its arrival record: id and file name. */
+/**
+ * Each mail's attachments as it carried them, from its arrival record: id and
+ * file name. A mail's key names its door (receivedMailKey): the intake
+ * address, a connected mailbox, a saved mail uploaded. Each door's arrivals
+ * are read under their own source, so every mail door's files are named.
+ */
 async function readAttachmentNames(
   supabase: SupabaseClient,
   companyId: string,
   emailIds: string[],
 ): Promise<Map<string, Array<{ id: string; name: string }>>> {
   if (emailIds.length === 0) return new Map()
-  const { data, error } = await readInSlices<{ source_ref: string; source_meta: unknown }>(emailIds, (slice) =>
-    supabase
-      .from('arrivals')
-      .select('source_ref, source_meta')
-      .eq('company_id', companyId)
-      .eq('source', 'intake_email')
-      .in('source_ref', slice),
-  )
-  if (error) fail('arrival read', error)
+  const byDoor = new Map<string, Map<string, string>>()
+  for (const key of emailIds) {
+    const { door, ref } = receivedMailKeyParts(key)
+    const refs = byDoor.get(door) ?? new Map<string, string>()
+    refs.set(ref, key)
+    byDoor.set(door, refs)
+  }
   const names = new Map<string, Array<{ id: string; name: string }>>()
-  for (const row of data) {
-    const listed = (row.source_meta as { attachments?: unknown } | null)?.attachments
-    if (!Array.isArray(listed)) continue
-    names.set(
-      row.source_ref,
-      listed.flatMap((a: { id?: unknown; filename?: unknown }) =>
-        typeof a?.id === 'string' && typeof a?.filename === 'string' && a.filename.trim() !== '' ? [{ id: a.id, name: a.filename }] : [],
-      ),
+  for (const [door, refs] of byDoor) {
+    const { data, error } = await readInSlices<{ source_ref: string; source_meta: unknown }>([...refs.keys()], (slice) =>
+      supabase
+        .from('arrivals')
+        .select('source_ref, source_meta')
+        .eq('company_id', companyId)
+        .eq('source', door)
+        .in('source_ref', slice),
     )
+    if (error) fail('arrival read', error)
+    for (const row of data) {
+      const key = refs.get(row.source_ref)
+      const listed = (row.source_meta as { attachments?: unknown } | null)?.attachments
+      if (!key || !Array.isArray(listed)) continue
+      names.set(
+        key,
+        listed.flatMap((a: { id?: unknown; filename?: unknown }) =>
+          typeof a?.id === 'string' && typeof a?.filename === 'string' && a.filename.trim() !== '' ? [{ id: a.id, name: a.filename }] : [],
+        ),
+      )
+    }
   }
   return names
 }

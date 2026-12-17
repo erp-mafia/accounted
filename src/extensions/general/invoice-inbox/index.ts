@@ -1,6 +1,9 @@
 import type { Extension, ExtensionContext } from '@/lib/extensions/types'
 import { routeClassifiedDocument } from './lib/route-from-arkiv'
 import { isArkivSectionEnabled } from '@/lib/arkiv/flag'
+import { isInflowSorterEnabled } from '@/lib/env/inflow-sorter-switch'
+import { INBOX_ITEM_SORTED_PLACE } from '@/lib/intake/sorted-place'
+import { sortInboxItem } from '@/lib/operations/inbox-sort'
 import type { EventPayload } from '@/lib/events/types'
 import { createServiceClientNoCookies } from '@/lib/auth/api-keys'
 const extensionLog = createLogger('invoice-inbox')
@@ -44,9 +47,10 @@ import {
 } from './lib/upload-and-extract'
 import { fileInboxDelivery } from './lib/inbox-delivery'
 import { fileReceivedMail } from './lib/file-received-mail'
-import { answerSavedMailUpload, receivedMailFromEml } from './lib/saved-mail'
+import { answerSavedMailFromStorage, answerSavedMailUpload, receivedMailFromEml, savedMailTooLargeResponse } from './lib/saved-mail'
+import { MAX_RAW_EMAIL_BYTES } from './lib/inbound-arrival'
 import { uploadRateLimitedResponse } from './lib/upload-rate-limited'
-import { isSavedMailFile } from '@/lib/documents/upload-types'
+import { isSavedMailFile, SAVED_MAIL_TYPE } from '@/lib/documents/upload-types'
 import { RESEND_INBOUND_DOOR, receivedMailFromResend } from './lib/resend-received-mail'
 import { recordDocumentArrival } from '@/lib/intake/arrivals'
 import { withUploadPlace } from '@/lib/inkorg/underlag-place-read'
@@ -131,6 +135,21 @@ import {
 } from '@/lib/inkorg/inbound-mail-history'
 import { checkInboxUploadRateLimit } from '@/lib/rate-limits/inbox'
 import type { InvoiceExtractionResult } from '@/types'
+
+/** The columns the inbox list reads of each item. */
+const INBOX_LIST_COLUMNS = `
+  id, status, source, created_at, extracted_data,
+  matched_supplier_id, document_id, email_from, email_subject,
+  email_received_at, email_body_text, error_message,
+  created_supplier_invoice_id,
+  matched_transaction_id, created_journal_entry_id,
+  resend_email_id, extraction_skipped, channel_context, kind_hint,
+  routed_to_arkiv_at, routed_doc_type,
+  bank_match_transaction_id, bank_match_basis, bank_match_evidence_level, bank_match_source_key,
+  bank_match_checked_at`
+const INBOX_LIST_SELECT = `${INBOX_LIST_COLUMNS}, ${INBOX_ITEM_DOCUMENT_HOLD}`
+/** The same, with the inflow sorter's decision (lib/intake/sorter.ts), for a company it is on for. */
+const INBOX_LIST_SORTED_SELECT = `${INBOX_LIST_COLUMNS}, ${INBOX_ITEM_SORTED_PLACE}, ${INBOX_ITEM_DOCUMENT_HOLD}`
 
 /** POST /inbox/rotate: an empty body rotates; keep_previous renames. */
 const RotateInboxSchema = z.object({ keep_previous: z.boolean().optional() }).strict()
@@ -394,14 +413,18 @@ export const invoiceInboxExtension: Extension = {
         if (!parsed.success) return parsed.response
         const { file_name: fileName, mime_type: mimeType, size_bytes: sizeBytes } = parsed.data
 
-        if (!UPLOAD_ALLOWED_MIME_TYPES.has(mimeType)) {
+        // A saved mail over the platform's body limit goes this way too, under
+        // its own limit (the intake address's for a whole mail), and is filed
+        // as the mail it is on completion (answerSavedMailFromStorage).
+        if (mimeType === SAVED_MAIL_TYPE) {
+          if (sizeBytes > MAX_RAW_EMAIL_BYTES) return savedMailTooLargeResponse(ctx)
+        } else if (!UPLOAD_ALLOWED_MIME_TYPES.has(mimeType)) {
           return errorResponseFromCode('INBOX_UPLOAD_UNSUPPORTED_TYPE', ctx.log, {
             requestId: ctx.requestId,
             messageSv: `Filtypen stöds inte: ${mimeType}. Tillåtna format: PDF, JPEG, PNG, HEIC och WebP.`,
             messageEn: `Unsupported file type: ${mimeType}. Allowed: PDF, JPEG, PNG, HEIC, WebP.`,
           })
-        }
-        if (sizeBytes > MAX_FILE_SIZE) {
+        } else if (sizeBytes > MAX_FILE_SIZE) {
           return errorResponseFromCode('INBOX_UPLOAD_TOO_LARGE', ctx.log, {
             requestId: ctx.requestId,
             messageSv: `Filen är för stor. Maxstorlek är ${MAX_FILE_SIZE / 1024 / 1024} MB.`,
@@ -443,6 +466,15 @@ export const invoiceInboxExtension: Extension = {
         const parsed = await validateBody(request, CompleteSignedUploadSchema)
         if (!parsed.success) return parsed.response
         const { upload_id: uploadId, file_name: fileName, mime_type: mimeType } = parsed.data
+
+        // A saved mail is read back and filed as the mail it is, never archived as one document.
+        if (mimeType === SAVED_MAIL_TYPE) {
+          try {
+            return await answerSavedMailFromStorage(ctx, uploadId, fileName)
+          } catch (error) {
+            return uploadFailureResponse(error, ctx, 'upload/complete')
+          }
+        }
 
         // The declared type drives the magic-byte check on completion, so
         // it is gated exactly like the multipart route's file.type.
@@ -520,21 +552,15 @@ export const invoiceInboxExtension: Extension = {
         // is read, paged; ?limit asks for the newest N only (at most 1,000).
         const limitParam = Number(url.searchParams.get('limit'))
         const limit = Number.isInteger(limitParam) && limitParam >= 1 ? Math.min(limitParam, 1000) : null
+        // The inflow sorter's decision rides on each row only where it is on: elsewhere nothing new is read and the lists read as before.
+        const sorter = isInflowSorterEnabled(ctx.companyId)
 
         const itemsQuery = () => {
-          let query = ctx.supabase
-            .from('invoice_inbox_items')
-            .select(`
-              id, status, source, created_at, extracted_data,
-              matched_supplier_id, document_id, email_from, email_subject,
-              email_received_at, email_body_text, error_message,
-              created_supplier_invoice_id,
-              matched_transaction_id, created_journal_entry_id,
-              resend_email_id, extraction_skipped, channel_context, kind_hint,
-              routed_to_arkiv_at, routed_doc_type,
-              bank_match_transaction_id, bank_match_basis, bank_match_evidence_level, bank_match_source_key,
-              bank_match_checked_at, ${INBOX_ITEM_DOCUMENT_HOLD}
-            `)
+          let query = (
+            sorter
+              ? ctx.supabase.from('invoice_inbox_items').select(INBOX_LIST_SORTED_SELECT)
+              : ctx.supabase.from('invoice_inbox_items').select(INBOX_LIST_SELECT)
+          )
             .eq('company_id', ctx.companyId)
             .order('created_at', { ascending: false })
             .order('id', { ascending: true })
@@ -946,6 +972,8 @@ export const invoiceInboxExtension: Extension = {
         if (outcome.dryRun) return NextResponse.json({ data: outcome.preview })
         // A corrected amount, OCR or giro can pair another bank row, or none.
         await proposeBankMatchForInboxItem(ctx.supabase, ctx.companyId, id, extensionLog)
+        // And it can change where the item belongs: the inflow sorter reads it again. Never throws.
+        await sortInboxItem(ctx.supabase, ctx.companyId, id, extensionLog)
         return NextResponse.json({ data: outcome.data })
       },
     },
@@ -1216,6 +1244,8 @@ export const invoiceInboxExtension: Extension = {
 
           // The new reading may be paid by another bank row, or by none.
           await proposeBankMatchForInboxItem(ctx.supabase, ctx.companyId, id, extensionLog)
+          // And it may belong somewhere else: the inflow sorter reads it again. Never throws.
+          await sortInboxItem(ctx.supabase, ctx.companyId, id, extensionLog)
 
           return NextResponse.json({ data: { extracted_data: extracted } })
         } catch (error) {

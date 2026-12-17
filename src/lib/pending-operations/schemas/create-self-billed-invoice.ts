@@ -31,6 +31,8 @@ export function selfBilledInvoiceFailure(failure: SelfBilledSaleFailure) {
       }
     case 'no_fiscal_period':
       return { code: 'INVOICE_BOOK_NO_FISCAL_PERIOD', message: 'No open fiscal period covers the invoice date.' }
+    case 'kept_unread':
+      return { code: 'SELF_BILLED_INVOICE_KEPT_UNREAD', message: 'The invoice was saved, but whether its voucher was posted could not be read. Do not register it again.' }
     case 'insert_failed':
       return { code: 'INVOICE_CREATE_INSERT_FAILED', message: 'Could not register the self-billed invoice.' }
     case 'items_failed':

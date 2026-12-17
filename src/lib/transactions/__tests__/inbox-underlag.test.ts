@@ -700,6 +700,7 @@ describe('completeInboxItemOnEntry: a receipt onto the verifikat its invoice was
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: { journal_entry_id: JE1 } }) // already on this verifikat: no link write
     enqueue({ data: [] }) // the stamp matched nothing
+    enqueue({ data: { created_journal_entry_id: JE2, created_supplier_invoice_id: null } }) // who holds it
     expect(await completeInboxItemOnEntry(supabase as unknown as SupabaseClient, COMPANY, RECEIPT, JE1, BASIS)).toBe('taken')
     expect(linkToJournalEntry).not.toHaveBeenCalled()
   })

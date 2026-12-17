@@ -54,6 +54,9 @@ vi.mock('@/lib/bookkeeping/mapping-engine', async (importActual) => ({
   ...(await importActual<typeof import('@/lib/bookkeeping/mapping-engine')>()),
   saveUserMappingRule: saveRule,
 }))
+vi.mock('@/lib/bookkeeping/cancel-orphaned-entry', () => ({
+  reverseOrphanedJournalEntry: vi.fn().mockResolvedValue('reversed'),
+}))
 vi.mock('@/lib/invoices/invoice-match-suggestion', () => ({
   findInvoiceMatchSuggestion: intercept,
 }))

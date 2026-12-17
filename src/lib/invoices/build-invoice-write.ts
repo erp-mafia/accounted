@@ -322,11 +322,14 @@ export async function buildInvoiceWriteData(params: {
   // company books no output VAT: zero every line rate so the sale lands as
   // momsfri (treatment 'exempt' → revenue 3004/3100, no 2611). 0% is a valid
   // rate for every customer type, so the allowedRates guard below still passes.
-  const { data: vatSettings } = await supabase
+  const { data: vatSettings, error: vatSettingsError } = await supabase
     .from('company_settings')
     .select('vat_registered, fiscal_year_start_month')
     .eq('company_id', companyId)
     .maybeSingle()
+  // A failed read must not read as "registered": the invoice would carry VAT
+  // the company may not charge (recurring-schedule-service.ts refuses the same).
+  if (vatSettingsError) return { ok: false, dbError: vatSettingsError }
   const notVatRegistered = vatSettings?.vat_registered === false
   // Momsbefriad (ML 18 kap.): only the notice the invoice carries follows from
   // it. A failed read refuses the write rather than store an invoice without

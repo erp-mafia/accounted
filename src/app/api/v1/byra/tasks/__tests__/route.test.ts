@@ -50,6 +50,7 @@ const rule = (id: string, company_id: string, title: string, weekday: number, as
   cadence: 'weekly',
   weekday,
   month_day: null,
+  month: null,
   assignee_user_id,
   starts_on,
   ended_on: null,

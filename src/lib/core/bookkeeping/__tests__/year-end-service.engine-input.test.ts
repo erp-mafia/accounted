@@ -507,4 +507,20 @@ describe('year-end close: the balansdag revaluation turned back on the next year
 
     expect(calls).toEqual([['reverseEntry', REVALUATION]])
   })
+
+  it("reads the next year's opening figures once the year is locked and before it is closed", async () => {
+    const { closePeriod, lockPeriod } = await import('../period-service')
+    const { calls, run } = await closeWithRevaluation()
+    const read = vi.mocked(generateTrialBalance).getMockImplementation()!
+    vi.mocked(generateTrialBalance).mockImplementation(async (...args) => {
+      if (vi.mocked(lockPeriod).mock.calls.length > 0) throw new Error('canceling statement due to statement timeout')
+      return read(...args)
+    })
+
+    await expect(run()).rejects.toThrow('statement timeout')
+
+    expect(lockPeriod).toHaveBeenCalledTimes(1)
+    expect(closePeriod).not.toHaveBeenCalled()
+    expect(calls.map(([, what]) => what)).not.toContain('opening_balance')
+  })
 })

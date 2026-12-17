@@ -66,7 +66,9 @@ export const LEGAL_DOCUMENTS: Record<LegalDocumentKey, LegalDocument> = {
     // Point 13 now matches terms v2 9.3 (18 months of export, then sealed and
     // released on written request). The acceptance version stays: the customer still reaches the records for the
     // whole archiving period, so nothing is taken away.
-    updatedAt: '2026-12-07',
+    // Point 3 lists an association's members who send in their own expenses
+    // (2026-12-17).
+    updatedAt: '2026-12-17',
     acceptanceVersion: '2026-10-21',
   },
   // Part of the DPA (its point 6), kept on its own page so it can change

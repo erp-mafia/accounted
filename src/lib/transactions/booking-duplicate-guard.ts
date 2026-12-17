@@ -36,7 +36,7 @@ import {
   type BookingTarget,
 } from '@/lib/transactions/booking-duplicate-detection'
 import {
-  detectSkattekontoTaxDouble,
+  detectSkattekontoDouble,
   isSkattekontoTaxCandidateFor,
   type KonteringBookingTarget,
 } from '@/lib/transactions/skattekonto-tax-double'
@@ -229,7 +229,7 @@ export type SkattekontoTaxGuardResult =
 /**
  * The booking guard's skattekonto half for a door whose kontering is known
  * only after runBookingDuplicateGuard ran (categorize, issue #50; the
- * detection is detectSkattekontoTaxDouble). Same code and override as the
+ * detection is detectSkattekontoDouble). Same code and override as the
  * bank-line halves:
  *
  *   - no override: a candidate is refused as TRANSACTION_BOOK_POSSIBLE
@@ -255,7 +255,7 @@ export async function runSkattekontoTaxGuard(
   options: BookingDuplicateGuardOptions & { deferredForce?: string | null } = {},
 ): Promise<SkattekontoTaxGuardResult> {
   const { recordDismissal = true, via, exclude, deferredForce } = options
-  const candidate = await detectSkattekontoTaxDouble(supabase, companyId, target, exclude)
+  const candidate = await detectSkattekontoDouble(supabase, companyId, target, exclude)
   if (deferredForce) {
     if (!candidate || candidate.journal_entry_id !== deferredForce) {
       return {

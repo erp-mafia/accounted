@@ -44,6 +44,8 @@ import { loadComponentSplits, postedByComponent } from './component-history'
 import { validateComponents } from './k3-components'
 import { writtenDownByKey } from './value-adjustments'
 import type { Asset, CreateJournalEntryLineInput, FiscalPeriod, JournalEntry, K3Component } from '@/types'
+import { fiscalPeriodNotFound } from '@/lib/bookkeeping/fiscal-period-row'
+import { EntryDateOutsideFiscalPeriodError } from '@/lib/bookkeeping/errors'
 
 export class AssetComponentNotFoundError extends Error {
   readonly code = 'ASSET_COMPONENT_NOT_FOUND'
@@ -279,14 +281,14 @@ export async function previewComponentReplacement(
     validateOne(asset, { ...newComponent, acquisition_date: newComponent.acquisition_date ?? input.replaced_at })
   }
 
-  let periods: Array<Pick<FiscalPeriod, 'id' | 'period_start' | 'period_end'>>
+  let periods: Array<Pick<FiscalPeriod, 'id' | 'name' | 'period_start' | 'period_end'>>
   let schedules: ScheduleRow[]
   try {
     ;[periods, schedules] = await Promise.all([
-      fetchAllRows<Pick<FiscalPeriod, 'id' | 'period_start' | 'period_end'>>(({ from, to }) =>
+      fetchAllRows<Pick<FiscalPeriod, 'id' | 'name' | 'period_start' | 'period_end'>>(({ from, to }) =>
         supabase
           .from('fiscal_periods')
-          .select('id, period_start, period_end')
+          .select('id, name, period_start, period_end')
           .eq('company_id', companyId)
           .order('period_start', { ascending: true })
           .order('id', { ascending: true })
@@ -306,8 +308,14 @@ export async function previewComponentReplacement(
     throw new Error(`Failed to load the replacement context: ${error instanceof Error ? error.message : String(error)}`)
   }
   const fiscalPeriod = periods.find((period) => period.id === input.fiscal_period_id)
-  if (!fiscalPeriod || input.replaced_at < fiscalPeriod.period_start || input.replaced_at > fiscalPeriod.period_end) {
-    throw new Error('Fiscal period not found')
+  if (!fiscalPeriod) throw fiscalPeriodNotFound()
+  if (input.replaced_at < fiscalPeriod.period_start || input.replaced_at > fiscalPeriod.period_end) {
+    throw new EntryDateOutsideFiscalPeriodError(
+      input.replaced_at,
+      fiscalPeriod.name,
+      fiscalPeriod.period_start,
+      fiscalPeriod.period_end,
+    )
   }
 
   const posted = schedules.filter((row) => row.journal_entry_id !== null)

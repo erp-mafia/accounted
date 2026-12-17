@@ -18,7 +18,7 @@ import {
   useDigitalMailboxes,
   type DoorRowFrameProps,
 } from '@/components/inkorg/AddMailboxDialog'
-import { DoorMark } from '@/components/inkorg/door-icon'
+import { DoorMark, useDoorName } from '@/components/inkorg/door-icon'
 import { useInboxUpload } from '@/components/inkorg/UploadButton'
 import {
   SettingsGroup,
@@ -124,11 +124,11 @@ function DoorLabel({ door, name }: { door: DoorRowFrameProps['door'] | 'upload';
  * failed read, the sending switch) on lines of their own under them.
  */
 function WayRow({ door, status, connected, notes, extra, children }: DoorRowFrameProps) {
-  const tInkorg = useTranslations('inkorg')
+  const doorName = useDoorName()
   const t = useTranslations('ways_in')
   const state = status ?? (connected === false ? t('not_connected') : null)
   return (
-    <SettingsRow label={<DoorLabel door={door} name={tInkorg(`mailbox_${door}_name`)} />}>
+    <SettingsRow label={<DoorLabel door={door} name={doorName(door)} />}>
       <div className={cn('min-w-0 flex-1 basis-0 text-xs', connected ? 'text-foreground' : 'text-muted-foreground')}>{state}</div>
       <SettingsRowEnd>{children}</SettingsRowEnd>
       {notes ? <div className="basis-full space-y-1 text-xs text-muted-foreground">{notes}</div> : null}
@@ -176,14 +176,15 @@ function PeppolRow() {
   )
 }
 
-/** Ladda upp: the Inkorg's own upload, from here. */
+/** Uppladdning: the Inkorg's own upload, from here, named as the door's rows name it; the button says Ladda upp. */
 function UploadRow() {
   const tInkorg = useTranslations('inkorg')
+  const doorName = useDoorName()
   const t = useTranslations('ways_in')
   const { canWrite, lockedTitle } = useViewerLock()
   const upload = useInboxUpload(async () => {})
   return (
-    <SettingsRow label={<DoorLabel door="upload" name={tInkorg('action_upload')} />} borderless>
+    <SettingsRow label={<DoorLabel door="upload" name={doorName('upload')} />} borderless>
       <SettingsRowNote fill>{t('upload_state')}</SettingsRowNote>
       <SettingsRowEnd>
         {upload.input}

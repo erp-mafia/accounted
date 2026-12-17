@@ -32,14 +32,14 @@ registerEndpoint({
   path: '/api/v1/companies/:companyId/reconciliation/accounts/:accountKey/links/:linkId',
   summary: 'Remove a link between an outside row and a verifikat.',
   description:
-    'Clears the link on one outside row (bank transaction or skattekonto row). The verifikat is never edited or deleted (BFL); only the row\'s pointer is cleared, so the pair returns to the open buckets and proposals are recomputed on the next sync. Allowed in locked periods. ?dry_run=true reports what would be unlinked.',
+    'Clears the link on one outside row (bank transaction or skattekonto row). The verifikat is never edited or deleted (BFL); only the row\'s pointer is cleared, so the pair returns to the open buckets and proposals are recomputed on the next sync. A skattekonto row whose link was removed is never linked by the sync again, only proposed. Allowed in locked periods. ?dry_run=true reports what would be unlinked.',
   useWhen:
     'A link was wrong (a bulk proposal apply that paired the wrong verifikat, a manual mistake).',
   doNotUseFor:
     'Undoing a booking: a residual or categorization booking is reversed through the journal-entry reverse endpoint, not by unlinking.',
   pitfalls: [
     'linkId is the outside row id, not a separate link entity. The one exception: verifikat settled against each other (on a bank account a pair without external_ids; on the skattekonto the rest of a 1:N link) are undone with their settlement_id, which the items endpoint reports as settlement.settlement_id; the response then carries settlement_id and journal_entry_ids, and previous_journal_entry_id is null. Unlinking a skattekonto row that a 1:N link spread over several verifikat undoes its settlement too.',
-    'Unlinking a row whose verifikat was stornoed is the expected fix for a link_problem = entry_reversed item; the row then shows under unmatched_external again.',
+    'Unlinking a row whose verifikat was stornoed is the expected fix for a link_problem = entry_reversed item; the row then shows under unmatched_external again. A skattekonto row lets go of a reversed verifikat by itself at a later sync: the sync\'s own link at once, one a person or a client made three days after the reversal, one split over several verifikat never.',
     'A bank row booked from itself (categorize, match-invoice, a direct booking) has no link to remove: its verifikat is its booking. Such a row lists no unmatch action, and DELETE answers 409 RECONCILIATION_UNLINK_IS_BOOKING; reverse the verifikat (POST /journal-entries/{id}/reverse) instead. A row with no link answers 409 RECONCILIATION_NOT_LINKED, an unknown id 404 NOT_FOUND.',
   ],
   example: {

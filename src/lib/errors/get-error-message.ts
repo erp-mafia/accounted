@@ -877,7 +877,8 @@ function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): strin
       // names that account), the kontantmetoden cut-off the year-end
       // check prepares (it names the invoices or the filed VAT periods), and
       // an attest policy whose project has no förattestant left (it names the
-      // project).
+      // project), and a supplier match that stopped after its storno (it names
+      // the reversed verifikat).
       if (
         locale === 'en' &&
         (FINANCE_LEASE_NAMED_REFUSALS.has(structured.code as string) ||
@@ -890,6 +891,8 @@ function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): strin
           structured.code === 'PEPPOL_FISCAL_PERIOD_MISSING' ||
           structured.code === 'PAYMENT_ORDERS_PLUSGIRO_ACCOUNT_REQUIRED' ||
           structured.code === 'ATTEST_PROJECT_NO_PRE_ATTESTER' ||
+          structured.code === 'MATCH_SI_PAYMENT_FAILED_AFTER_STORNO' ||
+          structured.code === 'MATCH_SI_ROW_TAKEN_AFTER_STORNO' ||
           structured.code === 'FORBIDDEN') &&
         typeof structured.message_en === 'string' &&
         structured.message_en.trim()

@@ -8,6 +8,7 @@ import { SOURCE_TYPE_LABELS_SV } from '@/lib/reports/systemdokumentation'
 import { getPackage, packageForConfigKey } from '@/lib/modules/packages'
 import { parseGrantPolicyVersion } from '@/lib/grants/types'
 import { approvalDoorOf } from '@/lib/suggestion-log/approval-door'
+import { isRuleLinkBasis } from '@/lib/links/link-basis'
 import { agentDisplayName, formatActorAttribution } from '@/lib/attribution/format-actor'
 import {
   buildDecisionReceipts,
@@ -361,7 +362,8 @@ export const AUDITED_TABLES = [
   'employees',
   // Skattekonto links and ignores (migration 20261101003500, accounted#50):
   // who linked a Skatteverket row to a verifikat, unlinked it, set it aside
-  // or restored it. The sync's own updates of the mirror write nothing.
+  // or restored it, and which rows the sync linked by itself. The sync's own
+  // updates of the mirror write nothing.
   'skattekonto_transactions',
   // Pågående arbeten (K3 kapitel 23, migration 20261027180109): the method
   // and the account the year's adjustment is booked on, chosen, changed and
@@ -722,7 +724,9 @@ const COLLAPSIBLE: Record<string, CollapseRule> = {
   'document.deleted': { minSize: 3, event: 'Underlag borttagna', noun: 'underlag', category: 'ovrigt', mode: 'documents' },
   // A matched period or a set-aside history writes one row per Skatteverket event.
   'skattekonto.linked': { minSize: 10, event: 'Skattekontohändelser kopplade till verifikat', noun: 'händelser', category: 'beslut', mode: 'documents' },
+  'skattekonto.auto_linked': { minSize: 10, event: 'Skattekontohändelser kopplade automatiskt till verifikat', noun: 'händelser', category: 'beslut', mode: 'documents' },
   'skattekonto.unlinked': { minSize: 10, event: 'Skattekontohändelsers kopplingar borttagna', noun: 'händelser', category: 'beslut', mode: 'documents' },
+  'skattekonto.link_ended': { minSize: 10, event: 'Skattekontohändelsers kopplingar upphörda med verifikationerna', noun: 'händelser', category: 'beslut', mode: 'documents' },
   'skattekonto.ignored': { minSize: 10, event: 'Skattekontohändelser ignorerade', noun: 'händelser', category: 'beslut', mode: 'documents' },
   'skattekonto.restored': { minSize: 10, event: 'Ignorerade skattekontohändelser återställda', noun: 'händelser', category: 'beslut', mode: 'documents' },
 }
@@ -2596,7 +2600,11 @@ function linkedEntryLabel(entryId: string, ctx: NormaliseContext): string {
  * audit_skattekonto_transactions_link, migration 20261101003500): the
  * trigger writes write_audit_log's whole row, and only when journal_entry_id
  * or is_ignored changed. A link to the verifikat Bokför created for the row
- * (source 'system', source_id = the row) reads as booked.
+ * (source 'system', source_id = the row) reads as booked, and one the sync
+ * made by rule (link_basis rule_*) as automatic: the person on the line then
+ * only started the sync, or nobody did. A link taken off a row is noted on it
+ * (link_removed_at, 20261217091137); one that went without the note ended with
+ * its verifikat, reversed or deleted.
  */
 function skattekontoLinkAuditEvent(row: AuditLogEntry, ctx: NormaliseContext): RawBehandlingshistorikEvent | null {
   if (row.action !== 'UPDATE') return null
@@ -2625,13 +2633,21 @@ function skattekontoLinkAuditEvent(row: AuditLogEntry, ctx: NormaliseContext): R
   } else {
     if (newEntry && !oldEntry) {
       const entry = ctx.linkedEntryById?.get(newEntry)
-      const booked = (entry?.source_type === 'system' || entry?.source_type === 'tax_account') && !!entry.source_id && entry.source_id === row.record_id
-      code = booked ? 'skattekonto.booked' : 'skattekonto.linked'
-      event = booked ? 'Skattekontohändelse bokförd' : 'Skattekontohändelse kopplad till verifikat'
+      const byRule = isRuleLinkBasis(after.link_basis)
+      const booked = !byRule && (entry?.source_type === 'system' || entry?.source_type === 'tax_account') && !!entry.source_id && entry.source_id === row.record_id
+      code = booked ? 'skattekonto.booked' : byRule ? 'skattekonto.auto_linked' : 'skattekonto.linked'
+      event = booked
+        ? 'Skattekontohändelse bokförd'
+        : byRule
+          ? 'Skattekontohändelse kopplad automatiskt till verifikat'
+          : 'Skattekontohändelse kopplad till verifikat'
       details.push(`Verifikat: ${linkedEntryLabel(newEntry, ctx)}`)
     } else if (oldEntry && !newEntry) {
-      code = 'skattekonto.unlinked'
-      event = 'Skattekontohändelsens koppling borttagen'
+      const ended = 'link_removed_at' in after && after.link_removed_at === before.link_removed_at
+      code = ended ? 'skattekonto.link_ended' : 'skattekonto.unlinked'
+      event = ended
+        ? 'Skattekontohändelsens koppling upphörd med verifikationen'
+        : 'Skattekontohändelsens koppling borttagen'
       details.push(`Verifikat: ${linkedEntryLabel(oldEntry, ctx)}`)
     } else {
       code = 'skattekonto.relinked'

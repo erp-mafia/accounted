@@ -144,7 +144,11 @@ function bookingRefusalReason(failure: Failure): string | null {
 /** A way's send that stopped after it took the invoice, as the schedule says it. */
 function failedWarning(way: RecurringOtherWay, failure: Failure): string {
   const booking = bookingRefusalReason(failure)
-  if (booking === null) return wayFailedWarning(way, failure.messageSv)
+  if (booking === null) {
+    // Issued, not sent, and maybe not booked: its own sentence says what to do.
+    const unread = failure.code === 'INVOICE_MARK_SENT_BOOKING_UNREAD' ? getErrorEntry(failure.code)?.message_sv : undefined
+    return wayFailedWarning(way, failure.messageSv ?? unread)
+  }
   // The e-post send's sentence for the same stop (sendInvoiceFromSchedule).
   return [
     'Auto-utskick stoppades: fakturan kunde inte bokföras och har inte skickats till kunden.',

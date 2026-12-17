@@ -26,7 +26,7 @@ describe('internal note on a verifikat is easy to find', () => {
     expect(indicator).toContain('title={entry.notes}')
     expect(indicator).toContain('<ChatBubbleLeftIcon')
     // Before the attachment indicator, in the same control cell.
-    expect(start).toBeLessThan(LIST.indexOf('attachmentCounts[entry.id] ? (', start))
+    expect(start).toBeLessThan(LIST.indexOf('{attachmentCount ? (', start))
   })
 
   it('opens the note from a real button in the new-verifikat form', () => {

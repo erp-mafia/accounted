@@ -81,6 +81,7 @@ export interface SupplierInvoiceGuardBypassInput extends GuardBypassPayment {
   invoice: {
     id: string
     supplier_invoice_number: string | null
+    invoice_date: string | null
     payment_reference?: string | null
     supplier_name: string | null | undefined
     currency: string | null
@@ -95,6 +96,7 @@ export interface InvoiceGuardBypassInput extends GuardBypassPayment {
   invoice: {
     id: string
     invoice_number: string | null
+    invoice_date: string | null
     customer_name: string | null | undefined
     currency: string | null
     total: number | null
@@ -231,6 +233,7 @@ export async function recordSupplierInvoiceDuplicateGuardBypass(
         companyId,
         invoice: {
           supplier_invoice_number: invoice.supplier_invoice_number,
+          invoice_date: invoice.invoice_date,
           payment_reference: invoice.payment_reference ?? null,
           supplier_name: invoice.supplier_name,
           currency: invoice.currency,
@@ -265,6 +268,7 @@ export async function recordInvoiceDuplicateGuardBypass(
         companyId,
         invoice: {
           invoice_number: invoice.invoice_number,
+          invoice_date: invoice.invoice_date,
           customer_name: invoice.customer_name,
           currency: invoice.currency,
           total: invoice.total,

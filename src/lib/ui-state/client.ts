@@ -1,6 +1,10 @@
 'use client'
 
+import type { LookChange } from '@/lib/theme/look-record'
 import type { UserUiState } from '@/types'
+
+/** What a save sends: the changed keys. The look goes as a change to it, not whole. */
+type UiStatePatch = Partial<Omit<UserUiState, 'look'>> & { look?: LookChange }
 
 /**
  * Fire-and-forget persistence of a partial user_preferences.ui_state patch
@@ -21,7 +25,7 @@ export function persistUiState(patch: Partial<UserUiState>): void {
  * refused save is shown and put back instead of swallowed (the favourite menu
  * rows, components/dashboard/use-nav-favorites.ts).
  */
-export function saveUiState(patch: Partial<UserUiState>): Promise<Response> {
+export function saveUiState(patch: UiStatePatch): Promise<Response> {
   return fetch('/api/user/ui-state', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

@@ -107,6 +107,22 @@ describe('syncDraftVatHeadersForCustomer', () => {
     expect(eqs.filter((args) => args[0] === 'status')).toHaveLength(2)
   })
 
+  it('leaves the drafts as they are when the seller\'s VAT registration could not be read', async () => {
+    mock.enqueueMany([
+      { data: validatedFr },
+      {
+        data: [
+          { id: 'draft-1', vat_treatment: 'exempt', moms_ruta: null, reverse_charge_text: null, items: [{ vat_rate: 0, line_type: 'product' }] },
+        ],
+      },
+      { data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } },
+      { data: null, error: null },
+    ])
+
+    expect(await syncDraftVatHeadersForCustomer(supabase, 'company-1', 'customer-1')).toBe(0)
+    expect(mock.findCall('invoices', 'update')).toBeUndefined()
+  })
+
   it('takes the 18 kap. 4 § notice off a momsbefriad seller\'s draft once the customer is a business abroad', async () => {
     mock.enqueueMany([
       { data: validatedFr },

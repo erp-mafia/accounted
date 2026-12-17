@@ -21,7 +21,7 @@ const agreementsService = vi.hoisted(() => ({
 vi.mock('@/lib/commitments/agreements', () => agreementsService)
 const securitiesService = vi.hoisted(() => ({ listSecurities: vi.fn(), createSecurity: vi.fn(), updateSecurity: vi.fn() }))
 vi.mock('@/lib/commitments/securities', () => securitiesService)
-const groupService = vi.hoisted(() => ({ listGroupLinks: vi.fn(), createGroupLink: vi.fn(), updateGroupLink: vi.fn() }))
+const groupService = vi.hoisted(() => ({ listGroupLinks: vi.fn(), createGroupLink: vi.fn(), updateGroupLink: vi.fn(), deleteGroupLink: vi.fn() }))
 vi.mock('@/lib/commitments/group-links', () => groupService)
 const disclosures = vi.hoisted(() => ({ printedNoteTexts: vi.fn() }))
 vi.mock('@/lib/commitments/disclosures', () => disclosures)
@@ -35,7 +35,7 @@ import { POST as endAgreementRoute } from '../agreements/[id]/end/route'
 import { POST as createSecurityRoute } from '../securities/route'
 import { PATCH as updateSecurityRoute } from '../securities/[id]/route'
 import { POST as createGroupLinkRoute } from '../group-links/route'
-import { PATCH as updateGroupLinkRoute } from '../group-links/[id]/route'
+import { DELETE as deleteGroupLinkRoute, PATCH as updateGroupLinkRoute } from '../group-links/[id]/route'
 
 const supabase = {}
 const noParams = { params: Promise.resolve({}) } as never
@@ -243,5 +243,36 @@ describe('group links', () => {
     const res = await createGroupLinkRoute(post('/api/commitments/group-links', body), noParams)
     expect(res.status).toBe(201)
     expect(groupService.createGroupLink).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ relation: 'parent', ownership_percent: 100 }), { dryRun: false })
+  })
+
+  describe('DELETE /api/commitments/group-links/:id', () => {
+    const ID = '3a770000-0000-4000-8000-000000000001'
+    const remove = (id: string) => deleteGroupLinkRoute(createMockRequest(`/api/commitments/group-links/${id}`, { method: 'DELETE' }), idParams(id))
+
+    it('returns 401 without a session and 403 for a reader, and removes nothing', async () => {
+      signedOut()
+      expect((await remove(ID)).status).toBe(401)
+      vi.mocked(requireAuth).mockResolvedValue({ user: { id: 'user-1' }, supabase, error: null } as never)
+      vi.mocked(requireWritePermission).mockResolvedValue({ ok: false, response: NextResponse.json({ error: 'Forbidden' }, { status: 403 }) } as never)
+      expect((await remove(ID)).status).toBe(403)
+      expect(groupService.deleteGroupLink).not.toHaveBeenCalled()
+    })
+
+    it('answers 404 for an id that is no uuid and for a link the company does not have', async () => {
+      expect((await remove('nope')).status).toBe(404)
+      expect(groupService.deleteGroupLink).not.toHaveBeenCalled()
+      groupService.deleteGroupLink.mockResolvedValue({ ok: false, code: 'GROUP_LINK_NOT_FOUND' })
+      const res = await remove(ID)
+      expect(res.status).toBe(404)
+      expect(((await res.json()) as ErrorBody).error.code).toBe('GROUP_LINK_NOT_FOUND')
+    })
+
+    it('removes the link of the active company', async () => {
+      groupService.deleteGroupLink.mockResolvedValue({ ok: true, data: { group_link_id: ID, deleted: true } })
+      const res = await remove(ID)
+      expect(res.status).toBe(200)
+      expect((await res.json()).data).toEqual({ group_link_id: ID, deleted: true })
+      expect(groupService.deleteGroupLink).toHaveBeenCalledWith(expect.objectContaining({ companyId: 'company-1', userId: 'user-1' }), ID)
+    })
   })
 })

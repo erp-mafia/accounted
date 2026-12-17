@@ -94,7 +94,7 @@ describe('POST /api/v1/companies/:companyId/imports/bank: the effects of a bank 
     startOperationMock.mockResolvedValue({ id: 'op-1' })
     ingestMock.mockResolvedValue(imported())
     matchMock.mockResolvedValue(null)
-    sweepMock.mockResolvedValue({ accounts: [], applied: 1, errors: 0, skippedBelowThreshold: 0, suggested: 0, unmatched: 0 })
+    sweepMock.mockResolvedValue({ accounts: [], applied: 1, errors: 0, skippedBelowThreshold: 0, suggested: 0, unmatched: 0, matchedTransactionIds: [], failedAccounts: 0 })
   })
 
   it('binds the rows to the ledger of the account the file names', async () => {

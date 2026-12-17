@@ -19,6 +19,7 @@ import type {
   BalansrapportSection,
   LatestVoucherPerSeries,
 } from '@/types'
+import { requireFiscalPeriod } from '@/lib/bookkeeping/fiscal-period-row'
 
 const CLASS_LABELS: Record<number, string> = {
   1: '1 Tillgångar',
@@ -86,16 +87,13 @@ export async function generateBalansrapport(
   fiscalPeriodId: string,
   options?: { fromDate?: string; toDate?: string }
 ): Promise<BalansrapportReport> {
-  const { data: period } = await supabase
+  const periodRead = await supabase
     .from('fiscal_periods')
     .select('period_start, period_end')
     .eq('id', fiscalPeriodId)
     .eq('company_id', companyId)
     .single()
-
-  if (!period) {
-    throw new Error('Fiscal period not found')
-  }
+  const period = requireFiscalPeriod(periodRead)
 
   const effectiveFromDate = options?.fromDate ?? period.period_start
   const effectiveToDate = options?.toDate ?? period.period_end

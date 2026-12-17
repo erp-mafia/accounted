@@ -11,6 +11,7 @@ import { parseDimensionFilterParams } from '@/lib/reports/dimension-filter'
 import { parseReportDateRange, type DateRange } from '@/lib/reports/date-range'
 import { isAccountNumber, isIsoDateShaped } from '@/lib/invariants'
 import { isUuid } from '@/lib/invariants/uuid'
+import { readReportPeriod } from '@/lib/reports/report-period'
 
 /** A search is a few words or a number: a longer one is refused, which bounds the work per line. */
 const MAX_SEARCH_LENGTH = 200
@@ -88,16 +89,7 @@ export const GET = withRouteContext(
     }
 
     // Validate the optional date sub-range against the fiscal period bounds.
-    const { data: period } = await supabase
-      .from('fiscal_periods')
-      .select('period_start, period_end')
-      .eq('id', periodId)
-      .eq('company_id', companyId!)
-      .single()
-
-    if (!period) {
-      return errorResponseFromCode('PERIOD_NOT_FOUND', log, { requestId })
-    }
+    const period = await readReportPeriod(supabase, companyId!, periodId)
     const parsed = parseReportDateRange(searchParams, period)
     if (!parsed.ok) {
       return NextResponse.json({ error: parsed.error }, { status: 400 })

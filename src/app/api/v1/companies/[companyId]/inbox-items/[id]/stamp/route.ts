@@ -163,7 +163,7 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
       ignoreSupplierInvoice: true,
     })
 
-    if (claim.status === 'failed') {
+    if (claim.status === 'failed' || claim.status === 'unsettled') {
       ctx.log.error('inbox-items.stamp update failed', claim.error as Error, {
         itemId,
         journalEntryId: body.journal_entry_id,

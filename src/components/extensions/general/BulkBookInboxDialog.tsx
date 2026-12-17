@@ -33,7 +33,10 @@ const FILED_VAT_REASON = 'filed_vat_period'
 interface BulkBookSkipped {
   item_id: string
   reason?: string
+  detail?: string
   warning?: VoucherWarning
+  /** A verifikat posted for this underlag that stands, tied to nothing: detail names it. */
+  standing_journal_entry_id?: string
 }
 
 /** What one send of the batch answered. */
@@ -242,17 +245,20 @@ export default function BulkBookInboxDialog({ open, onOpenChange, items, onSucce
     const sellerVatCount = skippedFor('reverse_charge_seller_vat')
     const filedVatCount = skippedFor(FILED_VAT_REASON)
     // Held back on the person's own word, not skipped: told apart below.
-    const skippedCount = skipped.length - filedVatCount
+    const standing = skipped.filter((s) => s.standing_journal_entry_id)
+    const skippedCount = skipped.length - filedVatCount - standing.length
     const parts: string[] = []
     if (bookedCount > 0) parts.push(`${bookedCount} bokförda`)
     if (skippedCount > 0) parts.push(`${skippedCount} överhoppade`)
     if (noBoxCount > 0) parts.push(t('reverse_charge_skipped', { count: noBoxCount }))
     if (sellerVatCount > 0) parts.push(t('reverse_charge_seller_vat_skipped', { count: sellerVatCount }))
     if (filedVatCount > 0) parts.push(t('filed_vat_held_back', { count: filedVatCount }))
+    // Booked, not skipped: the person must know before booking it again.
+    for (const item of standing) if (item.detail) parts.push(item.detail)
     toast({
       title: 'Bulkbokföring klar',
       description: parts.join(' · ') || 'Inga underlag bokfördes',
-      variant: bookedCount === 0 ? 'destructive' : 'default',
+      variant: bookedCount === 0 || standing.length > 0 ? 'destructive' : 'default',
     })
     onOpenChange(false)
     await onSuccess()

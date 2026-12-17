@@ -17,6 +17,7 @@ import {
 import { fileResponse } from '@/lib/api/file-response'
 import { roundOre } from '@/lib/money'
 import { todayIsoStockholm, stockholmYearMonth } from '@/lib/dates/iso'
+import { fiscalPeriodOrNull } from '@/lib/bookkeeping/fiscal-period-row'
 
 /**
  * GET /api/reports/vacation-liability
@@ -42,12 +43,13 @@ export const GET = withRouteContext('report.vacation_liability', async (request,
 
   let asOfDate = asOf ?? `${year ?? stockholmYearMonth().year}-12-31`
   if (periodId && !asOf) {
-    const { data: period } = await supabase
+    const periodRead = await supabase
       .from('fiscal_periods')
       .select('period_end')
       .eq('id', periodId)
       .eq('company_id', companyId)
       .maybeSingle()
+    const period = fiscalPeriodOrNull(periodRead)
     if (!period) {
       return errorResponseFromCode('FISCAL_PERIOD_NOT_FOUND', log, { requestId })
     }

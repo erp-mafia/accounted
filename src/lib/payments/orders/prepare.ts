@@ -181,22 +181,25 @@ export async function preparePaymentOrders(
   const payeeHolds = await loadPayeeHolds(supabase, companyId, invoices, suppliers)
 
   // Open file batches and open orders are refused by the database too; reading
-  // them here turns a whole-call refusal into a per-invoice skip.
-  const { data: batchItems } = await supabase
+  // them here turns a whole-call refusal into a per-invoice skip. A dry run
+  // never reaches the database's check, so an unread answer stops here.
+  const { data: batchItems, error: batchItemsError } = await supabase
     .from('supplier_payment_batch_items')
     .select('supplier_invoice_id, batch:supplier_payment_batches!inner(status)')
     .eq('company_id', companyId)
     .in('supplier_invoice_id', ids)
+  if (batchItemsError) throw batchItemsError
   const inOpenFile = new Set(
     ((batchItems ?? []) as unknown as Array<{ supplier_invoice_id: string; batch: { status: string } | null }>)
       .filter((i) => i.batch?.status === 'created')
       .map((i) => i.supplier_invoice_id),
   )
-  const { data: openOrders } = await supabase
+  const { data: openOrders, error: openOrdersError } = await supabase
     .from('payment_orders')
     .select('id, supplier_invoice_id, status, supplier_invoice_payment_id')
     .eq('company_id', companyId)
     .in('supplier_invoice_id', ids)
+  if (openOrdersError) throw openOrdersError
   const openRows = (openOrders ?? []) as Array<{ id: string; supplier_invoice_id: string; status: string; supplier_invoice_payment_id: string | null }>
   // An order the bank may have, or a person already approved, blocks the
   // invoice. A draft nobody approved does not: it is replaced below, so a

@@ -29,6 +29,10 @@ export const INBOUND_MAIL_HISTORY_LIMIT = 200
  */
 export type InboundMailHistoryRow = Record<string, unknown> & {
   event_id: string
+  /**
+   * The mail's key (receivedMailKey): the payload's mail_key, or the
+   * correlation id of an intake address's mail, whose key is a uuid itself.
+   */
   email_id: string
   occurred_at: string
   inbox_local_part: string | null
@@ -97,7 +101,7 @@ export async function readInboundMailHistory(
     days,
     has_more: hasMore,
     mails: page.map((row) => {
-      const payload = (row.payload ?? {}) as Record<string, unknown>
+      const { mail_key: mailKey, ...payload } = (row.payload ?? {}) as Record<string, unknown>
       const inbox = typeof payload.inbox_id === 'string' ? inboxes.get(payload.inbox_id) : undefined
       // A saved mail has no inbox address: the person who uploaded it is
       // the event's actor (a user id, no name).
@@ -106,7 +110,7 @@ export async function readInboundMailHistory(
         payload.door === 'upload' && actor.type === 'user' && typeof actor.id === 'string' ? actor.id : null
       return {
         event_id: row.event_id,
-        email_id: row.correlation_id,
+        email_id: typeof mailKey === 'string' ? mailKey : row.correlation_id,
         occurred_at: row.occurred_at,
         ...payload,
         inbox_local_part: inbox?.local_part ?? null,

@@ -70,6 +70,7 @@ const DOOR_VENDOR: Partial<Record<IntakeSourceId, VendorKey>> = {
 const DOOR_ICON_URL: Partial<Record<IntakeSourceId, string>> = {
   kivra: '/logos/kivra.png',
   billo: '/logos/billo.png',
+  peppol: '/logos/peppol.png',
 }
 
 const DOOR_GLYPH: Partial<Record<IntakeSourceId, AppIcon>> = {

@@ -8,7 +8,7 @@
  *   - transaction_voucher_links, invoice_payments, supplier_invoice_payments,
  *     account_reconciliation_settlements: every insert and upsert, and every
  *     update that sets journal_entry_id or transaction_id;
- *   - transactions, document_attachments: a write whose payload sets
+ *   - transactions, document_attachments, skattekonto_transactions: a write whose payload sets
  *     journal_entry_id to anything but a literal null (the verifikat link
  *     those rows carry);
  * plus every uploadDocument() call whose metadata names a journal_entry_id.
@@ -22,7 +22,7 @@
  *
  * SQL writers: the newest definition of every function in
  * supabase/migrations that inserts into a link table or sets a verifikat link
- * on transactions / document_attachments. A function is stamped when its body
+ * on one of those three. A function is stamped when its body
  * names link_basis.
  */
 import fs from 'node:fs'
@@ -38,7 +38,7 @@ export const LINK_ROW_TABLES = [
   'supplier_invoice_payments',
   'account_reconciliation_settlements',
 ] as const
-export const LINK_COLUMN_TABLES = ['transactions', 'document_attachments'] as const
+export const LINK_COLUMN_TABLES = ['transactions', 'document_attachments', 'skattekonto_transactions'] as const
 export const LINK_TABLES = [...LINK_ROW_TABLES, ...LINK_COLUMN_TABLES] as const
 
 export interface LinkWriterSite {
@@ -278,8 +278,8 @@ export function latestFunctionBodies(dir: string = path.join(ROOT, 'supabase', '
 }
 
 const SQL_ROW_INSERT = new RegExp(`INSERT\\s+INTO\\s+(?:public\\.)?(${LINK_ROW_TABLES.join('|')})\\b`, 'i')
-const SQL_COLUMN_INSERT = /INSERT\s+INTO\s+(?:public\.)?(transactions|document_attachments)\s*\(([^)]*)\)/gi
-const SQL_LINK_UPDATE = /UPDATE\s+(?:public\.)?(transactions|document_attachments|transaction_voucher_links)\b(?:\s+(?:AS\s+)?[a-z_]+)?\s+SET\s+([\s\S]*?)(?:\bWHERE\b|\bFROM\b|\bRETURNING\b|;)/gi
+const SQL_COLUMN_INSERT = /INSERT\s+INTO\s+(?:public\.)?(transactions|document_attachments|skattekonto_transactions)\s*\(([^)]*)\)/gi
+const SQL_LINK_UPDATE = /UPDATE\s+(?:public\.)?(transactions|document_attachments|transaction_voucher_links|skattekonto_transactions)\b(?:\s+(?:AS\s+)?[a-z_]+)?\s+SET\s+([\s\S]*?)(?:\bWHERE\b|\bFROM\b|\bRETURNING\b|;)/gi
 
 /** Does a function body write a link? */
 export function sqlBodyWritesLink(body: string): boolean {

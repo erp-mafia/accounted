@@ -280,6 +280,13 @@ describe('previewValueAdjustment', () => {
     expect(preview.components).toBeUndefined()
   })
 
+  it('refuses a year the company does not have as PERIOD_NOT_FOUND', async () => {
+    const { supabase } = context(building(), yearly(20_000, ['2024', '2025']))
+    await expect(
+      previewValueAdjustment(supabase as never, COMPANY, 'asset-1', { ...input, fiscal_period_id: 'fp-of-another-company' }),
+    ).rejects.toMatchObject({ code: 'PERIOD_NOT_FOUND' })
+  })
+
   it('wants the year\'s depreciation posted first', async () => {
     const { supabase } = context(building(), yearly(20_000, ['2024', '2025']))
     await expect(previewValueAdjustment(supabase as never, COMPANY, 'asset-1', input)).rejects.toMatchObject({

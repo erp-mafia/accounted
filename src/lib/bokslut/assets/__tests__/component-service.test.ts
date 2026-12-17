@@ -21,7 +21,7 @@ const { AssetComponentsInvalidError } = await import('../asset-service')
 const COMPANY = 'co-1'
 const P2024 = { id: 'fp-2024', period_start: '2024-01-01', period_end: '2024-12-31' }
 const P2025 = { id: 'fp-2025', period_start: '2025-01-01', period_end: '2025-12-31' }
-const P2026 = { id: 'fp-2026', period_start: '2026-01-01', period_end: '2026-12-31' }
+const P2026 = { id: 'fp-2026', name: 'Räkenskapsår 2026', period_start: '2026-01-01', period_end: '2026-12-31' }
 
 function component(overrides: Partial<AssetComponent>): AssetComponent {
   return {
@@ -109,6 +109,20 @@ beforeEach(() => {
 })
 
 describe('previewComponentReplacement', () => {
+  it('refuses a year the company does not have, and a date outside the year, each by its own code', async () => {
+    const replace = (input: { replaced_at: string; fiscal_period_id: string }) =>
+      previewComponentReplacement(context().supabase as never, COMPANY, 'asset-1', 'tak', {
+        ...input,
+        new_component: { name: 'Nytt tak', cost: 250_000, useful_life_months: 360 },
+      })
+    await expect(replace({ replaced_at: '2026-06-30', fiscal_period_id: 'fp-of-another-company' })).rejects.toMatchObject({
+      code: 'PERIOD_NOT_FOUND',
+    })
+    await expect(replace({ replaced_at: '2027-01-01', fiscal_period_id: 'fp-2026' })).rejects.toMatchObject({
+      code: 'ENTRY_DATE_OUTSIDE_FISCAL_PERIOD',
+    })
+  })
+
   it('charges the component to the replacement date, clears it and books the carrying amount as a loss', async () => {
     const { supabase } = context()
     const { plan } = await previewComponentReplacement(supabase as never, COMPANY, 'asset-1', 'tak', {

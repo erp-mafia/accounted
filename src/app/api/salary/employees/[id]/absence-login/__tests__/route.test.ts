@@ -102,6 +102,7 @@ describe('/api/salary/employees/[id]/absence-login', () => {
 
   it('returns 429 for a second mail within ten minutes, and sends nothing', async () => {
     enqueue({ data: employee })
+    enqueue({ data: [] }) // no login as a member
     enqueue({ data: { id: 'login-1', accepted_at: null } })
     enqueue({ data: { invite_sent_at: new Date(Date.now() - 60_000).toISOString() } })
     const { status, body } = await parseJsonResponse<{ error: { code: string } }>(
@@ -116,12 +117,14 @@ describe('/api/salary/employees/[id]/absence-login', () => {
     const stale = new Date(Date.now() - 60 * 60_000).toISOString()
     // The first renews the waiting invite and mails it.
     enqueue({ data: employee })
+    enqueue({ data: [] }) // no login as a member
     enqueue({ data: { id: 'login-1', accepted_at: null } })
     enqueue({ data: { invite_sent_at: stale } })
     enqueue({ data: { id: 'login-1' } }) // conditional update matched
     enqueue({ data: { name: 'Exempel AB' } })
     // The second read the same stale mail time before the first wrote.
     enqueue({ data: employee })
+    enqueue({ data: [] }) // no login as a member
     enqueue({ data: { id: 'login-1', accepted_at: null } })
     enqueue({ data: { invite_sent_at: stale } })
     enqueue({ data: null }) // conditional update matched nothing
@@ -138,6 +141,7 @@ describe('/api/salary/employees/[id]/absence-login', () => {
 
   it('invites the employee and returns the link beside the mail outcome', async () => {
     enqueue({ data: employee }) // employee
+    enqueue({ data: [] }) // no login as a member
     enqueue({ data: null }) // no live login
     enqueue({ data: null }) // never invited before
     enqueue({ data: { id: 'login-1' } }) // insert

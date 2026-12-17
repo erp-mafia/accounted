@@ -67,6 +67,17 @@ describe('JournalEntryList compact rows', () => {
     expect(SRC).not.toContain('persistUiState(')
   })
 
+  it('keeps the click areas inside a compact row', () => {
+    // A click area taller than the row lies over its neighbours, and Chrome
+    // then paints every row of the list instead of the ones near the screen:
+    // with a year on "Alla", opening a verifikat took seconds longer.
+    expect(SRC).toContain('dense={compact}')
+    const start = SRC.indexOf('<OpenInNewTab')
+    expect(SRC.slice(start, SRC.indexOf('/>', start))).toContain("compact && 'before:h-6'")
+    // The link's own height gives way to the one passed in.
+    expect(cn('before:h-10 before:w-10', 'before:h-6').split(' ')).toEqual(['before:w-10', 'before:h-6'])
+  })
+
   it('lets a compact row shrink below the list cell height', () => {
     // The list cell carries h-11, which a table cell takes as its minimum
     // height: with only the padding changed, a compact row stayed 44px and

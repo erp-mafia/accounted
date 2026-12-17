@@ -22,8 +22,11 @@
  *   - Who registered the claim never attests it, whatever
  *     preparer_may_attest says, and neither does the employee it is owed to
  *     where their own login (employee_logins, a revoked one too) is also a
- *     member who attests: nobody attests their own utlägg. An owner's claim
- *     names no login, so there only who registered it is held out.
+ *     member who attests: nobody attests their own utlägg. The same holds
+ *     for a person who is not employed and reported the expense through
+ *     their own login (lib/expenses/expense-submitters.ts). A claim typed
+ *     for an owner or a member names no login, so there only who registered
+ *     it is held out.
  *   - No förattest and no rules per supplier: a claim has no supplier, and
  *     its projects route nothing. Left out on purpose.
  *   - No marker: whether a claim is attested is read from its decisions each
@@ -226,6 +229,31 @@ async function loadClaimantUsers(companyId: string, employeeIds: ReadonlyArray<s
   return users
 }
 
+/**
+ * Who reported the expense of each claim that names no employee, by claim id:
+ * the person it is owed to, when they are not employed and sent it in through
+ * their own login. Read as the service role.
+ */
+async function loadReporters(companyId: string, claims: readonly ExpenseClaimAttestFacts[]): Promise<Map<string, Set<string>>> {
+  const users = new Map<string, Set<string>>()
+  const ids = claims.filter((claim) => !claim.employee_id).map((claim) => claim.id)
+  if (ids.length === 0) return users
+  const service = createServiceClient()
+  for (const part of chunk(ids, ID_READ_CHUNK)) {
+    // At most one report names a claim, so a slice is never past the row cap.
+    const { data, error } = await service
+      .from('employee_expense_reports')
+      .select('expense_claim_id, requested_by')
+      .eq('company_id', companyId)
+      .in('expense_claim_id', part)
+    if (error) throw error
+    for (const row of (data ?? []) as Array<{ expense_claim_id: string; requested_by: string }>) {
+      users.set(row.expense_claim_id, new Set([row.requested_by]))
+    }
+  }
+  return users
+}
+
 /** No login: a claim owed to nobody with a login of their own. */
 const NO_CLAIMANTS: ReadonlySet<string> = new Set()
 
@@ -275,7 +303,7 @@ export async function loadExpenseClaimAttestTrails(
 /** One claim's attest under the context: its progress, and who it is owed to. */
 interface ClaimAttestState {
   claim: ExpenseClaimAttestFacts
-  /** The users who have held the claimant's own login: never attesters of the claim. */
+  /** The users who have held the claimant's own login, or reported the expense through it: never attesters of the claim. */
   claimants: ReadonlySet<string>
   trail: AttestationRecord[]
   progress: AttestProgress
@@ -287,12 +315,13 @@ async function claimAttestStates(
   context: ClaimAttestContext,
   claims: readonly ExpenseClaimAttestFacts[],
 ): Promise<ClaimAttestState[]> {
-  const [claimants, trails] = await Promise.all([
+  const [claimants, reporters, trails] = await Promise.all([
     loadClaimantUsers(companyId, claims.map((c) => c.employee_id)),
+    loadReporters(companyId, claims),
     loadExpenseClaimAttestTrails(supabase, companyId, claims.map((c) => c.id)),
   ])
   return claims.map((claim) => {
-    const claimantUsers = (claim.employee_id ? claimants.get(claim.employee_id) : undefined) ?? NO_CLAIMANTS
+    const claimantUsers = (claim.employee_id ? claimants.get(claim.employee_id) : reporters.get(claim.id)) ?? NO_CLAIMANTS
     const trail = expenseClaimCountedTrail(trails.get(claim.id) ?? [], claimantUsers)
     const progress = expenseClaimAttestProgress(context.policy, true, claim, claimantUsers, trail, context.members, context.limits)
     return { claim, claimants: claimantUsers, trail, progress }

@@ -1,6 +1,6 @@
 'use client'
 
-import { BuildingLibraryIcon, DocumentTextIcon, GlobeAltIcon } from '@/components/icons'
+import { BuildingLibraryIcon, GlobeAltIcon } from '@/components/icons'
 import { useTranslations } from 'next-intl'
 import { useCashAccounts } from '@/lib/reference-data/hooks'
 import { cashAccountLogoUrl } from '@/lib/cash-accounts/labels'
@@ -16,7 +16,7 @@ function ConnectionMark({ kind }: { kind: AgentConnection }) {
   if (kind === 'skatteverket') return <img src="/logos/skatteverket_color.svg" alt="" />
   if (kind === 'mail') return <GmailMark />
   if (kind === 'bank') return bank ? <img src={bank} alt="" /> : <BuildingLibraryIcon className="h-4 w-4" aria-hidden />
-  if (kind === 'peppol') return <DocumentTextIcon className="h-4 w-4" aria-hidden />
+  if (kind === 'peppol') return <img src="/logos/peppol.png" alt="" />
   return <GlobeAltIcon className="h-4 w-4" aria-hidden />
   /* eslint-enable @next/next/no-img-element */
 }

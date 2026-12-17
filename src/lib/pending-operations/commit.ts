@@ -130,6 +130,7 @@ import {
 } from '@/lib/vat/kontantmetod-cutoff-preflight'
 import { executeCurrencyRevaluation } from '@/lib/bookkeeping/currency-revaluation'
 import {
+  AssetAccountsNotDistinctError,
   AssetCorrectionBlockedError,
   createAsset as createFixedAsset,
   deleteNeverPostedAsset,
@@ -190,6 +191,7 @@ import { createDimensionValue } from '@/lib/dimensions/registry-service'
 import { SIEJobDatabaseError, SIEJobValidationError, submitSIEJob } from '@/lib/import/sie-jobs'
 import { mailedSIEFileOf, mailedSIETopsUp } from '@/lib/import/sie-mail-proposal'
 import { kickSIEWorker } from '@/lib/operations/imports'
+import { toError } from '@/lib/errors/to-error'
 import { userFacingCode } from '@/lib/errors/user-facing'
 import type { AccountMapping } from '@/lib/import/types'
 import {
@@ -491,6 +493,17 @@ async function loadBookingContext(
   }
 }
 
+/** A read that failed while an invoice was built, before anything was written: the proposal stays pending. */
+function invoiceBuildReadFailure(error: unknown, companyId: string): ExecutorResult {
+  log.error('invoice build read failed; the proposal stays pending', toError(error), { companyId })
+  return {
+    error: getErrorEntry('TRANSIENT_ERROR')?.message_sv ?? 'Tillfälligt fel: försök igen om en stund.',
+    errorCode: 'TRANSIENT_ERROR',
+    status: 503,
+    returnToPending: true,
+  }
+}
+
 /** An unreadable accounting method as an executor refusal: side-effect free, so the op stays pending. */
 function accountingMethodRefusal(method: { code: AccountingMethodUnavailableCode }): ExecutorResult {
   const entry = getErrorEntry(method.code)
@@ -505,11 +518,18 @@ function accountingMethodRefusal(method: { code: AccountingMethodUnavailableCode
 /**
  * Catch-body shared by the ledger-writing executors: a BookkeepingError is
  * rethrown so the dispatcher maps it to a structured code; anything else
- * becomes a plain failure with the executor's fallback text and status.
+ * becomes a plain failure with the executor's fallback text and status. A
+ * fiscal year gone since the proposal was made keeps its own code and sentence.
  */
 function failUnlessBookkeepingError(err: unknown, fallback: string, status: number): ExecutorResult {
   if (isBookkeepingError(err)) throw err
-  return { error: err instanceof Error ? err.message : fallback, status }
+  return missingPeriodRefusal(err) ?? { error: err instanceof Error ? err.message : fallback, status }
+}
+
+/** The refusal for a fiscal year gone since the proposal was made, or null for any other error. */
+function missingPeriodRefusal(err: unknown): ExecutorResult | null {
+  if ((err as { code?: unknown } | null)?.code !== 'PERIOD_NOT_FOUND') return null
+  return { error: getErrorMessage(err), errorCode: 'PERIOD_NOT_FOUND', status: 404 }
 }
 
 type ExecutorResult = {
@@ -669,18 +689,25 @@ async function commitRegisteredOperation(
       status: 400,
     }
   }
-  const outcome = await operation.run(
-    {
-      supabase,
-      companyId,
-      userId,
-      log: log.child({ operation: operation.id }),
-      pendingOperationId,
-      ...(acknowledgedWarnings?.length ? { acknowledgedWarnings } : {}),
-    },
-    parsed.data,
-    { dryRun: false },
-  )
+  let outcome: Awaited<ReturnType<typeof operation.run>>
+  try {
+    outcome = await operation.run(
+      {
+        supabase,
+        companyId,
+        userId,
+        log: log.child({ operation: operation.id }),
+        pendingOperationId,
+        ...(acknowledgedWarnings?.length ? { acknowledgedWarnings } : {}),
+      },
+      parsed.data,
+      { dryRun: false },
+    )
+  } catch (err) {
+    const refusal = missingPeriodRefusal(err)
+    if (refusal) return refusal
+    throw err
+  }
   if (!outcome.ok) return registeredOperationFailure(outcome)
   if (outcome.dryRun) return { data: outcome.preview }
   // The warnings the write answers at approval (a payment the bank came to
@@ -2124,6 +2151,8 @@ function selfBilledInvoiceRefusal(failure: SelfBilledSaleFailure): ExecutorResul
     errorCode: code,
     status: entry?.httpStatus ?? 400,
     returnToPending: failure.code === 'fx_rate_unavailable',
+    // The invoice was saved: the operation says so, and which one.
+    ...(failure.code === 'kept_unread' ? { partialPostedIds: { invoice_id: failure.invoiceId } } : {}),
   }
 }
 
@@ -2193,8 +2222,7 @@ async function commitCreateInvoice(
       }
     }
     if ('dbError' in staged) {
-      const message = (staged.dbError as { message?: string } | null)?.message
-      return { error: message ?? 'Database error', status: 500 }
+      return invoiceBuildReadFailure(staged.dbError, companyId)
     }
     const entry = getErrorEntry(staged.code)
     return {
@@ -2578,8 +2606,7 @@ async function commitUpdateInvoice(
   })
   if (!build.ok) {
     if ('dbError' in build) {
-      const message = (build.dbError as { message?: string } | null)?.message
-      return { error: message ?? 'Database error', status: 500 }
+      return invoiceBuildReadFailure(build.dbError, companyId)
     }
     const entry = getErrorEntry(build.code)
     return {
@@ -2686,6 +2713,7 @@ async function commitMarkInvoicePaid(
           companyId,
           invoice: {
             invoice_number: invoice.invoice_number,
+            invoice_date: invoice.invoice_date ?? null,
             customer_name: customerName,
             currency: invoice.currency ?? null,
             total: invoice.total ?? null,
@@ -3578,7 +3606,10 @@ async function commitBulkSendInvoices(
         // Issued already: its verifikat posted, or numbered and marked sent
         // with no verifikat at issue (kontantmetoden) and the draft not
         // restorable. Its row says so even when a switch came after.
-        const issued = !!journalEntryId || sent.errorCode === 'INVOICE_SEND_ISSUED_NOT_DELIVERED'
+        const issued =
+          !!journalEntryId ||
+          sent.errorCode === 'INVOICE_SEND_ISSUED_NOT_DELIVERED' ||
+          sent.errorCode === 'INVOICE_MARK_SENT_BOOKING_UNREAD'
         const switched = await companySwitched(sent)
         if (switched && !issued) {
           stoppedAt = index
@@ -4649,6 +4680,9 @@ async function commitCreateAsset(
     const asset = await createFixedAsset(supabase, companyId, userId, parsed.data)
     return { data: { asset_id: asset.id, ...assetView(asset, false) } }
   } catch (err) {
+    if (err instanceof AssetAccountsNotDistinctError) {
+      return { error: err.message, errorCode: err.code, status: 400 }
+    }
     return failUnlessBookkeepingError(err, 'Asset creation failed', 400)
   }
 }
@@ -4676,6 +4710,9 @@ async function commitUpdateAsset(
   } catch (err) {
     if (err instanceof AssetCorrectionBlockedError) {
       return { error: err.message, errorCode: err.code, status: 409 }
+    }
+    if (err instanceof AssetAccountsNotDistinctError) {
+      return { error: err.message, errorCode: err.code, status: 400 }
     }
     return failUnlessBookkeepingError(err, 'Asset update failed', 400)
   }
@@ -5592,17 +5629,35 @@ async function commitCreateVoucher(
         stornoEvent: () => ownRowsStornoBusinessEvent({ type: 'inbox_item', id: inboxItemId }, todayIsoStockholm(), linkBasisColumns('system_derived')),
       })
       if (claim.status !== 'claimed') {
-        // Posted, then reversed: the voucher number is used, so the op lands
-        // in failed_partial carrying the id instead of passing as rejected.
-        return {
-          error:
-            claim.status === 'taken'
-              ? 'Underlaget bokfördes samtidigt i en annan verifikation. Verifikationen som skapades här har återförts med en storno.'
-              : `Verifikationen kunde inte kopplas till underlaget och har återförts med en storno: ${claim.error.message}`,
-          ...(claim.status === 'taken' ? { errorCode: 'INBOX_ITEM_ALREADY_BOOKED' } : {}),
-          status: claim.status === 'taken' ? 409 : 500,
-          partialPostedIds: { journal_entry_id: entry.id },
+        // Posted: the voucher number is used, so the op lands in
+        // failed_partial carrying the id instead of passing as rejected. The
+        // text says what is in the books now: the verifikat was reversed, or
+        // it stands.
+        const partialPostedIds = { journal_entry_id: entry.id }
+        if (claim.entryStands) {
+          const voucher = formatVoucher(entry)
+          return {
+            error:
+              claim.status === 'taken'
+                ? `Underlaget är bokfört i en annan verifikation, men verifikation ${voucher} som skapades här kunde inte återföras och står kvar i bokföringen. Återför den där, annars är underlaget bokfört två gånger.`
+                : `Verifikation ${voucher} är bokförd och står kvar, men den kunde inte kopplas till underlaget. Koppla underlaget till verifikationen. Bokför det inte en gång till.`,
+            errorCode: 'VOUCHER_POSTED_NOT_LINKED',
+            status: 409,
+            partialPostedIds,
+          }
         }
+        return claim.status === 'taken'
+          ? {
+              error: 'Underlaget bokfördes samtidigt i en annan verifikation. Verifikationen som skapades här har återförts med en storno.',
+              errorCode: 'INBOX_ITEM_ALREADY_BOOKED',
+              status: 409,
+              partialPostedIds,
+            }
+          : {
+              error: `Verifikationen kunde inte kopplas till underlaget och har återförts med en storno: ${claim.error.message}`,
+              status: 500,
+              partialPostedIds,
+            }
       }
     }
 
@@ -6839,6 +6894,31 @@ async function commitBulkBookInboxItems(
     skippedCount: skipped.length,
   })
 
+  // An item that posted a verifikat which could be neither tied to its bank
+  // row nor reversed is no skip: the approval is partly done, and names it
+  // beside what it booked.
+  const standing = skipped.filter((item) => item.standing_journal_entry_id)
+  if (standing.length > 0) {
+    // Sentences for a person: an ordinary skip counts by number, and its own
+    // text follows when it has one. Never the bare reason, which is a code.
+    const ordinary = skipped.filter((item) => !item.standing_journal_entry_id)
+    const sentences = [
+      `${booked.length} av ${parsed.data.item_ids.length} underlag bokfördes.`,
+      ...standing.map((item) => item.detail),
+      ...(ordinary.length > 0 ? [`Överhoppade underlag: ${ordinary.length}.`] : []),
+      ...new Set(ordinary.flatMap((item) => (item.detail ? [item.detail] : []))),
+    ]
+    return {
+      error: sentences.join(' '),
+      errorCode: 'VOUCHER_POSTED_NOT_LINKED',
+      status: 409,
+      partialPostedIds: Object.fromEntries([
+        ...standing.map((item, index) => [`not_linked_${index + 1}`, item.standing_journal_entry_id!]),
+        ...booked.flatMap((item, index) => (item.journal_entry_id ? [[`booked_${index + 1}`, item.journal_entry_id]] : [])),
+      ]),
+    }
+  }
+
   return {
     data: {
       booked_count: booked.length,
@@ -7782,10 +7862,15 @@ async function commitPendingOperationInner(
     // via the ExecutorResult contract instead of throwing. Must run before
     // the auto-reject branch: a 409 AFTER a voucher was posted is a partial
     // commit, not a re-stageable rejection.
+    // A refusal that names a verifikat which still stands says the same.
+    const standingEntryId =
+      result.errorCode === 'VOUCHER_POSTED_NOT_LINKED' ? result.data?.journal_entry_id : undefined
     const partialPostedIds =
       result.partialPostedIds && Object.keys(result.partialPostedIds).length > 0
         ? result.partialPostedIds
-        : null
+        : typeof standingEntryId === 'string'
+          ? { journal_entry_id: standingEntryId }
+          : null
     if (partialPostedIds) {
       const resolvedAt = new Date().toISOString()
       const { data: ended } = await supabase

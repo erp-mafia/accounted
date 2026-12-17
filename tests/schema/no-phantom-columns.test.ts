@@ -390,7 +390,12 @@ const KNOWN_STALE_ON_CONFLICT: Record<string, string> = {}
 // id), where the two values are the stored cursor's. Rows booked in one
 // transaction share their updated_at, so the time alone could not page them.
 // Both columns are literals in that one filter.
-const UNRESOLVED_CEILING = 475
+// 476 (2026-12-16): +1 for the ombud appointments of several companies in one
+// read (extensions/general/skatteverket/lib/connection-store.ts
+// getConnectionsOrThrow), for the byrå client list's Kopplat column: it selects
+// the file's CONNECTION_COLUMNS, the same constant as the one-company read
+// beside it, which the scanner does not resolve either.
+const UNRESOLVED_CEILING = 476
 
 /**
  * Floor on statically resolved column references. Guards the guard: if a change

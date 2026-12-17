@@ -72,6 +72,7 @@ function world(opts: {
   bankIds?: Array<ReturnType<typeof bankId>>
   members?: Array<{ company_id: string; user_id: string }>
   connections?: Row[]
+  linkIdentities?: Row[]
 }) {
   const writes: { table: string; method: string; row: unknown }[] = []
   const mock = createRowsMockSupabase(
@@ -82,6 +83,8 @@ function world(opts: {
       bankid_enrichment: (opts.bankIds ?? []).map((b) => b.enrichment),
       // The admin who connects is a member of the company, as the route requires.
       company_members: opts.members ?? [{ company_id: COMPANY, user_id: ADMIN }],
+      client_connect_identities: opts.linkIdentities ?? [],
+      companies: [{ id: COMPANY, team_id: 'team-byra' }],
     },
     writes,
   )
@@ -324,5 +327,75 @@ describe('kivraOwnershipRefusal: reads every page, as PostgREST returns at most 
     ).resolves.toBeNull()
     // This mock applies no filters, so the proof is asked of the 1,001st member only if the read paged.
     expect(findCalls('bankid_identities', 'in')).toEqual([['user_id', expect.arrayContaining(['user-signatory'])]])
+  })
+})
+
+describe('connectKivraReceive: a firmatecknare without an account proves it on the client connect link', () => {
+  /** A person who identified with BankID on the company's client link, with the register roles kept for its org number. */
+  function linkIdentity(
+    positionTypes: string[],
+    identifiedAt: string,
+    extra: { orgNumber?: string; steps?: string[]; revokedAt?: string | null; teamId?: string; signatory?: boolean } = {},
+  ): Row {
+    return {
+      company_id: COMPANY,
+      team_id: extra.teamId ?? 'team-byra',
+      roles_read: true,
+      signatory: extra.signatory ?? true,
+      identified_at: identifiedAt,
+      company_roles: [{ companyRegistrationNumber: extra.orgNumber ?? ORG, positionTypes, positionDescriptions: [], positionEnd: null }],
+      client_connect_links: { steps: extra.steps ?? ['kyc', 'bank', 'kivra'], revoked_at: extra.revokedAt ?? null },
+    }
+  }
+  const recently = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString()
+
+  it('connects for a byrå member who is no firmatecknare, when a board member identified on a link that asked for Kivra', async () => {
+    const { service, connectionWrites } = world({
+      settings: [settings(COMPANY, ORG)],
+      bankIds: [bankId(ADMIN, ['REV'])],
+      linkIdentities: [linkIdentity(['LE'], recently)],
+    })
+
+    const outcome = await connectKivraReceive(service, { companyId: COMPANY, userId: ADMIN, log })
+
+    expect(outcome.ok).toBe(true)
+    expect(connectionWrites().length).toBeGreaterThan(0)
+  })
+
+  it('does not count an identification older than 30 days', async () => {
+    const { service } = world({
+      settings: [settings(COMPANY, ORG)],
+      linkIdentities: [linkIdentity(['LE'], new Date(Date.now() - 40 * 24 * 60 * 60 * 1000).toISOString())],
+    })
+    await expect(connectKivraReceive(service, { companyId: COMPANY, userId: ADMIN, log })).resolves.toEqual({
+      ok: false,
+      code: 'DIGITAL_MAILBOX_SIGNATORY_BANKID_REQUIRED',
+    })
+  })
+
+  it('reaches no further than the person was asked: not a link without Kivra, an ended link, or another team\'s link', async () => {
+    for (const identity of [
+      linkIdentity(['LE'], recently, { steps: ['kyc', 'bank'] }),
+      linkIdentity(['LE'], recently, { revokedAt: recently }),
+      linkIdentity(['LE'], recently, { teamId: 'team-earlier-byra' }),
+    ]) {
+      const { service } = world({ settings: [settings(COMPANY, ORG)], bankIds: [bankId(ADMIN, ['REV'])], linkIdentities: [identity] })
+      await expect(connectKivraReceive(service, { companyId: COMPANY, userId: ADMIN, log })).resolves.toEqual({
+        ok: false,
+        code: 'DIGITAL_MAILBOX_NOT_SIGNATORY',
+      })
+    }
+  })
+
+  it('does not count a person who does not sign for the company, or roles of another org number', async () => {
+    const { service } = world({
+      settings: [settings(COMPANY, ORG)],
+      bankIds: [bankId(ADMIN, ['REV'])],
+      linkIdentities: [linkIdentity(['SU'], recently, { signatory: false }), linkIdentity(['LE'], recently, { orgNumber: '5560125790' })],
+    })
+    await expect(connectKivraReceive(service, { companyId: COMPANY, userId: ADMIN, log })).resolves.toEqual({
+      ok: false,
+      code: 'DIGITAL_MAILBOX_NOT_SIGNATORY',
+    })
   })
 })

@@ -1,6 +1,6 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`v1 spec snapshot > matches the recorded endpoint count > endpoint-count 1`] = `539`;
+exports[`v1 spec snapshot > matches the recorded endpoint count > endpoint-count 1`] = `540`;
 
 exports[`v1 spec snapshot > matches the recorded endpoint key set > endpoint-keys 1`] = `
 [
@@ -323,6 +323,7 @@ exports[`v1 spec snapshot > matches the recorded endpoint key set > endpoint-key
   "POST /api/v1/companies/:companyId/cash-accounts/change-ledgers",
   "POST /api/v1/companies/:companyId/cash-forecast-rows",
   "POST /api/v1/companies/:companyId/cash-forecast-rows/cancel",
+  "POST /api/v1/companies/:companyId/client-links",
   "POST /api/v1/companies/:companyId/collections/payments/:paymentId/book",
   "POST /api/v1/companies/:companyId/collections/settlements/:settlementId/book",
   "POST /api/v1/companies/:companyId/company-lookup",
@@ -550,7 +551,7 @@ exports[`v1 spec snapshot > matches the recorded module catalogue > endpoint-mod
 {
   "assets": 10,
   "bank-feed": 7,
-  "byra": 6,
+  "byra": 7,
   "capital": 16,
   "collections": 7,
   "corporate": 19,

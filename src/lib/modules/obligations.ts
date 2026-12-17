@@ -33,6 +33,7 @@ import { createLogger } from '@/lib/logger'
 import { roundOre } from '@/lib/money'
 import { agiReportingPeriod, formatAgiPeriodDashed } from '@/lib/salary/agi/reporting-period'
 import { countInboxDocuments } from '@/lib/worklist/categories'
+import { isInflowSorterEnabled } from '@/lib/env/inflow-sorter-switch'
 import type { PackageId } from './packages'
 import type { SwitchablePackageId } from './profiles'
 
@@ -104,8 +105,8 @@ export const OBLIGATION_LABELS: Readonly<Record<ObligationCode, { sv: string; en
   unhandled_documents: { sv: 'underlag som inte är hanterade', en: 'documents not yet handled' },
   unpaid_expense_claims: { sv: 'utlägg som inte är utbetalda', en: 'expense claims not yet paid out' },
   waiting_employee_expense_reports: {
-    sv: 'utlägg från anställda som väntar på beslut',
-    en: 'expenses from employees waiting for a decision',
+    sv: 'utlägg som väntar på beslut',
+    en: 'expenses waiting for a decision',
   },
   unbooked_mileage: { sv: 'resor i körjournalen som inte är bokförda', en: 'mileage trips not yet booked' },
   open_salary_runs: { sv: 'lönekörningar som inte är betalda och bokförda', en: 'salary runs not yet paid and booked' },
@@ -359,7 +360,7 @@ const PROBES: Readonly<Record<ObligationCode, Probe>> = {
     exists('payments_in_flight', ctx, 'payment_orders', (q) =>
       q.in('status', ['draft', 'approved', 'submitted', 'awaiting_signature', 'awaiting_second_signer', 'accepted'])),
   // Kvitton och underlag: the Att göra inbox row's own predicate.
-  unhandled_documents: async (ctx) => (await countInboxDocuments(ctx.supabase, ctx.companyId)) > 0,
+  unhandled_documents: async (ctx) => (await countInboxDocuments(ctx.supabase, ctx.companyId, { sorter: isInflowSorterEnabled(ctx.companyId) })) > 0,
   // Utlägg: people still to pay back, employees' expenses still to decide, trips still to book.
   unpaid_expense_claims: (ctx) => exists('unpaid_expense_claims', ctx, 'expense_claims', (q) => q.eq('status', 'registered')),
   waiting_employee_expense_reports: waitingEmployeeExpenseReports,

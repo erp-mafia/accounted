@@ -35,6 +35,20 @@ The first stable release of the public REST API. Six phases of development cover
 - **Reads**: \`GET /accounts\`, \`GET /fiscal-periods\`.
 - All write surfaces honour strict-mode (commit fully or error with no side effects).
 
+### Skattekonto: exact matches are linked by the sync (2026-12)
+
+- **Changed** (2026-12-17): the scheduled skattekonto sync, and one a person starts in the app, links a row to the posted verifikat that already books it when the two match one to one: same amount, at most three days apart, and no other row or verifikat either could belong to. No verifikat is created or changed. Everything else is still a proposal to confirm, and a sync started with an API key (\`POST /skattekonto/sync\`) only proposes. Each link sends \`reconciliation.matched\` with \`method\` \`rule\` (next to \`manual\` and \`proposal\`). \`DELETE .../reconciliation/accounts/skattekonto/links/{linkId}\` removes it, and the sync never puts a removed link back (one removed before November 2026 was not recorded and can be linked again). When the verifikat is reversed, a link the sync made ends with it, and any other link at the first sync three days later, except on a row split over several verifikat.
+
+### Transactions: a supplier match that replaces a categorization checks the payment first (2026-12)
+
+- **Fix: \`storno_existing\` on \`POST /transactions/{id}/match-supplier-invoice\` reverses nothing when the payment cannot be booked** (2026-12-17). The transaction's own categorization was reversed before the payment was posted, so a payment refused after that left the transaction unbooked while the answer said nothing was saved. An archived or missing dimension, a company block that needs a person's review (\`409 BOOKING_REVIEW_REQUIRED\`), a locked payment day (\`PERIOD_LOCKED\`), an invoice carried as unpaid over a later year end (\`409 KONTANTMETOD_CARRIED_PAYMENT_BEFORE_CUTOFF\`) and own \`lines\` that do not credit the transaction's bank account (\`409 BANK_BOOKING_SETTLEMENT_CHANGED\`) are now refused before the storno.
+- **New: \`500 MATCH_SI_PAYMENT_FAILED_AFTER_STORNO\`** (2026-12-17), when something changes between the storno and the payment. \`details.reversed_journal_entry_id\` and \`details.reversed_voucher\` name the reversed verifikat, \`details.cause\` what stopped the payment. \`details.standing_payment_journal_entry_id\` names a payment verifikat that could not be cancelled (reverse it first), and \`details.row_released: false\` a transaction that still points at the invoice. Otherwise the storno stands and the transaction is unbooked: clear the cause and send the match again without \`storno_existing\`, so a booking made since is refused instead of reversed. \`409 MATCH_SI_ROW_TAKEN_AFTER_STORNO\` when another booking took the transaction in between: read it before matching again.
+- **Fix: a transaction in another currency with no bank account linked to it settles on the company's bank account in that currency** (2026-12-17) in \`POST /transactions/{id}/match-supplier-invoice\`, as when it is categorized. The match used the SEK account, which the commit always refused (\`409 BANK_BOOKING_SETTLEMENT_CHANGED\`).
+
+### Client links (2026-12)
+
+- **New: \`POST /client-links\`** (2026-12-16): an accounting firm sends its client company's representative one link (\`/anslut/<token>\`, valid 30 days) where the person, without an Accounted account, identifies with BankID, answers the firm's question about politically exposed positions and connects the bank, Skatteverket and Kivra. \`steps\` chooses what to ask for; left out, what the company still needs. The bank and Kivra only from an owner or admin of the client company. Dry-runnable.
+
 ### Webshop orders: orders from Nyehandel (2026-12)
 
 - **New: \`platform\` can be \`nyehandel\`** (2026-12-16) on the rows of \`GET /webshop-orders\`, as a filter there, and in \`POST /webshop-orders/book-day\`: the orders and refunds of a connected Nyehandel store. A row has the same fields as a Shopify or WooCommerce one and books the same way. \`PUT /webshop-orders\` answers \`held_elsewhere\` for an order a connected Nyehandel store already delivered.

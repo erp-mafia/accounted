@@ -575,7 +575,7 @@ export async function propagateUnderlagForBookedTransaction(
       // verifikat books the bank row, not this item alone, so a lost stamp
       // reverses nothing.
       const stamp = await claimInboxItemForEntry(supabase, companyId, inbox.id, journalEntryId)
-      if (stamp.status === 'failed') {
+      if (stamp.status === 'failed' || stamp.status === 'unsettled') {
         log.error('Failed to stamp inbox item created_journal_entry_id', {
           inbox_item_id: inbox.id,
           journal_entry_id: journalEntryId,
@@ -629,7 +629,7 @@ async function completePairedReceiptOnRow(
     const stamp = await claimInboxItemForEntry(supabase, companyId, receipt.id, journalEntryId, {
       also: { matched_transaction_id: txId },
     })
-    if (stamp.status === 'failed') {
+    if (stamp.status === 'failed' || stamp.status === 'unsettled') {
       log.error('Failed to stamp the paired receipt on its invoice\'s verifikat', {
         inbox_item_id: receipt.id,
         journal_entry_id: journalEntryId,
@@ -721,7 +721,7 @@ export async function completeInboxItemOnEntry(
       if (!anchored) return 'not_linked'
     }
     const stamp = await claimInboxItemForEntry(supabase, companyId, item.id, journalEntryId)
-    if (stamp.status === 'failed') {
+    if (stamp.status === 'failed' || stamp.status === 'unsettled') {
       log.error('Failed to stamp companion inbox item created_journal_entry_id', {
         inbox_item_id: item.id,
         journal_entry_id: journalEntryId,

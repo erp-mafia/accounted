@@ -195,6 +195,26 @@ describe('POST /api/import/employees/parse', () => {
     expect(body.data.rows[0].employee.tax_table_number).toBe(33)
     expect(body.data.rows[0].is_valid).toBe(true)
   })
+
+  it("reads Fortnox Lön's PAXml personnel file, and still refuses a file type no register reads", async () => {
+    mockLoadIndex.mockResolvedValue(index([{ pnr: ANNA, id: ANNA_ID, name: 'Anna Andersson' }]))
+    const pax = `<?xml version="1.0" encoding="iso-8859-1"?><paxml><header><version>2.0</version></header><personal>
+      <person anstid="12" persnr="${ANNA}"><fornamn>Anna</fornamn><efternamn>Andersson</efternamn><personaltyp>TJM</personaltyp>
+      <anstdatum>2021-04-01</anstdatum><lonform>MÅN</lonform><manlon>34500.00</manlon><skattetabell>34.00</skattetabell></person>
+    </personal></paxml>`
+    const latin1 = Uint8Array.from(pax, (ch) => ch.charCodeAt(0))
+    const { status, body } = await parseJsonResponse<{ data: { sheet_name: string; rows: AnnotatedEmployeeRow[]; duplicate_count: number } }>(
+      await parse(new File([latin1], 'LONIN (1).pax', { type: 'application/octet-stream' })),
+    )
+    expect(status).toBe(200)
+    expect(body.data.sheet_name).toBe('PAXml')
+    expect(body.data.duplicate_count).toBe(1)
+    expect(body.data.rows[0].employee).toMatchObject({ employee_number: '12', monthly_salary: 34500, tax_table_number: 34 })
+    expect(body.data.rows[0].tax_place_errors).toEqual([expect.stringMatching(/^Kommun: /)])
+
+    const refused = await parseJsonResponse(await parse(new File(['%PDF-1.4'], 'personal.pdf', { type: 'application/pdf' })))
+    expect(refused.status).toBe(400)
+  })
 })
 
 describe('POST /api/import/employees/execute', () => {

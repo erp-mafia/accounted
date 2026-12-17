@@ -738,6 +738,7 @@ describe('commitPendingOperation: bulk_send_invoices sends each draft through th
     enqueue({ data: draft('invoice-a'), error: null })
     enqueue({ data: SETTINGS, error: null })
     enqueue({ data: [{ id: 'invoice-a' }], error: null }) // status flip draft -> sent
+    enqueue({ data: null, error: null }) // no verifikat was posted
     enqueue({ data: [{ id: 'invoice-a' }], error: null }) // rollback to draft
     enqueue({ data: draft('invoice-b'), error: null })
     enqueue({ data: SETTINGS, error: null })
@@ -823,6 +824,7 @@ describe('commitPendingOperation: bulk_send_invoices sends each draft through th
       enqueue({ data: draft(id), error: null })
       enqueue({ data: SETTINGS, error: null })
       enqueue({ data: [{ id }], error: null }) // status flip draft -> sent
+      enqueue({ data: null, error: null }) // no verifikat was posted
       enqueue({ data: [{ id }], error: null }) // rollback to draft
     }
     enqueue({ data: null, error: null }) // dispatcher reject

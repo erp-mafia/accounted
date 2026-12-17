@@ -3,7 +3,7 @@
  * feeding underlag into the books and who granted it, with safe columns only.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { saveConnection } from '../connections'
+import { markNeedsReconsent, saveConnection } from '../connections'
 
 function mockSupabase(
   options: {
@@ -14,6 +14,7 @@ function mockSupabase(
   } = {},
 ) {
   const upserts: Array<{ row: Record<string, unknown>; options: unknown }> = []
+  const updates: Array<Record<string, unknown>> = []
   const audits: Array<Record<string, unknown>> = []
   const client = {
     from(table: string) {
@@ -30,6 +31,11 @@ function mockSupabase(
         upserts.push({ row, options: opts })
         return chain
       })
+      chain.update = vi.fn((row: Record<string, unknown>) => {
+        updates.push(row)
+        return chain
+      })
+      chain.then = (resolve: (v: unknown) => unknown) => Promise.resolve({ error: null }).then(resolve)
       chain.select = vi.fn(() => chain)
       chain.eq = vi.fn(() => chain)
       chain.maybeSingle = vi.fn(() => Promise.resolve({ data: options.before ?? null, error: null }))
@@ -41,7 +47,7 @@ function mockSupabase(
       return chain
     },
   }
-  return { client: client as never, upserts, audits }
+  return { client: client as never, upserts, audits, updates }
 }
 
 const params = {
@@ -139,5 +145,38 @@ describe('saveConnection: was this mailbox already connected?', () => {
   it('a stored grant without the Gmail scope is a reconnect too: the page showed it as needing one', async () => {
     const { client } = mockSupabase({ before: { status: 'active', scopes: ['openid', 'email'] } })
     expect(await saveConnection(client, params)).toEqual({ id: 'conn-9', alreadyActive: false })
+  })
+})
+
+describe('the watch of a grant saved again or parked', () => {
+  it('is forgotten when the grant is saved again, while push is on, so the cron makes a new one', async () => {
+    const off = mockSupabase()
+    await saveConnection(off.client, params)
+    expect(off.updates).toEqual([])
+    vi.stubEnv('GMAIL_PUSH_ENABLED', '1')
+    const on = mockSupabase()
+    await saveConnection(on.client, params)
+    expect(on.updates).toEqual([{ reader_watch_expires_at: null }])
+  })
+
+  it('is forgotten when the grant is parked, while push is on', async () => {
+    const updates: Array<Record<string, unknown>> = []
+    const chain: Record<string, unknown> = {}
+    chain.update = vi.fn((row: Record<string, unknown>) => {
+      updates.push(row)
+      return chain
+    })
+    chain.eq = vi.fn(() => chain)
+    chain.then = (resolve: (v: unknown) => unknown) => Promise.resolve({ error: null }).then(resolve)
+    const client = { from: () => chain } as never
+    await markNeedsReconsent(client, { id: 'conn-9', company_id: 'co-1' }, 'invalid_grant')
+    expect(updates).toHaveLength(1)
+    expect(updates[0]).not.toHaveProperty('reader_watch_expires_at')
+    vi.stubEnv('GMAIL_PUSH_ENABLED', 'true')
+    await markNeedsReconsent(client, { id: 'conn-9', company_id: 'co-1' }, 'invalid_grant')
+    expect(updates.slice(1)).toEqual([
+      expect.objectContaining({ status: 'needs_reconsent' }),
+      { reader_watch_expires_at: null },
+    ])
   })
 })

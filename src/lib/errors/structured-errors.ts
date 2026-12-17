@@ -1670,6 +1670,20 @@ const TRANSACTIONS: Record<string, StructuredErrorEntry> = {
     message_sv: 'Transaktionen kategoriserades av en annan förfrågan. Ladda om och försök igen.',
     message_en: 'Transaction was already categorized by another request.',
   },
+  // A verifikat posted for a bank row, an underlag or an invoice that could
+  // not be tied to it, and that still stands: its storno did not go through,
+  // or none was made. 409 and not retryable: the same call again books twice.
+  VOUCHER_POSTED_NOT_LINKED: {
+    httpStatus: 409,
+    message_sv:
+      'Verifikationen är bokförd, men den kunde inte kopplas till underlaget, banktransaktionen eller fakturan och den är inte återförd. Öppna verifikationen i bokföringen och koppla den där, eller återför den. Bokför inte samma sak en gång till.',
+    message_en:
+      'The voucher is posted, but it could not be linked to the document, bank transaction or invoice, and it has not been reversed. Open the voucher and link it there, or reverse it. Do not book the same thing again.',
+    remediation: {
+      description:
+        'details.journal_entry_id names the posted verifikat. Read it and the document, bank transaction or invoice it was posted for. When nothing else books the same event, link it to the verifikat; when another verifikat does, reverse this one (storno). Do not retry the call: it would post a second verifikat.',
+    },
+  },
   TX_CATEGORIZE_JOURNAL_ENTRY_FAILED: {
     httpStatus: 409,
     message_sv:
@@ -2196,6 +2210,33 @@ const MATCH_SI: Record<string, StructuredErrorEntry> = {
       'Failed to create the payment voucher. The match was aborted: no changes were saved.',
     retryable: true,
   },
+  // The row's own categorization was reversed (storno_existing) and the payment
+  // then did not book (details.reversed_voucher, details.cause); the sentence
+  // is composed in match-si-after-storno.ts.
+  MATCH_SI_PAYMENT_FAILED_AFTER_STORNO: {
+    httpStatus: 500,
+    message_sv: 'Transaktionens tidigare bokföring är återförd (storno), men betalningen bokfördes inte.',
+    message_en: "The transaction's earlier booking is reversed (storno), but the payment was not booked.",
+    retryable: true,
+    remediation: {
+      description:
+        'The storno stands and is not undone. details.cause names what stopped the payment: clear that, then send the match again without storno_existing: the transaction is unbooked, so there is nothing to reverse, and a booking made since is then refused instead of reversed. details.row_released false means the transaction still points at the invoice: read both first. details.standing_payment_journal_entry_id, when present, is a payment verifikat that could not be cancelled: reverse it first. If details.cause.code is MATCH_SI_NOT_OPEN or MATCH_SI_DUPLICATE_PAYMENT the invoice was paid by another request: read it before anything else.',
+    },
+  },
+  // The same stop, because another booking took the row after the storno. Not
+  // retryable: the same request could reverse that booking.
+  MATCH_SI_ROW_TAKEN_AFTER_STORNO: {
+    httpStatus: 409,
+    message_sv:
+      'Transaktionens tidigare bokföring är återförd (storno), men betalningen bokfördes inte: transaktionen bokfördes samtidigt på annat håll. Ladda om sidan.',
+    message_en:
+      "The transaction's earlier booking is reversed (storno), but the payment was not booked: another booking took the transaction at the same time. Read the transaction again.",
+    retryable: false,
+    remediation: {
+      description:
+        'Read the transaction to see what books it now. Do not resend the match with storno_existing: true before that: it would reverse the new booking.',
+    },
+  },
   MATCH_SI_RECORD_PAYMENT_FAILED: {
     httpStatus: 500,
     message_sv: 'Kunde inte registrera leverantörsfakturabetalningen.',
@@ -2275,6 +2316,14 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
     httpStatus: 409,
     message_sv: 'Beloppet i SEK eller bokföringsmetoden stämmer inte längre med förslaget. Lägg fram självfakturan på nytt för granskning.',
     message_en: 'The SEK amount or accounting method no longer matches the proposal. Stage the self-billed invoice again for review.',
+  },
+  // 409, not a server error: a client that tries again would register a second one.
+  SELF_BILLED_INVOICE_KEPT_UNREAD: {
+    httpStatus: 409,
+    message_sv:
+      'Självfakturan sparades, men det gick inte att läsa om den hann bokföras. Registrera den inte en gång till. Öppna den under Fakturor och välj Bokför innan betalningen bokförs: om den hann bokföras kopplas verifikationen till fakturan, annars bokförs den.',
+    message_en:
+      'The self-billed invoice was saved, but whether its verifikat was posted could not be read. Do not register a second one: book it (details.invoice_id) before its payment is booked, which links a verifikat that stands instead of posting another.',
   },
   SELF_BILLED_INVOICE_FX_RATE_UNAVAILABLE: {
     httpStatus: 502,
@@ -2770,6 +2819,14 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
     httpStatus: 500,
     message_sv: 'Utlägget bokfördes men kunde inte kopplas till sin verifikation. Kontakta supporten innan du försöker igen.',
     message_en: 'The expense claim was booked but could not be linked to its voucher. Contact support before retrying.',
+  },
+  // 409, not a server error: a client that tries again would register a second one.
+  EXPENSE_CLAIM_KEPT_UNREAD: {
+    httpStatus: 409,
+    message_sv:
+      'Utlägget sparades, men det gick inte att läsa om det hann bokföras. Registrera det inte en gång till. Ta bort utlägget under Utlägg och registrera det sedan på nytt: om det hann bokföras återförs verifikationen när du tar bort det.',
+    message_en:
+      'The expense claim was saved, but whether its verifikat was posted could not be read. Do not register a second one: delete this claim (details.expense_claim_id), which reverses a verifikat that was posted, and register it again.',
   },
   EXPENSE_CLAIM_ALREADY_PAID: {
     httpStatus: 409,
@@ -3299,6 +3356,15 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
     httpStatus: 500,
     message_sv: 'Fakturan kunde inte bokföras och ligger kvar som utkast.',
     message_en: 'The invoice could not be posted and remains a draft.',
+  },
+  // A 409 and not a 500: a client tries again after a server error, and the
+  // invoice is no longer a draft to issue.
+  INVOICE_MARK_SENT_BOOKING_UNREAD: {
+    httpStatus: 409,
+    message_sv:
+      'Fakturan har fått status skickad, men det gick inte att läsa om den hann bokföras. Öppna fakturan och välj Bokför. Kontrollera också att kunden har fått den.',
+    message_en:
+      'The invoice was set to sent, but whether it was posted could not be read. Open the invoice and choose Book. Also check that the customer has received it.',
   },
   // crm#1281: issuing a kontantfaktura (paid at issue) is refused for a
   // document that is not a plain faktura, or one with periodiserade lines or
@@ -8788,6 +8854,11 @@ const SUPPLIER_INVOICE_WAVE4: Record<string, StructuredErrorEntry> = {
     message_sv: 'Leverantörsfakturan kunde inte skapas.',
     message_en: 'Failed to create supplier invoice.',
   },
+  SI_CREATE_KEPT_UNBOOKED: {
+    httpStatus: 500,
+    message_sv: 'Fakturan sparades, men det gick inte att läsa om den hann bokföras. Öppna den under Leverantörsfakturor och välj Bokför. Går den inte att bokföra där, ta bort den och registrera den igen.',
+    message_en: 'The supplier invoice was saved, but whether its verifikat was posted could not be read. Do not create a second one: book it (details.supplier_invoice_id), which links a verifikat that stands instead of posting another. Where it cannot be booked (SI_BOOK_CASH_METHOD), delete it and create it again: a delete is refused while a verifikat stands.',
+  },
   SI_CREATE_INVALID_INPUT: {
     httpStatus: 400,
     message_sv: 'Ogiltig kombination av fakturafält. Kontrollera formuläret och försök igen.',
@@ -9856,8 +9927,14 @@ const SALARY: Record<string, StructuredErrorEntry> = {
   },
   EMPLOYEE_LOGIN_ALREADY_ACTIVE: {
     httpStatus: 409,
-    message_sv: 'Den anställda har redan en inloggning.',
-    message_en: 'The employee already has a login.',
+    message_sv: 'Personen har redan en inloggning.',
+    message_en: 'The person already has a login.',
+  },
+  // The same address as a member who sends in expenses (lib/expenses/expense-submitters.ts).
+  EMPLOYEE_LOGIN_IS_SUBMITTER: {
+    httpStatus: 409,
+    message_sv: 'Personen skickar redan in utlägg som medlem, med samma e-postadress. Ta bort personen under Utlägg och bjud in igen.',
+    message_en: 'The person already sends in expenses as a member, with the same email address. Remove the person under Expenses and invite them again.',
   },
   EMPLOYEE_LOGIN_EMPLOYEE_INACTIVE: {
     httpStatus: 409,
@@ -9881,8 +9958,8 @@ const SALARY: Record<string, StructuredErrorEntry> = {
   },
   EMPLOYEE_LOGIN_INVITE_EXPIRED: {
     httpStatus: 410,
-    message_sv: 'Inbjudan har gått ut. Be din arbetsgivare skicka en ny.',
-    message_en: 'The invitation has expired. Ask your employer to send a new one.',
+    message_sv: 'Inbjudan har gått ut. Be den som bjöd in dig att skicka en ny.',
+    message_en: 'The invitation has expired. Ask the person who invited you to send a new one.',
   },
   EMPLOYEE_LOGIN_WRONG_EMAIL: {
     httpStatus: 403,
@@ -9898,13 +9975,13 @@ const SALARY: Record<string, StructuredErrorEntry> = {
   },
   EMPLOYEE_LOGIN_USER_TAKEN: {
     httpStatus: 409,
-    message_sv: 'Ditt konto är redan kopplat till en annan anställd i företaget.',
-    message_en: 'Your account is already linked to another employee of the company.',
+    message_sv: 'Ditt konto har redan en annan inloggning här.',
+    message_en: 'Your account already has another login here.',
   },
   EMPLOYMENT_NOT_FOUND: {
     httpStatus: 404,
-    message_sv: 'Anställningen finns inte.',
-    message_en: 'Employment not found.',
+    message_sv: 'Inloggningen finns inte längre.',
+    message_en: 'This login no longer exists.',
   },
   EMPLOYEE_ABSENCE_CLOSED: {
     httpStatus: 409,
@@ -10114,8 +10191,42 @@ const SALARY: Record<string, StructuredErrorEntry> = {
   // (lib/expenses/employee-expense-reports.ts).
   EMPLOYEE_EXPENSES_CLOSED: {
     httpStatus: 409,
-    message_sv: 'Din arbetsgivare tar inte emot utlägg här just nu.',
-    message_en: 'Your employer does not take expenses here right now.',
+    message_sv: 'Utlägg tas inte emot här just nu.',
+    message_en: 'Expenses are not taken here right now.',
+  },
+  // People who are not employed and report expenses through their own login
+  // (lib/expenses/expense-submitters.ts).
+  EXPENSE_SUBMITTERS_NOT_OFFERED: {
+    httpStatus: 409,
+    message_sv: 'Egen inloggning för utlägg utan anställning finns bara för föreningar.',
+    message_en: 'A login for expenses without being employed is only for associations.',
+  },
+  EXPENSE_SUBMITTER_NOT_FOUND: {
+    httpStatus: 404,
+    message_sv: 'Personen finns inte i listan.',
+    message_en: 'The person is not on the list.',
+  },
+  EXPENSE_SUBMITTER_EMAIL_TAKEN: {
+    httpStatus: 409,
+    message_sv: 'Någon med den e-postadressen finns redan i listan.',
+    message_en: 'Someone with that email address is already on the list.',
+  },
+  EXPENSE_SUBMITTER_IS_EMPLOYEE: {
+    httpStatus: 409,
+    message_sv: 'E-postadressen har redan en inloggning som anställd här. Utlägg skickas in med den.',
+    message_en: 'The email address already has a login here as an employee. Expenses are sent in with that one.',
+  },
+  // What is owed to each is paid out by name (create_expense_payout_batch).
+  EXPENSE_SUBMITTER_NAME_TAKEN: {
+    httpStatus: 409,
+    message_sv: 'Någon med det namnet finns redan i listan. Skriv namnet så att det går att skilja dem åt.',
+    message_en: 'Someone with that name is already on the list. Write the name so that the two can be told apart.',
+  },
+  // The invite of a person who is not employed: only the invited address proves who they are.
+  EXPENSE_SUBMITTER_WRONG_EMAIL: {
+    httpStatus: 403,
+    message_sv: 'Inbjudan gäller en annan e-postadress. Logga in med adressen inbjudan skickades till.',
+    message_en: 'The invitation is for another email address. Sign in with the address it was sent to.',
   },
   EMPLOYEE_EXPENSE_REPORT_NOT_FOUND: {
     httpStatus: 404,
@@ -10168,8 +10279,8 @@ const SALARY: Record<string, StructuredErrorEntry> = {
   },
   EMPLOYEE_EXPENSE_REPORTS_TOO_MANY_OPEN: {
     httpStatus: 409,
-    message_sv: 'Du har för många utlägg som väntar på beslut. Vänta tills din arbetsgivare har hanterat några av dem.',
-    message_en: 'You have too many expenses waiting for a decision. Wait until your employer has handled some of them.',
+    message_sv: 'Du har för många utlägg som väntar på beslut. Vänta tills några av dem har hanterats.',
+    message_en: 'You have too many expenses waiting for a decision. Wait until some of them have been handled.',
   },
   EMPLOYEE_EXPENSE_REPORT_NOT_REGISTERED: {
     httpStatus: 409,
@@ -10178,8 +10289,8 @@ const SALARY: Record<string, StructuredErrorEntry> = {
   },
   EMPLOYEE_EXPENSE_REPORT_RECEIPT_MISSING: {
     httpStatus: 409,
-    message_sv: 'Kvittot till utlägget finns inte kvar, så det kan inte godkännas. Avslå det och be den anställda skicka in det igen.',
-    message_en: 'The receipt of the expense is gone, so it cannot be approved. Reject it and ask the employee to send it in again.',
+    message_sv: 'Kvittot till utlägget finns inte kvar, så det kan inte godkännas. Avslå det och be personen skicka in det igen.',
+    message_en: 'The receipt of the expense is gone, so it cannot be approved. Reject it and ask the person to send it in again.',
   },
   EMPLOYEE_EXPENSE_REPORT_APPROVAL_TIMED_OUT: {
     httpStatus: 503,
@@ -12632,7 +12743,7 @@ const SKATTEVERKET: Record<string, StructuredErrorEntry> = {
     retryable: false,
     remediation: {
       description:
-        'Rows one verifikat holds exactly are already proposed: link them with gnubok_reconcile_match use_proposals: true, dry_run first. Link the other covered rows (covered_by_ledger in gnubok_list_reconciliation_items, account_key "skattekonto") to the unlinked verifikat with gnubok_reconcile_match, at most 50 rows per pair, with allow_remainder: true when the rows do not sum to the verifikat: the rest stays on it as its remainder. Book anyway (allow_duplicate / allow_duplicate_ids, with the reason the user gives in duplicate_reason) only when the user confirms the event is really missing from the ledger.',
+        'Rows only one verifikat can hold exactly are already proposed: link them with gnubok_reconcile_match use_proposals: true, dry_run first. When several verifikat have the same amount, ask the user which one books the event. Link the other covered rows (covered_by_ledger in gnubok_list_reconciliation_items, account_key "skattekonto") to the unlinked verifikat with gnubok_reconcile_match, at most 50 rows per pair, with allow_remainder: true when the rows do not sum to the verifikat: the rest stays on it as its remainder. Book anyway (allow_duplicate / allow_duplicate_ids, with the reason the user gives in duplicate_reason) only when the user confirms the event is really missing from the ledger.',
       tool: 'gnubok_reconcile_match',
     },
     thrown_message_sv: true,
@@ -13241,6 +13352,13 @@ const BOLAGSVERKET: Record<string, StructuredErrorEntry> = {
 }
 
 const ASSETS: Record<string, StructuredErrorEntry> = {
+  ASSET_ACCOUNTS_NOT_DISTINCT: {
+    httpStatus: 400,
+    message_sv:
+      'Tillgångskontot och kontot för ackumulerade avskrivningar blir samma konto. Välj ett annat konto för något av dem.',
+    message_en:
+      'The asset account and the accumulated depreciation account would be the same account. Choose another account for one of them.',
+  },
   ASSET_NOT_FOUND: {
     httpStatus: 404,
     message_sv: 'Tillgången kunde inte hittas.',
@@ -17381,6 +17499,36 @@ const COMMITMENTS: Record<string, StructuredErrorEntry> = {
 // ─────────────────────────────────────────────────────────────────
 
 const SIGNING: Record<string, StructuredErrorEntry> = {
+  // The client connect link (/anslut/<token>): a call that needs the
+  // person's BankID sitting made without it (another browser, or the sitting
+  // ended), a step only a firmatecknare may take, and a step that cannot be
+  // offered for the company here.
+  CLIENT_LINK_IDENTIFY_FIRST: {
+    httpStatus: 401,
+    message_sv: 'Legitimera dig med BankID först. Öppna länken igen och börja om.',
+    message_en: 'Identify with BankID first. Open the link again and start over.',
+  },
+  CLIENT_LINK_NOT_SIGNATORY: {
+    httpStatus: 403,
+    message_sv: 'Det här steget görs av någon som tecknar firman. Skicka länken vidare till den personen.',
+    message_en: 'This step is taken by someone who signs for the company. Pass the link on to that person.',
+  },
+  CLIENT_LINK_STEP_UNAVAILABLE: {
+    httpStatus: 409,
+    message_sv: 'Det här steget går inte att göra från länken just nu. Den som skickade länken kan hjälpa till.',
+    message_en: 'This step cannot be taken from the link right now. The person who sent the link can help.',
+  },
+  CLIENT_LINK_BANKID_UNAVAILABLE: {
+    httpStatus: 503,
+    message_sv: 'BankID svarar inte just nu. Försök igen om en stund.',
+    message_en: 'BankID is not answering right now. Try again in a while.',
+    retryable: true,
+  },
+  CLIENT_LINK_NOTHING_TO_ASK: {
+    httpStatus: 409,
+    message_sv: 'Allt är redan kopplat för det här företaget. Det finns inget att skicka.',
+    message_en: 'Everything is already connected for this company. There is nothing to send.',
+  },
   SIGNING_UNAVAILABLE: {
     httpStatus: 403,
     message_sv: 'Signering med BankID är inte tillgänglig här.',
@@ -17643,7 +17791,7 @@ const PENDING_OPERATIONS: Record<string, StructuredErrorEntry> = {
     message_en: 'The approval was accepted but the commit refused or failed.',
     remediation: {
       description:
-        'details.reason says why and details.pending_operation where it landed: status pending means nothing was consumed and it can be approved again once the cause is fixed; rejected or failed_partial means it is resolved (failed_partial posted result.posted_ids first: correct that with a storno).',
+        'details.reason says why and details.pending_operation where it landed: status pending means nothing was consumed and it can be approved again once the cause is fixed; rejected or failed_partial means it is resolved (failed_partial posted result.posted_ids first: details.reason says what stands. When it stands and is the only booking of the event, link what is missing to it; when the event is booked twice, reverse it with a storno).',
     },
   },
   STAGE_NOT_SUPPORTED: {

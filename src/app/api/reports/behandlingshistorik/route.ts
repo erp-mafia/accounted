@@ -15,6 +15,7 @@ import {
   resolveUserLabelsFromProfiles,
 } from '@/lib/reports/behandlingshistorik'
 import { fileResponse } from '@/lib/api/file-response'
+import { fiscalPeriodOrNull } from '@/lib/bookkeeping/fiscal-period-row'
 
 /**
  * @react-pdf/renderer lays out every row on the CPU (measured ~25 ms per event
@@ -52,12 +53,13 @@ export const GET = withRouteContext('report.behandlingshistorik', async (request
   // Validate the optional sub-range against the period bounds (same contract
   // as the other fiscal-range reports). Unknown period: 404.
   if (from_date || to_date) {
-    const { data: period } = await supabase
+    const periodRead = await supabase
       .from('fiscal_periods')
       .select('period_start, period_end')
       .eq('id', periodId)
       .eq('company_id', companyId)
       .maybeSingle()
+    const period = fiscalPeriodOrNull(periodRead)
     if (!period) {
       return errorResponseFromCode('FISCAL_PERIOD_NOT_FOUND', log, { requestId })
     }

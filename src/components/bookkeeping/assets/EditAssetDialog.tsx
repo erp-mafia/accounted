@@ -52,6 +52,18 @@ import {
 } from './AssetIdentificationFields'
 import { AssetAcquisitionTypeField } from './AssetAcquisitionTypeField'
 import { arrivesDepreciated, assetAcquisitionType } from '@/lib/bokslut/assets/acquisition-type'
+import {
+  ASSET_ACCOUNT_FIELDS,
+  isOwnDevelopmentAccount,
+  typedAssetAccountIssues,
+  type AssetAccountField,
+} from '@/lib/bokslut/assets/asset-account-ranges'
+import {
+  AssetAccountFields,
+  EMPTY_ASSET_ACCOUNTS,
+  useAssetAccountIssueMessage,
+  type AssetAccountDraft,
+} from './AssetAccountFields'
 
 /** The list route annotates each asset with whether any depreciation has been
  *  posted against it. When true, the acquisition-basis fields are locked. */
@@ -150,6 +162,41 @@ export function EditAssetDialog({
       : option.value === 'leasehold_improvement'
         ? t('category_leasehold_improvement')
         : option.label
+  // The accounts are not part of the depreciation basis, but moving them once
+  // the register has booked on them (avskrivning, a replaced component's
+  // voucher, disposal) would leave those vouchers on the old accounts and the
+  // register on the new. A category change moves them too (the server
+  // realigns), so it locks with them.
+  const accountsLocked = basisLocked || replaced.length > 0 || asset.disposed_at !== null
+  const storedAccounts: AssetAccountDraft = {
+    asset: asset.bas_asset_account,
+    accumulated: asset.bas_accumulated_account,
+    expense: asset.bas_expense_account,
+  }
+  const [accounts, setAccounts] = useState<AssetAccountDraft>(storedAccounts)
+  const accountIssueMessage = useAssetAccountIssueMessage()
+  // A new category starts from its own defaults (the server realigns the
+  // accounts when none is sent); back on the stored category, its accounts.
+  const changeCategory = (next: AssetCategory) => {
+    setCategory(next)
+    setAccounts(next === asset.category ? storedAccounts : EMPTY_ASSET_ACCOUNTS)
+    // Another category's defaults are not group 101, where the mark lives.
+    setOwnDevelopment(next === asset.category ? asset.own_development === true : false)
+  }
+  // The server ties the own-development mark to group 101: an asset account
+  // moved into it marks the asset and one moved out of it ends the mark. The
+  // box shows that before the save; the stored account brings the stored mark.
+  const changeAccounts = (next: AssetAccountDraft) => {
+    if (canMarkOwnDevelopment && next.asset !== accounts.asset) {
+      const finalAsset = next.asset || (category === asset.category ? storedAccounts.asset : '')
+      if (finalAsset) {
+        setOwnDevelopment(
+          finalAsset === storedAccounts.asset ? asset.own_development === true : isOwnDevelopmentAccount(finalAsset),
+        )
+      }
+    }
+    setAccounts(next)
+  }
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
   // Building and vehicle identification (Bolaget rollout only): saved
@@ -267,6 +314,40 @@ export function EditAssetDialog({
       }
     }
 
+    if (!accountsLocked) {
+      // With a new category an account is either chosen for all three or for
+      // none (the new category's defaults): one left empty would keep a stored
+      // account the new category may not take. Otherwise an empty field keeps
+      // the stored account, and only a changed one is sent.
+      const categoryChanged = category !== asset.category
+      const chosen = ASSET_ACCOUNT_FIELDS.filter((field) => accounts[field] !== '')
+      if (categoryChanged && chosen.length > 0 && chosen.length < ASSET_ACCOUNT_FIELDS.length) {
+        setError(t('accounts.error_partial'))
+        return
+      }
+      const sent: Partial<Record<AssetAccountField, string>> = {}
+      for (const field of chosen) {
+        if (categoryChanged || accounts[field] !== storedAccounts[field]) sent[field] = accounts[field]
+      }
+      // The API's rule on what is sent; when an account is sent, the pair
+      // judged as the row ends up, as updateAsset() does (a row stored with
+      // one account for both stays editable while its accounts are left alone).
+      const issues = [
+        ...typedAssetAccountIssues(category, sent).filter((issue) => issue.kind === 'range'),
+        ...(Object.keys(sent).length === 0
+          ? []
+          : typedAssetAccountIssues(category, {
+              asset: sent.asset ?? (categoryChanged ? undefined : storedAccounts.asset),
+              accumulated: sent.accumulated ?? (categoryChanged ? undefined : storedAccounts.accumulated),
+            }).filter((issue) => issue.kind === 'same')),
+      ]
+      if (issues.length > 0) {
+        setError(accountIssueMessage(issues[0]))
+        return
+      }
+      for (const [field, account] of Object.entries(sent)) patch[`bas_${field}_account`] = account
+    }
+
     const identificationChanges = identification.available
       ? identificationPayload(category, identificationValue, identificationFrom(asset))
       : null
@@ -332,8 +413,8 @@ export function EditAssetDialog({
             <Label htmlFor="edit-asset-category">Kategori</Label>
             <Select
               value={category}
-              onValueChange={(v) => setCategory(v as AssetCategory)}
-              disabled={basisLocked}
+              onValueChange={(v) => changeCategory(v as AssetCategory)}
+              disabled={accountsLocked}
             >
               <SelectTrigger id="edit-asset-category">
                 <SelectValue />
@@ -569,6 +650,22 @@ export function EditAssetDialog({
           </div>
           </div>
           )}
+
+          <AssetAccountFields
+            category={category}
+            value={accounts}
+            onChange={changeAccounts}
+            baseline={storedAccounts}
+            placeholders={category === asset.category ? storedAccounts : undefined}
+            resetTo={category === asset.category ? storedAccounts : EMPTY_ASSET_ACCOUNTS}
+            resetLabel={t(category === asset.category ? 'accounts.undo' : 'accounts.use_defaults')}
+            ownDevelopment={isK3}
+            disclosure={t('accounts.disclosure_edit', {
+              accounts: ASSET_ACCOUNT_FIELDS.map((field) => storedAccounts[field]).join(' · '),
+            })}
+            locked={accountsLocked}
+            idPrefix="edit-asset"
+          />
 
           {!asset.disposed_at && takesTaxPlan(asset.category) && (
             <TaxPlanSection asset={asset} disabled={!canWrite} onSaved={onSaved} />

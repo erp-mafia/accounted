@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createLogger } from '@/lib/logger'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
@@ -7,7 +8,7 @@ import { CAPABILITY } from '@/lib/entitlements/keys'
 import { companyRedovisare } from '@/lib/company/org-number'
 import { createExtensionContext } from '@/lib/extensions/context-factory'
 import { fiscalYearLabelOf } from '@/lib/bokslut/arsredovisning/flow/filing'
-import { incomeTaxApiAvailable } from '@/lib/skatteverket/income-tax-api'
+import { incomeTaxApiAvailable, incomeTaxApiEnvironment } from '@/lib/skatteverket/income-tax-api'
 import { SkatteverketAuthError, skvUnreachable } from './api-client'
 import { auditUserIdFor } from './audit'
 import { getIncomeTaxStatuses, isIncomeTaxIdentity, statusForYear } from './income-tax-client'
@@ -17,6 +18,7 @@ import {
   recordIncomeTaxStatus,
   SKV_STATUS_FILED,
   SKV_STATUS_FINAL_TAX,
+  type StoredIncomeTaxStatus,
 } from './income-tax-status'
 import { sendKvittensNotification } from './kvittens-notification'
 import { resolveUserReadAuth } from './resolve-auth'
@@ -70,6 +72,7 @@ async function awaitingYears(supabase: SupabaseClient, now: Date): Promise<Map<s
         .from('income_tax_return_submissions')
         .select('id, company_id, fiscal_period_id, form, ra_tom')
         .eq('outcome', 'saved')
+        .eq('environment', incomeTaxApiEnvironment())
         .gte('created_at', since)
         .order('created_at', { ascending: false })
         .order('id', { ascending: true })
@@ -98,52 +101,80 @@ async function awaitingYears(supabase: SupabaseClient, now: Date): Promise<Map<s
   return byCompany
 }
 
-/** The years Skatteverket does not yet list as filed, by what was last kept. */
-async function notYetFiled(supabase: SupabaseClient, years: AwaitingYear[]): Promise<AwaitingYear[]> {
-  const { data, error } = await supabase
-    .from('extension_data')
-    .select('key, value')
-    .eq('company_id', years[0].companyId)
-    .eq('extension_id', 'skatteverket')
-    .in('key', years.map((year) => incomeTaxStatusKey(year.fiscalPeriodId)))
-  if (error) throw new Error(`stored income tax status read failed: ${error.message}`)
-  const stored = new Map(
-    ((data ?? []) as Array<{ key: string; value: unknown }>).map((row) => [row.key, readStoredIncomeTaxStatus(row.value)]),
+/** What Skatteverket last said about every year anyone asked about, by company and key, in one read. */
+async function keptStatuses(supabase: SupabaseClient): Promise<Map<string, StoredIncomeTaxStatus | null>> {
+  const rows = await fetchAllRows<{ id: string; company_id: string; key: string; value: unknown }>(({ from, to }) =>
+    supabase
+      .from('extension_data')
+      .select('id, company_id, key, value')
+      .eq('extension_id', 'skatteverket')
+      .like('key', 'income\\_tax\\_status\\_%')
+      .order('id', { ascending: true })
+      .range(from, to),
   )
-  return years.filter((year) => {
-    const kept = stored.get(incomeTaxStatusKey(year.fiscalPeriodId))
-    const status = kept && kept.raTom === year.raTom ? kept.current?.status : undefined
-    return status !== SKV_STATUS_FILED && status !== SKV_STATUS_FINAL_TAX
-  })
+  return new Map(rows.map((row) => [`${row.company_id}:${row.key}`, readStoredIncomeTaxStatus(row.value)]))
+}
+
+/** Whether Skatteverket was last seen listing the year as filed, or its tax as decided. */
+function seenFiled(kept: StoredIncomeTaxStatus | null | undefined, year: AwaitingYear): boolean {
+  const status = kept && kept.raTom === year.raTom ? kept.current?.status : undefined
+  return status === SKV_STATUS_FILED || status === SKV_STATUS_FINAL_TAX
+}
+
+/**
+ * The companies in id order from `pivot`, wrapping round to the start. They
+ * came newest upload first until the time budget ran out, and a year waiting
+ * for its signature stays in the list for months, so the same companies were
+ * asked about on every run and one behind them never was. Ids are random
+ * (uuid), so from a random pivot every company has the same chance in every
+ * run, with nothing to store (as the VAT receipt cron).
+ */
+function companiesFrom(
+  pivot: string,
+  companies: Array<{ companyId: string; years: AwaitingYear[] }>,
+): Array<{ companyId: string; years: AwaitingYear[] }> {
+  const sorted = [...companies].sort((a, b) => (a.companyId < b.companyId ? -1 : 1))
+  const start = sorted.findIndex(({ companyId }) => companyId > pivot)
+  return start > 0 ? [...sorted.slice(start), ...sorted.slice(0, start)] : sorted
 }
 
 /**
  * Ask Skatteverket about every year with a saved underlag not yet seen filed.
  * One read per company answers all its years. Per-company failures are kept
  * in the results and never stop the other companies. Stops starting new
- * companies once `budgetMs` has passed.
+ * companies once `budgetMs` has passed; the next run starts somewhere else in
+ * the list (companiesFrom).
  */
 export async function checkUploadedIncomeTaxReturns(
   supabase: SupabaseClient,
-  options: { now?: Date; budgetMs?: number } = {},
+  options: {
+    now?: Date
+    budgetMs?: number
+    /** Where in company id order the run starts; a random point by default. For tests. */
+    pivot?: string
+  } = {},
 ): Promise<IncomeTaxStatusCheckResult[]> {
   const now = options.now ?? new Date()
   const started = Date.now()
   const results: IncomeTaxStatusCheckResult[] = []
-  const byCompany = await awaitingYears(supabase, now)
+  const uploaded = await awaitingYears(supabase, now)
+  if (uploaded.size === 0) return results
 
-  for (const [companyId, uploaded] of byCompany) {
+  const kept = await keptStatuses(supabase)
+  const waiting = [...uploaded].flatMap(([companyId, all]) => {
+    if (!incomeTaxApiAvailable(companyId)) return []
+    const years = all.filter((year) => !seenFiled(kept.get(`${companyId}:${incomeTaxStatusKey(year.fiscalPeriodId)}`), year))
+    return years.length > 0 ? [{ companyId, years }] : []
+  })
+  const companies = companiesFrom(options.pivot ?? randomUUID(), waiting)
+
+  for (const [index, { companyId, years }] of companies.entries()) {
     if (options.budgetMs !== undefined && Date.now() - started > options.budgetMs) {
-      log.info('time budget reached', { companies: results.length })
+      log.info('time budget reached', { asked: index, left: companies.length - index })
       break
     }
-    if (!incomeTaxApiAvailable(companyId)) continue
-    if (!(await hasCapability(supabase, companyId, CAPABILITY.skatteverket))) continue
-
-    let years: AwaitingYear[] = []
     try {
-      years = await notYetFiled(supabase, uploaded)
-      if (years.length === 0) continue
+      if (!(await hasCapability(supabase, companyId, CAPABILITY.skatteverket))) continue
 
       const redovisare = await companyRedovisare(supabase, companyId)
       if (!redovisare || !isIncomeTaxIdentity(redovisare)) {
@@ -208,7 +239,7 @@ export async function checkUploadedIncomeTaxReturns(
         })
       }
       const detail = err instanceof SkatteverketAuthError ? err.code : skvUnreachable(err) ? 'unreachable' : 'error'
-      for (const year of years.length > 0 ? years : uploaded) results.push({ ...ids(year), outcome: 'error', detail })
+      for (const year of years) results.push({ ...ids(year), outcome: 'error', detail })
     }
   }
   return results

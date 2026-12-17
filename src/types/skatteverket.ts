@@ -10,6 +10,7 @@
  * an empty list: the types remain valid descriptors of the schema.
  */
 import type { RotRutPayoutLeg } from '@/lib/bookkeeping/rot-rut-entries'
+import type { LinkBasis, LinkEvidence } from '@/lib/links/link-basis'
 
 /** Row shape for the `skattekonto_transactions` table (DB → app). */
 export interface StoredSkattekontoTransaction {
@@ -45,6 +46,14 @@ export interface StoredSkattekontoTransaction {
    */
   suggested_journal_entry_id?: string | null
   suggested_at?: string | null
+  /**
+   * Why journal_entry_id is set (lib/links/link-basis.ts): 'rule_amount_date'
+   * when the sync linked an exact match by itself. NULL when not recorded.
+   */
+  link_basis?: LinkBasis | null
+  link_evidence?: LinkEvidence | null
+  /** When a link was last removed from the row; the sync never links it by itself after that. */
+  link_removed_at?: string | null
 }
 
 /**
@@ -156,7 +165,9 @@ export interface SkattekontoLedgerTwin {
  * 'planned_link' is the same refusal for a row the ledger plan assigns to one
  * verifikat (PH 171), whatever its date: that verifikat holds exactly this
  * row and the other rows in `event_ids`, and the reconciliation proposes the
- * link. `through_date` is then the latest date of the link.
+ * link. `through_date` is then the latest date of the link. More than one
+ * entry: the rows could belong to any of those verifikat of the same amount,
+ * so nothing is proposed and a person picks among `entries`.
  */
 export interface SkattekontoLedgerCoverInfo {
   /** The skattekonto account the covering verifikat are on: 1630, or 2012 for an enskild firma that runs it there. */
@@ -168,7 +179,7 @@ export interface SkattekontoLedgerCoverInfo {
   event_total: number
   /** 'planned_link' only: every row of the link, this one included. */
   event_ids?: string[]
-  /** The covering verifikat, largest open amount first (at most 5). */
+  /** The covering verifikat, largest open amount first (at most 5); 'planned_link': every one, in date order. */
   entries: Array<SkattekontoLedgerTwin & { open_amount: number }>
   entry_count: number
 }

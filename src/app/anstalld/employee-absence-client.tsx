@@ -33,6 +33,8 @@ interface Employment {
   id: string
   company_name: string
   employee_name: string
+  /** member: not employed there, so the page is about their expenses only. */
+  kind?: 'employee' | 'member'
   /** Whether this employer's page offers expenses (utlägg): composed by GET /api/account/employments. */
   expenses?: boolean
 }
@@ -101,6 +103,8 @@ const SENT_SHOWN = 8
  * the start page. Sick or vab is said with one press for today, and the page
  * asks the next day whether the person is back; planned leave is two presses
  * in a month; the week's worked time opens filled in as it was last reported.
+ * A member of an association who is not employed there sees the receipts and
+ * nothing of the rest.
  * Reads and writes only through /api/account/employments, which answers for
  * the signed-in person alone.
  */
@@ -175,10 +179,13 @@ export function EmployeeAbsenceClient() {
     }
   }, [])
 
-  const loadSent = useCallback(async (employment: { id: string; expenses?: boolean }) => {
+  const loadSent = useCallback(async (employment: Pick<Employment, 'id' | 'expenses' | 'kind'>) => {
     const seq = ++loadSeq.current
     const epoch = receiptsEpoch.current
+    // Absence, worked time and pay additions are an employee's: nothing to ask for a member.
+    const employed = employment.kind !== 'member'
     const read = async <T,>(path: string): Promise<T | null> => {
+      if (!employed) return null
       try {
         const res = await fetch(`/api/account/employments/${employment.id}/${path}`)
         return res.ok ? ((await res.json()) as T) : null
@@ -196,7 +203,7 @@ export function EmployeeAbsenceClient() {
     ])
     if (seq !== loadSeq.current) return
     setAbsence(absenceBody?.data ?? [])
-    setAbsenceFailed(absenceBody === null)
+    setAbsenceFailed(employed && absenceBody === null)
     setWorked(workedBody?.data ?? [])
     setPayInputs(payBody ? { reports: payBody.data, payTypes: payBody.pay_types, failed: false } : { reports: [], payTypes: [], failed: true })
     // The receipts as they were read, unless the page changed one meanwhile: the next read has those.
@@ -362,7 +369,7 @@ export function EmployeeAbsenceClient() {
   if (loadFailed) {
     return (
       <StandalonePage width="form">
-        <LoadError title={tAbsence('load_failed')} onRetry={() => void loadEmployments()} />
+        <LoadError title={tAbsence('page_load_failed')} onRetry={() => void loadEmployments()} />
       </StandalonePage>
     )
   }
@@ -392,6 +399,7 @@ export function EmployeeAbsenceClient() {
   // person has reports of their own to follow.
   const offersPayInputs = !!payInputs && (payInputs.payTypes.length > 0 || payInputs.reports.length > 0)
   const offersReceipts = !!selected.expenses
+  const employed = selected.kind !== 'member'
 
   const statusWords = (status: ExpenseReport['status']) =>
     status === 'approved'
@@ -406,7 +414,7 @@ export function EmployeeAbsenceClient() {
     if (report.status === 'pending' && report.question === 'retake') return t('status_retake')
     if (report.status === 'pending' && report.question) return t('status_question')
     if (report.status === 'approved') {
-      if (!report.claim) return t('status_removed')
+      if (!report.claim) return t('status_removed', { company })
       return claimMoneyWords(report.claim, t, (day) => dayInWords(day, locale), today)
     }
     if (paidByCompanyCard(report)) return t('status_company_card')
@@ -651,24 +659,27 @@ export function EmployeeAbsenceClient() {
             </div>
           )}
 
-          <div className="mt-5 flex flex-col gap-2">
-            {!awayToday && !absenceFailed && (
-              <Button size="lg" variant="outline" className={PHONE_BUTTON} onClick={() => go({ name: 'away' })}>
-                {t('action_sick')}
+          {employed && (
+            <div className="mt-5 flex flex-col gap-2">
+              {!awayToday && !absenceFailed && (
+                <Button size="lg" variant="outline" className={PHONE_BUTTON} onClick={() => go({ name: 'away' })}>
+                  {t('action_sick')}
+                </Button>
+              )}
+              <Button size="lg" variant="outline" className={PHONE_BUTTON} onClick={() => go({ name: 'leave' })}>
+                {t('action_leave')}
               </Button>
-            )}
-            <Button size="lg" variant="outline" className={PHONE_BUTTON} onClick={() => go({ name: 'leave' })}>
-              {t('action_leave')}
-            </Button>
-            <Button size="lg" variant="outline" className={PHONE_BUTTON} onClick={() => go({ name: 'week' })}>
-              {t('action_time')}
-            </Button>
-            {offersPayInputs && (
-              <Button size="lg" variant="outline" className={PHONE_BUTTON} onClick={() => go({ name: 'pay' })}>
-                {t('action_pay')}
+              <Button size="lg" variant="outline" className={PHONE_BUTTON} onClick={() => go({ name: 'week' })}>
+                {t('action_time')}
               </Button>
-            )}
-          </div>
+              {offersPayInputs && (
+                <Button size="lg" variant="outline" className={PHONE_BUTTON} onClick={() => go({ name: 'pay' })}>
+                  {t('action_pay')}
+                </Button>
+              )}
+            </div>
+          )}
+          {!employed && !offersReceipts && <PhoneNotice>{t('expenses_closed', { company })}</PhoneNotice>}
 
           <h2 className="mt-7 border-b-hairline pb-2 text-sm text-muted-foreground">{t('list_title')}</h2>
           {sent.length === 0 ? (

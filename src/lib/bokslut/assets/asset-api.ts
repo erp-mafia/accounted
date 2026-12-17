@@ -17,19 +17,19 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { K3ComponentSchema } from '@/lib/api/schemas'
 import { ACCOUNT_NUMBER_RE } from '@/lib/invariants/account-number'
 import { ISO_DATE_RE } from '@/lib/invariants/iso-date'
+import { getErrorEntry } from '@/lib/errors/structured-errors'
 import { roundOre } from '@/lib/money'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { chunk } from '@/lib/utils'
 import {
   AssetComponentsInvalidError,
-  BAS_RANGES_BY_CATEGORY,
   landRowValid,
   defaultAccountsForCategory,
-  inBasRange,
   planComponentPatch,
   type AssetDisposalPreview,
   assetDeleteBlockReason,
 } from './asset-service'
+import { assetAccountIssues, costAndDepreciationShareAccount } from './asset-account-ranges'
 import { componentsOf } from './component-depreciation'
 import type { ComponentReplacementPreview } from './component-service'
 import type { ValueAdjustmentPreview } from './value-adjustment-service'
@@ -112,47 +112,22 @@ function validateBasOverrides(
 ): void {
   // Defense-in-depth: when the caller overrides BAS accounts, refuse anything
   // outside the legitimate range for the asset category so the chart stays
-  // BAS-aligned and INK2R mappings continue to work.
-  const ranges = BAS_RANGES_BY_CATEGORY[value.category]
-  if (value.bas_asset_account && !inBasRange(value.bas_asset_account, ranges.asset)) {
+  // BAS-aligned and INK2R mappings continue to work, and refuse one account
+  // for both the cost and its accumulated depreciation. The asset dialogs
+  // judge a typed account by the same rule (assetAccountIssues).
+  const issues = assetAccountIssues(value.category, {
+    asset: value.bas_asset_account,
+    accumulated: value.bas_accumulated_account,
+    expense: value.bas_expense_account,
+  })
+  for (const issue of issues) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
-      path: ['bas_asset_account'],
-      message: `Account must be in range ${ranges.asset[0]}-${ranges.asset[1]} for ${value.category}`,
-    })
-  }
-  if (
-    value.bas_accumulated_account &&
-    !inBasRange(value.bas_accumulated_account, ranges.accumulated)
-  ) {
-    ctx.addIssue({
-      code: z.ZodIssueCode.custom,
-      path: ['bas_accumulated_account'],
-      message: `Account must be in range ${ranges.accumulated[0]}-${ranges.accumulated[1]} for ${value.category}`,
-    })
-  }
-  if (value.bas_expense_account && !inBasRange(value.bas_expense_account, ranges.expense)) {
-    ctx.addIssue({
-      code: z.ZodIssueCode.custom,
-      path: ['bas_expense_account'],
-      message: `Account must be in range ${ranges.expense[0]}-${ranges.expense[1]} for ${value.category}`,
-    })
-  }
-  // Anskaffningskonto and ackumulerade-avskrivningar-konto live in the same
-  // class range (e.g. 1010-1099 for immaterial, 1100-1199 for buildings), so
-  // a caller could pick the same account for both. That would silently net
-  // acquisition cost against accumulated depreciation in one bucket and
-  // break the INK2R 720x mappings. Force them apart.
-  if (
-    value.bas_asset_account &&
-    value.bas_accumulated_account &&
-    value.bas_asset_account === value.bas_accumulated_account
-  ) {
-    ctx.addIssue({
-      code: z.ZodIssueCode.custom,
-      path: ['bas_accumulated_account'],
+      path: [`bas_${issue.field}_account`],
       message:
-        'Anskaffningskonto och ackumulerade-avskrivningar-konto måste vara olika konton.',
+        issue.kind === 'same'
+          ? 'Anskaffningskonto och ackumulerade-avskrivningar-konto måste vara olika konton.'
+          : `Account must be in range ${issue.range[0]}-${issue.range[1]} for ${value.category}`,
     })
   }
 }
@@ -345,7 +320,12 @@ export type DisposeAssetBody = z.infer<typeof DisposeAssetSchema>
 // ── Framework gates ──────────────────────────────────────────────
 
 export interface AssetGateFailure {
-  code: 'K3_REQUIRED_FOR_COMPONENTS' | 'K2_EXCLUDED_ACCOUNT' | 'INVALID_K3_COMPONENTS' | 'ACCOUNTS_NOT_IN_CHART'
+  code:
+    | 'K3_REQUIRED_FOR_COMPONENTS'
+    | 'K2_EXCLUDED_ACCOUNT'
+    | 'INVALID_K3_COMPONENTS'
+    | 'ACCOUNTS_NOT_IN_CHART'
+    | 'ASSET_ACCOUNTS_NOT_DISTINCT'
   status: 400 | 422
   message_sv: string
   message_en: string
@@ -435,7 +415,22 @@ export async function checkCreateAssetGates(
     accounts.expense,
   ])
   if (unusable.length > 0) return accountsNotInChartFailure(unusable)
+  if (costAndDepreciationShareAccount(accounts.asset, accounts.accumulated)) {
+    return accountsNotDistinctFailure()
+  }
   return null
+}
+
+/** createAsset() refuses the pair on the stored row (AssetAccountsNotDistinctError). */
+function accountsNotDistinctFailure(): AssetGateFailure {
+  const entry = getErrorEntry('ASSET_ACCOUNTS_NOT_DISTINCT')
+  return {
+    code: 'ASSET_ACCOUNTS_NOT_DISTINCT',
+    status: 400,
+    message_sv: entry?.message_sv ?? 'ASSET_ACCOUNTS_NOT_DISTINCT',
+    message_en: entry?.message_en ?? 'ASSET_ACCOUNTS_NOT_DISTINCT',
+    details: { field: 'bas_accumulated_account' },
+  }
 }
 
 function accountsNotInChartFailure(accountNumbers: string[]): AssetGateFailure {

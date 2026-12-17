@@ -46,15 +46,14 @@ beforeEach(() => {
 })
 
 describe('generateJournalRegister', () => {
-  it('returns empty report when no fiscal period found', async () => {
+  it('refuses a period the company does not have, instead of an empty grundbok', async () => {
     mockResults = {
       fiscal_periods: [{ data: null, error: null }],
     }
 
-    const report = await generateJournalRegister(supabase, 'company-1', 'period-1')
-    expect(report.entries).toEqual([])
-    expect(report.total_entries).toBe(0)
-    expect(report.period).toEqual({ start: '', end: '' })
+    await expect(generateJournalRegister(supabase, 'company-1', 'period-1')).rejects.toMatchObject({
+      code: 'PERIOD_NOT_FOUND',
+    })
   })
 
   it('returns empty report when no entries in period', async () => {

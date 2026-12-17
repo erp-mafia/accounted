@@ -82,6 +82,19 @@ const eslintConfig = defineConfig([
       }],
     },
   },
+  // React runs onInputCapture in a listener of its own, before the one that
+  // runs onChange. A state update made there renders in between, with the
+  // field's old value, and onChange never hears of the character. The booking
+  // page lost the first character typed on it that way.
+  {
+    files: ["src/**/*.tsx"],
+    rules: {
+      "no-restricted-syntax": ["error", {
+        selector: "JSXAttribute[name.name='onInputCapture']",
+        message: "A state update in onInputCapture drops the character just typed. Put onInput on the wrapper: it runs together with the field's onChange.",
+      }],
+    },
+  },
   globalIgnores([
     ".next/**",
     "out/**",

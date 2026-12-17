@@ -38,6 +38,7 @@ const RULE_ROW = {
   cadence: 'weekly',
   weekday: 4,
   month_day: null,
+  month: null,
   assignee_user_id: OWNER,
   starts_on: '2026-11-01',
   ended_on: null,

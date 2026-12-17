@@ -72,6 +72,7 @@ const ATTEST_LINK = 'token route of the attest mail\'s link (/attest/<token>): t
 const ATTEST_LIST_LINK = 'token route of the batched attest mail\'s list link (/attest/lista/<token>): the attester decides each invoice in person, authenticated by the link; the same decisions are POST /api/v1/.../supplier-invoices/:id/approve or /reject'
 const PAYMENT_SIGNING_LINK = 'token route of the payment signing link (/betala/<token>): the firmatecknare signs the payments in person with BankID, authenticated by the link, no machine door signs'
 const SIGNING_CEREMONY = 'BankID signing of a document: the signer signs in person, by the link (/signera/<token>) or as the member named; agents and API clients request, chase and read, no machine door signs'
+const CLIENT_LINK = 'token route of a byrå\'s client connect link (/anslut/<token>): the client\'s representative identifies with BankID and connects the company in person, authenticated by the link and the BankID sitting; no machine door identifies or consents'
 const BANKID_LINK = 'token route of a proposal\'s BankID link (/godkann/<token>): a person who may approve the proposal decides it in person with BankID; the agent stages it and reads the link (gnubok_confirm_supplier_payee, gnubok_request_payment_approval, gnubok_list_pending_operations), no machine door decides'
 const PREVIEW = 'preview/parse helper for an unsaved form or import wizard; the API takes structured input'
 const EXT_SYNC = 'webshop/payment integration sync is cron-driven; "Synka nu" has no door of its own (gnubok_backfill_feed refetches from a named day, which moves the cursor)'
@@ -174,6 +175,7 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'POST /api/clients/take-in': uiOnly('a byrå asks the owner of an existing company to move it into the client list; the owner answers in the app'),
   'POST /api/clients/:companyId/access': uiOnly("a byrå chooses who pays for a client's full access: its own card through Stripe Checkout, or a mail asking the client to pay"),
   'DELETE /api/clients/:companyId/access': uiOnly("a byrå stops paying for a client's full access on its own subscription"),
+  'POST /api/clients/:companyId/connect-link': covered([`POST ${V}/client-links`], 'the client connect link (operation client-links.send): the REST door for a firm\'s own portal; an agent\'s staged send is a later change'),
   'POST /api/clients/:companyId/kyc': uiOnly("a byrå person's own kundkännedom of a client under the anti-money-laundering act (risk profile, PEP answer), recorded as theirs; an agent or API key never makes that assessment"),
   'POST /api/clients/billing/portal': uiOnly("opens Stripe's card change for the byrå's own subscription, a browser redirect"),
 
@@ -764,6 +766,9 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'PATCH /api/commitments/securities/:id': covered([`PATCH ${V}/securities/:id`, 'gnubok_update_security']),
   'POST /api/commitments/group-links': covered([`POST ${V}/group-links`, 'gnubok_create_group_link']),
   'PATCH /api/commitments/group-links/:id': covered([`PATCH ${V}/group-links/:id`, 'gnubok_update_group_link']),
+  'DELETE /api/commitments/group-links/:id': uiOnly(
+    'a person removes a row entered by mistake; an agent corrects the link or ends it with valid_to through gnubok_update_group_link, so nothing it does drops a row from the register',
+  ),
   // The group map's refresh: fetches the public ownership trees the page shows, nothing a machine door records.
   'POST /api/commitments/group-map/refresh': uiOnly('refreshes the public ownership trees behind the Koncern page; the trees are a cache of the public register, read by that page only'),
   'POST /api/signing-requests': covered([`POST ${V}/signing-requests`, 'gnubok_request_signature']),
@@ -803,11 +808,24 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'DELETE /api/koppla/:token/connections/:id': uiOnly(SIGNATORY_LINK),
   'POST /api/koppla/:token/verification/start': uiOnly(SIGNATORY_LINK),
 
+  // ── The client connect link (lib/clients/connect-link): token routes a byrå's client reaches without a login ──
+  'POST /api/anslut/:token/identify/start': uiOnly(CLIENT_LINK),
+  'POST /api/anslut/:token/identify/poll': uiOnly(CLIENT_LINK),
+  'POST /api/anslut/:token/answer': uiOnly(CLIENT_LINK),
+  'POST /api/anslut/:token/bank': uiOnly(CLIENT_LINK),
+  'POST /api/anslut/:token/skatteverket': uiOnly(CLIENT_LINK),
+  'POST /api/anslut/:token/skatteverket/check': uiOnly(CLIENT_LINK),
+  'POST /api/anslut/:token/kivra': uiOnly(CLIENT_LINK),
+  'POST /api/anslut/:token/kivra/check': uiOnly(CLIENT_LINK),
+
   // ── Expenses, mileage, webshop ─────────────────────────────────────
   'POST /api/expense-claims': covered([`POST ${V}/expense-claims`, 'gnubok_create_expense_claim']),
   'DELETE /api/expense-claims/:id': covered([`DELETE ${V}/expense-claims/:id`, 'gnubok_delete_expense_claim']),
   'POST /api/expense-claims/:id/attest': gap('P3', 'attesting or rejecting an utlägg before its payout, where the attest policy attests utlägg; dashboard first'),
   'POST /api/expense-claims/employee-reports/:id/decision': gap('P3', 'approving an expense an employee reported; the claim itself is registered over POST /expense-claims and gnubok_create_expense_claim'),
+  'POST /api/expense-claims/submitters': uiOnly(PRIVILEGE),
+  'POST /api/expense-claims/submitters/:id': uiOnly(PRIVILEGE),
+  'DELETE /api/expense-claims/submitters/:id': uiOnly(PRIVILEGE),
   'POST /api/expense-claims/payouts': covered([`POST ${V}/expense-claims/payouts`, 'gnubok_record_expense_payout']),
   'POST /api/expense-claims/suggest-template': uiOnly(PREVIEW),
   'POST /api/mileage/trips': covered([`POST ${V}/mileage-trips`, 'gnubok_log_mileage_trip']),
@@ -1074,6 +1092,7 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'POST /api/webhooks/kivra': machine(WEBHOOK),
   'POST /api/webhooks/billo': machine(WEBHOOK),
   'POST /api/extensions/woocommerce/callback': machine(WEBHOOK),
+  'POST /api/extensions/mail/push': machine('machine endpoint: Google Pub/Sub announces new Gmail mail (OIDC-verified push)'),
   'POST /api/connector/sync': machine('machine endpoint: self-hosted entitlement sync trigger (operator)'),
   'PUT /api/storage/:path*': machine('machine endpoint: signed-URL storage proxy that MCP document uploads PUT bytes to'),
 
@@ -1150,7 +1169,7 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'POST /api/extensions/ext/skatteverket/agi/granskningsunderlag': covered(['gnubok_agi_submit'], 'step 2 of the chain (the signing link, with the period locked): the tool\'s approval runs both steps (submitAgiChain), never step 2 alone'),
   'POST /api/extensions/ext/skatteverket/income-tax/upload': gap(
     'P2',
-    'put the INK2 in Skatteverket\'s eget utrymme through the Inkomstdeklaration 2-4 API (hidden until its base URL is set); an MCP tool with a high-risk pending operation is API.md PR 7, not built',
+    'put the INK2 or INK3 in Skatteverket\'s eget utrymme through the Inkomstdeklaration 2-4 API (hidden until the company is switched on for it: incomeTaxApiAvailable); an MCP tool with a high-risk pending operation is API.md PR 7, not built',
   ),
   'POST /api/extensions/ext/skatteverket/skattekonto/sync': covered([`POST ${V}/skattekonto/sync`]),
   'POST /api/extensions/ext/skatteverket/skattekonto/transaktioner/bokfor-batch': covered(['gnubok_book_skattekonto_rows']),
@@ -1187,6 +1206,12 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
     [`POST ${V}/inbox-items/:id/match-transaction`, 'gnubok_link_document_to_voucher'],
     'the receipt that came with an invoice lands on the invoice\'s booking: matched to its booked bank row, or its document linked to the verifikat',
   ),
+  // The inflow sorter's two person decisions (lib/operations/inbox-sort.ts):
+  // putting an item it took out back in Inkommande (Ångra on a link, Lägg i
+  // Inkommande on a task), and Klar on a task. No machine door makes or
+  // undoes either yet.
+  'POST /api/inkorg/items/:id/return': gap('P3', 'put back in Inkommande what the inflow sorter linked to a supplier invoice or made a task'),
+  'POST /api/inkorg/items/:id/handled': gap('P3', 'mark a letter the inflow sorter made a task as handled, or undo it'),
   // The company's own supplier portals: where a supplier keeps its invoices
   // behind a login. Kvittojakten's worklist reads them (portal, next_step);
   // no machine door adds or changes one yet.
@@ -1232,6 +1257,8 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'POST /api/extensions/ext/whatsapp-inbox/link/unmute': uiOnly('links the logged-in person\'s own WhatsApp number'),
   'POST /api/extensions/ext/whatsapp-inbox/link/questions': uiOnly('the logged-in person\'s own choice for the questions sent to their WhatsApp number'),
   'POST /api/extensions/ext/whatsapp-inbox/link/default-company': uiOnly('links the logged-in person\'s own WhatsApp number'),
+  'POST /api/extensions/ext/whatsapp-inbox/company-link/start': gap('P3', 'the link a customer without a login opens to send underlag to the company over WhatsApp'),
+  'POST /api/extensions/ext/whatsapp-inbox/company-link/revoke': gap('P3', 'disconnect a customer\'s WhatsApp number from the company'),
 
   // woocommerce
   'POST /api/extensions/ext/woocommerce/connect': uiOnly(OAUTH_CONNECT),
@@ -1419,5 +1446,11 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
  * 174 -> 176: handing supplier invoices over to a connected payment provider
  * and taking one back (POST .../payment-feeds/supplier-invoices and
  * .../take-back), new and dashboard first as the rest of payment feeds.
+ * 176 -> 178: putting back what the inflow sorter linked or made a task, and
+ * Klar on a task (POST /api/inkorg/items/:id/return and .../handled),
+ * dashboard first while the sorter rolls out per company.
+ * 178 -> 180: the WhatsApp link a company gives a customer without a login,
+ * and disconnecting that number (POST .../whatsapp-inbox/company-link/start
+ * and .../revoke), dashboard first like the inbox address's rotate.
  */
-export const GAP_CEILING = 176
+export const GAP_CEILING = 180

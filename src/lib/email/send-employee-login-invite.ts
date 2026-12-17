@@ -22,7 +22,8 @@ export function employeeLoginInviteUrl(token: string): string {
 }
 
 /**
- * Send the employee's invite to report absence. The sender identity follows
+ * Send the employee's invite to report absence, or with expensesOnly the
+ * invite of a person who is not employed to report expenses. The sender identity follows
  * the company's brand (WL-13); the link always goes to the canonical app
  * host, because the employee belongs to no brand and the home-domain rule
  * would send them there anyway. A send failure never throws: the invite stays
@@ -33,9 +34,10 @@ export async function sendEmployeeLoginInviteMail(params: {
   companyName: string | null | undefined
   email: string
   token: string
+  expensesOnly?: boolean
   log: Logger
 }): Promise<EmployeeLoginInviteMailResult> {
-  const { companyId, companyName, email, token, log } = params
+  const { companyId, companyName, email, token, expensesOnly = false, log } = params
   const inviteUrl = employeeLoginInviteUrl(token)
 
   const emailService = await getEmailService()
@@ -46,11 +48,12 @@ export async function sendEmployeeLoginInviteMail(params: {
 
   const sender = await getSenderForCompany(companyId)
   const data = {
-    companyName: companyName || 'Din arbetsgivare',
+    companyName: companyName || (expensesOnly ? 'Din förening' : 'Din arbetsgivare'),
     email,
     inviteUrl,
     appName: sender.brand?.appName,
     bankIdEnabled: isBankIdEnabled(),
+    expensesOnly,
   }
   const result = await emailService.sendEmail({
     to: email,

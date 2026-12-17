@@ -140,6 +140,64 @@ describe('Fortnox mapper: paid-status consistency', () => {
     expect(mapFortnoxToSalesInvoice(salesRaw({ Sent: false, Balance: 0 })).status).toBe('paid')
   })
 
+  // Under kontantmetoden Fortnox books an invoice only when it is paid, and
+  // one sent through Fortnox's own invoice service (NoxFinans) is not marked
+  // Sent. Such an invoice states Sent false and Booked false for good, so
+  // what says it went out is the payment or the service. Field shapes from
+  // Fortnox's published schema: FinalPayDate is a date or null.
+  describe('sales: issued without Sent or Booked', () => {
+    const unflagged = (over: Record<string, unknown>) =>
+      mapFortnoxToSalesInvoice(salesRaw({ Sent: false, Booked: false, NoxFinans: false, FinalPayDate: null, ...over }))
+
+    it('an invoice with a final payment date is paid, not a draft', () => {
+      const dto = unflagged({ Balance: 0, FinalPayDate: '2026-01-27' })
+      expect(dto.status).toBe('paid')
+      expect(dto.paymentStatus).toMatchObject({ paid: true, balance: { value: 0 } })
+    })
+
+    it('a credit invoice with a final payment date is credited, not a draft', () => {
+      const dto = unflagged({ Credit: 'true', Total: -1000, Balance: 0, FinalPayDate: '2026-01-27' })
+      expect(dto.invoiceTypeCode).toBe('381')
+      expect(dto.status).toBe('credited')
+    })
+
+    it('an unpaid invoice in the invoice service is sent and owes its total', () => {
+      const dto = unflagged({ Balance: 1000, NoxFinans: true })
+      expect(dto.status).toBe('sent')
+      expect(dto.paymentStatus).toMatchObject({ paid: false, balance: { value: 1000 } })
+    })
+
+    it('a part-paid invoice is sent and owes what is left', () => {
+      const dto = unflagged({ Balance: 262, TotalToPay: 1000 })
+      expect(dto.status).toBe('sent')
+      expect(dto.paymentStatus).toMatchObject({ paid: false, balance: { value: 262 } })
+    })
+
+    it('an unpaid invoice nothing says went out stays a draft', () => {
+      // As Fortnox states a saved, never issued invoice: the balance is the total.
+      expect(unflagged({ Balance: 1000, TotalToPay: 1000 }).status).toBe('draft')
+      expect(unflagged({ Credit: 'true', Total: -1000, Balance: -1000, TotalToPay: -1000 }).status).toBe('draft')
+      expect(unflagged({ Total: 0, Balance: 0, TotalToPay: 0 }).status).toBe('draft')
+    })
+
+    it('a payment date beside an open balance, or a rounding of the amount to pay, issues nothing', () => {
+      expect(unflagged({ Balance: 1000, TotalToPay: 1000, FinalPayDate: '2026-01-27' }).status).toBe('draft')
+      expect(unflagged({ Balance: 999.6, TotalToPay: 1000 }).status).toBe('draft')
+      expect(unflagged({ Balance: 999, TotalToPay: 1000 }).status).toBe('sent')
+    })
+
+    it('a lower balance is a part payment only on an ordinary invoice in kronor that states the amount to pay', () => {
+      expect(unflagged({ Balance: 700 }).status).toBe('draft')
+      expect(unflagged({ HouseWork: true, TotalToPay: 700, Balance: 700 }).status).toBe('draft')
+      expect(unflagged({ HouseWork: true, TotalToPay: 1000, Balance: 700 }).status).toBe('draft')
+      expect(unflagged({ Currency: 'EUR', TotalToPay: 11000, Balance: 1000 }).status).toBe('draft')
+    })
+
+    it('a cancelled one stays cancelled', () => {
+      expect(unflagged({ Cancelled: true, Balance: 0, NoxFinans: true }).status).toBe('cancelled')
+    })
+  })
+
   it('supplier: no Sent flag on the supplier forms, so Booked false alone changes nothing', () => {
     const dto = mapFortnoxToSupplierInvoice(supplierRaw({ Booked: false, Balance: 0 }))
     expect(dto.status).toBe('paid')

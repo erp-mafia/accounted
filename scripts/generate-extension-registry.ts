@@ -91,7 +91,7 @@ function findManifests(dir: string): string[] {
   return results
 }
 
-function loadAllManifests(): Map<string, Manifest> {
+export function loadAllManifests(): Map<string, Manifest> {
   const manifestPaths = findManifests(EXTENSIONS_DIR)
   const map = new Map<string, Manifest>()
   for (const mp of manifestPaths) {

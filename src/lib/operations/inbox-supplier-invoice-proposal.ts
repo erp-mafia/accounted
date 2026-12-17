@@ -58,6 +58,8 @@ import { resolveInboxKind, type InboxKindSource } from '@/lib/documents/inbox-ki
 import { hasCapability } from '@/lib/entitlements/has-capability'
 import { CAPABILITY } from '@/lib/entitlements/keys'
 import { isInboxSupplierInvoiceProposalsEnabled } from '@/lib/env/inbox-supplier-invoice-proposals-switch'
+import { isInflowSorterEnabled } from '@/lib/env/inflow-sorter-switch'
+import { INBOX_ITEM_SORTED_PLACE, sortedOutOfInbox, type SortedItemFields } from '@/lib/intake/sorted-place'
 import { isSaneDateString } from '@/lib/invariants/iso-date'
 import { createLogger, type Logger } from '@/lib/logger'
 import { startPackageForPendingType } from '@/lib/modules/package-doors'
@@ -147,6 +149,12 @@ export type ProposalOutcome =
   | { proposed: true; operationId: string }
   | { proposed: false; reason: ProposalSkip; detail?: unknown }
 
+/** The item columns a proposal is read from; with the inflow sorter's decision where it is on. */
+const PROPOSAL_ITEM_COLUMNS =
+  'id, user_id, status, kind_hint, matched_supplier_id, matched_transaction_id, created_supplier_invoice_id, created_journal_entry_id, routed_to_arkiv_at, extracted_data'
+const PROPOSAL_ITEM_SELECT = `${PROPOSAL_ITEM_COLUMNS}, ${INBOX_ITEM_DOCUMENT_HOLD}`
+const PROPOSAL_ITEM_SORTED_SELECT = `${PROPOSAL_ITEM_COLUMNS}, ${INBOX_ITEM_SORTED_PLACE}, ${INBOX_ITEM_DOCUMENT_HOLD}`
+
 type ItemRow = DocumentHoldRow & {
   id: string
   user_id: string | null
@@ -217,18 +225,19 @@ export async function proposeSupplierInvoiceForInboxItem(
     const pkg = startPackageForPendingType(INBOX_PROPOSAL_OPERATION_TYPE)
     if (pkg && (await packageStartRefusal(supabase, companyId, pkg))) return { proposed: false, reason: 'package_off' }
 
-    const { data: row, error: itemError } = await supabase
-      .from('invoice_inbox_items')
-      .select(
-        `id, user_id, status, kind_hint, matched_supplier_id, matched_transaction_id, created_supplier_invoice_id, created_journal_entry_id, routed_to_arkiv_at, extracted_data, ${INBOX_ITEM_DOCUMENT_HOLD}`,
-      )
+    // The sorter's decision, where it is on: a reminder or copy it linked, or a task, is no invoice to register.
+    const { data: row, error: itemError } = await (
+      isInflowSorterEnabled(companyId)
+        ? supabase.from('invoice_inbox_items').select(PROPOSAL_ITEM_SORTED_SELECT)
+        : supabase.from('invoice_inbox_items').select(PROPOSAL_ITEM_SELECT)
+    )
       .eq('id', inboxItemId)
       .eq('company_id', companyId)
       .maybeSingle()
     if (itemError || !row) return { proposed: false, reason: 'not_found' }
     const item = withDocumentHold(row as unknown as ItemRow)
     if (!item.user_id) return { proposed: false, reason: 'not_found' }
-    if (item.status !== 'received' || !isOpenInboxItem(item)) return { proposed: false, reason: 'not_open' }
+    if (item.status !== 'received' || !isOpenInboxItem(item) || sortedOutOfInbox(item as SortedItemFields)) return { proposed: false, reason: 'not_open' }
 
     const gaps = inboxReadingGaps(item)
     if (gaps.length > 0) return { proposed: false, reason: 'incomplete', detail: gaps }

@@ -59,6 +59,12 @@ describe('passesNavGates', () => {
     expect(passesNavGates(flags, ctx(off))).toBe(false)
   })
 
+  it('shows Utlägg to an association before its first claim: members are invited from that page', () => {
+    const expenses = item({ requiresExpenses: true })
+    expect(passesNavGates(expenses, ctx({ entityType: 'ideell_forening', hasExpenseClaims: false }))).toBe(true)
+    expect(passesNavGates(expenses, ctx({ entityType: 'enskild_firma', hasExpenseClaims: false }))).toBe(false)
+  })
+
   it('a list of forms shows for every form in it', () => {
     const flags = item({ entityOnly: ['aktiebolag', 'ekonomisk_forening'] })
     expect(passesNavGates(flags, ctx({ entityType: 'ekonomisk_forening' }))).toBe(true)

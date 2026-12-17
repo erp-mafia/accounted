@@ -227,7 +227,6 @@ export const UUID_PATH_PARAM_ALLOWED = new Set([
   'app/api/cash-accounts/[id]/primary/route.ts',
   'app/api/commitments/agreements/[id]/end/route.ts',
   'app/api/commitments/agreements/[id]/route.ts',
-  'app/api/commitments/group-links/[id]/route.ts',
   'app/api/commitments/securities/[id]/route.ts',
   'app/api/company/[id]/migration-reset/archive/route.ts',
   'app/api/company/[id]/migration-reset/route.ts',

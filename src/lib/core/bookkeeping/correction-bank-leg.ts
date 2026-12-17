@@ -19,13 +19,16 @@
  * and both paths read "bank account" from isBankLedgerAccount.
  *
  * Read-only. A row with no cash account, a row whose settlement account
- * cannot be resolved, or one whose original verifikat never booked its leg
- * (anchors from before the guard) is not judged: the release after the
- * correction still handles it.
+ * the database names none for (BANK_ANCHOR_CASH_ACCOUNT_CHANGED), or one
+ * whose original verifikat never booked its leg (anchors from before the
+ * guard) is not judged: the release after the correction still handles it. A
+ * read that fails is none of these: it refuses the correction, since nothing
+ * after this check asks the question before the row is released.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { CreateJournalEntryLineInput, JournalEntryLine } from '@/types'
-import { CorrectionBankAccountChangedError } from '@/lib/bookkeeping/errors'
+import { BookkeepingDatabaseError, CorrectionBankAccountChangedError } from '@/lib/bookkeeping/errors'
+import { readInSlices } from '@/lib/supabase/read-in-slices'
 
 type LineAmounts = Pick<CreateJournalEntryLineInput, 'account_number'> & {
   debit_amount?: number | string | null
@@ -47,6 +50,11 @@ interface AnchoredRow {
  */
 export function isBankLedgerAccount(account: string, cashLedgerAccounts: readonly string[]): boolean {
   return account.startsWith('19') || cashLedgerAccounts.includes(account)
+}
+
+/** A failed read of what the rule is judged on: the correction stops before anything is written. */
+function refuseUnread(error: { message: string; code?: string } | null): void {
+  if (error) throw new BookkeepingDatabaseError('load_correction_bank_rows', error.message, error.code)
 }
 
 /** The line books the row's direction on the account, as assert_bank_anchor_journal reads it. */
@@ -79,18 +87,24 @@ async function loadAnchoredRows(
       .eq('journal_entry_id', entryId)
       .eq('role', 'bank_line'),
   ])
+  refuseUnread(pointer.error)
+  refuseUnread(links.error)
   const rows = new Map<string, AnchoredRow>()
   for (const r of (pointer.data ?? []) as AnchoredRow[]) rows.set(r.id, { ...r, amount: Number(r.amount) })
 
   const linkRows = (links.data ?? []) as Array<{ transaction_id: string; allocated_amount: number | null }>
   const linkedIds = linkRows.map((l) => l.transaction_id).filter((id) => !rows.has(id))
   if (linkedIds.length > 0) {
-    const { data } = await supabase
-      .from('transactions')
-      .select('id, amount, currency, cash_account_id')
-      .eq('company_id', companyId)
-      .in('id', linkedIds)
-    for (const r of (data ?? []) as AnchoredRow[]) {
+    // In slices: a samlingsverifikat links every one of its bank rows here.
+    const { data, error } = await readInSlices<AnchoredRow>(linkedIds, (slice) =>
+      supabase
+        .from('transactions')
+        .select('id, amount, currency, cash_account_id')
+        .eq('company_id', companyId)
+        .in('id', slice),
+    )
+    refuseUnread(error)
+    for (const r of data) {
       // A 1:N slice books the row's share in the slice's direction.
       const slice = linkRows.find((l) => l.transaction_id === r.id)?.allocated_amount
       rows.set(r.id, { ...r, amount: slice != null ? Number(slice) : Number(r.amount) })
@@ -125,12 +139,16 @@ export async function assertCorrectionKeepsBankAccount(
       p_cash_account_id: row.cash_account_id,
       p_currency: row.currency,
     })
-    if (error || typeof settlement !== 'string') continue
+    // The database's own answer that the row's account no longer fits it: not judged.
+    if (error?.code === 'PT409') continue
+    refuseUnread(error)
+    if (typeof settlement !== 'string') continue
     if (!booksLeg(originalLines, settlement, row.amount)) continue
     if (booksLeg(correctedLines, settlement, row.amount)) continue
 
     if (cashLedgerAccounts === null) {
-      const { data } = await supabase.from('cash_accounts').select('ledger_account').eq('company_id', companyId)
+      const { data, error: cashAccountsError } = await supabase.from('cash_accounts').select('ledger_account').eq('company_id', companyId)
+      refuseUnread(cashAccountsError)
       cashLedgerAccounts = ((data ?? []) as Array<{ ledger_account: string | null }>)
         .map((r) => r.ledger_account)
         .filter((a): a is string => !!a)

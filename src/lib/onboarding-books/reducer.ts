@@ -1,14 +1,16 @@
 /**
  * Act two of the onboarding journey (issue #2438): the step machine for
- * Böckerna, Banken, Skatteverket, Klart (with `sourcesFlow`, the AI and the
- * receipts get a station each between the bank and Skatteverket). Pure and tested; the component
+ * Böckerna, Banken, Skatteverket, Ditt utseende, Klart (with `sourcesFlow`,
+ * the AI and the receipts get a station each between the bank and
+ * Skatteverket). Ditt utseende is the app's colours and light or dark, on
+ * every deployment and in both arrangements. Pure and tested; the component
  * only dispatches. Sub-phases inside a step (the bank round trip, the
  * Skatteverket handshake) live here too so a redirect return can mount
  * straight into the right phase from the URL.
  */
 
-export type BooksStep = 'source' | 'sie' | 'provider' | 'resume' | 'insight' | 'bank' | 'ai' | 'docs' | 'skv' | 'done'
-export type BooksStation = 0 | 1 | 2 | 3 | 4 | 5
+export type BooksStep = 'source' | 'sie' | 'provider' | 'resume' | 'insight' | 'bank' | 'ai' | 'docs' | 'skv' | 'look' | 'done'
+export type BooksStation = 0 | 1 | 2 | 3 | 4 | 5 | 6
 export type SourcePath = 'migration' | 'fresh' | null
 export type BankPhase = 'pick' | 'connecting' | 'authed' | 'fetching' | 'connected'
 export type SkvPhase = 'open' | 'leaving' | 'away' | 'back' | 'done'
@@ -85,6 +87,8 @@ export type BooksAction =
   | { type: 'AFTER_DOCS'; flags: BooksFlags }
   | { type: 'SKV_PHASE'; phase: SkvPhase }
   | { type: 'SKV_SKIP' }
+  /** Skatteverket is connected: on to the look. */
+  | { type: 'AFTER_SKV' }
   | { type: 'TO_DONE' }
   | { type: 'GO_BACK'; flags: BooksFlags }
 
@@ -98,7 +102,8 @@ const STATION_OF: Record<BooksStep, BooksStation> = {
   ai: 1,
   docs: 1,
   skv: 2,
-  done: 3,
+  look: 3,
+  done: 4,
 }
 
 const SOURCES_STATION_OF: Record<BooksStep, BooksStation> = {
@@ -111,12 +116,13 @@ const SOURCES_STATION_OF: Record<BooksStep, BooksStation> = {
   ai: 2,
   docs: 3,
   skv: 4,
-  done: 5,
+  look: 5,
+  done: 6,
 }
 
 /** How many stations the rail lists: always all of them, whether or not the deployment has the step. */
 export function stationCount(flags?: BooksFlags): number {
-  return flags?.sourcesFlow ? 6 : 4
+  return flags?.sourcesFlow ? 7 : 5
 }
 
 export function stationOf(step: BooksStep, flags?: BooksFlags): BooksStation {
@@ -130,6 +136,7 @@ export function stepsAfterBooks(flags: BooksFlags): BooksStep[] {
   if (flags.sourcesFlow) steps.push('ai')
   if (flags.sourcesFlow && flags.hasDocs) steps.push('docs')
   if (flags.hasSkatteverket) steps.push('skv')
+  steps.push('look')
   steps.push('done')
   return steps
 }
@@ -139,7 +146,7 @@ function stepAfter(step: BooksStep, flags: BooksFlags): BooksStep {
   const at = steps.indexOf(step)
   if (at >= 0) return steps[Math.min(at + 1, steps.length - 1)]
   // The receipts step a company is not offered (a restored draft): onward to what follows it, never back to the bank.
-  if (step === 'docs') return flags.hasSkatteverket ? 'skv' : 'done'
+  if (step === 'docs') return flags.hasSkatteverket ? 'skv' : 'look'
   // Any other step this deployment does not list (a restored draft): the first step after the books.
   return steps[0]
 }
@@ -328,7 +335,9 @@ export function booksReducer(state: BooksState, action: BooksAction): BooksState
         working: action.phase === 'leaving' || action.phase === 'away',
       }
     case 'SKV_SKIP':
-      return { ...state, skvSkipped: true, step: 'done', working: false }
+      return { ...state, skvSkipped: true, step: 'look', working: false }
+    case 'AFTER_SKV':
+      return { ...state, step: 'look', working: false }
     case 'TO_DONE':
       return { ...state, step: 'done', working: false }
     case 'GO_BACK': {
@@ -349,8 +358,9 @@ export function booksReducer(state: BooksState, action: BooksAction): BooksState
         case 'docs':
         case 'skv':
           return { ...state, step: stepBefore(state.step, action.flags, state.imported), bankPhase: 'pick', skvSkipped: false, skvPhase: 'open', working: false }
+        case 'look':
         case 'done':
-          return { ...state, step: stepBefore('done', action.flags, state.imported), working: false }
+          return { ...state, step: stepBefore(state.step, action.flags, state.imported), working: false }
         default:
           return state
       }

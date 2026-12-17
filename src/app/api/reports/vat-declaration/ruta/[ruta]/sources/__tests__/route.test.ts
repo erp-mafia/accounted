@@ -72,6 +72,7 @@ function buildSupabase(
         limit: vi.fn().mockReturnThis(),
         or: vi.fn().mockReturnThis(),
         maybeSingle: vi.fn().mockResolvedValue(fiscalPeriodResult),
+        single: vi.fn().mockResolvedValue(fiscalPeriodResult),
         range: vi.fn().mockResolvedValue(linesResult),
         then: (resolve: (v: unknown) => void) =>
           resolve(

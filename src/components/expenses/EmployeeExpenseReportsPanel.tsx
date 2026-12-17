@@ -1,8 +1,9 @@
 'use client'
 
 /**
- * Utlägg från anställda att godkänna: expenses employees reported through
- * their own login (lib/expenses/employee-expense-reports.ts), each with its
+ * Utlägg att godkänna: expenses employees, or an association's members who
+ * are not employed, reported through their own login
+ * (lib/expenses/employee-expense-reports.ts), each with its
  * receipt, waiting for the employer. Approve opens the expense form
  * (RegisterExpenseDialog) with what the employee stated, locked to that
  * employee and that receipt; confirming it registers the expense claim and
@@ -46,7 +47,8 @@ import type { ReceiptReadingKept } from '@/lib/expenses/employee-expense-reports
 
 interface PendingReport {
   id: string
-  employee_id: string
+  /** Null for an association's member who is not employed. */
+  employee_id: string | null
   employee_name: string
   /** As read off the receipt; null when it was not read, or gave none. */
   expense_date: string | null
@@ -368,7 +370,7 @@ export function EmployeeExpenseReportsPanel({
             if (!open) setApproving(null)
           }}
           item={approvingItem}
-          payer="employee"
+          payer={approving.employee_id === null ? 'owner' : 'employee'}
           employeeReport={approving}
           onRefused={() => void load()}
           onSuccess={() => {

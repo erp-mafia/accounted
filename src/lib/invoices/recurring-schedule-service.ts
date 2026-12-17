@@ -1232,6 +1232,13 @@ async function sendInvoiceFromSchedule(
         warning: `Auto-utskick stoppades: faktura ${label} kunde inte bokföras och har inte skickats till kunden.${reason} Fakturan ligger kvar som utkast: åtgärda orsaken (i schemat om den kommer därifrån) och skicka fakturan manuellt.`,
       }
     }
+    if (issued.errorCode === 'INVOICE_MARK_SENT_BOOKING_UNREAD') {
+      log.warn('recurring invoice not sent: whether its verifikat was posted could not be read', { invoiceId: invoice.id })
+      return {
+        sent: false,
+        warning: `Auto-utskick stoppades: faktura ${label} har inte skickats till kunden. ${getErrorEntry(issued.errorCode)?.message_sv ?? ''}`.trim(),
+      }
+    }
     log.warn('recurring invoice not sent: the status could not be set to sent', {
       invoiceId: invoice.id,
       errorCode: issued.errorCode,

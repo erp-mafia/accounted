@@ -217,7 +217,7 @@ describe('GET /api/reports/kpi', () => {
   })
 
   it('returns 404 for an unknown fiscal period', async () => {
-    enqueue({ data: null, error: { message: 'not found' } })
+    enqueue({ data: null, error: { code: 'PGRST116', message: 'no rows returned' } })
     const res = await GET(kpiRequest(), noParams)
     const { status, body } = await parseJsonResponse<Record<string, unknown>>(res)
     expect(status).toBe(404)

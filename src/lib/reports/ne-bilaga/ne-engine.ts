@@ -22,6 +22,7 @@ import type {
 } from './types'
 import { NE_ASSET_RUTOR, NE_LIABILITY_RUTOR } from './types'
 import { sruSubmitterAddressGap } from '@/lib/reports/sru/submitter-address'
+import { requireFiscalPeriod } from '@/lib/bookkeeping/fiscal-period-row'
 
 /**
  * NE-bilaga (enskild näringsidkare): BAS account balances to rutor R1-R11
@@ -389,16 +390,13 @@ export async function generateNEDeclaration(
 ): Promise<NEDeclaration> {
 
   // Fetch fiscal period
-  const { data: period, error: periodError } = await supabase
+  const periodRead = await supabase
     .from('fiscal_periods')
     .select('*')
     .eq('id', fiscalPeriodId)
     .eq('company_id', companyId)
     .single()
-
-  if (periodError || !period) {
-    throw new Error('Fiscal period not found')
-  }
+  const period = requireFiscalPeriod(periodRead)
 
   // Fetch company settings
   const { data: settings } = await supabase
@@ -632,6 +630,7 @@ export async function generateNEDeclaration(
     },
     warnings,
     bookedResult,
+    resultWithOre: unroundedR11,
     sruBlockers,
   }
 }

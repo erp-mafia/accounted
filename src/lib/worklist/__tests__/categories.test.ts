@@ -32,7 +32,6 @@ import {
   countSuggestedMatches,
   countHeldDocuments,
   countUnclassifiedDocuments,
-  REVIEW_RECENT_DAYS,
   countSupplierInvoicesAwaitingApproval,
   countUnbookedSkattekontoRows,
   countUnbookedTransactions,
@@ -47,6 +46,7 @@ import {
   listSuggestedMatches,
   watchCountFailures,
 } from '../categories'
+import { REVIEW_RECENT_DAYS } from '@/lib/documents/type-questions'
 import {
   ATTESTABLE_SUPPLIER_INVOICE_STATUSES,
   canApproveSupplierInvoice,
@@ -394,6 +394,23 @@ describe('countInboxDocuments', () => {
   it('soft-fails to 0 on query error', async () => {
     enqueue({ error: { message: 'boom' } })
     await expect(countInboxDocuments(supabase, COMPANY)).resolves.toBe(0)
+  })
+
+  it('leaves out what the inflow sorter took out of the Inkorg, only where the caller says it is on', async () => {
+    const rows = [
+      { id: 'i1', document_id: 'd1' },
+      { id: 'i2', document_id: 'd2', sorted_as: 'link_invoice', sort_reason: 'reminder_invoice_number', concerns_supplier_invoice_id: 'si-1' },
+      { id: 'i3', document_id: 'd3', sorted_as: 'task', sort_reason: 'authority_letter' },
+      { id: 'i4', document_id: 'd4', sorted_as: 'link_invoice', sort_reason: 'credit_billing_reference', concerns_supplier_invoice_id: 'si-1' },
+    ]
+    enqueue({ data: rows })
+    await expect(countInboxDocuments(supabase, COMPANY, { sorter: true })).resolves.toBe(2)
+    expect(String(findCall('invoice_inbox_items', 'select')?.[0])).toContain('sorted_as')
+    reset()
+    // Off: the columns are not read, so nothing is left out.
+    enqueue({ data: rows.map(({ id, document_id }) => ({ id, document_id })) })
+    await expect(countInboxDocuments(supabase, COMPANY)).resolves.toBe(4)
+    expect(String(findCall('invoice_inbox_items', 'select')?.[0])).not.toContain('sorted_as')
   })
 })
 
@@ -1637,6 +1654,7 @@ describe('countUnclassifiedDocuments', () => {
     const days = (Date.now() - new Date(since![1]).getTime()) / 86_400_000
     expect(Math.round(days)).toBe(REVIEW_RECENT_DAYS)
     expect(findCalls('document_classifications', 'is')).toEqual(expect.arrayContaining([['document_attachments.journal_entry_id', null]]))
+    expect(findCalls('document_classifications', 'eq')).toEqual(expect.arrayContaining([['document_attachments.admission_state', 'admitted']]))
   })
 
   // The receipt of an expense an employee sent in is decided under Utlägg while its report is open

@@ -259,8 +259,8 @@ describe('the exact matches', () => {
 })
 
 describe('the groups', () => {
-  it('run in the order Svara, Betala, Koppla, Bokför, Hitta, Godkänn and leave out the empty ones', () => {
-    expect(NEXT_STEP_GROUPS).toEqual(['svara', 'betala', 'koppla', 'bokfor', 'hitta', 'godkann'])
+  it('run in the order Svara, Hantera, Betala, Koppla, Bokför, Hitta, Godkänn and leave out the empty ones', () => {
+    expect(NEXT_STEP_GROUPS).toEqual(['svara', 'hantera', 'betala', 'koppla', 'bokfor', 'hitta', 'godkann'])
     const list = buildNextStepList(
       sources({
         bankRows: [bank('find'), bank('fee')],
@@ -270,5 +270,55 @@ describe('the groups', () => {
     )
     expect(list.groups.map((g) => g.group)).toEqual(['bokfor', 'hitta', 'godkann'])
     expect(nextStepCount(list)).toBe(3)
+  })
+})
+
+describe('Hantera: a letter the inflow sorter made a task', () => {
+  const letter = (id: string, overrides: Partial<InkorgItem> = {}) =>
+    makeItem({
+      id,
+      document_id: `doc-${id}`,
+      extracted_data: reading({ documentKind: 'government_letter', supplier: { name: 'Skatteverket' } }),
+      sorted_as: 'task',
+      sort_reason: 'authority_letter',
+      sorted_at: '2026-12-15T08:00:00Z',
+      ...overrides,
+    })
+  // A task is never one of Att bokföra's document rows (Inkommande's queues leave it out).
+  const noDocuments = buildToBookRows([], [], [])
+
+  it('lists an open task right after Svara, named by its sender, with its file to open', () => {
+    const list = buildNextStepList(
+      sources({
+        items: [letter('letter')],
+        toBook: noDocuments,
+        questions: [{ id: 'q-1', text: 'Vem betalade?', askedAt: '2026-12-14T09:00:00Z', transactionIds: [] }],
+      }),
+    )
+    expect(list.groups.map((g) => g.group)).toEqual(['svara', 'hantera'])
+    expect(list.groups[1].rows[0]).toMatchObject({
+      key: 'task:letter',
+      place: 'hantera',
+      subject: { kind: 'task', inboxItemId: 'letter', documentId: 'doc-letter' },
+      name: 'Skatteverket',
+      figure: { amount: null },
+    })
+    expect(nextStepCount(list)).toBe(2)
+  })
+
+  it('leaves out a task marked Klar, and one something else took', () => {
+    const list = buildNextStepList(
+      sources({
+        items: [letter('done', { handled_at: '2026-12-16T10:00:00Z' }), letter('booked', { created_journal_entry_id: 'je-1' })],
+        toBook: noDocuments,
+      }),
+    )
+    expect(list.groups).toEqual([])
+  })
+
+  it('lists nothing under Hantera where the sorter is off: the row carries no decision', () => {
+    const plain = makeItem({ id: 'plain', extracted_data: reading({ documentKind: 'government_letter', supplier: { name: 'Skatteverket' } }) })
+    const list = buildNextStepList(sources({ items: [plain] }))
+    expect(list.groups.some((g) => g.group === 'hantera')).toBe(false)
   })
 })

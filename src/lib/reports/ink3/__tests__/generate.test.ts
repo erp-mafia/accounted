@@ -10,6 +10,7 @@ vi.mock('@/lib/reports/trial-balance', () => ({
   generateTrialBalance: (...args: unknown[]) => trialBalance(...args),
 }))
 
+import { checkResultWarning } from '@/lib/reports/declaration-tie'
 import { generateInk3Underlag, Ink3WrongLegalFormError } from '../ink3-engine'
 import { Ink3PeriodNotSupportedError } from '../field-table'
 import { Ink3UnderlagPDF } from '../pdf-template'
@@ -37,7 +38,7 @@ function setup(opts: { entityType?: string; periodEnd?: string; period?: boolean
   setTable(
     'fiscal_periods',
     opts.period === false
-      ? { data: null, error: { message: 'not found' } }
+      ? { data: null, error: { code: 'PGRST116', message: 'JSON object requested, multiple (or no) rows returned' } }
       : {
           data: {
             id: PERIOD,
@@ -180,6 +181,16 @@ describe('Ink3UnderlagPDF', () => {
     expect(text).toContain('15 000')
     expect(text).toContain('INK3SUF')
     expect(text).toContain('rutor markerade med *')
+  })
+
+  it('prints the sign of a loss named in a warning', async () => {
+    const { supabase } = setup({})
+    const underlag = await generateInk3Underlag(supabase, COMPANY, PERIOD)
+    const warnings = [checkResultWarning(-17_996.4, -20_000, '2069') ?? '']
+    const pdf = await renderToBuffer(Ink3UnderlagPDF({ underlag: { ...underlag, warnings }, generatedAt: '2026-10-15T10:00:00Z' }))
+    const text = pdfTextStrings(Buffer.from(pdf)).join(' ').replace(/[\s\u00a0]+/g, ' ')
+    expect(text).toContain('(-17 996,40 kr)')
+    expect(text).toContain('(-20 000,00 kr)')
   })
 
   it('prints the 2025P4 share of the fastighet let out as a percentage', async () => {

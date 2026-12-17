@@ -2,7 +2,7 @@
 
 import { useState, type KeyboardEvent, type ReactNode } from 'react'
 import { useTranslations } from 'next-intl'
-import { CheckIcon, ChevronDownIcon, LockClosedIcon } from '@/components/icons'
+import { CheckIcon, ChevronDownIcon, EnvelopeIcon, LockClosedIcon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { PageHeaderParent } from '@/components/ui/page-header'
 import { PageHeaderActions } from '@/components/ui/page-header-actions'
@@ -21,6 +21,8 @@ import type { InvoiceDocumentType } from '@/types'
 export interface TopBarMenuEntry {
   key: string
   label: string
+  /** A channel's mark before its label (channelMark); undefined draws no mark column. */
+  mark?: ReactNode
   /** The menu's check mark: the channel the primary uses. */
   selected?: boolean
   disabled?: boolean
@@ -181,12 +183,36 @@ export function EditorTopBar({
   )
 }
 
+/** The services a faktura is sent through that have a logo of their own (public/logos). */
+const CHANNEL_LOGO: Partial<Record<string, string>> = {
+  peppol: '/logos/peppol.png',
+  kivra: '/logos/kivra.png',
+  billo: '/logos/billo.png',
+}
+
+/**
+ * A send channel's mark in the menu: the service's logo where it has one,
+ * the envelope for e-post, an empty slot otherwise so the labels line up.
+ */
+export function channelMark(channel: string): ReactNode {
+  const logo = CHANNEL_LOGO[channel]
+  // eslint-disable-next-line @next/next/no-img-element
+  if (logo) return <img src={logo} alt="" className="h-4 w-4 rounded-sm object-contain" />
+  if (channel === 'email') return <EnvelopeIcon className="h-4 w-4 text-muted-foreground" />
+  return null
+}
+
 function MenuEntry({ entry }: { entry: TopBarMenuEntry }) {
   return (
     <DropdownMenuItem disabled={entry.disabled} onSelect={entry.onSelect} className="items-start py-2">
       <span className="flex h-5 w-4 shrink-0 items-center" aria-hidden="true">
         {entry.selected && <CheckIcon className="h-3.5 w-3.5" strokeWidth={2} />}
       </span>
+      {entry.mark !== undefined && (
+        <span className="flex h-5 w-4 shrink-0 items-center justify-center" aria-hidden="true">
+          {entry.mark}
+        </span>
+      )}
       <span className="flex min-w-0 flex-col">
         <span className="text-[13px] leading-5">{entry.label}</span>
         {entry.reason && <span className="text-xs leading-4 text-muted-foreground">{entry.reason}</span>}

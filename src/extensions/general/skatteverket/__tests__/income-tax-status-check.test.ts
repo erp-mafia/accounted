@@ -5,9 +5,6 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 
-const fetchAllRowsMock = vi.fn()
-vi.mock('@/lib/supabase/fetch-all', () => ({ fetchAllRows: (...args: unknown[]) => fetchAllRowsMock(...args) }))
-
 const hasCapabilityMock = vi.fn()
 vi.mock('@/lib/entitlements/has-capability', () => ({ hasCapability: (...args: unknown[]) => hasCapabilityMock(...args) }))
 
@@ -50,21 +47,59 @@ const FP_2025 = '0d1f6a52-3c55-4a8e-9a43-2f8f4f3c1b01'
 const FP_2024 = '7c2b9e14-5d1a-4f3e-8b6c-1a2b3c4d5e6f'
 const USER_AUTH = { mode: 'user', supabase: {}, userId: 'owner-1', companyId: 'company-1' }
 
-let stored: Array<{ key: string; value: unknown }>
-
-function makeSupabase() {
-  const chain: Record<string, unknown> = {}
-  for (const m of ['select', 'eq']) chain[m] = vi.fn(() => chain)
-  chain.in = vi.fn(async () => ({ data: stored, error: null }))
-  return { from: vi.fn(() => chain) } as never
+interface UploadRow {
+  id: string
+  company_id: string
+  fiscal_period_id: string
+  form: string
+  ra_tom: string
+  created_at: string
 }
 
-const upload = (companyId: string, fiscalPeriodId: string, raTom: string, form = 'INK2') => ({
+/** The saved uploads the query answers, newest first as it orders them. */
+let uploads: UploadRow[]
+/** The kept statuses, one row per company and year. */
+let stored: Array<{ id: string; company_id: string; key: string; value: unknown }>
+let uploadsError: { code: string; message: string } | null
+/** The filters each table was read with, as [method, ...arguments]. */
+let filters: Record<string, unknown[][]>
+
+function makeSupabase() {
+  const from = vi.fn((table: string) => {
+    const asked = (filters[table] ??= [])
+    const chain: Record<string, unknown> = {}
+    for (const m of ['select', 'eq', 'gte', 'like', 'order']) {
+      chain[m] = vi.fn((...args: unknown[]) => {
+        asked.push([m, ...args])
+        return chain
+      })
+    }
+    chain.range = vi.fn(async (first: number, last: number) => {
+      if (table === 'income_tax_return_submissions') {
+        return uploadsError ? { data: null, error: uploadsError } : { data: uploads.slice(first, last + 1), error: null }
+      }
+      if (table === 'extension_data') return { data: stored.slice(first, last + 1), error: null }
+      throw new Error(`unexpected read of ${table}`)
+    })
+    return chain
+  })
+  return { from } as never
+}
+
+const upload = (companyId: string, fiscalPeriodId: string, raTom: string, form = 'INK2'): UploadRow => ({
   id: `${companyId}-${fiscalPeriodId}`,
   company_id: companyId,
   fiscal_period_id: fiscalPeriodId,
   form,
   ra_tom: raTom,
+  created_at: '2026-05-01T10:00:00.000Z',
+})
+
+const kept = (companyId: string, fiscalPeriodId: string, value: unknown) => ({
+  id: `kept-${companyId}-${fiscalPeriodId}`,
+  company_id: companyId,
+  key: `income_tax_status_${fiscalPeriodId}`,
+  value,
 })
 
 const row = (raTom: string, status: string, statusDatum: string | null = null) => ({
@@ -78,8 +113,11 @@ beforeEach(() => {
   vi.clearAllMocks()
   vi.stubEnv('SKATTEVERKET_ENABLED', 'true')
   vi.stubEnv('SKATTEVERKET_INKOMSTDEKLARATION_API_BASE_URL', 'https://api.test.skatteverket.se/foretag/inkomstdeklaration/v1')
+  vi.stubEnv('INCOME_TAX_FILING_COMPANY_IDS', '*')
+  uploads = [upload('company-1', FP_2025, '2025-12-31')]
   stored = []
-  fetchAllRowsMock.mockResolvedValue([upload('company-1', FP_2025, '2025-12-31')])
+  uploadsError = null
+  filters = {}
   hasCapabilityMock.mockResolvedValue(true)
   redovisareMock.mockResolvedValue('165560000000')
   userReadAuthMock.mockResolvedValue({ ok: true, auth: USER_AUTH, source: 'user', tokenUserId: 'owner-1' })
@@ -127,16 +165,17 @@ describe('checkUploadedIncomeTaxReturns', () => {
   })
 
   it("asks once per company for all its years, and skips a year already seen filed or decided", async () => {
-    fetchAllRowsMock.mockResolvedValue([
+    uploads = [
       upload('company-1', FP_2025, '2025-12-31'),
       upload('company-1', FP_2025, '2025-12-31'),
       upload('company-1', FP_2024, '2024-12-31'),
-    ])
+    ]
     stored = [
-      {
-        key: `income_tax_status_${FP_2024}`,
-        value: JSON.stringify({ raTom: '2024-12-31', form: 'INK2', current: row('2024-12-31', 'Slutlig skatt fastställd'), checkedAt: 'x' }),
-      },
+      kept(
+        'company-1',
+        FP_2024,
+        JSON.stringify({ raTom: '2024-12-31', form: 'INK2', current: row('2024-12-31', 'Slutlig skatt fastställd'), checkedAt: 'x', environment: 'test' }),
+      ),
     ]
     statusesMock.mockResolvedValue({ ok: true, statuses: [row('2025-12-31', 'Deklaration utskickad')] })
 
@@ -150,30 +189,108 @@ describe('checkUploadedIncomeTaxReturns', () => {
     hasCapabilityMock.mockResolvedValueOnce(false)
     expect(await checkUploadedIncomeTaxReturns(makeSupabase(), { now: NOW })).toEqual([])
 
+    hasCapabilityMock.mockClear()
     stored = [
-      {
-        key: `income_tax_status_${FP_2025}`,
-        value: { raTom: '2025-12-31', form: 'INK2', current: row('2025-12-31', 'Deklaration inlämnad'), checkedAt: 'x' },
-      },
+      kept('company-1', FP_2025, {
+        raTom: '2025-12-31',
+        form: 'INK2',
+        current: row('2025-12-31', 'Deklaration inlämnad'),
+        checkedAt: 'x',
+        environment: 'test',
+      }),
     ]
     expect(await checkUploadedIncomeTaxReturns(makeSupabase(), { now: NOW })).toEqual([])
+    expect(hasCapabilityMock).not.toHaveBeenCalled()
     expect(statusesMock).not.toHaveBeenCalled()
   })
 
-  it('asks only from the saved uploads of the last 400 days', async () => {
-    const builder: Record<string, ReturnType<typeof vi.fn>> = {}
-    for (const m of ['select', 'eq', 'gte', 'order', 'range']) builder[m] = vi.fn(() => builder)
-    const client = { from: vi.fn(() => builder) }
-    fetchAllRowsMock.mockImplementationOnce(async (fn: (range: { from: number; to: number }) => unknown) => {
-      fn({ from: 0, to: 999 })
-      return []
+  it("reads another company's kept status as no answer for this one", async () => {
+    stored = [
+      kept('company-2', FP_2025, {
+        raTom: '2025-12-31',
+        form: 'INK2',
+        current: row('2025-12-31', 'Deklaration inlämnad'),
+        checkedAt: 'x',
+        environment: 'test',
+      }),
+    ]
+    statusesMock.mockResolvedValue({ ok: true, statuses: [row('2025-12-31', 'Deklaration utskickad')] })
+
+    const results = await checkUploadedIncomeTaxReturns(makeSupabase(), { now: NOW })
+
+    expect(results).toEqual([{ companyId: 'company-1', fiscalPeriodId: FP_2025, outcome: 'waiting' }])
+  })
+
+  it("asks about a real underlag although Skatteverket's test service once listed the year as filed", async () => {
+    vi.stubEnv('SKATTEVERKET_INKOMSTDEKLARATION_API_BASE_URL', 'https://api.skatteverket.se/foretag/inkomstdeklaration/v1')
+    stored = [
+      kept('company-1', FP_2025, {
+        raTom: '2025-12-31',
+        form: 'INK2',
+        current: row('2025-12-31', 'Deklaration inlämnad'),
+        checkedAt: 'x',
+        environment: 'test',
+      }),
+    ]
+    statusesMock.mockResolvedValue({ ok: true, statuses: [row('2025-12-31', 'Deklaration utskickad')] })
+
+    const results = await checkUploadedIncomeTaxReturns(makeSupabase(), { now: NOW })
+
+    expect(results).toEqual([{ companyId: 'company-1', fiscalPeriodId: FP_2025, outcome: 'waiting' }])
+  })
+
+  it('asks only from the saved uploads of the last 400 days, to the Skatteverket service it asks', async () => {
+    uploads = []
+    await checkUploadedIncomeTaxReturns(makeSupabase(), { now: NOW })
+
+    expect(filters.income_tax_return_submissions).toContainEqual(['eq', 'outcome', 'saved'])
+    expect(filters.income_tax_return_submissions).toContainEqual(['gte', 'created_at', '2025-03-31T08:40:00.000Z'])
+    expect(filters.income_tax_return_submissions).toContainEqual(['eq', 'environment', 'test'])
+    // Nothing uploaded: the kept statuses are not read either.
+    expect(filters.extension_data).toBeUndefined()
+
+    vi.stubEnv('SKATTEVERKET_INKOMSTDEKLARATION_API_BASE_URL', 'https://api.skatteverket.se/foretag/inkomstdeklaration/v1')
+    filters = {}
+    await checkUploadedIncomeTaxReturns(makeSupabase(), { now: NOW })
+    expect(filters.income_tax_return_submissions).toContainEqual(['eq', 'environment', 'production'])
+  })
+
+  it('starts at a random company and wraps round, so the budget never leaves the same ones out', async () => {
+    // Ids picked around the pivots below; newest upload first is A, C, B.
+    const A = '1aaaaaaa-0000-4000-8000-000000000000'
+    const B = '5bbbbbbb-0000-4000-8000-000000000000'
+    const C = '9ccccccc-0000-4000-8000-000000000000'
+    uploads = [upload(A, FP_2025, '2025-12-31'), upload(C, FP_2025, '2025-12-31'), upload(B, FP_2025, '2025-12-31')]
+    statusesMock.mockResolvedValue({ ok: true, statuses: [row('2025-12-31', 'Deklaration utskickad')] })
+    const order = async (pivot: string) =>
+      (await checkUploadedIncomeTaxReturns(makeSupabase(), { now: NOW, pivot })).map((result) => result.companyId)
+
+    expect(await order('30000000-0000-4000-8000-000000000000')).toEqual([B, C, A])
+    expect(await order('70000000-0000-4000-8000-000000000000')).toEqual([C, A, B])
+    expect(await order('f0000000-0000-4000-8000-000000000000')).toEqual([A, B, C])
+
+    // With no pivot given the start is drawn per run: every company comes first in some run.
+    const first = new Set<string>()
+    for (let run = 0; run < 200 && first.size < 3; run++) {
+      first.add((await checkUploadedIncomeTaxReturns(makeSupabase(), { now: NOW }))[0].companyId)
+    }
+    expect(first).toEqual(new Set([A, B, C]))
+  })
+
+  it('starts no new company once the time budget has passed', async () => {
+    uploads = [upload('company-1', FP_2025, '2025-12-31'), upload('company-2', FP_2025, '2025-12-31')]
+    const clock = vi.spyOn(Date, 'now')
+    let ms = 1_000_000
+    clock.mockImplementation(() => ms)
+    statusesMock.mockImplementation(async () => {
+      ms += 61_000
+      return { ok: true, statuses: [row('2025-12-31', 'Deklaration utskickad')] }
     })
 
-    await checkUploadedIncomeTaxReturns(client as never, { now: NOW })
+    const results = await checkUploadedIncomeTaxReturns(makeSupabase(), { now: NOW, budgetMs: 60_000, pivot: 'a' })
+    clock.mockRestore()
 
-    expect(client.from).toHaveBeenCalledWith('income_tax_return_submissions')
-    expect(builder.eq).toHaveBeenCalledWith('outcome', 'saved')
-    expect(builder.gte).toHaveBeenCalledWith('created_at', '2025-03-31T08:40:00.000Z')
+    expect(results).toEqual([{ companyId: 'company-1', fiscalPeriodId: FP_2025, outcome: 'waiting' }])
   })
 
   it('without a usable connection asks nothing and says so', async () => {
@@ -209,12 +326,12 @@ describe('checkUploadedIncomeTaxReturns', () => {
   })
 
   it('one company failing does not stop the next', async () => {
-    fetchAllRowsMock.mockResolvedValue([upload('company-1', FP_2025, '2025-12-31'), upload('company-2', FP_2024, '2025-12-31')])
+    uploads = [upload('company-1', FP_2025, '2025-12-31'), upload('company-2', FP_2024, '2025-12-31')]
     statusesMock
       .mockRejectedValueOnce(new SkatteverketUnavailableError(new Error('timeout')))
       .mockResolvedValueOnce({ ok: true, statuses: [row('2025-12-31', 'Deklaration utskickad')] })
 
-    const results = await checkUploadedIncomeTaxReturns(makeSupabase(), { now: NOW })
+    const results = await checkUploadedIncomeTaxReturns(makeSupabase(), { now: NOW, pivot: 'a' })
 
     expect(results).toEqual([
       { companyId: 'company-1', fiscalPeriodId: FP_2025, outcome: 'error', detail: 'unreachable' },
@@ -223,8 +340,18 @@ describe('checkUploadedIncomeTaxReturns', () => {
   })
 
   it('answers nothing to ask before the table reaches the database', async () => {
-    fetchAllRowsMock.mockRejectedValue(Object.assign(new Error('relation does not exist'), { code: '42P01' }))
+    uploadsError = { code: '42P01', message: 'relation does not exist' }
     await expect(checkUploadedIncomeTaxReturns(makeSupabase(), { now: NOW })).resolves.toEqual([])
+  })
+
+  it('asks nothing for a company that is not switched on for the send step', async () => {
+    vi.stubEnv('INCOME_TAX_FILING_COMPANY_IDS', 'company-2')
+    uploads = [upload('company-1', FP_2025, '2025-12-31'), upload('company-2', FP_2024, '2025-12-31')]
+    statusesMock.mockResolvedValue({ ok: true, statuses: [row('2025-12-31', 'Deklaration utskickad')] })
+
+    const results = await checkUploadedIncomeTaxReturns(makeSupabase(), { now: NOW })
+
+    expect(results).toEqual([{ companyId: 'company-2', fiscalPeriodId: FP_2024, outcome: 'waiting' }])
   })
 
   it('asks nothing while the API is off', async () => {

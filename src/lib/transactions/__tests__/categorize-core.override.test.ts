@@ -384,6 +384,28 @@ describe('categorizeMatchedTransaction: accountOverride', () => {
     )
   })
 
+  it.each([
+    ['matched no row', { data: [] }],
+    ['errored', { data: null, error: { code: '42501', message: 'permission denied' } }],
+  ])('names the verifikat that stands when the link %s and the storno failed too', async (_case, link) => {
+    mockReverseOrphanedJE.mockResolvedValue('stands')
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: txRow() })
+    enqueue({ data: [] }) // the gate: no posted verifikat booked from the row (#203)
+    enqueue({ data: settingsRow })
+    enqueue({ data: [] }) // resolveSettlementAccount: no enabled cash accounts -> 1930
+    enqueue({ data: [{ id: 'fp-1' }] })
+    enqueue(link)
+
+    const result = await categorizeMatchedTransaction(supabase as never, 'user-1', 'company-1', TX_ID, { category: 'private' })
+
+    expect(result).toMatchObject({
+      status: 409,
+      errorCode: 'VOUCHER_POSTED_NOT_LINKED',
+      data: { journal_entry_id: 'je-override-1' },
+    })
+  })
+
   it('uses a company-scoped CAS and stornos a concurrent loser', async () => {
     const { supabase, enqueue, calls } = createQueuedMockSupabase()
     enqueue({ data: txRow() })

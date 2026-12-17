@@ -38,7 +38,7 @@ export interface BooksMoveStop {
 }
 
 /** The steps after the books: once the act stands on one, it holds the books part done. */
-const AFTER_BOOKS_STEPS: ReadonlySet<BooksStep> = new Set<BooksStep>(['bank', 'ai', 'docs', 'skv', 'done'])
+const AFTER_BOOKS_STEPS: ReadonlySet<BooksStep> = new Set<BooksStep>(['bank', 'ai', 'docs', 'skv', 'look', 'done'])
 
 function moveProvider(value: unknown): ProviderName | null {
   return typeof value === 'string' && (MIGRATION_PROVIDER_IDS as readonly string[]).includes(value)

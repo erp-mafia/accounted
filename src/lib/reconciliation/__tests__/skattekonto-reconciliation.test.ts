@@ -49,7 +49,11 @@ vi.mock('@/lib/skatteverket/skattekonto-cancelled-entries', async (importOrigina
   }
 })
 
-import { findLedgerCoverPoint, getSkattekontoReconciliationStatus } from '../skattekonto-reconciliation'
+import {
+  findLedgerCoverPoint,
+  getSkattekontoReconciliationStatus,
+  skattekontoPlannedHolds,
+} from '../skattekonto-reconciliation'
 import {
   findImportedStornoPairs,
   type EntryForCancellation,
@@ -1728,6 +1732,60 @@ describe('monthly summaries from the previous system become proposals (PH 171)',
     if (!s) throw new Error('expected status')
     expect(s.counts).toMatchObject({ proposed: 9, unmatched_external: 0 })
     expect(s.items.proposed.map((i) => i.item_id).every((id) => id.startsWith('aug-'))).toBe(true)
+  })
+})
+
+describe('the plan does not choose between two verifikat of the same amount', () => {
+  // May's payroll tax (booked 18 June, drawn 13 July) beside June's, the same
+  // amount, booked before its own draw has come. The unbooked interest row
+  // keeps the arithmetic from closing on May's. The linked payment is older
+  // than both, so the fetched history holds them.
+  const MAY = head('A12', '2026-06-18', { source_type: 'import', description: 'AGI maj' })
+  const JUNE = head('A19', '2026-07-20', { source_type: 'import', description: 'AGI juni' })
+  const PAYMENT = head('A5', '2026-06-01', { source_type: 'import' })
+  const ROWS = [
+    row('in', '2026-06-01', 5000, { journal_entry_id: 'A5' }),
+    row('ranta', '2026-07-04', -12),
+    row('skatt', '2026-07-13', -12000),
+    row('avgift', '2026-07-13', -8000),
+  ]
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    fetchEntryLinesMock.mockReset()
+    sumAccountBalanceMock.mockReset()
+    findOpeningBalanceFloorMock.mockReset()
+    findOpeningBalanceFloorMock.mockResolvedValue(null)
+    loadImportedStornoPairsMock.mockReset()
+    loadImportedStornoPairsMock.mockResolvedValue([])
+  })
+
+  async function status() {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueueBase(enqueue, { saldo: -15012, rows: ROWS, heads: [PAYMENT] })
+    wholeLedger([ledgerLine(PAYMENT, 5000), ledgerLine(MAY, -20000), ledgerLine(JUNE, -20000)])
+    const s = await getSkattekontoReconciliationStatus(supabase as never, COMPANY, { today: TODAY })
+    if (!s) throw new Error('expected status')
+    return s
+  }
+
+  it('proposes neither, and says the rows are in the ledger already', async () => {
+    const s = await status()
+    expect(s.items.proposed).toEqual([])
+    expect(s.counts).toMatchObject({ proposed: 0, unmatched_external: 3, unmatched_ledger: 2 })
+    const byId = new Map(s.items.unmatched_external.map((i) => [i.item_id, i]))
+    expect(byId.get('skatt')?.covered_by_ledger).toBe(true)
+    expect(byId.get('avgift')?.covered_by_ledger).toBe(true)
+    expect(byId.get('ranta')?.covered_by_ledger).toBeUndefined()
+  })
+
+  it('still holds the rows for the booking guard, naming both verifikat', async () => {
+    const holds = skattekontoPlannedHolds(await status())
+    expect([...(holds?.keys() ?? [])].sort()).toEqual(['avgift', 'skatt'])
+    expect(holds?.get('skatt')).toMatchObject({
+      entry: { journal_entry_id: 'A19', open_amount: -20000 },
+      rivals: [{ journal_entry_id: 'A12', voucher_number: 12, entry_date: '2026-06-18', open_amount: -20000 }],
+    })
   })
 })
 

@@ -53,6 +53,13 @@ describe('readVacationBalance', () => {
     }
   })
 
+  it('answers no estimate when the day-value convention could not be read', async () => {
+    const { supabase, enqueueMany } = createQueuedMockSupabase()
+    enqueueMany([{ data: EMPLOYEE }, { data: BALANCE }, { data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } }])
+
+    expect(await readVacationBalance(supabase as never, ARGS)).toMatchObject({ ok: false, code: 'INTERNAL_ERROR' })
+  })
+
   it('answers the days still to take off, fewer than the paid days on a short week', async () => {
     const { supabase, enqueueMany } = createQueuedMockSupabase()
     // 25 paid days at four days a week are 20 days off, so 15 paid days are 12.

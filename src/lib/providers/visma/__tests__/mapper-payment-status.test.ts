@@ -186,6 +186,42 @@ describe('mapVismaToSalesInvoice payment status', () => {
     expect(dto.paymentStatus.paid).toBe(true)
   })
 
+  it('a credit invoice states what is still open of it, from its own RemainingAmount', () => {
+    // Either sign: eAccounting can state the remaining on either side of zero.
+    for (const RemainingAmount of [-4500, 4500]) {
+      const dto = mapVismaToSalesInvoice(salesRaw({ IsCreditInvoice: true, TotalAmount: -8000, RemainingAmount, PaymentStatus: 1 }))
+      expect(dto.invoiceTypeCode).toBe('381')
+      expect(dto.creditOpenAmount).toBe(4500)
+    }
+  })
+
+  it('a credit invoice that states nothing usable carries no open amount', () => {
+    const cases = [
+      {},
+      { RemainingAmount: 0 },
+      { RemainingAmount: 0, PaymentStatus: 1 },
+      { RemainingAmount: -8000, PaymentStatus: 0 },
+      { RemainingAmount: -8000.01, PaymentStatus: 1 },
+    ]
+    for (const over of cases) {
+      // salesRaw states no RemainingAmount of its own.
+      const dto = mapVismaToSalesInvoice(salesRaw({ IsCreditInvoice: true, TotalAmount: -8000, ...over }))
+      expect(dto.creditOpenAmount, JSON.stringify(over)).toBeUndefined()
+    }
+  })
+
+  it('a foreign credit invoice states its open amount in the invoice currency', () => {
+    const dto = mapVismaToSalesInvoice(salesRaw({
+      IsCreditInvoice: true, CurrencyCode: 'EUR', TotalAmount: -11000, TotalAmountInvoiceCurrency: -1000,
+      RemainingAmount: -5500, RemainingAmountInvoiceCurrency: -500, PaymentStatus: 1,
+    }))
+    expect(dto.creditOpenAmount).toBe(500)
+  })
+
+  it('an ordinary invoice never carries an open credit', () => {
+    expect(mapVismaToSalesInvoice(salesRaw({ RemainingAmount: 75000, PaymentStatus: 1 }))).not.toHaveProperty('creditOpenAmount')
+  })
+
   it('unbooked unpaid invoice still derives sent from SendType', () => {
     const dto = mapVismaToSalesInvoice(salesRaw({ PaymentStatus: 1, SendType: 1 }))
     expect(dto.status).toBe('sent')

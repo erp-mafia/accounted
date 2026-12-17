@@ -8,7 +8,7 @@ import {
   makeInvoice,
 } from '@/tests/helpers'
 
-const { supabase: mockSupabase, enqueue, reset } = createQueuedMockSupabase()
+const { supabase: mockSupabase, enqueue, reset, findCalls } = createQueuedMockSupabase()
 vi.mock('@/lib/supabase/server', () => ({
   createClient: () => Promise.resolve(mockSupabase),
 }))
@@ -225,7 +225,7 @@ describe('GET /api/transactions/[id]/match-invoice/preview', () => {
       enqueue({ data: tx, error: null }) // transactions
       enqueue({ data: invoice, error: null }) // invoices
       enqueue({ data: { accounting_method: 'accrual', entity_type: 'enskild_firma' }, error: null }) // company_settings
-      enqueue({ data: { ledger_account: '1940' }, error: null }) // cash_accounts lookup
+      enqueue({ data: { ledger_account: '1940', currency: 'SEK' }, error: null }) // cash_accounts lookup
 
       const request = createMockRequest('/api/transactions/tx-4/match-invoice/preview', {
         searchParams: { invoice_id: VALID_UUID },
@@ -242,6 +242,29 @@ describe('GET /api/transactions/[id]/match-invoice/preview', () => {
       expect(accounts).toContain('1940')
       expect(accounts).not.toContain('1930')
       expect(body.lines.find((l) => l.account_number === '1940')?.debit_amount).toBe(1250)
+    })
+
+    it('a foreign row with no linked account: previews the company\'s only account in that currency', async () => {
+      enqueue({
+        data: makeTransaction({ id: 'tx-6', amount: 100, amount_sek: 1150, exchange_rate: 11.5, currency: 'EUR', date: '2026-05-30', invoice_id: null, cash_account_id: null }),
+        error: null,
+      })
+      enqueue({
+        data: makeInvoice({ id: VALID_UUID, status: 'sent', currency: 'EUR', exchange_rate: 11.5, total: 100, remaining_amount: 100, paid_amount: 0, journal_entry_id: 'je-original' }),
+        error: null,
+      })
+      enqueue({ data: { accounting_method: 'accrual', entity_type: 'enskild_firma' }, error: null }) // company_settings
+      enqueue({ data: [{ id: 'ca-eur', ledger_account: '1932' }], error: null }) // the enabled EUR accounts
+
+      const response = await GET(
+        createMockRequest('/api/transactions/tx-6/match-invoice/preview', { searchParams: { invoice_id: VALID_UUID } }),
+        createMockRouteParams({ id: 'tx-6' }),
+      )
+      const { status, body } = await parseJsonResponse<{ lines: Array<{ account_number: string }> }>(response)
+
+      expect(status).toBe(200)
+      expect(body.lines.map((l) => l.account_number)).toContain('1932')
+      expect(findCalls('cash_accounts', 'eq')).toContainEqual(['currency', 'EUR'])
     })
 
     it('cash entry: previews the bank leg on the transaction\'s own linked cash account, not 1930', async () => {
@@ -264,7 +287,7 @@ describe('GET /api/transactions/[id]/match-invoice/preview', () => {
       enqueue({ data: tx, error: null })
       enqueue({ data: invoice, error: null })
       enqueue({ data: { accounting_method: 'cash', entity_type: 'enskild_firma' }, error: null })
-      enqueue({ data: { ledger_account: '1940' }, error: null }) // cash_accounts lookup
+      enqueue({ data: { ledger_account: '1940', currency: 'SEK' }, error: null }) // cash_accounts lookup
 
       const request = createMockRequest('/api/transactions/tx-5/match-invoice/preview', {
         searchParams: { invoice_id: VALID_UUID },

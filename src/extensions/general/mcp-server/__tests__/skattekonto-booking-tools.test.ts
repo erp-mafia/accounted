@@ -758,6 +758,28 @@ describe('book skattekonto tools: ledger plan guard (one monthly verifikat holds
     expect(findCall('pending_operations', 'insert')).toBeUndefined()
   })
 
+  it('row: two verifikat of the same amount: names both and hands the agent no link to make', async () => {
+    plannedFor(ROW.id, 'skv-ranta-march')
+    const hold = [...mockPlanned().values()][0]
+    const rival = { ...hold.entry, journal_entry_id: 'je-january', voucher_number: 4, entry_date: '2027-01-31' }
+    mockPlanned.mockReturnValue(new Map([[ROW.id, { ...hold, rivals: [rival] }]]))
+    const { supabase, enqueue, findCall } = createQueuedMockSupabase()
+    enqueue({ data: { ...ROW } })
+
+    const err = (await single
+      .execute({ skattekonto_transaction_id: ROW.id }, 'company-1', 'user-1', supabase as never)
+      .catch((e: unknown) => e)) as Refusal & { remediation?: { description?: string } }
+
+    expect(err.code).toBe('SKATTEKONTO_BOOK_LEDGER_COVER_EXISTS')
+    expect(err.message).toContain('2 verifikat på konto 1630 (B4 (2027-01-31), B7 (2027-02-28))')
+    expect(err.remediation?.tool).toBe('gnubok_list_reconciliation_items')
+    expect(err.remediation?.args).toEqual({ account_key: 'skattekonto', bucket: 'unmatched_ledger' })
+    expect(err.remediation?.description).toContain('je-january')
+    expect(err.remediation?.description).toContain('je-february')
+    expect(err.remediation?.description).toContain('Ask the user')
+    expect(findCall('pending_operations', 'insert')).toBeUndefined()
+  })
+
   it('rows: a planned row is skipped with its own verifikat on the skipped entry; the rest is staged', async () => {
     plannedFor('skv-planned')
     const { supabase, enqueue, findCall } = createQueuedMockSupabase()

@@ -934,7 +934,7 @@ describe('POST batch-categorize', () => {
 
     expect(res.status).toBe(200)
     const body = await res.json()
-    expect(body.data.results[0].error.code).toBe('TX_CATEGORIZE_RACE')
+    expect(body.data.results[0].error.code).toBe('VOUCHER_POSTED_NOT_LINKED')
 
     const gaps = payloads('voucher_gap_explanations', 'insert') as Record<string, unknown>[]
     expect(gaps).toHaveLength(1)

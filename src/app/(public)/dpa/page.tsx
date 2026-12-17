@@ -91,6 +91,10 @@ export default function DPAPage() {
               'Namn, personnummer, roll och kontaktuppgifter, när de behövs för signering, deklarationer och årsredovisning, och, om Kunden aktiverar inkasso och utskick, de uppgifter om ägare, ledning och firmatecknare som behövs för kundkännedom och signering',
             ],
             [
+              'Kundens medlemmar som skickar in egna utlägg',
+              'Namn, e-post, utlägg och kvitton',
+            ],
+            [
               'Andra personer i underlagen',
               'Det som framgår av kvitton, fakturor, banktexter och anteckningar, till exempel deltagare vid representation',
             ],
