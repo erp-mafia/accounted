@@ -86,6 +86,20 @@ export default function AccountCombobox({ value, accounts, onChange, onCommit, o
     inputRef?.(el)
   }, [inputRef])
 
+  // The blur's deferred fallback (handleBlur). A value set from outside while
+  // it waits (a reset button that took the focus) wins over it: the fallback
+  // would put back the value it saw at blur.
+  const blurFallback = useRef<ReturnType<typeof setTimeout> | null>(null)
+  useEffect(() => {
+    if (blurFallback.current) {
+      clearTimeout(blurFallback.current)
+      blurFallback.current = null
+    }
+  }, [value])
+  useEffect(() => () => {
+    if (blurFallback.current) clearTimeout(blurFallback.current)
+  }, [])
+
   // Sync external value changes into the search field
   useEffect(() => {
     setSearch(value)
@@ -239,7 +253,9 @@ export default function AccountCombobox({ value, accounts, onChange, onCommit, o
     // Small delay to allow dropdown click to fire first. Keep any 4-digit
     // numeric value even if it's not in the currently-active chart: the
     // submit handler will prompt to activate it.
-    setTimeout(() => {
+    if (blurFallback.current) clearTimeout(blurFallback.current)
+    blurFallback.current = setTimeout(() => {
+      blurFallback.current = null
       const isFourDigit = /^\d{4}$/.test(search)
       if (!isFourDigit && !accounts.some(a => a.account_number === search)) {
         setSearch(value)

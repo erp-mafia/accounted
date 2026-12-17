@@ -130,6 +130,7 @@ import {
 } from '@/lib/vat/kontantmetod-cutoff-preflight'
 import { executeCurrencyRevaluation } from '@/lib/bookkeeping/currency-revaluation'
 import {
+  AssetAccountsNotDistinctError,
   AssetCorrectionBlockedError,
   createAsset as createFixedAsset,
   deleteNeverPostedAsset,
@@ -4649,6 +4650,9 @@ async function commitCreateAsset(
     const asset = await createFixedAsset(supabase, companyId, userId, parsed.data)
     return { data: { asset_id: asset.id, ...assetView(asset, false) } }
   } catch (err) {
+    if (err instanceof AssetAccountsNotDistinctError) {
+      return { error: err.message, errorCode: err.code, status: 400 }
+    }
     return failUnlessBookkeepingError(err, 'Asset creation failed', 400)
   }
 }
@@ -4676,6 +4680,9 @@ async function commitUpdateAsset(
   } catch (err) {
     if (err instanceof AssetCorrectionBlockedError) {
       return { error: err.message, errorCode: err.code, status: 409 }
+    }
+    if (err instanceof AssetAccountsNotDistinctError) {
+      return { error: err.message, errorCode: err.code, status: 400 }
     }
     return failUnlessBookkeepingError(err, 'Asset update failed', 400)
   }

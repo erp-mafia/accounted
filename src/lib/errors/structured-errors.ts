@@ -13241,6 +13241,13 @@ const BOLAGSVERKET: Record<string, StructuredErrorEntry> = {
 }
 
 const ASSETS: Record<string, StructuredErrorEntry> = {
+  ASSET_ACCOUNTS_NOT_DISTINCT: {
+    httpStatus: 400,
+    message_sv:
+      'Tillgångskontot och kontot för ackumulerade avskrivningar blir samma konto. Välj ett annat konto för något av dem.',
+    message_en:
+      'The asset account and the accumulated depreciation account would be the same account. Choose another account for one of them.',
+  },
   ASSET_NOT_FOUND: {
     httpStatus: 404,
     message_sv: 'Tillgången kunde inte hittas.',
