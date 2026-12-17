@@ -17,6 +17,7 @@ import { loadReportBudget, type LoadedReportBudget } from '@/lib/budgets/report-
 import { figures } from '@/lib/budgets/budget-vs-actual'
 import { RESULT_CLASS_LABELS as CLASS_LABELS } from './result-class-labels'
 import { RESULT_AFTER_FINANCIAL_LABEL, splitClass8 } from './class-8-groups'
+import { requireFiscalPeriod } from '@/lib/bookkeeping/fiscal-period-row'
 
 /**
  * Resultatrapport: operational P&L report.
@@ -57,16 +58,14 @@ export async function generateResultatrapport(
     budgetId?: string
   }
 ): Promise<ResultatrapportReport> {
-  const { data: period } = await supabase
-    .from('fiscal_periods')
-    .select('period_start, period_end, previous_period_id')
-    .eq('id', fiscalPeriodId)
-    .eq('company_id', companyId)
-    .single()
-
-  if (!period) {
-    throw new Error('Fiscal period not found')
-  }
+  const period = requireFiscalPeriod(
+    await supabase
+      .from('fiscal_periods')
+      .select('period_start, period_end, previous_period_id')
+      .eq('id', fiscalPeriodId)
+      .eq('company_id', companyId)
+      .single(),
+  )
 
   const effectiveFromDate = options?.fromDate ?? period.period_start
   const effectiveToDate = options?.toDate ?? period.period_end

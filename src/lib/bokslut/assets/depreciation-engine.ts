@@ -26,6 +26,7 @@ import type {
   JournalEntry,
   CreateJournalEntryLineInput,
 } from '@/types'
+import { requireFiscalPeriod } from '@/lib/bookkeeping/fiscal-period-row'
 
 export interface AssetDepreciation {
   asset: Asset
@@ -543,10 +544,7 @@ export async function proposeAnnualPostings(
     ),
   ])
 
-  if (periodResult.error || !periodResult.data) {
-    throw new Error('Fiscal period not found')
-  }
-  const period = periodResult.data
+  const period = requireFiscalPeriod(periodResult)
   const existing = new Map<string, { id: string; journal_entry_id: string | null }>(
     currentSchedules.map((r) => [r.asset_id, { id: r.id, journal_entry_id: r.journal_entry_id }]),
   )

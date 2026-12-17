@@ -46,6 +46,7 @@ import { addDaysIso, addMonthsIso, monthsBetween } from './plan-calendar'
 import { effectiveAdjustments, writtenDownByKey } from './value-adjustments'
 import { impairmentAccountsFor, isGoodwill } from './impairment-accounts'
 import type { Asset, CreateJournalEntryLineInput, FiscalPeriod, JournalEntry } from '@/types'
+import { fiscalPeriodNotFound } from '@/lib/bookkeeping/fiscal-period-row'
 
 export type ValueAdjustmentKind = 'impairment' | 'impairment_reversal'
 
@@ -192,7 +193,7 @@ export async function previewValueAdjustment(
 ): Promise<ValueAdjustmentPreview> {
   const { asset, periods, schedules } = await loadContext(supabase, companyId, assetId)
   const period = periods.find((row) => row.id === input.fiscal_period_id)
-  if (!period) throw new Error('Fiscal period not found')
+  if (!period) throw fiscalPeriodNotFound()
   if (period.is_closed || period.locked_at) throw new AssetValueAdjustmentBlockedError('period_locked')
   const date = period.period_end
   if (date < asset.acquisition_date) throw new AssetValueAdjustmentBlockedError('before_acquisition')

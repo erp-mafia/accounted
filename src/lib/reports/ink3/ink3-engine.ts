@@ -51,6 +51,7 @@ import type {
   Ink3Treatment,
   Ink3Underlag,
 } from './types'
+import { requireFiscalPeriod } from '@/lib/bookkeeping/fiscal-period-row'
 
 /**
  * INK3 underlag (Inkomstdeklaration 3, ideell förening): per-ruta values for
@@ -684,13 +685,14 @@ export async function generateInk3Underlag(
   companyId: string,
   fiscalPeriodId: string,
 ): Promise<Ink3Underlag> {
-  const { data: period, error: periodError } = await supabase
-    .from('fiscal_periods')
-    .select('id, name, period_start, period_end, is_closed, closing_entry_id')
-    .eq('id', fiscalPeriodId)
-    .eq('company_id', companyId)
-    .single()
-  if (periodError || !period) throw new Error('Fiscal period not found')
+  const period = requireFiscalPeriod(
+    await supabase
+      .from('fiscal_periods')
+      .select('id, name, period_start, period_end, is_closed, closing_entry_id')
+      .eq('id', fiscalPeriodId)
+      .eq('company_id', companyId)
+      .single(),
+  )
 
   const { data: settings } = await supabase
     .from('company_settings')

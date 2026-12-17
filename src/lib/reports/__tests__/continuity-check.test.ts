@@ -353,7 +353,7 @@ describe('validateBalanceContinuity', () => {
   it('throws when period not found', async () => {
     mockResults = {
       fiscal_periods: [
-        { data: null, error: { message: 'not found' } },
+        { data: null, error: { code: 'PGRST116', message: 'JSON object requested, multiple (or no) rows returned' } },
       ],
     }
 

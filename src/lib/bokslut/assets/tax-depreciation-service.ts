@@ -14,6 +14,7 @@ import {
   type TaxDepreciationRule,
 } from './tax-depreciation'
 import { isPeriodLockRefusal } from '@/lib/errors/get-structured-error'
+import { requireFiscalPeriod } from '@/lib/bookkeeping/fiscal-period-row'
 
 export interface TaxPeriodRow {
   id: string
@@ -111,9 +112,7 @@ export async function loadTaxDepreciationView(
     listAssets(supabase, companyId),
   ])
 
-  if (periodResult.error || !periodResult.data) throw new Error('Fiscal period not found')
-
-  const current = periodResult.data as TaxPeriodRow
+  const current = requireFiscalPeriod<TaxPeriodRow>(periodResult)
   const periodsResult = await supabase
     .from('fiscal_periods')
     .select(
@@ -413,9 +412,8 @@ async function calculateWithElection(
       .eq('company_id', companyId)
       .order('period_start', { ascending: true }),
   ])
-  if (periodResult.error || !periodResult.data) throw new Error('Fiscal period not found')
+  const current = requireFiscalPeriod<TaxPeriodRow>(periodResult)
   if (periodsResult.error) throw new Error(`Failed to load fiscal period history: ${periodsResult.error.message}`)
-  const current = periodResult.data as TaxPeriodRow
   const periods = (periodsResult.data ?? []) as TaxPeriodRow[]
   const population = buildTaxDepreciationPopulation(
     assets,

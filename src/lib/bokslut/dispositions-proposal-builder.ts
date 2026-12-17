@@ -49,6 +49,7 @@ import {
   type PeriodiseringsfondUppraekning,
   type TaxYearSpan,
 } from '@/lib/reports/ink2/periodiseringsfond-uppraekning'
+import { requireFiscalPeriod } from '@/lib/bookkeeping/fiscal-period-row'
 
 /**
  * What every disposition's amount is computed from, read from the ledger.
@@ -402,13 +403,14 @@ async function dispositionStateOnLedger(
   companyId: string,
   fiscalPeriodId: string,
 ): Promise<{ period: { id: string; period_start: string; period_end: string; opening_balance_entry_id: string | null }; state: DispositionState }> {
-  const { data: period, error } = await supabase
-    .from('fiscal_periods')
-    .select('id, period_start, period_end, opening_balance_entry_id')
-    .eq('id', fiscalPeriodId)
-    .eq('company_id', companyId)
-    .single()
-  if (error || !period) throw new Error('Fiscal period not found')
+  const period = requireFiscalPeriod(
+    await supabase
+      .from('fiscal_periods')
+      .select('id, period_start, period_end, opening_balance_entry_id')
+      .eq('id', fiscalPeriodId)
+      .eq('company_id', companyId)
+      .single(),
+  )
   const form = await resolveCompanyEntityType(supabase, companyId)
   return { period, state: await loadDispositionState(supabase, companyId, period, form) }
 }
@@ -448,15 +450,14 @@ export async function buildDispositionsProposal(
   fiscalPeriodId: string,
   choices: DispositionChoices = {},
 ): Promise<DispositionsProposal> {
-  const { data: period, error: periodError } = await supabase
-    .from('fiscal_periods')
-    .select('id, name, period_start, period_end, opening_balance_entry_id, previous_period_id')
-    .eq('id', fiscalPeriodId)
-    .eq('company_id', companyId)
-    .single()
-  if (periodError || !period) {
-    throw new Error('Fiscal period not found')
-  }
+  const period = requireFiscalPeriod(
+    await supabase
+      .from('fiscal_periods')
+      .select('id, name, period_start, period_end, opening_balance_entry_id, previous_period_id')
+      .eq('id', fiscalPeriodId)
+      .eq('company_id', companyId)
+      .single(),
+  )
 
   const { data: settings } = await supabase
     .from('company_settings')

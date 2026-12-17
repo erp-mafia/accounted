@@ -37,7 +37,7 @@ function setup(opts: { entityType?: string; periodEnd?: string; period?: boolean
   setTable(
     'fiscal_periods',
     opts.period === false
-      ? { data: null, error: { message: 'not found' } }
+      ? { data: null, error: { code: 'PGRST116', message: 'JSON object requested, multiple (or no) rows returned' } }
       : {
           data: {
             id: PERIOD,
