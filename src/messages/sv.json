@@ -21495,6 +21495,7 @@
     "provider_SIGNING_SESSION_ONGOING": "En annan signeringssession pågår redan. Vänta en stund och försök igen.",
     "provider_SIGNING_SESSION_PSU_CANCELLED": "Signeringen avbröts. Försök igen utan att avbryta.",
     "provider_SIGNING_UNSUCCESSFUL": "Signeringen misslyckades. Försök igen.",
+    "provider_SCA_FAILED": "Banken avslutade signeringen utan att ange någon orsak. Hann du inte signera kan du försöka igen. Öppnades aldrig BankID, kontrollera mottagarens uppgifter och att du har rätt att signera betalningar från kontot.",
     "provider_AUTHENTICATION_SESSION_EXPIRED": "Inloggningen med BankID hos banken gick ut: du har cirka 30 sekunder på dig. Försök igen.",
     "provider_AUTHENTICATION_SESSION_PSU_CANCELLED": "Inloggningen med BankID avbröts. Försök igen utan att avbryta.",
     "provider_AUTHENTICATION_SESSION_ONGOING": "En annan inloggning med BankID pågår redan hos banken. Vänta några minuter och försök igen.",
