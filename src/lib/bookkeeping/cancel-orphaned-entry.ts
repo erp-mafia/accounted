@@ -169,12 +169,12 @@ export async function reverseOrphanedJournalEntry(
       journalEntryId,
       unusedVoucher,
     })
-    return await outcomeOfFailedStorno(supabase, companyId, journalEntryId)
+    return await readOrphanOutcome(supabase, companyId, journalEntryId)
   }
 }
 
-/** Whether the verifikat is reversed all the same, after a storno that failed. Never throws. */
-async function outcomeOfFailedStorno(
+/** Whether the verifikat is reversed all the same, after a compensation that failed. Never throws. */
+export async function readOrphanOutcome(
   supabase: SupabaseClient,
   companyId: string,
   journalEntryId: string,

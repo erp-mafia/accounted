@@ -1158,6 +1158,18 @@ export async function createSupplierInvoice(
     }
 
     if (!claimResult.ok) {
+      if (claimResult.code === 'INBOX_ITEM_NOT_SETTLED') {
+        // Invoice, claim and verifikat all stand; only the underlag is not
+        // theirs. Never "could not be created", which invites a second one.
+        log.error('expense claim posted but its inbox item was not settled', new Error(claimResult.detail ?? claimResult.code), {
+          invoiceId,
+        })
+        return {
+          ok: false,
+          code: 'VOUCHER_POSTED_NOT_LINKED',
+          details: { journal_entry_id: claimResult.journal_entry_id, supplier_invoice_id: invoiceId, step: 'expense_claim' },
+        }
+      }
       if (claimResult.code === 'LINK_WRITE_FAILED') {
         // The verifikat is posted and immutable: deleting the invoice now
         // would orphan it. Keep both rows and surface the desync loudly.

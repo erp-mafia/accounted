@@ -414,7 +414,7 @@ describe('findPostedEvidence', () => {
       expect(captures[0]!.filters).toEqual(
         expect.arrayContaining([
           { method: 'gte', args: ['committed_at', '2026-07-22T00:00:00.000Z'] },
-          { method: 'lt', args: ['committed_at', '2026-07-22T00:05:00.000Z'] },
+          { method: 'lt', args: ['committed_at', '2026-07-22T00:14:00.000Z'] },
         ]),
       )
     })
@@ -432,6 +432,55 @@ describe('findPostedEvidence', () => {
         recovery: { evidence: 'voucher_posted_underlag_not_linked', voucher: 'A19', inbox_item_id: 'item-1' },
       })
       expect(update.result_data.error).toContain('A19 is posted and stands')
+    })
+
+    it('is partial when the item points at it but its document was never linked', async () => {
+      const { supabase, enqueue } = createCapturingSupabase()
+      enqueue({ data: [posted()] })
+      enqueue({ data: [] })
+      enqueue({ data: { created_journal_entry_id: 'je-1' } })
+      enqueue({ data: { journal_entry_id: null } }) // the staged document
+      expect(await findPostedEvidence(supabase, voucherRow({ document_id: 'doc-1' }))).toMatchObject({
+        evidence: 'voucher_posted_underlag_not_linked',
+      })
+    })
+
+    it('is committed when the item points at it and its document sits on it', async () => {
+      const { supabase, enqueue } = createCapturingSupabase()
+      enqueue({ data: [posted()] })
+      enqueue({ data: [] })
+      enqueue({ data: { created_journal_entry_id: 'je-1' } })
+      enqueue({ data: { journal_entry_id: 'je-1' } })
+      expect(await findPostedEvidence(supabase, voucherRow({ document_id: 'doc-1' }))).toMatchObject({ evidence: 'voucher_posted' })
+    })
+
+    it.each([
+      ['another verifikat that stands', { created_journal_entry_id: 'je-winner' }, { status: 'posted' }],
+      ['a supplier invoice', { created_journal_entry_id: null, created_supplier_invoice_id: 'si-1' }, null],
+    ])('never says "link it" when %s holds the underlag: the event may be booked twice', async (_holder, item, holder) => {
+      const { supabase, enqueue } = createCapturingSupabase()
+      enqueue({ data: [posted()] })
+      enqueue({ data: [] })
+      enqueue({ data: item })
+      enqueue({ data: holder })
+      const evidence = await findPostedEvidence(supabase, voucherRow())
+      expect(evidence).toMatchObject({ evidence: 'voucher_posted_underlag_booked_elsewhere', postedIds: { journal_entry_id: 'je-1' } })
+      expect((evidence as { message: string }).message).toContain('twice')
+    })
+
+    it('a pointer at a reversed verifikat holds nothing', async () => {
+      const { supabase, enqueue } = createCapturingSupabase()
+      enqueue({ data: [posted()] })
+      enqueue({ data: [] })
+      enqueue({ data: { created_journal_entry_id: 'je-stornoed' } })
+      enqueue({ data: { status: 'reversed' } })
+      expect(await findPostedEvidence(supabase, voucherRow())).toMatchObject({ evidence: 'voucher_posted_underlag_not_linked' })
+    })
+
+    it('leaves an opening balance to the note: its year may not point at it', async () => {
+      const { supabase, captures } = createCapturingSupabase()
+      expect(await findPostedEvidence(supabase, voucherRow({ is_opening_balance: true, inbox_item_id: undefined }))).toBeNull()
+      expect(captures).toHaveLength(0)
     })
 
     it('is partial when the verifikat was reversed', async () => {
@@ -644,7 +693,7 @@ describe('recoverStuckCommittingOperations', () => {
     const write = captures.at(-1)!.payload as { status: string; result_data: { recovery: Record<string, unknown> } }
     expect(write.status).toBe('unknown')
     expect(write.result_data.recovery.note).not.toContain('no trace')
-    expect(write.result_data.recovery.note).toContain('named by no other operation: A19.')
+    expect(write.result_data.recovery.note).toContain('not known to belong to another operation: A19.')
     expect(write.result_data.recovery.verifikat_posted_meanwhile).toEqual([{ id: 'je-1', voucher: 'A19' }])
   })
 

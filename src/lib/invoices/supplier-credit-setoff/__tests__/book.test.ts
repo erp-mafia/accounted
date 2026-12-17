@@ -5,7 +5,7 @@ import type { Logger } from '@/lib/logger'
 const mocks = vi.hoisted(() => ({
   post: vi.fn(),
   link: vi.fn(),
-  reverse: vi.fn(async (..._args: unknown[]) => undefined),
+  reverse: vi.fn(async (..._args: unknown[]): Promise<'reversed' | 'stands'> => 'reversed'),
   lock: vi.fn(async (..._args: unknown[]): Promise<Record<string, unknown>> => ({ locked: false, fiscal_period_id: 'fp-1' })),
   inFlight: vi.fn(async (..._args: unknown[]) => new Set<string>()),
 }))

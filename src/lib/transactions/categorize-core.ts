@@ -71,6 +71,7 @@ import { loadEntryLines, recordInboxDecision, snapshotInboxExtraction } from '@/
 import { bookedTotals } from '@/lib/suggestion-log/inbox-classify'
 import { duplicateCheck, passed, warned, type DecisionCheck, type DuplicateVerdict } from '@/lib/suggestion-log/checks'
 import { reviewReason } from './direct-booking'
+import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { reverseOrphanedJournalEntry } from '@/lib/bookkeeping/cancel-orphaned-entry'
 import { isCashAccountBusy, retryWhileCashAccountBusy } from '@/lib/bookkeeping/cash-account-busy'
 import { ensureFiscalPeriod } from '@/lib/bookkeeping/next-fiscal-year'
@@ -1782,7 +1783,15 @@ export async function categorizeTransaction(
       txLog.error('verifikat posted but not linked to its bank row, and not reversed', updateError ?? new Error('the link matched no row'), {
         journalEntryId: bookedEntry.id,
       })
-      return refuseFor('VOUCHER_POSTED_NOT_LINKED', { journal_entry_id: bookedEntry.id, transaction_id: txId }, { cause: updateError ?? undefined })
+      const voucher = formatVoucher(bookedEntry)
+      return refuseFor('VOUCHER_POSTED_NOT_LINKED', { journal_entry_id: bookedEntry.id, voucher, transaction_id: txId }, {
+        // Named: a batch tells each row's failure by this text alone.
+        message: {
+          sv: `Verifikation ${voucher} är bokförd, men den kunde inte kopplas till banktransaktionen och den är inte återförd. Koppla den till banktransaktionen, eller återför den. Bokför inte transaktionen en gång till.`,
+          en: `Voucher ${voucher} is posted, but it could not be linked to the bank transaction and it has not been reversed. Link it to the bank transaction, or reverse it. Do not book the transaction again.`,
+        },
+        cause: updateError ?? undefined,
+      })
     }
     if (updateError) {
       // Still busy after the retries: the retryable 409 the person can act
