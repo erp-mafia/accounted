@@ -11058,6 +11058,7 @@
     "strike_done": "The link is struck and {voucher} has a copy.",
     "strike_failed": "The link could not be struck.",
     "download_failed": "Could not open the document",
+    "load_incomplete": "Not all documents could be loaded.",
     "load_failed": "Could not load the documents"
   },
   "journal_status": {
@@ -11344,6 +11345,7 @@
     "no_attachments": "No documents attached",
     "references_count": "{count, plural, one {# reference} other {# references}}",
     "references_title": "Linked supporting documents",
+    "references_load_failed": "Not all documents could be loaded.",
     "reference_invoice": "Customer invoice {number}",
     "reference_supplier_invoice": "Supplier invoice {number}",
     "reference_salary_run": "Salary run {number}",
