@@ -204,7 +204,7 @@ export async function cancelPaymentBatch(
     }
   }
 
-  const { data: cancelled } = await supabase
+  const { data: cancelled, error: cancelError } = await supabase
     .from('supplier_payment_batches')
     .update({
       status: 'cancelled',
@@ -215,8 +215,10 @@ export async function cancelPaymentBatch(
     .eq('company_id', companyId)
     .eq('status', 'created')
     .select('id, status, cancelled_at')
-    .single()
+    .maybeSingle()
 
+  // Not "already cancelled": the batch still stands and its file is still served.
+  if (cancelError) return { ok: false, code: 'INTERNAL_ERROR', error: cancelError }
   if (cancelled) return { ok: true, data: cancelled as CancelledBatch }
 
   const { data: existing } = await supabase

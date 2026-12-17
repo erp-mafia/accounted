@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from 'vitest'
 import {
   generateSkattekontoOcr,
+  ReportedOcrUnreadError,
   resolveSkattekontoOcr,
   SKATTEKONTO_BANKGIRO,
 } from '../skattekonto-ocr'
@@ -108,10 +109,10 @@ describe('resolveSkattekontoOcr', () => {
     ).resolves.toBe('1655446688087')
   })
 
-  it('falls back when the snapshot read errors', async () => {
-    const { client } = snapshotClient(undefined, { message: 'boom' })
-    await expect(
-      resolveSkattekontoOcr(client, 'company-1', '554466-8808', 'aktiebolag'),
-    ).resolves.toBe('1655446688087')
+  it('throws when the snapshot could not be read: the derived OCR may name another skattekonto', async () => {
+    const { client } = snapshotClient(undefined, { message: 'boom', code: '57014' })
+    const read = resolveSkattekontoOcr(client, 'company-1', '554466-8808', 'aktiebolag')
+    await expect(read).rejects.toBeInstanceOf(ReportedOcrUnreadError)
+    await expect(read).rejects.toMatchObject({ code: '57014' })
   })
 })

@@ -166,6 +166,13 @@ describe('prepareSkattekontoPaymentOrder', () => {
     expect(rpcArgs().p_reference).toBe('1980037401181')
   })
 
+  it('prepares nothing when the OCR Skatteverket reported cannot be read: the derived one may be another skattekonto', async () => {
+    db.setTable('skattekonto_transactions', { data: [] })
+    db.setTable('extension_data', { error: { message: 'canceling statement due to statement timeout', code: '57014' } })
+    await expect(prepareSkattekontoPaymentOrder(ctx, { cashAccountId: 'acct-1', amount: 500, today: TODAY })).rejects.toMatchObject({ code: '57014' })
+    expect(db.findCall('rpc:create_skattekonto_payment_order', 'rpc')).toBeUndefined()
+  })
+
   it('refuses without an OCR number, and uses the one Skatteverket reported when the company has no org number', async () => {
     db.setTable('companies', { data: { org_number: null, entity_type: 'aktiebolag' } })
     expect(await prepareSkattekontoPaymentOrder(ctx, { cashAccountId: 'acct-1', today: TODAY })).toEqual({

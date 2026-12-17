@@ -173,7 +173,24 @@ describe('assessRegisteredPayee: at registration, before the card is touched', (
     expect(await assessRegisteredPayee(supabase(), COMPANY, 'sup-1', { bankgiro: 'not a giro' })).toMatchObject({ alert: null, backfill: true })
     expect(db.tables()).toEqual([])
     db.setTable('suppliers', { error: { message: 'boom' } })
-    expect(await assessRegisteredPayee(supabase(), COMPANY, 'sup-1', { bankgiro: '9020-0007' })).toMatchObject({ alert: null, backfill: true })
+    expect(await assessRegisteredPayee(supabase(), COMPANY, 'sup-1', { bankgiro: '9020-0007' })).toMatchObject({ alert: null })
+  })
+
+  it('leaves the card alone when it, or whether the supplier was paid before, could not be read, so the payment is still held', async () => {
+    const unread = { error: { message: 'canceling statement due to statement timeout', code: '57014' } }
+    const stated = { bankgiro: '9020-0007' }
+    // The card pays a plusgiro; the invoice states a bankgiro the card has none of.
+    const card = { ...CARD, bankgiro: null, plusgiro: '1234566' }
+    db.setTable('suppliers', unread)
+    expect(await assessRegisteredPayee(supabase(), COMPANY, 'sup-1', stated)).toMatchObject({ backfill: false })
+    // Filled in, the stated account would have been the card's own and nothing would hold the payment.
+    const held = await loadPayeeHolds(supabase(), COMPANY, [invoiceRow('a')], new Map([['sup-1', card]]))
+    expect(held.get('a')).toMatchObject({ alert: 'changed', hold: 'payee_unconfirmed' })
+    expect((await loadPayeeHolds(supabase(), COMPANY, [invoiceRow('a')], new Map([['sup-1', { ...card, ...stated }]]))).size).toBe(0)
+
+    db.setTable('suppliers', { data: { ...CARD, bankgiro: null } })
+    db.setTable('supplier_invoices', unread)
+    expect(await assessRegisteredPayee(supabase(), COMPANY, 'sup-1', stated)).toMatchObject({ alert: null, backfill: false })
   })
 
   it('words a warning for the person booking the invoice', () => {

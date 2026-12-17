@@ -44,9 +44,11 @@ export async function assessRegisteredPayee(
     .eq('id', supplierId)
     .eq('company_id', companyId)
     .maybeSingle()
-  // Never stops a registration: without the card nothing can be compared, and
-  // the payment paths compare again before any money moves.
-  if (error || !card) return { stated, alert: null, backfill: true, statedKey, cardKey: null }
+  // Never stops a registration: the payment paths compare the invoice with
+  // the card again before any money moves. The card then has to be as it was:
+  // an account filled in from this invoice would compare as the card's own.
+  if (error) return { stated, alert: null, backfill: false, statedKey, cardKey: null }
+  if (!card) return { stated, alert: null, backfill: true, statedKey, cardKey: null }
   const change = classifyPayeeChange({ invoice: stated, card: card as CardPayeeSource })
   const keys = { statedKey: change.statedKey, cardKey: change.cardKey }
   if (change.kind !== 'changed' && change.kind !== 'new_supplier_account') return { stated, alert: null, backfill: true, ...keys }
@@ -55,7 +57,8 @@ export async function assessRegisteredPayee(
     try {
       paid = (await loadPaidSuppliers(supabase, companyId, [supplierId], new Set())).has(supplierId)
     } catch {
-      paid = false
+      // Whether the supplier was paid before is not known: the card stays as it is, as above.
+      return { stated, alert: null, backfill: false, ...keys }
     }
   }
   const alert = payeeAlertFor(change.kind, paid)

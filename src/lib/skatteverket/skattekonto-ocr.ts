@@ -27,6 +27,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { EntityType } from '@/types'
 import { luhnCheckDigit, luhnValidate } from '@/lib/bankgiro/luhn'
+import { dbError } from '@/lib/errors/db-error'
 import { toRedovisare12 } from '@/lib/invariants/org-number'
 
 /** Bankgiro number for all payments to Skattekontot. */
@@ -67,6 +68,21 @@ export function generateSkattekontoOcr(
 }
 
 /**
+ * The OCR Skatteverket reported could not be read. Its own class, so a caller
+ * that answers "no OCR number" for a company without one can tell it apart.
+ */
+export class ReportedOcrUnreadError extends Error {
+  /** The SQLSTATE, which decides whether the failure is answered as transient. */
+  readonly code?: string
+  constructor(error: unknown) {
+    const { message, code } = dbError(error)
+    super(message, { cause: error })
+    this.name = 'ReportedOcrUnreadError'
+    this.code = code
+  }
+}
+
+/**
  * The OCR to print on a payment file, preferring the one Skatteverket itself
  * reported over the one we derive.
  *
@@ -78,7 +94,9 @@ export function generateSkattekontoOcr(
  *
  * Falls back to {@link generateSkattekontoOcr} when no snapshot exists (the
  * Skatteverket extension is off or never synced) or the cached value fails a
- * Luhn check.
+ * Luhn check. A snapshot that could not be read throws
+ * (ReportedOcrUnreadError): the derived value may name another skattekonto
+ * than the one Skatteverket reported, and the money would go there.
  */
 export async function resolveSkattekontoOcr(
   supabase: SupabaseClient,
@@ -102,7 +120,8 @@ async function readReportedOcr(
     .eq('key', BALANCE_SNAPSHOT_KEY)
     .maybeSingle()
 
-  if (error || !data?.value) return null
+  if (error) throw new ReportedOcrUnreadError(error)
+  if (!data?.value) return null
 
   const value = data.value as { saldo?: { ocrNummer?: unknown } }
   const raw = value.saldo?.ocrNummer
