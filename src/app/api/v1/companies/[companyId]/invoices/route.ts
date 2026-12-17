@@ -92,6 +92,8 @@ function selfBilledFailureResponse(failure: SelfBilledSaleFailure, ctx: ApiV1Con
       return v1ErrorResponseFromCode('SELF_BILLED_INVOICE_DUPLICATE', ctx.log, base)
     case 'review_changed':
       return v1ErrorResponseFromCode('SELF_BILLED_INVOICE_REVIEW_CHANGED', ctx.log, base)
+    case 'kept_unread':
+      return v1ErrorResponseFromCode('SELF_BILLED_INVOICE_KEPT_UNREAD', ctx.log, { ...base, details: { invoice_id: failure.invoiceId } })
     case 'insert_failed':
       return v1ErrorResponseFromCode('INVOICE_CREATE_INSERT_FAILED', ctx.log, {
         ...base,

@@ -174,3 +174,25 @@ describe('mergeAssistantSuggestion', () => {
     expect(out.filter((s) => s.source === 'assistant')).toHaveLength(1)
   })
 })
+
+describe('proposeForTransactions without its rules or settings', () => {
+  const failed = { error: { message: 'canceling statement due to statement timeout' } }
+
+  it.each([
+    ['mapping_rules', { mapping_rules: failed }],
+    ['company_settings', { company_settings: [{ data: { direct_booking_enabled: true } }, failed] }],
+  ])('keeps the list but offers no one-click booking when %s cannot be read', async (_table, tables) => {
+    const db = ledger({ data: [] })
+    for (const [table, answer] of Object.entries(tables)) db.setTable(table, answer)
+    const proposed = await proposeForTransactions(db.supabase as unknown as SupabaseClient, COMPANY_ID, [unread])
+    expect(proposed.proposals[unread.id]).toHaveLength(1)
+    expect(proposed.direct_booking).toEqual({ enabled: false })
+  })
+
+  it('offers it when they can, also for a company with no settings row', async () => {
+    const db = ledger({ data: [] })
+    db.setTable('company_settings', { data: null })
+    const proposed = await proposeForTransactions(db.supabase as unknown as SupabaseClient, COMPANY_ID, [unread])
+    expect(proposed.direct_booking).toEqual({ enabled: true })
+  })
+})

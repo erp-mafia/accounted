@@ -260,11 +260,23 @@ describe('planSaleBeforeSettlement', () => {
 })
 
 describe('planSaleBeforeSettlementById', () => {
-  it('reads no invoice for a company that books at issue', async () => {
-    const { supabase, tablesRead } = fakeSupabase({ company_settings: [{ data: BOOKS_AT_ISSUE, error: null }] })
+  it('reads no invoice under kontantmetoden', async () => {
+    const { supabase, tablesRead } = fakeSupabase({ company_settings: [{ data: { accounting_method: 'cash' }, error: null }] })
     const plan = await planSaleBeforeSettlementById(ctxFor(supabase), 'inv-1')
     expect(plan).toEqual(SALE_FIRST_NOT_REQUIRED)
     expect(tablesRead()).toEqual(['company_settings'])
+  })
+
+  // Booked when it is registered: without a verifikat its booking failed (self-billed-sale.ts).
+  it('at a company that books at issue, plans an unbooked självfaktura and nothing else', async () => {
+    const plan = (row: object) =>
+      planSaleBeforeSettlementById(
+        ctxFor(fakeSupabase({ company_settings: [{ data: BOOKS_AT_ISSUE, error: null }], invoices: [{ data: row, error: null }] }).supabase),
+        'inv-1',
+      )
+    expect(await plan({ ...UNBOOKED, is_self_billed: true })).toMatchObject({ ok: true, required: true, invoiceId: 'inv-1' })
+    expect(await plan(UNBOOKED)).toEqual(SALE_FIRST_NOT_REQUIRED)
+    expect(await plan({ ...UNBOOKED, is_self_billed: true, journal_entry_id: 'je-1' })).toEqual(SALE_FIRST_NOT_REQUIRED)
   })
 
   it('reads the invoice for a deferring company and plans an unbooked one', async () => {
@@ -403,8 +415,8 @@ describe('planSalesBeforeBatchSettlement', () => {
     expect(settlementDate).not.toHaveBeenCalled()
   })
 
-  it('reads no invoice and asks no date for a company that books at issue', async () => {
-    const { supabase, tablesRead } = fakeSupabase({ company_settings: [{ data: BOOKS_AT_ISSUE, error: null }] })
+  it('reads no invoice and asks no date under kontantmetoden', async () => {
+    const { supabase, tablesRead } = fakeSupabase({ company_settings: [{ data: { accounting_method: 'cash' }, error: null }] })
     const settlementDate = vi.fn(async () => '2026-10-10')
     const plan = await planSalesBeforeBatchSettlement(ctxFor(supabase), ['inv-a', 'inv-b'], { settlementDate })
     expect(plan).toEqual({ ok: true, plans: [] })

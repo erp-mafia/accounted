@@ -1455,6 +1455,9 @@ async function registerClaim(
     if (outcome.code === 'EXPENSE_CLAIM_SAVE_FAILED' && !stillOnTime()) {
       return { ok: false, code: 'EMPLOYEE_EXPENSE_REPORT_APPROVAL_TIMED_OUT' }
     }
+    // The claim is kept, and approving the report again settles it: the
+    // database approves one that was posted and takes out one that was not.
+    if (outcome.code === 'EXPENSE_CLAIM_KEPT_UNREAD') return { ok: false, code: 'EMPLOYEE_EXPENSE_REPORT_APPROVAL_TIMED_OUT' }
     return outcome
   } catch (err) {
     // A registration that threw is a refused one: the approval goes on to

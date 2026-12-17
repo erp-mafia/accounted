@@ -222,8 +222,8 @@ function deleteMock(index: number, scenario: DeleteScenario, opts: RunOptions = 
         ? { data: null }
         : { data: { id: claimId(index), status: 'registered', journal_entry_id: scenario.journalEntryId } },
     journal_entries: (calls) => {
-      const select = calls.find((c) => c.method === 'select')?.args[0]
-      return select === 'id' ? { data: { id: SOURCED_ENTRY } } : { data: { status: 'posted', reversed_by_id: null } }
+      const bySource = calls.some((c) => c.method === 'eq' && c.args[0] === 'source_id')
+      return bySource ? { data: { id: SOURCED_ENTRY, status: 'posted' } } : { data: { status: 'posted', reversed_by_id: null } }
     },
   })
 }
