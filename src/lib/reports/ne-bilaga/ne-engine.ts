@@ -630,6 +630,7 @@ export async function generateNEDeclaration(
     },
     warnings,
     bookedResult,
+    resultWithOre: unroundedR11,
     sruBlockers,
   }
 }

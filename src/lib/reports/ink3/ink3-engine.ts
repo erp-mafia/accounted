@@ -2,6 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { generateTrialBalance } from '@/lib/reports/trial-balance'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { sumOre, truncateToWholeKronor } from '@/lib/money'
+import { checkBalanceWarning, checkResultWarning, resultLeftWarning, ROUNDING_TOLERANCE_KR } from '@/lib/reports/declaration-tie'
 import { schablonintaktForTaxYear } from '@/lib/reports/ink2/schablonintakt'
 import { resultInEquity } from '@/lib/reports/result-in-equity'
 import {
@@ -106,9 +107,6 @@ export const INK3R_SIGN_RECLASSIFICATION_ROUTES: Record<SignReclassificationId, 
   tax_liability_debit_to_receivable: { from: '8741', to: '8728' },
   vat_liability_debit_to_receivable: { from: '8743', to: '8728' },
 }
-
-/** Truncation residue allowed before two whole-krona totals disagree (INK3R: "Fyll i belopp i hela kronor"). */
-const ROUNDING_TOLERANCE_KR = 2
 
 interface Contribution {
   accountNumber: string
@@ -513,11 +511,16 @@ export function computeInk3Underlag(input: Ink3EngineInput): Ink3EngineResult {
   const totalEquityLiabilities = layout.equityLiabilityCodes.reduce((sum, code) => sum + valueOf(code), 0)
 
   // The result the books give, before any override, for the balance and
-  // årets resultat checks.
-  const booksResult = layout.incomeStatement.reduce((sum, row) => {
-    const amount = truncateToWholeKronor(bookSums.get(row.code) ?? 0)
-    return sum + (row.sign === '+' ? amount : -amount)
-  }, 0)
+  // årets resultat checks: from the rows as they are filed, and from the same
+  // rows with their öre, which is what the checks compare.
+  const booksResultOf = (amountOf: (code: string) => number): number =>
+    layout.incomeStatement.reduce((sum, row) => sum + (row.sign === '+' ? amountOf(row.code) : -amountOf(row.code)), 0)
+  const bookSum = (code: string): number => bookSums.get(code) ?? 0
+  const booksResult = booksResultOf((code) => truncateToWholeKronor(bookSum(code)))
+  const booksResultWithOre = booksResultOf(bookSum)
+  // A row as it is filed, with its öre: the books' amount and what a figure
+  // the user entered changes it by. Entered in whole kronor, it changes no öre.
+  const rowWithOre = (code: string): number => bookSum(code) + valueOf(code) - truncateToWholeKronor(bookSum(code))
   const { unclosedResult, resultTransferred } = resultInEquity(input.closedRows, input.preClosingRows, input.closingAccount)
   const resultClosedIntoEquity =
     Math.abs(unclosedResult) <= ROUNDING_TOLERANCE_KR && (resultTransferred || input.hasLinkedClosingEntry)
@@ -527,24 +530,24 @@ export function computeInk3Underlag(input: Ink3EngineInput): Ink3EngineResult {
 
   if (!input.isClosed) {
     warnings.push('Räkenskapsåret är inte stängt; underlaget kan tas fram, men siffrorna kan ändras om fler bokföringar görs.')
+  } else {
+    const resultLeft = resultLeftWarning(unclosedResult)
+    if (resultLeft) warnings.push(resultLeft)
   }
   if (input.closedRows.every((r) => !isNonZero((Number(r.closing_debit) || 0) - (Number(r.closing_credit) || 0)))
     && input.preClosingRows.every((r) => !isNonZero((Number(r.closing_debit) || 0) - (Number(r.closing_credit) || 0)))) {
     warnings.push('Inga bokförda transaktioner hittades för perioden.')
   }
-  const balanceDiff = Math.abs(totalAssets - adjustedEquityLiabilities)
-  if (balanceDiff > ROUNDING_TOLERANCE_KR && (totalAssets > 0 || adjustedEquityLiabilities > 0)) {
-    warnings.push(
-      `Balansräkningen är inte i balans. Tillgångar: ${totalAssets} kr, Eget kapital och skulder: ${adjustedEquityLiabilities} kr (differens: ${balanceDiff} kr).`,
-    )
-  }
+  const balanceWarning = checkBalanceWarning(
+    layout.assetCodes.reduce((sum, code) => sum + rowWithOre(code), 0),
+    layout.equityLiabilityCodes.reduce((sum, code) => sum + rowWithOre(code), 0)
+      + (resultTransferred ? unclosedResult : booksResultWithOre),
+  )
+  if (balanceWarning) warnings.push(balanceWarning)
   if (resultClosedIntoEquity) {
-    const booked = truncateToWholeKronor(-(balanceSheetBalances.get(input.closingAccount) ?? 0))
-    if (Math.abs(booked - booksResult) > ROUNDING_TOLERANCE_KR) {
-      warnings.push(
-        `Årets resultat enligt resultaträkningen (${booksResult} kr) stämmer inte med det bokförda resultatet på konto ${input.closingAccount} (${booked} kr).`,
-      )
-    }
+    const booked = -(balanceSheetBalances.get(input.closingAccount) ?? 0)
+    const mismatch = checkResultWarning(booksResultWithOre, booked, input.closingAccount)
+    if (mismatch) warnings.push(mismatch)
   }
 
   for (const field of fields.values()) {

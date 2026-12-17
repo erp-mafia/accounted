@@ -48,6 +48,9 @@ const PRE_CLOSING = {
 
 const NO_INPUTS: Ink3Inputs = { allmannyttig: null, accountTreatments: {}, fieldOverrides: {} }
 
+/** The texts with ordinary spaces where an amount has no-break ones. */
+const plain = (texts: string[]) => texts.map((text) => text.replace(/\u00a0/g, ' '))
+
 function run(overrides: Partial<Ink3EngineInput> = {}) {
   return computeInk3Underlag({
     table,
@@ -103,7 +106,7 @@ describe('INK3R from the books', () => {
 
   it('warns when årets resultat on 2069 does not match the income statement', () => {
     const r = run({ closedRows: tb({ ...CLOSED, '2069': -17_000, '2068': -21_000 }) })
-    expect(r.warnings.join(' ')).toMatch(/18000 kr.*konto 2069 \(17000 kr\)/)
+    expect(plain(r.warnings).join(' ')).toMatch(/\(18 000,00 kr\) .*konto 2069 \(17 000,00 kr\)\. Differensen är 1 000,00 kr/)
   })
 })
 
@@ -315,9 +318,73 @@ describe('INK3 checks', () => {
     expect(r.warnings.join(' ')).toMatch(/Ruta 6\.13 \(fältkod 8657\) blir -500 kr/)
   })
 
+  // Every row of the form drops its own öre. These books tie to the öre, but
+  // the rows add up to a result 4 kr and a balance sheet 3 kr from them.
+  describe('books with öre in many rows', () => {
+    const RESULT = 17_996.4
+    const ORE = {
+      '1220': 10_000.9, '1510': 5_000.9, '1790': 1_000.9, '1930': 33_993.7, '2068': -20_000, '2440': -12_000,
+      '3901': -42_000, '3010': -130_000, '4010': 60_000.9, '5010': 80_000.9, '7010': 4_000.9, '7832': 10_000.9,
+    }
+    const closed = (changes: Record<string, number> = {}) =>
+      tb({ ...Object.fromEntries(Object.entries(ORE).filter(([account]) => account < '3')), '2069': -RESULT, ...changes })
+    const mismatch = /inte i balans|stämmer inte med det bokförda resultatet/
+
+    it('does not warn about a closed year, its rows and sums as before', () => {
+      const r = run({ closedRows: closed(), preClosingRows: tb(ORE) })
+      expect(r.warnings.filter((w) => mismatch.test(w))).toEqual([])
+      expect(r.totals).toMatchObject({ totalAssets: 49_993, totalEquityLiabilities: 49_996, bookkeepingResult: 18_000 })
+    })
+
+    it('does not warn about an open year, whose result is still on the result accounts', () => {
+      const r = run({ closedRows: tb(ORE), preClosingRows: tb(ORE), isClosed: false, hasLinkedClosingEntry: false })
+      expect(r.warnings.filter((w) => mismatch.test(w))).toEqual([])
+      expect(r.totals.totalEquityLiabilities).toBe(50_000)
+    })
+
+    it.each([
+      ['3 kr less', -3, '17 993,40 kr). Differensen är 3,00 kr'],
+      // What the form says in whole kronor: the dropped öre hid this one.
+      ['3,60 kr more', 3.6, '18 000,00 kr). Differensen är 3,60 kr'],
+    ])('warns when 2069 holds %s than the result, and says by how much', (_difference, difference, booked) => {
+      const r = run({ closedRows: closed({ '2069': -(RESULT + difference), '2068': -20_000 + difference }), preClosingRows: tb(ORE) })
+      expect(r.totals.bookkeepingResult).toBe(18_000)
+      expect(plain(r.warnings.filter((w) => mismatch.test(w)))).toEqual([
+        expect.stringContaining(`(17 996,40 kr) stämmer inte med det bokförda resultatet på konto 2069 (${booked}`),
+      ])
+    })
+
+    it('warns about a balance sheet that is 3 kr apart', () => {
+      const apart = run({ closedRows: closed({ '1930': 33_996.7 }), preClosingRows: tb(ORE) })
+      expect(plain(apart.warnings.filter((w) => mismatch.test(w)))).toEqual([
+        'Balansräkningen är inte i balans. Tillgångar: 49 999,40 kr, eget kapital och skulder: 49 996,40 kr. Differensen är 3,00 kr, före avrundning till hela kronor.',
+      ])
+    })
+
+    it('reads a figure the user entered as the change it makes, not as the öre it leaves out', () => {
+      // 5.4, 5.8, 5.10 and 5.11 entered by hand, as the form shows them.
+      const asShown = { '8723': 10_000, '8727': 5_000, '8729': 1_000, '8730': 33_993 }
+      const entered = (changes: Record<string, number>) =>
+        run({ closedRows: closed(), preClosingRows: tb(ORE), inputs: { ...NO_INPUTS, fieldOverrides: { ...asShown, ...changes } } })
+          .warnings.filter((w) => mismatch.test(w))
+      expect(entered({})).toEqual([])
+      // 300 kr moved from one row to another.
+      expect(entered({ '8723': 9_700, '8727': 5_300 })).toEqual([])
+      expect(plain(entered({ '8730': 34_993 }))).toEqual([expect.stringContaining('Differensen är 1 000,00 kr')])
+    })
+  })
+
+  it('warns when a closed year has its result left on the result accounts, as one closed in a previous system can', () => {
+    const r = run({ closedRows: tb(PRE_CLOSING), isClosed: true, hasLinkedClosingEntry: false })
+    expect(r.totals.totalEquityLiabilities).toBe(50_000)
+    expect(plain(r.warnings)).toContainEqual(expect.stringContaining('18 000,00 kr finns kvar på resultatkontona'))
+    expect(run().warnings.join(' ')).not.toMatch(/finns kvar på resultatkontona/)
+  })
+
   it('says an open year may still change and ties the balance with the unclosed result', () => {
     const r = run({ closedRows: tb(PRE_CLOSING), isClosed: false, hasLinkedClosingEntry: false })
     expect(r.warnings.join(' ')).toMatch(/inte stängt/)
+    expect(r.warnings.join(' ')).not.toMatch(/finns kvar på resultatkontona/)
     expect(r.totals.totalEquityLiabilities).toBe(50_000)
     expect(r.warnings.join(' ')).not.toMatch(/inte i balans/)
   })
