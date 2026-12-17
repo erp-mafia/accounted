@@ -1735,7 +1735,8 @@ async function undoFailedRegistration(
     if (postedError) {
       // Whether the verifikat reached the books is not known. Deleting the
       // invoice could leave a posted verifikat with no invoice behind it, so
-      // the row stays: Bokför finds a standing verifikat or books one.
+      // the row stays: Bokför finds a standing verifikat or books one, and a
+      // delete is refused while one stands.
       log.error('registration entry lookup failed during rollback, invoice kept', postedError, {
         invoiceId,
         rollbackReason: reason,
