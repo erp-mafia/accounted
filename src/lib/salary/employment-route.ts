@@ -3,7 +3,13 @@ import type { NextResponse } from 'next/server'
 import { requireAuth } from '@/lib/auth/require-auth'
 import { createServiceClient } from '@/lib/supabase/server'
 import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
-import { resolveEmploymentForUser, type ResolvedEmployment } from './employee-logins'
+import {
+  resolveEmploymentForUser,
+  resolveExpenseReporterForUser,
+  type EmployeeLoginResult,
+  type ResolvedEmployment,
+  type ResolvedExpenseReporter,
+} from './employee-logins'
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
@@ -21,19 +27,40 @@ export function isUuid(value: string): boolean {
  * What follows runs on the service client pinned to the resolved link and
  * the same user.
  */
-export async function employmentOfSignedInUser(
+export function employmentOfSignedInUser(
   employmentId: string,
   log: Parameters<typeof errorResponseFromCode>[1],
-): Promise<
+): Promise<LinkOfSignedInUser<ResolvedEmployment>> {
+  return linkOfSignedInUser(employmentId, log, resolveEmploymentForUser)
+}
+
+/**
+ * The same first step for the expense doors, which also take the link of a
+ * person who is not employed and only reports expenses
+ * (resolveExpenseReporterForUser). Every other door answers that link 404.
+ */
+export function expenseReporterOfSignedInUser(
+  employmentId: string,
+  log: Parameters<typeof errorResponseFromCode>[1],
+): Promise<LinkOfSignedInUser<ResolvedExpenseReporter>> {
+  return linkOfSignedInUser(employmentId, log, resolveExpenseReporterForUser)
+}
+
+type LinkOfSignedInUser<L> =
   | { response: NextResponse; context?: undefined }
-  | { response?: undefined; context: { service: SupabaseClient; userId: string; employment: ResolvedEmployment } }
-> {
+  | { response?: undefined; context: { service: SupabaseClient; userId: string; employment: L } }
+
+async function linkOfSignedInUser<L>(
+  employmentId: string,
+  log: Parameters<typeof errorResponseFromCode>[1],
+  resolve: (service: SupabaseClient, userId: string, loginId: string) => Promise<EmployeeLoginResult<L | null>>,
+): Promise<LinkOfSignedInUser<L>> {
   const auth = await requireAuth()
   if (auth.error) return { response: auth.error }
   if (!isUuid(employmentId)) return { response: errorResponseFromCode('EMPLOYMENT_NOT_FOUND', log) }
 
   const service = createServiceClient()
-  const employment = await resolveEmploymentForUser(service, auth.user.id, employmentId)
+  const employment = await resolve(service, auth.user.id, employmentId)
   if (!employment.ok) return { response: errorResponseFromCode(employment.code, log) }
   if (!employment.data) return { response: errorResponseFromCode('EMPLOYMENT_NOT_FOUND', log) }
   return { context: { service, userId: auth.user.id, employment: employment.data } }

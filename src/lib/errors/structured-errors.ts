@@ -9927,8 +9927,14 @@ const SALARY: Record<string, StructuredErrorEntry> = {
   },
   EMPLOYEE_LOGIN_ALREADY_ACTIVE: {
     httpStatus: 409,
-    message_sv: 'Den anställda har redan en inloggning.',
-    message_en: 'The employee already has a login.',
+    message_sv: 'Personen har redan en inloggning.',
+    message_en: 'The person already has a login.',
+  },
+  // The same address as a member who sends in expenses (lib/expenses/expense-submitters.ts).
+  EMPLOYEE_LOGIN_IS_SUBMITTER: {
+    httpStatus: 409,
+    message_sv: 'Personen skickar redan in utlägg som medlem, med samma e-postadress. Ta bort personen under Utlägg och bjud in igen.',
+    message_en: 'The person already sends in expenses as a member, with the same email address. Remove the person under Expenses and invite them again.',
   },
   EMPLOYEE_LOGIN_EMPLOYEE_INACTIVE: {
     httpStatus: 409,
@@ -9952,8 +9958,8 @@ const SALARY: Record<string, StructuredErrorEntry> = {
   },
   EMPLOYEE_LOGIN_INVITE_EXPIRED: {
     httpStatus: 410,
-    message_sv: 'Inbjudan har gått ut. Be din arbetsgivare skicka en ny.',
-    message_en: 'The invitation has expired. Ask your employer to send a new one.',
+    message_sv: 'Inbjudan har gått ut. Be den som bjöd in dig att skicka en ny.',
+    message_en: 'The invitation has expired. Ask the person who invited you to send a new one.',
   },
   EMPLOYEE_LOGIN_WRONG_EMAIL: {
     httpStatus: 403,
@@ -9969,13 +9975,13 @@ const SALARY: Record<string, StructuredErrorEntry> = {
   },
   EMPLOYEE_LOGIN_USER_TAKEN: {
     httpStatus: 409,
-    message_sv: 'Ditt konto är redan kopplat till en annan anställd i företaget.',
-    message_en: 'Your account is already linked to another employee of the company.',
+    message_sv: 'Ditt konto har redan en annan inloggning här.',
+    message_en: 'Your account already has another login here.',
   },
   EMPLOYMENT_NOT_FOUND: {
     httpStatus: 404,
-    message_sv: 'Anställningen finns inte.',
-    message_en: 'Employment not found.',
+    message_sv: 'Inloggningen finns inte längre.',
+    message_en: 'This login no longer exists.',
   },
   EMPLOYEE_ABSENCE_CLOSED: {
     httpStatus: 409,
@@ -10185,8 +10191,42 @@ const SALARY: Record<string, StructuredErrorEntry> = {
   // (lib/expenses/employee-expense-reports.ts).
   EMPLOYEE_EXPENSES_CLOSED: {
     httpStatus: 409,
-    message_sv: 'Din arbetsgivare tar inte emot utlägg här just nu.',
-    message_en: 'Your employer does not take expenses here right now.',
+    message_sv: 'Utlägg tas inte emot här just nu.',
+    message_en: 'Expenses are not taken here right now.',
+  },
+  // People who are not employed and report expenses through their own login
+  // (lib/expenses/expense-submitters.ts).
+  EXPENSE_SUBMITTERS_NOT_OFFERED: {
+    httpStatus: 409,
+    message_sv: 'Egen inloggning för utlägg utan anställning finns bara för föreningar.',
+    message_en: 'A login for expenses without being employed is only for associations.',
+  },
+  EXPENSE_SUBMITTER_NOT_FOUND: {
+    httpStatus: 404,
+    message_sv: 'Personen finns inte i listan.',
+    message_en: 'The person is not on the list.',
+  },
+  EXPENSE_SUBMITTER_EMAIL_TAKEN: {
+    httpStatus: 409,
+    message_sv: 'Någon med den e-postadressen finns redan i listan.',
+    message_en: 'Someone with that email address is already on the list.',
+  },
+  EXPENSE_SUBMITTER_IS_EMPLOYEE: {
+    httpStatus: 409,
+    message_sv: 'E-postadressen har redan en inloggning som anställd här. Utlägg skickas in med den.',
+    message_en: 'The email address already has a login here as an employee. Expenses are sent in with that one.',
+  },
+  // What is owed to each is paid out by name (create_expense_payout_batch).
+  EXPENSE_SUBMITTER_NAME_TAKEN: {
+    httpStatus: 409,
+    message_sv: 'Någon med det namnet finns redan i listan. Skriv namnet så att det går att skilja dem åt.',
+    message_en: 'Someone with that name is already on the list. Write the name so that the two can be told apart.',
+  },
+  // The invite of a person who is not employed: only the invited address proves who they are.
+  EXPENSE_SUBMITTER_WRONG_EMAIL: {
+    httpStatus: 403,
+    message_sv: 'Inbjudan gäller en annan e-postadress. Logga in med adressen inbjudan skickades till.',
+    message_en: 'The invitation is for another email address. Sign in with the address it was sent to.',
   },
   EMPLOYEE_EXPENSE_REPORT_NOT_FOUND: {
     httpStatus: 404,
@@ -10239,8 +10279,8 @@ const SALARY: Record<string, StructuredErrorEntry> = {
   },
   EMPLOYEE_EXPENSE_REPORTS_TOO_MANY_OPEN: {
     httpStatus: 409,
-    message_sv: 'Du har för många utlägg som väntar på beslut. Vänta tills din arbetsgivare har hanterat några av dem.',
-    message_en: 'You have too many expenses waiting for a decision. Wait until your employer has handled some of them.',
+    message_sv: 'Du har för många utlägg som väntar på beslut. Vänta tills några av dem har hanterats.',
+    message_en: 'You have too many expenses waiting for a decision. Wait until some of them have been handled.',
   },
   EMPLOYEE_EXPENSE_REPORT_NOT_REGISTERED: {
     httpStatus: 409,
@@ -10249,8 +10289,8 @@ const SALARY: Record<string, StructuredErrorEntry> = {
   },
   EMPLOYEE_EXPENSE_REPORT_RECEIPT_MISSING: {
     httpStatus: 409,
-    message_sv: 'Kvittot till utlägget finns inte kvar, så det kan inte godkännas. Avslå det och be den anställda skicka in det igen.',
-    message_en: 'The receipt of the expense is gone, so it cannot be approved. Reject it and ask the employee to send it in again.',
+    message_sv: 'Kvittot till utlägget finns inte kvar, så det kan inte godkännas. Avslå det och be personen skicka in det igen.',
+    message_en: 'The receipt of the expense is gone, so it cannot be approved. Reject it and ask the person to send it in again.',
   },
   EMPLOYEE_EXPENSE_REPORT_APPROVAL_TIMED_OUT: {
     httpStatus: 503,

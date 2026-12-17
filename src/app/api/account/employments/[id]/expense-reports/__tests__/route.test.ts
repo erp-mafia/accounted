@@ -34,7 +34,9 @@ vi.mock('@/lib/supabase/server', () => ({
 }))
 const resolveMock = vi.fn()
 vi.mock('@/lib/salary/employee-logins', () => ({
-  resolveEmploymentForUser: (...args: unknown[]) => resolveMock(...args),
+  // The doors of an employee alone ask the other one: an expense door that did would turn a member away.
+  resolveEmploymentForUser: vi.fn(async () => ({ ok: true, data: null })),
+  resolveExpenseReporterForUser: (...args: unknown[]) => resolveMock(...args),
 }))
 const listMock = vi.fn()
 const createMock = vi.fn()

@@ -105,8 +105,8 @@ export const OBLIGATION_LABELS: Readonly<Record<ObligationCode, { sv: string; en
   unhandled_documents: { sv: 'underlag som inte är hanterade', en: 'documents not yet handled' },
   unpaid_expense_claims: { sv: 'utlägg som inte är utbetalda', en: 'expense claims not yet paid out' },
   waiting_employee_expense_reports: {
-    sv: 'utlägg från anställda som väntar på beslut',
-    en: 'expenses from employees waiting for a decision',
+    sv: 'utlägg som väntar på beslut',
+    en: 'expenses waiting for a decision',
   },
   unbooked_mileage: { sv: 'resor i körjournalen som inte är bokförda', en: 'mileage trips not yet booked' },
   open_salary_runs: { sv: 'lönekörningar som inte är betalda och bokförda', en: 'salary runs not yet paid and booked' },
