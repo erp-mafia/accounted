@@ -9,6 +9,15 @@
  */
 export const STRONG_MATCH_CONFIDENCE = 0.85
 
+/**
+ * The lowest confidence a bank account's proposals are linked at in bulk when
+ * the caller names no threshold (use_proposals, lib/reconciliation/actions.ts):
+ * a fuzzy amount on the same date (auto_fuzzy 0.75). An exact amount 4-5 days
+ * off (auto_date_range 0.7) is below it: only ever a suggestion, so it takes a
+ * person, its pair by name, or a threshold that asks for it.
+ */
+export const BULK_PROPOSAL_CONFIDENCE_FLOOR = 0.75
+
 /** Whether a proposal's confidence clears the bar. No confidence, or one that is no number, does not. */
 export function isStrongMatch(confidence: number | string | null | undefined): boolean {
   if (confidence === null || confidence === undefined || confidence === '') return false

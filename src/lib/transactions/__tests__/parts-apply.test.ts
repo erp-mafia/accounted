@@ -74,6 +74,7 @@ describe('applyTransactionSplit', () => {
     })
     expect(findCalls('payment_match_log', 'insert')[0]![0]).toEqual({
       user_id: 'user-1',
+      company_id: null,
       transaction_id: 'tx-1',
       invoice_id: null,
       supplier_invoice_id: null,

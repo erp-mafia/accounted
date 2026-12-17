@@ -77,6 +77,11 @@ export interface UnattendedSweepOptions {
    * it just posted.
    */
   journalEntryIds?: readonly string[]
+  /**
+   * Leave out the pairs a person has turned down (runReconciliation's
+   * skipRejectedPairs). Off unless asked for.
+   */
+  skipRejectedPairs?: boolean
 }
 
 /**
@@ -211,6 +216,7 @@ export async function runUnattendedReconciliationSweep(
       confidenceThreshold,
       persistSuggestions,
       ...(options.journalEntryIds ? { onlyJournalEntryIds: options.journalEntryIds } : {}),
+      ...(options.skipRejectedPairs ? { skipRejectedPairs: true } : {}),
     }
     try {
       const result = await runReconciliation(supabase, companyId, userId, runOptions)

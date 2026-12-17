@@ -29,6 +29,7 @@ import { readCandidateSlices, type CandidateLineKey } from './candidate-slices'
 import { findOpeningBalanceFloor, sumAccountBalance } from './gl-balance'
 import { ID_READ_CHUNK, MAX_BANK_ROW_SPLIT } from './limits'
 import { DEFAULT_SETTLEMENT_ACCOUNT } from './cash-account-scope'
+import { readRejectedPairs, type RejectedPairs } from './rejected-pairs'
 import { linkBasisForReconciliationMethod, type LinkEvidence } from '@/lib/links/link-basis'
 import { linkBasisColumns, type LinkBasisInput } from '@/lib/links/stamp'
 import { learnFromBankLink, learnFromBankLinks, type BankLinkToLearn } from '@/lib/transactions/link-learning'
@@ -417,6 +418,15 @@ export interface ReconciliationOptions {
    */
   onlyJournalEntryIds?: readonly string[]
   /**
+   * Leave out every pair a person has turned down (rejected-pairs.ts): the row
+   * is neither linked to that verifikat nor gets it as a proposal again, and
+   * takes the next one that fits, or none. Off unless asked for: every other
+   * run proposes such a pair again. For the run that then marks the rows no
+   * verifikat fits (lib/transactions/previous-system-rows.ts), where the
+   * proposal a person said no to would hold its row back every time.
+   */
+  skipRejectedPairs?: boolean
+  /**
    * Server-side confidence floor for the apply path (0..1; out-of-range values
    * are clamped, mirroring gnubok_auto_match_period). Matches below it are NOT
    * applied: they stay in `matches` and are counted in skippedBelowThreshold.
@@ -626,6 +636,9 @@ export function tryReconcileTransaction(
 
     const amountMatches = Math.abs(Math.abs(txAmount) - Math.abs(lineAmount)) < 0.005
     const fuzzyAmountMatches = Math.abs(Math.abs(txAmount) - Math.abs(lineAmount)) <= 0.01
+    // Every pass below needs the amount, and nearly every pair of a run fails
+    // it: the dates are read only for a line whose amount fits.
+    if (!fuzzyAmountMatches) continue
     const exactDateMatch = txDate === line.entry_date
     const dateWithinRange = isDateWithinRange(txDate, line.entry_date, MATCH_CLOSE_DATE_RANGE_DAYS)
     const dateWithinWideRange = isDateWithinRange(txDate, line.entry_date, MATCH_DATE_RANGE_DAYS)
@@ -677,6 +690,9 @@ export function tryReconcileTransaction(
 // Batch reconciliation
 // ============================================================
 
+/** For a run that takes no account of rejected pairs (ReconciliationOptions.skipRejectedPairs). */
+const NONE_REJECTED: RejectedPairs = new Map()
+
 /**
  * Run auto-reconciliation for all unmatched transactions.
  * Fetches data, runs 4-pass matching, optionally applies matches.
@@ -697,6 +713,7 @@ export async function runReconciliation(
     includeUnassigned = true,
     applyOnly,
     onlyJournalEntryIds,
+    skipRejectedPairs = false,
     confidenceThreshold,
     persistSuggestions = false,
   } = options
@@ -764,9 +781,10 @@ export async function runReconciliation(
       openAmountByEntry(await fetchUnlinkedGLLines(supabase, companyId, accountNumber, from, to), currency),
   )
   const candidateLines = glLines.filter((line) => !settlements.settled.has(line.journal_entry_id))
+  const rejected = skipRejectedPairs ? await readRejectedPairs(supabase, companyId, transactions.map((tx) => tx.id)) : NONE_REJECTED
 
   // Run greedy matching, highest confidence first
-  let matches = matchWithSecondLegs(transactions, candidateLines, currency)
+  let matches = matchWithSecondLegs(transactions, candidateLines, currency, rejected)
 
   // A run for named verifikat keeps their matches only, after the full run
   // has assigned every row, and none that a row or a verifikat rivals: see
@@ -774,7 +792,7 @@ export async function runReconciliation(
   if (onlyJournalEntryIds) {
     const wanted = new Set(onlyJournalEntryIds)
     matches = matches.filter(
-      (m) => wanted.has(m.glLine.journal_entry_id) && isUnrivalledMatch(m, transactions, candidateLines, currency),
+      (m) => wanted.has(m.glLine.journal_entry_id) && isUnrivalledMatch(m, transactions, candidateLines, currency, rejected),
     )
   }
 
@@ -2700,6 +2718,21 @@ function isDateWithinRange(date1: string, date2: string, dayRange: number): bool
 }
 
 /**
+ * The match of one row and one line in a run, or null. A pair a person has
+ * turned down (`rejected`) is none: it is neither assigned nor does it rival
+ * another pair.
+ */
+function matchLine(
+  transaction: Transaction,
+  line: UnlinkedGLLine,
+  expectedCurrency: string,
+  rejected: RejectedPairs,
+): ReconciliationMatch | null {
+  const match = tryReconcileTransaction(transaction, [line], expectedCurrency)
+  return match && rejected.get(transaction.id)?.has(line.journal_entry_id) ? null : match
+}
+
+/**
  * Whether nothing in the run fits either side of a match as well as its own
  * pair does: no other open row fits the verifikat's line at this confidence
  * or higher, and no line of another verifikat fits the row at this
@@ -2713,9 +2746,10 @@ function isUnrivalledMatch(
   transactions: Transaction[],
   glLines: UnlinkedGLLine[],
   expectedCurrency: string,
+  rejected: RejectedPairs,
 ): boolean {
   const fitsAsWell = (tx: Transaction, line: UnlinkedGLLine) =>
-    (tryReconcileTransaction(tx, [line], expectedCurrency)?.confidence ?? 0) >= match.confidence
+    (matchLine(tx, line, expectedCurrency, rejected)?.confidence ?? 0) >= match.confidence
   const rivalRow = transactions.some((tx) => tx.id !== match.transaction.id && fitsAsWell(tx, match.glLine))
   if (rivalRow) return false
   return !glLines.some(
@@ -2741,17 +2775,18 @@ function matchWithSecondLegs(
   transactions: Transaction[],
   glLines: UnlinkedGLLine[],
   expectedCurrency: string,
+  rejected: RejectedPairs,
 ): ReconciliationMatch[] {
-  const matches = greedyMatch(transactions, glLines.filter((line) => !line.linked_elsewhere), expectedCurrency)
+  const matches = greedyMatch(transactions, glLines.filter((line) => !line.linked_elsewhere), expectedCurrency, rejected)
   const secondLegs = glLines.filter((line) => line.linked_elsewhere)
   if (secondLegs.length === 0) return matches
   const wideByRow = new Map(matches.filter(isWideDateRangeMatch).map((m) => [m.transaction.id, m]))
   const taken = new Set(matches.filter((m) => !wideByRow.has(m.transaction.id)).map((m) => m.transaction.id))
   const leftOpen = transactions.filter((tx) => !taken.has(tx.id))
-  const legs = greedyMatch(leftOpen, secondLegs, expectedCurrency).filter(
+  const legs = greedyMatch(leftOpen, secondLegs, expectedCurrency, rejected).filter(
     (m) =>
       m.confidence > (wideByRow.get(m.transaction.id)?.confidence ?? 0) &&
-      isUnrivalledMatch(m, transactions, glLines, expectedCurrency),
+      isUnrivalledMatch(m, transactions, glLines, expectedCurrency, rejected),
   )
   const displaced = new Set(legs.map((m) => m.transaction.id))
   return [...matches.filter((m) => !(wideByRow.has(m.transaction.id) && displaced.has(m.transaction.id))), ...legs]
@@ -2764,7 +2799,8 @@ function matchWithSecondLegs(
 function greedyMatch(
   transactions: Transaction[],
   glLines: UnlinkedGLLine[],
-  expectedCurrency: string = 'SEK',
+  expectedCurrency: string,
+  rejected: RejectedPairs,
 ): ReconciliationMatch[] {
   const usedTransactions = new Set<string>()
   const usedGLLines = new Set<string>()
@@ -2777,7 +2813,7 @@ function greedyMatch(
     if (tx.currency !== expectedCurrency) continue
 
     for (const line of glLines) {
-      const match = tryReconcileTransaction(tx, [line], expectedCurrency)
+      const match = matchLine(tx, line, expectedCurrency, rejected)
       if (match) {
         candidates.push(match)
       }

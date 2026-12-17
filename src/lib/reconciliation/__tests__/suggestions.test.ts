@@ -406,6 +406,8 @@ describe('rejectJournalEntrySuggestions', () => {
       TX_1,
       'suggestion_cleared',
       expect.objectContaining({
+        // What counts as turned down is read by company (rejected-pairs.ts).
+        companyId: 'company-1',
         previousState: expect.objectContaining({ potential_journal_entry_id: JE_1 }),
       }),
     )

@@ -52,6 +52,13 @@ vi.mock('@/lib/transactions/link-learning', async (importOriginal) => {
   }
 })
 
+// The pairs a person has turned down. Their reader has its own suite
+// (rejected-pairs.test.ts); here only what a run does with them.
+const { readRejectedPairsMock } = vi.hoisted(() => ({ readRejectedPairsMock: vi.fn() }))
+vi.mock('../rejected-pairs', () => ({
+  readRejectedPairs: (...args: unknown[]) => readRejectedPairsMock(...args),
+}))
+
 import {
   tryReconcileTransaction,
   runReconciliation,
@@ -389,6 +396,21 @@ describe('tryReconcileTransaction', () => {
       expect(result!.method).toBe('auto_date_range')
       expect(result!.confidence).toBe(0.7)
     }
+  })
+
+  it("reads a line's dates only when its amount fits the row", () => {
+    let dateReads = 0
+    const line: UnlinkedGLLine = {
+      ...makeGLLine({ debit_amount: 1000 }),
+      get entry_date() {
+        dateReads++
+        return '2024-06-15'
+      },
+    }
+
+    expect(tryReconcileTransaction(makeTransaction({ amount: 1000.02, date: '2024-06-15', currency: 'SEK' }), [line])).toBeNull()
+    expect(dateReads).toBe(0)
+    expect(tryReconcileTransaction(makeTransaction({ amount: 1000.01, date: '2024-06-15', currency: 'SEK' }), [line])?.method).toBe('auto_fuzzy')
   })
 
   it('does not match when date difference exceeds 5 days', () => {
@@ -1075,6 +1097,59 @@ describe('runReconciliation', () => {
 
     expect(result.matches).toHaveLength(1)
     expect(result.matches[0]).toMatchObject({ transaction: { id: 'tx-1940' }, method: 'auto_exact' })
+  })
+
+  describe('a pair a person has turned down (skipRejectedPairs)', () => {
+    it('is left out when the run asks for it, and the row takes the next verifikat that fits', async () => {
+      const row = makeTransaction({ id: 'tx-1', amount: 500, date: '2024-06-15', currency: 'SEK' })
+      const lines = [
+        makeGLLine({ line_id: 'line-no', journal_entry_id: 'je-turned-down', debit_amount: 500, entry_date: '2024-06-15' }),
+        makeGLLine({ line_id: 'line-next', journal_entry_id: 'je-next', debit_amount: 500, entry_date: '2024-06-17' }),
+      ]
+      readRejectedPairsMock.mockResolvedValue(new Map([['tx-1', new Set(['je-turned-down'])]]))
+      const run = async (options: { skipRejectedPairs?: boolean }) => {
+        const { supabase, enqueue } = createQueueMockSupabase()
+        enqueue(...candidateReads(lines))
+        enqueue({ data: [row] })
+        const result = await runReconciliation(supabase as never, 'company-1', 'user-1', { dryRun: true, ...options })
+        return result.matches.map((m) => [m.transaction.id, m.glLine.journal_entry_id, m.confidence])
+      }
+
+      // Every other run proposes the pair again, and reads no rejections.
+      expect(await run({})).toEqual([['tx-1', 'je-turned-down', 0.95]])
+      expect(readRejectedPairsMock).not.toHaveBeenCalled()
+
+      expect(await run({ skipRejectedPairs: true })).toEqual([['tx-1', 'je-next', 0.85]])
+      expect(readRejectedPairsMock).toHaveBeenCalledWith(expect.anything(), 'company-1', ['tx-1'])
+    })
+
+    it('rivals nothing: the second leg of a transfer goes to the one row left for it', async () => {
+      const { supabase, enqueue } = createQueueMockSupabase()
+      const turnedDown = makeTransaction({ id: 'tx-a', amount: 5000, date: '2024-06-15', currency: 'SEK' })
+      const left = makeTransaction({ id: 'tx-b', amount: 5000, date: '2024-06-15', currency: 'SEK' })
+      readRejectedPairsMock.mockResolvedValue(new Map([['tx-a', new Set(['je-transfer'])]]))
+      enqueue(...candidateReads([secondLeg()]))
+      enqueue({ data: [turnedDown, left] })
+
+      const result = await runReconciliation(supabase as never, 'company-1', 'user-1', {
+        dryRun: true,
+        accountNumber: '1940',
+        skipRejectedPairs: true,
+      })
+
+      expect(result.matches.map((m) => [m.transaction.id, m.glLine.journal_entry_id])).toEqual([['tx-b', 'je-transfer']])
+    })
+
+    it('stops the run when the rejections cannot be read, instead of proposing them again', async () => {
+      const { supabase, enqueue } = createQueueMockSupabase()
+      readRejectedPairsMock.mockRejectedValue(new Error('boom'))
+      enqueue(...candidateReads([makeGLLine({ debit_amount: 500 })]))
+      enqueue({ data: [makeTransaction({ id: 'tx-1', amount: 500, date: '2024-06-15', currency: 'SEK' })] })
+
+      await expect(
+        runReconciliation(supabase as never, 'company-1', 'user-1', { dryRun: false, skipRejectedPairs: true }),
+      ).rejects.toThrow('boom')
+    })
   })
 
   it('skips matches below confidenceThreshold in apply mode but still reports them', async () => {

@@ -12,7 +12,7 @@ import { createRowsMockSupabase, withImportedEntries, type TableMockResolver } f
 import { findPreviousSystemRows, markPreviousSystemRows } from '@/lib/transactions/previous-system-rows'
 import { runUnattendedReconciliationSweep } from '@/lib/reconciliation/unattended-sweep'
 
-// The sweep that runs first is covered against a real database (tests/pg/transfer-suggestion-file-sync.pg.test.ts).
+// The sweep that runs first is covered against a real database (tests/pg/previous-system-sweep.pg.test.ts).
 vi.mock('@/lib/reconciliation/unattended-sweep', () => ({
   runUnattendedReconciliationSweep: vi.fn().mockResolvedValue({ accounts: [], applied: 0, errors: 0, skippedBelowThreshold: 0, suggested: 0, unmatched: 0, matchedTransactionIds: [], failedAccounts: 0 }),
 }))
@@ -321,6 +321,14 @@ describe('markPreviousSystemRows', () => {
 
     await markPreviousSystemRows(client, COMPANY, CUTOFF, { userId: 'user-1' })
     expect(vi.mocked(runUnattendedReconciliationSweep).mock.calls[0][3]).toMatchObject({ dateFrom: '2026-05-28', dateTo: CUTOFF })
+  })
+
+  it('asks the sweep to leave out the pairs a person has turned down: proposed again, they would hold their rows back every time', async () => {
+    const { client } = seed({ rows: [tx('a1', '2026-06-02')] })
+    vi.mocked(runUnattendedReconciliationSweep).mockClear()
+
+    await markPreviousSystemRows(client, COMPANY, CUTOFF, { userId: 'user-1' })
+    expect(vi.mocked(runUnattendedReconciliationSweep).mock.calls[0][3]).toMatchObject({ skipRejectedPairs: true })
   })
 
   it('writes nothing when the cut-off is not the one the person saw', async () => {

@@ -3,12 +3,14 @@
  * restored from Ignorerade: a transfer between two of the company's bank accounts (one verifikat,
  * a line on each) whose other bank row is already linked. The sweep after the SIE import missed
  * the second row; marking links it instead of hiding it, and restoring it proposes the verifikat.
+ * A proposal the person has turned down no longer holds its row back: marking takes it.
  */
 import { describe, expect, it } from 'vitest'
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import { getPool } from './setup'
 import { createPgRest } from './postgrest-over-pg'
-import { insertAuthUser, insertCashAccount, insertCompany, insertCompanyMember, insertFiscalPeriod, insertPostedJournalEntry, insertTransaction } from './fixtures'
+import { insertAuthUser, insertCashAccount, insertCompany, insertCompanyMember, insertFiscalPeriod, insertPostedJournalEntry, insertTransaction, seedCompany, setActiveCompany } from './fixtures'
+import { rejectJournalEntrySuggestions } from '@/lib/reconciliation/suggestions'
 import { findPreviousSystemRows, markPreviousSystemRows } from '@/lib/transactions/previous-system-rows'
 import { setTransactionIgnored } from '@/lib/transactions/ignore'
 import { proposeMatchForRow } from '@/lib/transactions/propose-match'
@@ -63,6 +65,38 @@ describe('a transfer row the sweep after an import missed', () => {
     const byId = Object.fromEntries(rows.map((r) => [r.id, r]))
     expect(byId[transferRow]).toMatchObject({ is_ignored: false, journal_entry_id: transfer })
     expect(byId[splitRow]).toMatchObject({ is_ignored: true })
+  })
+
+  it('a proposal the person has turned down is not made again: the next press marks the row', async () => {
+    const { userId, companyId, fiscalPeriodId } = await seedCompany()
+    await setActiveCompany(userId, companyId)
+    await getPool().query(
+      `INSERT INTO public.sie_imports (user_id, company_id, filename, file_hash, sie_type, status, fiscal_year_end)
+       VALUES ($1, $2, 'books.se', 'h', 4, 'completed', '2026-12-31')`, [userId, companyId])
+    const bank = await insertCashAccount({ companyId, ledgerAccount: '1930', isPrimary: true })
+    // The row's amount three days later: near enough for a proposal, not for a link.
+    const other = await insertPostedJournalEntry({
+      userId, companyId, fiscalPeriodId, entryDate: '2026-11-23', description: 'other purchase', sourceType: 'import',
+      lines: [{ accountNumber: '4010', debitAmount: 640, creditAmount: 0 }, { accountNumber: '1930', debitAmount: 0, creditAmount: 640 }],
+    })
+    const row = await insertTransaction({ companyId, userId, amount: -640, date: '2026-11-20', description: 'card purchase', cashAccountId: bank })
+    const client = clientFor(userId)
+    const stored = async () => (await getPool().query(
+      'SELECT is_ignored, journal_entry_id, potential_journal_entry_id FROM public.transactions WHERE id = $1', [row])).rows[0]
+
+    expect(await markPreviousSystemRows(client, companyId, '2026-11-23', { userId }))
+      .toMatchObject({ ok: true, transaction_ids: [], linked: 0, suggested: 1 })
+    expect(await stored()).toEqual({ is_ignored: false, journal_entry_id: null, potential_journal_entry_id: other })
+
+    expect((await rejectJournalEntrySuggestions(client, companyId, userId, [row])).rejected).toEqual([row])
+    const { rows: turnedDown } = await getPool().query(
+      `SELECT company_id, previous_state->>'potential_journal_entry_id' AS entry_id
+         FROM public.payment_match_log WHERE transaction_id = $1 AND action = 'suggestion_cleared'`, [row])
+    expect(turnedDown).toEqual([{ company_id: companyId, entry_id: other }])
+
+    expect(await markPreviousSystemRows(client, companyId, '2026-11-23', { userId }))
+      .toMatchObject({ ok: true, transaction_ids: [row], linked: 0, suggested: 0 })
+    expect(await stored()).toEqual({ is_ignored: true, journal_entry_id: null, potential_journal_entry_id: null })
   })
 
   it('a row restored from Ignorerade gets the verifikat proposed', async () => {

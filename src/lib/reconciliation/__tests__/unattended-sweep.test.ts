@@ -129,6 +129,18 @@ describe('runUnattendedReconciliationSweep', () => {
     }
   })
 
+  it('leaves the pairs a person has turned down out of every account run, only when asked to', async () => {
+    const supabase = makeSupabase({ data: [CA_1930, CA_1931], error: null })
+    runReconciliationMock.mockResolvedValue(emptyRunResult())
+
+    await runUnattendedReconciliationSweep(supabase as never, 'company-1', 'user-1', { skipRejectedPairs: true })
+    expect(runReconciliationMock.mock.calls.map((c) => c[3].skipRejectedPairs)).toEqual([true, true])
+
+    runReconciliationMock.mockClear()
+    await runUnattendedReconciliationSweep(supabase as never, 'company-1', 'user-1', {})
+    expect(runReconciliationMock.mock.calls.map((c) => c[3].skipRejectedPairs)).toEqual([undefined, undefined])
+  })
+
   it('passes no verifikat filter when the sweep names none', async () => {
     const supabase = makeSupabase({ data: [CA_1930], error: null })
     runReconciliationMock.mockResolvedValue(emptyRunResult())
