@@ -81,6 +81,14 @@ for a new row (migration 20261201193000), and its receipt says
 register import again therefore brings an invoice imported open, and paid at
 the provider since, in line with the provider.
 
+A draft the company already holds stops being a draft the same way when the
+provider now says it went out: it takes the status and the same payment columns
+the import writes for a new row (sent, paid, part paid, or credited for a credit
+note), and its receipt says `issuedAtProvider` (migration 20261217070914). It has
+to be the provider's invoice still (the same number, dates, customer, total and
+currency) with no deduction and no payment recorded here; any other is left for
+a person, as is one the provider still calls a draft or has voided.
+
 A foreign-currency invoice is converted at import with our own rate index, but
 the source booked its verifikat at its own rate (crm#1039). When the verifikat
 its reference singles out books within 10% of the invoice's SEK total on

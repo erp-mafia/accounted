@@ -36,7 +36,8 @@ export interface DocumentFacts {
   issued: boolean;
   /**
    * The provider says money moved on this document, in full or in part: a
-   * payment enum or flag, never a balance. That says the document went out,
+   * payment enum, flag or date, or a balance strictly between nothing and the
+   * amount to pay, never a balance of 0. That says the document went out,
    * whatever else its status claims, unless there is no amount to pay.
    */
   paymentStated?: boolean;
