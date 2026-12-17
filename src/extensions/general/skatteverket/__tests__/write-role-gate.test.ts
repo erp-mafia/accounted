@@ -83,6 +83,7 @@ beforeEach(() => {
   // configured; with it, they reach the role gate like the others.
   vi.stubEnv('SKATTEVERKET_ENABLED', 'true')
   vi.stubEnv('SKATTEVERKET_INKOMSTDEKLARATION_API_BASE_URL', 'https://api.test.skatteverket.se/foretag/inkomstdeklaration/v1')
+  vi.stubEnv('INCOME_TAX_FILING_COMPANY_IDS', '*')
   vi.stubGlobal('fetch', fetchSpy)
   vi.spyOn(console, 'warn').mockImplementation(() => {})
   vi.spyOn(console, 'error').mockImplementation(() => {})

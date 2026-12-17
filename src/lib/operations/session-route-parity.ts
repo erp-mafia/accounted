@@ -1162,7 +1162,7 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'POST /api/extensions/ext/skatteverket/agi/granskningsunderlag': covered(['gnubok_agi_submit'], 'step 2 of the chain (the signing link, with the period locked): the tool\'s approval runs both steps (submitAgiChain), never step 2 alone'),
   'POST /api/extensions/ext/skatteverket/income-tax/upload': gap(
     'P2',
-    'put the INK2 in Skatteverket\'s eget utrymme through the Inkomstdeklaration 2-4 API (hidden until its base URL is set); an MCP tool with a high-risk pending operation is API.md PR 7, not built',
+    'put the INK2 or INK3 in Skatteverket\'s eget utrymme through the Inkomstdeklaration 2-4 API (hidden until the company is switched on for it: incomeTaxApiAvailable); an MCP tool with a high-risk pending operation is API.md PR 7, not built',
   ),
   'POST /api/extensions/ext/skatteverket/skattekonto/sync': covered([`POST ${V}/skattekonto/sync`]),
   'POST /api/extensions/ext/skatteverket/skattekonto/transaktioner/bokfor-batch': covered(['gnubok_book_skattekonto_rows']),
