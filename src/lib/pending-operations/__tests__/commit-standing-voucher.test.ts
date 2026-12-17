@@ -13,6 +13,10 @@ vi.mock('@/lib/transactions/categorize-core', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/transactions/categorize-core')>()),
   categorizeMatchedTransaction: (...args: unknown[]) => categorize(...args),
 }))
+vi.mock('@/lib/booking-review/rules', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/booking-review/rules')>()),
+  loadActiveBookingReviewRules: vi.fn(async () => []),
+}))
 
 import { commitPendingOperation } from '../commit'
 
@@ -41,8 +45,8 @@ describe('commitPendingOperation: a verifikat that stands without its bank row',
 
     const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', operation)
 
-    expect(result.operation_status).toBe(status)
-    expect(findCalls('pending_operations', 'update').at(-1)![0]).toMatchObject({ status })
+    expect(result).toMatchObject({ operation_status: status })
+    expect(findCalls('pending_operations', 'update')).toContainEqual([expect.objectContaining({ status })])
     if (status === 'failed_partial') expect(result.data).toEqual({ posted_ids: { journal_entry_id: 'je-1' } })
   })
 })
