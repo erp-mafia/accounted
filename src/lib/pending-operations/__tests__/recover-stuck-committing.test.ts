@@ -468,6 +468,14 @@ describe('findPostedEvidence', () => {
       expect((evidence as { message: string }).message).toContain('twice')
     })
 
+    it('is committed when the item points at it, whatever else the item carries', async () => {
+      const { supabase, enqueue } = createCapturingSupabase()
+      enqueue({ data: [posted()] })
+      enqueue({ data: [] })
+      enqueue({ data: { created_journal_entry_id: 'je-1', created_supplier_invoice_id: 'si-1' } })
+      expect(await findPostedEvidence(supabase, voucherRow())).toMatchObject({ evidence: 'voucher_posted' })
+    })
+
     it('a pointer at a reversed verifikat holds nothing', async () => {
       const { supabase, enqueue } = createCapturingSupabase()
       enqueue({ data: [posted()] })

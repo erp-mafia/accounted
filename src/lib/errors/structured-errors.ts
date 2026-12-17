@@ -17657,7 +17657,7 @@ const PENDING_OPERATIONS: Record<string, StructuredErrorEntry> = {
     message_en: 'The approval was accepted but the commit refused or failed.',
     remediation: {
       description:
-        'details.reason says why and details.pending_operation where it landed: status pending means nothing was consumed and it can be approved again once the cause is fixed; rejected or failed_partial means it is resolved (failed_partial posted result.posted_ids first: details.reason says whether it stands or was reversed. When it stands and is the only booking of the event, link what is missing to it; when the event is booked twice, reverse it with a storno).',
+        'details.reason says why and details.pending_operation where it landed: status pending means nothing was consumed and it can be approved again once the cause is fixed; rejected or failed_partial means it is resolved (failed_partial posted result.posted_ids first: details.reason says what stands. When it stands and is the only booking of the event, link what is missing to it; when the event is booked twice, reverse it with a storno).',
     },
   },
   STAGE_NOT_SUPPORTED: {

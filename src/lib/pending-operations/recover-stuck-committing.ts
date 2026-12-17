@@ -406,7 +406,7 @@ async function findPostedVoucher(
       inbox_item_booked_by: pointer,
       inbox_item_supplier_invoice_id: supplierInvoiceId,
     }
-    if (supplierInvoiceId || (pointer && pointer !== id && (await entryBooks(supabase, row.company_id, pointer)))) {
+    if (pointer !== id && (supplierInvoiceId || (pointer && (await entryBooks(supabase, row.company_id, pointer))))) {
       return {
         evidence: 'voucher_posted_underlag_booked_elsewhere',
         message:
@@ -421,7 +421,7 @@ async function findPostedVoucher(
         evidence: 'voucher_posted_underlag_not_linked',
         message:
           `The approval was cut off: verifikat ${voucher} is posted and stands, but its underlag was not linked to it. ` +
-          'Link the document with gnubok_link_document_to_voucher. Do not stage the voucher again: that would book it twice.',
+          'Link the document with gnubok_link_document_to_voucher (copy: true when it already sits on a reversed verifikat). Do not stage the voucher again: that would book it twice.',
         detail,
         postedIds: { journal_entry_id: id },
       }
