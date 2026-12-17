@@ -153,6 +153,7 @@ import { amountOnlyIssueField, amountOnlyLineIssue, AMOUNT_ONLY_LINE_MESSAGES } 
 import { SEND_ORDER_WAYS } from '@/lib/invoices/send-order'
 import { CUSTOMER_PEPPOL_ID_MESSAGES, parseCustomerPeppolId } from '@/lib/invoices/peppol-identifiers'
 import { VoucherWhoFilterSchema } from '@/lib/bookkeeping/voucher-actor'
+import { JOURNAL_ENTRY_SOURCE_TYPES } from '@/lib/bookkeeping/journal-entry-source-types'
 import { PAY_TYPE_ITEM_TYPES } from '@/lib/salary/pay-type-item-types'
 
 export const SIECreateAccountsSchema = z.object({
@@ -499,45 +500,7 @@ export const TransactionCategorySchema = z.enum([
   'uncategorized',
 ])
 
-export const JournalEntrySourceTypeSchema = z.enum([
-  'manual',
-  'bank_transaction',
-  'invoice_created',
-  'invoice_paid',
-  'invoice_cash_payment',
-  'credit_note',
-  'salary_payment',
-  'opening_balance',
-  'year_end',
-  'storno',
-  'correction',
-  'import',
-  'system',
-  'tax_account',
-  'inbox_item',
-  'supplier_invoice_registered',
-  'supplier_invoice_paid',
-  'supplier_invoice_cash_payment',
-  'supplier_invoice_privately_paid',
-  'supplier_credit_note',
-  'currency_revaluation',
-  'reminder_fee',
-  'accrual',
-  'result_appropriation',
-  'rot_rut_payout',
-  'vat_settlement',
-  'stripe_payout',
-  'webshop_order',
-  'expense_claim',
-  'expense_payout',
-  'rot_rut_reclaim',
-  'pos_daily_sales',
-  'collection_settlement',
-  'customer_loss',
-  'counterparty_setoff',
-  'rot_rut_reclassification',
-  'spend_item',
-])
+export const JournalEntrySourceTypeSchema = z.enum(JOURNAL_ENTRY_SOURCE_TYPES)
 
 /** Query params for GET /api/bookkeeping/voucher-sequences/next. */
 export const VoucherSequenceNextQuerySchema = z.object({
