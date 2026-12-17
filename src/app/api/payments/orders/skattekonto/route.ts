@@ -27,8 +27,9 @@ const PrepareSkattekontoSchema = z
 /**
  * POST /api/payments/orders/skattekonto: prepare a draft bank payment in to
  * the skattekonto (bankgiro 5050-1055 with the company's OCR number). The
- * amount defaults to what the next charge lacks and the day to the last
- * banking day before Skatteverket draws it; named from a declaration
+ * amount defaults to what Hem asks for: what the next charge lacks, paid the
+ * last banking day before Skatteverket draws it, or a debt standing on the
+ * skattekonto, paid the earliest day; named from a declaration
  * (source vat_declaration or agi), what that declaration asks for by its due
  * date; named from a day (source due_date), everything declared due that
  * day as one payment. Nothing reaches the bank: the draft is approved and signed with

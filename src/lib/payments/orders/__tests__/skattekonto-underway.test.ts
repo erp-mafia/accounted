@@ -1,8 +1,12 @@
 import { describe, expect, it } from 'vitest'
+import { createQueuedMockSupabase } from '@/tests/helpers'
+import { MAY_PAY_SKATTEVERKET } from '@/lib/bookkeeping/skatteverket-payment'
 import { UNANSWERED_SIGNING_MINUTES } from '../status'
 import {
   isSkattekontoPaymentUnderway,
+  readSkattekontoBankRows,
   SKATTEKONTO_CREDIT_WINDOW_DAYS,
+  skattekontoBankRowCovers,
   skattekontoDuplicateRank,
   skattekontoPaymentsCovering,
   type SkattekontoCredit,
@@ -288,5 +292,134 @@ describe('skattekontoPaymentsCovering: an executed payment Skatteverket has not 
 
   it('without a snapshot still counts no executed payment', () => {
     expect(covering(paid, null, NOW_10TH, [])).toBe(0)
+  })
+})
+
+describe('two equal payments close together', () => {
+  it('each find their own deposit, whatever order the deposits are read in', () => {
+    const paid = (day: string) => ({ amount: 1089, status: 'executed', executed_at: `${day}T07:00:00Z`, signing: null })
+    const deposits = [
+      { transaktionsdatum: '2026-12-14', belopp_skatteverket: 1089 },
+      { transaktionsdatum: '2026-12-09', belopp_skatteverket: 1089 },
+    ]
+    const now = Date.parse('2026-12-15T12:00:00Z')
+    const fetched = Date.parse('2026-12-15T05:00:00Z')
+    expect(covering([paid('2026-12-08'), paid('2026-12-11')], fetched, now, deposits)).toBe(0)
+    expect(covering([paid('2026-12-08'), paid('2026-12-11')], fetched, now, [...deposits].reverse())).toBe(0)
+  })
+})
+
+describe('skattekontoBankRowCovers: a payment made outside the app', () => {
+  const row = (date: string, amount: number, over: Record<string, unknown> = {}) => ({
+    date,
+    value_date: null,
+    amount,
+    merchant_name: null,
+    original_description: 'OCR 1234567890',
+    description: 'OCR 1234567890',
+    counterparty_account: '5050-1055',
+    ...over,
+  })
+  const order = (over: Partial<SkattekontoPaymentOrderCover>): SkattekontoPaymentOrderCover => ({
+    amount: '5000.00',
+    status: 'executed',
+    requested_execution_date: '2026-12-09',
+    executed_at: '2026-12-09T08:00:00Z',
+    signing: null,
+    ...over,
+  })
+  const now = Date.parse('2026-12-11T12:00:00Z')
+
+  it('covers its amount from its bank day until Skatteverket books the deposit', () => {
+    const covers = skattekontoBankRowCovers([row('2026-12-10', -36012)], [], now)
+    const fetched = Date.parse('2026-12-11T05:00:00Z')
+    const covered = (credits: SkattekontoCredit[]) => skattekontoPaymentsCovering(covers, null, fetched, now, credits)
+    expect(covered([])).toBe(36012)
+    expect(covered([{ transaktionsdatum: '2026-12-11', belopp_skatteverket: '36012.00' }])).toBe(0)
+    // The same on the day it left the bank, whatever hour the saldo was fetched.
+    const sameDay = (credits: SkattekontoCredit[]) =>
+      skattekontoPaymentsCovering(covers, null, Date.parse('2026-12-10T05:00:00Z'), Date.parse('2026-12-10T12:00:00Z'), credits)
+    expect(sameDay([])).toBe(36012)
+    expect(sameDay([{ transaktionsdatum: '2026-12-10', belopp_skatteverket: 36012 }])).toBe(0)
+  })
+
+  it('is told by Skatteverket\'s name or its bankgiro, and never by money in', () => {
+    const covers = skattekontoBankRowCovers(
+      [
+        row('2026-12-10', -900, { counterparty_account: '123-4567', description: 'Kortköp', original_description: 'Kortköp' }),
+        row('2026-12-10', 800, { description: 'SKATTEVERKET' }),
+        row('2026-12-10', -700, { counterparty_account: null, description: 'SKATTEVERKET' }),
+      ],
+      [],
+      now,
+    )
+    expect(covers.map((c) => c.amount)).toEqual([700])
+  })
+
+  it('adds nothing for the bank row of the app\'s own order, executed or still on its way', () => {
+    const rows = [row('2026-12-10', -5000), row('2026-12-11', -5000)]
+    // The first row is the order's own; the second is another payment.
+    expect(skattekontoBankRowCovers(rows, [order({})], now).map((c) => c.requested_execution_date)).toEqual(['2026-12-11'])
+    expect(skattekontoBankRowCovers([rows[0]!], [order({ status: 'accepted', executed_at: null, requested_execution_date: '2026-12-10' })], now)).toEqual([])
+    // Another amount, or another week, is another payment.
+    expect(skattekontoBankRowCovers([row('2026-12-10', -5001), row('2026-12-13', -5000)], [order({})], now)).toHaveLength(2)
+  })
+
+  it('knows the order\'s row by the day the bank was asked to pay, however late the app saw it paid', () => {
+    const seenLate = order({ requested_execution_date: '2026-12-10', executed_at: '2026-12-15T08:00:00Z' })
+    expect(skattekontoBankRowCovers([row('2026-12-10', -5000)], [seenLate], now)).toEqual([])
+    // The bank paid a few days after the day asked for, or booked it later with the right value date.
+    expect(skattekontoBankRowCovers([row('2026-12-13', -5000)], [seenLate], now)).toEqual([])
+    expect(skattekontoBankRowCovers([row('2026-12-14', -5000, { value_date: '2026-12-11' })], [seenLate], now)).toEqual([])
+    // Days before the day asked for, it is another payment.
+    expect(skattekontoBankRowCovers([row('2026-12-07', -5000)], [seenLate], now)).toHaveLength(1)
+  })
+
+  it('pairs two equal payments whatever order they are read in', () => {
+    const first = order({ requested_execution_date: '2026-12-08', executed_at: '2026-12-08T08:00:00Z' })
+    const second = order({ requested_execution_date: '2026-12-11', executed_at: '2026-12-11T08:00:00Z' })
+    const rows = [row('2026-12-10', -5000), row('2026-12-12', -5000)]
+    expect(skattekontoBankRowCovers(rows, [first, second], now)).toEqual([])
+    expect(skattekontoBankRowCovers(rows, [second, first], now)).toEqual([])
+  })
+
+  it('tells a payment made in the bank from an equal one made here days later', () => {
+    const here = order({ requested_execution_date: '2026-12-10', executed_at: '2026-12-10T08:00:00Z' })
+    for (const day of ['2026-12-07', '2026-12-09', '2026-12-11']) {
+      const rows = [row(day, -5000), row('2026-12-10', -5000)].sort((a, b) => a.date.localeCompare(b.date))
+      expect(skattekontoBankRowCovers(rows, [here], now).map((c) => c.requested_execution_date), day).toEqual([day])
+    }
+  })
+
+  it('counts the payment made instead of an order whose BankID nobody finished', () => {
+    const unfinished = (minutes: number) =>
+      order({
+        status: 'awaiting_signature',
+        executed_at: null,
+        requested_execution_date: '2026-12-10',
+        signing: { status: 'awaiting_signature', signing_started_at: new Date(now - minutes * 60_000).toISOString() },
+      })
+    expect(skattekontoBankRowCovers([row('2026-12-10', -5000)], [unfinished(UNANSWERED_SIGNING_MINUTES + 1)], now)).toHaveLength(1)
+    // While the signing can still finish, the row may be its own.
+    expect(skattekontoBankRowCovers([row('2026-12-10', -5000)], [unfinished(1)], now)).toEqual([])
+  })
+
+  it('reads the company\'s SEK rows out, booked or not but never ignored, as far back as a deposit may be missing', async () => {
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    enqueue({ data: [row('2026-12-14', -100), row('2026-12-10', -36012)] })
+    // Read newest first, so that the cap would leave out the oldest; answered earliest first.
+    const read = await readSkattekontoBankRows(supabase as never, 'company-1', '2026-12-17')
+    expect(read.map((r) => r.date)).toEqual(['2026-12-10', '2026-12-14'])
+    expect(findCalls('transactions', 'order')[0]).toEqual(['date', { ascending: false }])
+    expect(findCalls('transactions', 'limit')).toEqual([[500]])
+    expect(findCalls('transactions', 'eq')).toEqual([['company_id', 'company-1'], ['currency', 'SEK'], ['is_ignored', false]])
+    expect(findCalls('transactions', 'lt')).toEqual([['amount', 0]])
+    expect(findCalls('transactions', 'gte')).toEqual([['date', '2026-12-07']])
+    expect(findCalls('transactions', 'lte')).toEqual([['date', '2026-12-17']])
+    // Only rows that may pay Skatteverket leave the database.
+    expect(findCalls('transactions', 'or')).toEqual([[MAY_PAY_SKATTEVERKET]])
+
+    enqueue({ data: null, error: { message: 'timeout' } })
+    await expect(readSkattekontoBankRows(supabase as never, 'company-1', '2026-12-17')).rejects.toBeDefined()
   })
 })

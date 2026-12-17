@@ -25,6 +25,19 @@ export function namesSkatteverket(text: string | null | undefined): boolean {
   return !!text && SKATTEVERKET_NAME.test(text)
 }
 
+const TEXT_COLUMNS = ['merchant_name', 'original_description', 'description'] as const
+
+/**
+ * isSkatteverketPayment as a filter on `transactions` (PostgREST `.or()`), wide
+ * on purpose: every row the function accepts passes it, and some others do. So
+ * a read brings home the rows worth asking about, and the function decides.
+ */
+export const MAY_PAY_SKATTEVERKET = [
+  ...TEXT_COLUMNS.flatMap((column) => [`${column}.ilike.*skatteverket*`, `${column}.ilike.*skv*`, `${column}.ilike.*5050*1055*`]),
+  // Digits only, whatever stands between them (isSkattekontoBankgiro).
+  'counterparty_account.ilike.*5*0*5*0*1*0*5*5*',
+].join(',')
+
 /**
  * Whether a bank line pays Skatteverket: money out, named Skatteverket ("SKATTEVERKET",
  * "SKV:") or sent to the skattekonto's bankgiro 5050-1055 (the number every

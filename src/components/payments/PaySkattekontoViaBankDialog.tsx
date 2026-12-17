@@ -44,8 +44,9 @@ type DeclarationRef = { source?: 'vat_declaration' | 'agi'; period?: string }
  *            muted line saying so; at Nordea the company's PlusGiro account
  *            when the primary one pays no bankgiro number, and then the line
  *            says to book from that account's bank row), the amount (what
- *            the next charge lacks, changeable), the payment day (the
- *            banking day before Skatteverket draws, changeable) and the OCR
+ *            the next charge lacks, or the debt, changeable), the payment day
+ *            (the banking day before Skatteverket draws, or the earliest one
+ *            for a debt, changeable) and the OCR
  *            number the money carries to bankgiro 5050-1055. Nothing is
  *            written: it is the server's dry run, and a day on or after the
  *            draw says Skatteverket charges interest. From an account that
@@ -117,7 +118,7 @@ interface PaySkattekontoViaBankDialogProps {
   onOpenChange: (open: boolean) => void
   /** Called when the dialog closes after anything changed (a draft made, approved or sent to the bank). */
   onDone?: () => void
-  /** The declaration paid; omitted, the next charge on the synced skattekonto. */
+  /** The declaration paid; omitted, what Hem asks for: the next charge, or a debt. */
   source?: SkattekontoPaymentSourceInput | null
   /** How the page names the declaration's period (e.g. Kvartal 3 2026); the period key otherwise. */
   sourceLabel?: string
@@ -133,7 +134,7 @@ export default function PaySkattekontoViaBankDialog({ open, onOpenChange, onDone
   /** What the person typed in the amount field; until they type, it shows the preview's amount. */
   const [amountText, setAmountText] = useState('')
   const [amountTouched, setAmountTouched] = useState(false)
-  /** The amount the preview is asked for; null leaves it to the server (what the next charge lacks). */
+  /** The amount the preview is asked for; null leaves it to the server (what the next charge lacks, or the debt). */
   const [amount, setAmount] = useState<number | null>(null)
   /** '' leaves the day to the server (the banking day before the draw). */
   const [executionDate, setExecutionDate] = useState('')
@@ -398,11 +399,13 @@ export default function PaySkattekontoViaBankDialog({ open, onOpenChange, onDone
       )}
       {preview?.due && (
         <p className="text-xs text-muted-foreground">
-          {t('due_hint', {
-            date: formatDate(preview.due.date),
-            charge: formatCurrency(preview.due.charge),
-            missing: formatCurrency(preview.due.amount),
-          })}
+          {preview.due.kind === 'negative_balance'
+            ? t('due_hint_negative', { missing: formatCurrency(preview.due.amount) })
+            : t('due_hint', {
+                date: formatDate(preview.due.date),
+                charge: formatCurrency(preview.due.charge),
+                missing: formatCurrency(preview.due.amount),
+              })}
         </p>
       )}
       {preview?.date_moved_from && (

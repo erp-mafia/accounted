@@ -73,7 +73,8 @@ export type SkattekontoPaymentSource = SkattekontoDeclarationSource | { kind: 'd
 /**
  * How a caller names what a skattekonto payment pays, the same on every door
  * (the dashboard route and payment-orders.prepare): next_charge (the default)
- * is what the synced skattekonto lacks for its next charge; vat_declaration
+ * is what Hem asks for, a debt standing on the skattekonto or what it lacks for
+ * its next charge; vat_declaration
  * and agi name a declaration by its period; due_date names a day and pays
  * every declaration due on it.
  */
@@ -82,7 +83,8 @@ export const SKATTEKONTO_SOURCE_FIELDS = {
     .enum(['next_charge', 'vat_declaration', 'agi', 'due_date'])
     .optional()
     .describe(
-      'What the payment pays. next_charge (default): what the synced skattekonto lacks for its next charge. vat_declaration: ' +
+      'What the payment pays. next_charge (default): the debt of a skattekonto that has stood below zero for three banking ' +
+        'days, on the earliest day the bank takes, else what it lacks for its next charge. vat_declaration: ' +
         'the momsdeklaration of period_type/year/period (ruta 49, due on its deadline). agi: the arbetsgivardeklaration of ' +
         'year/month (avdragen skatt + arbetsgivaravgifter, due the 12th, 17th in January and August). due_date: everything ' +
         'declared due on due_date (the momsdeklaration and the AGI due that day) as one payment.',

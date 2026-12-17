@@ -395,7 +395,12 @@ const KNOWN_STALE_ON_CONFLICT: Record<string, string> = {}
 // getConnectionsOrThrow), for the byrå client list's Kopplat column: it selects
 // the file's CONNECTION_COLUMNS, the same constant as the one-company read
 // beside it, which the scanner does not resolve either.
-const UNRESOLVED_CEILING = 476
+// 477 (2026-12-17): +1 for the bank rows that may pay Skatteverket
+// (lib/payments/orders/skattekonto-underway.ts readSkattekontoBankRows): its
+// .or() is MAY_PAY_SKATTEVERKET, kept beside isSkatteverketPayment so the two
+// are tested against each other. Its four columns are literals in the select of
+// the same query, which the scanner does read.
+const UNRESOLVED_CEILING = 477
 
 /**
  * Floor on statically resolved column references. Guards the guard: if a change
