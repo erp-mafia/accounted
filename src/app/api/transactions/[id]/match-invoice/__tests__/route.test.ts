@@ -1076,7 +1076,7 @@ describe('POST /api/transactions/[id]/match-invoice', () => {
       enqueue({ data: invoice, error: null }) // invoices
       enqueue({ data: [], error: null }) // hard-duplicate check
       enqueue({ data: { accounting_method: 'accrual', entity_type: 'enskild_firma' }, error: null }) // company_settings
-      enqueue({ data: { ledger_account: '1940' }, error: null }) // cash_accounts lookup
+      enqueue({ data: { ledger_account: '1940', currency: 'SEK' }, error: null }) // cash_accounts lookup
 
       mockCreateJournalEntry.mockResolvedValue({ id: 'je-1940' })
 
@@ -1134,7 +1134,7 @@ describe('POST /api/transactions/[id]/match-invoice', () => {
       enqueue({ data: invoice, error: null })
       enqueue({ data: [], error: null }) // hard-duplicate check
       enqueue({ data: { accounting_method: 'cash', entity_type: 'enskild_firma' }, error: null })
-      enqueue({ data: { ledger_account: '1940' }, error: null }) // cash_accounts lookup
+      enqueue({ data: { ledger_account: '1940', currency: 'SEK' }, error: null }) // cash_accounts lookup
 
       mockCreateInvoiceCashEntry.mockResolvedValue({ id: 'je-cash-1940' })
 

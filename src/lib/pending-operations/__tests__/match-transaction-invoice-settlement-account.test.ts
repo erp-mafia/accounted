@@ -161,6 +161,30 @@ describe('commitPendingOperation: match_transaction_invoice settlement account r
     expect(mockCreateCashEntry).not.toHaveBeenCalled()
   })
 
+  it('a bank account in another currency is refused with its own message, not a server error', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'op-1' }, error: null }) // CAS claim
+    enqueue({
+      data: { id: 'tx-1', company_id: 'company-1', amount: 100, amount_sek: 1150, exchange_rate: 11.5, currency: 'EUR', date: '2026-05-12', invoice_id: null, journal_entry_id: null, cash_account_id: 'ca-1930' },
+      error: null,
+    }) // transaction fetch
+    enqueue({
+      data: { id: 'inv-1', invoice_number: 'F-2026001', status: 'sent', total: 100, remaining_amount: 100, paid_amount: 0, currency: 'EUR', exchange_rate: 11.5, journal_entry_id: 'je-sent', customer: { name: 'Test AB' } },
+      error: null,
+    }) // invoice fetch
+    enqueue({ data: [], error: null }) // hard-duplicate check
+    enqueue({ data: { accounting_method: 'accrual', entity_type: 'aktiebolag' }, error: null }) // settings
+    enqueue({ data: { ledger_account: '1930', currency: 'SEK' }, error: null }) // cash_accounts lookup
+    enqueue({ data: null, error: null }) // dispatcher pending_operations update
+
+    const op = makePendingOp({ params: { transaction_id: 'tx-1', invoice_id: 'inv-1' } })
+    const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', op)
+
+    expect(result.http_status).toBe(409)
+    expect(result.error).toContain('valuta')
+    expect(mockCreateJournalEntry).not.toHaveBeenCalled()
+  })
+
   it('credits the payment JE to the transaction\'s own linked cash account, not a hardcoded 1930', async () => {
     const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
     const matchedHandler = vi.fn()
@@ -198,7 +222,7 @@ describe('commitPendingOperation: match_transaction_invoice settlement account r
     }) // invoice fetch
     enqueue({ data: [], error: null }) // hard-duplicate check
     enqueue({ data: { accounting_method: 'accrual', entity_type: 'aktiebolag' }, error: null }) // settings
-    enqueue({ data: { ledger_account: '1940' }, error: null }) // cash_accounts lookup
+    enqueue({ data: { ledger_account: '1940', currency: 'SEK' }, error: null }) // cash_accounts lookup
     enqueue({ data: [{ id: 'tx-1' }], error: null }) // row claim
     enqueue({ data: [{ id: 'inv-1' }], error: null }) // invoice CAS update
     enqueue({ data: { id: 'ip-1' }, error: null }) // invoice_payments insert
