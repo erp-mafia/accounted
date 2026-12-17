@@ -61,8 +61,8 @@ const CASES: Case[] = [
     parent: 'journal_entries',
     child: 'accrual_schedules',
     options: VOUCHER_ROUTE,
-    sv: 'En periodisering utgår från verifikatet, så det kan inte raderas. Återför det med storno, så avbryts periodiseringen. Bokför verifikatet en faktura krediterar du fakturan i stället.',
-    en: [/accru/i, /storno/i, /credit the invoice/i],
+    sv: 'En periodisering utgår från verifikatet, så det kan inte raderas. Om verifikatet bokför en faktura krediterar du fakturan, och ångrar periodiseringen om den ligger kvar. Annars återför du verifikatet med storno, så avbryts periodiseringen.',
+    en: [/accru/i, /credit the invoice/i, /undo the accrual/i, /storno/i],
   },
   ...(['salary', 'avgifter', 'vacation', 'pension'] as const).map((kind) => ({
     constraint: `salary_runs_${kind}_entry_id_fkey`,

@@ -66,7 +66,7 @@ describe('delete_last_voucher and a periodisering (pg-real)', () => {
       code: 'JOURNAL_ENTRY_DELETE_BLOCKED_BY_REGISTER',
       register: 'accrual_origin',
     })
-    expect(getErrorMessage(error)).toContain('Återför det med storno, så avbryts periodiseringen.')
+    expect(getErrorMessage(error)).toContain('Annars återför du verifikatet med storno, så avbryts periodiseringen.')
   })
 
   it("refuses the verifikat of a plan's month", async () => {

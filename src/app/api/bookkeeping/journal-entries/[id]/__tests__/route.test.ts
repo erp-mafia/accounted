@@ -247,7 +247,7 @@ describe('DELETE /api/bookkeeping/journal-entries/[id]', () => {
       'accrual_schedules_origin_journal_entry_id_fkey',
       'accrual_schedules',
       'accrual_origin',
-      'En periodisering utgår från verifikatet, så det kan inte raderas. Återför det med storno, så avbryts periodiseringen. Bokför verifikatet en faktura krediterar du fakturan i stället.',
+      'En periodisering utgår från verifikatet, så det kan inte raderas. Om verifikatet bokför en faktura krediterar du fakturan, och ångrar periodiseringen om den ligger kvar. Annars återför du verifikatet med storno, så avbryts periodiseringen.',
     ],
     [
       "a periodisering's month",
