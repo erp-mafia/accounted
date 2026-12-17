@@ -3,7 +3,7 @@
 import { useState } from 'react'
 import Link from 'next/link'
 import { useTranslations } from 'next-intl'
-import { ArrowUturnLeftIcon, ChatBubbleLeftIcon, type Icon as AppIcon } from '@/components/icons'
+import { ArrowUturnLeftIcon, ChatBubbleLeftIcon, LinkIcon, type Icon as AppIcon } from '@/components/icons'
 import { PADDED_CANVAS_CLASS } from '@/components/dashboard/MainContainer'
 import { StartCard } from '@/components/dashboard/StartCard'
 import { Button } from '@/components/ui/button'
@@ -12,7 +12,6 @@ import { SupportLink } from '@/components/ui/support-link'
 import { useCompanyOptional } from '@/contexts/CompanyContext'
 import { ENABLED_EXTENSION_IDS } from '@/lib/extensions/_generated/enabled-extensions'
 import { useFormat } from '@/lib/hooks/use-format'
-import { AI_CLIENTS } from '@/lib/onboarding/ai-clients'
 import { openSupportDock } from '@/lib/support/dock'
 
 /** Agenter > Koppla en agent: where a person's own AI is connected. */
@@ -20,21 +19,18 @@ const CONNECT_HREF = '/settings/api'
 
 function Way({
   icon: Icon,
-  mark,
   title,
   body,
   children,
 }: {
-  icon?: AppIcon
-  /** Drawn in place of the icon: the logos of what the way connects. */
-  mark?: React.ReactNode
+  icon: AppIcon
   title: string
   body: string
   children: React.ReactNode
 }) {
   return (
     <section className="flex flex-col items-start gap-2">
-      {mark ?? (Icon && <Icon aria-hidden="true" className="h-5 w-5 text-muted-foreground" />)}
+      <Icon aria-hidden="true" className="h-5 w-5 text-muted-foreground" />
       <h2 className="text-[15px] font-medium leading-[22px] text-strong">{title}</h2>
       <p className="text-pretty text-sm text-foreground/80">{body}</p>
       <div className="mt-1">{children}</div>
@@ -105,19 +101,7 @@ export function ChatReplaced({ until }: { until: string | null }) {
           </Way>
 
           {canConnect && (
-            <Way
-              mark={
-                // The AI clients a company connects, stacked as on Hem's agent chip.
-                <span className="flex items-center -space-x-1" aria-hidden="true">
-                  {AI_CLIENTS.map((client) => (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img key={client.id} src={client.logo} alt="" className="h-5 w-5 rounded-full bg-background ring-1 ring-background" />
-                  ))}
-                </span>
-              }
-              title={t('replaced_do_title')}
-              body={t('replaced_do_body')}
-            >
+            <Way icon={LinkIcon} title={t('replaced_do_title')} body={t('replaced_do_body')}>
               <Button asChild variant="outline">
                 <Link href={CONNECT_HREF}>{t('replaced_do_action')}</Link>
               </Button>

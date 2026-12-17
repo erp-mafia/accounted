@@ -5,7 +5,6 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import useSWR from 'swr'
 import { useTranslations } from 'next-intl'
-import { PopularBankMarks } from '@/components/banks/PopularBankMarks'
 import { TH_CLASS, TD_CLASS, QUIET_LINK_CLASS } from '@/components/ui/dry-table'
 import { DefEmpty } from '@/components/ui/detail-section'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -220,8 +219,7 @@ export default function AccountsOverview({ autorun = false }: { autorun?: boolea
                   <tr>
                     <td colSpan={COLUMNS} className={cn(TD_CLASS, '!pl-0 py-8 text-muted-foreground')}>
                       {t('empty')}{' '}
-                      <Link href="/settings/banking" className="inline-flex items-center gap-1.5 align-middle underline underline-offset-2">
-                        <PopularBankMarks />
+                      <Link href="/settings/banking" className="underline underline-offset-2">
                         {t('connect_bank')}
                       </Link>
                     </td>

@@ -7,7 +7,6 @@ import { ENABLED_EXTENSION_IDS } from '@/lib/extensions/_generated/enabled-exten
 import { Button } from '@/components/ui/button'
 import { useViewerLock } from '@/components/ui/viewer-lock'
 import { DestructiveConfirmDialog, useDestructiveConfirm } from '@/components/ui/destructive-confirm-dialog'
-import { SkatteverketMark } from '@/components/skatteverket/SkatteverketMark'
 import { ArrowTopRightOnSquareIcon, ExclamationCircleIcon } from '@/components/icons'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 
@@ -274,10 +273,7 @@ export function IncomeTaxSkatteverketStatus({ periodId }: { periodId: string }) 
           </Button>
           {failure?.connect && (
             <Button variant="ghost" asChild>
-              <Link href="/settings/skatteverket">
-                <SkatteverketMark />
-                {t('connect_action')}
-              </Link>
+              <Link href="/settings/skatteverket">{t('connect_action')}</Link>
             </Button>
           )}
         </div>

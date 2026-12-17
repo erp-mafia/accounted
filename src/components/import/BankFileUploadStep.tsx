@@ -89,18 +89,15 @@ export default function BankFileUploadStep({
   const [formatOverride, setFormatOverride] = useState<BankFileFormatId | undefined>(undefined)
 
   // A format named for a bank or a card platform shows its logo (bankLogoUrl), in
-  // the list and on the found file's badge; the rest keep an empty slot.
+  // the list and on the found file's badge; the rest show their name alone, so
+  // the closed picker never starts with an empty slot.
   const formatItem = (value: string, label: string, logoName: string = label) => {
     const logo = bankLogoUrl(logoName)
     return (
       <SelectItem key={value} value={value}>
         <span className="inline-flex items-center gap-2">
-          {logo ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img src={logo} alt="" className="h-4 w-4 shrink-0 rounded-sm bg-white object-contain" />
-          ) : (
-            <span className="h-4 w-4 shrink-0" aria-hidden="true" />
-          )}
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          {logo && <img src={logo} alt="" className="h-4 w-4 shrink-0 rounded-sm bg-white object-contain" />}
           {label}
         </span>
       </SelectItem>

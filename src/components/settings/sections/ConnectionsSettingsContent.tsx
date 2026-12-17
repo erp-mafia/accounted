@@ -36,7 +36,6 @@ import { useFeedConnector } from '@/lib/hooks/use-feed-connector'
 import { bankLogoUrl } from '@/lib/cash-accounts/bank-logos'
 import { PaymentProviderMark } from '@/components/payment-feeds/PaymentProviderMark'
 import { ImgLogo, LogoTile } from '@/components/settings/ConnectionLogo'
-import { PopularBankMarks } from '@/components/banks/PopularBankMarks'
 import { collectionsEntryShown, useCollectionsAvailability } from '@/components/collections/collections-client'
 import { GoogleMark } from '@/components/ui/provider-marks'
 import { HelpPopover } from '@/components/ui/help-popover'
@@ -523,7 +522,7 @@ export function ConnectionsSettingsContent() {
     const rows = bankConnections.rows ?? []
     if (rows.length === 0) {
       return row({
-        logo: <PopularBankMarks count={2} size={12} />,
+        logo: bankLandmark,
         name: t('bank'),
         help: t('bank_help'),
         state: t('not_connected'),
@@ -686,7 +685,7 @@ export function ConnectionsSettingsContent() {
             ? openPaymentsBankRows()
             : hasBanking &&
             row({
-              logo: bankLogo ? <ImgLogo src={bankLogo} /> : <PopularBankMarks count={2} size={12} />,
+              logo: bankLogo ? <ImgLogo src={bankLogo} /> : <BuildingLibraryIcon className="h-4 w-4 text-foreground" aria-hidden="true" />,
               name: t('bank'),
               help: t('bank_help'),
               state: status
