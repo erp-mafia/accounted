@@ -165,8 +165,11 @@ interface KivraContentMetadata {
   accounting?: unknown
 }
 
+/** Kivra's content type in the mailbox's words: an invoice, a letter, anything else other. */
 function documentKind(type: string | undefined): MailboxDocumentKind {
-  return type === 'invoice' ? 'invoice' : 'other'
+  if (type === 'invoice') return 'invoice'
+  if (type === 'letter') return 'letter'
+  return 'other'
 }
 
 export class KivraPartnerClient implements MailboxReceiver {

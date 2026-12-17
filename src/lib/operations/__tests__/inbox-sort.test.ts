@@ -279,7 +279,7 @@ describe('sortInboxItem: where and when it writes', () => {
         confidence: 'exact',
         target_supplier_invoice_id: INVOICE,
         linked_supplier_invoice_id: INVOICE,
-        rules_version: 3,
+        rules_version: 4,
       },
     })
     expect(JSON.stringify(event.payload)).not.toContain('Påhittad')
@@ -336,19 +336,37 @@ describe('sortInboxItem: where and when it writes', () => {
 })
 
 describe('the same reading through every door gets the same destination', () => {
-  // How each door files its item (lib/intake/sources.ts): the source, the channel stamp and the document's upload source.
+  // How each door files its item (lib/intake/sources.ts): the source, the channel stamp and the document's upload
+  // source. A digital mailbox stamps its own kind of the document too (mailbox_kind): 'other' says nothing more.
   const DOORS: Array<{ door: string; item: Row; document: Row }> = [
     { door: 'intake_email', item: { source: 'email', channel_context: null }, document: { upload_source: 'email' } },
     { door: 'mailbox (Gmail reader)', item: { source: 'mail_hunt', channel_context: { intake_source: 'mailbox' } }, document: { upload_source: 'mail_hunt' } },
+    {
+      door: 'mailbox (receipt hunt)',
+      item: { source: 'mail_hunt', channel_context: { channel: 'mail_hunt', mail_file_key: 'msg-1::att-1', receipt_identity: 'butik|1000' } },
+      document: { upload_source: 'mail_hunt' },
+    },
     { door: 'upload (.eml)', item: { source: 'upload', channel_context: { intake_source: 'upload' } }, document: { upload_source: 'file_upload' } },
     { door: 'whatsapp', item: { source: 'whatsapp', channel_context: { channel: 'whatsapp', caption: null } }, document: { upload_source: 'whatsapp' } },
     { door: 'partner_api', item: { source: 'upload', channel_context: { intake_source: 'partner_api' } }, document: { upload_source: 'api' } },
-    { door: 'kivra', item: { source: 'upload', channel_context: { intake_source: 'kivra' } }, document: { upload_source: 'kivra' } },
+    { door: 'kivra', item: { source: 'upload', channel_context: { intake_source: 'kivra', external_ref: 'k1', mailbox_kind: 'other' } }, document: { upload_source: 'api' } },
+    { door: 'billo', item: { source: 'upload', channel_context: { intake_source: 'billo', external_ref: 'b1', mailbox_kind: 'other' } }, document: { upload_source: 'api' } },
+    {
+      door: 'peppol',
+      item: { source: 'peppol', channel_context: { channel: 'peppol', peppol_document_type: 'Invoice', peppol_xml_document_id: 'doc-xml' } },
+      document: { upload_source: 'e_invoice' },
+    },
   ]
-  const READINGS: Array<{ name: string; reading: Row; document?: Row; expected: string }> = [
+  const READINGS: Array<{ name: string; reading: Row; document?: Row; credited?: boolean; expected: string }> = [
     { name: 'a supplier invoice', reading: item().extracted_data as Row, expected: 'inkommande purchase' },
     { name: 'an exact reminder', reading: reminderReading(), expected: 'link_invoice reminder_invoice_number' },
     { name: 'a reminder with a fee', reading: reminderReading({ lineItems: [{ description: 'Dröjsmålsränta' }] }), expected: 'inkommande reminder_with_fee' },
+    {
+      name: 'a credit note naming the invoice it credits',
+      reading: { documentKind: 'credit_note', invoice: { invoiceNumber: 'K-1', creditedInvoiceNumber: '1234' }, totals: { total: -1000 } },
+      credited: true,
+      expected: 'link_invoice credit_billing_reference',
+    },
     {
       name: 'a decision letter',
       reading: { documentKind: 'government_letter', supplier: { name: 'Skatteverket' } },
@@ -358,15 +376,51 @@ describe('the same reading through every door gets the same destination', () => 
     { name: 'an unshown letter', reading: { documentKind: 'government_letter', supplier: { name: 'Bolagsverket' } }, expected: 'inkommande unknown' },
   ]
 
-  it.each(READINGS.map((r) => [r.name, r] as const))('%s', async (_name, { reading, document, expected }) => {
+  const credited = {
+    supplier_invoice_id: INVOICE,
+    supplier_invoice_number: '1234',
+    arrival_number: 7,
+    supplier_id: SUPPLIER,
+    supplier_name: 'Påhittad Leverantör AB',
+    invoice_date: '2026-11-02',
+    status: 'registered',
+    currency: 'SEK',
+    total: 1000,
+  }
+
+  /** The destination and reason each door's item gets for the reading, the door's own stamp beside `extra`. */
+  async function throughEveryDoor(reading: Row, document: Row | undefined, extra: Row = {}): Promise<Record<string, string>> {
     const seen: Record<string, string> = {}
     for (const door of DOORS) {
       vi.mocked(lookupSupplierInvoiceDuplicates).mockResolvedValue({ number: registered(), reference: null })
-      const mock = db(item({ ...door.item, extracted_data: reading }), { file_name: 'underlag.pdf', doc_type: null, admission_state: null, ...door.document, ...document })
+      const context = { ...((door.item.channel_context as Row | null) ?? {}), ...extra }
+      const mock = db(item({ ...door.item, channel_context: Object.keys(context).length > 0 ? context : null, extracted_data: reading }), {
+        file_name: 'underlag.pdf',
+        doc_type: null,
+        admission_state: null,
+        ...door.document,
+        ...document,
+      })
       const outcome = await run(mock)
       seen[door.door] = outcome ? `${outcome.decision.destination} ${outcome.decision.reason}` : 'none'
     }
-    expect(seen).toEqual(Object.fromEntries(DOORS.map((d) => [d.door, expected])))
+    return seen
+  }
+
+  it.each(READINGS.map((r) => [r.name, r] as const))('%s', async (_name, { reading, document, credited: credits, expected }) => {
+    if (credits) {
+      vi.mocked(resolveInboxCreditTarget).mockResolvedValue({ status: 'matched', matched_on: 'invoice_number', invoice: credited, candidates: [credited], credit_total: 1000 })
+    }
+    expect(await throughEveryDoor(reading, document)).toEqual(Object.fromEntries(DOORS.map((d) => [d.door, expected])))
+  })
+
+  it("is the same for a letter a door said was one: a digital mailbox's word counts below the reading, whatever door carried it", async () => {
+    const letter = { documentKind: 'government_letter', supplier: { name: 'Bolagsverket' } }
+    expect(await throughEveryDoor(letter, undefined, { mailbox_kind: 'letter' })).toEqual(Object.fromEntries(DOORS.map((d) => [d.door, 'task authority_letter'])))
+    // Anything to book keeps it in Inkommande, the mailbox's word or not.
+    expect(await throughEveryDoor({ ...letter, totals: { total: 300 } }, undefined, { mailbox_kind: 'letter' })).toEqual(
+      Object.fromEntries(DOORS.map((d) => [d.door, 'inkommande bill_seen'])),
+    )
   })
 
   it("is the same for a person's own upload only where the person's place says so: it stays in Inkommande", async () => {

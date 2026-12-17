@@ -11,7 +11,8 @@
  * supplier card's registered invoice by number and OCR (duplicate-lookup.ts),
  * the credit target (credit-target.ts), the bank proposal stored on the item
  * (inbox-bank-match), Arkiv's type of the document, and whether a person
- * filed it by hand. sortReading decides; this module only writes the
+ * filed it by hand. What the door said the document is (a digital mailbox's
+ * own kind) is read from the item's channel_context (doorContextOf). sortReading decides; this module only writes the
  * decision on the item, filtered by company, and records it as
  * DocumentSorted in processing_history (codes, ids and the rules version,
  * never text).
@@ -40,6 +41,7 @@ import { isInflowSorterEnabled } from '@/lib/env/inflow-sorter-switch'
 import { intakeSourceForInboxItem, type IntakeSourceId } from '@/lib/intake/sources'
 import { LINK_BY_ITSELF_REASONS } from '@/lib/intake/sorted-place'
 import {
+  doorContextOf,
   putInUnderlagByAPerson,
   sortLookups,
   sortReading,
@@ -77,7 +79,7 @@ type ItemRow = BankMatchItemRow & {
   id: string
   document_id: string | null
   source: string | null
-  channel_context: { intake_source?: unknown; channel?: unknown } | null
+  channel_context: { intake_source?: unknown; channel?: unknown; mailbox_kind?: unknown } | null
   kind_hint: string | null
   extracted_data: Record<string, unknown> | null
   matched_supplier_id: string | null
@@ -121,7 +123,7 @@ function lookupInputOf(reading: SortableReading) {
 async function factsFor(supabase: SupabaseClient, companyId: string, item: ItemRow, document: DocumentRow | null): Promise<SortFacts> {
   const reading = item.extracted_data as SortableReading | null
   const supplierId = item.matched_supplier_id
-  const asks = sortLookups(reading, item.kind_hint)
+  const asks = sortLookups(reading, item.kind_hint, doorContextOf(item.channel_context))
   const [registeredInvoice, creditTarget] = await Promise.all([
     asks.registeredInvoice && supplierId && reading
       ? lookupSupplierInvoiceDuplicates(supabase, companyId, { supplierId, ...lookupInputOf(reading) })
@@ -202,8 +204,9 @@ function standsSo(item: ItemRow, decision: SortDecision, linkedTo: string | null
 
 /**
  * Sort an inbox item whose reading has landed or was corrected, and write the
- * decision on it: where it arrives (uploadAndExtract), and again where a
- * person corrects the reading or it is read again. Null when the company is
+ * decision on it: where it arrives (uploadAndExtract; the Peppol cron after
+ * its delivery and bank check; the receipt hunt after its insert), and again
+ * where a person corrects the reading or it is read again. Null when the company is
  * not switched on, the item is not there, something holds it (booked,
  * matched, taken by Arkiv), a person has decided its place (Ångra, Lägg i
  * Inkommande, Klar), or a read or the write failed. A decision the item
@@ -245,6 +248,7 @@ export async function sortInboxItem(
       door,
       reading: item.extracted_data as SortableReading | null,
       kindHint: item.kind_hint,
+      doorContext: doorContextOf(item.channel_context),
       facts: await factsFor(supabase, companyId, item, document),
     })
     const linkedTo = linkOf(decision)

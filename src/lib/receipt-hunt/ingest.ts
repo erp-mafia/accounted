@@ -18,7 +18,9 @@
  * the document-extraction extension, awaited inside uploadDocument: core
  * cannot run the inbox's own extraction ('invoice-inbox' owner), and unlike a
  * Peppol invoice ('none') a mail attachment carries no structured data. The
- * item stays source 'mail_hunt', with the provenance in channel_context.
+ * item stays source 'mail_hunt', with the provenance in channel_context. Once
+ * filed, the inflow sorter places it as it places what every other door files
+ * (sortInboxItem).
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { uploadDocument } from '@/lib/core/documents/document-service'
@@ -27,6 +29,7 @@ import { getMailSearchService, type MailCandidate } from '@/lib/mail-search/serv
 import { matchSupplierId, supplierIdentityFrom } from '@/lib/suppliers/match-supplier'
 import { createLogger } from '@/lib/logger'
 import { linkArrivalOutputs, recordArrival } from '@/lib/intake/arrivals'
+import { sortInboxItem } from '@/lib/operations/inbox-sort'
 
 const log = createLogger('receipt-hunt-ingest')
 
@@ -467,6 +470,13 @@ export async function ingestMailCandidate(
       }
 
       await recordHuntArrival(supabase, companyId, candidate, [{ position: index, documentId: document.id, inboxItemId }], notSaved)
+
+      // Where it belongs, from the reading the insert carried: the inflow
+      // sorter's decision columns only, for a company the switch is on for,
+      // as for what every other door files (lib/operations/inbox-sort.ts).
+      // The staged match to the hunted bank row is the matcher's, as before.
+      // Never throws.
+      await sortInboxItem(supabase, companyId, inboxItemId, log)
 
       return {
         documentId: document.id,

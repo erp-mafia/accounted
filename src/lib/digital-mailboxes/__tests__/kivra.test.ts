@@ -131,6 +131,18 @@ describe('KivraPartnerClient', () => {
     expect(calls.filter((c) => c.url.includes('?part=')).map((c) => c.url)).toEqual([`${BASE}/v3/partner/company/ck1/content/c1?part=1`])
   })
 
+  it("keeps Kivra's own word for a letter, and calls any other content other", async () => {
+    const kindOf = async (type: string | undefined) => {
+      responder = () => json({ key: 'c1', ...(type ? { type } : {}), subject: 'Brev', parts: [] })
+      const { document } = await new KivraPartnerClient(BASE, CLIENT).getDocument({ accountRef: 'ck1', mailboxRef: null }, 'c1')
+      return document.kind
+    }
+    expect(await kindOf('letter')).toBe('letter')
+    expect(await kindOf('invoice')).toBe('invoice')
+    expect(await kindOf('something_new')).toBe('other')
+    expect(await kindOf(undefined)).toBe('other')
+  })
+
   it('refuses a part whose sha256 does not match', async () => {
     responder = (url) =>
       url.includes('?part=1')

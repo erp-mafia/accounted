@@ -1,7 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { arkivSectionRollout, isArkivSectionEnabled } from '@/lib/arkiv/flag'
 import { resolveInboxKind, type InboxKindSource } from '@/lib/documents/inbox-kind'
-import { inboxSawABill, putInUnderlagByAPerson } from '@/lib/intake/sorter'
+import { inboxSawABill, leavesForDokument, putInUnderlagByAPerson } from '@/lib/intake/sorter'
 import { inboxSourceForIntake, intakeSourceFromUploadSource } from '@/lib/intake/sources'
 import { isInboxItemTaken, isOpenInboxItem, whereInboxItemFree, whereInboxItemOpen } from '@/lib/documents/inbox-item-state'
 import { carryReadingToQueuedItems } from '@/lib/documents/inbox-extraction/carry-to-queue'
@@ -31,8 +31,8 @@ export const VOUCHER_TYPES: ReadonlySet<string> = new Set(UNDERLAG_DOC_TYPES)
 
 /**
  * Whether the inbox reader saw a bill in it (inboxSawABill) and whether a person filed it by hand
- * (putInUnderlagByAPerson) are the inflow sorter's (lib/intake/sorter.ts): its content stage reads them for
- * Dokument as this routing does.
+ * (putInUnderlagByAPerson) are the inflow sorter's (lib/intake/sorter.ts), and so is the rule that moves an open
+ * item to Dokument (leavesForDokument): this routing asks it, and the sorter's content stage decides by it.
  */
 export { inboxSawABill, putInUnderlagByAPerson }
 
@@ -197,12 +197,18 @@ export async function routeClassifiedDocument(
     return 'queued'
   }
 
-  if (!isArkivSectionEnabled(input.companyId)) return 'left'
+  const dokumentSectionOpen = isArkivSectionEnabled(input.companyId)
+  if (!dokumentSectionOpen) return 'left'
   const waiting = items.filter(
     (i) =>
       isOpenInboxItem(i) &&
-      !inboxSawABill(i.extracted_data ?? d.extracted_data, input.docType) &&
-      (input.decidedBy === 'human' || !putInUnderlagByAPerson(i, d.upload_source)),
+      leavesForDokument({
+        reading: i.extracted_data ?? d.extracted_data,
+        docType: input.docType,
+        decidedBy: input.decidedBy ?? 'model',
+        personUpload: putInUnderlagByAPerson(i, d.upload_source),
+        dokumentSectionOpen,
+      }) !== null,
   )
   if (waiting.length === 0) return 'left'
   const { error } = await supabase
@@ -269,10 +275,16 @@ export async function routeStaleQueueItems(supabase: SupabaseClient): Promise<nu
   for (const r of rows) {
     const doc = Array.isArray(r.document_attachments) ? r.document_attachments[0] : r.document_attachments
     if (!doc?.doc_type || doc.admission_state !== 'admitted' || VOUCHER_TYPES.has(doc.doc_type)) continue
-    if (inboxSawABill(r.extracted_data, doc.doc_type)) continue
-    // The catch-up cannot tell who typed the document: a person's own upload is left to the live route, which moves
-    // it on a person's type only.
-    if (putInUnderlagByAPerson(r, doc.upload_source)) continue
+    // The catch-up cannot tell who typed the document: read as the model's, so a person's own upload is left to the
+    // live route, which moves it on a person's type only. The query holds the companies that see the section.
+    const leaves = leavesForDokument({
+      reading: r.extracted_data,
+      docType: doc.doc_type,
+      decidedBy: 'model',
+      personUpload: putInUnderlagByAPerson(r, doc.upload_source),
+      dokumentSectionOpen: true,
+    })
+    if (!leaves) continue
     byType.set(doc.doc_type, [...(byType.get(doc.doc_type) ?? []), r.id])
   }
   let routed = 0

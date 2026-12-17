@@ -12,8 +12,10 @@ import type { RegisteredSupplierInvoice } from '@/lib/supplier-invoices/duplicat
 import {
   SORT_DESTINATIONS,
   SORT_REASONS,
+  doorContextOf,
   documentRoleOf,
   inboxSawABill,
+  leavesForDokument,
   looksLikeReceipt,
   sortEnvelope,
   sortReading,
@@ -409,6 +411,24 @@ describe('sortReading: task', () => {
     expect(sort({ documentKind: 'other' }, {}, { door: 'kivra' })).toMatchObject({ destination: 'inkommande' })
   })
 
+  it("takes a digital mailbox's word that it is a letter as the role the reading did not name, for any door", () => {
+    const said = { doorContext: doorContextOf({ intake_source: 'kivra', mailbox_kind: 'letter' }) }
+    const authority = { documentKind: 'government_letter', supplier: { name: 'Skatteverket' } }
+    for (const door of ['kivra', 'billo', 'intake_email', 'mailbox', 'peppol'] as const) {
+      expect(sort(authority, {}, { ...said, door })).toEqual({ destination: 'task', reason: 'authority_letter', confidence: 'likely' })
+    }
+    // Below the reading: a role the reading names wins, and a letter's role never fits another kind.
+    expect(sort({ ...authority, documentRole: 'notice' }, {}, said)).toMatchObject({ destination: 'task', reason: 'authority_letter' })
+    expect(sort({ documentKind: 'other' }, {}, said)).toMatchObject({ destination: 'inkommande', reason: 'unknown' })
+    expect(sort({ documentKind: 'supplier_invoice', totals: { total: 990 } }, {}, said)).toMatchObject({ destination: 'inkommande', reason: 'purchase' })
+    // A mailbox's bill stays in Inkommande: anything to book keeps a letter there too.
+    expect(sort({ ...authority, invoice: { dueDate: '2026-12-12' } }, {}, said)).toMatchObject({ destination: 'inkommande' })
+    expect(sort({ ...authority, totals: { total: 86 } }, {}, said)).toMatchObject({ destination: 'inkommande', reason: 'bill_seen' })
+    // The other kinds a mailbox names say nothing more than the kind hint does.
+    for (const mailbox_kind of ['invoice', 'receipt', 'other', null, undefined]) expect(doorContextOf({ mailbox_kind })).toBeNull()
+    expect(doorContextOf(null)).toBeNull()
+  })
+
   it('keeps a letter with anything a booking could use in Inkommande', () => {
     const letter = { documentKind: 'government_letter', documentRole: 'letter' }
     for (const total of [86, -86, '420']) {
@@ -502,6 +522,24 @@ describe('sortReading: dokument', () => {
   })
 })
 
+describe('leavesForDokument: the one rule Arkiv routing and sortReading move a record by', () => {
+  const record = { reading: { documentKind: 'other' }, docType: 'minutes.board', personUpload: false, dokumentSectionOpen: true }
+
+  it("names whose type moved it, and keeps a person's own upload for a person's type", () => {
+    expect(leavesForDokument({ ...record, decidedBy: 'model' })).toBe('arkiv_type')
+    expect(leavesForDokument({ ...record, decidedBy: 'human' })).toBe('person_arkiv_type')
+    expect(leavesForDokument({ ...record, decidedBy: 'model', personUpload: true })).toBeNull()
+    expect(leavesForDokument({ ...record, decidedBy: 'human', personUpload: true })).toBe('person_arkiv_type')
+  })
+
+  it('moves nothing for a company without the section, or where the inbox reader saw a bill; an unread item moves', () => {
+    expect(leavesForDokument({ ...record, decidedBy: 'human', dokumentSectionOpen: false })).toBeNull()
+    expect(leavesForDokument({ ...record, decidedBy: 'human', reading: { documentKind: 'receipt' } })).toBeNull()
+    expect(leavesForDokument({ ...record, decidedBy: 'model', reading: { documentKind: 'other', totals: { total: 5 } }, docType: 'other' })).toBeNull()
+    expect(leavesForDokument({ ...record, decidedBy: 'model', reading: null })).toBe('arkiv_type')
+  })
+})
+
 describe("sortReading: a person's own upload", () => {
   const person: SortFacts = { personUpload: true }
 
@@ -537,6 +575,15 @@ describe('documentRoleOf', () => {
     expect(documentRoleOf({ lineItems: [{ description: 'Påminnelseavgift' }] }, 'receipt')).toBeNull()
     expect(documentRoleOf({ lineItems: [{ description: 'Dröjsmålsränta' }] }, 'supplier_invoice')).toBeNull()
     expect(documentRoleOf({}, 'supplier_invoice')).toBeNull()
+  })
+
+  it("takes the door's role only where the reading names none, and only when it fits the kind", () => {
+    expect(documentRoleOf({}, 'government_letter', 'letter')).toBe('letter')
+    expect(documentRoleOf({}, 'other', 'letter')).toBe('letter')
+    expect(documentRoleOf({ documentRole: 'notice' }, 'government_letter', 'letter')).toBe('notice')
+    expect(documentRoleOf({ documentRole: 'invoice' }, 'government_letter', 'letter')).toBeNull()
+    expect(documentRoleOf({}, 'supplier_invoice', 'letter')).toBeNull()
+    expect(documentRoleOf({}, null, 'letter')).toBeNull()
   })
 })
 

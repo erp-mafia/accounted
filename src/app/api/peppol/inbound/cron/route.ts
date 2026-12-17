@@ -13,6 +13,7 @@ import {
   withdrawRevokedPeppolRegistrations,
 } from '@/lib/invoices/peppol-registration'
 import { proposeBankMatchForInboxItem } from '@/lib/operations/inbox-bank-match'
+import { sortInboxItem } from '@/lib/operations/inbox-sort'
 import {
   getPeppolTransport,
   getPeppolTransportAvailability,
@@ -171,9 +172,16 @@ export const GET = withCronContext('cron.peppol_inbound', async (_request, ctx) 
 
   // Each delivered e-invoice is checked against the bank at once (match on
   // arrival): a payment already in the bank becomes a proposal on the item.
+  // Then the inflow sorter places it, from the UBL reading and that proposal,
+  // as it places what every other door files (lib/operations/inbox-sort.ts):
+  // the decision columns only, for a company the switch is on for, a credit
+  // note linked to the invoice its billing reference names. Never throws.
   const deliver = async (delivery: Parameters<typeof deliverPeppolDocumentToInbox>[1]) => {
     const delivered = await deliverPeppolDocumentToInbox(service, delivery)
-    if (delivered.inboxItemId) await proposeBankMatchForInboxItem(service, delivery.companyId, delivered.inboxItemId, ctx.log)
+    if (delivered.inboxItemId) {
+      await proposeBankMatchForInboxItem(service, delivery.companyId, delivered.inboxItemId, ctx.log)
+      await sortInboxItem(service, delivery.companyId, delivered.inboxItemId, ctx.log)
+    }
     return delivered
   }
   const summary = await syncInboundPeppolDocuments({

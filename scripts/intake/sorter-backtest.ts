@@ -44,6 +44,7 @@ import { setCompanyFeatureRows } from '@/lib/company-features/rollout'
 import { isDocType, UNDERLAG_DOC_TYPES } from '@/lib/documents/classify/taxonomy'
 import { isBankMatchEvidenceLevel } from '@/lib/documents/inbox-bank-match'
 import {
+  doorContextOf,
   putInUnderlagByAPerson,
   sortableKind,
   sortLookups,
@@ -70,7 +71,7 @@ export interface BacktestItem {
   id: string
   created_at: string
   source: string | null
-  channel_context: { intake_source?: unknown; channel?: unknown } | null
+  channel_context: { intake_source?: unknown; channel?: unknown; mailbox_kind?: unknown } | null
   kind_hint: string | null
   extracted_data: Record<string, unknown> | null
   document_id: string | null
@@ -137,6 +138,7 @@ export function sortInputOf(
     }),
     reading: item.extracted_data as SortableReading | null,
     kindHint: item.kind_hint,
+    doorContext: doorContextOf(item.channel_context),
     facts: {
       personUpload: putInUnderlagByAPerson(item, document?.upload_source),
       supplierId: item.matched_supplier_id,
@@ -155,7 +157,7 @@ export function sortInputOf(
 /** Which lookups the sorter would ask for an item: only those its rules read. */
 export function lookupsFor(item: BacktestItem): { registeredInvoice: boolean; creditTarget: boolean } {
   if (!item.matched_supplier_id) return { registeredInvoice: false, creditTarget: false }
-  return sortLookups(item.extracted_data as SortableReading | null, item.kind_hint)
+  return sortLookups(item.extracted_data as SortableReading | null, item.kind_hint, doorContextOf(item.channel_context))
 }
 
 type Matrix = Record<SortDestination, Record<Outcome, number>>
