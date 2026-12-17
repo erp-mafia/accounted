@@ -12913,6 +12913,8 @@
     "dialog_duplicate_cancel": "Avbryt",
     "dialog_duplicate_body_skattekonto": "Skattekontot har redan bokfört den här skatten: {amount} på {taxAccount} samma månad. Bokförs betalningen också mot {taxAccount} blir skatten bokförd två gånger.",
     "dialog_duplicate_help_skattekonto": "En betalning till Skatteverket bokförs mot skattekontot ({skattekontoAccount}). Skatten bokförs när den dras på skattekontot. Avbryt och bokför betalningen mot {skattekontoAccount} i stället. Bokför ändå bara om betalningen gäller en annan skatt.",
+    "dialog_duplicate_body_skattekonto_payment": "Betalningen på {amount} är redan bokförd mot Skatteverket, på bankkonto {bankAccount}. Den här bankraden ligger på ett annat konto.",
+    "dialog_duplicate_help_skattekonto_payment": "En betalning som bokförs från skattekontot hamnar på företagets primära bankkonto. Är det samma betalning: rätta bankkontot på verifikatet till det som den här bankraden ligger på och koppla sedan raden till verifikatet. Bokför ändå bara om det är två olika betalningar.",
     "dialog_batch_duplicate_title": "Möjliga dubbletter",
     "dialog_batch_duplicate_body": "{count, plural, one {1 av de valda transaktionerna ser redan ut att vara bokförd: det finns ett verifikat med samma belopp och samma eller närliggande datum.} other {# av de valda transaktionerna ser redan ut att vara bokförda: det finns verifikat med samma belopp och samma eller närliggande datum.}} Granska dem nedan. Bokför alla ändå om det är separata händelser, eller avbryt och hantera dem en och en i listan, där du också kan matcha mot verifikatet eller ignorera raden.",
     "dialog_batch_duplicate_col_date": "Datum",
