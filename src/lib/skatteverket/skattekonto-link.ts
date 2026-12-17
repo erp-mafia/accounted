@@ -4,7 +4,7 @@ import { RULE_LINK_BASES, isRuleLinkBasis } from '@/lib/links/link-basis'
 import { linkBasisColumnsFor, type LinkBasisInput } from '@/lib/links/stamp'
 import { roundOre } from '@/lib/money'
 import { formatCurrency } from '@/lib/utils'
-import { resolveSkattekontoAccount, type SkattekontoLedgerAccount } from './skattekonto-account'
+import { SKATTEKONTO_LEDGER_ACCOUNTS, resolveSkattekontoAccount, type SkattekontoLedgerAccount } from './skattekonto-account'
 import { KRONOFOGDEN_ROW_REFUSAL, isKronofogdenOnlyRow } from './skattekonto-open-rows'
 
 /**
@@ -621,28 +621,47 @@ export async function unlinkSkattekontoRow(
 }
 
 /**
- * Let go of the links a rule made (the sync's own, skattekonto-exact-links.ts)
- * to verifikat that have been reversed: the rows are open work again. A link a
- * person made is left to a person. The reconciliation flags it, and Koppla
- * bort also undoes the settlement it may carry
- * (lib/reconciliation/skattekonto-split.ts). Clearing the basis in the same
- * write says that nobody took the link off, so the row is not marked and may
- * be linked by the rule again (trigger skattekonto_transactions_link_ends).
- * Written by verifikat, so a row a correction moved meanwhile stays. Throws on
- * a failed write.
+ * A link ends with its verifikat: let go of the rows linked to verifikat that
+ * have been reversed, whoever linked them, so they are open work again. Left
+ * in place, such a row reads as booked while nothing in the books holds it.
+ *
+ * A row split over several verifikat stays: the rest of it is a settlement
+ * between verifikat on the skattekonto account that only Koppla bort undoes
+ * (lib/reconciliation/skattekonto-split.ts). The reconciliation flags it.
+ *
+ * Evidence written along with the cleared pointer says that nobody took the
+ * link off, so the row is not marked and the sync may link it again (trigger
+ * skattekonto_transactions_link_ends, which stores neither). Written by
+ * verifikat, so a row a correction moved meanwhile stays. Throws on a failed
+ * read or write.
  */
-export async function releaseRuleLinks(
+export async function releaseLinksToReversed(
   supabase: SupabaseClient,
   companyId: string,
   reversedEntryIds: string[],
+  /** Only the links the sync made by itself (link_basis rule_*). */
+  options: { madeByRule?: boolean } = {},
 ): Promise<void> {
-  const { error } = await supabase
-    .from('skattekonto_transactions')
-    .update({ journal_entry_id: null, link_basis: null, link_evidence: null })
+  const failed = 'Kunde inte släppa kopplingen till det makulerade verifikatet'
+  const { data: splits, error: splitsError } = await supabase
+    .from('account_reconciliation_settlements')
+    .select('journal_entry_id')
     .eq('company_id', companyId)
-    .in('link_basis', [...RULE_LINK_BASES])
     .in('journal_entry_id', reversedEntryIds)
-  if (error) throw dbError(error, 'Kunde inte släppa kopplingen till det makulerade verifikatet')
+    .in('account_number', [...SKATTEKONTO_LEDGER_ACCOUNTS])
+    .is('undone_at', null)
+  if (splitsError) throw dbError(splitsError, failed)
+  const split = new Set(((splits ?? []) as Array<{ journal_entry_id: string }>).map((s) => s.journal_entry_id))
+  const ended = reversedEntryIds.filter((id) => !split.has(id))
+  if (ended.length === 0) return
+  let release = supabase
+    .from('skattekonto_transactions')
+    .update({ journal_entry_id: null, link_basis: null, link_evidence: { ended_with: 'verifikat' } })
+    .eq('company_id', companyId)
+    .in('journal_entry_id', ended)
+  if (options.madeByRule) release = release.in('link_basis', [...RULE_LINK_BASES])
+  const { error } = await release
+  if (error) throw dbError(error, failed)
 }
 
 /**

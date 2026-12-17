@@ -4,7 +4,7 @@ import { committedActorKind } from '@/lib/bookkeeping/voucher-actor'
 import { createLogger } from '@/lib/logger'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import type { SkattekontoLedgerAccount } from '@/lib/skatteverket/skattekonto-account'
-import { linkExactSkattekontoMatches, releaseReversedExactLinks, type ExactLink } from './skattekonto-exact-links'
+import { linkExactSkattekontoMatches, releaseReversedLinks, type ExactLink } from './skattekonto-exact-links'
 import { matchOpenRows } from './skattekonto-match'
 
 const log = createLogger('skattekonto-proposals')
@@ -53,7 +53,7 @@ export async function refreshSkattekontoProposals(
   const zero: RefreshProposalsResult = { considered: 0, proposed: 0, cleared: 0, unchanged: 0, linked: [] }
   const mayLink = committedActorKind(getActor()?.type) !== 'agent'
   // First, so the rows are open again when they are read below.
-  if (mayLink) await releaseReversedExactLinks(supabase, companyId)
+  if (mayLink) await releaseReversedLinks(supabase, companyId)
   let rows: OpenRow[]
   try {
     rows = await fetchAllRows<OpenRow>(

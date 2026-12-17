@@ -1,5 +1,4 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { RULE_LINK_BASES } from '@/lib/links/link-basis'
 import { createQueuedMockSupabase } from '@/tests/helpers'
 
 const linkMock = vi.fn()
@@ -16,7 +15,7 @@ vi.mock('@/lib/company/skattekonto-in-books', async (original) => ({
 import {
   exactPairs,
   linkExactSkattekontoMatches,
-  releaseReversedExactLinks,
+  releaseReversedLinks,
   withoutRivalRows,
   type ExactLinkRow,
 } from '../lib/skattekonto-exact-links'
@@ -281,34 +280,84 @@ describe('linkExactSkattekontoMatches', () => {
   })
 })
 
-describe('releaseReversedExactLinks', () => {
-  it("lets go of the sync's own links to reversed verifikat, by verifikat, and of no other", async () => {
+describe('releaseReversedLinks', () => {
+  const DAY = 24 * 3600 * 1000
+  /** Rows on verifikat reversed so many days ago, linked by a person unless said otherwise. */
+  const on = (id: string, daysAgo = 4, link_basis: string | null = null) => ({
+    id: `row-${id}`,
+    journal_entry_id: id,
+    link_basis,
+    entry: { updated_at: new Date(Date.now() - daysAgo * DAY).toISOString() },
+  })
+  const dead = (...ids: string[]) => ({ data: ids.map((id) => on(id)) })
+
+  it('lets go of every link to a reversed verifikat, by verifikat, whoever made it', async () => {
     const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
-    enqueue({ data: [{ id: 'r', journal_entry_id: 'E' }, { id: 's', journal_entry_id: 'F' }] })
+    enqueue(dead('E', 'F'))
+    enqueue({ data: [] }) // no split
     enqueue({ data: null })
-    await releaseReversedExactLinks(supabase as never, COMPANY)
-    expect(findCalls('skattekonto_transactions', 'update')).toEqual([[{ journal_entry_id: null, link_basis: null, link_evidence: null }]])
+    await releaseReversedLinks(supabase as never, COMPANY)
+    // The evidence tells the database that the link ended with its verifikat.
+    expect(findCalls('skattekonto_transactions', 'update')).toEqual([
+      [{ journal_entry_id: null, link_basis: null, link_evidence: { ended_with: 'verifikat' } }],
+    ])
     const eqs = findCalls('skattekonto_transactions', 'eq')
     expect(eqs).toContainEqual(['entry.status', 'reversed'])
     expect(eqs.filter(([column]) => column === 'company_id')).toHaveLength(2)
+    expect(findCalls('skattekonto_transactions', 'in')).toEqual([['journal_entry_id', ['E', 'F']]])
+  })
+
+  it("gives a person's link three days, so an accidental storno can be undone with it in place", async () => {
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    enqueue({ data: [on('A', 2.9), on('B', 3.1), on('C', 0, 'rule_amount_date'), on('D', 0, 'user_confirmed')] })
+    for (let i = 0; i < 2; i++) {
+      enqueue({ data: [] })
+      enqueue({ data: null })
+    }
+    await releaseReversedLinks(supabase as never, COMPANY)
     expect(findCalls('skattekonto_transactions', 'in')).toEqual([
-      ['link_basis', [...RULE_LINK_BASES]],
-      ['link_basis', [...RULE_LINK_BASES]],
-      ['journal_entry_id', ['E', 'F']],
+      ['journal_entry_id', ['B']],
+      // Within the days only what the rule linked, should a person's row share the verifikat.
+      ['journal_entry_id', ['C']],
+      ['link_basis', ['rule_ocr_reference', 'rule_amount_date', 'rule_counterparty']],
     ])
+  })
+
+  it('leaves a row split over several verifikat to Koppla bort, which undoes the rest of it too', async () => {
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    enqueue(dead('E', 'F'))
+    enqueue({ data: [{ journal_entry_id: 'E' }] })
+    enqueue({ data: null })
+    await releaseReversedLinks(supabase as never, COMPANY)
+    expect(findCalls('account_reconciliation_settlements', 'eq')).toEqual([['company_id', COMPANY]])
+    expect(findCalls('account_reconciliation_settlements', 'is')).toEqual([['undone_at', null]])
+    // A settlement on a bank account is no split of the row.
+    expect(findCalls('account_reconciliation_settlements', 'in')).toContainEqual(['account_number', ['1630', '2012']])
+    expect(findCalls('skattekonto_transactions', 'in')).toEqual([['journal_entry_id', ['F']]])
+  })
+
+  it('writes nothing when only splits are left, or when they cannot be read', async () => {
+    for (const splits of [{ data: [{ journal_entry_id: 'E' }] }, { error: { message: 'boom' } }]) {
+      const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+      enqueue(dead('E'))
+      enqueue(splits)
+      await expect(releaseReversedLinks(supabase as never, COMPANY)).resolves.toBeUndefined()
+      expect(findCalls('skattekonto_transactions', 'update')).toEqual([])
+    }
   })
 
   it('writes nothing when every verifikat stands', async () => {
     const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
     enqueue({ data: [] })
-    await releaseReversedExactLinks(supabase as never, COMPANY)
+    await releaseReversedLinks(supabase as never, COMPANY)
     expect(findCalls('skattekonto_transactions', 'update')).toEqual([])
   })
 
   it.each(['read', 'write'])('never throws when the %s fails', async (which) => {
     const { supabase, enqueue } = createQueuedMockSupabase()
-    enqueue(which === 'read' ? { error: { message: 'boom' } } : { data: [{ id: 'r', journal_entry_id: 'E' }] })
+    enqueue(which === 'read' ? { error: { message: 'boom' } } : dead('E'))
+    enqueue({ data: [] })
     enqueue({ error: { message: 'boom' } })
-    await expect(releaseReversedExactLinks(supabase as never, COMPANY)).resolves.toBeUndefined()
+    await expect(releaseReversedLinks(supabase as never, COMPANY)).resolves.toBeUndefined()
   })
 })
