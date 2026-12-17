@@ -33,7 +33,11 @@ function setUp(card: Record<string, unknown>) {
     // Kontantmetoden: no registration verifikat, so the test stays on the payee.
     company_settings: { data: makeCompanySettings({ accounting_method: 'cash' }) },
     'rpc:get_next_arrival_number': { data: 42 },
-    supplier_invoices: { data: { id: 'invoice-1', status: 'registered', registration_journal_entry_id: null } },
+    supplier_invoices: (chain) =>
+      // The list of the supplier's paid invoices: it was never paid.
+      chain.some((call) => call.method === 'in' && call.args[0] === 'status')
+        ? { data: [] }
+        : { data: { id: 'invoice-1', status: 'registered', registration_journal_entry_id: null } },
     supplier_invoice_items: { data: [{ id: 'line-1', sort_order: 0 }] },
   })
 }

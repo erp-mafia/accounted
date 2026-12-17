@@ -16,6 +16,7 @@ import { bookLimitedDeduction, type LimitedDeductionRow } from '@/lib/supplier-i
 import { stagedConversion } from '@/lib/operations/inbox-convert'
 import { getStructuredError } from '@/lib/errors/get-structured-error'
 import { SI_CREATE_INVALID_INPUT_REASONS } from '@/lib/errors/structured-errors'
+import { createTableMockSupabase } from '@/tests/helpers'
 import type { SupplierInvoice, SupplierInvoiceItem } from '@/types'
 
 vi.mock('@/lib/currency/riksbanken', () => ({
@@ -200,6 +201,8 @@ function makeMock(opts: {
     from: vi.fn().mockImplementation((table: string) => {
       if (table === 'invoice_inbox_items') return inboxChain()
       if (table === 'suppliers') return supplierChain()
+      // Asked whether the supplier was paid before: it never was.
+      if (table === 'supplier_invoices') return createTableMockSupabase({ supplier_invoices: { data: [] } }).supabase.from(table)
       if (table === 'pending_operations') return pendingChain()
       // The settings row every company has (accounting_method is NOT NULL):
       // faktureringsmetoden, VAT-registered, unless the test says otherwise.
