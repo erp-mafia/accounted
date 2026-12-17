@@ -53,6 +53,20 @@ export function needsSeveralRuns(
 }
 
 /**
+ * True when the year picker is shown. A single source year needs no picker,
+ * except after a preview that stopped at a request limit (sieTooLarge): the
+ * preview reserves time for its own answer, so a year it could not read may
+ * still fit /sie-data, and the person must be able to tick it and let that
+ * request decide.
+ */
+export function showsYearPicker(
+  sourceYears: readonly SelectableFiscalYear[],
+  limited = false,
+): boolean {
+  return sourceYears.length > 1 || (limited && sourceYears.length > 0)
+}
+
+/**
  * The years ticked when the picker opens, oldest first. A source that fits in
  * one run keeps the preview's default window (the newest three). A longer
  * history starts from the oldest years the books do not hold yet, at most
