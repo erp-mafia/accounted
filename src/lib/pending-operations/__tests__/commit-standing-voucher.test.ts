@@ -55,7 +55,7 @@ describe('commitPendingOperation: a verifikat that stands without its bank row',
     const items = ['11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222']
     bulk.mockResolvedValue({
       booked: [{ item_id: items[0], transaction_id: 'tx-1', journal_entry_id: 'je-booked' }],
-      skipped: [{ item_id: items[1], reason: 'error', detail: 'Verifikation A19 är bokförd.', standing_journal_entry_id: 'je-stands' }],
+      skipped: [{ item_id: 'x', reason: 'already_booked' }, { item_id: items[1], reason: 'error', detail: 'Verifikation A19 är bokförd.', standing_journal_entry_id: 'je-stands' }],
     })
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: { id: 'op-1', updated_at: '2026-12-14T10:00:00Z' }, error: null }) // the claim
@@ -68,7 +68,7 @@ describe('commitPendingOperation: a verifikat that stands without its bank row',
 
     expect(result).toMatchObject({
       operation_status: 'failed_partial',
-      error: '1 av 2 underlag bokfördes. Verifikation A19 är bokförd.',
+      error: '1 av 2 underlag bokfördes. Verifikation A19 är bokförd. Överhoppade underlag: 1.',
       data: { posted_ids: { not_linked_1: 'je-stands', booked_1: 'je-booked' } },
     })
   })

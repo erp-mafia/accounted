@@ -6862,9 +6862,17 @@ async function commitBulkBookInboxItems(
   // beside what it booked.
   const standing = skipped.filter((item) => item.standing_journal_entry_id)
   if (standing.length > 0) {
-    const reasons = new Set(skipped.map((item) => item.detail ?? item.reason))
+    // Sentences for a person: an ordinary skip counts by number, and its own
+    // text follows when it has one. Never the bare reason, which is a code.
+    const ordinary = skipped.filter((item) => !item.standing_journal_entry_id)
+    const sentences = [
+      `${booked.length} av ${parsed.data.item_ids.length} underlag bokfördes.`,
+      ...standing.map((item) => item.detail),
+      ...(ordinary.length > 0 ? [`Överhoppade underlag: ${ordinary.length}.`] : []),
+      ...new Set(ordinary.flatMap((item) => (item.detail ? [item.detail] : []))),
+    ]
     return {
-      error: [`${booked.length} av ${parsed.data.item_ids.length} underlag bokfördes.`, ...reasons].join(' '),
+      error: sentences.join(' '),
       errorCode: 'VOUCHER_POSTED_NOT_LINKED',
       status: 409,
       partialPostedIds: Object.fromEntries([
