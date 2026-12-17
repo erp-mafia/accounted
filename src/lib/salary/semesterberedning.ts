@@ -508,11 +508,14 @@ export async function previewVacationYearClose(
 
   // The company's day-value convention (calculation-policy.ts), read last:
   // it only prices the days counted above.
-  const { data: policyRow } = await supabase
+  const { data: policyRow, error: policyError } = await supabase
     .from('company_settings')
     .select('salary_calculation_policy')
     .eq('company_id', companyId)
     .maybeSingle()
+  // Priced by the default convention instead, the close would book the
+  // difference between the two as drift on 2920 and 2940.
+  if (policyError) return { ok: false, code: 'INTERNAL_ERROR', details: { message: policyError.message } }
   const dayValuePolicy = vacationDayValuePolicyFrom(
     (policyRow as { salary_calculation_policy?: unknown } | null)?.salary_calculation_policy,
   )

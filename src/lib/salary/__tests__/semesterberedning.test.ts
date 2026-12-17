@@ -103,6 +103,7 @@ function queuePreview(over: {
   roster?: Array<Record<string, unknown>>
   payslips?: Array<Record<string, unknown>>
   policy?: { salary_calculation_policy: Record<string, unknown> } | null
+  policyError?: { code: string; message: string }
 } = {}) {
   mock.enqueue({ data: over.closure ?? null }) // vacation_year_closures check
   mock.enqueue({ data: over.roster ?? [ROSTER_ROW] }) // roster
@@ -110,7 +111,7 @@ function queuePreview(over: {
   mock.enqueue({ data: over.opening ?? [] }) // employee_opening_balances (advance pool)
   mock.enqueue({ data: over.payslips ?? [] }) // salary_run_employees (rörliga lönedelar)
   mock.enqueue({ data: { id: 'fp-2025', period_start: '2025-01-01', period_end: '2025-12-31' } }) // fiscal period
-  mock.enqueue({ data: over.policy ?? null }) // company_settings.salary_calculation_policy (day value)
+  mock.enqueue({ data: over.policy ?? null, error: over.policyError ?? null }) // company_settings.salary_calculation_policy (day value)
 }
 
 describe('previewVacationYearClose: beredning math', () => {
@@ -167,6 +168,18 @@ describe('previewVacationYearClose: beredning math', () => {
     const row = result.data.rows[0]
     expect(row.expiring_days).toBe(3)
     expect(row.saved_days_after).toEqual({ '2022': 2 })
+  })
+
+  // Priced by the default convention, the close booked the difference as drift.
+  it('closes nothing when the day-value convention could not be read', async () => {
+    mockCreateJournalEntry.mockResolvedValue({ id: 'je-adjust-1' })
+    queuePreview({ policyError: { code: '57014', message: 'canceling statement due to statement timeout' } })
+
+    const result = await commitVacationYearClose(supabase, COMPANY_ID, 'user-1', '2025-01-01', { bookAdjustment: true })
+
+    expect(result).toMatchObject({ ok: false, code: 'INTERNAL_ERROR' })
+    expect(mock.findCall('vacation_year_closures', 'insert')).toBeUndefined()
+    expect(mockCreateJournalEntry).not.toHaveBeenCalled()
   })
 
   it('computes the SEK drift against the booked 2920/2940', async () => {

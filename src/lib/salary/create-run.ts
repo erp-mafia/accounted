@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { resolveDefaultSeriesForSource } from '@/lib/bookkeeping/voucher-series-resolver'
+import { dbError } from '@/lib/errors/db-error'
 import { eventBus } from '@/lib/events'
 import { createLogger } from '@/lib/logger'
 import { degreeAdjustedMonthlySalary } from './work-schedule'
@@ -223,13 +224,16 @@ export async function createSalaryRunWithEmployees(
 
   let employeeCount = 0
   try {
-    const { data: employees } = params.seedEmployees === false
-      ? { data: [] }
+    const { data: employees, error: employeesError } = params.seedEmployees === false
+      ? { data: [], error: null }
       : await supabase
           .from('employees')
           .select('*')
           .eq('company_id', companyId)
           .eq('is_active', true)
+    // Unread is not "no employees": the run would be created empty, and an
+    // empty run can be approved and filed as a nolldeklaration.
+    if (employeesError) throw dbError(employeesError, 'Employees read failed')
 
     // Pay period bounds (inclusive): used to skip employees whose employment
     // does not overlap the run. employment_start is NOT NULL on employees;
