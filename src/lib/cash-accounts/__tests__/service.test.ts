@@ -26,6 +26,7 @@ import {
 import { pickKeeper } from '../twins'
 import { defaultLedgerForCurrency } from '../ledger-slots'
 import { allocateLedgers, ledgerClaims } from '@/lib/onboarding-books/ledger'
+import { createQueuedMockSupabase } from '@/tests/helpers'
 
 type CashRow = {
   ledger_account: string
@@ -1033,15 +1034,33 @@ describe('ensureManualCashAccount', () => {
       expect(stub.inserted).toHaveLength(0)
     })
 
-    it('leaves a disabled account a bank connection holds alone: that flag is the connection\'s', async () => {
-      const stub: ManualStub = {
-        lookup: { data: { id: 'ca-1', currency: 'SEK', enabled: false, bank_connection_id: 'conn-1' } },
-        inserted: [],
-        lookupCount: 0,
-      }
-      const id = await ensureManualCashAccount(makeManualSupabase(stub), 'c1', '1930', 'SEK')
-      expect(id).toBe('ca-1')
-      expect(stub.updated ?? []).toHaveLength(0)
+    // That flag is the connection's while one holds the account. A revoked one
+    // holds nothing: left off, the rows landed on a hidden account.
+    it.each([
+      ['active', false],
+      ['expired', false],
+      ['revoked', true],
+    ])('a disabled account whose connection is %s: back on = %s', async (status, on) => {
+      const { supabase, enqueueMany, findCalls } = createQueuedMockSupabase()
+      enqueueMany([
+        { data: { id: 'ca-1', currency: 'SEK', enabled: false, bank_connection_id: 'conn-1' } },
+        { data: [{ id: 'conn-1', status }] },
+        { data: [{ id: 'ca-1' }] },
+      ])
+      expect(await ensureManualCashAccount(supabase as never, 'c1', '1930', 'SEK')).toBe('ca-1')
+      expect(findCalls('cash_accounts', 'update')).toEqual(on ? [[{ enabled: true }]] : [])
+      // Only while it is still that connection's: a new one may have claimed it.
+      expect(findCalls('cash_accounts', 'eq').some(([column]) => column === 'bank_connection_id')).toBe(on)
+    })
+
+    it('fails closed when the state of the connection cannot be read', async () => {
+      const { supabase, enqueueMany, findCalls } = createQueuedMockSupabase()
+      enqueueMany([
+        { data: { id: 'ca-1', currency: 'SEK', enabled: false, bank_connection_id: 'conn-1' } },
+        { error: { message: 'statement timeout' } },
+      ])
+      await expect(ensureManualCashAccount(supabase as never, 'c1', '1930', 'SEK')).rejects.toThrow(/statement timeout/)
+      expect(findCalls('cash_accounts', 'update')).toEqual([])
     })
 
     it('does not write to an account that is already enabled', async () => {

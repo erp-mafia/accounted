@@ -448,6 +448,7 @@ describe('ingestTransactions', () => {
       data: [{ id: 'ca-1930', ledger_account: '1930', iban: null, currency: 'SEK', enabled: false, bank_connection_id: 'conn-1' }],
       error: null,
     })
+    enqueue({ data: [{ id: 'conn-1', status: 'active' }], error: null })
     enqueue({ data: makeTransaction({ id: 'tx-1', external_id: raw.external_id }), error: null }) // insert
     mockEvaluateMappingRules.mockResolvedValue(makeMappingResult({ confidence: 0.5 }))
 

@@ -55,7 +55,7 @@ const CashAccountOut = z.object({
   currency: z.string(),
   iban: z.string().nullable().describe('The bank identity IBAN (written by the bank sync; on an account typed in by hand, the IBAN typed for it). A bank connection with this IBAN lands on this account.'),
   source: z.enum(['enable_banking', 'open_payments', 'manual', 'sie_import']),
-  bank_connected: z.boolean().describe('True when a bank connection holds the account.'),
+  bank_connected: z.boolean().describe('True when the account names a bank connection, a disconnected one included.'),
   enabled: z.boolean(),
   is_primary: z.boolean(),
   voucher_series: z.string().nullable().describe('Verifikationsserie override; null follows the per-source default.'),

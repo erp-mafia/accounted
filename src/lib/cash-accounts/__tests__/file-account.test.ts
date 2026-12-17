@@ -148,6 +148,14 @@ describe('matchFileAccount', () => {
     })
   })
 
+  it('passes over a twin left on a revoked connection: no bank feeds that one', () => {
+    const rows = [
+      row({ ledger_account: '1940', iban: SWEDBANK_IBAN, bank_connection_id: 'old', bank_connection: { status: 'revoked' } }),
+      row({ ledger_account: '1941', iban: SWEDBANK_IBAN, bank_connection_id: 'new', bank_connection: { status: 'active' } }),
+    ]
+    expect(matchFileAccount(identity, rows, 'SEK')).toEqual({ ledger_account: '1941', ledger_accounts: ['1941', '1940'] })
+  })
+
   it('keeps the other currency pockets of a multi-currency IBAN out', () => {
     const iban = 'LT121000011234567890'
     const rows = [

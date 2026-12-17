@@ -6,6 +6,7 @@
 
 import { isCashLedger } from '@/lib/bookkeeping/bank-leg'
 import { CARD_LEDGER_ORDER, isCardLedgerAccount, OFFERED_CARD_LEDGERS } from '@/lib/cash-accounts/card-ledger'
+import { isHeldByBank } from '@/lib/cash-accounts/held-by-bank'
 import type { ChartBankAccount } from './account-selection'
 
 /** The fields of a cash_accounts row (with its connection) read here. */
@@ -60,13 +61,7 @@ export function syncedAccountsOf(connectionId: string, cashAccounts: readonly Ca
 export function ledgersHeldElsewhere(connectionId: string, cashAccounts: readonly CashAccountRowLike[]): Set<string> {
   return new Set(
     cashAccounts
-      .filter(
-        (row) =>
-          row.enabled &&
-          row.bank_connection_id !== null &&
-          row.bank_connection_id !== connectionId &&
-          row.bank_connection?.status !== 'revoked',
-      )
+      .filter((row) => row.enabled && row.bank_connection_id !== connectionId && isHeldByBank(row))
       .map((row) => row.ledger_account),
   )
 }

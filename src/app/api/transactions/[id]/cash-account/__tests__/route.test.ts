@@ -230,6 +230,7 @@ describe('PATCH /api/transactions/[id]/cash-account (move cash account)', () => 
       enqueue({ data: movableTx(), error: null })
       enqueue({ data: [], error: null })
       enqueue({ data: { ...targetAccount, enabled: false, bank_connection_id: 'conn-1' }, error: null })
+      enqueue({ data: [{ id: 'conn-1', status: 'active' }], error: null })
       enqueue({ data: { id: 'tx-1', cash_account_id: 'ca-2' }, error: null })
 
       const res = await PATCH(patchReq({ account_number: '1931' }), createMockRouteParams({ id: 'tx-1' }))

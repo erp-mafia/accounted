@@ -699,6 +699,16 @@ export async function getRevokedConnectionIds(
   return new Set([...statuses.entries()].filter(([, status]) => status === 'revoked').map(([id]) => id))
 }
 
+/** isHeldByBank for a caller that has only the connection's id. Throws on a failed read. */
+export async function readHeldByBank(
+  supabase: SupabaseClient,
+  companyId: string,
+  connectionId: string | null,
+): Promise<boolean> {
+  if (connectionId === null) return false
+  return !(await getRevokedConnectionIds(supabase, companyId, [connectionId], { strictReads: true })).has(connectionId)
+}
+
 /**
  * Find a free BAS class-19 slot for a new PSD2 cash account, respecting the
  * UNIQUE (company_id, ledger_account) constraint. A bank returning N
@@ -1068,7 +1078,8 @@ export async function upsertFromPsd2(
  * recreate exactly what the disable guard refuses (open transactions on a
  * disabled account), refusing would stall unattended callers, and a second
  * row is impossible under UNIQUE (company_id, ledger_account). A row a bank
- * connection holds is left alone: its flag is the connection's, not ours.
+ * connection holds is left alone: its flag is the connection's, not ours. A
+ * revoked connection left on the row holds nothing (isHeldByBank).
  *
  * The one account it never turns on is an invoice payee. `enabled` is one of
  * isUsableInvoicePayee's conditions and flipping it by hand is owner/admin
@@ -1092,20 +1103,18 @@ export async function reenableIfUnused(
     invoice_payee?: boolean | null
   },
 ): Promise<boolean> {
-  if (row.enabled !== false || (row.bank_connection_id ?? null) !== null) return false
+  const connectionId = row.bank_connection_id ?? null
+  if (row.enabled !== false || (await readHeldByBank(supabase, companyId, connectionId))) return false
   if (row.invoice_payee === true) {
     throw Object.assign(
       new Error('cash_accounts re-enable refused: the account is an invoice payee, an owner or admin must turn it on'),
       { code: 'CASH_ACCOUNT_DISABLED_PAYEE' },
     )
   }
-  const { data, error } = await supabase
-    .from('cash_accounts')
-    .update({ enabled: true })
-    .eq('company_id', companyId)
-    .eq('id', row.id)
-    .is('bank_connection_id', null)
-    .select('id')
+  const write = supabase.from('cash_accounts').update({ enabled: true }).eq('company_id', companyId).eq('id', row.id)
+  const { data, error } = await (
+    connectionId === null ? write.is('bank_connection_id', null) : write.eq('bank_connection_id', connectionId)
+  ).select('id')
   if (error) throw new Error(`cash_accounts re-enable failed: ${error.message}`)
   // The guarded UPDATE matched nothing: a bank connection claimed the row (or
   // it went away) between the caller's read and this write. Fail closed rather
@@ -1383,11 +1392,13 @@ export async function isBankConnectionOfCompany(
  *
  * The rules live in the UPDATE's own predicate, not in a read before it, so
  * they hold for every caller and cannot go stale between check and write:
- *   - never a row a bank connection holds (bank_connection_id set). Its flag
- *     mirrors bank_connections.accounts_data[].enabled, which is also what the
- *     sync reads; upsertFromPsd2 rewrites it from there. Flipping only this
- *     copy would hide an account that keeps syncing, or show one the picker
- *     turned off because another company claims it.
+ *   - never a row a bank connection holds. Its flag mirrors
+ *     bank_connections.accounts_data[].enabled, which is also what the sync
+ *     reads; upsertFromPsd2 rewrites it from there. Flipping only this copy
+ *     would hide an account that keeps syncing, or show one the picker turned
+ *     off because another company claims it. A revoked connection holds
+ *     nothing: its id on the row (`endedConnectionId`, which the caller has
+ *     read as revoked) is a leftover, and the row is written while it is that.
  *   - never disable the primary: the primary must stay an enabled account
  *     (lib/cash-accounts/primary.ts), not a hidden row.
  *
@@ -1400,13 +1411,14 @@ export async function setEnabled(
   companyId: string,
   cashAccountId: string,
   enabled: boolean,
+  endedConnectionId: string | null = null,
 ): Promise<CashAccount | null> {
   let q = supabase
     .from('cash_accounts')
     .update({ enabled })
     .eq('company_id', companyId)
     .eq('id', cashAccountId)
-    .is('bank_connection_id', null)
+  q = endedConnectionId === null ? q.is('bank_connection_id', null) : q.eq('bank_connection_id', endedConnectionId)
   if (!enabled) q = q.eq('is_primary', false)
   const { data, error } = await q.select('*').maybeSingle()
   if (error) throw new Error(`cash_accounts setEnabled failed: ${error.message}`)

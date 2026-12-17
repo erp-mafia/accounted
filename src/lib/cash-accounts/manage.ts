@@ -36,7 +36,7 @@ import type { CashAccount, Currency } from '@/types'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import type { CreateCardAccountSchema, CreateCashAccountSchema, UpdateCashAccountFieldsSchema } from '@/lib/api/schemas'
 import { UUID_RE } from '@/lib/invariants/uuid'
-import { hasOpenTransactions, setEnabled, setVoucherSeries } from '@/lib/cash-accounts/service'
+import { hasOpenTransactions, readHeldByBank, setEnabled, setVoucherSeries } from '@/lib/cash-accounts/service'
 import { isBankCashAccount, isUsableInvoicePayee } from '@/lib/cash-accounts/invoice-payee-rules'
 import {
   ensureChartAccount,
@@ -417,7 +417,9 @@ export async function updateCashAccount(
   // Why setEnabled() would refuse this row; null when it would not. The rules
   // themselves live in setEnabled()'s UPDATE predicate: this read only turns
   // a refusal into the right code, so it runs up front and again if the
-  // guarded UPDATE matched nothing (a bank connection claimed the row).
+  // guarded UPDATE matched nothing (a bank connection claimed the row). It also
+  // notes a revoked connection left on the row: that one holds nothing.
+  let endedConnectionId: string | null = null
   const explainEnabledRefusal = async (): Promise<Failure | null> => {
     const { data: existing, error: existingError } = await supabase
       .from('cash_accounts')
@@ -428,9 +430,14 @@ export async function updateCashAccount(
     if (existingError) return failed(existingError)
     if (!existing) return NOT_FOUND
     const row = existing as { is_primary: boolean; bank_connection_id: string | null }
-    if (row.bank_connection_id !== null) {
-      return { ok: false, code: 'CASH_ACCOUNT_ENABLED_BANK_MANAGED', details: { cash_account_id: cashAccountId } }
+    try {
+      if (await readHeldByBank(supabase, companyId, row.bank_connection_id)) {
+        return { ok: false, code: 'CASH_ACCOUNT_ENABLED_BANK_MANAGED', details: { cash_account_id: cashAccountId } }
+      }
+    } catch (err) {
+      return failed(err)
     }
+    endedConnectionId = row.bank_connection_id
     if (input.enabled === false && row.is_primary) {
       return { ok: false, code: 'CASH_ACCOUNT_DISABLE_PRIMARY', details: { cash_account_id: cashAccountId } }
     }
@@ -478,7 +485,7 @@ export async function updateCashAccount(
       updated = await updateCashAccountPayee(supabase, companyId, cashAccountId, payeeUpdate)
     }
     if (input.enabled !== undefined) {
-      updated = await setEnabled(supabase, companyId, cashAccountId, input.enabled)
+      updated = await setEnabled(supabase, companyId, cashAccountId, input.enabled, endedConnectionId)
       if (!updated) return (await explainEnabledRefusal()) ?? NOT_FOUND
     }
     // Last, so a request that also turns the account off has done so. The
