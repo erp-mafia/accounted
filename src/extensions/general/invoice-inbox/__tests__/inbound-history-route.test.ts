@@ -145,6 +145,16 @@ describe('GET /inbound-history (#2181)', () => {
     expect(select?.args[0]).toBe('event_id, correlation_id, occurred_at, payload, actor')
   })
 
+  it("names another door's mail by its own key, not by the uuid its event carries", async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: [{ ...EVENT_ROW, payload: { ...EVENT_ROW.payload, inbox_id: null, door: 'mailbox', mail_key: 'mailbox:18c2f4e5a9b0d7e1' } }] })
+    enqueue({ data: [] })
+    const res = await route.handler(createMockRequest('/inbound-history'), buildCtx(supabase))
+    const { body } = await parseJsonResponse<{ data: { mails: Array<Record<string, unknown>> } }>(res)
+    expect(body.data.mails[0]).toMatchObject({ email_id: 'mailbox:18c2f4e5a9b0d7e1', door: 'mailbox' })
+    expect(body.data.mails[0]).not.toHaveProperty('mail_key')
+  })
+
   it('returns 500 when the read fails', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: null, error: { message: 'boom' } })

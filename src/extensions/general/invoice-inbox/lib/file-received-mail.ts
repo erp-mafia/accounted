@@ -20,6 +20,7 @@
  */
 import {
   messageIdForms,
+  receivedMailHistoryId,
   receivedMailKey,
   senderAddressKey,
   receivedMailKeyProblem,
@@ -151,9 +152,10 @@ export const fileReceivedMail: FileReceivedMail = async (supabase, input) => {
   if (input.quotaAlreadyCharged && door.arrivalSource !== 'upload') {
     throw new Error('fileReceivedMail: only the upload door may have charged its quota already')
   }
-  // The key in the columns doors share (resend_email_id, the history's
-  // correlation id); the arrival keeps the door's own id.
+  // The key in the columns doors share (resend_email_id), and the uuid the
+  // history's events carry for it; the arrival keeps the door's own id.
   const dedupeKey = receivedMailKey(door.arrivalSource, mailId)
+  const historyId = receivedMailHistoryId(dedupeKey)
   // A company named twice would read its first filing as a redelivery and
   // record the mail twice.
   const { targets, notProcessed } = firstPerCompany(input)
@@ -293,15 +295,16 @@ export const fileReceivedMail: FileReceivedMail = async (supabase, input) => {
       try {
         await appendProcessingHistory({
           companyId,
-          correlationId: dedupeKey,
+          correlationId: historyId,
           aggregateType: 'System',
-          aggregateId: dedupeKey,
+          aggregateId: historyId,
           eventType: 'RateLimitedDropped',
           // No `from` / `subject`: processing_history is append-only
           // (UPDATE is trigger-blocked) and outside the archive's erasure
           // path, so the sender address and the free-text subject may not
-          // land here. correlationId is the mail's dedupe key (Resend's
-          // email_id), which reaches both through invoice_inbox_items.
+          // land here. correlationId is the mail's (Resend's email_id, or
+          // a uuid of another door's key), and its InboundMailReceived
+          // event reaches both through invoice_inbox_items.
           payload: {
             scope: limit.scope,
             retry_after_sec: limit.retryAfterSec,
@@ -326,9 +329,9 @@ export const fileReceivedMail: FileReceivedMail = async (supabase, input) => {
       try {
         await appendProcessingHistory({
           companyId,
-          correlationId: dedupeKey,
+          correlationId: historyId,
           aggregateType: 'System',
-          aggregateId: dedupeKey,
+          aggregateId: historyId,
           eventType: 'AttachmentsTruncated',
           // Counts only, for the same reason as RateLimitedDropped above.
           payload: {
@@ -392,7 +395,7 @@ export const fileReceivedMail: FileReceivedMail = async (supabase, input) => {
         .select('event_id')
         .eq('company_id', companyId)
         .eq('event_type', 'DocumentDuplicateSkipped')
-        .eq('correlation_id', dedupeKey)
+        .eq('correlation_id', historyId)
         .eq('payload->>inbox_item_id', earlier.id)
         .limit(1)
       // A failed read records it again: a repeat listed twice beats one not recorded.
@@ -400,7 +403,7 @@ export const fileReceivedMail: FileReceivedMail = async (supabase, input) => {
       try {
         await appendProcessingHistory({
           companyId,
-          correlationId: dedupeKey,
+          correlationId: historyId,
           aggregateType: 'Document',
           aggregateId: earlier.document_id,
           eventType: 'DocumentDuplicateSkipped',
@@ -1044,9 +1047,9 @@ export const fileReceivedMail: FileReceivedMail = async (supabase, input) => {
       try {
         await appendProcessingHistory({
           companyId,
-          correlationId: dedupeKey,
+          correlationId: historyId,
           aggregateType: 'System',
-          aggregateId: dedupeKey,
+          aggregateId: historyId,
           eventType: 'AttachmentsTruncated',
           payload: {
             total: forwardedTotal,
@@ -1090,9 +1093,11 @@ export const fileReceivedMail: FileReceivedMail = async (supabase, input) => {
   }
 
   // The door on the mail's history event, so Inkomna mejl can say how a
-  // mail with no inbox address came in. The intake address's event is as
-  // it was: a row without a door is the intake address's.
-  const doorNamed = door.arrivalSource === 'intake_email' ? {} : { door: door.arrivalSource }
+  // mail with no inbox address came in, and the mail's key, which the
+  // event's uuid cannot be read back to. The intake address's event is as
+  // it was: a row without a door is the intake address's, and its key is
+  // the correlation id.
+  const doorNamed = door.arrivalSource === 'intake_email' ? {} : { door: door.arrivalSource, mail_key: dedupeKey }
 
   const outcomes: Array<{ target: ReceivedMailTarget; outcome: TargetOutcome }> = []
   for (const target of targets) {
@@ -1111,9 +1116,9 @@ export const fileReceivedMail: FileReceivedMail = async (supabase, input) => {
     try {
       await appendProcessingHistory({
         companyId: target.companyId,
-        correlationId: dedupeKey,
+        correlationId: historyId,
         aggregateType: 'System',
-        aggregateId: dedupeKey,
+        aggregateId: historyId,
         eventType: 'InboundMailReceived',
         payload: {
           inbox_id: target.inboxId,
@@ -1139,9 +1144,9 @@ export const fileReceivedMail: FileReceivedMail = async (supabase, input) => {
     try {
       await appendProcessingHistory({
         companyId: target.companyId,
-        correlationId: dedupeKey,
+        correlationId: historyId,
         aggregateType: 'System',
-        aggregateId: dedupeKey,
+        aggregateId: historyId,
         eventType: 'InboundMailReceived',
         payload: {
           inbox_id: target.inboxId,

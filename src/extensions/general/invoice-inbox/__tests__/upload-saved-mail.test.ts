@@ -26,6 +26,7 @@ import { invoiceInboxExtension } from '@/extensions/general/invoice-inbox'
 import { uploadAndExtract, MAX_FILE_SIZE } from '@/extensions/general/invoice-inbox/lib/upload-and-extract'
 import { MAX_RAW_EMAIL_BYTES } from '@/extensions/general/invoice-inbox/lib/inbound-arrival'
 import { checkInboxUploadRateLimit } from '@/lib/rate-limits/inbox'
+import { receivedMailHistoryId } from '@/lib/intake/received-mail'
 import { appendProcessingHistory } from '@/lib/processing-history/append'
 import { simpleParser } from 'mailparser'
 
@@ -152,7 +153,7 @@ describe('POST /upload with a saved mail (.eml)', () => {
     })
     // The person on the mail's history event, the upload door on its arrival.
     const received = vi.mocked(appendProcessingHistory).mock.calls.map(([e]) => e).find((e) => e.eventType === 'InboundMailReceived')
-    expect(received).toMatchObject({ actor: { type: 'user', id: PERSON }, correlationId: keyOf(content) })
+    expect(received).toMatchObject({ actor: { type: 'user', id: PERSON }, correlationId: receivedMailHistoryId(keyOf(content)), payload: { mail_key: keyOf(content) } })
     const [arrival] = mock.payloads('arrivals', 'upsert') as Array<Record<string, unknown>>
     expect(arrival).toMatchObject({ source: 'upload', source_ref: idOf(content), fetched_by: { type: 'user', user_id: PERSON }, original_mime: 'message/rfc822' })
     expect(mock.storageUpload).toHaveBeenCalledTimes(1)
