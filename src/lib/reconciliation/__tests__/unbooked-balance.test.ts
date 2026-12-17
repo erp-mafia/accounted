@@ -103,6 +103,36 @@ describe('unbookedMovements', () => {
     expect(out.byCashAccount.get('ca-1')).toBe(-1_000)
     expect(out.skattekonto).toBe(0)
   })
+
+  it('includes unassigned rows on the ledger account they belong to', () => {
+    const out = unbookedMovements({
+      ...base,
+      bankRows: [
+        bankRow({ cash_account_id: null, ledger_account: '1930', amount: -50 }),
+        bankRow({ cash_account_id: 'ca-1', amount: 100 }),
+      ],
+      skattekontoRows: [],
+    })
+    expect(out.byCashAccount.get('ca-1')).toBe(100)
+    expect(out.byCashAccount.get('ledger:1930')).toBe(-50)
+  })
+
+  it('uses SEK-converted amounts for non-ledger currencies', () => {
+    const out = unbookedMovements({
+      ...base,
+      ledgerOf: new Map([['ca-eur', '1941']]),
+      bankRows: [
+        bankRow({
+          cash_account_id: 'ca-eur',
+          amount: -10,
+          currency: 'EUR',
+          amount_sek: -113.5,
+        }),
+      ],
+      skattekontoRows: [],
+    })
+    expect(out.byCashAccount.get('ca-eur')).toBe(-113.5)
+  })
 })
 
 describe('drawnUpcomingCharges', () => {

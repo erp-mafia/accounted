@@ -565,7 +565,11 @@ async function addUnbooked(
       if (a.booked_balance == null) return a
       const key = parseAccountKey(a.account_key)
       const delta =
-        a.account_key === SKATTEKONTO_ACCOUNT_KEY ? moved.skattekonto : key?.kind === 'bank' ? (moved.byCashAccount.get(key.cashAccountId) ?? 0) : null
+        a.account_key === SKATTEKONTO_ACCOUNT_KEY
+          ? moved.skattekonto
+          : key?.kind === 'bank'
+            ? (moved.byCashAccount.get(key.cashAccountId) ?? 0) + (moved.byCashAccount.get(`ledger:${a.account_number}`) ?? 0)
+            : null
       return delta == null ? a : { ...a, balance_with_unbooked: roundOre(a.booked_balance + delta) }
     })
   } catch (err) {

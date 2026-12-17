@@ -52,6 +52,7 @@ const DEPOSIT_PAIR_DAYS_BEFORE = 5
 export interface OpenBankRowForBalance {
   id: string
   cash_account_id: string | null
+  ledger_account: string | null
   date: string
   amount: number | string
   amount_sek: number | string | null
@@ -100,13 +101,18 @@ export function unbookedMovements(input: {
   const skattekontoFloor = input.skattekontoAccount ? input.floors.get(input.skattekontoAccount) : null
   const payments: Array<{ date: string; amount: number }> = []
   for (const row of input.bankRows) {
-    if (!row.cash_account_id) continue
-    const ledger = input.ledgerOf.get(row.cash_account_id)
+    const cashAccountId = row.cash_account_id
+    // When unassigned, the move counts on the ledger account it is on.
+    const ledger = cashAccountId ? input.ledgerOf.get(cashAccountId) : row.ledger_account
     if (ledger && !beforeFloor(row.date, input.floors.get(ledger))) {
-      const amount = Number(row.amount)
-      if (Number.isFinite(amount)) byCashAccount.set(row.cash_account_id, roundOre((byCashAccount.get(row.cash_account_id) ?? 0) + amount))
+      const amount = ledgerAmount(row)
+      if (amount != null) {
+        const key = cashAccountId ?? `ledger:${ledger}`
+        byCashAccount.set(key, roundOre((byCashAccount.get(key) ?? 0) + amount))
+      }
     }
-    if (!input.skattekontoAccount || beforeFloor(row.date, skattekontoFloor)) continue
+
+    if (!input.skattekontoAccount || !cashAccountId || beforeFloor(row.date, skattekontoFloor)) continue
     const payment = {
       amount: Number(row.amount),
       merchant_name: row.merchant_name,
@@ -128,8 +134,10 @@ export function unbookedMovements(input: {
     skattekonto = roundOre(skattekonto + amount)
     if (amount > 0) deposits.push({ date: row.transaktionsdatum, amount, used: false })
   }
+  // Match payments against deposits chronologically to avoid double-counting.
+  const sortedDeposits = deposits.sort((a, b) => a.date.localeCompare(b.date))
   for (const p of payments.sort((a, b) => a.date.localeCompare(b.date))) {
-    const credited = deposits.find((d) => {
+    const credited = sortedDeposits.find((d) => {
       if (d.used || Math.abs(d.amount - p.amount) >= 0.005) return false
       const days = daysBetweenIso(p.date, d.date)
       return days >= -DEPOSIT_PAIR_DAYS_BEFORE && days <= DEPOSIT_PAIR_DAYS_AFTER
@@ -157,7 +165,7 @@ export async function readUnbookedMovements(
   const bankRows = await fetchAllRows<OpenBankRowForBalance>(({ from, to }) =>
     supabase
       .from('open_bank_rows')
-      .select('id, cash_account_id, date, amount, amount_sek, currency, merchant_name, original_description, description, counterparty_account')
+      .select('id, cash_account_id, ledger_account, date, amount, amount_sek, currency, merchant_name, original_description, description, counterparty_account')
       .eq('company_id', companyId)
       .lte('date', today)
       .order('id', { ascending: true })
