@@ -1,6 +1,6 @@
 'use client'
 
-import { Fragment, useState, useEffect, useCallback, useMemo, useRef, type ReactNode } from 'react'
+import { Fragment, memo, useState, useEffect, useCallback, useMemo, useRef, type ReactNode, type RefObject } from 'react'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import dynamic from 'next/dynamic'
 import { useTranslations } from 'next-intl'
@@ -254,6 +254,392 @@ function sortForWho(stack: SortKey[], who: VoucherWhoFilter | null): SortKey[] {
   return rest.length > 0 ? rest : DEFAULT_SORT_STACK
 }
 
+/** What a row can ask the list to do. One object for the list's lifetime, so a row's props do not change with every render. */
+interface VerifikatRowActions {
+  toggleExpand: (id: string, row: HTMLElement) => void
+  toggleSelect: (id: string, extend: boolean) => void
+  preview: (id: string) => void
+  post: (entry: JournalEntry) => void
+  copy: (id: string) => void
+  rememberListContext: () => void
+}
+
+interface VerifikatRowProps {
+  entry: JournalEntry
+  isExpanded: boolean
+  compact: boolean
+  canWrite: boolean
+  selectable: boolean
+  selected: boolean
+  attachmentCount: number | undefined
+  attachmentCountsLoaded: boolean
+  invoiceReferenced: boolean
+  noDocRequired: boolean
+  rattad: boolean
+  firstDocumentId: string | undefined
+  reversingVoucher: ReversingVoucher | undefined
+  committing: boolean
+  extraMoneyAccounts: ReadonlySet<string>
+  amountCellRef: RefObject<HTMLTableCellElement | null>
+  attribute: ReturnType<typeof useAttribution>['format']
+  actions: VerifikatRowActions
+  t: ReturnType<typeof useTranslations<'journal_list'>>
+}
+
+/**
+ * One verifikat's row in the list, without its foldout. Memoized: "Alla" puts
+ * every verifikat of the year on the page, and opening one sets state in the
+ * list several times over. Each of those drew every row again, which froze
+ * the page for seconds. A row is drawn again only when one of its own props
+ * changes, so whatever it shows must come in as a prop, and a prop must keep
+ * its identity while nothing about the row has changed.
+ */
+const VerifikatRow = memo(function VerifikatRow({
+  entry,
+  isExpanded,
+  compact,
+  canWrite,
+  selectable,
+  selected,
+  attachmentCount,
+  attachmentCountsLoaded,
+  invoiceReferenced,
+  noDocRequired,
+  rattad,
+  firstDocumentId,
+  reversingVoucher,
+  committing,
+  extraMoneyAccounts,
+  amountCellRef,
+  attribute,
+  actions,
+  t,
+}: VerifikatRowProps) {
+  // Radix' onCheckedChange carries no mouse event: the click that precedes it
+  // records whether shift was held, for range selection.
+  const shiftHeld = useRef(false)
+  // Compact rows take the same 7px off every cell's top and bottom padding
+  // (and the copy button's tap padding, below), so a row goes from 49px to
+  // 31px and the cells keep their alignment. h-auto lifts the list cell's
+  // h-11, which a table cell takes as its minimum height: without it a
+  // compact row stays 44px and the space taken from above the text sits
+  // empty below it.
+  const cellPad = compact ? 'h-auto py-1' : undefined
+  const controlCellPad = compact ? 'h-auto py-[2px]' : 'py-[9px]'
+  // The money line when the verifikat records one payment, else
+  // the omslutning (sum of the debit side); see
+  // lib/bookkeeping/voucher-display-amount.ts. The amount sort
+  // orders by its SQL mirror (verifikat_display_amounts).
+  const displayAmount = voucherDisplayAmount(entry, extraMoneyAccounts)
+  // A makulerad verifikat should read as struck out, the way
+  // Grundbok already renders it. Applied per data cell rather
+  // than on the row: text-decoration propagates to descendants
+  // and a child cannot opt out, so striking the <tr> would draw
+  // a line through the row's action controls too.
+  //
+  // No opacity on the row: the strike plus the Makulerad chip
+  // already carry the state, and dimming muted-foreground text
+  // pushes the date column under the AA contrast floor.
+  const struckCell = entry.status === 'reversed' ? 'line-through' : undefined
+  // Who booked it, named the way the verifikat page names it.
+  const whoKind = voucherActorKind(entry)
+  const whoLabel =
+    whoKind === null
+      ? null
+      : whoKind === 'import'
+        ? t('who_imported')
+        : t('who_booked_by', {
+            who: attribute(
+              {
+                actorType: entry.committed_actor_type ?? (whoKind === 'agent' ? 'api_key' : 'user'),
+                actorLabel: entry.committed_actor_label,
+                userId: entry.committed_by ?? entry.user_id,
+              },
+              { inline: true },
+            ),
+          })
+  const WhoIcon = whoKind ? WHO_ICONS[whoKind] : null
+  // The underlag count opens the attachments; no title on it,
+  // since its hover card is the hover and the count is on the row.
+  const paperclip = (
+    <button
+      type="button"
+      aria-label={t('view_attachments')}
+      onClick={(e) => {
+        e.stopPropagation()
+        actions.preview(entry.id)
+      }}
+      className="inline-flex items-center gap-0.5 rounded-sm text-muted-foreground transition-colors duration-150 hover:text-foreground"
+    >
+      <PaperClipIcon className="h-3.5 w-3.5" />
+      <span className="text-xs tabular-nums">{attachmentCount}</span>
+    </button>
+  )
+
+  return (
+    <tr
+      className={cn(
+        'group cursor-pointer scroll-mt-14 transition-colors duration-150',
+        isExpanded ? 'bg-secondary/25' : 'hover:bg-secondary/35',
+        selected && 'bg-secondary/40',
+      )}
+      role="button"
+      tabIndex={0}
+      aria-expanded={isExpanded}
+      onClick={(e) => actions.toggleExpand(entry.id, e.currentTarget)}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault()
+          actions.toggleExpand(entry.id, e.currentTarget)
+        }
+      }}
+    >
+      {/* Hover-revealed selection checkbox (concept .cb) */}
+      <td
+        className={cn(TD_CLASS, 'w-[26px] !pl-1 select-none', controlCellPad)}
+        onClick={(e) => e.stopPropagation()}
+      >
+        {selectable && (
+          <RowSelectCheckbox
+            checked={selected}
+            dense={compact}
+            onClick={(e) => {
+              shiftHeld.current = e.shiftKey
+            }}
+            onCheckedChange={() => actions.toggleSelect(entry.id, shiftHeld.current)}
+            aria-label={t('batch_select_row')}
+          />
+        )}
+      </td>
+      <td className={cn(TD_CLASS, 'whitespace-nowrap', cellPad)}>
+        <span className="inline-flex items-center gap-1">
+          <IntentLink
+            href={`/bookkeeping/${entry.id}`}
+            className={cn(
+              'font-mono text-[13px] tabular-nums hover:underline',
+              struckCell,
+            )}
+            onClick={(e) => {
+              e.stopPropagation()
+              actions.rememberListContext()
+            }}
+            // The row's Enter/Space handler calls
+            // preventDefault(), so without this the voucher
+            // link expands the row instead of opening it.
+            onKeyDown={(e) => e.stopPropagation()}
+          >
+            {formatVoucher(entry)}
+          </IntentLink>
+          {/* A phone (below sm) has no tabs to open it in, and
+              needs the width for the description. The link's 40px click
+              area is taller than a compact row: it lay over the rows above
+              and below, and with anything sticking out of a row Chrome
+              paints every row of the list, not the ones near the screen. */}
+          <OpenInNewTab
+            href={`/bookkeeping/${entry.id}`}
+            className={cn('hidden sm:inline-flex', compact && 'before:h-6')}
+          />
+        </span>
+      </td>
+      <td className={cn(TD_CLASS, 'hidden sm:table-cell whitespace-nowrap date-figures text-muted-foreground', struckCell, cellPad)}>
+        {formatDate(entry.entry_date)}
+      </td>
+      {/* overflow-hidden: see #2003, the shrink-0 status
+          chips cannot truncate and would paint over Belopp. */}
+      <td className={cn(TD_CLASS, 'max-w-0 w-full overflow-hidden', cellPad)}>
+        <span className="flex min-w-0 items-center gap-2">
+          <span className={cn('truncate', struckCell)}>{entry.description}</span>
+          {entry.out_of_period && (
+            <Badge
+              variant="outline"
+              className="text-xs font-normal shrink-0"
+              title={t('out_of_period_tooltip')}
+            >
+              {t('out_of_period_label')}
+            </Badge>
+          )}
+          {/* A reversed row names its reversal and links to it;
+              without the name (an older reversal, a failed
+              read) the plain marker stays. */}
+          {reversingVoucher && (
+            <IntentLink
+              href={`/bookkeeping/${reversingVoucher.id}`}
+              className={cn(badgeVariants({ variant: 'warning' }), 'shrink-0 px-1.5 py-0 text-xs hover:underline')}
+              onClick={(e) => e.stopPropagation()}
+              onKeyDown={(e) => e.stopPropagation()}
+            >
+              {t('reversed_by', { voucher: formatVoucher(reversingVoucher) })}
+            </IntentLink>
+          )}
+          {(entry.status === 'reversed' || entry.status === 'draft' || entry.source_type === 'storno' || entry.source_type === 'correction') && (
+            <JournalEntryStatusBadge
+              entry={entry}
+              showStatus={(entry.status === 'reversed' && !reversingVoucher) || entry.status === 'draft'}
+            />
+          )}
+          {rattad && (
+            <Badge
+              variant="outline"
+              className={cn('text-xs font-normal shrink-0', ROW_MARKER_REVEAL_CLASS)}
+              title={t('rattelse_badge_tooltip')}
+            >
+              {t('rattelse_badge')}
+            </Badge>
+          )}
+        </span>
+      </td>
+      <td
+        ref={isExpanded ? amountCellRef : undefined}
+        className={cn(TD_CLASS, 'whitespace-nowrap text-right tabular-nums rr-mask', struckCell, cellPad)}
+        title={
+          displayAmount.amount !== displayAmount.debitTotal
+            ? t('amount_money_tooltip', {
+                total: formatCurrency(displayAmount.debitTotal, 'SEK', { minimumFractionDigits: 2 }),
+              })
+            : undefined
+        }
+      >
+        {formatAmount(displayAmount.amount)}
+      </td>
+      {/* Who booked shows on row hover, like the row's other
+          details: an icon on every row at rest would mark
+          nothing. The top bar's line gives the share and the
+          who filter finds them. */}
+      <td className={cn(TD_CLASS, 'hidden sm:table-cell', cellPad)}>
+        {WhoIcon && whoLabel && (
+          <span
+            role="img"
+            aria-label={whoLabel}
+            title={whoLabel}
+            className={cn('inline-flex h-5 items-center text-muted-foreground', HOVER_REVEAL_CLASS)}
+          >
+            <WhoIcon className="h-4 w-4" />
+          </span>
+        )}
+      </td>
+      <td className={cn(TD_CLASS, 'whitespace-nowrap text-right', controlCellPad)}>
+        <span className="inline-flex items-center justify-end gap-2">
+          {/* The internal note, readable on hover; the row's
+              foldout shows it in full (accounted#183). */}
+          {entry.notes?.trim() && (
+            <span
+              role="img"
+              aria-label={t('note_indicator_aria')}
+              title={entry.notes}
+              className="inline-flex text-muted-foreground"
+            >
+              <ChatBubbleLeftIcon className="h-3.5 w-3.5" />
+            </span>
+          )}
+          {attachmentCount ? (
+            // A moment's hover shows the first underlag on a
+            // desktop; the click opens them all, as before.
+            firstDocumentId ? (
+              <UnderlagHoverPreview
+                documentId={firstDocumentId}
+                label={t('underlag_preview_label', { voucher: formatVoucher(entry) })}
+              >
+                <span className="inline-flex">{paperclip}</span>
+              </UnderlagHoverPreview>
+            ) : (
+              paperclip
+            )
+          ) : (
+            attachmentCountsLoaded && NEEDS_ATTACHMENT.has(entry.source_type) && entry.status === 'posted' && !invoiceReferenced && (
+              noDocRequired ? (
+                <span
+                  role="img"
+                  aria-label={t('no_doc_required_indicator_tooltip')}
+                  title={t('no_doc_required_indicator_tooltip')}
+                  className={ROW_MARKER_REVEAL_CLASS}
+                >
+                  <NoSymbolIcon className="h-3.5 w-3.5 text-muted-foreground" />
+                </span>
+              ) : underlagInEarlierSystem(entry.source_type) ? (
+                // An imported verifikat's underlag is kept
+                // where the earlier books were kept: its own
+                // quiet status, never "Underlag saknas". The
+                // line above the table counts them.
+                <span title={t('imported_underlag_indicator_tooltip')} className={ROW_MARKER_REVEAL_CLASS}>
+                  <ArchiveBoxIcon className="h-3.5 w-3.5 text-muted-foreground" />
+                  <span className="sr-only">{t('imported_underlag_indicator_tooltip')}</span>
+                </span>
+              ) : (
+                <>
+                  <Badge variant="warning" className="hidden sm:inline-flex" title={t('missing_attachment_tooltip')}>
+                    {t('missing_attachment_chip')}
+                  </Badge>
+                  {/* A phone (below sm) has no room for the chip
+                      beside the description and the amount: the
+                      amber glyph marks the row, the chip's words
+                      stay for screen readers. */}
+                  <span className="inline-flex sm:hidden" title={t('missing_attachment_tooltip')}>
+                    <StatusGlyph tone="warning" />
+                    <span className="sr-only">{t('missing_attachment_chip')}</span>
+                  </span>
+                </>
+              )
+            )
+          )}
+          {/* Below sm the row's own Bokför, copy and chevron
+              hide so the description and the amount fit a
+              phone; the foldout a tap opens carries Bokför
+              and Kopiera. */}
+          {entry.status === 'draft' && (
+            <Button
+              variant="outline"
+              className="hidden sm:inline-flex"
+              disabled={!canWrite}
+              loading={committing}
+              title={!canWrite ? t('read_only_tooltip') : undefined}
+              onClick={(e) => {
+                e.stopPropagation()
+                actions.post(entry)
+              }}
+            >
+              {t('post')}
+            </Button>
+          )}
+          {canWrite && (
+            <button
+              type="button"
+              aria-label={t('copy_voucher_tooltip')}
+              title={t('copy_voucher_tooltip')}
+              onClick={(e) => {
+                e.stopPropagation()
+                actions.copy(entry.id)
+              }}
+              className={cn(
+                // p-2 grows the tap target to 30px without
+                // changing row height (the row is ~40px from
+                // the description cell).
+                'inline-flex items-center rounded-sm p-2 text-muted-foreground hover:text-foreground',
+                // Compact rows: at 30px the button would set
+                // the row height on its own.
+                compact && 'p-1',
+                // Quiet at rest; coarse pointers (tablets,
+                // phones held sideways) keep the icon visible.
+                HOVER_REVEAL_CLASS,
+                'hidden sm:inline-flex',
+              )}
+            >
+              <Square2StackIcon className="h-3.5 w-3.5" />
+            </button>
+          )}
+          <ChevronRightIcon
+            className={cn(
+              'hidden h-3.5 w-3.5 text-muted-foreground transition-[transform,opacity] duration-150 sm:inline-flex',
+              isExpanded
+                ? 'rotate-90 opacity-100'
+                : 'opacity-0 group-hover:opacity-100',
+            )}
+          />
+        </span>
+      </td>
+    </tr>
+  )
+})
+
 export default function JournalEntryList({
   pristineSlot,
   refreshToken,
@@ -361,9 +747,18 @@ export default function JournalEntryList({
   // page has one attn slot (convention 6) and a missing BFNAR 2013:2
   // explanation outranks the SIE import pointer, so that line yields.
   const [unexplainedGapCount, setUnexplainedGapCount] = useState(0)
-  // Radix' onCheckedChange carries no mouse event: the click that precedes it
-  // records whether shift was held, for range selection.
-  const shiftHeld = useRef(false)
+  // The rows' way back to the list, the same object for every render so it
+  // never draws a memoized row again: each call goes to the newest handlers
+  // through the ref, set below where they are defined.
+  const rowActionsRef = useRef<VerifikatRowActions | null>(null)
+  const [rowActions] = useState<VerifikatRowActions>(() => ({
+    toggleExpand: (id, row) => rowActionsRef.current?.toggleExpand(id, row),
+    toggleSelect: (id, extend) => rowActionsRef.current?.toggleSelect(id, extend),
+    preview: (id) => rowActionsRef.current?.preview(id),
+    post: (entry) => rowActionsRef.current?.post(entry),
+    copy: (id) => rowActionsRef.current?.copy(id),
+    rememberListContext: () => rowActionsRef.current?.rememberListContext(),
+  }))
   const [batchReason, setBatchReason] = useState('')
   const [batchSubmitting, setBatchSubmitting] = useState(false)
   // "Koppla underlag" in the bulk bar: one underlag onto every selected
@@ -1312,14 +1707,14 @@ export default function JournalEntryList({
     )
   }
 
-  // Compact rows take the same 7px off every cell's top and bottom padding
-  // (and the copy button's tap padding, below), so a row goes from 49px to
-  // 31px and the cells keep their alignment. h-auto lifts the list cell's
-  // h-11, which a table cell takes as its minimum height: without it a
-  // compact row stays 44px and the space taken from above the text sits
-  // empty below it.
-  const cellPad = compact ? 'h-auto py-1' : undefined
-  const controlCellPad = compact ? 'h-auto py-[2px]' : 'py-[9px]'
+  rowActionsRef.current = {
+    toggleExpand,
+    toggleSelect,
+    preview: setPreviewEntryId,
+    post: openCommitConfirm,
+    copy: (id) => router.push(`/bookkeeping?copy_from=${id}`),
+    rememberListContext,
+  }
 
   return (
     <div className="space-y-4">
@@ -1891,315 +2286,30 @@ export default function JournalEntryList({
               {filteredEntries.map((entry) => {
                 const isExpanded = expandedId === entry.id
                 const lines = (entry.lines || []) as JournalEntryLine[]
-                // The money line when the verifikat records one payment, else
-                // the omslutning (sum of the debit side); see
-                // lib/bookkeeping/voucher-display-amount.ts. The amount sort
-                // orders by its SQL mirror (verifikat_display_amounts).
-                const displayAmount = voucherDisplayAmount(entry, extraMoneyAccounts)
-                const selectable = canWrite && isEligibleForExempt(entry)
-                // A makulerad verifikat should read as struck out, the way
-                // Grundbok already renders it. Applied per data cell rather
-                // than on the row: text-decoration propagates to descendants
-                // and a child cannot opt out, so striking the <tr> would draw
-                // a line through the row's action controls too.
-                //
-                // No opacity on the row: the strike plus the Makulerad chip
-                // already carry the state, and dimming muted-foreground text
-                // pushes the date column under the AA contrast floor.
-                const struckCell = entry.status === 'reversed' ? 'line-through' : undefined
-                // Who booked it, named the way the verifikat page names it.
-                const whoKind = voucherActorKind(entry)
-                const whoLabel =
-                  whoKind === null
-                    ? null
-                    : whoKind === 'import'
-                      ? t('who_imported')
-                      : t('who_booked_by', {
-                          who: attribute(
-                            {
-                              actorType: entry.committed_actor_type ?? (whoKind === 'agent' ? 'api_key' : 'user'),
-                              actorLabel: entry.committed_actor_label,
-                              userId: entry.committed_by ?? entry.user_id,
-                            },
-                            { inline: true },
-                          ),
-                        })
-                const WhoIcon = whoKind ? WHO_ICONS[whoKind] : null
-                const reversingVoucher = entry.status === 'reversed' ? reversedBy[entry.id] : undefined
-                // The underlag count opens the attachments; no title on it,
-                // since its hover card is the hover and the count is on the row.
-                const paperclip = (
-                  <button
-                    type="button"
-                    aria-label={t('view_attachments')}
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      setPreviewEntryId(entry.id)
-                    }}
-                    className="inline-flex items-center gap-0.5 rounded-sm text-muted-foreground transition-colors duration-150 hover:text-foreground"
-                  >
-                    <PaperClipIcon className="h-3.5 w-3.5" />
-                    <span className="text-xs tabular-nums">{attachmentCounts[entry.id]}</span>
-                  </button>
-                )
-                const firstDocumentId = firstDocument[entry.id]
 
                 return (
                   <Fragment key={entry.id}>
-                    <tr
-                      className={cn(
-                        'group cursor-pointer scroll-mt-14 transition-colors duration-150',
-                        isExpanded ? 'bg-secondary/25' : 'hover:bg-secondary/35',
-                        selectedIds.has(entry.id) && 'bg-secondary/40',
-                      )}
-                      role="button"
-                      tabIndex={0}
-                      aria-expanded={isExpanded}
-                      onClick={(e) => toggleExpand(entry.id, e.currentTarget)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' || e.key === ' ') {
-                          e.preventDefault()
-                          toggleExpand(entry.id, e.currentTarget)
-                        }
-                      }}
-                    >
-                      {/* Hover-revealed selection checkbox (concept .cb) */}
-                      <td
-                        className={cn(TD_CLASS, 'w-[26px] !pl-1 select-none', controlCellPad)}
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        {selectable && (
-                          <RowSelectCheckbox
-                            checked={selectedIds.has(entry.id)}
-                            dense={compact}
-                            onClick={(e) => {
-                              shiftHeld.current = e.shiftKey
-                            }}
-                            onCheckedChange={() => toggleSelect(entry.id, shiftHeld.current)}
-                            aria-label={t('batch_select_row')}
-                          />
-                        )}
-                      </td>
-                      <td className={cn(TD_CLASS, 'whitespace-nowrap', cellPad)}>
-                        <span className="inline-flex items-center gap-1">
-                          <IntentLink
-                            href={`/bookkeeping/${entry.id}`}
-                            className={cn(
-                              'font-mono text-[13px] tabular-nums hover:underline',
-                              struckCell,
-                            )}
-                            onClick={(e) => {
-                              e.stopPropagation()
-                              rememberListContext()
-                            }}
-                            // The row's Enter/Space handler calls
-                            // preventDefault(), so without this the voucher
-                            // link expands the row instead of opening it.
-                            onKeyDown={(e) => e.stopPropagation()}
-                          >
-                            {formatVoucher(entry)}
-                          </IntentLink>
-                          {/* A phone (below sm) has no tabs to open it in, and
-                              needs the width for the description. */}
-                          <OpenInNewTab href={`/bookkeeping/${entry.id}`} className="hidden sm:inline-flex" />
-                        </span>
-                      </td>
-                      <td className={cn(TD_CLASS, 'hidden sm:table-cell whitespace-nowrap date-figures text-muted-foreground', struckCell, cellPad)}>
-                        {formatDate(entry.entry_date)}
-                      </td>
-                      {/* overflow-hidden: see #2003, the shrink-0 status
-                          chips cannot truncate and would paint over Belopp. */}
-                      <td className={cn(TD_CLASS, 'max-w-0 w-full overflow-hidden', cellPad)}>
-                        <span className="flex min-w-0 items-center gap-2">
-                          <span className={cn('truncate', struckCell)}>{entry.description}</span>
-                          {entry.out_of_period && (
-                            <Badge
-                              variant="outline"
-                              className="text-xs font-normal shrink-0"
-                              title={t('out_of_period_tooltip')}
-                            >
-                              {t('out_of_period_label')}
-                            </Badge>
-                          )}
-                          {/* A reversed row names its reversal and links to it;
-                              without the name (an older reversal, a failed
-                              read) the plain marker stays. */}
-                          {reversingVoucher && (
-                            <IntentLink
-                              href={`/bookkeeping/${reversingVoucher.id}`}
-                              className={cn(badgeVariants({ variant: 'warning' }), 'shrink-0 px-1.5 py-0 text-xs hover:underline')}
-                              onClick={(e) => e.stopPropagation()}
-                              onKeyDown={(e) => e.stopPropagation()}
-                            >
-                              {t('reversed_by', { voucher: formatVoucher(reversingVoucher) })}
-                            </IntentLink>
-                          )}
-                          {(entry.status === 'reversed' || entry.status === 'draft' || entry.source_type === 'storno' || entry.source_type === 'correction') && (
-                            <JournalEntryStatusBadge
-                              entry={entry}
-                              showStatus={(entry.status === 'reversed' && !reversingVoucher) || entry.status === 'draft'}
-                            />
-                          )}
-                          {rattelseFlags.has(entry.id) && (
-                            <Badge
-                              variant="outline"
-                              className={cn('text-xs font-normal shrink-0', ROW_MARKER_REVEAL_CLASS)}
-                              title={t('rattelse_badge_tooltip')}
-                            >
-                              {t('rattelse_badge')}
-                            </Badge>
-                          )}
-                        </span>
-                      </td>
-                      <td
-                        ref={isExpanded ? expandedAmountCellRef : undefined}
-                        className={cn(TD_CLASS, 'whitespace-nowrap text-right tabular-nums rr-mask', struckCell, cellPad)}
-                        title={
-                          displayAmount.amount !== displayAmount.debitTotal
-                            ? t('amount_money_tooltip', {
-                                total: formatCurrency(displayAmount.debitTotal, 'SEK', { minimumFractionDigits: 2 }),
-                              })
-                            : undefined
-                        }
-                      >
-                        {formatAmount(displayAmount.amount)}
-                      </td>
-                      {/* Who booked shows on row hover, like the row's other
-                          details: an icon on every row at rest would mark
-                          nothing. The top bar's line gives the share and the
-                          who filter finds them. */}
-                      <td className={cn(TD_CLASS, 'hidden sm:table-cell', cellPad)}>
-                        {WhoIcon && whoLabel && (
-                          <span
-                            role="img"
-                            aria-label={whoLabel}
-                            title={whoLabel}
-                            className={cn('inline-flex h-5 items-center text-muted-foreground', HOVER_REVEAL_CLASS)}
-                          >
-                            <WhoIcon className="h-4 w-4" />
-                          </span>
-                        )}
-                      </td>
-                      <td className={cn(TD_CLASS, 'whitespace-nowrap text-right', controlCellPad)}>
-                        <span className="inline-flex items-center justify-end gap-2">
-                          {/* The internal note, readable on hover; the row's
-                              foldout shows it in full (accounted#183). */}
-                          {entry.notes?.trim() && (
-                            <span
-                              role="img"
-                              aria-label={t('note_indicator_aria')}
-                              title={entry.notes}
-                              className="inline-flex text-muted-foreground"
-                            >
-                              <ChatBubbleLeftIcon className="h-3.5 w-3.5" />
-                            </span>
-                          )}
-                          {attachmentCounts[entry.id] ? (
-                            // A moment's hover shows the first underlag on a
-                            // desktop; the click opens them all, as before.
-                            firstDocumentId ? (
-                              <UnderlagHoverPreview
-                                documentId={firstDocumentId}
-                                label={t('underlag_preview_label', { voucher: formatVoucher(entry) })}
-                              >
-                                <span className="inline-flex">{paperclip}</span>
-                              </UnderlagHoverPreview>
-                            ) : (
-                              paperclip
-                            )
-                          ) : (
-                            attachmentCountsLoaded && NEEDS_ATTACHMENT.has(entry.source_type) && entry.status === 'posted' && !invoiceReferenced.has(entry.id) && (
-                              noDocRequired.has(entry.id) ? (
-                                <span
-                                  role="img"
-                                  aria-label={t('no_doc_required_indicator_tooltip')}
-                                  title={t('no_doc_required_indicator_tooltip')}
-                                  className={ROW_MARKER_REVEAL_CLASS}
-                                >
-                                  <NoSymbolIcon className="h-3.5 w-3.5 text-muted-foreground" />
-                                </span>
-                              ) : underlagInEarlierSystem(entry.source_type) ? (
-                                // An imported verifikat's underlag is kept
-                                // where the earlier books were kept: its own
-                                // quiet status, never "Underlag saknas". The
-                                // line above the table counts them.
-                                <span title={t('imported_underlag_indicator_tooltip')} className={ROW_MARKER_REVEAL_CLASS}>
-                                  <ArchiveBoxIcon className="h-3.5 w-3.5 text-muted-foreground" />
-                                  <span className="sr-only">{t('imported_underlag_indicator_tooltip')}</span>
-                                </span>
-                              ) : (
-                                <>
-                                  <Badge variant="warning" className="hidden sm:inline-flex" title={t('missing_attachment_tooltip')}>
-                                    {t('missing_attachment_chip')}
-                                  </Badge>
-                                  {/* A phone (below sm) has no room for the chip
-                                      beside the description and the amount: the
-                                      amber glyph marks the row, the chip's words
-                                      stay for screen readers. */}
-                                  <span className="inline-flex sm:hidden" title={t('missing_attachment_tooltip')}>
-                                    <StatusGlyph tone="warning" />
-                                    <span className="sr-only">{t('missing_attachment_chip')}</span>
-                                  </span>
-                                </>
-                              )
-                            )
-                          )}
-                          {/* Below sm the row's own Bokför, copy and chevron
-                              hide so the description and the amount fit a
-                              phone; the foldout a tap opens carries Bokför
-                              and Kopiera. */}
-                          {entry.status === 'draft' && (
-                            <Button
-                              variant="outline"
-                              className="hidden sm:inline-flex"
-                              disabled={!canWrite}
-                              loading={committingId === entry.id}
-                              title={!canWrite ? t('read_only_tooltip') : undefined}
-                              onClick={(e) => {
-                                e.stopPropagation()
-                                openCommitConfirm(entry)
-                              }}
-                            >
-                              {t('post')}
-                            </Button>
-                          )}
-                          {canWrite && (
-                            <button
-                              type="button"
-                              aria-label={t('copy_voucher_tooltip')}
-                              title={t('copy_voucher_tooltip')}
-                              onClick={(e) => {
-                                e.stopPropagation()
-                                router.push(`/bookkeeping?copy_from=${entry.id}`)
-                              }}
-                              className={cn(
-                                // p-2 grows the tap target to 30px without
-                                // changing row height (the row is ~40px from
-                                // the description cell).
-                                'inline-flex items-center rounded-sm p-2 text-muted-foreground hover:text-foreground',
-                                // Compact rows: at 30px the button would set
-                                // the row height on its own.
-                                compact && 'p-1',
-                                // Quiet at rest; coarse pointers (tablets,
-                                // phones held sideways) keep the icon visible.
-                                HOVER_REVEAL_CLASS,
-                                'hidden sm:inline-flex',
-                              )}
-                            >
-                              <Square2StackIcon className="h-3.5 w-3.5" />
-                            </button>
-                          )}
-                          <ChevronRightIcon
-                            className={cn(
-                              'hidden h-3.5 w-3.5 text-muted-foreground transition-[transform,opacity] duration-150 sm:inline-flex',
-                              isExpanded
-                                ? 'rotate-90 opacity-100'
-                                : 'opacity-0 group-hover:opacity-100',
-                            )}
-                          />
-                        </span>
-                      </td>
-                    </tr>
+                    <VerifikatRow
+                      entry={entry}
+                      isExpanded={isExpanded}
+                      compact={compact}
+                      canWrite={canWrite}
+                      selectable={canWrite && isEligibleForExempt(entry)}
+                      selected={selectedIds.has(entry.id)}
+                      attachmentCount={attachmentCounts[entry.id]}
+                      attachmentCountsLoaded={attachmentCountsLoaded}
+                      invoiceReferenced={invoiceReferenced.has(entry.id)}
+                      noDocRequired={noDocRequired.has(entry.id)}
+                      rattad={rattelseFlags.has(entry.id)}
+                      firstDocumentId={firstDocument[entry.id]}
+                      reversingVoucher={entry.status === 'reversed' ? reversedBy[entry.id] : undefined}
+                      committing={committingId === entry.id}
+                      extraMoneyAccounts={extraMoneyAccounts}
+                      amountCellRef={expandedAmountCellRef}
+                      attribute={attribute}
+                      actions={rowActions}
+                      t={t}
+                    />
                     {isExpanded && (
                       <tr data-no-stagger>
                         <td colSpan={7} className="border-b-hairline p-0">
