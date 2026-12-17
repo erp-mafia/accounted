@@ -199,6 +199,25 @@ describe('a night of the top-up', () => {
     expect(finalRun(payloads)).toMatchObject({ outcome: 'added' })
   })
 
+  it('appends the years before one too large for a fetch, then stops on that year without fetching the rest', async () => {
+    const year = (y: number) => ({ ...YEAR_2026, fiscalPeriodId: `p-${y}`, name: String(y), start: `${y}-01-01`, end: `${y}-12-31`,
+      baseImportId: `base-${y}`, sourceYear: { start: `${y}-01-01`, end: `${y}-12-31` } })
+    const sie2024 = SIE_2026.replaceAll('2026', '2024')
+    vi.mocked(appendableSIEYears).mockResolvedValue([year(2024), year(2025), YEAR_2026])
+    // 2025 alone passes the limit; 2026 is never asked for.
+    vi.mocked(fetchProviderSieFiles).mockImplementation(async (_provider, _token, _company, opts) => {
+      const y = opts!.years![0]
+      if (y === 2025) throw new SieRequestLimitError('bytes', 64 * 1024 * 1024)
+      return { files: [{ fiscalYear: y, rawContent: sie2024 }], failedYears: [], sourceYears: [], omittedYears: [] }
+    })
+    const { supabase, payloads } = books([settingRow('company-1')])
+    await sweep(supabase)
+
+    expect(vi.mocked(fetchProviderSieFiles).mock.calls.map((call) => call[3])).toEqual([{ years: [2024] }, { years: [2025] }])
+    expect(vi.mocked(submitSIEJob).mock.calls.map((call) => call[3])).toEqual([sie2024])
+    expect(finalRun(payloads)).toMatchObject({ outcome: 'stopped', added: 3, reason: expect.objectContaining({ code: 'FORTNOX_TOPUP_SIE_TOO_LARGE' }) })
+  })
+
   it('passes the real byte checks with two years that only together exceed one request', async () => {
     const year2025 = { ...YEAR_2026, fiscalPeriodId: 'p-2025', name: '2025', start: '2025-01-01', end: '2025-12-31', baseImportId: 'base-2025',
       sourceYear: { start: '2025-01-01', end: '2025-12-31' } }

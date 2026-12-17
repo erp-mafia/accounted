@@ -412,15 +412,33 @@ function sourceSelectionYear(year: SIEAppendYear): number {
  * expiry stamped on it, so a refusal of the token asks once for a new one and
  * tries again, as the register import does.
  */
-async function fetchFortnoxYears(companyId: string, consentId: string, years: number[]): Promise<ProviderSieFile[]> {
+/** The fetched exports; a year alone over the SIE request limit ends the fetch and is named. */
+interface FortnoxYearFiles {
+  files: ProviderSieFile[]
+  /** The first (source) year whose export alone passed the limit, and that refusal; later years were not fetched. */
+  tooLarge?: { year: number; error: SieRequestLimitError | ResponseByteLimitExceeded }
+}
+
+async function fetchFortnoxYears(companyId: string, consentId: string, years: number[]): Promise<FortnoxYearFiles> {
   const attempt = async (accessToken: string, providerCompanyId: string | undefined) => {
     // One request per year: each export stays within one SIE request's byte
     // limit on its own, so open years that are valid one by one never fail
     // together night after night (two 40 MiB years exceed the 64 MiB batch).
+    // A year over the limit ends the fetch but keeps the years before it:
+    // those are appended first and the large year is refused when the run
+    // reaches it, as a refusal at submit did before the per-year fetch.
     const files: ProviderSieFile[] = []
     const failedYears: Awaited<ReturnType<typeof fetchProviderSieFiles>>['failedYears'] = []
+    let tooLarge: FortnoxYearFiles['tooLarge']
     for (const year of years) {
-      const fetched = await fetchProviderSieFiles('fortnox', accessToken, providerCompanyId, { years: [year] })
+      let fetched: Awaited<ReturnType<typeof fetchProviderSieFiles>>
+      try {
+        fetched = await fetchProviderSieFiles('fortnox', accessToken, providerCompanyId, { years: [year] })
+      } catch (error) {
+        if (!(error instanceof SieRequestLimitError || error instanceof ResponseByteLimitExceeded)) throw error
+        tooLarge = { year, error }
+        break
+      }
       files.push(...fetched.files)
       failedYears.push(...fetched.failedYears)
     }
@@ -431,7 +449,7 @@ async function fetchFortnoxYears(companyId: string, consentId: string, years: nu
         ? new Error(`Fortnox SIE export failed for ${failure.year}: ${failure.error}`)
         : new ProviderCallError(failure.code, 'fortnox', `Fortnox SIE export failed for ${failure.year}: ${failure.error}`)
     }
-    return files
+    return { files, ...(tooLarge ? { tooLarge } : {}) }
   }
   const connection = await resolveConsent(companyId, consentId)
   if (connection.consent.provider !== 'fortnox') throw new TopupStop(registryReason('PROVIDER_CONSENT_NOT_FOUND'))
@@ -619,9 +637,11 @@ async function topUpCompany(worker: Worker, candidate: Candidate, startedAt: str
     // deadline on the clock the execution budget keeps.
     const fetched = await withExecutionDeadline(Date.now() + (until - now()) - IMPORT_RESERVE_MS, 'fortnox-topup',
       () => fetchFortnoxYears(companyId, setting.consentId, selection))
-    const files = fetched.map((file) => ({ raw: file.rawContent, parsed: parseSIEFile(file.rawContent) }))
+    const files = fetched.files.map((file) => ({ raw: file.rawContent, parsed: parseSIEFile(file.rawContent) }))
     const stored = await loadMappings(supabase, companyId)
     for (const year of years) {
+      // The years before an oversized one are in; from it on nothing was fetched.
+      if (fetched.tooLarge && sourceSelectionYear(year) >= fetched.tooLarge.year) throw fetched.tooLarge.error
       const found = fileForYear(year, files)
       const file = withoutSourceVouchers(found.raw, found.parsed, await reversedFortnoxVouchers(supabase, companyId, year), year.name)
       skippedReversed += file.dropped

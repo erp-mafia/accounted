@@ -1,5 +1,5 @@
-import { checkExecutionBudget, ExecutionBudgetExceeded, ResponseByteLimitExceeded, withExecutionDeadline } from '@/lib/http/execution-budget'
-import { SIE_REQUEST_LIMITS, SieRequestLimitError } from './lib/sie-request-limits'
+import { checkExecutionBudget, ExecutionBudgetExceeded, ResponseByteLimitExceeded, withExecutionDeadline, withResponseByteQuota } from '@/lib/http/execution-budget'
+import { SIE_CHART_LIMITS, SIE_REQUEST_LIMITS, SieRequestLimitError } from './lib/sie-request-limits'
 import { BokioApiError } from '@/lib/providers/bokio/client'
 import { migrationJobRoutes } from './lib/migration-job-routes'
 import { invoiceCompletionRoutes } from './lib/invoice-completion-routes'
@@ -42,6 +42,7 @@ import {
   providerSupportsSie,
   fetchProviderSieFiles,
   classifySieFetchFailure,
+  type BokioSieExportsDeniedError,
   FiscalYearSelectionError,
   MAX_SELECTED_FISCAL_YEARS,
   type SieFetchFailure,
@@ -1368,7 +1369,8 @@ export const arcimMigrationExtension: Extension = {
               // closing the ledger, not a dead grant: the migration
               // orchestrator reads its company step the same way.
               if (err instanceof SieRequestLimitError) return sieRequestLimitResponse(err)
-              sieError = classifySieFetchFailure(err, { grantProven: mapped !== null })
+              // All exports refused after the year list answered also proves it.
+              sieError = classifySieFetchFailure(err, { grantProven: mapped !== null || (err instanceof BokioApiError && (err as BokioSieExportsDeniedError).grantProven === true) })
               log.info(`SIE export failed (${sieError.code}):`, err instanceof Error ? err.message : String(err))
             }
           }
@@ -1535,9 +1537,20 @@ export const arcimMigrationExtension: Extension = {
             if (failedYears.length > 0 && failedYears.every((f) => f.code === 'PROVIDER_AUTH_EXPIRED')) {
               return errorResponseFromCode('PROVIDER_AUTH_EXPIRED', moduleLog, { details: { failedYears } })
             }
+            // The default selection can be empty while the source has years
+            // outside it: those must be picked, the source is not empty.
+            const outsideDefault = !requestedYears && !range && fetched.sourceYears.length > 0
             return errorResponseFromCode('PROVIDER_SIE_NO_YEARS', moduleLog, {
-              messageSv: range ? `Inga räkenskapsår ${range} hittades hos leverantören.` : 'Leverantören har inga räkenskapsår.',
-              messageEn: range ? `No fiscal years available for ${range}.` : 'The provider has no fiscal years.',
+              messageSv: range
+                ? `Inga räkenskapsår ${range} hittades hos leverantören.`
+                : outsideDefault
+                  ? 'Inga räkenskapsår ingår i standardurvalet. Välj de år du vill hämta i listan.'
+                  : 'Leverantören har inga räkenskapsår.',
+              messageEn: range
+                ? `No fiscal years available for ${range}.`
+                : outsideDefault
+                  ? 'No fiscal years are in the default selection. Pick the years to fetch in the list.'
+                  : 'The provider has no fiscal years.',
               ...(failedYears.length > 0 ? { details: { failedYears } } : {}),
             })
           }
@@ -1621,7 +1634,10 @@ export const arcimMigrationExtension: Extension = {
           // label suggestion rather than failing an import that does not
           // need it.
           try {
-            const sourceAccounts = await fetchAccountingAccountsDirect(provider, resolved.accessToken)
+            // Its own byte quota: the exports' 64 MiB is what the preview
+            // counted when it chose the years, so the chart never spends it.
+            const sourceAccounts = await withResponseByteQuota(SIE_CHART_LIMITS, () =>
+              fetchAccountingAccountsDirect(provider, resolved.accessToken))
             const codesByAccount = new Map<string, string>()
             checkExecutionBudget()
             for (const account of sourceAccounts) {
@@ -1633,9 +1649,10 @@ export const arcimMigrationExtension: Extension = {
               log.info(`Account mapping: ${codesByAccount.size} ${provider} VAT codes fetched, ${translated} translated to a treatment`)
             }
           } catch (err) {
-            // A request limit spent by the exports is the request's, not the
-            // chart's: answering on would hide it behind label suggestions.
-            if (err instanceof ExecutionBudgetExceeded || err instanceof ResponseByteLimitExceeded || err instanceof SieRequestLimitError) throw err
+            // A spent deadline is the request's, not the chart's: answering on
+            // would hide it behind label suggestions. A chart over its own
+            // byte quota is the chart's, and falls back like any chart failure.
+            if (err instanceof ExecutionBudgetExceeded || err instanceof SieRequestLimitError) throw err
             log.warn(`Account mapping: ${provider} chart fetch failed, VAT codes fall back to label suggestions`, err as Error)
           }
 
@@ -1662,6 +1679,9 @@ export const arcimMigrationExtension: Extension = {
           // upload holds two more copies of its file while it runs (#4545).
           const archived: Awaited<ReturnType<typeof archiveSIEIntakeText>>[] = []
           for (const file of sieFiles) {
+            // No new upload starts after the deadline; one already running
+            // completes or fails on its own.
+            checkExecutionBudget()
             archived.push(await archiveSIEIntakeText(supabase, companyId, file.rawContent))
           }
 
