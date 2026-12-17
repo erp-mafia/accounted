@@ -9,7 +9,7 @@ vi.mock('@/lib/transactions/booking-duplicate-detection', () => ({
   detectBookingDuplicate: (...args: unknown[]) => mockDetectBank(...args),
 }))
 vi.mock('@/lib/transactions/skattekonto-tax-double', () => ({
-  detectSkattekontoTaxDouble: (...args: unknown[]) => mockDetectTax(...args),
+  detectSkattekontoDouble: (...args: unknown[]) => mockDetectTax(...args),
   isSkattekontoTaxCandidateFor: (...args: unknown[]) => mockPlausible(...args),
 }))
 vi.mock('@/lib/processing-history/append', () => ({

@@ -748,7 +748,7 @@ export async function detectBookedDuplicateTransaction(
 }
 
 /** ± days around the bank-tx date a voucher may be dated and still be "the same" movement. */
-const VOUCHER_DUPLICATE_DATE_WINDOW_DAYS = 7
+export const VOUCHER_DUPLICATE_DATE_WINDOW_DAYS = 7
 
 /**
  * ± days a voucher may be dated from a bank line whose amount CANNOT be
