@@ -10,6 +10,12 @@ import { createLogger } from '@/lib/logger'
 import { createTableMockSupabase, makeCompanySettings, makeInvoiceInboxItem, makeSupplier } from '@/tests/helpers'
 
 vi.mock('@/lib/bookkeeping/supplier-invoice-entries', () => ({ createSupplierInvoiceRegistrationEntry: vi.fn() }))
+// suggestion_log has its own tests; here only which checks a registration records.
+const { recorded } = vi.hoisted(() => ({ recorded: vi.fn(async (..._args: unknown[]) => undefined) }))
+vi.mock('@/lib/suggestion-log/inbox', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/suggestion-log/inbox')>()),
+  recordInboxDecision: recorded,
+}))
 vi.mock('@/lib/supabase/server', () => ({ createClient: vi.fn(), createServiceClient: vi.fn() }))
 
 import { CreateSupplierInvoiceSchema } from '@/lib/api/schemas'
@@ -73,6 +79,18 @@ describe('inbox convert: the account the document states', () => {
     expect(outcome).not.toHaveProperty('warnings')
     expect(db.payloads('supplier_invoices', 'insert')[0]).toMatchObject({ payee_bankgiro: '9020-0007' })
     expect(db.payloads('suppliers', 'update')).toEqual([{ bankgiro: '9020-0007', plusgiro: null, iban: null, bic: null }])
+  })
+
+  it('a card that could not be read for the check is left as it was, and no check is recorded', async () => {
+    setUp({})
+    const card = { data: makeSupplier({ id: SUPPLIER_UUID, bankgiro: null }) }
+    db.setTable('suppliers', [card, { error: { message: 'statement timeout', code: '57014' } }, card])
+    const outcome = await convert()
+
+    expect(outcome.ok).toBe(true)
+    expect(db.payloads('supplier_invoices', 'insert')[0]).toMatchObject({ payee_bankgiro: '9020-0007' })
+    expect(db.payloads('suppliers', 'update')).toEqual([])
+    expect((recorded.mock.calls[0][4] as Array<{ id: string }>).map((check) => check.id)).toEqual(['already_booked'])
   })
 
   it('a refused conversion leaves the card as it was: it takes the details once the invoice exists', async () => {

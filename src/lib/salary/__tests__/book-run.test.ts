@@ -644,6 +644,17 @@ describe('bookPaidSalaryRun', () => {
     })
   })
 
+  it('stops before anything moves when the bank account cannot be read: the check would be skipped', async () => {
+    vi.mocked(resolvePrimaryBankAccount).mockRejectedValueOnce(new Error('statement timeout'))
+    const { supabase, enqueueMany, findCall } = createQueuedMockSupabase()
+    enqueueMany([{ data: makeRun({ status: 'paid' }) }, { data: [makeSre()] }])
+
+    await expect(bookPaidSalaryRun(supabase as never, ARGS)).rejects.toThrow('statement timeout')
+    expect(supabase.rpc).not.toHaveBeenCalled()
+    expect(findCall('salary_runs', 'update')).toBeUndefined()
+    expect(createSalaryRunEntries).not.toHaveBeenCalled()
+  })
+
   it('books as before when the check cannot read the ledger', async () => {
     vi.mocked(findNetPayBookedFromBank).mockRejectedValue(new Error('read failed'))
     const { supabase, enqueueMany } = createQueuedMockSupabase()

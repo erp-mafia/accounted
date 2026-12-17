@@ -1297,6 +1297,30 @@ describe('POST /api/supplier-invoices', () => {
     )
   })
 
+  it('records no payee check, and leaves the supplier card alone, when the card could not be read for it', async () => {
+    const createdInvoice = makeSupplierInvoice({ id: 'si-priv-6', status: 'paid', document_id: DOCUMENT_UUID })
+    stubRegistration({ invoice: createdInvoice, arrival: 17 })
+    const card = { data: makeSupplier({ id: VALID_UUID, bankgiro: null }) }
+    setTable('suppliers', [card, { error: { message: 'statement timeout', code: '57014' } }, card])
+    setTable('invoice_inbox_items', {
+      data: {
+        id: INBOX_UUID, document_id: DOCUMENT_UUID, created_supplier_invoice_id: null, created_journal_entry_id: null,
+        extracted_data: { supplier: { bankgiro: '5050-1055' } },
+      },
+    })
+    setTable('document_attachments', { data: { id: DOCUMENT_UUID, journal_entry_id: null } })
+    setTable('supplier_invoices', [{ data: null }, { data: createdInvoice }])
+    setTable('companies', { data: { entity_type: 'aktiebolag' } })
+    mockRegisterExpenseClaim.mockResolvedValue(claimOk())
+
+    const response = await POST(createMockRequest('/api/supplier-invoices', { method: 'POST', body: privatelyPaidBody({ inbox_item_id: INBOX_UUID }) }))
+
+    expect(response.status).toBe(200)
+    expect(findCall('suppliers', 'update')).toBeUndefined()
+    const checks = vi.mocked(recordInboxDecision).mock.calls[0][4] as Array<{ id: string }>
+    expect(checks.map((check) => check.id)).toEqual(['already_booked', 'document_reuse', 'period_lock'])
+  })
+
   it('records the representation VAT cap on an inbox registration as a warning among its checks', async () => {
     const createdInvoice = makeSupplierInvoice({ id: 'si-priv-5', status: 'paid', document_id: DOCUMENT_UUID })
     stubRegistration({ invoice: createdInvoice, arrival: 16 })
