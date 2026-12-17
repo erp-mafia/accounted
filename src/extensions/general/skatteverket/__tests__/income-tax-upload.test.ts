@@ -56,6 +56,14 @@ import {
   xbrlSha256,
 } from '../lib/income-tax-upload'
 
+/** The declaration the mocked INK2 engine answers: one warning, and a result not in eget kapital. */
+const DECLARATION = {
+  companyInfo: { companyName: 'Testbolaget AB', postalCode: '111 22', city: 'Stockholm' },
+  resultNotInEquity: 18_000.4,
+  warnings: ['Konto 1110 visar byggnader eller mark.'],
+  fiscalYear: { isClosed: false },
+}
+
 const CTX = { supabase: { from: vi.fn() } as never, companyId: 'company-1', userId: 'user-1' }
 const YEAR = { fiscalPeriodId: 'fp-1', raTom: '2025-12-31', form: 'INK2' as const, idPers: '165560000000' }
 const XBRL = '<xbrli:xbrl/>'
@@ -66,7 +74,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   vi.stubEnv('SKATTEVERKET_INKOMSTDEKLARATION_API_BASE_URL', 'https://api.test.skatteverket.se/foretag/inkomstdeklaration/v1')
   leaseMock.mockImplementation(async (_supabase: unknown, _companyId: string, _purpose: string, read: () => unknown) => read())
-  generateMock.mockResolvedValue({ companyInfo: { companyName: 'Testbolaget AB' } })
+  generateMock.mockResolvedValue(DECLARATION)
   buildXbrlMock.mockReturnValue(XBRL)
   packageMock.mockResolvedValue({ base64: PACKAGE_BASE64, byteLength: 12 })
   uploadDocumentMock.mockResolvedValue({ id: 'doc-1' })
@@ -79,20 +87,31 @@ afterEach(() => {
 })
 
 describe('buildIncomeTaxUnderlag', () => {
-  it('builds the INK2 from the books inside the SIE read lease', async () => {
-    await expect(buildIncomeTaxUnderlag(CTX, YEAR)).resolves.toEqual({ xbrl: XBRL, companyName: 'Testbolaget AB' })
+  it('builds the INK2 from the books inside the SIE read lease, with what the send step checks', async () => {
+    await expect(buildIncomeTaxUnderlag(CTX, YEAR)).resolves.toEqual({
+      xbrl: XBRL,
+      companyName: 'Testbolaget AB',
+      check: { warnings: ['Konto 1110 visar byggnader eller mark.'], resultNotInEquity: 18_000.4, isClosed: false },
+    })
     expect(leaseMock).toHaveBeenCalledWith(CTX.supabase, 'company-1', 'report_export', expect.any(Function))
     expect(generateMock).toHaveBeenCalledWith(CTX.supabase, 'company-1', 'fp-1')
   })
 
   it("builds an INK3 from the förening's INK3 underlag, inside the same lease", async () => {
-    const underlag = { companyInfo: { companyName: 'Testföreningen', orgNumber: null } }
+    const underlag = {
+      companyInfo: { companyName: 'Testföreningen', orgNumber: null },
+      blanketter: ['INK3SUF'],
+      warnings: ['En varning.'],
+      resultNotInEquity: 500,
+      fiscalYear: { isClosed: true },
+    }
     generateInk3Mock.mockResolvedValue(underlag)
     buildInk3XbrlMock.mockReturnValue('<ink3/>')
 
     await expect(buildIncomeTaxUnderlag(CTX, { ...YEAR, form: 'INK3' })).resolves.toEqual({
       xbrl: '<ink3/>',
       companyName: 'Testföreningen',
+      check: { warnings: ['En varning.'], resultNotInEquity: 0, isClosed: true },
     })
     expect(leaseMock).toHaveBeenCalledWith(CTX.supabase, 'company-1', 'report_export', expect.any(Function))
     expect(generateInk3Mock).toHaveBeenCalledWith(CTX.supabase, 'company-1', 'fp-1')

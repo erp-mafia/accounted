@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -20,6 +20,7 @@ export function Ink2ConfirmedFigures({
   periodId,
   figures,
   onSaved,
+  onUnsavedChange,
   title,
   intro,
   unconfirmedNote,
@@ -27,6 +28,8 @@ export function Ink2ConfirmedFigures({
   periodId: string
   figures: Ink2ConfirmedFigure[]
   onSaved: () => void
+  /** Told whether an amount is typed and not saved, so that the page does not send the return without it. A stable function. */
+  onUnsavedChange?: (unsaved: boolean) => void
   /** Overrides for a group whose file waits for the figures (4.7 e and f): its own heading and notes. */
   title?: string
   intro?: string
@@ -35,9 +38,18 @@ export function Ink2ConfirmedFigures({
   const t = useTranslations('reports')
   const locale = useLocale() as ErrorLocale
   const { canWrite } = useCanWrite()
-  const [drafts, setDrafts] = useState<Record<string, string>>({})
+  const [drafts, setDrafts] = useState<Record<string, string | undefined>>({})
   const [saving, setSaving] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+
+  const savedAmount = (figure: Ink2ConfirmedFigure) => figure.confirmed ?? figure.proposal
+  /** What the field holds, without the spaces between thousands. */
+  const typed = (figure: Ink2ConfirmedFigure) => (drafts[figure.code] ?? String(savedAmount(figure) ?? '')).replace(/\s/g, '')
+  const unsaved = figures.some((figure) => (typed(figure) === '' ? null : Number(typed(figure))) !== savedAmount(figure))
+  useEffect(() => {
+    onUnsavedChange?.(unsaved)
+    return () => onUnsavedChange?.(false)
+  }, [unsaved, onUnsavedChange])
 
   if (figures.length === 0) return null
 
@@ -52,7 +64,7 @@ export function Ink2ConfirmedFigures({
   }
 
   async function save(figure: Ink2ConfirmedFigure) {
-    const raw = (drafts[figure.code] ?? String(figure.confirmed ?? figure.proposal ?? '')).replace(/\s/g, '')
+    const raw = typed(figure)
     const amount = Number(raw)
     if (!/^-?\d+$/.test(raw) || !Number.isSafeInteger(amount)) {
       setError(t('ink2_confirm_whole_kronor'))
@@ -110,9 +122,11 @@ export function Ink2ConfirmedFigures({
               inputMode="numeric"
               className="w-40 tabular-nums"
               aria-label={`${figure.ruta} ${figure.label}`}
-              value={drafts[figure.code] ?? String(figure.confirmed ?? figure.proposal ?? '')}
+              value={drafts[figure.code] ?? String(savedAmount(figure) ?? '')}
               disabled={!canWrite || saving !== null}
               onChange={(event) => setDrafts((prev) => ({ ...prev, [figure.code]: event.target.value }))}
+              // An emptied field is no amount to save: the one that applies comes back.
+              onBlur={() => typed(figure) === '' && setDrafts((prev) => ({ ...prev, [figure.code]: undefined }))}
             />
             <Button
               type="button"

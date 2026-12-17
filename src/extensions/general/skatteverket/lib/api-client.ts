@@ -1346,10 +1346,13 @@ export class SkatteverketAuthError extends Error {
      * isApigwClientRefusalResponse), an installation-level state no connection
      * can change. FORBIDDEN_UNEXPLAINED: a user-mode 403 whose body named no
      * cause the transport knows, which a service client may word as what its
-     * own 403 means. Kept off `code` on purpose: every existing consumer of
-     * ACCESS_DENIED / SYSTEM_AUTH_FAILED (error map, MCP, v1 API) stays correct.
+     * own 403 means. SCOPE_NOT_GRANTED: the stored token lacks the scope of the
+     * one API asked, and still works for the others (income-tax-client.ts), so
+     * connecting again may help and no cron asks for it. Kept off `code` on
+     * purpose: every existing consumer of ACCESS_DENIED / SYSTEM_AUTH_FAILED
+     * (error map, MCP, v1 API) stays correct.
      */
-    public readonly detail?: 'APIGW_CLIENT_REFUSED' | 'FORBIDDEN_UNEXPLAINED'
+    public readonly detail?: 'APIGW_CLIENT_REFUSED' | 'FORBIDDEN_UNEXPLAINED' | 'SCOPE_NOT_GRANTED'
   ) {
     super(message)
     this.name = 'SkatteverketAuthError'

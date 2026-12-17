@@ -33,7 +33,8 @@ import { taxonomyFor } from './taxonomy'
  *     ("FÅR INTE innehålla flera element med samma namn och context", 2.2.1).
  *
  * Refused with Swedish reasons (IncomeTaxXbrlRefusedError): an underlag that
- * is not complete (its warnings say why), parts of one element that differ
+ * is not complete (its warnings say why), an INK3R that does not tie to the
+ * books (the underlag's blockers), parts of one element that differ
  * (a filed part's 0 included, which the filing leaves out),
  * a figure outside its box's Min/Max, text longer than the workbook takes,
  * 1.3 with 1.4, a fastighet tuple with one of its two members, a Summeringsterm
@@ -88,9 +89,7 @@ export function buildInk3Xbrl(underlag: Ink3Underlag): string {
   const { start, end } = underlag.fiscalYear
   const taxonomy = ink3XbrlTaxonomyFor(end)
   if (!taxonomy) throw new IncomeTaxXbrlPeriodNotSupportedError(end, taxonomyFor('INK3', end)?.taxonomyVersion ?? null, 'INK3')
-  if (!underlag.complete) {
-    throw new IncomeTaxXbrlRefusedError(underlag.warnings.length > 0 ? underlag.warnings : ['INK3-underlaget är inte färdigt.'])
-  }
+  if (underlag.blockers.length > 0) throw new IncomeTaxXbrlRefusedError(underlag.blockers)
   const identity12 = toRedovisare12(underlag.companyInfo.orgNumber ?? '', 'ideell_forening')
   if (!/^16\d{10}$/.test(identity12)) throw new Error('INK3 is filed for a legal person, and the identity is not one')
   const orgNumber = identity12.slice(2)

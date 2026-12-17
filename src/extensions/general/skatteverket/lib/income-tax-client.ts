@@ -212,7 +212,7 @@ async function requireIncomeTaxScope(auth: SkvAuth): Promise<void> {
   const scope = await getStoredScope(auth.userId, auth.companyId)
   if (scope === null) return
   if (scope.split(/\s+/).includes(INCOME_TAX_SCOPE)) return
-  throw new SkatteverketAuthError(INCOME_TAX_SCOPE_MISSING_SV, 'ACCESS_DENIED')
+  throw new SkatteverketAuthError(INCOME_TAX_SCOPE_MISSING_SV, 'ACCESS_DENIED', 'SCOPE_NOT_GRANTED')
 }
 
 /**
@@ -403,11 +403,13 @@ async function readUploadRefusal(response: Response, raTom: string): Promise<Inc
  *
  * A 403 here means the person has no role for the company (see the module
  * comment), and is thrown as BEHORIGHET_SAKNAS with the roles named.
+ * `timeoutMs` is for a caller that can do without the answer.
  */
 export async function getIncomeTaxStatuses(
   auth: SkvAuth,
   idPers: string,
   actor: SkvAuditActor,
+  options: { timeoutMs?: number } = {},
 ): Promise<IncomeTaxStatusOutcome> {
   if (!ID_PERS.test(idPers)) throw new Error('income tax status read needs a 16NNNNNNNNNN identity')
   await requireIncomeTaxScope(auth)
@@ -421,7 +423,7 @@ export async function getIncomeTaxStatuses(
       `/${idPers}/perioder`,
       { endpoint: INCOME_TAX_AUDIT_ENDPOINTS.status, agRegistreradId: idPers, expectJson: true, ...actor },
       undefined,
-      { baseUrl: url, accept: 'application/json', timeoutMs: answerTimeoutMs() },
+      { baseUrl: url, accept: 'application/json', timeoutMs: options.timeoutMs ?? answerTimeoutMs() },
     )
   } catch (err) {
     if (err instanceof SkatteverketAuthError && err.detail === 'FORBIDDEN_UNEXPLAINED') {

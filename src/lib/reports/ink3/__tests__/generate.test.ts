@@ -81,8 +81,22 @@ describe('generateInk3Underlag', () => {
     expect(underlag.companyInfo).toEqual({ companyName: 'Föreningen', orgNumber: '802400-0000' })
     expect(underlag.allmannyttig).toBe(true)
     expect(underlag.filing).toMatchObject({ '8650': 15_000, '8653': 5_000, '8673': 5_000, '8751': 10_000, '8663': 10_000, '8822': 'X' })
-    expect(underlag.complete).toBe(true)
+    expect(underlag).toMatchObject({ complete: true, blockers: [], resultNotInEquity: 0 })
     expect(trialBalance.mock.calls.map((c) => (c[3] as { closingEntry: string }).closingEntry)).toEqual(['include', 'exclude-final'])
+  })
+
+  it('answers what stops the send, and the result the bokslut has not moved to equity', async () => {
+    trialBalance.mockImplementation(async () => ({
+      rows: rows({ '1930': 30_000, '2068': -20_000, '3901': -15_000, '3010': -5_000, '5010': 10_000 }),
+      totalDebit: 0,
+      totalCredit: 0,
+      isBalanced: true,
+    }))
+    const underlag = await generateInk3Underlag(setup().supabase, COMPANY, PERIOD)
+    expect(underlag.complete).toBe(false)
+    expect(underlag.blockers).toEqual([expect.stringContaining('behöver din bedömning'), expect.stringContaining('allmännyttig')])
+    expect(underlag.warnings.slice(0, 2)).toEqual(underlag.blockers)
+    expect(underlag.resultNotInEquity).toBe(10_000)
   })
 
   it('takes 7.5a from the fonder the closed books\' trial balance opens the year with', async () => {

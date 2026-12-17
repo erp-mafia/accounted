@@ -125,14 +125,17 @@ export async function resolveReadAuth(
 export async function resolveUserReadAuth(
   supabase: SupabaseClient,
   companyId: string,
-  opts: { userId?: string } = {}
+  opts: { userId?: string; exceptUserIds?: readonly string[] } = {}
 ): Promise<ResolvedReadAuth> {
   // The caller's own token wins when it exists; any other member's active
   // token serves otherwise. Passing userId no longer short-circuits to "the
   // caller's row or nothing": a member who never connected used to resolve
   // to their own missing row and see NOT_CONNECTED for a company that is
   // connected (#1673).
-  const token = await findCompanyTokenUser(supabase, companyId, { preferUserId: opts.userId })
+  const token = await findCompanyTokenUser(supabase, companyId, {
+    preferUserId: opts.userId,
+    exceptUserIds: opts.exceptUserIds,
+  })
   if (!token) return { ok: false, reason: 'no_token' }
   if (token.needsReconsent) return { ok: false, reason: 'needs_reconsent' }
 
@@ -214,7 +217,11 @@ export async function keepRowsOfCurrentMembers<Row extends { company_id: string;
 export async function findCompanyTokenUser(
   supabase: SupabaseClient,
   companyId: string,
-  opts: { preferUserId?: string } = {}
+  opts: {
+    preferUserId?: string
+    /** Members whose connection Skatteverket has already refused this read. */
+    exceptUserIds?: readonly string[]
+  } = {}
 ): Promise<CompanyTokenUser | null> {
   const { data, error } = await supabase
     .from('skatteverket_tokens')
@@ -229,7 +236,9 @@ export async function findCompanyTokenUser(
 
   const stored = (
     (data ?? []) as Array<{ user_id: string | null; status: string | null; created_at: string | null }>
-  ).flatMap((row) => (typeof row.user_id === 'string' ? [{ ...row, user_id: row.user_id, company_id: companyId }] : []))
+  )
+    .flatMap((row) => (typeof row.user_id === 'string' ? [{ ...row, user_id: row.user_id, company_id: companyId }] : []))
+    .filter((row) => !opts.exceptUserIds?.includes(row.user_id))
   if (stored.length === 0) return null
 
   let rows: typeof stored

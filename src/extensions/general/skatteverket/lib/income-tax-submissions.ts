@@ -21,6 +21,12 @@ export type IncomeTaxUploadResult =
       messageSv: string
     }
 
+/**
+ * The outcomes that may have put an underlag in eget utrymme: it was saved, or
+ * the answer does not say. After any other nothing was kept there.
+ */
+export const MAY_BE_SAVED: ReadonlyArray<IncomeTaxUploadResult['kind']> = ['saved', 'unknown', 'skv_failing']
+
 export interface IncomeTaxSubmission {
   id: string
   form: 'INK2' | 'INK3'
@@ -88,39 +94,61 @@ export async function recordIncomeTaxSubmission(
   log.error('income tax upload not recorded', { companyId: row.companyId, outcome: result.kind, error: error.message })
 }
 
+/** A year's attempts read for the page: more than anybody sends for one year. */
+const ATTEMPTS_READ = 200
+
+/** An attempt, and when the newest underlag before it that may have been saved was sent. */
+export interface IncomeTaxAttempt {
+  submission: IncomeTaxSubmission
+  earlierAt: string | null
+}
+
+export interface IncomeTaxAttempts {
+  /** The newest attempt, whatever came of it. */
+  latest: IncomeTaxAttempt | null
+  /** The newest saved one: it is, or was, in eget utrymme, where a later refused attempt leaves it. */
+  latestSaved: IncomeTaxAttempt | null
+  /** The newest one whose answer does not say whether it was saved; null when one saved after it took its place. */
+  latestUnclear: IncomeTaxAttempt | null
+}
+
 /**
- * The year's newest attempt, and its newest saved one (the underlag that is,
- * or was, waiting in eget utrymme: a later refused attempt leaves it there),
- * at the Skatteverket service asked here: an upload to the test service is
- * never shown as one waiting at the real one. Both null when there are none,
- * and while the table is not there yet.
+ * The year's attempts that say what may be in eget utrymme. Only what was sent
+ * to the Skatteverket service asked here, so that an upload to the test
+ * service is never shown as one waiting at the real one, and for the year as
+ * it ends now: one sent before the räkenskapsår was re-dated is for a year the
+ * company no longer has. None while the table is not there yet.
  */
 export async function latestIncomeTaxSubmissions(
   supabase: SupabaseClient,
   companyId: string,
-  fiscalPeriodId: string,
-): Promise<{ latest: IncomeTaxSubmission | null; latestSaved: IncomeTaxSubmission | null }> {
-  const read = (savedOnly: boolean) => {
-    const query = supabase
-      .from('income_tax_return_submissions')
-      .select(COLUMNS)
-      .eq('company_id', companyId)
-      .eq('fiscal_period_id', fiscalPeriodId)
-      .eq('environment', incomeTaxApiEnvironment())
-    return (savedOnly ? query.eq('outcome', 'saved') : query)
-      .order('created_at', { ascending: false })
-      .limit(1)
-      .maybeSingle()
+  year: { fiscalPeriodId: string; raTom: string },
+): Promise<IncomeTaxAttempts> {
+  const { data, error } = await supabase
+    .from('income_tax_return_submissions')
+    .select(COLUMNS)
+    .eq('company_id', companyId)
+    .eq('fiscal_period_id', year.fiscalPeriodId)
+    .eq('ra_tom', year.raTom)
+    .eq('environment', incomeTaxApiEnvironment())
+    .order('created_at', { ascending: false })
+    .limit(ATTEMPTS_READ)
+  if (error) {
+    if (isMissingTableError(error)) return { latest: null, latestSaved: null, latestUnclear: null }
+    throw new Error(`income tax submissions read failed: ${error.message}`)
   }
-  const [latest, latestSaved] = await Promise.all([read(false), read(true)])
-  for (const answer of [latest, latestSaved]) {
-    if (answer.error) {
-      if (isMissingTableError(answer.error)) return { latest: null, latestSaved: null }
-      throw new Error(`income tax submissions read failed: ${answer.error.message}`)
-    }
-  }
+  const rows = (data ?? []) as IncomeTaxSubmission[]
+  const attempt = (index: number): IncomeTaxAttempt | null =>
+    rows[index]
+      ? {
+          submission: rows[index],
+          earlierAt: rows.slice(index + 1).find((row) => MAY_BE_SAVED.includes(row.outcome))?.created_at ?? null,
+        }
+      : null
+  const mayBeSaved = attempt(rows.findIndex((row) => MAY_BE_SAVED.includes(row.outcome)))
   return {
-    latest: (latest.data as IncomeTaxSubmission | null) ?? null,
-    latestSaved: (latestSaved.data as IncomeTaxSubmission | null) ?? null,
+    latest: attempt(0),
+    latestSaved: attempt(rows.findIndex((row) => row.outcome === 'saved')),
+    latestUnclear: mayBeSaved?.submission.outcome === 'saved' ? null : mayBeSaved,
   }
 }

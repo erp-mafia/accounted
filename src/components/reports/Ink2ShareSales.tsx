@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
@@ -28,10 +28,13 @@ export function Ink2ShareSales({
   periodId,
   shareSales,
   onSaved,
+  onUnsavedChange,
 }: {
   periodId: string
   shareSales: Ink2ShareSalesData
   onSaved: () => void
+  /** Told whether an answer or an amount here is not saved, so that the page does not send the return without it. A stable function. */
+  onUnsavedChange?: (unsaved: boolean) => void
 }) {
   const t = useTranslations('reports')
   const locale = useLocale() as ErrorLocale
@@ -39,11 +42,18 @@ export function Ink2ShareSales({
   const [drafts, setDrafts] = useState<Record<string, ShareSaleAnswer>>({})
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [figuresUnsaved, setFiguresUnsaved] = useState(false)
+
+  const changed = shareSales.sales.filter((sale) => drafts[sale.entryId] && drafts[sale.entryId] !== sale.answer)
+  const unsaved = changed.length > 0 || figuresUnsaved
+  useEffect(() => {
+    onUnsavedChange?.(unsaved)
+    return () => onUnsavedChange?.(false)
+  }, [unsaved, onUnsavedChange])
 
   if (shareSales.sales.length === 0) return null
 
   const answerOf = (entryId: string, saved: ShareSaleAnswer | null) => drafts[entryId] ?? saved ?? undefined
-  const changed = shareSales.sales.filter((sale) => drafts[sale.entryId] && drafts[sale.entryId] !== sale.answer)
   const unanswered = shareSales.sales.filter((sale) => answerOf(sale.entryId, sale.answer) === undefined)
 
   function setAllUnanswered(answer: ShareSaleAnswer) {
@@ -157,6 +167,7 @@ export function Ink2ShareSales({
           periodId={periodId}
           figures={shareSales.figures}
           onSaved={onSaved}
+          onUnsavedChange={setFiguresUnsaved}
           title={t('ink2_shares_figures_title')}
           intro={t('ink2_shares_figures_intro')}
           unconfirmedNote={t('ink2_shares_figures_unconfirmed')}

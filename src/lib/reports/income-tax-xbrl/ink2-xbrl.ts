@@ -83,6 +83,18 @@ export function ink2XbrlTaxonomyFor(raTom: string): IncomeTaxXbrlTaxonomy | null
   return usage ? incomeTaxXbrlTaxonomy('INK2', usage.taxonomyVersion) : null
 }
 
+/**
+ * The declaration's blockers or warnings without the one about the postal
+ * address of INFO.SRU: that is the SRU file's alone, the API takes no address.
+ */
+export function withoutSruAddressProblem(declaration: INK2Declaration, texts: readonly string[]): string[] {
+  const addressProblem = sruSubmitterAddressProblem({
+    postalCode: declaration.companyInfo.postalCode,
+    city: declaration.companyInfo.city,
+  })
+  return texts.filter((text) => text !== addressProblem)
+}
+
 type Blankett = 'INK2' | 'INK2R' | 'INK2S'
 
 /** A box of the declaration: a whole-krona amount or a ticked box. */
@@ -141,13 +153,8 @@ export function buildInk2Xbrl(declaration: INK2Declaration): string {
     }
   }
 
-  // The declaration's own blockers: the form does not tie to the books. The
-  // postal address of INFO.SRU is the SRU file's alone; the API takes no address.
-  const addressProblem = sruSubmitterAddressProblem({
-    postalCode: declaration.companyInfo.postalCode,
-    city: declaration.companyInfo.city,
-  })
-  const blockers = declaration.sruBlockers.filter((blocker) => blocker !== addressProblem)
+  // The declaration's own blockers: the form does not tie to the books.
+  const blockers = withoutSruAddressProblem(declaration, declaration.sruBlockers)
   if (blockers.length > 0) throw new IncomeTaxXbrlRefusedError(blockers)
 
   const refusals: string[] = []
