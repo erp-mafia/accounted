@@ -12913,6 +12913,8 @@
     "dialog_duplicate_cancel": "Cancel",
     "dialog_duplicate_body_skattekonto": "The tax account has already booked this tax: {amount} on {taxAccount} in the same month. Booking the payment to {taxAccount} as well books the tax twice.",
     "dialog_duplicate_help_skattekonto": "A payment to Skatteverket is booked to the tax account ({skattekontoAccount}). The tax itself is booked when it is charged on the tax account. Cancel and book the payment to {skattekontoAccount} instead. Book anyway only if the payment is for a different tax.",
+    "dialog_duplicate_body_skattekonto_payment": "The payment of {amount} is already booked against Skatteverket, on bank account {bankAccount}. This bank row is on another account.",
+    "dialog_duplicate_help_skattekonto_payment": "A payment booked from the tax account is put on the company's primary bank account. If it is the same payment, correct the bank account on the voucher to the one this bank row is on, and then match the row to the voucher. Book anyway only if these are two separate payments.",
     "dialog_batch_duplicate_title": "Possible duplicates",
     "dialog_batch_duplicate_body": "{count, plural, one {1 of the selected transactions already appears to be booked: a voucher exists with the same amount on the same or an adjacent date.} other {# of the selected transactions already appear to be booked: vouchers exist with the same amount on the same or an adjacent date.}} Review them below. Book all anyway if these are separate events, or cancel and handle them one by one in the list, where you can also match to the voucher or ignore the row.",
     "dialog_batch_duplicate_col_date": "Date",

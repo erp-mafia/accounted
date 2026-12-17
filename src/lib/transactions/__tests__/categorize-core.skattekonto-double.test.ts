@@ -3,7 +3,8 @@
  * K 1630); the bank payment is then categorised straight to 2650. That
  * clears the moms twice, so the categorize door warns with the shared
  * duplicate code once its kontering is known, and books on the skattekonto
- * account without a word.
+ * account without a word, unless the payment itself is already booked from
+ * another of the company's bank accounts.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { createQueuedMockSupabase } from '@/tests/helpers'
@@ -94,10 +95,14 @@ function enqueueKontering(enqueue: Enqueue, account: string) {
   enqueue({ data: { account_number: account, account_class: Number(account[0]), is_active: true } })
 }
 
+/** The payment half's read of the days around the row: nothing there. */
+const enqueueNoPayment = (enqueue: Enqueue) => enqueue({ data: [] })
+
 /** The skattekonto half's month read: the entries, then their tax and skattekonto lines. */
 function enqueueMonth(enqueue: Enqueue, withMoms: boolean) {
   if (!withMoms) {
     enqueue({ data: [] })
+    enqueueNoPayment(enqueue)
     return
   }
   enqueue({ data: [MOMS_ENTRY] })
@@ -160,11 +165,12 @@ describe('categorize: a tax account booked straight from the bank after the skat
     expect(mockCreateJE).toHaveBeenCalled()
   })
 
-  it('books on the skattekonto account without reading the month at all', async () => {
+  it('books on the skattekonto account, reading only the days around the payment', async () => {
     const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
     enqueue({ data: txRow() })
     enqueue({ data: [] }) // the gate: no posted verifikat booked from the row (#203)
     enqueueKontering(enqueue, '1630')
+    enqueueNoPayment(enqueue)
     enqueueBooking(enqueue)
 
     const result = await categorizeMatchedTransaction(supabase as never, 'user-1', 'company-1', TX_ID, {
@@ -175,7 +181,36 @@ describe('categorize: a tax account booked straight from the bank after the skat
 
     expect(result.error).toBeUndefined()
     expect(mockCreateJE).toHaveBeenCalled()
-    expect(findCalls('journal_entries', 'gte')).toEqual([])
+    expect(findCalls('journal_entries', 'gte')).toEqual([['entry_date', '2026-07-03']])
+    expect(findCalls('journal_entries', 'lte')).toEqual([['entry_date', '2026-07-17']])
+  })
+
+  it('refuses the payment itself when the skattekonto booked it on another bank account', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: txRow() })
+    enqueue({ data: [] }) // the gate: no posted verifikat booked from the row (#203)
+    enqueueKontering(enqueue, '1630')
+    enqueue({ data: [{ ...MOMS_ENTRY, id: 'je-in', description: 'Skattekonto: Inbetalning bokförd 260710', voucher_number: 14 }] })
+    enqueue({
+      data: [
+        { id: 'l-1', journal_entry_id: 'je-in', account_number: '1630', debit_amount: 12225, credit_amount: 0 },
+        { id: 'l-2', journal_entry_id: 'je-in', account_number: '1935', debit_amount: 0, credit_amount: 12225 },
+      ],
+    })
+    enqueue({ data: [] }) // its bank rows: none by slice
+    enqueue({ data: [] }) // and none by pointer
+
+    const result = await categorizeMatchedTransaction(supabase as never, 'user-1', 'company-1', TX_ID, {
+      category: 'expense_other',
+      vatTreatment: 'exempt',
+      accountOverride: '1630',
+    })
+
+    expect(result.status).toBe(409)
+    expect(result.errorCode).toBe('TRANSACTION_BOOK_POSSIBLE_DUPLICATE')
+    expect(result.error).toContain('verifikat A14 (2026-07-12)')
+    expect(result.error).toContain('på bankkonto 1935')
+    expect(mockCreateJE).not.toHaveBeenCalled()
   })
 
   it('books over it on allow_duplicate and records the dismissal', async () => {
