@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { getPool, runAsServiceRole, withUserContext } from '@/tests/pg/setup'
 import { insertAuthUser } from '@/tests/pg/fixtures'
 
-// Tests for 20261217153000_byra_client_register_checks.sql: what Bolagsverket's
+// Tests for 20261217161500_byra_client_register_checks.sql: what Bolagsverket's
 // registers said when a byrå read them for its kundkännedom of a client. Who
 // reads a check (the same people as the record, never the client), that only
 // the service role writes one, that it is kept as made, and that a record of
