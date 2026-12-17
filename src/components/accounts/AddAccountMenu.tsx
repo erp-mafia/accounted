@@ -3,7 +3,8 @@
 import { Fragment, useState } from 'react'
 import Link from 'next/link'
 import { useTranslations } from 'next-intl'
-import { BuildingLibraryIcon, CreditCardIcon, PlusIcon, ShoppingCartIcon, WalletIcon } from '@/components/icons'
+import { CreditCardIcon, PlusIcon } from '@/components/icons'
+import { PopularBankMarks } from '@/components/banks/PopularBankMarks'
 import { Button } from '@/components/ui/button'
 import { useViewerLock } from '@/components/ui/viewer-lock'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -30,9 +31,12 @@ const SOURCES: ReadonlyArray<{ key: string; href: string; logo: string | null; e
   { key: 'stripe', href: '/import?mode=stripe', logo: '/logos/banks/stripe.png', extension: 'stripe' },
   { key: 'shopify', href: '/import?mode=shopify', logo: '/logos/shopify.svg', extension: 'shopify' },
   { key: 'woocommerce', href: '/import?mode=woocommerce', logo: '/logos/woocommerce.svg', extension: 'woocommerce' },
-  { key: 'nyehandel', href: '/import?mode=nyehandel', logo: null, extension: 'nyehandel' },
+  { key: 'nyehandel', href: '/import?mode=nyehandel', logo: '/logos/nyehandel.png', extension: 'nyehandel' },
   { key: 'zettle', href: '/import?mode=zettle', logo: '/logos/zettle.svg', extension: 'zettle' },
 ]
+
+/** The marks of the PayPal-or-currency-account row. */
+const CURRENCY_ACCOUNT_LOGOS = ['/logos/banks/paypal.png', '/logos/banks/wise.png'] as const
 
 // The enabled set is fixed at build time, so filtering once is enough.
 const LISTED_SOURCES = SOURCES.filter((s) => !s.extension || ENABLED_EXTENSION_IDS.has(s.extension))
@@ -87,9 +91,10 @@ export default function AddAccountMenu() {
                       // eslint-disable-next-line @next/next/no-img-element
                       <img src={s.logo} alt="" className="h-8 w-8 shrink-0 rounded-sm object-contain" />
                     ) : (
-                      <IconTile>
-                        {s.key === 'bank' ? <BuildingLibraryIcon className="h-4 w-4" /> : <ShoppingCartIcon className="h-4 w-4" />}
-                      </IconTile>
+                      // The bank row (no logo of its own): the banks companies here connect most.
+                      <span className="flex h-8 w-8 shrink-0 items-center justify-center">
+                        <PopularBankMarks count={2} size={14} />
+                      </span>
                     )}
                     <RowText title={t(`add_${s.key}`)} description={t(`add_${s.key}_desc`)} />
                   </Link>
@@ -114,7 +119,13 @@ export default function AddAccountMenu() {
                       className={ROW_CLASS}
                       onClick={() => { setOpen(false); setCurrencyOpen(true) }}
                     >
-                      <IconTile><WalletIcon className="h-4 w-4" /></IconTile>
+                      {/* The currency accounts companies keep most: PayPal and Wise. */}
+                      <span className="flex h-8 w-8 shrink-0 items-center justify-center -space-x-1" aria-hidden="true">
+                        {CURRENCY_ACCOUNT_LOGOS.map((src) => (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img key={src} src={src} alt="" className="h-4 w-4 rounded-full bg-white ring-1 ring-background" />
+                        ))}
+                      </span>
                       <RowText title={t('add_currency_account')} description={t('add_currency_account_desc')} />
                     </button>
                   </li>

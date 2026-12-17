@@ -1,6 +1,6 @@
 'use client'
 
-import { useContext, useEffect, useRef, useState } from 'react'
+import { useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useLocale, useTranslations } from 'next-intl'
@@ -8,8 +8,12 @@ import { CheckIcon } from '@/components/icons'
 import { HemPrimaryTaken } from '@/components/dashboard/need-count'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { WhatsAppMark } from '@/components/extensions/general/WhatsAppMark'
 import JourneyOrb from '@/components/onboarding/journey/JourneyOrb'
 import { cn } from '@/lib/utils'
+import { bankLogoUrl } from '@/lib/cash-accounts/bank-logos'
+import { POPULAR_BANKS } from '@/lib/cash-accounts/popular-banks'
+import { AI_CLIENTS } from '@/lib/onboarding/ai-clients'
 import { useErrorToast } from '@/lib/hooks/use-error-toast'
 import { useFormat } from '@/lib/hooks/use-format'
 import { captureAnalyticsEvent } from '@/lib/analytics/client'
@@ -469,10 +473,13 @@ export default function NewUserChecklist({
               {t('step_bank_action')}
             </Button>
           )}
+          // The banks companies here connect most (the bank list's first rows).
           marks={
-            hasBanking ? (
-              <LogoMark src="/logos/enable-banking-icon.png" name="Enable Banking" mono />
-            ) : undefined
+            <>
+              {POPULAR_BANKS.map((bank) => (
+                <LogoMark key={bank.bic} src={bankLogoUrl(bank.name) ?? undefined} name={bank.name} />
+              ))}
+            </>
           }
           doneNote={
             step2Done &&
@@ -575,9 +582,16 @@ export default function NewUserChecklist({
               </Button>
             )}
             marks={
-              <span className="text-xs text-muted-foreground">
-                {hasWhatsApp ? t('step_receipts_channels') : t('step_receipts_channels_no_wa')}
-              </span>
+              <>
+                {hasWhatsApp && (
+                  <LogoMark name="WhatsApp">
+                    <WhatsAppMark size={16} />
+                  </LogoMark>
+                )}
+                <span className="text-xs text-muted-foreground">
+                  {hasWhatsApp ? t('step_receipts_channels') : t('step_receipts_channels_no_wa')}
+                </span>
+              </>
             }
           >
             {t('step_receipts_description')}
@@ -599,6 +613,7 @@ export default function NewUserChecklist({
               {t('step_claude_action')}
             </Button>
           )}
+          marks={<LogoMark src="/logos/claude.webp" name="Claude" />}
           footnote={
             <div className="mt-2">
               {/* What the click leads to on Claude's side: the link carries
@@ -625,8 +640,10 @@ export default function NewUserChecklist({
                     type="button"
                     onClick={() => toggleSideDoor(door)}
                     aria-expanded={sideDoor === door}
-                    className="text-xs text-muted-foreground underline decoration-foreground/25 underline-offset-4 transition-colors hover:text-foreground"
+                    className="inline-flex items-center gap-1.5 text-xs text-muted-foreground underline decoration-foreground/25 underline-offset-4 transition-colors hover:text-foreground"
                   >
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={AI_CLIENTS.find((client) => client.id === door)?.logo} alt="" className="h-3.5 w-3.5 rounded-full" />
                     {t(`step_claude_${door}_link`)}
                   </button>
                 ))}
@@ -805,7 +822,7 @@ function Step({
 
 /** Tiny partner mark: real logo on a white chip; `mono` darkens a white
  *  source logo in light mode and lifts it in dark (Enable Banking). */
-function LogoMark({ src, name, mono = false }: { src?: string; name: string; mono?: boolean }) {
+function LogoMark({ src, name, mono = false, children }: { src?: string; name: string; mono?: boolean; children?: ReactNode }) {
   return (
     <span
       className={cn(
@@ -814,7 +831,11 @@ function LogoMark({ src, name, mono = false }: { src?: string; name: string; mon
       )}
       title={name}
     >
-      {src ? (
+      {children ? (
+        <span role="img" aria-label={name} className="flex">
+          {children}
+        </span>
+      ) : src ? (
         // eslint-disable-next-line @next/next/no-img-element
         <img
           src={src}

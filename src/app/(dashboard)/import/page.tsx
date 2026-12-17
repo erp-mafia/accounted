@@ -2053,14 +2053,16 @@ const WIZARD_MODES: ReadonlySet<ImportMode> = new Set<ImportMode>(['bank', 'skat
 // The file imports, each opened on its own first step by its name: for the
 // person who has no file in hand yet (what a bank's export is called, which
 // columns a register needs) and for the one import that reads a folder.
-const FILE_IMPORTS = [
+// A file from a service with a logo of its own shows it.
+type FileImportTitle = 'sie_title' | 'bankfile_title' | 'csv_data_title' | 'skattekonto_title' | 'underlag_title' | 'kustom_title'
+const FILE_IMPORTS: ReadonlyArray<{ mode: ImportMode; title: FileImportTitle; logo?: string }> = [
   { mode: 'sie', title: 'sie_title' },
   { mode: 'bank', title: 'bankfile_title' },
   { mode: 'csv_data', title: 'csv_data_title' },
-  { mode: 'skattekonto', title: 'skattekonto_title' },
+  { mode: 'skattekonto', title: 'skattekonto_title', logo: '/logos/skatteverket_color.svg' },
   { mode: 'underlag', title: 'underlag_title' },
-  { mode: 'kustom', title: 'kustom_title' },
-] as const
+  { mode: 'kustom', title: 'kustom_title', logo: '/logos/kustom.png' },
+]
 
 // The systems with a shortcut on the move row, and their marks. A system
 // without an entry (WINT) is reached through "Annat system": whether it is
@@ -2271,6 +2273,8 @@ export default function ImportPage() {
                   aria-label={`${t('tab_import')}: ${t(entry.title)}`}
                   onClick={() => setMode(entry.mode)}
                 >
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  {entry.logo && <img src={entry.logo} alt="" className="h-4 w-4 shrink-0 rounded-sm bg-white object-contain" />}
                   {t(entry.title)}
                 </Button>
               ))}

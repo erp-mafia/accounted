@@ -4,7 +4,8 @@ import { useState, type ReactNode } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useTranslations } from 'next-intl'
-import { BuildingLibraryIcon, CpuChipIcon } from '@/components/icons'
+import { CpuChipIcon } from '@/components/icons'
+import { PopularBankMarks } from '@/components/banks/PopularBankMarks'
 import { AiConnectorDialog } from '@/components/onboarding/AiConnectorDialog'
 import { OtherClientDialog } from '@/components/onboarding/OtherClientDialog'
 import {
@@ -173,7 +174,7 @@ export function KopplingarChips({
         )}
         {showBank && (
           <Chip
-            icon={<BuildingLibraryIcon className="h-[13px] w-[13px] text-muted-foreground" aria-hidden />}
+            icon={<PopularBankMarks />}
             name={t('kopplingar_bank_short')}
             status={t('kopplingar_bank_off')}
             action={

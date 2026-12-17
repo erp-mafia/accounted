@@ -14,7 +14,6 @@ import {
   EllipsisHorizontalIcon,
   EnvelopeIcon,
   ExclamationTriangleIcon,
-  ShoppingCartIcon,
   Square2StackIcon,
 } from '@/components/icons'
 import { Button } from '@/components/ui/button'
@@ -37,6 +36,7 @@ import { useFeedConnector } from '@/lib/hooks/use-feed-connector'
 import { bankLogoUrl } from '@/lib/cash-accounts/bank-logos'
 import { PaymentProviderMark } from '@/components/payment-feeds/PaymentProviderMark'
 import { ImgLogo, LogoTile } from '@/components/settings/ConnectionLogo'
+import { PopularBankMarks } from '@/components/banks/PopularBankMarks'
 import { collectionsEntryShown, useCollectionsAvailability } from '@/components/collections/collections-client'
 import { GoogleMark } from '@/components/ui/provider-marks'
 import { HelpPopover } from '@/components/ui/help-popover'
@@ -523,7 +523,7 @@ export function ConnectionsSettingsContent() {
     const rows = bankConnections.rows ?? []
     if (rows.length === 0) {
       return row({
-        logo: bankLandmark,
+        logo: <PopularBankMarks count={2} size={12} />,
         name: t('bank'),
         help: t('bank_help'),
         state: t('not_connected'),
@@ -686,7 +686,7 @@ export function ConnectionsSettingsContent() {
             ? openPaymentsBankRows()
             : hasBanking &&
             row({
-              logo: bankLogo ? <ImgLogo src={bankLogo} /> : <BuildingLibraryIcon className="h-4 w-4 text-foreground" aria-hidden="true" />,
+              logo: bankLogo ? <ImgLogo src={bankLogo} /> : <PopularBankMarks count={2} size={12} />,
               name: t('bank'),
               help: t('bank_help'),
               state: status
@@ -735,7 +735,8 @@ export function ConnectionsSettingsContent() {
             })}
           {bankPayments === 'on' &&
             row({
-              logo: <BuildingLibraryIcon className="h-4 w-4 text-foreground" aria-hidden="true" />,
+              // Payments go from the connected bank: its logo where it has one.
+              logo: bankLogo ? <ImgLogo src={bankLogo} /> : bankLandmark,
               name: t('bank_payments'),
               help: t('bank_payments_help'),
               href: '/settings/bank-payments',
@@ -748,7 +749,8 @@ export function ConnectionsSettingsContent() {
               row opens once payments are on. */}
           {bankPayments === 'subscription' &&
             row({
-              logo: <BuildingLibraryIcon className="h-4 w-4 text-foreground" aria-hidden="true" />,
+              // Payments go from the connected bank: its logo where it has one.
+              logo: bankLogo ? <ImgLogo src={bankLogo} /> : bankLandmark,
               name: t('bank_payments'),
               help: firstSentence(t('bank_payments_help')).first,
               state: t('bank_payments_requires_subscription'),
@@ -817,7 +819,7 @@ export function ConnectionsSettingsContent() {
             })
           ))}
         {row({
-          logo: <span className="text-xs font-semibold text-foreground">P</span>,
+          logo: <ImgLogo src="/logos/peppol.png" />,
           name: t('peppol'),
           help: t('peppol_help'),
           state: status ? { receiving: t('peppol_on'), sending: t('peppol_sending'), off }[status.peppol] : null,
@@ -949,7 +951,7 @@ export function ConnectionsSettingsContent() {
             })}
           {nyehandel.configured &&
             row({
-              logo: <ShoppingCartIcon className="h-4 w-4 text-muted-foreground" aria-hidden="true" />,
+              logo: <ImgLogo src="/logos/nyehandel.png" />,
               name: t('nyehandel'),
               help: t('shop_help'),
               href: '/import?mode=nyehandel',

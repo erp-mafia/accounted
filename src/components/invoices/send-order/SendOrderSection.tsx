@@ -42,7 +42,7 @@ function WayMark({ way }: { way: SendOrderWay }) {
       </GlyphMark>
     )
   }
-  if (way === 'peppol') return <BrandMark name="Peppol" vendor="peppol" variant="mark" size={28} />
+  if (way === 'peppol') return <BrandMark name="Peppol" vendor="peppol" variant="mark" size={28} logoUrl="/logos/peppol.png" />
   return (
     <BrandMark
       name={DIGITAL_MAILBOX_PROVIDER_NAMES[way]}

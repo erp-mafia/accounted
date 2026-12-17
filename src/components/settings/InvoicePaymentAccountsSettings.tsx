@@ -677,7 +677,17 @@ export function InvoicePaymentAccountsSettings({
           />
           {registeredGiroPicks('plusgiro', currency, form.plusgiro, null)}
         </SettingsRow>
-        <SettingsRow label={t('swish_label')} htmlFor={`${idPrefix}-swish`} align="baseline">
+        <SettingsRow
+          label={
+            <span className="inline-flex items-center gap-2">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src="/logos/swish.png" alt="" className="h-4 w-4 shrink-0" />
+              {t('swish_label')}
+            </span>
+          }
+          htmlFor={`${idPrefix}-swish`}
+          align="baseline"
+        >
           <SettingsInput
             id={`${idPrefix}-swish`}
             value={form.swish}
