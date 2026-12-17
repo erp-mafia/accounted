@@ -123,6 +123,15 @@ describe('GET /api/documents/[id]', () => {
     expect(body.error).toBe('Document not found')
   })
 
+  it('does not call a document not found when it could not be read', async () => {
+    enqueue({ data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } })
+    const res = await GET(makeReq('GET'), createMockRouteParams({ id: 'doc-1' }))
+    const { status, body } = await parseJsonResponse(res)
+    expect(status).toBeGreaterThanOrEqual(500)
+    expect(JSON.stringify(body)).not.toContain('statement timeout')
+    expect(createSignedUrlMock).not.toHaveBeenCalled()
+  })
+
   it('returns 500 when the signed URL cannot be created', async () => {
     enqueue({ data: makeDocumentAttachment({ id: 'doc-1' }), error: null })
     createSignedUrlMock.mockResolvedValue({ data: null, error: { message: 'boom' } })

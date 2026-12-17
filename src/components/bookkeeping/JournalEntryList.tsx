@@ -1258,7 +1258,9 @@ export default function JournalEntryList({
   // disagreement), a remount would re-fire the callback and loop forever.
   const refetchedAfterAttachRef = useRef<Set<string>>(new Set())
 
-  const handleAttachmentCountChange = useCallback((entryId: string, count: number) => {
+  const handleAttachmentCountChange = useCallback((entryId: string, count: number | null) => {
+    // Not known: the row keeps the count it came with, since none reads as "Underlag saknas".
+    if (count === null) return
     setAttachmentCounts((prev) => ({ ...prev, [entryId]: count }))
     // With the server-side saknade-underlag filter on, a listed row that just
     // received its first underlag no longer belongs to the filtered set:

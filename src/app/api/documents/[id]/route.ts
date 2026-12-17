@@ -6,6 +6,7 @@ import { removeDocument } from '@/lib/documents/document-actions'
 import { sessionFailureResponse } from '@/lib/operations/session'
 import { eventBus } from '@/lib/events'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
+import { dbError } from '@/lib/errors/db-error'
 
 /**
  * GET /api/documents/:id
@@ -22,10 +23,13 @@ export const GET = withRouteContext<{ params: Promise<{ id: string }> }>(
       .select('*')
       .eq('id', id)
       .eq('company_id', companyId)
-      .single()
+      .maybeSingle()
 
+    // A read that failed is not a document that is gone: the verifikat page
+    // leaves out what this route calls not found.
+    if (docError) throw dbError(docError, 'document read')
     // A row whose key is not inside the company has no file here (storage-key.ts).
-    if (docError || !doc || !isDocumentKeyOfCompany(doc.storage_path, companyId)) {
+    if (!doc || !isDocumentKeyOfCompany(doc.storage_path, companyId)) {
       return NextResponse.json({ error: 'Document not found' }, { status: 404 })
     }
 
