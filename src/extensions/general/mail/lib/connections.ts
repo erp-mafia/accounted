@@ -27,7 +27,8 @@ const log = createLogger('mail-connections')
  */
 export const SCOPE_MISSING = 'scope_missing'
 
-function grantLacksMailScope(row: { provider: string; scopes?: string[] | null }): boolean {
+/** A Gmail grant without the Gmail scope: it can never be read, only connected again. */
+export function grantLacksMailScope(row: { provider: string; scopes?: string[] | null }): boolean {
   return row.provider === 'gmail' && lacksGmailScope(row.scopes)
 }
 
@@ -166,6 +167,12 @@ export async function listActiveConnections(
 export interface SavedConnection {
   id: string
   alreadyActive: boolean
+  /**
+   * No row for the mailbox was there before: a mailbox new to the company.
+   * A reconnect of one that stopped working keeps its row, and with it every
+   * choice made about it (the consent to automatic reading among them).
+   */
+  created: boolean
 }
 
 /**
@@ -196,8 +203,9 @@ export async function saveConnection(
   // Read before the upsert overwrites it. A row that needed a new consent is
   // a reconnect, not a mailbox that was already there; so is one whose grant
   // lacked the Gmail scope (listConnections shows it as needing a reconnect).
-  // A failed read is taken as nothing there: the grant is saved either way.
-  const { data: before } = await supabase
+  // A failed read is taken as nothing there: the grant is saved either way,
+  // but it is not taken as a mailbox new to the company (`created`).
+  const { data: before, error: beforeError } = await supabase
     .from('mail_connections')
     .select('status, scopes')
     .eq('company_id', params.companyId)
@@ -258,7 +266,7 @@ export async function saveConnection(
       error: auditError.message,
     })
   }
-  return { id: (data as { id: string }).id, alreadyActive }
+  return { id: (data as { id: string }).id, alreadyActive, created: !beforeError && previous === null }
 }
 
 /**

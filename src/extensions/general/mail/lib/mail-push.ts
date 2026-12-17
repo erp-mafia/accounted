@@ -6,7 +6,8 @@
  *      publish to Connect's push topic whenever the mailbox's inbox changes
  *      (connect-mail.ts, watchMailbox); the end Connect answers is kept in
  *      mail_connections.reader_watch_expires_at. Made when the person who
- *      connected the mailbox consents to scheduled reading, and by the cron
+ *      connected the mailbox consents to automatic reading (by connecting a
+ *      new mailbox, or with the switch on Vägar in), and by the cron
  *      for a consented mailbox without one; renewed by the cron when it ends
  *      within WATCH_RENEW_WITHIN_MS (Gmail ends a watch after seven days);
  *      stopped when the consent is taken back or the mailbox disconnected.
@@ -54,12 +55,15 @@ import type { PushAuthConfig } from './google-push-auth'
 import { runMailReader, type MailReaderDeps, type MailReaderSummary } from './mail-reader'
 import {
   clearReaderWatch,
+  listAllReadableMailboxes,
   listReadableMailboxes,
   liveWatchElsewhere,
   pushStates,
   readerWatchOf,
   saveReaderWatch,
   type PushState,
+  type ReadableMailbox,
+  type ReaderCompanies,
 } from './mail-reader-state'
 import { gmailPushEnabled } from './push-switch'
 import { canonicalOrigin } from './search-service'
@@ -325,8 +329,9 @@ export async function reconcileWatch(
 }
 
 /**
- * After the consent to scheduled reading changed (index.ts, PUT
- * /connections/reader): the watch follows the consent, after the answer, so
+ * After the consent to automatic reading changed (index.ts: PUT
+ * /connections/reader, or the OAuth callback that connected a new mailbox):
+ * the watch follows the consent, after the answer, so
  * the person is not kept waiting on Google (reconcileWatch: the consent as
  * it then stands decides, not `on`). A failure only leaves the cron to try
  * again, or the watch to end by itself. Nothing while push is off.
@@ -363,34 +368,42 @@ export interface WatchRenewalSummary {
 }
 
 /**
- * The cron's part: every consented mailbox of the switched-on companies
- * without a live watch, or whose watch ends within WATCH_RENEW_WITHIN_MS,
- * gets one, at most MAX_WATCHES_PER_RUN a run. A mailbox inside a wait
- * (paused, rate-limited) is left until the reader may read it again. A
- * mailbox's own refusal, and Connect's push topic missing or refused, never
- * stop the others (the topic is alerted once a run); only Connect itself
- * being unavailable (CONNECT_DOWN_CODES) ends the pass.
+ * The cron's part: every consented mailbox of the switched-on companies (or
+ * of every company) without a live watch, or whose watch ends within
+ * WATCH_RENEW_WITHIN_MS, gets one, at most MAX_WATCHES_PER_RUN a run; for
+ * every company, the mailboxes without a watch first, then the watch that
+ * ends soonest, so the ones a run leaves are the first of the next. A
+ * mailbox inside a wait (paused, rate-limited) is left until the reader may
+ * read it again. A mailbox's own refusal, and Connect's push topic missing
+ * or refused, never stop the others (the topic is alerted once a run); only
+ * Connect itself being unavailable (CONNECT_DOWN_CODES) ends the pass.
  */
 export async function renewWatches(
   service: SupabaseClient,
-  run: { companyIds: readonly string[]; deadlineAt: number; log: Logger },
+  run: { companyIds: ReaderCompanies; deadlineAt: number; log: Logger },
   deps: MailPushDeps = {},
 ): Promise<WatchRenewalSummary> {
   const now = deps.now ?? Date.now
   const summary: WatchRenewalSummary = { watched: 0, failed: 0, notSetUp: 0, stopped: null }
   let calls = 0
-  for (const companyId of run.companyIds) {
+  // Every company: one read of the consented mailboxes, never a read per company.
+  const groups: Array<{ companyId: string | null; list: () => Promise<ReadableMailbox[]> }> =
+    run.companyIds === 'all'
+      ? [{ companyId: null, list: async () => byWatchEnd(await listAllReadableMailboxes(service, { withWatch: true })) }]
+      : run.companyIds.map((companyId) => ({ companyId, list: () => listReadableMailboxes(service, companyId, { withWatch: true }) }))
+  for (const { companyId: listed, list } of groups) {
     let mailboxes
     try {
-      mailboxes = await listReadableMailboxes(service, companyId, { withWatch: true })
+      mailboxes = await list()
     } catch (error) {
-      run.log.warn('mail watch renewal could not list a company\'s mailboxes', {
-        companyId,
+      run.log.warn('mail watch renewal could not list the mailboxes', {
+        companyId: listed,
         reason: error instanceof Error ? error.message : String(error),
       })
       continue
     }
     for (const mailbox of mailboxes) {
+      const companyId = mailbox.connection.company_id
       if (mailbox.nextReadAt && Date.parse(mailbox.nextReadAt) > now()) continue
       if (mailbox.watchExpiresAt && Date.parse(mailbox.watchExpiresAt) - now() > WATCH_RENEW_WITHIN_MS) continue
       if (calls >= MAX_WATCHES_PER_RUN || run.deadlineAt - now() < WATCH_ROOM_MS) return summary
@@ -428,6 +441,11 @@ export async function renewWatches(
     }
   }
   return summary
+}
+
+/** Mailboxes without a watch first, then the watch that ends soonest. */
+function byWatchEnd(mailboxes: ReadableMailbox[]): ReadableMailbox[] {
+  return [...mailboxes].sort((a, b) => (a.watchExpiresAt ?? '').localeCompare(b.watchExpiresAt ?? ''))
 }
 
 export interface PushReadRun {

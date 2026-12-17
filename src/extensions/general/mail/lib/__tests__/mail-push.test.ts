@@ -20,6 +20,7 @@ vi.mock('../mail-reader-state', () => ({
   clearReaderWatch: vi.fn(),
   liveWatchElsewhere: vi.fn(),
   listReadableMailboxes: vi.fn(),
+  listAllReadableMailboxes: vi.fn(),
 }))
 vi.mock('../connections', () => ({ getAccessToken: vi.fn() }))
 vi.mock('../mail-reader', () => ({ runMailReader: vi.fn() }))
@@ -29,6 +30,7 @@ import { getAccessToken, type MailConnectionRow } from '../connections'
 import { runMailReader, type MailReaderSummary } from '../mail-reader'
 import {
   clearReaderWatch,
+  listAllReadableMailboxes,
   listReadableMailboxes,
   liveWatchElsewhere,
   pushStates,
@@ -354,7 +356,24 @@ describe('reconcileWatch', () => {
 })
 
 describe('renewWatches', () => {
-  const run = (over: Partial<{ companyIds: string[]; deadlineAt: number }> = {}) => ({ companyIds: [COMPANY], deadlineAt: NOW + 60_000, log, ...over })
+  const run = (over: Partial<{ companyIds: string[] | 'all'; deadlineAt: number }> = {}) => ({ companyIds: [COMPANY], deadlineAt: NOW + 60_000, log, ...over })
+
+  it('for every company, lists the consented mailboxes in one read, those without a watch first, then the watch ending soonest', async () => {
+    const soon = new Date(NOW + 3_600_000).toISOString()
+    const later = new Date(NOW + 24 * 3_600_000).toISOString()
+    vi.mocked(listAllReadableMailboxes).mockResolvedValue([
+      readable(MAILBOX_A, { watchExpiresAt: later }),
+      { ...readable(MAILBOX_B, { watchExpiresAt: soon }), connection: connection(MAILBOX_B, OTHER) },
+      readable(OTHER, { watchExpiresAt: null }),
+    ])
+    const connect = fakeConnect()
+    await expect(renewWatches(service, run({ companyIds: 'all' }), connect.deps)).resolves.toEqual({ watched: 3, failed: 0, notSetUp: 0, stopped: null })
+    expect(listAllReadableMailboxes).toHaveBeenCalledWith(service, { withWatch: true })
+    expect(listReadableMailboxes).not.toHaveBeenCalled()
+    expect(connect.calls.map((c) => c.body.mailbox)).toEqual([OTHER, MAILBOX_B, MAILBOX_A])
+    // Each watch is asked for as its own company.
+    expect(connect.calls.map((c) => c.headers['X-Connector-Company'])).toEqual([COMPANY, OTHER, COMPANY])
+  })
 
   it('watches a mailbox without a watch and renews one ending within two days, leaving the rest', async () => {
     vi.mocked(listReadableMailboxes).mockResolvedValue([

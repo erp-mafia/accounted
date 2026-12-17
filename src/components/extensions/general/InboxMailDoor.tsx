@@ -17,7 +17,7 @@ import type { ReceiptHunt } from './use-receipt-hunt'
  * reads, when each was last searched, and the button that searches them.
  *
  * Nothing here is configuration (the panel's rule): connecting, reconnecting
- * and disconnecting live in Inställningar > Kopplingar > Gmail, and a
+ * and disconnecting live in Inställningar > Vägar in, and a
  * mailbox that needs a new consent links there. What a run finds needs no
  * UI of its own: it lands as an ordinary inbox item in the list below.
  */

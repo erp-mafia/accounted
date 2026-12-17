@@ -14,13 +14,16 @@ import { gmailPushEnabled, PUSH_FALLBACK, renewWatches } from '@/extensions/gene
 
 /**
  * GET /api/extensions/mail/reader/cron, every 15 minutes: received mail from
- * the connected Gmail mailboxes of the companies the `mail_reader` switch
- * names (MAIL_READER_COMPANY_IDS, or an enabled company_features row),
- * read through Accounted Connect's mail family and filed into the Inkorg
- * through the mailbox door (extensions/general/mail/lib/mail-reader.ts).
+ * the connected Gmail mailboxes whose owner consented, in the companies the
+ * `mail_reader` switch names (MAIL_READER_COMPANY_IDS, or an enabled
+ * company_features row) or in every company (`*`), read through Accounted
+ * Connect's mail family and filed into the Inkorg through the mailbox door
+ * (extensions/general/mail/lib/mail-reader.ts).
  *
  * Dark until a company is switched on: with no company named the run reads
- * no table beyond the switch and calls nothing. Connect has its own switch
+ * no table beyond the switch and calls nothing. With `*` it reads the
+ * consented mailboxes of every company in one read, the one tried longest
+ * ago first, as far as the run's time goes. Connect has its own switch
  * (MAIL_FAMILY_ENABLED); while it is off the first call answers
  * CONNECTOR_UPSTREAM_DISABLED and the run stops there, having read nothing.
  *
@@ -47,10 +50,9 @@ export const GET = withCronContext(
   'cron.mail_reader',
   async (_request, ctx) => {
     const rollout = companyFeatureRollout('mail_reader')
-    // The switch takes named companies only (registry.ts: allTokens []): a
-    // `*` in the variable is no company id and opens nobody.
-    const companyIds = rollout === 'all' ? [] : rollout.filter((id) => isUuid(id))
-    if (companyIds.length === 0) {
+    // `*` is every company: the reader walks the consented mailboxes, not a list of ids.
+    const companyIds = rollout === 'all' ? 'all' : rollout.filter((id) => isUuid(id))
+    if (companyIds !== 'all' && companyIds.length === 0) {
       ctx.log.info('mail reader skipped: no company is switched on')
       return NextResponse.json({ data: { skipped: 'no_company' } })
     }

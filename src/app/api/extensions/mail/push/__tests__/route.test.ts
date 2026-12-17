@@ -130,14 +130,23 @@ describe('POST /api/extensions/mail/push', () => {
     expect(afterTasks).toHaveLength(0)
   })
 
-  it('answers 204 and reads nothing while no company is switched on, and `*` is no company', async () => {
+  it('answers 204 and reads nothing while no company is switched on', async () => {
     pushOn()
     vi.stubEnv('MAIL_READER_COMPANY_IDS', '')
     expect((await push()).status).toBe(204)
-    vi.stubEnv('MAIL_READER_COMPANY_IDS', '*')
-    expect((await push()).status).toBe(204)
     expect(pushTargets).not.toHaveBeenCalled()
     expect(afterTasks).toHaveLength(0)
+  })
+
+  it('with `*`, looks the address up in every company and reads what it marked', async () => {
+    pushOn()
+    vi.stubEnv('MAIL_READER_COMPANY_IDS', '*')
+    vi.mocked(pushTargets).mockResolvedValue([{ id: MAILBOX_A, companyId: OTHER }])
+    expect((await push()).status).toBe(204)
+    expect(pushTargets).toHaveBeenCalledWith({ service: true }, ADDRESS, 'all')
+    expect(afterTasks).toHaveLength(1)
+    await afterTasks[0]()
+    expect(vi.mocked(readPushedMailboxes).mock.calls[0][0].targets).toEqual([{ id: MAILBOX_A, companyId: OTHER }])
   })
 
   it('answers 204 and reads nothing for an address with no consented mailbox, logging no address', async () => {

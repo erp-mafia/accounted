@@ -54,7 +54,9 @@ export const LEGAL_DOCUMENTS: Record<LegalDocumentKey, LegalDocument> = {
   privacy: {
     key: 'privacy',
     path: '/privacy',
-    updatedAt: '2026-12-14',
+    // Point 5 describes the automatic reading of a connected Gmail mailbox
+    // beside the search asked for (2026-12-18).
+    updatedAt: '2026-12-18',
     acceptanceVersion: null,
   },
   dpa: {

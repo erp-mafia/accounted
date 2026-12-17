@@ -105,11 +105,24 @@ describe('GET /api/extensions/mail/reader/cron', () => {
     expect(runMailReader).not.toHaveBeenCalled()
   })
 
-  it('does not take `*` as every company: the switch names companies one by one', async () => {
+  it('takes `*` as every company: the run walks the consented mailboxes, not a list of ids', async () => {
     vi.stubEnv('MAIL_READER_COMPANY_IDS', '*')
     const response = await GET(makeRequest())
-    expect((await response.json()).data).toEqual({ skipped: 'no_company' })
-    expect(runMailReader).not.toHaveBeenCalled()
+    expect(response.status).toBe(200)
+    expect((await response.json()).data).toMatchObject({ filed: 1, stopped: null })
+    const [run] = vi.mocked(runMailReader).mock.calls[0]
+    expect(run.companyIds).toBe('all')
+    expect(renewWatches).not.toHaveBeenCalled()
+  })
+
+  it('with `*` and push on, makes the watches of every company too', async () => {
+    vi.stubEnv('MAIL_READER_COMPANY_IDS', '*')
+    vi.stubEnv('GMAIL_PUSH_ENABLED', '1')
+    vi.mocked(renewWatches).mockResolvedValue({ watched: 0, failed: 0, notSetUp: 0, stopped: null })
+    await GET(makeRequest())
+    const [, renewal] = vi.mocked(renewWatches).mock.calls[0]
+    expect(renewal.companyIds).toBe('all')
+    expect(vi.mocked(runMailReader).mock.calls[0][0].companyIds).toBe('all')
   })
 
   it('reads nothing without a connector key', async () => {

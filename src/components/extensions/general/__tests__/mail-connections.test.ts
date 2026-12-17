@@ -121,11 +121,13 @@ describe('the scheduled reader', () => {
     expect(mailReaderLine({ ...on, lastErrorCode: 'CONNECTOR_MAIL_PROVIDER_ERROR', lastReadAt: '2026-12-16T11:45:00Z' })).toEqual({ kind: 'retrying' })
   })
 
-  it('says the access is automatic only when a mailbox of the company has the consent on', () => {
+  it('says the access is automatic wherever the company has the reader: connecting turns it on', () => {
     const off = { consented: false, lastReadAt: null, lastErrorCode: null, nextReadAt: null }
     expect(readsAutomatically(null)).toBe(false)
-    expect(readsAutomatically(view({ readerAvailable: true, connections: [mailbox({ reader: off })] }))).toBe(false)
-    expect(readsAutomatically(view({ readerAvailable: true, connections: [mailbox({ reader: { ...off, consented: true } })] }))).toBe(true)
+    expect(readsAutomatically(view({ readerAvailable: false, connections: [] }))).toBe(false)
+    // No mailbox yet: the line beside Koppla Gmail says what connecting starts.
+    expect(readsAutomatically(view({ readerAvailable: true, connections: [] }))).toBe(true)
+    expect(readsAutomatically(view({ readerAvailable: true, connections: [mailbox({ reader: off })] }))).toBe(true)
   })
 
   it('puts the consent to the reader route, and never throws', async () => {

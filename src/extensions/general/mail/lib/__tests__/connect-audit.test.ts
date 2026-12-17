@@ -11,6 +11,8 @@ function mockSupabase(
     auditError?: { message: string }
     /** The row for this mailbox before the save, as the pre-read finds it. */
     before?: { status: string; scopes: string[] | null } | null
+    /** The pre-read fails. */
+    beforeError?: { message: string }
   } = {},
 ) {
   const upserts: Array<{ row: Record<string, unknown>; options: unknown }> = []
@@ -38,7 +40,7 @@ function mockSupabase(
       chain.then = (resolve: (v: unknown) => unknown) => Promise.resolve({ error: null }).then(resolve)
       chain.select = vi.fn(() => chain)
       chain.eq = vi.fn(() => chain)
-      chain.maybeSingle = vi.fn(() => Promise.resolve({ data: options.before ?? null, error: null }))
+      chain.maybeSingle = vi.fn(() => Promise.resolve({ data: options.before ?? null, error: options.beforeError ?? null }))
       chain.single = vi.fn(() =>
         Promise.resolve(
           options.upsertError ? { data: null, error: options.upsertError } : { data: { id: 'conn-9' }, error: null },
@@ -116,7 +118,7 @@ describe('saveConnection', () => {
 
   it('keeps the saved grant when only the audit entry fails', async () => {
     const { client, audits } = mockSupabase({ auditError: { message: 'audit down' } })
-    await expect(saveConnection(client, params)).resolves.toEqual({ id: 'conn-9', alreadyActive: false })
+    await expect(saveConnection(client, params)).resolves.toEqual({ id: 'conn-9', alreadyActive: false, created: true })
     expect(audits).toHaveLength(1)
   })
 })
@@ -124,14 +126,21 @@ describe('saveConnection', () => {
 describe('saveConnection: was this mailbox already connected?', () => {
   it('a mailbox new to the company connected something new', async () => {
     const { client } = mockSupabase({ before: null })
-    expect(await saveConnection(client, params)).toEqual({ id: 'conn-9', alreadyActive: false })
+    expect(await saveConnection(client, params)).toEqual({ id: 'conn-9', alreadyActive: false, created: true })
+  })
+
+  it('a pre-read that failed is never taken as a mailbox new to the company', async () => {
+    const { client, upserts } = mockSupabase({ before: null, beforeError: { message: 'timeout' } })
+    expect(await saveConnection(client, params)).toEqual({ id: 'conn-9', alreadyActive: false, created: false })
+    // The grant is saved either way.
+    expect(upserts).toHaveLength(1)
   })
 
   it('the same working mailbox again connected nothing new, and its grant is still refreshed', async () => {
     const { client, upserts } = mockSupabase({
       before: { status: 'active', scopes: ['https://www.googleapis.com/auth/gmail.readonly'] },
     })
-    expect(await saveConnection(client, params)).toEqual({ id: 'conn-9', alreadyActive: true })
+    expect(await saveConnection(client, params)).toEqual({ id: 'conn-9', alreadyActive: true, created: false })
     expect(upserts).toHaveLength(1)
   })
 
@@ -139,12 +148,12 @@ describe('saveConnection: was this mailbox already connected?', () => {
     const { client } = mockSupabase({
       before: { status: 'needs_reconsent', scopes: ['https://www.googleapis.com/auth/gmail.readonly'] },
     })
-    expect(await saveConnection(client, params)).toEqual({ id: 'conn-9', alreadyActive: false })
+    expect(await saveConnection(client, params)).toEqual({ id: 'conn-9', alreadyActive: false, created: false })
   })
 
   it('a stored grant without the Gmail scope is a reconnect too: the page showed it as needing one', async () => {
     const { client } = mockSupabase({ before: { status: 'active', scopes: ['openid', 'email'] } })
-    expect(await saveConnection(client, params)).toEqual({ id: 'conn-9', alreadyActive: false })
+    expect(await saveConnection(client, params)).toEqual({ id: 'conn-9', alreadyActive: false, created: false })
   })
 })
 
