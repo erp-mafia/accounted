@@ -298,9 +298,15 @@ interface EntryOfRun {
  * The verifikat that took a number in the company while the approval could
  * still run (its claim is the row's updated_at), except those another
  * operation names as its own: in a bulk approval each verifikat belongs to
- * one operation. A link operation names a verifikat it did not post. Throws on a failed read, so the row waits for the next run.
+ * one operation. Many operations also name a verifikat they did not post (a
+ * linked document, a note), so for a create_voucher only another
+ * create_voucher counts. `posted` says whether there were any at all. Throws
+ * on a failed read, so the row waits for the next run.
  */
-async function entriesPostedDuringRun(supabase: SupabaseClient, row: StuckCommittingRow): Promise<EntryOfRun[]> {
+async function entriesPostedDuringRun(
+  supabase: SupabaseClient,
+  row: StuckCommittingRow,
+): Promise<{ posted: boolean; unclaimed: EntryOfRun[] }> {
   const until = new Date(new Date(row.updated_at).getTime() + COMMIT_RUN_MINUTES * 60_000).toISOString()
   const entries = await fetchAllRows<EntryOfRun>(({ from, to }) =>
     supabase
@@ -315,7 +321,7 @@ async function entriesPostedDuringRun(supabase: SupabaseClient, row: StuckCommit
       .order('id', { ascending: true })
       .range(from, to),
   )
-  if (entries.length === 0) return []
+  if (entries.length === 0) return { posted: false, unclaimed: [] }
 
   const others = await fetchAllRows<{ id: string; operation_type: string; booked: string | null; posted: string | null }>(({ from, to }) =>
     supabase
@@ -327,8 +333,9 @@ async function entriesPostedDuringRun(supabase: SupabaseClient, row: StuckCommit
       .order('id', { ascending: true })
       .range(from, to),
   )
-  const claimed = new Set(others.filter((op) => !op.operation_type.startsWith('link_')).flatMap((op) => [op.booked, op.posted]))
-  return entries.filter((entry) => !claimed.has(entry.id))
+  const posting = row.operation_type === 'create_voucher' ? others.filter((op) => op.operation_type === 'create_voucher') : others
+  const claimed = new Set(posting.flatMap((op) => [op.booked, op.posted]))
+  return { posted: true, unclaimed: entries.filter((entry) => !claimed.has(entry.id)) }
 }
 
 function namedEntry(entry: EntryOfRun): NamedEntry {
@@ -378,7 +385,7 @@ async function findPostedVoucher(
   const pointer = (item as { created_journal_entry_id?: string | null } | null)?.created_journal_entry_id
   if (!pointer) return null
 
-  const entry = (await entriesPostedDuringRun(supabase, row)).find((posted) => posted.id === pointer)
+  const entry = (await entriesPostedDuringRun(supabase, row)).unclaimed.find((posted) => posted.id === pointer)
   if (!entry || !matchesStagedVoucher(params, entry)) return null
   const { id, voucher } = namedEntry(entry)
   const detail = { journal_entry_id: id, voucher, inbox_item_id: params.inbox_item_id }
@@ -431,8 +438,14 @@ function evidenceLabel(evidence: PostedEvidence | PartialEvidence | null): strin
 }
 
 /** The note of an 'unknown' row: what the sweep saw, and no more than that. */
-function unknownNote(unclaimed: readonly NamedEntry[]): string {
+function unknownNote(unclaimed: readonly NamedEntry[], posted: boolean): string {
   const closed = 'Closed without re-execution; verify the target entities manually before re-staging.'
+  if (unclaimed.length === 0 && posted) {
+    return (
+      'Operation was interrupted and its outcome could not be established. ' +
+      `Every verifikat posted in the company while it ran is recorded on another operation. ${closed}`
+    )
+  }
   if (unclaimed.length === 0) {
     return `Operation was interrupted and no trace of posted side effects was found. ${closed}`
   }
@@ -459,8 +472,8 @@ export function buildRecoveryUpdate(
   row: StuckCommittingRow,
   evidence: PostedEvidence | PartialEvidence | null,
   sweptAtIso: string,
-  /** For a row without evidence: the verifikat posted while it ran that no other operation names. */
-  unclaimed: readonly NamedEntry[] = [],
+  /** For a row without evidence: whether verifikat were posted while it ran, and those not known to be another operation's. */
+  { unclaimed, posted }: { unclaimed: readonly NamedEntry[]; posted: boolean } = { unclaimed: [], posted: false },
 ): {
   status: 'committed' | 'failed_partial' | 'unknown'
   resolved_at: string
@@ -505,7 +518,7 @@ export function buildRecoveryUpdate(
       reason: 'stuck_committing',
       recovery: {
         ...recovery,
-        note: unknownNote(unclaimed),
+        note: unknownNote(unclaimed, posted),
         ...(unclaimed.length > 0 ? { verifikat_posted_meanwhile: [...unclaimed].sort((a, b) => Number(b.matches ?? 0) - Number(a.matches ?? 0)).slice(0, NAMED_ENTRIES_MAX) } : {}),
       },
     },
@@ -564,10 +577,13 @@ export async function recoverStuckCommittingOperations(
 
     let evidence: PostedEvidence | PartialEvidence | null
     let unclaimed: NamedEntry[] = []
+    let postedMeanwhile = false
     try {
       evidence = await findPostedEvidence(supabase, row)
       if (evidence === null) {
-        unclaimed = (await entriesPostedDuringRun(supabase, row)).map((entry) =>
+        const run = await entriesPostedDuringRun(supabase, row)
+        postedMeanwhile = run.posted
+        unclaimed = run.unclaimed.map((entry) =>
           row.operation_type === 'create_voucher' && matchesStagedVoucher(row.params ?? {}, entry)
             ? { ...namedEntry(entry), matches: true }
             : namedEntry(entry),
@@ -581,7 +597,7 @@ export async function recoverStuckCommittingOperations(
       continue
     }
 
-    const update = buildRecoveryUpdate(row, evidence, new Date().toISOString(), unclaimed)
+    const update = buildRecoveryUpdate(row, evidence, new Date().toISOString(), { unclaimed, posted: postedMeanwhile })
 
     // CAS on status='committing': if a concurrent finalize resolved the row
     // between the listing and this write, zero rows match and we skip. The

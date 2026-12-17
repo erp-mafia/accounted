@@ -6862,8 +6862,9 @@ async function commitBulkBookInboxItems(
   // beside what it booked.
   const standing = skipped.filter((item) => item.standing_journal_entry_id)
   if (standing.length > 0) {
+    const reasons = new Set(skipped.map((item) => item.detail ?? item.reason))
     return {
-      error: [`${booked.length} av ${parsed.data.item_ids.length} underlag bokfördes.`, ...standing.map((item) => item.detail)].join(' '),
+      error: [`${booked.length} av ${parsed.data.item_ids.length} underlag bokfördes.`, ...reasons].join(' '),
       errorCode: 'VOUCHER_POSTED_NOT_LINKED',
       status: 409,
       partialPostedIds: Object.fromEntries([

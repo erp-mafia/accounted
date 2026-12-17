@@ -2532,6 +2532,7 @@
     "badge_failed_partial": "Delvis genomförd",
     "badge_unknown": "Utfall oklart",
     "unknown_detail": "Godkännandet avbröts och utfallet kunde inte bekräftas. Kontrollera de berörda posterna innan du skapar ett nytt förslag. Inget kördes om automatiskt.",
+    "unknown_voucher_detail": "Godkännandet avbröts, men det här har samma datum, text och belopp som förslaget och bokfördes under tiden: {vouchers}. Kontrollera att underlaget är kopplat, och skapa inget nytt förslag om det är samma händelse.",
     "failed_partial_detail": "Åtgärden avbröts efter att något redan hade bokförts. Kontrollera det i bokföringen innan du gör om åtgärden: det kan stå kvar eller redan vara återfört.",
     "failed_partial_links_detail": "Godkännandet avbröts innan det var klart: {linked} av {total} par är kopplade och står kvar. Resten blev inte färdigkopplat, och avstämningen visar vilka rader som fortfarande är öppna. Inget bokfördes.",
     "bulkbar_selected": "{count, plural, one {markerad} other {markerade}}",

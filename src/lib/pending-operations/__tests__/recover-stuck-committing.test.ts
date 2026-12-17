@@ -421,11 +421,11 @@ describe('findPostedEvidence', () => {
       )
     })
 
-    it('still finds it after a link operation named it: linking a document posts nothing', async () => {
+    it.each(['link_document_to_voucher', 'set_voucher_note'])('still finds it after a %s named it: that posts nothing', async (operationType) => {
       const { supabase, enqueue } = createCapturingSupabase()
       enqueue({ data: pointed })
       enqueue({ data: [posted()] })
-      enqueue({ data: [{ id: 'op-2', operation_type: 'link_document_to_voucher', booked: 'je-1', posted: null }] })
+      enqueue({ data: [{ id: 'op-2', operation_type: operationType, booked: 'je-1', posted: null }] })
       expect(await findPostedEvidence(supabase, voucherRow())).toMatchObject({ evidence: 'voucher_posted' })
     })
 
@@ -676,6 +676,21 @@ describe('recoverStuckCommittingOperations', () => {
     expect(write.result_data.recovery.note).not.toContain('no trace')
     expect(write.result_data.recovery.note).toContain('not known to belong to another operation: A19.')
     expect(write.result_data.recovery.verifikat_posted_meanwhile).toEqual([{ id: 'je-1', voucher: 'A19' }])
+  })
+
+  it('never says "no trace" either when every verifikat posted meanwhile is recorded on another operation', async () => {
+    const { supabase, captures, enqueue } = createCapturingSupabase()
+    const { log } = createLogSpy()
+    enqueue({ data: [makeRow({ id: 'op-other', operation_type: 'post_draft_entry' })] })
+    enqueue({ data: [{ id: 'je-1', voucher_series: 'A', voucher_number: 19, status: 'posted' }] })
+    enqueue({ data: [{ id: 'op-2', operation_type: 'set_voucher_note', booked: 'je-1', posted: null }] })
+    enqueue({ data: { id: 'op-other' } }) // CAS finalize
+
+    await recoverStuckCommittingOperations(supabase, { log })
+
+    const write = captures.at(-1)!.payload as { result_data: { recovery: { note: string } } }
+    expect(write.result_data.recovery.note).not.toContain('no trace')
+    expect(write.result_data.recovery.note).toContain('recorded on another operation')
   })
 
   it('skips a row when the evidence probe fails, leaving it for the next run', async () => {
