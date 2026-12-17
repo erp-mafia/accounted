@@ -5,14 +5,13 @@ import dynamic from 'next/dynamic'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useTranslations } from 'next-intl'
+import { BankTiles } from '@/components/bank-feed/BankTiles'
 import { chosenBankOptions, useBankConnectFlow, type BankConnectFlow } from '@/components/bank-feed/use-bank-connect-flow'
 import { useOpenPaymentsAvailability } from '@/components/bank-feed/use-open-payments-availability'
 import { Button } from '@/components/ui/button'
 import { DrawnCheck } from '@/components/ui/done-chip'
 import { useBookingScreenEnabled } from '@/contexts/CompanyContext'
 import { toBookDoor } from '@/lib/bookkeeping/to-book'
-import { POPULAR_BANKS } from '@/lib/cash-accounts/popular-banks'
-import { cn } from '@/lib/utils'
 import {
   AI_CLIENTS,
   aiPrefilledChatLink,
@@ -272,50 +271,16 @@ function ConnectBankTiles({ href }: { href: string }) {
     },
   }
 
-  const tile = (key: string, label: string, content: ReactNode, onOpen: () => void, className: string) => {
-    const classes = cn(
-      // A single object to choose: the raised control, with the hover wash and lift.
-      'flex h-14 w-full cursor-pointer items-center justify-center rounded-lg px-3 shadow-raised transition-[background-color,box-shadow] duration-150 hover:bg-secondary/60 hover:shadow-raised-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/70 focus-visible:ring-offset-1 focus-visible:ring-offset-background',
-      className,
-    )
-    return (
-      <li key={key}>
-        {inPlace ? (
-          <button type="button" aria-label={label} className={classes} onClick={onOpen}>
-            {content}
-          </button>
-        ) : (
-          <Link href={href} aria-label={label} className={classes}>
-            {content}
-          </Link>
-        )}
-      </li>
-    )
-  }
-
   return (
     <>
-      <ul aria-label={t('first_thing_connect_action')} className="mb-2 grid w-full max-w-[520px] grid-cols-2 gap-2 sm:grid-cols-3">
-        {POPULAR_BANKS.map((bank) =>
-          tile(
-            bank.bic,
-            t('first_thing_connect_bank', { bank: bank.name }),
-            // Logos are drawn for white: the tile stays white in dark mode too.
-            // eslint-disable-next-line @next/next/no-img-element
-            <img src={bank.logo} alt="" style={{ height: bank.height }} className="w-auto" />,
-            () => bankFlow.open('new', chosenBankOptions(bank, openPayments.banks)),
-            // The wash stays off in dark mode, where the tile keeps its white.
-            'bg-white dark:hover:bg-white',
-          ),
-        )}
-        {tile(
-          'other',
-          t('first_thing_connect_other'),
-          <span className="text-[13px] text-foreground">{t('first_thing_connect_other')}</span>,
-          () => bankFlow.open('new'),
-          'bg-control',
-        )}
-      </ul>
+      <BankTiles
+        label={t('first_thing_connect_action')}
+        bankLabel={(bank) => t('first_thing_connect_bank', { bank: bank.name })}
+        otherLabel={t('first_thing_connect_other')}
+        onPick={inPlace ? (bank) => (bank ? bankFlow.open('new', chosenBankOptions(bank, openPayments.banks)) : bankFlow.open('new')) : undefined}
+        href={href}
+        className="mb-2 max-w-[520px] grid-cols-2 sm:grid-cols-3"
+      />
       {bankFlow.isOpen ? (
         <BankConnectDialog
           flow={flow}
