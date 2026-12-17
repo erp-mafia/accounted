@@ -6,7 +6,9 @@
  * by the same Stil v3 recipe: an opaque ink in the main colour's hue, a
  * translucent wash of the main colour for selected and hover, translucent
  * lines of the ink for outlines and dividers, and the main colour itself on
- * buttons and links.
+ * buttons and links. The background goes from a light tint, which is the page,
+ * to a real colour, which is the side menu and gives the page a lighter shade
+ * of itself.
  *
  * Every text colour stays readable (WCAG AA, 4.5:1) on the surfaces it sits
  * on, whatever was picked, and as the app paints them: the plain surface, the
@@ -61,6 +63,9 @@ export const PALETTE_TOKEN_NAMES = [
   'line',
   'line-strong',
   'ring',
+  'success',
+  'attn',
+  'destructive',
 ] as const
 
 export type PaletteTokenName = (typeof PALETTE_TOKEN_NAMES)[number]
@@ -71,7 +76,7 @@ export interface GeneratedPalette {
   light: PaletteTokens
   dark: PaletteTokens
   notes: {
-    /** The background was too dark for light mode and was lightened. */
+    /** The background was too dark for the side menu's text in light mode and was lightened. */
     lightenedBackground: boolean
     /** The main colour was too light to read on the background and was darkened (light mode). */
     darkenedMain: boolean
@@ -98,10 +103,19 @@ export const CUSTOM_PALETTE_NAME_MAX = 40
 export const NEW_PALETTE_MAIN = '#B53764'
 export const NEW_PALETTE_BACKGROUND = '#FBF4EE'
 
+/**
+ * What the maker's background field holds: white to a real colour, this much
+ * saturation across and down to this value. Darker than this it would only be
+ * lightened again (lightColours).
+ */
+export const BACKGROUND_RANGE = { sMax: 0.6, vMin: 0.85 }
+
 /** Text on its surface (WCAG 2.2 AA, 1.4.3). */
 export const READABLE_CONTRAST = 4.5
 /** How much of the main colour a button shows at rest (components/ui/button, bg-primary/88). */
 export const BUTTON_FILL = 0.88
+/** How much of a status colour the tag behind its text shows (components/ui: badge, done-chip). */
+export const STATUS_TAG = 0.09
 
 const ID_PATTERN = /^[a-z0-9]{1,16}$/
 
@@ -270,14 +284,41 @@ interface ModeColours {
   muted: Hsl
   primary: Hsl
   onPrimary: Hsl
+  status: StatusColours
+}
+
+interface Alphas {
+  secondary: number
+  wash: number
+  line: number
+  border: number
+  input: number
+  lineStrong: number
 }
 
 /** How strong a mode's washes of the main colour and lines of the ink are: dark needs a little more of each to show. */
-const LIGHT_ALPHA = { secondary: 0.1, wash: 0.07, line: 0.09 }
-const DARK_ALPHA = { secondary: 0.12, wash: 0.08, line: 0.1 }
+const LIGHT_ALPHA: Alphas = { secondary: 0.1, wash: 0.07, line: 0.09, border: 0.12, input: 0.14, lineStrong: 0.2 }
+const DARK_ALPHA: Alphas = { secondary: 0.12, wash: 0.08, line: 0.1, border: 0.12, input: 0.14, lineStrong: 0.2 }
+/** And so does a background that is a real colour. */
+const STRONG_ALPHA: Alphas = { secondary: 0.15, wash: 0.1, line: 0.13, border: 0.17, input: 0.19, lineStrong: 0.26 }
+
+/** The colours that say something (income, look here, wrong) and are text on the page: as globals.css has them. */
+const LIGHT_STATUS = { success: { h: 153, s: 59, l: 30 }, attn: { h: 40, s: 94, l: 28 }, destructive: { h: 8, s: 64, l: 43 } } satisfies Record<string, Hsl>
+const DARK_STATUS = { success: { h: 148, s: 57, l: 57 }, attn: { h: 40, s: 86, l: 57 }, destructive: { h: 5, s: 100, l: 72 } } satisfies Record<string, Hsl>
+type StatusColours = Record<keyof typeof LIGHT_STATUS, Hsl>
+
+/** Darkened as far as they need to be text on the page and on a card, plain and on a tag in their own colour. */
+function statusOn(surfaces: Painted[]): StatusColours {
+  const reads = (c: Hsl) => readsOn(c, [...surfaces, ...surfaces.map((s) => tintOver(c, STATUS_TAG, s))])
+  return {
+    success: moveUntil(LIGHT_STATUS.success, reads, -1),
+    attn: moveUntil(LIGHT_STATUS.attn, reads, -1),
+    destructive: moveUntil(LIGHT_STATUS.destructive, reads, -1),
+  }
+}
 
 /** One mode's tokens. */
-function tokensOf(c: ModeColours, alpha: typeof LIGHT_ALPHA): PaletteTokens {
+function tokensOf(c: ModeColours, alpha: Alphas): PaletteTokens {
   return {
     background: triplet(c.background),
     foreground: triplet(c.foreground),
@@ -296,21 +337,68 @@ function tokensOf(c: ModeColours, alpha: typeof LIGHT_ALPHA): PaletteTokens {
     'muted-foreground': triplet(c.muted),
     accent: triplet(c.primary, alpha.wash),
     'accent-foreground': triplet(c.foreground),
-    border: triplet(c.foreground, 0.12),
-    input: triplet(c.foreground, 0.14),
+    border: triplet(c.foreground, alpha.border),
+    input: triplet(c.foreground, alpha.input),
     line: triplet(c.foreground, alpha.line),
-    'line-strong': triplet(c.foreground, 0.2),
+    'line-strong': triplet(c.foreground, alpha.lineStrong),
     ring: triplet(c.primary),
+    success: triplet(c.status.success),
+    attn: triplet(c.status.attn),
+    destructive: triplet(c.status.destructive),
+  }
+}
+
+/** A background this light (or lighter) is the page itself; the side menu is a shade under it. */
+const PAGE_AS_PICKED = 88
+const MENU_STEP = 4.5
+/** At this lightness and below a background is a real colour, and everything on it is at its strongest. */
+const REAL_COLOUR = 76
+/** How much darker the page gets for each point the side menu goes under its light-tint place. */
+const PAGE_FOLLOWS = 0.25
+
+/**
+ * The surfaces of light mode, and the main colour on them. A light background
+ * is the page, as picked, with the side menu a shade under it. A stronger one
+ * is the side menu, as picked, and the page is a lighter shade of the same
+ * colour: the tables are read there. Between the two nothing jumps, so a drag
+ * over the colour field runs smoothly. The side menu is lightened only as far
+ * as its own text needs.
+ */
+function lightColours(h: number, s: number, l: number, pickedMain: Hsl, inkHue: number, onInk: Hsl) {
+  // 0 for a light tint, 1 for a real colour.
+  const real = Math.max(0, Math.min(1, (PAGE_AS_PICKED - l) / (PAGE_AS_PICKED - REAL_COLOUR)))
+  const between = (tint: number, colour: number) => tint + (colour - tint) * real
+  const alpha = Object.fromEntries(
+    (Object.keys(LIGHT_ALPHA) as (keyof Alphas)[]).map((k) => [k, Math.round(between(LIGHT_ALPHA[k], STRONG_ALPHA[k]) * 100) / 100]),
+  ) as unknown as Alphas
+
+  const menuUnderPage = Math.max(l, PAGE_AS_PICKED) - MENU_STEP
+  // Under a light page the menu is a little more colourful than the page; picked itself, it is what was picked.
+  const more = 10 * Math.max(0, Math.min(1, (l - menuUnderPage) / MENU_STEP))
+  const picked = hsl(h, Math.min(s + more, 100), Math.min(menuUnderPage, l))
+  // The quietest text the side menu may have and still look quieter than the rest.
+  const menuText = hsl(inkHue, 28, 17)
+
+  let frame = picked
+  for (;;) {
+    const pageL = Math.max(l, PAGE_AS_PICKED) - Math.max(0, menuUnderPage - frame.l) * PAGE_FOLLOWS
+    const background = hsl(h, s, pageL)
+    const card = hsl(h, Math.min(s, between(40, 90)), Math.min(pageL + between(2.5, 7), 100))
+    const [primary, onPrimary] = mainColour(pickedMain, [background, card].map(painted), alpha.secondary, onInk, -1)
+    const readable = moveUntil(frame, (f) => readsOn(menuText, [painted(f), tintOver(primary, alpha.secondary, painted(f))]), 1)
+    if (readable.l === frame.l) return { background, frame, card, primary, onPrimary, alpha, real, lightened: frame.l > picked.l }
+    // A lighter menu gives a lighter page, and that may take another main colour: once more.
+    frame = readable
   }
 }
 
 /**
  * The full light and dark token sets for a main colour and a background
- * ('#RRGGBB' each). Light mode keeps the background as picked (lightened only
- * when too dark to sit under dark text) and the main colour as picked
- * (darkened only when it would not read on the background). Dark mode takes
- * the hues: a near-black surface in the background's hue, the main colour
- * lifted until it reads on it.
+ * ('#RRGGBB' each). Light mode keeps the background as picked, as the page or
+ * as the side menu (lightColours), and the main colour as picked (darkened
+ * only when it would not read on the page). Dark mode takes the hues: a
+ * near-black surface in the background's hue, the main colour lifted until it
+ * reads on it.
  */
 export function generatePalette(main: string, background: string): GeneratedPalette {
   const [mh, msRaw, mlRaw] = rgbToHslExact(hexToRgb(main))
@@ -329,27 +417,24 @@ export function generatePalette(main: string, background: string): GeneratedPale
   // Text on a main colour too light for white text, in both modes.
   const onInk = hsl(inkHue, 30, 8)
 
-  const lightBgL = Math.max(bl, 88)
-  const lightBg = hsl(bh, Math.min(bs, 60), lightBgL)
-  const lightFrame = hsl(bh, Math.min(bs + 10, 60), lightBgL - 4.5)
-  const lightCard = hsl(bh, Math.min(bs, 40), Math.min(lightBgL + 2.5, 100))
   const pickedMain = hsl(mh, ms, ml)
-  const [lightPrimary, lightOnPrimary] = mainColour(pickedMain, [lightBg, lightCard].map(painted), LIGHT_ALPHA.secondary, onInk, -1)
+  const { background: page, frame: menu, card, primary: lightPrimary, onPrimary, alpha, real, lightened } = lightColours(bh, bs, bl, pickedMain, inkHue, onInk)
   const light = tokensOf(
     {
-      background: lightBg,
-      frame: lightFrame,
-      card: lightCard,
-      popover: lightCard,
-      control: lightCard,
+      background: page,
+      frame: menu,
+      card,
+      popover: card,
+      control: card,
       foreground: hsl(inkHue, inkSat, 14),
       strong: hsl(inkHue, inkSat + 6, 9),
       // Muted text sits on the page, on cards and in the side menu (the frame).
-      muted: mutedText(hsl(inkHue, greyMain ? 6 : 14, 42), [lightBg, lightFrame, lightCard].map(painted), lightPrimary, LIGHT_ALPHA.secondary, -1),
+      muted: mutedText(hsl(inkHue, greyMain ? 6 : 14 + 14 * real, 42), [page, menu, card].map(painted), lightPrimary, alpha.secondary, -1),
       primary: lightPrimary,
-      onPrimary: lightOnPrimary,
+      onPrimary,
+      status: statusOn([page, card].map(painted)),
     },
-    LIGHT_ALPHA,
+    alpha,
   )
 
   const darkBg = hsl(bh, Math.min(bs, 25), 7)
@@ -368,6 +453,7 @@ export function generatePalette(main: string, background: string): GeneratedPale
       muted: mutedText(hsl(inkHue, greyMain ? 4 : 12, 64), [darkBg, darkFrame, darkPopover].map(painted), darkPrimary, DARK_ALPHA.secondary, 1),
       primary: darkPrimary,
       onPrimary: darkOnPrimary,
+      status: DARK_STATUS,
     },
     DARK_ALPHA,
   )
@@ -376,7 +462,7 @@ export function generatePalette(main: string, background: string): GeneratedPale
     light,
     dark,
     notes: {
-      lightenedBackground: bl < 88,
+      lightenedBackground: lightened,
       darkenedMain: lightPrimary.l !== pickedMain.l,
     },
   }

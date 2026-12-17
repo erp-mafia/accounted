@@ -351,6 +351,9 @@
   --line: 36 22% 9% / 0.08;
   --line-strong: 36 22% 9% / 0.18;
   --ring: 215 100% 44%;
+  --success: 153 59% 30%;
+  --attn: 40 94% 28%;
+  --destructive: 8 64% 43%;
 }
 
 .dark[data-palette="neutral"],
@@ -377,6 +380,9 @@
   --line: 0 0% 100% / 0.1;
   --line-strong: 0 0% 100% / 0.2;
   --ring: 218 100% 72%;
+  --success: 148 57% 57%;
+  --attn: 40 86% 57%;
+  --destructive: 5 100% 72%;
 }
 
 :root[data-palette="indigo"],
@@ -403,6 +409,9 @@
   --line: 229 30% 14% / 0.09;
   --line-strong: 229 30% 14% / 0.2;
   --ring: 231 48% 34%;
+  --success: 153 59% 30%;
+  --attn: 40 94% 28%;
+  --destructive: 8 64% 43%;
 }
 
 .dark[data-palette="indigo"],
@@ -429,6 +438,9 @@
   --line: 228 22% 89% / 0.1;
   --line-strong: 228 22% 89% / 0.2;
   --ring: 228 58% 74%;
+  --success: 148 57% 57%;
+  --attn: 40 86% 57%;
+  --destructive: 5 100% 72%;
 }
 
 :root[data-palette="forest"],
@@ -455,6 +467,9 @@
   --line: 150 24% 12% / 0.09;
   --line-strong: 150 24% 12% / 0.2;
   --ring: 151 42% 28%;
+  --success: 153 59% 30%;
+  --attn: 40 94% 28%;
+  --destructive: 8 64% 43%;
 }
 
 .dark[data-palette="forest"],
@@ -481,6 +496,9 @@
   --line: 140 15% 88% / 0.1;
   --line-strong: 140 15% 88% / 0.2;
   --ring: 145 38% 66%;
+  --success: 148 57% 57%;
+  --attn: 40 86% 57%;
+  --destructive: 5 100% 72%;
 }
 
 :root[data-palette="sand"],
@@ -507,6 +525,9 @@
   --line: 28 23% 13% / 0.09;
   --line-strong: 28 23% 13% / 0.2;
   --ring: 24 36% 30%;
+  --success: 153 59% 30%;
+  --attn: 40 94% 28%;
+  --destructive: 8 64% 43%;
 }
 
 .dark[data-palette="sand"],
@@ -533,6 +554,9 @@
   --line: 39 20% 88% / 0.1;
   --line-strong: 39 20% 88% / 0.2;
   --ring: 35 44% 66%;
+  --success: 148 57% 57%;
+  --attn: 40 86% 57%;
+  --destructive: 5 100% 72%;
 }
 
 @theme inline {
