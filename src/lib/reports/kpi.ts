@@ -5,11 +5,8 @@ import { resolveSekAmount } from '@/lib/bookkeeping/currency-utils'
 import { dbError } from '@/lib/errors/db-error'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { roundOre } from '@/lib/money'
-import {
-  isReverseChargeBasisAccount,
-  isReverseChargeBasisLeg,
-  RC_BASIS_OFFSET_ACCOUNT,
-} from '@/lib/bookkeeping/vat-entries'
+import { isReverseChargeBasisAccount } from '@/lib/bookkeeping/vat-entries'
+import { isBasisOffsetAccount } from '@/lib/vat/moms-box-mapping'
 
 /**
  * Calculate gross margin from income statement.
@@ -122,42 +119,74 @@ export interface KpiExpenseAccount {
  * closing_credit.
  *
  * A reverse-charge purchase books a VAT basis pair beside its own cost line:
- * a 44xx/45xx basis account debited for momsdeklaration ruta 20-24 and 4598
+ * a 44xx/45xx basis account debited for momsdeklaration ruta 20-24 and an
+ * offset account (BAS 4598, or a chart's own 4599: isBasisOffsetAccount)
  * credited with the same amount (basisPairLines in
  * lib/bookkeeping/vat-entries.ts). The pair nets to zero and is no cost, but
  * read one account at a time its debit leg looks like one and its credit leg
- * drops out. So 4598 is never a cost here, and the basis accounts keep only
- * the part of their balance that 4598 does not offset: a cost booked
- * directly on a basis account, without the pair. When the basis accounts
- * hold both kinds, that part is spread over them by their balances, so the
- * legs together show what they add to the income statement.
+ * drops out. So the legs are read together: they cost what they add to the
+ * income statement, which is what was booked directly on a basis account
+ * without the pair. Each basis account starts from its own balance. A debit
+ * balance on the offset is a pair credited on the basis accounts (a credit
+ * note whose purchase is in an earlier year), so it goes back to them by
+ * what was credited on each; what they cannot take stays on the offset, as a
+ * hand-made debit there leaves. The legs' total is then shown on the basis
+ * accounts by those balances, in whole öre so the parts add up to it. A
+ * credit balance on the offset thereby comes off the basis accounts by their
+ * balances: trial-balance rows cannot tell which account a pair sits on.
  */
 export function kpiExpenseAccounts(rows: TrialBalanceRow[]): KpiExpenseAccount[] {
   const costRows = rows.filter((r) => r.account_class >= 4 && r.account_class <= 7)
-  const net = (r: TrialBalanceRow) => r.closing_debit - r.closing_credit
+  const ore = (amount: number) => Math.round(roundOre(amount) * 100)
+  const netOre = (r: TrialBalanceRow) => ore(r.closing_debit - r.closing_credit)
+  const sum = (values: number[]) => values.reduce((total, v) => total + v, 0)
 
-  let legsNet = 0
-  let basisDebit = 0
-  for (const r of costRows) {
-    if (!isReverseChargeBasisLeg(r.account_number)) continue
-    legsNet += net(r)
-    if (r.account_number !== RC_BASIS_OFFSET_ACCOUNT && net(r) > 0) basisDebit += net(r)
+  const basis = costRows.filter((r) => isReverseChargeBasisAccount(r.account_number))
+  const offsets = costRows.filter((r) => isBasisOffsetAccount(r.account_number))
+  const offsetOre = sum(offsets.map(netOre))
+  const legsOre = Math.max(0, sum(basis.map(netOre)) + offsetOre)
+
+  const creditsOre = basis.map((r) => ore(r.closing_credit))
+  const backOre = Math.min(Math.max(0, offsetOre), sum(creditsOre))
+  const back = splitOre(backOre, creditsOre)
+  const onOffsetOre = Math.min(Math.max(0, offsetOre) - backOre, legsOre)
+  const onBasis = splitOre(
+    legsOre - onOffsetOre,
+    basis.map((r, i) => Math.max(0, netOre(r) + back[i]))
+  )
+  const onOffset = splitOre(onOffsetOre, offsets.map((r) => Math.max(0, netOre(r))))
+
+  const legCost = new Map<string, number>()
+  basis.forEach((r, i) => legCost.set(r.account_number, onBasis[i] / 100))
+  offsets.forEach((r, i) => legCost.set(r.account_number, onOffset[i] / 100))
+
+  return costRows.map((r) => ({
+    account_number: r.account_number,
+    account_name: r.account_name,
+    account_class: r.account_class,
+    amount: legCost.get(r.account_number) ?? roundOre(r.closing_debit - r.closing_credit),
+  }))
+}
+
+/**
+ * `totalOre` split by `weights` (whole öre, none negative) in whole öre, the
+ * leftover öre to the largest remainders, so the parts add up to the total.
+ */
+function splitOre(totalOre: number, weights: number[]): number[] {
+  const weightSum = weights.reduce((sum, w) => sum + w, 0)
+  if (totalOre === 0 || weightSum === 0) return weights.map(() => 0)
+  const exact = weights.map((w) => (w * totalOre) / weightSum)
+  const parts = exact.map((e) => Math.floor(e))
+  let left = totalOre - parts.reduce((sum, p) => sum + p, 0)
+  const byRemainder = exact
+    .map((e, i) => ({ i, rest: e - parts[i] }))
+    .sort((a, b) => b.rest - a.rest || a.i - b.i)
+  for (const { i } of byRemainder) {
+    if (left <= 0) break
+    parts[i] += 1
+    left -= 1
   }
-  legsNet = roundOre(legsNet)
-  basisDebit = roundOre(basisDebit)
-  // The share of the basis accounts' debit balance that is a real cost.
-  const unoffsetShare = basisDebit > 0 ? Math.min(1, Math.max(0, legsNet) / basisDebit) : 0
-
-  return costRows
-    .filter((r) => r.account_number !== RC_BASIS_OFFSET_ACCOUNT)
-    .map((r) => ({
-      account_number: r.account_number,
-      account_name: r.account_name,
-      account_class: r.account_class,
-      amount: roundOre(
-        isReverseChargeBasisAccount(r.account_number) && net(r) > 0 ? net(r) * unoffsetShare : net(r)
-      ),
-    }))
+  return parts
 }
 
 /** Supplier-invoice shape the KPI top-suppliers panel reads. */

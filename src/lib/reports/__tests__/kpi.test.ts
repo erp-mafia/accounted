@@ -445,4 +445,72 @@ describe('kpiExpenseAccounts', () => {
     const rows = kpiExpenseAccounts([cost('4535', 0.1), cost('4531', 0.2), cost('4598', -0.3)])
     expect(rows.filter((r) => r.amount > 0)).toEqual([])
   })
+
+  // A row with both a debit and a credit side, as the trial balance keeps them.
+  const moved = (account_number: string, closing_debit: number, closing_credit: number) =>
+    makeTrialBalanceRow({
+      account_number,
+      account_name: `Konto ${account_number}`,
+      account_class: Number(account_number[0]),
+      closing_debit,
+      closing_credit,
+    })
+
+  it('a credit note whose purchase is in an earlier year keeps a direct cost on the basis account it credits', () => {
+    // This year: 4535 holds a 1 000 direct cost and the 3 000 credited basis
+    // leg of a credit note, 4598 its 3 000 debit offset, 6540 the credit
+    // note's own 3 000 credit beside 10 000 of costs.
+    const tb = [moved('6540', 10000, 3000), moved('4535', 1000, 3000), moved('4598', 3000, 0)]
+    const rows = kpiExpenseAccounts(tb)
+    expect(amounts(rows)).toEqual({ '6540': 7000, '4535': 1000 })
+    expect(positiveTotal(rows)).toBe(buildIncomeStatementFromRows(tb).total_expenses)
+  })
+
+  it('a direct cost on another basis account is kept beside the credit note', () => {
+    // As above, plus a 500 direct cost on 4531: the legs net to 1 500, more
+    // than the one basis account with a debit balance holds.
+    const tb = [moved('6540', 10000, 3000), moved('4535', 1000, 3000), moved('4531', 500, 0), moved('4598', 3000, 0)]
+    const rows = kpiExpenseAccounts(tb)
+    expect(amounts(rows)).toEqual({ '6540': 7000, '4535': 1000, '4531': 500 })
+    expect(positiveTotal(rows)).toBe(buildIncomeStatementFromRows(tb).total_expenses)
+  })
+
+  it('splits in whole öre, so the parts add up to what the legs net to', () => {
+    // The legs net to 0.01; two equal basis debits must not each round up.
+    const tb = [cost('4535', 1), cost('4531', 1), cost('4598', -1.99)]
+    const rows = kpiExpenseAccounts(tb)
+    expect(rows.filter((r) => r.amount > 0).map((r) => r.amount)).toEqual([0.01])
+    expect(positiveTotal(rows)).toBe(buildIncomeStatementFromRows(tb).total_expenses)
+  })
+
+  it('without an offset each basis account keeps its own balance, credits and stornos included', () => {
+    // A cost booked on 4535 by mistake, reversed and rebooked on 4531, and a
+    // direct cost on 4532 partly credited by a credit note.
+    const tb = [moved('4535', 10000, 10000), moved('4531', 10000, 0), moved('4532', 10000, 4000)]
+    const rows = kpiExpenseAccounts(tb)
+    expect(amounts(rows)).toEqual({ '4531': 10000, '4532': 6000 })
+    expect(positiveTotal(rows)).toBe(buildIncomeStatementFromRows(tb).total_expenses)
+  })
+
+  it('a pair reversed by storno takes nothing from a direct cost on another basis account', () => {
+    const tb = [moved('6540', 10000, 10000), moved('4535', 10000, 10000), moved('4598', 10000, 10000), moved('4531', 10000, 0)]
+    const rows = kpiExpenseAccounts(tb)
+    expect(amounts(rows)).toEqual({ '4531': 10000 })
+    expect(positiveTotal(rows)).toBe(buildIncomeStatementFromRows(tb).total_expenses)
+  })
+
+  it("a chart's own 4599 offsets the pair like 4598", () => {
+    const tb = [cost('6540', 30000), cost('4535', 30000), cost('4599', -30000)]
+    const rows = kpiExpenseAccounts(tb)
+    expect(amounts(rows)).toEqual({ '6540': 30000 })
+    expect(positiveTotal(rows)).toBe(buildIncomeStatementFromRows(tb).total_expenses)
+  })
+
+  it('a debit on 4598 that no basis account carries stays on 4598', () => {
+    // A hand-made entry: 4598 debited against the bank, no basis leg.
+    const tb = [cost('6110', 200), cost('4598', 500)]
+    const rows = kpiExpenseAccounts(tb)
+    expect(amounts(rows)).toEqual({ '6110': 200, '4598': 500 })
+    expect(positiveTotal(rows)).toBe(buildIncomeStatementFromRows(tb).total_expenses)
+  })
 })
