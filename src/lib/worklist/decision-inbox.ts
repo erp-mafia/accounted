@@ -10,7 +10,10 @@
  * through and what a key does; the address is decision-inbox-address.ts.
  * Pure: no client, no I/O, no React.
  */
+import { bookingScreenHref } from '@/lib/bookkeeping/booking-screen'
 import { toBookRowDoor, type ToBookDoor, type ToBookRow } from '@/lib/bookkeeping/to-book'
+import { inboxItemHref } from '@/lib/inkorg/flag'
+import { claimedTransactionIds } from '@/lib/pending-operations/claimed-rows'
 import { focusKeyAction, type FocusKeyInput } from '@/lib/inkorg/focus'
 import type { NextStepGroup, NextStepList, NextStepRow } from './next-step-list'
 
@@ -152,4 +155,27 @@ export function groupCount(group: NextStepGroup, rows: number, proposalCount: nu
  */
 export function decisionCount(list: NextStepList, proposalCount: number): number {
   return list.groups.reduce((sum, entry) => sum + groupCount(entry.group, entry.rows.length, proposalCount), 0)
+}
+
+/** The proposals that would book bank rows (a match to an invoice is confirmed elsewhere, never booked again). */
+const BOOKS_BANK_ROWS: ReadonlySet<string> = new Set(['categorize_transaction', 'bulk_book_transactions'])
+
+/**
+ * Where a person does a proposal's work themselves instead ("Jag gör det
+ * själv"): the editor its affär is decided in, which opens on the same thing
+ * the proposal was about. A proposal that would book one bank row: the
+ * booking screen on that row, returning to `back`. A proposal that would
+ * register a document of the Inkorg: that document in Inkommande, where its
+ * invoice form is filled from its reading. Null for any other proposal: it is
+ * reviewed in Att godkänna, which has no editor for it.
+ */
+export function ownWorkHref(
+  op: { operation_type: string; params: Record<string, unknown> | null },
+  context: { back: string; inkorgV2Enabled: boolean },
+): string | null {
+  const rows = BOOKS_BANK_ROWS.has(op.operation_type) ? claimedTransactionIds(op.operation_type, op.params) : []
+  if (rows.length === 1) return bookingScreenHref({ kind: 'transaction', transactionId: rows[0], account: null }, context.back)
+  const item = op.params?.inbox_item_id
+  if (typeof item === 'string' && item.length > 0) return inboxItemHref(item, context.inkorgV2Enabled)
+  return null
 }

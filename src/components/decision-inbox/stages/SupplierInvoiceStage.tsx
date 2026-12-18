@@ -2,10 +2,11 @@
 
 import { useState } from 'react'
 import dynamic from 'next/dynamic'
-import Link from 'next/link'
 import useSWR from 'swr'
 import { useTranslations } from 'next-intl'
 import { Badge } from '@/components/ui/badge'
+import { useSupplierPaymentAccount } from '@/components/supplier-invoices/use-supplier-payment-account'
+import { formatAccountWithName } from '@/lib/bookkeeping/client-account-names'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { FocusDesk } from '@/components/inkorg/FocusDesk'
@@ -13,7 +14,19 @@ import { useCompanySettings } from '@/lib/reference-data/hooks'
 import { formatCurrency, formatDate } from '@/lib/utils'
 import type { SupplierInvoice } from '@/types'
 import type { StageContext } from '../stage-context'
-import { DocumentSheet, PaneFacts, PaneHead, RecordLine, RecordSheet, STAGE_ACTION_WIDTH, StageActions, StageEvidence, StageQuestion } from '../stage-parts'
+import {
+  DocumentSheet,
+  PaneFacts,
+  PaneHead,
+  RecordLine,
+  RecordSheet,
+  STAGE_ACTION_WIDTH,
+  StageActions,
+  StageEvidence,
+  StageLink,
+  StageLinks,
+  StageQuestion,
+} from '../stage-parts'
 
 // The invoice's own payment dialog, loaded when it is opened.
 const SupplierPaymentDialog = dynamic(() => import('@/components/supplier-invoices/SupplierPaymentDialog').then((mod) => mod.SupplierPaymentDialog))
@@ -26,10 +39,13 @@ async function readInvoice(id: string): Promise<SupplierInvoice | null> {
 
 /**
  * A supplier invoice to pay (Betala), or whose payment one posted verifikat
- * already books (Koppla). On the left the invoice itself (its file, else
- * its facts); on the right who it is from, when it falls due and what is
- * left, and its own payment dialog (SupplierPaymentDialog), opened on that
- * verifikat when there is one. The invoice's page is one quiet press away.
+ * already books (Koppla). On the left the invoice itself (its file, else its
+ * facts); on the right who it is from, when it falls due and what is left,
+ * and the step it steers to, named for its outcome: linked to that verifikat,
+ * or marked paid today from the account the company pays its suppliers from,
+ * both in the invoice's own payment dialog (SupplierPaymentDialog), where the
+ * day and the account can be changed. The quiet ways to change course:
+ * another verifikat, not paid yet (on to the next row), the invoice's page.
  */
 export default function SupplierInvoiceStage({
   supplierInvoiceId,
@@ -41,14 +57,16 @@ export default function SupplierInvoiceStage({
   ctx: StageContext
 }) {
   const t = useTranslations('decision_inbox')
-  const tSupplier = useTranslations('supplier_invoices')
   const { settings } = useCompanySettings()
   const { data: invoice, error } = useSWR(['decision-inbox:supplier-invoice', supplierInvoiceId], ([, id]: [string, string]) => readInvoice(id))
-  const [paying, setPaying] = useState(false)
+  // The payment dialog: on the verifikat that books the payment, or with nothing linked.
+  const [paying, setPaying] = useState<'link' | 'pay' | null>(null)
   const row = ctx.row
   const name = invoice?.supplier?.name ?? row.name
   const amount = row.figure.amount != null ? formatCurrency(row.figure.amount, row.figure.currency ?? 'SEK') : null
   const loading = invoice === undefined && !error
+  // The account the payment dialog starts on, named on the button that opens it.
+  const payFrom = formatAccountWithName(useSupplierPaymentAccount(settings?.last_supplier_payment_account).account)
 
   const sheet = loading ? (
     <Skeleton className="aspect-[210/297] w-full rounded-lg lg:h-[calc(100vh-12rem)] lg:w-auto" />
@@ -68,15 +86,8 @@ export default function SupplierInvoiceStage({
         name={name || t('supplier_invoice')}
         meta={[t('supplier_invoice'), invoice?.supplier_invoice_number].filter(Boolean).join(' · ')}
         amount={amount}
-        chip={
-          row.overdue ? (
-            <Badge variant="destructive">{t('overdue')}</Badge>
-          ) : bookedVerifikat ? (
-            <Badge variant="outline" className="text-attn">
-              {tSupplier('chip_looks_booked', { voucher: bookedVerifikat.voucher })}
-            </Badge>
-          ) : null
-        }
+        // Förfallen is the one exception the head marks; the question already asks about the verifikat.
+        chip={row.overdue ? <Badge variant="destructive">{t('overdue')}</Badge> : null}
       />
       <StageQuestion
         id={row.key}
@@ -92,13 +103,21 @@ export default function SupplierInvoiceStage({
         }
       >
         <StageActions>
-          <Button className={STAGE_ACTION_WIDTH} onClick={() => setPaying(true)} disabled={!ctx.canWrite || !invoice}>
-            {bookedVerifikat ? t('link_paid', { voucher: bookedVerifikat.voucher }) : t('mark_paid')}
-          </Button>
-          <Button asChild variant="ghost" className={STAGE_ACTION_WIDTH}>
-            <Link href={`/supplier-invoices/${supplierInvoiceId}`}>{t('open_invoice')}</Link>
+          <Button className={STAGE_ACTION_WIDTH} onClick={() => setPaying(bookedVerifikat ? 'link' : 'pay')} disabled={!ctx.canWrite || !invoice}>
+            {bookedVerifikat
+              ? t('link_paid', { voucher: bookedVerifikat.voucher })
+              : t('mark_paid_from', { account: payFrom })}
           </Button>
         </StageActions>
+        <StageLinks>
+          {bookedVerifikat && ctx.canWrite && (
+            <StageLink onClick={() => setPaying('pay')} disabled={!invoice}>
+              {t('link_other', { voucher: bookedVerifikat.voucher })}
+            </StageLink>
+          )}
+          <StageLink onClick={ctx.skip}>{t('not_paid_yet')}</StageLink>
+          <StageLink href={`/supplier-invoices/${supplierInvoiceId}`}>{t('open_invoice')}</StageLink>
+        </StageLinks>
       </StageQuestion>
       {!loading && (
         <PaneFacts
@@ -110,12 +129,14 @@ export default function SupplierInvoiceStage({
       {invoice && (
         <SupplierPaymentDialog
           invoice={invoice}
-          open={paying}
-          onOpenChange={setPaying}
+          open={paying !== null}
+          onOpenChange={(open) => {
+            if (!open) setPaying(null)
+          }}
           defaultPaymentAccount={settings?.last_supplier_payment_account}
-          linkTo={bookedVerifikat ? { journalEntryId: bookedVerifikat.journalEntryId, label: bookedVerifikat.voucher } : null}
+          linkTo={paying === 'link' && bookedVerifikat ? { journalEntryId: bookedVerifikat.journalEntryId, label: bookedVerifikat.voucher } : null}
           onPaid={async () => {
-            setPaying(false)
+            setPaying(null)
             await ctx.handled('supplier_invoice')
           }}
         />

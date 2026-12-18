@@ -3,6 +3,11 @@
 import { useLocale, useTranslations } from 'next-intl'
 import { useToast } from '@/components/ui/use-toast'
 import { ToastAction } from '@/components/ui/toast'
+import { removeInboxItems } from '@/components/inkorg/remove-items-client'
+import { useUndoRemoval } from '@/components/inkorg/use-undo-removal'
+import { removalUndoSentence, summariseRemovals } from '@/lib/inkorg/remove-items'
+import { removalCanBePutBack } from '@/lib/documents/inbox-item-state'
+import type { InkorgItem } from '@/lib/inkorg/items'
 import { DestructiveConfirmDialog, useDestructiveConfirm } from '@/components/ui/destructive-confirm-dialog'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { toBookAmountLabel, type ToBookRow } from '@/lib/bookkeeping/to-book'
@@ -15,14 +20,21 @@ export interface RowActions {
   markHandled: (inboxItemId: string, name: string) => Promise<void>
   /** A letter the sorter mis-sorted: back in Inkommande as the person's own decision. */
   returnToInbox: (inboxItemId: string, name: string) => Promise<void>
+  /**
+   * A letter kept in Dokument and out of the Inkorg: the removal Inkommande
+   * makes for a letter it files (file_letter), with Ångra where it can be put
+   * back, confirmed up front where it cannot.
+   */
+  fileToDocuments: (item: InkorgItem, name: string) => Promise<void>
   /** The confirm the actions above open. */
   confirmDialog: React.ReactNode
 }
 
 /**
  * A row's ways off the list that are not its decision: ignore a bank row,
- * and a letter's Klar and "Lägg i Inkommande". Each goes through the door its
- * own page uses (Bankrader, the inflow sorter's routes); `refreshBankRows`
+ * and a letter's Klar, "Lägg i Inkommande" and "Spara i Dokument". Each goes
+ * through the door its own page uses (Bankrader, the inflow sorter's routes,
+ * Inkommande's removal); `refreshBankRows`
  * and `refreshDocuments` read the list's sources again afterwards, with the
  * menu's counts.
  */
@@ -34,6 +46,8 @@ export function useRowActions({
   refreshDocuments: () => Promise<unknown>
 }): RowActions {
   const t = useTranslations('att_gora_list')
+  const tInbox = useTranslations('decision_inbox')
+  const tInkorg = useTranslations('inkorg')
   const tList = useTranslations('to_book_list')
   const locale = useLocale() as ErrorLocale
   const { toast } = useToast()
@@ -143,5 +157,36 @@ export function useRowActions({
     toast({ title: t('to_inbox_done'), description: name || undefined })
   }
 
-  return { ignore, markHandled, returnToInbox, confirmDialog: <DestructiveConfirmDialog {...dialogProps} /> }
+  const undoRemoval = useUndoRemoval(async () => {
+    await refreshDocuments()
+  })
+
+  async function fileToDocuments(item: InkorgItem, name: string) {
+    const putBack = removalCanBePutBack(item)
+    const file = async () => {
+      const answer = await removeInboxItems([item.id], locale === 'en' ? 'en' : 'sv')
+      const summary = summariseRemovals(answer.results, locale === 'en' ? 'en' : 'sv')
+      if (summary.removedIds.length === 0) {
+        const reason = [...summary.refused.map((r) => r.message), answer.failure].filter(Boolean).join(' ')
+        toast({ title: tInbox('file_failed'), description: reason || undefined, variant: 'destructive' })
+        return
+      }
+      await refreshDocuments()
+      toast({ title: tInbox('filed'), description: name || undefined, action: putBack ? undoRemoval([item.id]) : undefined })
+    }
+    if (putBack) return file()
+    // Not to be put back: said before, as Inkommande's own removal says it.
+    const undo = removalUndoSentence(1, 0)
+    await confirm(
+      {
+        title: tInkorg('bulk_drop_confirm_title', { count: 1 }),
+        description: tInkorg(undo.key, undo.values),
+        confirmLabel: tInbox('file'),
+        variant: 'warning',
+      },
+      file,
+    )
+  }
+
+  return { ignore, markHandled, returnToInbox, fileToDocuments, confirmDialog: <DestructiveConfirmDialog {...dialogProps} /> }
 }

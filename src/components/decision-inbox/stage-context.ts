@@ -29,6 +29,8 @@ export interface StageContext {
   handled: (kind: DecisionStage['kind']) => Promise<void>
   /** Back to the list (Esc, the back arrow). */
   close: () => void
+  /** Leave the row as it is and go on to the next one (the list after the last). */
+  skip: () => void
   /** A filing approved that is filed only once it is signed with BankID: the page's signing dialog, which outlives the row. */
   promptSigning: (prompt: SigningPrompt) => void
 }

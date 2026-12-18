@@ -35,9 +35,10 @@ import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { readApprovalRefusal } from '@/lib/pending-operations/approval-refusal'
 import { dailyBatchTypeOf } from '@/lib/pending-operations/daily-batches'
 import { proposalReviewHref } from '@/lib/worklist/decision-inbox-address'
-import { cn } from '@/lib/utils'
+import { ownWorkHref } from '@/lib/worklist/decision-inbox'
+import { cn, formatCurrency } from '@/lib/utils'
 import type { StageContext } from '../stage-context'
-import { ObjectSheet, StageQuestion } from '../stage-parts'
+import { ObjectSheet, StageLink, StageLinks, StageQuestion } from '../stage-parts'
 
 /**
  * A proposal on the desk, made of Att godkänna's review parts
@@ -113,8 +114,8 @@ export default function ProposalStage({ operationId, ctx }: { operationId: strin
     }
   }
 
-  async function reject(feedback: RejectFeedback) {
-    if (!op) return
+  async function reject(feedback: RejectFeedback): Promise<boolean> {
+    if (!op) return false
     setBusy(true)
     try {
       const res = await fetch(`/api/pending-operations/${op.id}/reject`, {
@@ -125,20 +126,36 @@ export default function ProposalStage({ operationId, ctx }: { operationId: strin
       if (!res.ok) {
         const json = await res.json().catch(() => ({}))
         toast({ title: tInbox('reject_failed'), description: getErrorMessage(json, { statusCode: res.status }), variant: 'destructive' })
-        return
+        return false
       }
       toast({ title: tInbox('rejected') })
       setRejecting(false)
       await ctx.handled('proposal')
+      return true
     } finally {
       setBusy(false)
     }
   }
 
+  const amountOf = op ? headlineAmount(op) : null
+  const amountLabel = amountOf ? formatCurrency(amountOf.value, amountOf.currency ?? 'SEK') : null
+  // "Jag gör det själv": the proposal set aside, and its affär opened in the editor it is decided in.
+  const ownWork = op ? ownWorkHref(op, { back: ctx.backHref, inkorgV2Enabled: ctx.documentsOnDesk }) : null
+  const doItMyself = async () => {
+    if (!ownWork) return
+    if (await reject({ rejection_category: 'other', rejection_reason: tInbox('do_it_myself_reason') })) router.push(ownWork)
+  }
+
   const primary: ReviewPrimary | null = op
     ? batchType
       ? { label: tInbox('review_batch'), onClick: () => router.push(`/pending?${BATCH_REVIEW_QUERY}=${batchType}`) }
-      : { label: t('approve'), onClick: () => void approve(), disabled: busy || locked, title: locked ? t('period_locked_short') : undefined }
+      : {
+          // Named for what it does: the amount it approves, where it has one.
+          label: amountLabel ? tInbox('approve_amount', { amount: amountLabel }) : t('approve'),
+          onClick: () => void approve(),
+          disabled: busy || locked,
+          title: locked ? t('period_locked_short') : undefined,
+        }
     : null
   const gated = useIrreversiblePrimary(op, primary)
 
@@ -217,6 +234,16 @@ export default function ProposalStage({ operationId, ctx }: { operationId: strin
               />
             </div>
           )
+        )}
+        {!rejecting && (
+          <StageLinks>
+            {ownWork && ctx.canWrite && (
+              <StageLink onClick={() => void doItMyself()} disabled={busy}>
+                {tInbox('do_it_myself')}
+              </StageLink>
+            )}
+            <StageLink href={proposalReviewHref(op.id)}>{tInbox('open_in_review')}</StageLink>
+          </StageLinks>
         )}
       </StageQuestion>
       {withUnderlag && <ReviewProposal op={op} />}

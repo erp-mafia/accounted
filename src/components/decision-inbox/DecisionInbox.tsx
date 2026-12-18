@@ -330,6 +330,7 @@ function DecisionInboxInner({ documentsOnDesk, questionsEnabled, startable, owne
     backHref: decisionInboxHref(row.key, neighbour(keys, row.key, 1) ?? neighbour(keys, row.key, -1)),
     handled,
     close: back,
+    skip: () => (neighbour(keys, row.key, 1) ? step(1) : back()),
     promptSigning: setSigningPrompt,
   })
 

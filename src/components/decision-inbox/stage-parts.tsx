@@ -1,7 +1,9 @@
 'use client'
 
 import { useState, type ReactNode } from 'react'
+import Link from 'next/link'
 import { useTranslations } from 'next-intl'
+import { cn } from '@/lib/utils'
 import { BrandMark } from '@/components/parties/BrandMark'
 import { QUIET_LINK_CLASS } from '@/components/ui/dry-table'
 import { FocusDocumentPreview, useDocumentMeta } from '@/components/inkorg/FocusDocumentPreview'
@@ -151,5 +153,33 @@ export function ObjectSheet({ label, children }: { label: string; children: Reac
     <section aria-label={label} className="w-full rounded-lg bg-control p-5 shadow-raised lg:w-[30rem]">
       {children}
     </section>
+  )
+}
+
+/**
+ * The quiet ways to change course under the answers, as Inkommande's receipt
+ * view lays them out (FocusDecision): small underlined text, side by side,
+ * at most four. They change the details, pick another match, say it is
+ * something else, or open the full editor; the one filled button above
+ * them is where the row steers.
+ */
+export function StageLinks({ children }: { children: ReactNode }) {
+  return <div className="flex flex-wrap gap-x-4 gap-y-2">{children}</div>
+}
+
+/** One quiet way to change course: a button, or a link to the page that has full control. */
+export function StageLink({ children, onClick, href, disabled = false }: { children: ReactNode; onClick?: () => void; href?: string; disabled?: boolean }) {
+  const className = cn(QUIET_LINK_CLASS, 'text-xs disabled:pointer-events-none disabled:opacity-50')
+  if (href) {
+    return (
+      <Link href={href} className={className}>
+        {children}
+      </Link>
+    )
+  }
+  return (
+    <button type="button" onClick={onClick} disabled={disabled} className={className}>
+      {children}
+    </button>
   )
 }

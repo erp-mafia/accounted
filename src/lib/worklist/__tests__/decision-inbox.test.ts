@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { ToBookRow } from '@/lib/bookkeeping/to-book'
 import type { FocusKeyInput } from '@/lib/inkorg/focus'
-import { decisionCount, groupCount, inboxKeyAction, rowInboxItemId, rowKeyOfItem, rowKeys, rowsByKey, stageOf, withoutItems } from '../decision-inbox'
+import { decisionCount, groupCount, inboxKeyAction, ownWorkHref, rowInboxItemId, rowKeyOfItem, rowKeys, rowsByKey, stageOf, withoutItems } from '../decision-inbox'
 import type { NextStepList, NextStepPlace, NextStepRow, NextStepSubject } from '../next-step-list'
 
 function toBookRow(overrides: Partial<ToBookRow> = {}): ToBookRow {
@@ -201,5 +201,26 @@ describe('how many decisions wait', () => {
 
   it('is nothing for an empty list', () => {
     expect(decisionCount({ groups: [], onTheWay: [] }, 0)).toBe(0)
+  })
+})
+
+describe("where a person does a proposal's work themselves", () => {
+  const back = '/att-gora?rad=op%3Ao-1'
+  const TX = '3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f'
+
+  it('books the one bank row a booking proposal is about on the booking screen, returning to the inbox', () => {
+    const href = ownWorkHref({ operation_type: 'categorize_transaction', params: { transaction_id: TX } }, { back, inkorgV2Enabled: true })
+    expect(href).toBe(`/bokfor?transaktion=${TX}&tillbaka=${encodeURIComponent(back)}`)
+    expect(ownWorkHref({ operation_type: 'bulk_book_transactions', params: { tx_ids: [TX] } }, { back, inkorgV2Enabled: true })).toContain(`transaktion=${TX}`)
+  })
+
+  it('opens the document a registration is about in Inkommande', () => {
+    expect(ownWorkHref({ operation_type: 'create_supplier_invoice_from_inbox', params: { inbox_item_id: 'i-1' } }, { back, inkorgV2Enabled: true })).toBe('/inkorg?fokus=i-1')
+  })
+
+  it('has no editor for a batch of rows, a match to an invoice, or anything else', () => {
+    expect(ownWorkHref({ operation_type: 'bulk_book_transactions', params: { tx_ids: [TX, TX + 'x'] } }, { back, inkorgV2Enabled: true })).toBeNull()
+    expect(ownWorkHref({ operation_type: 'match_ready_supplier_payments', params: { matches: [{ transaction_id: TX }] } }, { back, inkorgV2Enabled: true })).toBeNull()
+    expect(ownWorkHref({ operation_type: 'submit_vat_declaration', params: {} }, { back, inkorgV2Enabled: true })).toBeNull()
   })
 })

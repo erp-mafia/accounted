@@ -73,7 +73,7 @@ describe('each stage decides through the UI of its own page', () => {
   it("a bank row shows its underlag or the place to drop it, and takes Att bokföra's door", () => {
     expect(STAGES.bank).toContain('<DocumentSheet documentId={documentId} />')
     expect(STAGES.bank).toContain('<UnderlagDropSheet')
-    expect(STAGES.bank).toContain('bookingScreenHref(toBookScreenSubject(row), ctx.backHref)')
+    expect(STAGES.bank).toContain("bookingScreenHref(subject.kind === 'transaction' ? { ...subject, account: picked } : subject, ctx.backHref)")
     expect(STAGES.bank).toContain('<MatchVoucherDialog')
     expect(STAGES.bank).toContain('<Link href={bankRowMatchHref(transactionId)}>')
     expect(STAGES.bank).toContain('matches={[readyMatch]}')
@@ -88,7 +88,7 @@ describe('each stage decides through the UI of its own page', () => {
     expect(STAGES.supplierInvoice).toContain('<DocumentSheet documentId={invoice.document_id} />')
     expect(STAGES.supplierInvoice).toContain('<SupplierPaymentDialog')
     expect(STAGES.supplierInvoice).toContain(
-      'linkTo={bookedVerifikat ? { journalEntryId: bookedVerifikat.journalEntryId, label: bookedVerifikat.voucher } : null}',
+      "linkTo={paying === 'link' && bookedVerifikat ? { journalEntryId: bookedVerifikat.journalEntryId, label: bookedVerifikat.voucher } : null}",
     )
   })
 
@@ -126,7 +126,9 @@ describe('the writes', () => {
     expect(ACTIONS).toContain('fetch(`/api/inkorg/items/${inboxItemId}/handled`, {')
     expect(ACTIONS).toContain('fetch(`/api/inkorg/items/${inboxItemId}/return`, {')
     expect(ACTIONS).toContain("variant: 'warning',")
-    expect(ACTIONS).not.toContain('removeInboxItems')
+    // Spara i Dokument: Inkommande's own removal of a letter it files.
+    expect(ACTIONS).toContain("removeInboxItems([item.id], locale === 'en' ? 'en' : 'sv')")
+    expect(ACTIONS).toContain('action: putBack ? undoRemoval([item.id]) : undefined')
     expect(PAGE).toContain("useRowActions({ refreshBankRows: () => handled('bank'), refreshDocuments: () => handled('task') })")
   })
 
@@ -176,6 +178,32 @@ describe('the writes', () => {
     expect(PAGE).toContain('setReviewing(toBook.readyMatches.filter((m) => chosen.has(m.transactionId)))')
     expect(PAGE).toContain('exactCount={canWrite ? exact.length : 0}')
     expect(PAGE).not.toContain('confirm-suggestions')
+  })
+})
+
+describe('each stage steers, and lets the person change course', () => {
+  it('names the outcome on the one filled button, from what the row already has', () => {
+    expect(STAGES.bank).toContain("t('book_on', { account: formatAccountWithName(steered) })")
+    expect(STAGES.bank).toContain("t('match_to', { what })")
+    expect(STAGES.supplierInvoice).toContain("t('mark_paid_from', { account: payFrom })")
+    expect(STAGES.skattekonto).toContain("t('skv_book_on', { account: ruleAccount })")
+    expect(STAGES.proposal).toContain("tInbox('approve_amount', { amount: amountLabel })")
+    expect(STAGES.task).toContain("{t('mark_done')}")
+  })
+
+  it("offers the quiet ways to change course in Inkommande's style", () => {
+    for (const stage of [STAGES.bank, STAGES.skattekonto, STAGES.supplierInvoice, STAGES.proposal, STAGES.task]) {
+      expect(stage).toContain('<StageLinks>')
+    }
+    expect(STAGES.bank).toContain("t('not_booked')")
+    expect(STAGES.bank).toContain("t('link_existing')")
+    expect(STAGES.supplierInvoice).toContain("t('not_paid_yet')")
+    expect(STAGES.task).toContain("t('file')")
+    expect(STAGES.proposal).toContain("tInbox('do_it_myself')")
+  })
+
+  it("does a proposal's work in the editor its affär is decided in, after setting the proposal aside", () => {
+    expect(STAGES.proposal).toContain("if (await reject({ rejection_category: 'other', rejection_reason: tInbox('do_it_myself_reason') })) router.push(ownWork)")
   })
 })
 

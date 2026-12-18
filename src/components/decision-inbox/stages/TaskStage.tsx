@@ -6,22 +6,24 @@ import { Button } from '@/components/ui/button'
 import { FocusDesk } from '@/components/inkorg/FocusDesk'
 import { formatDate } from '@/lib/utils'
 import type { StageContext } from '../stage-context'
-import { DocumentSheet, PaneHead, STAGE_ACTION_WIDTH, StageActions, StageEvidence, StageQuestion } from '../stage-parts'
+import { DocumentSheet, PaneHead, STAGE_ACTION_WIDTH, StageActions, StageEvidence, StageLink, StageLinks, StageQuestion } from '../stage-parts'
 
 /**
  * A letter the inflow sorter made a task: the letter on the left; on the
- * right who sent it and Klar (with Ångra), through the sorter's own doors,
- * once it is handled outside the books. Not a letter to handle after all:
- * "Lägg i Inkommande" puts it back as the person's own decision. Never
- * booked from here.
+ * right who sent it and the step it steers to, Klar once it is handled
+ * outside the books (with Ångra), through the sorter's own door. The quiet
+ * ways to change course: keep it in Dokument (Inkommande's own removal, with
+ * Ångra where it can be put back), or, not a letter to handle after all,
+ * back in Inkommande as the person's own decision. Never booked from here.
  */
 export default function TaskStage({ inboxItemId, documentId, ctx }: { inboxItemId: string; documentId: string | null; ctx: StageContext }) {
   const t = useTranslations('decision_inbox')
   const tGroups = useTranslations('att_gora_list')
   const row = ctx.row
-  // One press at a time: Klar and "Lägg i Inkommande" each move the letter, never both.
-  const [busy, setBusy] = useState<'klar' | 'to_inbox' | null>(null)
-  const run = async (which: 'klar' | 'to_inbox', action: () => Promise<void>) => {
+  const item = ctx.items.get(inboxItemId) ?? null
+  // One press at a time: each answer moves the letter, never two of them.
+  const [busy, setBusy] = useState<'klar' | 'file' | 'to_inbox' | null>(null)
+  const run = async (which: 'klar' | 'file' | 'to_inbox', action: () => Promise<void>) => {
     if (busy) return
     setBusy(which)
     try {
@@ -37,25 +39,28 @@ export default function TaskStage({ inboxItemId, documentId, ctx }: { inboxItemI
       <PaneHead name={row.name || t('task_meta')} meta={[t('task_meta'), row.date ? formatDate(row.date) : null].filter(Boolean).join(' · ')} />
       <StageQuestion id={row.key} question={t('q_task')} evidence={<StageEvidence>{t('ev_task')}</StageEvidence>}>
         {ctx.canWrite && (
-          <StageActions>
-            <Button
-              className={STAGE_ACTION_WIDTH}
-              loading={busy === 'klar'}
-              disabled={busy !== null}
-              onClick={() => void run('klar', () => ctx.rowActions.markHandled(inboxItemId, row.name))}
-            >
-              {tGroups('klar')}
-            </Button>
-            <Button
-              variant="ghost"
-              className={STAGE_ACTION_WIDTH}
-              loading={busy === 'to_inbox'}
-              disabled={busy !== null}
-              onClick={() => void run('to_inbox', () => ctx.rowActions.returnToInbox(inboxItemId, row.name))}
-            >
-              {tGroups('to_inbox')}
-            </Button>
-          </StageActions>
+          <>
+            <StageActions>
+              <Button
+                className={STAGE_ACTION_WIDTH}
+                loading={busy === 'klar'}
+                disabled={busy !== null}
+                onClick={() => void run('klar', () => ctx.rowActions.markHandled(inboxItemId, row.name))}
+              >
+                {t('mark_done')}
+              </Button>
+            </StageActions>
+            <StageLinks>
+              {item && (
+                <StageLink disabled={busy !== null} onClick={() => void run('file', () => ctx.rowActions.fileToDocuments(item, row.name))}>
+                  {t('file')}
+                </StageLink>
+              )}
+              <StageLink disabled={busy !== null} onClick={() => void run('to_inbox', () => ctx.rowActions.returnToInbox(inboxItemId, row.name))}>
+                {tGroups('to_inbox')}
+              </StageLink>
+            </StageLinks>
+          </>
         )}
       </StageQuestion>
     </FocusDesk>
