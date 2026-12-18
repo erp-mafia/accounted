@@ -1,0 +1,73 @@
+/**
+ * Connecting a new Gmail mailbox can turn on automatic reading of it, so the
+ * press that opens Google's consent screen first opens a dialog that says what
+ * is read (use-gmail-connect.tsx, GmailConnectDialog.tsx). Components are not
+ * rendered in this suite (vitest runs in `node`), so the wiring is pinned on
+ * the source.
+ */
+import { describe, expect, it } from 'vitest'
+import fs from 'node:fs'
+import path from 'node:path'
+import sv from '@/messages/sv.json'
+import en from '@/messages/en.json'
+
+const SRC = path.resolve(__dirname, '../../../..')
+const read = (file: string) => fs.readFileSync(path.join(SRC, file), 'utf8')
+
+function sources(dir: string): string[] {
+  return fs.readdirSync(path.join(SRC, dir), { withFileTypes: true }).flatMap((entry) => {
+    const rel = path.join(dir, entry.name)
+    if (entry.isDirectory()) return entry.name === '__tests__' ? [] : sources(rel)
+    return /\.tsx?$/.test(entry.name) ? [rel] : []
+  })
+}
+
+const hook = read('components/extensions/general/use-gmail-connect.tsx')
+const dialog = read('components/extensions/general/GmailConnectDialog.tsx')
+const panel = read('components/extensions/general/MailConnectionsPanel.tsx')
+const line = read('components/inkorg/GmailConnectLine.tsx')
+
+describe('starting a Gmail connection', () => {
+  it('asks Google for its screen in one place only', () => {
+    const callers = [...sources('components'), ...sources('app')].filter((file) => read(file).includes('requestMailConnect('))
+    expect(callers.sort()).toEqual(
+      ['components/extensions/general/mail-connections.ts', 'components/extensions/general/use-gmail-connect.tsx'].sort(),
+    )
+  })
+
+  it('opens the dialog before Google for every press that may connect a new mailbox', () => {
+    expect(panel.match(/connectButton\(t\('connect'\), gmail\.ask\)/g)).toHaveLength(2)
+    expect(panel).toContain('onClick: gmail.ask')
+    expect(line).toContain('onClick={gmail.ask}')
+    // A mailbox that stopped keeps its reading choice: straight back to Google.
+    expect(panel.match(/connectButton\(t\('reconnect'\), gmail\.reconnect,/g)).toHaveLength(2)
+  })
+
+  it('goes to Google only from the dialog, and keeps it open while the URL is on its way', () => {
+    expect(hook).toContain('onContinue={() => void proceed()}')
+    expect(dialog).toContain('if (!connecting) onOpenChange(next)')
+  })
+
+  it('claims automatic reading only where connecting turns it on', () => {
+    const auto = dialog.slice(dialog.indexOf('automatic\n    ? ['), dialog.indexOf('    : ['))
+    expect(auto).toContain("t('connect_line_auto')")
+    expect(auto).toContain("t('connect_dialog_auto_looks')")
+    const search = dialog.slice(dialog.indexOf('    : ['), dialog.indexOf('  // Trying again'))
+    expect(search).not.toMatch(/_auto/)
+    expect(panel).toContain("{automatic ? <SettingsRowNote fill>{t('connect_line_auto')}</SettingsRowNote> : null}")
+  })
+
+  it('stills the picture under reduced motion', () => {
+    const css = read('components/extensions/general/GmailConnectDialog.module.css')
+    expect(css).toMatch(/@media \(prefers-reduced-motion: reduce\) \{\s*\.receipt,\s*\.landing \{\s*animation: none;/)
+  })
+
+  it('has every text of the dialog in Swedish and English', () => {
+    const keys = [...dialog.matchAll(/\bt\('([a-z_]+)'/g)].map((m) => m[1]!)
+    expect(keys.length).toBeGreaterThan(8)
+    for (const key of keys) {
+      expect((sv.mail as Record<string, string>)[key], key).toBeTruthy()
+      expect((en.mail as Record<string, string>)[key], key).toBeTruthy()
+    }
+  })
+})

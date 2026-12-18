@@ -177,7 +177,8 @@ export function mailReaderLine(reader: MailReaderState | null): MailReaderLine {
  * Whether the company's mailboxes are read automatically once their owner
  * agrees: the company has the reader (its mail_reader switch), connecting a
  * new mailbox turns the reading on, and every owner has the switch. The
- * access text, and the line beside Koppla Gmail, then say so.
+ * access text, the line beside Koppla Gmail and the dialog Koppla Gmail
+ * opens before Google's screen (GmailConnectDialog) then say so.
  */
 export function readsAutomatically(view: MailConnectionsView | null): boolean {
   return !!view?.readerAvailable
@@ -311,9 +312,10 @@ export function isGoogleConsentUrl(url: string): boolean {
   }
 }
 
-export type MailConnectStart =
-  | { ok: true; url: string }
-  | { ok: false; reason: 'connect_disabled' | 'not_configured' | 'failed' }
+/** Why Google's consent screen could not be opened. */
+export type MailConnectRefusal = 'connect_disabled' | 'not_configured' | 'failed'
+
+export type MailConnectStart = { ok: true; url: string } | { ok: false; reason: MailConnectRefusal }
 
 /** Ask the route for Google's consent URL. Never throws. */
 export async function requestMailConnect(): Promise<MailConnectStart> {

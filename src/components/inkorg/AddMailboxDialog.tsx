@@ -20,7 +20,7 @@ import { RollingCount } from '@/components/ui/rolling-count'
 import { useToast } from '@/components/ui/use-toast'
 import type { BankIdResult } from '@/components/auth/BankIdAuth'
 import { copyInboxAddress, type AddressCopyState } from '@/components/extensions/general/inbox-address-copy'
-import { MAIL_SETTINGS_HREF, summarizeMailboxes } from '@/components/extensions/general/mail-connections'
+import { MAIL_SETTINGS_HREF, readsAutomatically, summarizeMailboxes } from '@/components/extensions/general/mail-connections'
 import { RequestGmailAccessButton } from '@/components/extensions/general/RequestGmailAccessButton'
 import { useMailConnections } from '@/components/extensions/general/use-mail-connections'
 import { isBankIdEnabled } from '@/lib/auth/bankid-flags'
@@ -445,8 +445,14 @@ function GmailRow() {
       </MailboxRow>
     )
   }
+  // No mailbox yet: what connecting one brings, the line Vägar in gives its Koppla Gmail.
+  const detail = connected
+    ? t('gmail_connected', { count: summary.active.length })
+    : readsAutomatically(mail.view) && mail.view?.connections.length === 0
+      ? tMail('connect_line_auto')
+      : undefined
   return (
-    <MailboxRow door="mailbox" detail={connected ? t('gmail_connected', { count: summary.active.length }) : undefined}>
+    <MailboxRow door="mailbox" detail={detail}>
       <Button asChild variant={connected ? 'outline' : 'default'}>
         <Link href={MAIL_SETTINGS_HREF}>{connected ? t('open') : t('connect')}</Link>
       </Button>
