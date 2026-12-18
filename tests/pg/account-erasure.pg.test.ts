@@ -305,6 +305,8 @@ const RETAINED = new Set([
   // of its due diligence, kept five years after the relationship ends (Lag
   // 2017:630 5 kap. 3 §); an erased author shows as a deleted account.
   'byra_client_kyc.created_by',
+  // Who read the registers for that record: the same documentation, kept as long.
+  'byra_client_register_checks.checked_by',
   'agent_profiles.verified_by_user_id',
   'company_skills.created_by',
   'community_feedback.user_id', // An upvote on a shared item: one count among others, no personal content.

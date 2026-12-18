@@ -21,9 +21,11 @@ import {
 import { lookupCompanyByOrgNumber, lookupCompanyOutcome, searchCompaniesForLookup } from './lib/lookup'
 import { buildCompanyProfile } from './lib/profile'
 import { fetchOwnershipTreeOutcome } from './lib/ownership-tree'
+import { fetchRegisterFactsOutcome } from './lib/register-facts'
 import { toTicCallPurpose } from '@/lib/tic-budget/budget'
 import { COMPANY_SEARCH_MIN_CHARS, LOOKUP_COMPANY_SERVICE } from '@/lib/company-lookup/types'
 import { OWNERSHIP_TREE_SERVICE, type OwnershipTreeRequest } from '@/lib/commitments/ownership-tree'
+import { REGISTER_FACTS_SERVICE } from '@/lib/company-lookup/register-facts'
 import type { EnrichmentCompanyRole, RegistryHint } from '@/lib/company-lookup/types'
 import { createScbClient } from '@/lib/parties/scb/client'
 import { isScbConfigured, scbConfigFromEnv } from '@/lib/parties/scb/config'
@@ -628,6 +630,9 @@ export const ticExtension: Extension = {
     // The group map's public ownership tree (lib/commitments/ownership-tree.ts).
     [OWNERSHIP_TREE_SERVICE]: (request: OwnershipTreeRequest, charge?: { purpose?: unknown; subject?: unknown }) =>
       fetchOwnershipTreeOutcome(request, charge),
+    // A byrå's register check of a client for its kundkännedom (lib/clients/register-check.ts).
+    [REGISTER_FACTS_SERVICE]: (orgNumber: string, charge?: { purpose?: unknown }) =>
+      fetchRegisterFactsOutcome(orgNumber, charge),
     ...bankIdSigningServices,
     // A BankID identification without an account, with the person's register
     // roles (lib/auth/bankid-identification.ts): the client connect link.

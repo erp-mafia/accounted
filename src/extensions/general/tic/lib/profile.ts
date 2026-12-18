@@ -10,6 +10,7 @@ import {
 import type { TICCompanyProfile, TICFinancialReportSummary } from './tic-types'
 import { pickCompanyName, registrationDateToMs } from './lookup'
 import { isLensDocumentCeased } from './lens-status'
+import { beneficialOwnerName, currentPositions, latestNotification } from './register-facts'
 import { currentSniCodes } from './sni-codes'
 import type { TicCallContext } from '@/lib/tic-budget/budget'
 
@@ -202,8 +203,7 @@ export async function buildCompanyProfile(
   const nowIso = new Date().toISOString()
   const representatives =
     representativesResult.status === 'fulfilled' && representativesResult.value?.representatives
-      ? representativesResult.value.representatives
-          .filter((p) => !p.positionEnd || p.positionEnd > nowIso)
+      ? currentPositions(representativesResult.value.representatives, nowIso)
           .sort((a, b) => (b.positionStart ?? '').localeCompare(a.positionStart ?? ''))
           .map((p) => ({
             name: p.roleByPersonName ?? null,
@@ -304,20 +304,11 @@ export async function buildCompanyProfile(
       : []
     // Prefer the latest notification by notificationDate (already
     // sorted descending in practice, but we sort defensively).
-    const latest = [...notifications]
-      .filter((n) => n && Array.isArray(n.bolagsverket_BeneficialOwner))
-      .sort((a, b) => {
-        const ad = a.notificationDate ?? ''
-        const bd = b.notificationDate ?? ''
-        return bd.localeCompare(ad)
-      })[0]
+    const latest = latestNotification(notifications.filter((n) => n && Array.isArray(n.bolagsverket_BeneficialOwner)))
     if (latest?.bolagsverket_BeneficialOwner) {
       beneficialOwners = latest.bolagsverket_BeneficialOwner
         .map((o) => {
-          const nameParts = [o.firstName, o.middleName, o.lastName]
-            .map((p) => (p ?? '').trim())
-            .filter((p) => p.length > 0)
-          const name = nameParts.length > 0 ? nameParts.join(' ') : (o.fallbackName ?? '').trim()
+          const name = beneficialOwnerName(o)
           if (!name) return null
           return {
             name,

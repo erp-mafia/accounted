@@ -71,7 +71,7 @@ describe('ticBudgetCaps', () => {
     expect({ total, onboardingReserve, purpose }).toEqual({
       total: 3000,
       onboardingReserve: 500,
-      purpose: { onboarding_lookup: null, refresh: 1000, mcp_lookup: 700, profile: 200, group_tree: 400, other: 200 },
+      purpose: { onboarding_lookup: null, refresh: 1000, mcp_lookup: 700, profile: 100, group_tree: 400, kyc: 200, other: 100 },
     })
   })
 
@@ -139,7 +139,7 @@ describe('reserveTicCall', () => {
     expect(rpc).toHaveBeenCalledWith('reserve_external_call', expect.objectContaining({ p_purpose: 'other' }))
   })
 
-  it('adds the per-key daily cap for the MCP lookup only', async () => {
+  it('adds a daily cap per key for the MCP lookup, and for no other purpose', async () => {
     const { client, rpc } = clientWith({ data: { ok: true } })
     await reserveTicCall({ purpose: 'mcp_lookup', subject: 'key-1' }, client, NOW)
     expect(rpc).toHaveBeenLastCalledWith(

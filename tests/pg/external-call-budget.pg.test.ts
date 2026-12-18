@@ -179,6 +179,20 @@ describe('reserve_external_call.pg', () => {
     }
   })
 
+  it("counts a byrå team's register reads on its own, and leaves room for the next team", async () => {
+    // As lib/clients/register-allowance.ts asks: one purpose per team in the cycle.
+    const provider = freshProvider()
+    const team = () => `team_${randomUUID().replaceAll('-', '')}`
+    const [first, second] = [team(), team()]
+    const answers: Reservation[] = []
+    for (let i = 0; i < 4; i++) answers.push(await reserve(provider, first, 2, 5))
+    expect(answers.map((r) => r.ok)).toEqual([true, true, false, false])
+    expect(answers[2]?.scope).toBe('purpose')
+    expect((await reserve(provider, second, 2, 5)).ok).toBe(true)
+    // What was refused counts nowhere: three reads of the five every team shares.
+    expect([await calls(provider, first), await calls(provider, second), await calls(provider, '_total')]).toEqual([2, 1, 3])
+  })
+
   it('lets service_role use the response cache table', async () => {
     const key = randomUUID().replace(/-/g, '').padEnd(64, '0')
     await runAsServiceRole(async (client) => {

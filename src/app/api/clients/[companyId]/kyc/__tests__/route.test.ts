@@ -180,6 +180,7 @@ describe('/api/clients/:companyId/kyc', () => {
         identity_methods: ['registry_extract', 'other'],
         identity_note: 'Pass',
         beneficial_owners: { assessment_id: ASSESSMENT_OLD, assessed_on: '2026-10-29', conclusion: 'owners_identified', names: ['Anna Ägare'] },
+        register_check: null,
         created_by_name: 'Berit Byrå',
         created_at: '2026-12-06T10:00:00+00:00',
         made_on: '2026-12-06',
@@ -197,8 +198,22 @@ describe('/api/clients/:companyId/kyc', () => {
     session.setTable('beneficial_owner_assessments', { data: [] })
     const { status, body } = await parseJsonResponse<DataBody>(await GET(request('GET'), params()))
     expect(status).toBe(200)
-    expect(body.data).toEqual({ records: [], beneficial_owners: null, can_write: true, client_answer: null })
+    expect(body.data).toEqual({ records: [], beneficial_owners: null, register_check: null, register_check_due: false, can_write: true, client_answer: null })
     expect(session.findCall('beneficial_owner_assessments', 'in')).toBeUndefined()
+  })
+
+  it('gives the latest register check and the one each record rests on, and says when to read the registers', async () => {
+    const facts = { name: 'Klient AB', org_number: '5560360793', beneficial_owners: { statement: null, registered_on: null, owners: [] } }
+    service.setTable('companies', { data: { org_number: '5560360793' } })
+    session.setTable('byra_client_kyc', { data: [{ ...RECORD_ROW, register_check_id: 'check-1' }] })
+    session.setTable('byra_client_register_checks', { data: [{ id: 'check-1', org_number: '5560360793', facts, checked_at: '2020-01-02T10:00:00Z' }] })
+    const { body } = await parseJsonResponse<DataBody>(await GET(request('GET'), params()))
+    const check = { id: 'check-1', facts, checked_on: '2020-01-02' }
+    expect(body.data).toMatchObject({ register_check: check, register_check_due: true, records: [{ id: 'kyc-2', register_check: check }] })
+
+    // A viewer reads it but starts no read of the registers.
+    session.setTable('rpc:byra_task_clients', { data: [] })
+    expect((await parseJsonResponse<DataBody>(await GET(request('GET'), params()))).body.data.register_check_due).toBe(false)
   })
 
   it("carries the client's own BankID identification and PEP answer from its connect link, the answered one first", async () => {
