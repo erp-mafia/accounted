@@ -58,6 +58,12 @@ export function creditSetoffIneligibility(invoice: CreditSetoffFacts): CreditSet
   return null
 }
 
+/** The invoices in the order the dialog offers them: the one the credit note names first, then as given. */
+export function referencedFirst<T extends { id: string }>(invoices: readonly T[], referencedId: string | null): T[] {
+  const named = referencedId ? invoices.filter((invoice) => invoice.id === referencedId) : []
+  return [...named, ...invoices.filter((invoice) => invoice.id !== referencedId)]
+}
+
 export interface CreditSetoffAllocation {
   supplierInvoiceId: string
   /** In SEK, above zero. */

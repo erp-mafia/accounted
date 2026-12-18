@@ -20,6 +20,11 @@ vi.mock('@/lib/payments/provider-handoffs', async (importOriginal) => ({
   ...handoffs,
 }))
 
+// The paid suppliers' open credits (lib/supplier-invoices/open-credits.ts, tested
+// on its own): none unless a test says so, so the queued client keeps its order.
+const openCredits = vi.hoisted(() => ({ openSupplierCreditsOrNone: vi.fn(async (..._args: unknown[]) => [] as unknown[]) }))
+vi.mock('@/lib/supplier-invoices/open-credits', () => openCredits)
+
 vi.mock('@/lib/supabase/server', () => ({
   createClient: () => Promise.resolve(mockSupabase),
 }))
@@ -181,6 +186,26 @@ describe('POST /api/supplier-invoices/payment-batches/preview', () => {
     expect(body.data.excluded).toEqual([{ id: UUID_B, reason: 'not_found' }])
     expect(body.data.total).toBe(737.5)
     expect(body.data.debtor_ok).toBe(true)
+  })
+
+  it("names the paid suppliers' open credits, for the invoices the file pays only", async () => {
+    const open = [{ supplier_invoice_id: 'cre-1', supplier_id: 'sup-1', supplier_name: 'Derome AB', number: 'K-1', arrival_number: 8, currency: 'SEK', remaining_amount: 200 }]
+    openCredits.openSupplierCreditsOrNone.mockResolvedValueOnce(open)
+    enqueueMany([{ data: [invoiceRow()] }, { data: [] }, { data: companyRow }, { data: settingsRow }])
+    const response = await previewBatch(
+      createMockRequest('/api/supplier-invoices/payment-batches/preview', {
+        method: 'POST',
+        body: { format: 'pain001', ids: [UUID_A, UUID_B] },
+      }),
+      { params: Promise.resolve({}) },
+    )
+    const { status, body } = await parseJsonResponse<{ data: { open_credits: unknown; total: number } }>(response)
+
+    expect(status).toBe(200)
+    expect(body.data.open_credits).toEqual(open)
+    // Advice beside the payment: the file pays what it would without it.
+    expect(body.data.total).toBe(737.5)
+    expect(openCredits.openSupplierCreditsOrNone).toHaveBeenCalledWith(expect.anything(), 'company-1', [UUID_A], expect.anything())
   })
 })
 

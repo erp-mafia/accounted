@@ -3,6 +3,7 @@ import {
   creditSetoffIneligibility,
   isStandaloneSupplierCredit,
   planCreditSetoff,
+  referencedFirst,
   suggestCreditSetoff,
   type CreditSetoffFacts,
 } from '../plan'
@@ -146,5 +147,23 @@ describe('planCreditSetoff', () => {
         ],
       }),
     ).toMatchObject({ ok: false, code: 'SETOFF_AMOUNT_EXCEEDS_REMAINING', details: { supplier_invoice_id: 'cre-1' } })
+  })
+})
+
+describe('referencedFirst', () => {
+  const offered = [
+    { id: 'inv-1', remaining: 300 },
+    { id: 'inv-2', remaining: 1000 },
+  ]
+
+  it('puts the invoice the credit note refers to first, so the suggestion settles it first', () => {
+    const ordered = referencedFirst(offered, 'inv-2')
+    expect(ordered.map((i) => i.id)).toEqual(['inv-2', 'inv-1'])
+    expect(suggestCreditSetoff(500, ordered)).toEqual([{ supplierInvoiceId: 'inv-2', amount: 500 }])
+  })
+
+  it('keeps the order given when it names none, or one not offered', () => {
+    expect(referencedFirst(offered, null).map((i) => i.id)).toEqual(['inv-1', 'inv-2'])
+    expect(referencedFirst(offered, 'inv-9').map((i) => i.id)).toEqual(['inv-1', 'inv-2'])
   })
 })

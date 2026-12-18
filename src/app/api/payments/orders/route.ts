@@ -11,6 +11,7 @@ import { todayIsoStockholm } from '@/lib/dates/iso'
 import { INVOICE_DOCUMENT_COLUMNS } from '@/lib/payments/orders/invoice-document'
 import { secondSignatureHere, secondSignatureViaApi } from '@/lib/payments/orders/second-signature'
 import { latestApprovalNotes } from '@/lib/payments/orders/approval-note'
+import { openSupplierCreditsOrNone } from '@/lib/supplier-invoices/open-credits'
 
 const PrepareSchema = z.object({
   supplier_invoice_ids: z.array(z.uuid()).min(1).max(100),
@@ -161,7 +162,17 @@ export const POST = withRouteContext(
       },
     )
     if (!outcome.ok) return sessionFailureResponse(outcome, log, requestId)
-    if (outcome.dryRun) return NextResponse.json({ data: outcome.preview })
+    if (outcome.dryRun) {
+      // The paid suppliers' credits still open, beside the dialog's preview (lib/supplier-invoices/open-credits.ts).
+      const lines = (outcome.preview.lines ?? []) as Array<{ supplier_invoice_id: string }>
+      const openCredits = await openSupplierCreditsOrNone(
+        supabase,
+        companyId,
+        lines.map((line) => line.supplier_invoice_id),
+        log,
+      )
+      return NextResponse.json({ data: { ...outcome.preview, open_credits: openCredits } })
+    }
     return NextResponse.json({ data: outcome.data }, { status: 201 })
   },
   { requireWrite: true },

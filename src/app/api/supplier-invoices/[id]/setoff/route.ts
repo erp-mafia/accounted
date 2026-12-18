@@ -6,6 +6,7 @@ import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import { isoDateSchema } from '@/lib/invariants/zod'
 import { sessionFailureResponse } from '@/lib/operations/session'
 import { bookCreditSetoff, readCreditSetoff } from '@/lib/invoices/supplier-credit-setoff/book'
+import { readCreditReferencedNumber, referencedInvoiceId } from '@/lib/supplier-invoices/credit-reference'
 
 const ParamsSchema = z.object({ id: z.uuid() })
 
@@ -22,7 +23,9 @@ type Params = { params: Promise<{ id: string }> }
 /**
  * GET /api/supplier-invoices/[id]/setoff: the supplier's open invoices this
  * credit (a supplier invoice below zero) can be set off against, oldest due
- * first, and what the credit has left.
+ * first, what the credit has left, and which of the invoices the credit note
+ * says it credits (referenced_invoice_id, from the inbox reading it was
+ * registered from; null when none).
  */
 export const GET = withRouteContext<Params>('supplier_invoice.setoff.read', async (_request, ctx, { params }) => {
   const { supabase, companyId, user, log, requestId } = ctx
@@ -30,7 +33,12 @@ export const GET = withRouteContext<Params>('supplier_invoice.setoff.read', asyn
   if (!parsed.success) return errorResponseFromCode('SETOFF_SUPPLIER_INVOICE_NOT_FOUND', log, { requestId })
   const outcome = await readCreditSetoff({ supabase, companyId, userId: user.id, log }, parsed.data.id)
   if (!outcome.ok) return sessionFailureResponse(outcome, log, requestId)
-  return NextResponse.json({ data: outcome.data })
+  const referencedNumber = await readCreditReferencedNumber(supabase, companyId, parsed.data.id)
+  const referenced = referencedInvoiceId(
+    referencedNumber,
+    outcome.data.invoices.map((invoice) => ({ id: invoice.supplier_invoice_id, number: invoice.number })),
+  )
+  return NextResponse.json({ data: { ...outcome.data, referenced_invoice_id: referenced } })
 })
 
 /**

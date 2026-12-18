@@ -19,6 +19,15 @@ vi.mock('@/lib/payments/provider-handoffs', async (importOriginal) => ({
   ...handoffs,
 }))
 
+// The paid suppliers' open credits (lib/supplier-invoices/open-credits.ts); none unless a test says so.
+const openCredits = vi.hoisted(() => ({ openSupplierCreditsOrNone: vi.fn(async () => [] as unknown[]) }))
+vi.mock('@/lib/supplier-invoices/open-credits', () => openCredits)
+// The real preparation runs unless a test answers for it once.
+vi.mock('@/lib/payments/orders/prepare', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/payments/orders/prepare')>()
+  return { ...actual, preparePaymentOrders: vi.fn(actual.preparePaymentOrders) }
+})
+
 vi.mock('@/lib/supabase/server', () => ({
   createClient: () => Promise.resolve(mockSupabase),
   createServiceClient: () => mockSupabase,
@@ -38,6 +47,7 @@ import {
   resetPaymentInitiationProviders,
   type PaymentInitiationProvider,
 } from '@/lib/payments/initiation/provider'
+import { preparePaymentOrders } from '@/lib/payments/orders/prepare'
 import { GET as availability } from '../availability/route'
 import { GET as usage } from '../usage/route'
 import { GET as listOrders, POST as prepareOrders } from '../orders/route'
@@ -933,6 +943,25 @@ describe('payments routes with a provider registered', () => {
       expect(status).toBe(200)
       expect(body.data?.status).toBe('signed')
     })
+  })
+
+  it('names the paid suppliers open credits beside the dry run, for the invoices it would pay only', async () => {
+    const credit = { supplier_invoice_id: 'credit-1', supplier_id: 'sup-1', supplier_name: 'Example AB', number: 'K-7', arrival_number: 12, currency: 'SEK', remaining_amount: 375 }
+    vi.mocked(preparePaymentOrders).mockResolvedValueOnce({
+      ok: true,
+      dryRun: true,
+      preview: { lines: [{ supplier_invoice_id: INVOICE, amount: 1250 }], total_amount: 1250 },
+    } as unknown as Awaited<ReturnType<typeof preparePaymentOrders>>)
+    openCredits.openSupplierCreditsOrNone.mockResolvedValueOnce([credit])
+
+    const { status, body } = await parseJsonResponse<{ data: { total_amount: number; open_credits: unknown[] } }>(
+      await prepareOrders(post('/api/payments/orders', { supplier_invoice_ids: [INVOICE], cash_account_id: ACCOUNT, dry_run: true }), { params: Promise.resolve({}) }),
+    )
+
+    expect(status).toBe(200)
+    expect(body.data.total_amount).toBe(1250)
+    expect(body.data.open_credits).toEqual([credit])
+    expect(openCredits.openSupplierCreditsOrNone).toHaveBeenCalledWith(expect.anything(), 'company-1', [INVOICE], expect.anything())
   })
 
   it('refuses to prepare bank payments in a sandbox company', async () => {

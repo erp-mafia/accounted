@@ -123,6 +123,7 @@ import { VoucherLinesTable } from '@/components/bookkeeping/VoucherLinesTable'
 import { voucherLineViews } from '@/lib/bookkeeping/voucher-line-view'
 import { parseAmountInput } from '@/lib/money'
 import { lineBalance } from '@/lib/bookkeeping/line-balance'
+import { creditSetoffHref } from '@/lib/invoices/supplier-credit-setoff/href'
 
 /**
  * A failure whose message is already the sentence to show the user, resolved
@@ -2125,9 +2126,9 @@ export default function InvoiceInboxWorkspace(_props: WorkspaceComponentProps) {
         onCreated={async (invoiceId) => {
           const registered = createSupplierInvoiceAs
           setCreateSupplierInvoiceAs(null)
-          // On to the credit's own page, where it is set off against the supplier's invoices.
+          // On to the credit's own page, with Kvitta mot fakturor open on the invoice it credits.
           if (registered === 'credit' && invoiceId) {
-            router.push(`/supplier-invoices/${invoiceId}`)
+            router.push(creditSetoffHref(invoiceId))
             return
           }
           // Stay in the inbox (the whole point of the modal): close, then
