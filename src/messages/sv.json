@@ -11761,6 +11761,7 @@
     "vat_review_confirm_all": "Bekräfta alla föreslagna ({count})",
     "vat_review_gate": "{count, plural, one {# föreslagen momskod behöver bekräftas} other {# föreslagna momskoder behöver bekräftas}} innan du kan fortsätta.",
     "vat_review_choose": "{count, plural, one {# försäljningskonto bokförs} other {# försäljningskonton bokförs}} med utgående moms i filen men ingen momskod är vald. Välj momskod på {count, plural, one {kontot} other {kontona}} innan du fortsätter.",
+    "vat_review_unregistered_note": "Företaget är inte momsregistrerat, så 25, 12 och 6 % frågas bara om där filen bokför utgående moms på kontot. Övriga momskoder, som momsfri försäljning och omvänd skattskyldighet, frågas om som vanligt.",
     "vat_review_filter": "{count} momskoder att granska",
     "vat_treatment_column": "Momskod",
     "vat_treatment_confirm": "Bekräfta",
