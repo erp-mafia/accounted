@@ -1181,6 +1181,34 @@ describe('createSupplierInvoicePaymentEntry', () => {
     assertBalanced(input)
   })
 
+  it('balances an FX gain of an exact half öre: the bank leg takes the residual', async () => {
+    const invoice = makeSupplierInvoice({ total: 1, currency: 'EUR' })
+
+    await createSupplierInvoicePaymentEntry(
+      null as never, 'company-1', 'user-1', invoice, 1, '2024-07-15', 0.005
+    , undefined, '1930')
+
+    const input = mockedCreateEntry.mock.calls[0][3]
+    expect(findByAccount(input.lines, '2440')[0].debit_amount).toBe(1)
+    expect(findByAccount(input.lines, '3960')[0].credit_amount).toBe(0.01)
+    expect(findByAccount(input.lines, '1930')[0].credit_amount).toBe(0.99)
+    assertBalanced(input)
+  })
+
+  it('balances an FX loss of an exact half öre: the bank leg takes the residual', async () => {
+    const invoice = makeSupplierInvoice({ total: 1, currency: 'EUR' })
+
+    await createSupplierInvoicePaymentEntry(
+      null as never, 'company-1', 'user-1', invoice, 1, '2024-07-15', -0.005
+    , undefined, '1930')
+
+    const input = mockedCreateEntry.mock.calls[0][3]
+    expect(findByAccount(input.lines, '2440')[0].debit_amount).toBe(1)
+    expect(findByAccount(input.lines, '7960')[0].debit_amount).toBe(0.01)
+    expect(findByAccount(input.lines, '1930')[0].credit_amount).toBe(1.01)
+    assertBalanced(input)
+  })
+
   it('exchangeRateDifference=0 creates standard 2-line entry', async () => {
     const invoice = makeSupplierInvoice()
 
