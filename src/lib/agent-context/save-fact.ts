@@ -13,6 +13,7 @@
  * which every connection's copy of its outputSchema requires.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { dbError } from '@/lib/errors/db-error'
 import { createLogger } from '@/lib/logger'
 import { isMissingColumnError } from '@/lib/pending-operations/agent-reason'
 import { RememberFactParamsSchema } from '@/lib/pending-operations/schemas/remember-fact'
@@ -109,7 +110,9 @@ export async function readReplacedFact(supabase: SupabaseClient, companyId: stri
     .eq('company_id', companyId)
     .eq('is_active', true)
     .maybeSingle()
-  if (error || !data) return null
+  // A failed read is not "no such fact": the agent would save it again as a new one.
+  if (error) throw dbError(error, 'agent_memory read failed')
+  if (!data) return null
   return data as { id: string; content: string }
 }
 

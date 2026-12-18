@@ -4,7 +4,7 @@ import { createTableMockSupabase } from '@/tests/helpers'
 const answerQuestion = vi.fn()
 vi.mock('@/lib/questions/answer', () => ({ answerQuestion: (...a: unknown[]) => answerQuestion(...a) }))
 
-import { agentMemoryRequiresApproval, commitRememberFact, insertAgentFact } from '../save-fact'
+import { agentMemoryRequiresApproval, commitRememberFact, insertAgentFact, readReplacedFact } from '../save-fact'
 
 const COMPANY = 'company-a'
 const FACT = '11111111-1111-4111-8111-111111111111'
@@ -33,6 +33,21 @@ describe('agentMemoryRequiresApproval', () => {
   it('throws on any other read failure', async () => {
     const db = createTableMockSupabase({ company_settings: { data: null, error: { code: '08006', message: 'connection lost' } as never } })
     await expect(agentMemoryRequiresApproval(db.supabase as never, COMPANY)).rejects.toThrow('connection lost')
+  })
+})
+
+describe('readReplacedFact', () => {
+  it('reads the active fact, and answers null only for a real miss', async () => {
+    const found = createTableMockSupabase({ agent_memory: { data: { id: OLD, content: 'old' } } })
+    await expect(readReplacedFact(found.supabase as never, COMPANY, OLD)).resolves.toEqual({ id: OLD, content: 'old' })
+    const none = createTableMockSupabase({ agent_memory: { data: null } })
+    await expect(readReplacedFact(none.supabase as never, COMPANY, OLD)).resolves.toBeNull()
+  })
+
+  it('throws a failed read instead of answering "no such fact", which sends the agent to save it as new', async () => {
+    const db = createTableMockSupabase({ agent_memory: { data: null, error: { code: '57014', message: 'statement timeout' } as never } })
+    await expect(readReplacedFact(db.supabase as never, COMPANY, OLD)).rejects.toMatchObject({ code: '57014' })
+    expect(db.findCalls('agent_memory', 'insert')).toEqual([])
   })
 })
 

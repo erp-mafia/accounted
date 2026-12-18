@@ -82,4 +82,17 @@ describe('updateFiscalPeriod: a failed read', () => {
     expect(outcome).toMatchObject({ ok: false, code: 'UNKNOWN_ERROR' })
     expect(rpc).not.toHaveBeenCalled()
   })
+
+  it('of the year itself answers a failure, not "no such period"', async () => {
+    const { client, rpc } = companyWithFailingRead('*')
+    const outcome = await updateFiscalPeriod(ctx(client), 'fy2026', { period_start: '2026-02-01' })
+    expect(outcome).toMatchObject({ ok: false, code: 'FISCAL_PERIOD_UPDATE_FAILED' })
+    expect(rpc).not.toHaveBeenCalled()
+  })
+
+  it('a year that is not there is still PERIOD_NOT_FOUND', async () => {
+    const { client } = companyWithFailingRead('none')
+    const outcome = await updateFiscalPeriod(ctx(client), 'fy-missing', { period_start: '2026-02-01' })
+    expect(outcome).toMatchObject({ ok: false, code: 'PERIOD_NOT_FOUND' })
+  })
 })

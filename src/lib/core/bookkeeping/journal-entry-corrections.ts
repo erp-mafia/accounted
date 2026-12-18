@@ -70,6 +70,7 @@ import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import type { z } from 'zod'
 import type { StrikeLinesSchema } from '@/lib/api/schemas'
 import { toError } from '@/lib/errors/to-error'
+import { dbError } from '@/lib/errors/db-error'
 import { voucherDatedAheadWarning } from '@/lib/bookkeeping/voucher-dated-ahead'
 import type { VoucherWarning } from '@/lib/bookkeeping/voucher-plausibility'
 
@@ -994,10 +995,12 @@ async function previewRedate(
     .eq('id', entryId)
     .eq('company_id', companyId)
     .maybeSingle()
-  if (error || !data) {
-    if (error) ctx.log.error('failed to load journal entry for redate preview', new Error(error.message), { entryId })
-    return bookkeepingFailure(new JournalEntryNotFoundError())
+  if (error) {
+    ctx.log.error('failed to load journal entry for redate preview', new Error(error.message), { entryId })
+    // Not bookkeepingFailure: dbError carries the SQLSTATE as its code.
+    return { ok: false, code: 'BOOKKEEPING_DATABASE_ERROR', error: dbError(error, 'Failed to load the journal entry for the redate preview') }
   }
+  if (!data) return bookkeepingFailure(new JournalEntryNotFoundError())
   const original = await withAllLines(
     supabase,
     data as PostedEntryRow & {

@@ -377,9 +377,10 @@ export async function runSalaryCalculation(
     .select('*')
     .eq('id', id)
     .eq('company_id', companyId)
-    .single()
+    .maybeSingle()
 
-  if (runError || !run) {
+  if (runError) return { ok: false, code: 'DATABASE_ERROR', details: runError }
+  if (!run) {
     return { ok: false, code: 'SALARY_RUN_NOT_FOUND' }
   }
   if (run.status !== 'draft') {

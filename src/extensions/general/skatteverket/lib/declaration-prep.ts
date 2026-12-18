@@ -316,9 +316,11 @@ export async function buildAgiUnderlag(
     .select('status')
     .eq('id', salaryRunId)
     .eq('company_id', companyId)
-    .single()
+    .maybeSingle()
 
-  if (runError || !run) {
+  // A failed read is the read's error, never "Lönekörning hittades inte".
+  if (runError) throw dbError(runError, 'salary_runs read failed')
+  if (!run) {
     throw new Error('Lönekörning hittades inte')
   }
 

@@ -99,7 +99,7 @@ describe('POST /api/transactions/[id]/match-rot-rut-payout', () => {
   })
 
   it('returns 404 when the transaction is not in the company', async () => {
-    enqueue({ data: null, error: { message: 'not found' } })
+    enqueue({ data: null, error: null })
     const response = await POST(makeReq(), routeParams)
     const { status, body } = await parseJsonResponse<{ error: { code: string } }>(response)
     expect(status).toBe(404)

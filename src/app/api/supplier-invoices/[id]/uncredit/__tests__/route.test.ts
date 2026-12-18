@@ -66,7 +66,7 @@ describe('POST /api/supplier-invoices/[id]/uncredit', () => {
   })
 
   it('returns 404 when original invoice not found', async () => {
-    enqueue({ data: null, error: { message: 'not found' } })
+    enqueue({ data: null, error: null })
 
     const request = createMockRequest('/api/supplier-invoices/inv-1/uncredit', { method: 'POST' })
     const response = await POST(request, createMockRouteParams({ id: 'inv-1' }))

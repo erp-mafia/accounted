@@ -922,8 +922,11 @@ export async function findMatchCandidates(
     .select('*')
     .eq('id', transactionId)
     .eq('company_id', companyId)
-    .single<StoredSkattekontoTransaction>()
+    .maybeSingle<StoredSkattekontoTransaction>()
 
+  // A failed read is no answer about the row; an id that is no uuid (22P02)
+  // matches none and stays not found.
+  if (txError && txError.code !== '22P02') throw dbError(txError, 'skattekonto_transactions read failed')
   if (txError || !tx) {
     throw new SkattekontoMatchError(
       'Skattekonto-transaktionen hittades inte.',
@@ -998,6 +1001,7 @@ export async function findGroupMatchCandidates(
     .eq('company_id', companyId)
     .in('id', ids)
   const rows = (data ?? []) as GroupRow[]
+  if (error && error.code !== '22P02') throw dbError(error, 'skattekonto_transactions read failed')
   if (error || rows.length !== ids.length) {
     throw new SkattekontoMatchError(
       'Någon av skattekonto-transaktionerna hittades inte.',
@@ -1545,8 +1549,11 @@ export async function matchSkattekontoToEntry(
     .select('*')
     .eq('id', transactionId)
     .eq('company_id', companyId)
-    .single<StoredSkattekontoTransaction>()
+    .maybeSingle<StoredSkattekontoTransaction>()
 
+  // A failed read is no answer about the row; an id that is no uuid (22P02)
+  // matches none and stays not found.
+  if (txError && txError.code !== '22P02') throw dbError(txError, 'skattekonto_transactions read failed')
   if (txError || !tx) {
     throw new SkattekontoMatchError(
       'Skattekonto-transaktionen hittades inte.',
@@ -1588,8 +1595,9 @@ export async function matchSkattekontoToEntry(
     )
     .eq('id', journalEntryId)
     .eq('company_id', companyId)
-    .single()
+    .maybeSingle()
 
+  if (entryError && entryError.code !== '22P02') throw dbError(entryError, 'journal_entries read failed')
   if (entryError || !entry) {
     throw new SkattekontoMatchError(
       'Verifikatet hittades inte.',

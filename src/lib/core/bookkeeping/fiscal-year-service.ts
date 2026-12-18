@@ -542,8 +542,12 @@ export async function updateFiscalPeriod(
     .select('*')
     .eq('id', fiscalPeriodId)
     .eq('company_id', companyId)
-    .single()
-  if (fetchError || !period) return { ok: false, code: 'PERIOD_NOT_FOUND' }
+    .maybeSingle()
+  if (fetchError) {
+    log.error('fiscal period read before update failed', fetchError)
+    return { ok: false, code: 'FISCAL_PERIOD_UPDATE_FAILED', details: { reason: fetchError.message || undefined } }
+  }
+  if (!period) return { ok: false, code: 'PERIOD_NOT_FOUND' }
 
   const newStart = input.period_start || (period.period_start as string)
   const newEnd = input.period_end || (period.period_end as string)

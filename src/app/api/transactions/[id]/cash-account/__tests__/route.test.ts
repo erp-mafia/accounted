@@ -102,7 +102,7 @@ describe('PATCH /api/transactions/[id]/cash-account (move cash account)', () => 
   })
 
   it('returns 404 when the transaction is not found', async () => {
-    enqueue({ data: null, error: { message: 'Not found' } }) // tx fetch
+    enqueue({ data: null, error: null }) // tx fetch
 
     const res = await PATCH(patchReq({ account_number: '1931' }), createMockRouteParams({ id: 'tx-1' }))
     const { status, body } = await parseJsonResponse<{ error: { code: string } }>(res)

@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createQueuedMockSupabase } from '@/tests/helpers'
 import type { OperationContext } from '@/lib/operations/types'
+import { createLogger } from '@/lib/logger'
 
 vi.mock('@/lib/api/v1/check-period-lock', () => ({
   checkPeriodLock: vi.fn(async () => ({ locked: false })),
@@ -22,7 +23,7 @@ vi.mock('@/lib/expenses/expense-claims-service', async (importOriginal) => ({
   registerExpenseClaim: (...args: unknown[]) => registerMock(...args),
 }))
 
-import { createExpenseClaim } from '../expense-claim-actions'
+import { createExpenseClaim, matchExpensePayout } from '../expense-claim-actions'
 import { expenseClaimsCreate } from '@/lib/operations/expense-claims'
 
 const COMPANY = 'company-1'
@@ -205,5 +206,29 @@ describe("an employee's friskvård (7699)", () => {
 
     expect(outcome).toEqual({ ok: true, data: POSTED, created: true })
     expect(log.error).toHaveBeenCalled()
+  })
+})
+
+describe('matchExpensePayout: a failed read of the bank row', () => {
+  beforeEach(() => reset())
+
+  it('answers BANK_ROW_READ_FAILED, not "not found", and books nothing', async () => {
+    const { supabase: db, enqueue: queue, findCalls } = createQueuedMockSupabase()
+    queue({ data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } })
+    const payoutCtx = { ...ctx, supabase: db as unknown as SupabaseClient, log: createLogger('test') } as OperationContext
+    const outcome = await matchExpensePayout(payoutCtx, { transaction_id: 'tx-1', claim_ids: ['claim-1'] })
+    expect(outcome).toEqual({ ok: false, code: 'BANK_ROW_READ_FAILED' })
+    expect(db.rpc).not.toHaveBeenCalled()
+    expect(findCalls('transactions', 'update')).toEqual([])
+  })
+
+  it('still answers a row that is not there as not found', async () => {
+    const { supabase: db, enqueue: queue } = createQueuedMockSupabase()
+    queue({ data: null, error: null })
+    const payoutCtx = { ...ctx, supabase: db as unknown as SupabaseClient, log: createLogger('test') } as OperationContext
+    expect(await matchExpensePayout(payoutCtx, { transaction_id: 'tx-1', claim_ids: ['claim-1'] })).toEqual({
+      ok: false,
+      code: 'TX_CATEGORIZE_TX_NOT_FOUND',
+    })
   })
 })

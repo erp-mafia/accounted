@@ -449,3 +449,33 @@ describe('bookCustomerBankMatch: the bank account', () => {
     expect(updatesOf(calls, 'transactions')).toEqual([])
   })
 })
+
+describe('bookCustomerBankMatch: a failed read', () => {
+  const TIMEOUT = { code: '57014', message: 'canceling statement due to statement timeout' }
+
+  it('of the bank row answers BANK_ROW_READ_FAILED, not "no such transaction", and books nothing', async () => {
+    const { supabase, calls } = createTableMockSupabase({ transactions: { data: null, error: TIMEOUT } })
+    const outcome = await book(supabase)
+    expect(outcome).toMatchObject({ ok: false, code: 'BANK_ROW_READ_FAILED', details: { read: 'transactions' } })
+    expect(createJournalEntry).not.toHaveBeenCalled()
+    expect(calls.filter((c) => ['insert', 'update'].includes(c.method))).toEqual([])
+  })
+
+  it('of the invoice answers BANK_ROW_READ_FAILED, not MATCH_INVOICE_NOT_FOUND, and books nothing', async () => {
+    const { supabase, calls } = createTableMockSupabase({
+      transactions: { data: ROW },
+      invoices: { data: null, error: TIMEOUT },
+    })
+    const outcome = await book(supabase)
+    expect(outcome).toMatchObject({ ok: false, code: 'BANK_ROW_READ_FAILED', details: { read: 'invoices' } })
+    expect(createJournalEntry).not.toHaveBeenCalled()
+    expect(calls.filter((c) => ['insert', 'update'].includes(c.method))).toEqual([])
+  })
+
+  it('a missing transaction or invoice is still not found', async () => {
+    const noRow = createTableMockSupabase({ transactions: { data: null } })
+    expect(await book(noRow.supabase)).toMatchObject({ ok: false, code: 'TX_CATEGORIZE_TX_NOT_FOUND' })
+    const noInvoice = createTableMockSupabase({ transactions: { data: ROW }, invoices: { data: null } })
+    expect(await book(noInvoice.supabase)).toMatchObject({ ok: false, code: 'MATCH_INVOICE_NOT_FOUND' })
+  })
+})

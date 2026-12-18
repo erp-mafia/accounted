@@ -1143,8 +1143,11 @@ export async function categorizeTransaction(
     .select('*, transaction_voucher_links(journal_entry_id, role)')
     .eq('id', txId)
     .eq('company_id', companyId)
-    .single()
-  if (fetchError || !row) return refuse('TX_CATEGORIZE_TX_NOT_FOUND')
+    .maybeSingle()
+  // A failed read is no answer about the row: a retry (an approval stays
+  // pending), never "not found", which consumed the approval.
+  if (fetchError) return refuse('TRANSIENT_ERROR', undefined, { cause: fetchError })
+  if (!row) return refuse('TX_CATEGORIZE_TX_NOT_FOUND')
   const { transaction_voucher_links: junctionLinks, ...txRow } = row as Record<string, unknown>
   const transaction = txRow as unknown as Transaction
   const refuseFor = (code: string, details?: Record<string, unknown>, extra: Pick<CategorizeRefusal, 'message' | 'cause'> = {}) =>
@@ -2450,7 +2453,11 @@ export async function bulkBookMatchedInboxItems(
       .eq('company_id', companyId)
       .maybeSingle()
 
-    if (itemError || !item) {
+    if (itemError) {
+      skipped.push({ item_id: itemId, reason: 'error', detail: 'Underlaget kunde inte läsas. Försök igen.' })
+      continue
+    }
+    if (!item) {
       skipped.push({ item_id: itemId, reason: 'not_found' })
       continue
     }

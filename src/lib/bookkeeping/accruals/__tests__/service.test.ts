@@ -719,6 +719,16 @@ describe('dissolveScheduleNow', () => {
     { data: { bookkeeping_locked_through: null } },
   ]
 
+  it('answers a failed schedule read as a database error, not as a missing schedule, and posts nothing', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } })
+
+    await expect(
+      dissolveScheduleNow(supabase as unknown as SupabaseClient, COMPANY, USER, 'sched-1', { today: '2026-10-15' }),
+    ).rejects.toMatchObject({ code: '57014' })
+    expect(mockCreateDraftEntry).not.toHaveBeenCalled()
+  })
+
   it('posts one combined entry for the remaining months, committed together with exactly those months', async () => {
     const { supabase, enqueueMany, findCalls } = createQueuedMockSupabase()
     enqueueMany(twoPendingMonths())
@@ -805,7 +815,7 @@ describe('dissolveScheduleNow', () => {
 
   it('throws a typed not-found error with a stable code', async () => {
     const { supabase, enqueueMany } = createQueuedMockSupabase()
-    enqueueMany([{ data: null, error: { message: 'No rows' } }])
+    enqueueMany([{ data: null, error: null }])
 
     await expect(
       dissolveScheduleNow(supabase as unknown as SupabaseClient, COMPANY, USER, 'missing'),

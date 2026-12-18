@@ -169,7 +169,7 @@ describe('POST /api/invoices/self-billed', () => {
   })
 
   it('returns 404 when the customer (issuer) is not found', async () => {
-    enqueue({ data: null, error: { message: 'Not found' } })
+    enqueue({ data: null, error: null })
 
     const request = createMockRequest('/api/invoices/self-billed', { method: 'POST', body: validBody })
     const response = await POST(request)

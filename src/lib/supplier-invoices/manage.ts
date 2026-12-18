@@ -361,8 +361,12 @@ export async function uncreditSupplierInvoice(
     .select('*, payments:supplier_invoice_payments(*)')
     .eq('id', supplierInvoiceId)
     .eq('company_id', companyId)
-    .single()
-  if (fetchError || !row) return NOT_FOUND
+    .maybeSingle()
+  if (fetchError) {
+    log.error('uncredit: reading the original failed', fetchError as unknown as Error, { supplierInvoiceId })
+    return { ok: false, code: 'SI_UNCREDIT_FAILED' }
+  }
+  if (!row) return NOT_FOUND
   const original = row as OriginalWithPayments
 
   // A credit is undone on the original, never on the credit note. The

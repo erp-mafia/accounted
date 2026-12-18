@@ -496,6 +496,9 @@ export async function linkSkattekontoRow(
     .eq('id', transactionId)
     .eq('company_id', companyId)
     .maybeSingle<RowForLink>()
+  // A failed read is no answer about the row; an id that is no uuid (22P02)
+  // matches none and stays not found.
+  if (rowError && rowError.code !== '22P02') throw dbError(rowError, 'Kunde inte läsa skattekonto-transaktionen')
   if (rowError || !row) {
     throw new SkattekontoLinkError('Skattekonto-transaktionen hittades inte.', 'TRANSACTION_NOT_FOUND')
   }
@@ -515,6 +518,7 @@ export async function linkSkattekontoRow(
     .eq('id', journalEntryId)
     .eq('company_id', companyId)
     .maybeSingle<EntryForLink>()
+  if (entryError && entryError.code !== '22P02') throw dbError(entryError, 'Kunde inte läsa verifikatet')
   if (entryError || !entry) {
     throw new SkattekontoLinkError('Verifikatet hittades inte.', 'ENTRY_NOT_FOUND')
   }
@@ -602,6 +606,9 @@ export async function unlinkSkattekontoRow(
     .eq('id', transactionId)
     .eq('company_id', companyId)
     .maybeSingle<{ id: string; journal_entry_id: string | null }>()
+  // A failed read is no answer about the row; an id that is no uuid (22P02)
+  // matches none and stays not found.
+  if (error && error.code !== '22P02') throw dbError(error, 'Kunde inte läsa skattekonto-transaktionen')
   if (error || !row) {
     throw new SkattekontoLinkError('Skattekonto-transaktionen hittades inte.', 'TRANSACTION_NOT_FOUND')
   }
@@ -708,6 +715,9 @@ export async function setSkattekontoRowIgnored(
     .eq('id', transactionId)
     .eq('company_id', companyId)
     .maybeSingle<{ id: string; journal_entry_id: string | null; is_ignored: boolean | null; status: string }>()
+  // A failed read is no answer about the row; an id that is no uuid (22P02)
+  // matches none and stays not found.
+  if (error && error.code !== '22P02') throw dbError(error, 'Kunde inte läsa skattekonto-transaktionen')
   if (error || !row) {
     throw new SkattekontoLinkError('Skattekonto-transaktionen hittades inte.', 'TRANSACTION_NOT_FOUND')
   }
@@ -786,6 +796,9 @@ export async function linkSkattekontoRows(
     .select('id, belopp_skatteverket, journal_entry_id, is_ignored, status')
     .eq('company_id', companyId)
     .in('id', ids)
+  // A failed read is no answer about the rows; an id that is no uuid (22P02)
+  // matches none and stays not found.
+  if (rowsError && rowsError.code !== '22P02') throw dbError(rowsError, 'Kunde inte läsa skattekonto-transaktionerna')
   if (rowsError || !rows || rows.length !== ids.length) {
     throw new SkattekontoLinkError('Någon av skattekonto-transaktionerna hittades inte.', 'TRANSACTION_NOT_FOUND')
   }
@@ -806,6 +819,7 @@ export async function linkSkattekontoRows(
     .eq('id', journalEntryId)
     .eq('company_id', companyId)
     .maybeSingle<EntryForLink>()
+  if (entryError && entryError.code !== '22P02') throw dbError(entryError, 'Kunde inte läsa verifikatet')
   if (entryError || !entry) {
     throw new SkattekontoLinkError('Verifikatet hittades inte.', 'ENTRY_NOT_FOUND')
   }

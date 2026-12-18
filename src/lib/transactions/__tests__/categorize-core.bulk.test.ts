@@ -87,7 +87,7 @@ vi.mock('@/lib/api/v1/check-period-lock', () => ({
   checkPeriodLock: vi.fn().mockResolvedValue({ locked: false }),
 }))
 
-import { bulkBookMatchedInboxItems, type BulkBookInboxFiledVatQuestion } from '../categorize-core'
+import { bulkBookMatchedInboxItems, categorizeTransaction, type BulkBookInboxFiledVatQuestion } from '../categorize-core'
 import type { VoucherWarning } from '@/lib/bookkeeping/voucher-plausibility'
 import { recordInboxDecision } from '@/lib/suggestion-log/inbox'
 import { TransactionMissingSekValueError } from '@/lib/bookkeeping/errors'
@@ -1158,5 +1158,27 @@ describe('bulkBookMatchedInboxItems: the filed-momsperiod question', () => {
 
     expect(skipped.map((s) => [s.item_id, s.reason])).toEqual([['i0', 'filed_vat_period']])
     expect(booked.map((b) => b.item_id)).toEqual(['i1'])
+  })
+})
+
+describe('categorize core: a failed read is not "not found"', () => {
+  const timeout = { code: '57014', message: 'canceling statement due to statement timeout' }
+
+  it('skips an item whose read fails as an error to retry, not as one that is missing', async () => {
+    const supabase = queuedSupabase([{ data: null, error: timeout }])
+    const { booked, skipped } = await bulkBookMatchedInboxItems(supabase, 'u1', 'c1', {
+      category: 'expense_software',
+      item_ids: ['i1'],
+    })
+    expect(booked).toEqual([])
+    expect(skipped).toEqual([{ item_id: 'i1', reason: 'error', detail: 'Underlaget kunde inte läsas. Försök igen.' }])
+    expect(mockCreateJE).not.toHaveBeenCalled()
+  })
+
+  it('answers a failed read of the bank row as a retry (the approval stays pending), books nothing', async () => {
+    const supabase = queuedSupabase([{ data: null, error: timeout }])
+    const outcome = await categorizeTransaction(supabase, 'u1', 'c1', 'tx-1', { is_business: true, category: 'expense_software' } as never, { onBooked: 'refuse' })
+    expect(outcome).toMatchObject({ ok: false, code: 'TRANSIENT_ERROR', cause: timeout })
+    expect(mockCreateJE).not.toHaveBeenCalled()
   })
 })

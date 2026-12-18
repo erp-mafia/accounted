@@ -98,6 +98,14 @@ describe('validateVoucherForInvoiceLink', () => {
     if (!result.ok) expect(result.code).toBe('LINK_VOUCHER_INVOICE_FULLY_PAID')
   })
 
+  it('answers a failed voucher read as LINK_VOUCHER_DB_ERROR, not as a missing voucher', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: AR_CREDIT_ROW }) // invoice_settlement_side
+    enqueue({ data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } })
+    const result = await validateVoucherForInvoiceLink(supabase as never, 'company-1', setup() as never, 'je-1')
+    expect(result).toMatchObject({ ok: false, code: 'LINK_VOUCHER_DB_ERROR' })
+  })
+
   it('rejects when the voucher is missing', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     const invoice = setup()

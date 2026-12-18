@@ -247,6 +247,25 @@ describe('linkTransactionToJournalEntry: the invoice settlement side (#3440)', (
   })
 })
 
+describe('linkTransactionToJournalEntry: a failed invoice read', () => {
+  it('answers a retry and writes nothing, never "invoice not found"', async () => {
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    enqueue({
+      data: { id: 'tx-1', date: '2027-02-15', amount: 1250, currency: 'SEK', exchange_rate: null, journal_entry_id: null, is_business: null },
+      error: null,
+    })
+    enqueue({ data: { id: 'je-1', status: 'posted', voucher_series: 'B', voucher_number: 4, entry_date: '2027-02-15' }, error: null })
+    enqueueBankLinkLeg(enqueue, 1250)
+    enqueue({ data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } })
+    const outcome = await linkTransactionToJournalEntry(supabase as never, 'user-1', 'company-1', {
+      transactionId: 'tx-1', journalEntryId: 'je-1', invoiceId: 'inv-1',
+    })
+    expect(outcome).toEqual({ ok: false, code: 'TRANSIENT_ERROR' })
+    expect(findCalls('transactions', 'update')).toEqual([])
+    expect(supabase.from).not.toHaveBeenCalledWith('invoice_payments')
+  })
+})
+
 describe("linkTransactionToJournalEntry: the verifikat's bank leg must have room for the row (GitHub #3507)", () => {
   // A second Swish payment of 2 800 against the verifikat whose 1930 line
   // (2 800) a first payment already settles: the MCP link tool linked it and

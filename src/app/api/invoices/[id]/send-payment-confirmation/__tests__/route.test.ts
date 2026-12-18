@@ -153,7 +153,7 @@ describe('POST /api/invoices/[id]/send-payment-confirmation', () => {
   })
 
   it('returns 404 when the invoice does not exist', async () => {
-    enqueue({ data: null, error: { message: 'Not found' } })
+    enqueue({ data: null, error: null })
 
     const { status, body } = await parseJsonResponse(await post('missing'))
 

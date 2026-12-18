@@ -79,3 +79,26 @@ describe('bulkBookTransactions: the team template', () => {
     expect(await run(supabase)).toMatchObject({ ok: false, code: 'BULK_BOOK_TEMPLATE_NOT_FOUND' })
   })
 })
+
+describe('bulkBookTransactions: a failed read is not "not found"', () => {
+  const timeout = { code: '57014', message: 'canceling statement due to statement timeout' }
+
+  it('answers a failed read of the rows as a retry, not as rows that are missing', async () => {
+    const { supabase, findCalls } = createTableMockSupabase({
+      transactions: { data: null, error: timeout },
+      booking_template_library: { data: teamTemplate },
+    })
+
+    expect(await run(supabase)).toMatchObject({ ok: false, code: 'BANK_ROW_READ_FAILED' })
+    expect(findCalls('booking_template_library', 'select')).toEqual([])
+  })
+
+  it('answers a failed read of the template with its error, not as a template that is missing', async () => {
+    const { supabase } = createTableMockSupabase({
+      transactions: { data: [row] },
+      booking_template_library: { data: null, error: timeout },
+    })
+
+    expect(await run(supabase)).toMatchObject({ ok: false, code: 'UNKNOWN_ERROR', error: timeout })
+  })
+})

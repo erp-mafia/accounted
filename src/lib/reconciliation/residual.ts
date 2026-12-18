@@ -220,6 +220,9 @@ export async function bookResidualAndLink(
     .select('id, date, amount, description, journal_entry_id, is_ignored, cash_account_id')
     .eq('company_id', companyId)
     .in('id', ids)
+  // A failed read is no answer about the rows; an id that is no uuid (22P02)
+  // matches none and stays not found.
+  if (txError && txError.code !== '22P02') throw dbError(txError, 'Kunde inte läsa banktransaktionerna')
   if (txError || !txRows || txRows.length !== ids.length) {
     throw new ReconciliationResidualError('Någon av banktransaktionerna hittades inte.', 'RESIDUAL_ROWS_NOT_FOUND')
   }
@@ -242,6 +245,7 @@ export async function bookResidualAndLink(
       description: string | null
       lines: Array<{ account_number: string; debit_amount: number | string; credit_amount: number | string }> | null
     }>()
+  if (entryError && entryError.code !== '22P02') throw dbError(entryError, 'Kunde inte läsa verifikatet')
   if (entryError || !entry) {
     throw new ReconciliationResidualError('Verifikatet hittades inte.', 'RESIDUAL_ENTRY_NOT_FOUND')
   }

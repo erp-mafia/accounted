@@ -13,6 +13,7 @@
  *
  * Shared by the dashboard, v1 invoice creation and approval of MCP proposals.
  */
+import { dbError } from '@/lib/errors/db-error'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { resolveCompanyEntityType } from '@/lib/company/entity-type'
 import { getVatRules, getPermittedVatRates } from '@/lib/invoices/vat-rules'
@@ -132,7 +133,8 @@ export async function resolveSelfBilledSaleDraft(
     .eq('company_id', companyId)
     .maybeSingle()
 
-  if (customerError || !customer) {
+  if (customerError) throw dbError(customerError, 'Failed to read the customer of the self-billed sale')
+  if (!customer) {
     return { ok: false, failure: { code: 'customer_not_found', customerId: input.customer_id } }
   }
   const c = customer as SelfBilledCustomer

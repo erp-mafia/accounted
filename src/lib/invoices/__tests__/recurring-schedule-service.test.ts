@@ -487,6 +487,13 @@ describe('executeRecurringSchedule auto-send', () => {
     expect(mockSendEmail).not.toHaveBeenCalled()
   })
 
+  it('names a failed customer read as such, never as a missing customer, and writes nothing', async () => {
+    enqueue({ data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } }) // customers select
+
+    await expect(executeRecurringSchedule(client, makeSchedule(), today)).rejects.toThrow('failed to read the customer')
+    expect(findCalls('invoices', 'insert')).toHaveLength(0)
+  })
+
   it('stores öre-exact line and header amounts for a three-decimal unit price', async () => {
     // The same rule as buildInvoiceWriteData: the line net is whole öre and
     // the header sums are rounded (agent feedback seq 965009).

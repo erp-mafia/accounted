@@ -75,7 +75,7 @@ describe('PATCH /skattekonto/transaktioner/:id/ignore', () => {
   })
 
   it('returns 404 when the row does not exist for the company', async () => {
-    enqueue({ data: null, error: { message: 'No rows' } }) // select .single()
+    enqueue({ data: null }) // no row for the company
     const res = await findRoute().handler(makeRequest({ is_ignored: true }), makeContext())
     expect(res.status).toBe(404)
   })

@@ -874,9 +874,11 @@ export async function dissolveScheduleNow(
     .select('*')
     .eq('company_id', companyId)
     .eq('id', scheduleId)
-    .single()
+    .maybeSingle()
 
-  if (scheduleError || !scheduleData) {
+  // A failed read is not "no such schedule": the database error, retried.
+  if (scheduleError) throw dbError(scheduleError, 'Failed to load the accrual schedule')
+  if (!scheduleData) {
     throw new AccrualScheduleNotFoundError()
   }
   const schedule = scheduleData as ScheduleRow

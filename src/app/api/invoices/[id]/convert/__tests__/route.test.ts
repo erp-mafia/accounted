@@ -101,7 +101,7 @@ describe('POST /api/invoices/[id]/convert', () => {
   })
 
   it('returns 404 when proforma not found', async () => {
-    enqueue({ data: null, error: { message: 'not found' } })
+    enqueue({ data: null, error: null })
 
     const response = await POST(
       createMockRequest('/api/invoices/pf-1/convert', { method: 'POST' }),
