@@ -357,7 +357,7 @@ export async function readDuplicateNumberHolder(
 ): Promise<DuplicateNumberHolder | null> {
   // A registration without a number cannot meet the index.
   if (!number) return null
-  // read-error-ignored: details of a refusal the unique index already made; unread, the 409 stands without them
+  // read-error-ignored: after a refused insert, details of the refusal the unique index made; as change-supplier's pre-check, the commit's RPC meets the same index and refuses a duplicate there
   const { data } = await supabase
     .from('supplier_invoices')
     .select('id, supplier_invoice_number, status, paid_at, remaining_amount, registration_journal_entry_id, payment_journal_entry_id')

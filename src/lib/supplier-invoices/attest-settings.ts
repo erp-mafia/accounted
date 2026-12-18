@@ -63,8 +63,7 @@ export async function loadAttestSettingsView(
   const service = createServiceClient()
   const today = todayIsoStockholm()
   // read-error-ignored: the user's own mail switch as the page shows it; unread, it shows on, the default
-  // read-error-ignored: the accounting method only adds the page's kontantmetoden note; unread, the note is left out
-  const [policy, limits, substitutes, projects, suppliers, canEdit, { data: members, error: membersError }, { data: prefs }, { data: settings }] = await Promise.all([
+  const [policy, limits, substitutes, projects, suppliers, canEdit, { data: members, error: membersError }, { data: prefs }, { data: settings, error: settingsError }] = await Promise.all([
     loadAttestPolicy(supabase, companyId, today),
     loadAttestLimits(supabase, companyId),
     loadAttestSubstitutes(supabase, companyId, today),
@@ -76,6 +75,8 @@ export async function loadAttestSettingsView(
     supabase.from('company_settings').select('accounting_method').eq('company_id', companyId).maybeSingle(),
   ])
   if (membersError) throw membersError
+  // Kontantmetoden hides the policy form: unread, a cash company would be offered one.
+  if (settingsError) throw settingsError
   const attesters = ((members ?? []) as Array<{ user_id: string; role: string }>).filter((m) => isAttestRole(m.role))
   const people = await loadAttestPeople(service, companyId, attesters.map((m) => m.user_id))
   return {
