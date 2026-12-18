@@ -43,6 +43,7 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
       try {
         raw = JSON.parse(text)
       } catch {
+        // A body that cannot be read as JSON is the caller's error: answered as a 400.
         return errorResponseFromCode('VALIDATION_ERROR', log, { requestId, details: { field: 'body' } })
       }
     }

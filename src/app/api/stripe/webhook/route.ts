@@ -23,6 +23,8 @@ export async function POST(request: Request) {
   try {
     event = getStripe().webhooks.constructEvent(rawBody, sig, secret)
   } catch {
+    // A forged or unsigned body, or a rotated secret: nothing is applied, and
+    // the 400 makes Stripe mark the delivery failed and retry it.
     return NextResponse.json({ error: 'Invalid signature' }, { status: 400 })
   }
 

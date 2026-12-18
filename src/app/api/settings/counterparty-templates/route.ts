@@ -65,6 +65,7 @@ export const DELETE = withRouteContext(
       const body = await request.json()
       id = body?.id
     } catch {
+      // A body that cannot be read as JSON is the caller's error: answered as a 400.
       return NextResponse.json({ error: 'Invalid request body' }, { status: 400 })
     }
     if (!id) return NextResponse.json({ error: 'Missing id' }, { status: 400 })

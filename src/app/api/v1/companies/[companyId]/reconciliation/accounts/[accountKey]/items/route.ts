@@ -28,6 +28,8 @@ function decodeOffsetCursor(cursor: string | null | undefined): number | null {
     const parsed = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8')) as { o?: unknown }
     return typeof parsed.o === 'number' && parsed.o >= 0 ? Math.floor(parsed.o) : null
   } catch {
+    // A cursor that does not decode: null makes the route answer
+    // VALIDATION_ERROR (400) instead of paging from a made-up offset.
     return null
   }
 }

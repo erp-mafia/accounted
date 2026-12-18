@@ -31,6 +31,7 @@ async function readStartBody(request: Request): Promise<z.infer<typeof StartBody
     const parsed = StartBody.safeParse(JSON.parse(text))
     return parsed.success ? parsed.data : null
   } catch {
+    // Not JSON: null makes the route answer 400 and start nothing.
     return null
   }
 }

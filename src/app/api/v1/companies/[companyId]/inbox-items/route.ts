@@ -188,6 +188,7 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string }> }>(
     try {
       formData = await request.formData()
     } catch {
+      // A body that cannot be read as form data is the caller's error: answered as a 400.
       return v1ErrorResponseFromCode('VALIDATION_ERROR', ctx.log, {
         requestId: ctx.requestId,
         details: { field: 'body', message: 'Body must be multipart/form-data with a `file` part.' },

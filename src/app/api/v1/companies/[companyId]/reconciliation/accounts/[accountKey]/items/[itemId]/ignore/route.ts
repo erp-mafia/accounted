@@ -65,6 +65,7 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; accountKey:
       const text = await request.text()
       body = text ? JSON.parse(text) : {}
     } catch {
+      // A body that cannot be read as JSON is the caller's error: answered as a 400.
       return v1ErrorResponseFromCode('VALIDATION_ERROR', ctx.log, {
         requestId: ctx.requestId,
         details: { field: 'body', message: 'Body is not valid JSON.' },

@@ -49,6 +49,8 @@ export async function POST(request: Request) {
 
     return NextResponse.json({ ok: true })
   } catch {
+    // Client telemetry only: a body that is not JSON is refused without a
+    // line of its own, so client input cannot add to the log beyond the warn above.
     return NextResponse.json({ ok: false }, { status: 400 })
   }
 }

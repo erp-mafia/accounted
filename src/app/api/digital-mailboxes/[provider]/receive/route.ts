@@ -25,6 +25,8 @@ async function readJson(request: Request): Promise<unknown> {
   try {
     return JSON.parse(text)
   } catch {
+    // Not JSON: undefined fails BilloConnectBody, so the route answers
+    // VALIDATION_ERROR (400) and connects nothing.
     return undefined
   }
 }
