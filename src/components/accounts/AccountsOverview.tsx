@@ -94,6 +94,13 @@ export default function AccountsOverview({ autorun = false }: { autorun?: boolea
   const reactivate = async (a: ReconciliationAccount) => {
     const key = parseAccountKey(a.account_key)
     if (key?.kind !== 'bank') return
+    // A live bank connection still holds it: the connection's account selection turns it back on (the
+    // server refuses a PATCH for it, CASH_ACCOUNT_ENABLED_BANK_MANAGED). One left on a revoked
+    // connection is not bank_connected and is turned on here.
+    if (a.bank_connected) {
+      router.push('/settings/banking')
+      return
+    }
     setReactivating(a.account_key)
     // A failure is said, and the menu stays there to try again; the list refreshes only on success.
     try {
@@ -160,7 +167,9 @@ export default function AccountsOverview({ autorun = false }: { autorun?: boolea
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
-                <DropdownMenuItem onSelect={() => void reactivate(a)}>{t('reactivate_short')}</DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => void reactivate(a)}>
+                  {a.bank_connected ? t('reactivate_via_connection') : t('reactivate_short')}
+                </DropdownMenuItem>
                 {/* Without bank rows the account can go entirely (the books keep its ledger account).
                     An unread count offers nothing. */}
                 {a.transaction_count === 0 && (
@@ -264,7 +273,9 @@ export default function AccountsOverview({ autorun = false }: { autorun?: boolea
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
-                {canManage && (
+                {/* The name is a payee detail: the endpoint takes it only on a bank account (1920-1999),
+                    never on a clearing account such as Stripe's. */}
+                {canManage && isBankCashAccount({ ledger_account: a.account_number }) && (
                   <DropdownMenuItem onSelect={() => setRenaming({ id: cashAccountId, name: a.name })}>
                     {t('rename_short')}
                   </DropdownMenuItem>

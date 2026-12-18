@@ -25,6 +25,35 @@ describe('closingStatementBalance', () => {
     expect(closingStatementBalance([{ date: '2026-12-01', amount: -1, balance_after: null }])).toBeNull()
     expect(closingStatementBalance([])).toBeNull()
   })
+
+  it('gives up when the rows do not form one chain: a cycle beside a separate movement', () => {
+    // 0 → 100 → 0 and, apart from it, 500 → 550: no ordering connects all three rows.
+    const rows = [
+      { date: '2026-12-01', amount: 100, balance_after: 100 },
+      { date: '2026-12-01', amount: -100, balance_after: 0 },
+      { date: '2026-12-01', amount: 50, balance_after: 550 },
+    ]
+    expect(closingStatementBalance(rows)).toBeNull()
+    expect(closingStatementBalance([...rows].reverse())).toBeNull()
+  })
+
+  it('keeps each row: two identical rows are two moves, not one', () => {
+    // Two rows 0 → 100 cannot both happen in one chain.
+    expect(closingStatementBalance([
+      { date: '2026-12-01', amount: 100, balance_after: 100 },
+      { date: '2026-12-01', amount: 100, balance_after: 100 },
+    ])).toBeNull()
+  })
+
+  it('follows a chain that passes the same balance twice', () => {
+    // 0 → 100 → 0 → 100 → 150, listed out of order.
+    expect(closingStatementBalance([
+      { date: '2026-12-01', amount: 50, balance_after: 150 },
+      { date: '2026-12-01', amount: -100, balance_after: 0 },
+      { date: '2026-12-01', amount: 100, balance_after: 100 },
+      { date: '2026-12-01', amount: 100, balance_after: 100 },
+    ])).toEqual({ balance: 150, date: '2026-12-01' })
+  })
 })
 
 describe('a newest day with a row without saldo', () => {
@@ -85,6 +114,13 @@ describe('readStatementBalance', () => {
     const dayRows = Array.from({ length: MAX_STATEMENT_DAY_ROWS + 1 }, (_, i) => ({ amount: 1, balance_after: i + 1 }))
     const { supabase } = fakeSupabase({ dayRows })
     expect(await readStatementBalance(supabase, 'c', 'a')).toBeNull()
+  })
+
+  it('reads a day of exactly the cap as complete, checking one row past it', async () => {
+    const dayRows = Array.from({ length: MAX_STATEMENT_DAY_ROWS }, (_, i) => ({ amount: 1, balance_after: i + 1 }))
+    const { supabase, ranges } = fakeSupabase({ dayRows })
+    expect(await readStatementBalance(supabase, 'c', 'a')).toEqual({ balance: MAX_STATEMENT_DAY_ROWS, date: '2026-12-01' })
+    expect(ranges.at(-1)).toEqual([MAX_STATEMENT_DAY_ROWS, MAX_STATEMENT_DAY_ROWS])
   })
 
   it('throws a failed read so the caller logs it', async () => {

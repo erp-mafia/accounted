@@ -188,6 +188,8 @@ export const ReconciliationAccountSchema = z.object({
   archived: z.boolean().optional(),
   /** An archived account's bank rows (kept with it). */
   transaction_count: z.number().optional(),
+  /** An archived account a live bank connection still holds (isHeldByBank): it is turned back on from that connection's account selection. */
+  bank_connected: z.boolean().optional(),
 })
 export type ReconciliationAccount = z.infer<typeof ReconciliationAccountSchema>
 

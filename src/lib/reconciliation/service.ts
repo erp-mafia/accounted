@@ -19,9 +19,13 @@ import {
 import { getLatestSignoff, getLatestSignoffs } from './signoff-store'
 import { bankLogoUrl } from '@/lib/cash-accounts/bank-logos'
 import { supersededTwins } from '@/lib/cash-accounts/twins'
+import { isHeldByBank } from '@/lib/cash-accounts/held-by-bank'
 import { getManualReconciliationStatus, listManualAccounts, loadBalanceSheetSnapshot, type BalanceSheetSnapshot } from './manual-reconciliation'
 
 const log = createLogger('reconciliation/service')
+
+/** The most archived accounts one listing returns (each costs a row count). */
+export const MAX_ARCHIVED_LISTED = 100
 
 /**
  * The account-keyed reconciliation facade: one engine, three doors.
@@ -472,14 +476,16 @@ export async function listReconciliationAccounts(
     return []
   })
 
-  // Archived bank accounts (Konton's folded group): their identity and booked balance only.
+  // Archived bank accounts (Konton's folded group): their identity and booked balance only. At
+  // most MAX_ARCHIVED_LISTED, so one listing never fans out into an unbounded set of counts.
   const archivedRead: Promise<ReconciliationAccount[]> = !options.includeArchived ? Promise.resolve([]) : (async () => {
     const { data: rows, error: archivedError } = await supabase
       .from('cash_accounts')
-      .select('id, name, ledger_account, currency, bank_name, bank_connection_id, source')
+      .select('id, name, ledger_account, currency, bank_name, bank_connection_id, source, bank_connection:bank_connections(status)')
       .eq('company_id', companyId)
       .eq('enabled', false)
       .order('ledger_account', { ascending: true })
+      .limit(MAX_ARCHIVED_LISTED)
     if (archivedError) throw new Error(archivedError.message)
     // How many bank rows each archived account keeps (they are never removed). A failed count
     // stays unknown (no transaction_count), never 0: 0 is what offers removing the account.
@@ -493,7 +499,7 @@ export async function listReconciliationAccounts(
       }
       counts.set(a.id, count)
     }))
-    return ((rows ?? []) as Array<{ id: string; name: string | null; ledger_account: string; currency: string | null; bank_name: string | null; bank_connection_id: string | null; source: string | null }>).map((a) => ({
+    return ((rows ?? []) as Array<{ id: string; name: string | null; ledger_account: string; currency: string | null; bank_name: string | null; bank_connection_id: string | null; source: string | null; bank_connection?: { status?: string | null } | null }>).map((a) => ({
       account_key: bankAccountKey(a.id),
       kind: 'bank' as const,
       account_number: a.ledger_account,
@@ -505,6 +511,9 @@ export async function listReconciliationAccounts(
       superseded_by: null,
       signed_off_through: null,
       archived: true,
+      // A live connection holds it: it is turned back on from that connection, the server refuses a
+      // PATCH (CASH_ACCOUNT_ENABLED_BANK_MANAGED). A revoked one left on the row holds nothing (isHeldByBank).
+      ...(isHeldByBank(a) ? { bank_connected: true } : {}),
       ...(counts.has(a.id) ? { transaction_count: counts.get(a.id) } : {}),
     }))
   })().catch((err): ReconciliationAccount[] => {

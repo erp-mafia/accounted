@@ -53,3 +53,24 @@ describe('reconciliation figures on a phone', () => {
     expect(account).toContain("'mt-1 text-base font-semibold leading-tight tabular-nums sm:text-xl'")
   })
 })
+
+// An archived account: Reactivate PATCHes it, also one left on a revoked bank
+// connection (#5430: that connection holds nothing). Only a live connection's
+// account (bank_connected, isHeldByBank) goes to the connection's selection,
+// where the server would refuse the PATCH.
+describe('Reactivate on an archived account', () => {
+  const reactivate = overview.slice(overview.indexOf('const reactivate = async'), overview.indexOf('const archivedSummary'))
+
+  it('routes only a bank_connected account to bank settings', () => {
+    const route = reactivate.indexOf("router.push('/settings/banking')")
+    expect(route).toBeGreaterThan(-1)
+    expect(reactivate.slice(0, route)).toContain('if (a.bank_connected) {')
+    expect(reactivate.match(/router\.push\(/g)).toHaveLength(1)
+  })
+
+  it('PATCHes enabled: true for every other archived bank account', () => {
+    expect(reactivate).toContain("method: 'PATCH'")
+    expect(reactivate).toContain('JSON.stringify({ enabled: true })')
+    expect(reactivate.indexOf("method: 'PATCH'")).toBeGreaterThan(reactivate.indexOf('if (a.bank_connected) {'))
+  })
+})

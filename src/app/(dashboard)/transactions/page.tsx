@@ -3673,6 +3673,9 @@ export default function TransactionsPage() {
    */
   function handleSkvBooked(rowId: string, result: SkattekontoBatchRowResult) {
     setSkvBookTarget(null)
+    // A skattekonto booking moves no public.transactions row: the listed booked balances
+    // would keep the amount from before it.
+    refreshListedBalances()
     skvSelection.deselect([rowId])
     setExitingIds((prev) => new Set(prev).add(rowId))
     setTimeout(() => {
@@ -3837,6 +3840,8 @@ export default function TransactionsPage() {
       if (r.journal_entry_id) patched.set(r.id, r.journal_entry_id)
     }
     if (patched.size > 0) {
+      // Booked on the skattekonto: no public.transactions event refreshes the booked balances.
+      refreshListedBalances()
       setExitingIds((prev) => {
         const next = new Set(prev)
         for (const id of patched.keys()) next.add(id)

@@ -337,6 +337,32 @@ describe('listReconciliationAccounts', () => {
     expect(archived).not.toHaveProperty('transaction_count')
   })
 
+  it('marks an archived account bank_connected only while a live connection holds it (isHeldByBank)', async () => {
+    const { supabase, enqueue, calls } = createQueuedMockSupabase()
+    enqueue({ data: [] }) // enabled cash accounts (none)
+    enqueue({ data: [] }) // latest sign-offs (none)
+    enqueue({ data: [
+      cashAccount(ID_A, { enabled: false, bank_connection_id: 'conn-live', bank_connection: { status: 'active' } }),
+      cashAccount(ID_B, { enabled: false, ledger_account: '1931', bank_connection_id: 'conn-old', bank_connection: { status: 'revoked' } }),
+      cashAccount(ID_C, { enabled: false, ledger_account: '1932', source: 'file', bank_connection_id: null, bank_connection: null }),
+    ] }) // archived accounts
+    enqueue({ count: 1 })
+    enqueue({ count: 2 })
+    enqueue({ count: 0 })
+    skattekontoStatusMock.mockResolvedValue(null)
+    booksMock.mockResolvedValueOnce(null)
+    const accounts = await listReconciliationAccounts(supabase as never, COMPANY, { today: '2026-10-04', withStatus: false, includeManual: false, includeArchived: true })
+    const byKey = Object.fromEntries(accounts.map((a) => [a.account_key, a]))
+    // A live connection: turned back on from the connection, the server refuses a PATCH.
+    expect(byKey[bankAccountKey(ID_A)]).toMatchObject({ archived: true, bank_connected: true })
+    // A revoked connection left on the row holds nothing (#5430): Reactivate PATCHes it like any other.
+    expect(byKey[bankAccountKey(ID_B)]).toMatchObject({ archived: true })
+    expect(byKey[bankAccountKey(ID_B)]).not.toHaveProperty('bank_connected')
+    expect(byKey[bankAccountKey(ID_C)]).not.toHaveProperty('bank_connected')
+    // The connection's status is read with the archived rows.
+    expect(JSON.stringify(calls)).toContain('bank_connection:bank_connections(status)')
+  })
+
   it('omits the skattekonto when the company has neither snapshot nor rows', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: [cashAccount(ID_A, { is_primary: true })] })

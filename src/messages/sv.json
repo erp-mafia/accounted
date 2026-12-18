@@ -14511,6 +14511,7 @@
     "archived_booked": "Saldo i bokföringen {amount}",
     "reactivate_short": "Återaktivera",
     "reactivate_failed": "Kunde inte återaktivera kontot",
+    "reactivate_via_connection": "Återaktivera under bankkopplingen",
     "rename_short": "Byt namn",
     "rename_title": "Byt namn på kontot",
     "rename_description": "Namnet syns i Konton, i källmenyn på Transaktioner och i betalningsuppgifterna på dina fakturor.",
