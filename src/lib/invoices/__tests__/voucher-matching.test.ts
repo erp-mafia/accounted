@@ -98,6 +98,14 @@ describe('validateVoucherForInvoiceLink', () => {
     if (!result.ok) expect(result.code).toBe('LINK_VOUCHER_INVOICE_FULLY_PAID')
   })
 
+  it('answers a failed voucher read as LINK_VOUCHER_DB_ERROR, not as a missing voucher', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: AR_CREDIT_ROW }) // invoice_settlement_side
+    enqueue({ data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } })
+    const result = await validateVoucherForInvoiceLink(supabase as never, 'company-1', setup() as never, 'je-1')
+    expect(result).toMatchObject({ ok: false, code: 'LINK_VOUCHER_DB_ERROR' })
+  })
+
   it('rejects when the voucher is missing', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     const invoice = setup()
@@ -636,6 +644,47 @@ describe('validateVoucherForInvoiceLink', () => {
     )
     expect(result.ok).toBe(false)
     if (!result.ok) expect(result.code).toBe('LINK_VOUCHER_ALREADY_LINKED')
+  })
+
+  describe('refuses on a read that fails instead of reading it as no rows', () => {
+    const timeout = { code: '57014', message: 'canceling statement due to statement timeout' }
+    function enqueueVoucher(enqueue: ReturnType<typeof createQueuedMockSupabase>['enqueue']) {
+      enqueue({ data: AR_CREDIT_ROW }) // invoice_settlement_side
+      enqueue({
+        data: {
+          id: 'je-1',
+          voucher_series: 'A',
+          voucher_number: 5,
+          entry_date: '2026-05-01',
+          description: '',
+          status: 'posted',
+          source_type: 'manual',
+          fiscal_period_id: 'fp-1',
+          company_id: 'company-1',
+        },
+      })
+      enqueue({ data: [{ account_number: '1510', debit_amount: 0, credit_amount: 1000, currency: 'SEK' }] })
+    }
+
+    it("when the voucher's payment rows cannot be read, so another invoice's share is not counted as free", async () => {
+      const { supabase, enqueue } = createQueuedMockSupabase()
+      const invoice = setup()
+      enqueueVoucher(enqueue)
+      enqueue({ data: null, error: timeout }) // the rows on the voucher
+      enqueue({ data: [] }) // invoice_payments already-linked lookup
+      const result = await validateVoucherForInvoiceLink(supabase as never, 'company-1', invoice as never, 'je-1')
+      expect(result).toMatchObject({ ok: false, code: 'LINK_VOUCHER_DB_ERROR' })
+    })
+
+    it('when the already-linked lookup cannot be read', async () => {
+      const { supabase, enqueue } = createQueuedMockSupabase()
+      const invoice = setup()
+      enqueueVoucher(enqueue)
+      enqueue({ data: [] }) // the rows on the voucher
+      enqueue({ data: null, error: timeout }) // invoice_payments already-linked lookup
+      const result = await validateVoucherForInvoiceLink(supabase as never, 'company-1', invoice as never, 'je-1')
+      expect(result).toMatchObject({ ok: false, code: 'LINK_VOUCHER_DB_ERROR' })
+    })
   })
 
   it('returns ok=true with full-pay flag when amount equals remaining', async () => {

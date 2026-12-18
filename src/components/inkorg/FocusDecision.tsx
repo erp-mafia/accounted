@@ -46,6 +46,7 @@ import { PayFromDocumentDialog } from './PayFromDocumentDialog'
 import { followCompanion } from './follow-companion'
 import { registersWithoutBooking } from './one-click-words'
 import { planEditorLines, planVatCode } from './plan-vat-code'
+import { creditSetoffHref } from '@/lib/invoices/supplier-credit-setoff/href'
 import { AccrualPeriodLine } from './AccrualPeriodLine'
 import type { BookingPlan, OneClickAnswers, OneClickBooking } from './use-booking-plan'
 
@@ -881,8 +882,8 @@ export function FocusDecision({
         onCreated={async (invoiceId) => {
           const mode = open
           setOpen(null)
-          // On to the credit's own page, where it is set off against the supplier's invoices.
-          if (mode === 'credit' && invoiceId) router.push(`/supplier-invoices/${invoiceId}`)
+          // On to the credit's own page, with Kvitta mot fakturor open on the invoice it credits.
+          if (mode === 'credit' && invoiceId) router.push(creditSetoffHref(invoiceId))
           await onDone(mode === 'pay' ? { leaves: true, payInBank: { inboxItemId: item.id, supplierInvoiceId: invoiceId ?? null } } : { leaves: true })
         }}
       />

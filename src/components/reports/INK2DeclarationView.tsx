@@ -40,7 +40,16 @@ import { DeclarationWarnings } from '@/components/reports/DeclarationWarnings'
 import { Ink2OutsideFileNotice } from '@/components/reports/Ink2OutsideFileNotice'
 import { IncomeTaxSkatteverketStatus } from '@/components/reports/IncomeTaxSkatteverketStatus'
 
-export function INK2DeclarationView({ periodId, ownerTaxHref = null }: { periodId: string; ownerTaxHref?: string | null }) {
+export function INK2DeclarationView({
+  periodId,
+  ownerTaxHref = null,
+  sendsReturn = false,
+}: {
+  periodId: string
+  ownerTaxHref?: string | null
+  /** The page can send the return to Skatteverket (incomeTaxApiAvailable). */
+  sendsReturn?: boolean
+}) {
   const t = useTranslations('reports')
   const errorLocale = useLocale() as ErrorLocale
   // Fetch outcome tagged with the key it was requested under: switching
@@ -54,6 +63,8 @@ export function INK2DeclarationView({ periodId, ownerTaxHref = null }: { periodI
   const [retryKey, setRetryKey] = useState(0)
   const [downloading, setDownloading] = useState(false)
   const [downloadError, setDownloadError] = useState<string | null>(null)
+  const [figuresUnsaved, setFiguresUnsaved] = useState(false)
+  const [salesUnsaved, setSalesUnsaved] = useState(false)
 
   const fetchKey = periodId ? `${periodId}:${retryKey}` : null
 
@@ -163,7 +174,7 @@ export function INK2DeclarationView({ periodId, ownerTaxHref = null }: { periodI
 
       {/* What Skatteverket has registered for the year (Inkomstdeklaration
           2-4 API): nothing renders while that API is off here. */}
-      <IncomeTaxSkatteverketStatus periodId={periodId} />
+      <IncomeTaxSkatteverketStatus periodId={periodId} refreshKey={retryKey} unsaved={figuresUnsaved || salesUnsaved} />
 
       {/* Assets section */}
       <section>
@@ -398,6 +409,7 @@ export function INK2DeclarationView({ periodId, ownerTaxHref = null }: { periodI
                 periodId={data.fiscalYear.id}
                 shareSales={data.shareSales}
                 onSaved={() => setRetryKey((key) => key + 1)}
+                onUnsavedChange={setSalesUnsaved}
               />
             </div>
           )}
@@ -406,6 +418,7 @@ export function INK2DeclarationView({ periodId, ownerTaxHref = null }: { periodI
               periodId={data.fiscalYear.id}
               figures={data.confirmedFigures}
               onSaved={() => setRetryKey((key) => key + 1)}
+              onUnsavedChange={setFiguresUnsaved}
             />
           </div>
           {ink2PensionTaxRows(data.ink2).length > 0 && (
@@ -422,7 +435,7 @@ export function INK2DeclarationView({ periodId, ownerTaxHref = null }: { periodI
 
       {/* What the declaration can need that the file does not hold. */}
       <section className="px-1 text-sm text-muted-foreground">
-        <Ink2OutsideFileNotice />
+        <Ink2OutsideFileNotice sendsReturn={sendsReturn} />
       </section>
     </div>
   )

@@ -408,7 +408,7 @@ describe('commitPendingOperation: create_supplier_invoice_from_inbox', () => {
       data: { id: 'inbox-1', created_supplier_invoice_id: null, status: 'ready' },
       error: null,
     })
-    enqueue({ data: null, error: { message: 'not found' } }) // supplier fetch: empty
+    enqueue({ data: null, error: null }) // supplier fetch: empty
     enqueue({ data: null, error: null }) // dispatcher's reject update
 
     const result = await commitPendingOperation(

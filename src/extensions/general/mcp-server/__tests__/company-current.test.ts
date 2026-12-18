@@ -282,6 +282,35 @@ describe('Accounted://company/current unbooked count', () => {
   })
 })
 
+describe('Accounted://company/current: a read that fails is never nothing', () => {
+  const TIMEOUT = { code: '57014', message: 'canceling statement due to statement timeout' }
+
+  it('reports a count that could not be read as null, not zero', async () => {
+    const results = emptyResults()
+    results[4] = { error: TIMEOUT } // customers
+    results[5] = { error: TIMEOUT } // suppliers
+    results[6] = { error: TIMEOUT } // open invoices
+    results[7] = { error: TIMEOUT } // open supplier invoices
+    const { supabase } = createRecordingSupabase(results)
+
+    const result = (await companyCurrentResource.read(ctx(supabase))) as { counts: Record<string, number | null> }
+
+    expect(result.counts).toMatchObject({ customers: null, suppliers: null, open_invoices: null, open_supplier_invoices: null })
+  })
+
+  it.each([
+    [1, /Failed to read company settings/],
+    [2, /Failed to read active fiscal period/],
+    [3, /Failed to read open fiscal periods/],
+    [9, /Failed to read voucher series/],
+    [13, /Failed to read upcoming deadlines/],
+  ])('throws instead of answering slot %i as missing or empty', async (slot, message) => {
+    const results = emptyResults()
+    results[slot] = { error: TIMEOUT }
+    await expect(companyCurrentResource.read(ctx(createRecordingSupabase(results).supabase))).rejects.toThrow(message)
+  })
+})
+
 describe('Accounted://company/current recency signals', () => {
   it('surfaces the delivery timestamp as last_invoice_sent_at', async () => {
     const results = emptyResults()

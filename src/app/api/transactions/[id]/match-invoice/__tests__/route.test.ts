@@ -164,7 +164,7 @@ describe('POST /api/transactions/[id]/match-invoice', () => {
   })
 
   it('returns 404 when transaction not found', async () => {
-    enqueue({ data: null, error: { message: 'Not found' } })
+    enqueue({ data: null, error: null })
 
     const request = createMockRequest('/api/transactions/tx-999/match-invoice', {
       method: 'POST',
@@ -210,7 +210,7 @@ describe('POST /api/transactions/[id]/match-invoice', () => {
   it('returns 404 when invoice not found', async () => {
     const tx = makeTransaction({ id: 'tx-1', amount: 12500, invoice_id: null })
     enqueue({ data: tx, error: null })
-    enqueue({ data: null, error: { message: 'Not found' } })
+    enqueue({ data: null, error: null })
 
     const request = createMockRequest('/api/transactions/tx-1/match-invoice', {
       method: 'POST',

@@ -253,8 +253,7 @@ export async function buildBokslutChecklist(
       windowFrom: period.period_start,
       windowTo: period.period_end,
     })
-  // Awaited below; this only keeps a failure that lands earlier from counting as unhandled.
-  accountsRead.catch(() => undefined)
+  accountsRead.catch(() => undefined) // awaited below, where a failure is handled; this only keeps an early one from counting as unhandled
   const readinessRead: Promise<ChecklistReadinessInput | null> =
     options.readiness !== undefined
       ? Promise.resolve(options.readiness)

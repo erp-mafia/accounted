@@ -124,6 +124,7 @@ describe('uploadIncomeTaxUnderlag: the request', () => {
 
     expect(err).toBeInstanceOf(SkatteverketAuthError)
     expect((err as SkatteverketAuthError).code).toBe('ACCESS_DENIED')
+    expect((err as SkatteverketAuthError).detail).toBe('SCOPE_NOT_GRANTED')
     expect((err as SkatteverketAuthError).message).toBe(INCOME_TAX_SCOPE_MISSING_SV)
     expect(requestMock).not.toHaveBeenCalled()
   })

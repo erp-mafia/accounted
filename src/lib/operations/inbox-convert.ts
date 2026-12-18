@@ -519,8 +519,10 @@ export async function convertInboxItemToSupplierInvoice(
     .select('*')
     .eq('id', body.supplier_id)
     .eq('company_id', companyId)
-    .single()
-  if (supplierError || !supplier) return { ok: false, code: 'SUPPLIER_NOT_FOUND' }
+    .maybeSingle()
+  // A failed read is not "no such supplier": told that, an agent creates the supplier a second time.
+  if (supplierError && supplierError.code !== '22P02') return failed(supplierError)
+  if (!supplier) return { ok: false, code: 'SUPPLIER_NOT_FOUND' }
   // No förfallodatum given: the invoice date plus the supplier's terms.
   const dueDate = resolveSupplierInvoiceDueDate(body.due_date, body.invoice_date, supplier.default_payment_terms)
 
@@ -1036,6 +1038,7 @@ export async function convertInboxItemToSupplierInvoice(
   }
   if (!claimed || (claimed as unknown[]).length === 0) {
     await removeInvoice()
+    // read-error-ignored: only names the invoice that took the item in the refusal; the refusal stands either way
     const { data: holder } = await supabase
       .from('invoice_inbox_items')
       .select('created_supplier_invoice_id')

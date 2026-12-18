@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import {
   parseStoredRangeChoice,
+  resolveCustomRange,
   resolvePreset,
   restoreRangeChoice,
   serializeRangeChoice,
@@ -96,5 +97,37 @@ describe('resolvePreset', () => {
       fromDate: '2027-06-30',
       toDate: '2027-06-30',
     })
+  })
+})
+
+describe('resolveCustomRange', () => {
+  const { periodStart, periodEnd } = FY_2026
+
+  it('applies a range inside the year as typed', () => {
+    expect(resolveCustomRange('2026-03-01', '2026-06-30', periodStart, periodEnd)).toEqual({
+      fromDate: '2026-03-01',
+      toDate: '2026-06-30',
+    })
+  })
+
+  it('clamps a range that only partly lies in the year to the year', () => {
+    expect(resolveCustomRange('2025-12-01', '2026-02-28', periodStart, periodEnd)).toEqual({
+      fromDate: '2026-01-01',
+      toDate: '2026-02-28',
+    })
+  })
+
+  it('orders reversed dates and reads an empty end as the year bound', () => {
+    expect(resolveCustomRange('2026-06-30', '2026-03-01', periodStart, periodEnd)).toEqual({
+      fromDate: '2026-03-01',
+      toDate: '2026-06-30',
+    })
+    expect(resolveCustomRange('', '', periodStart, periodEnd)).toEqual({ fromDate: periodStart, toDate: periodEnd })
+  })
+
+  it('refuses a range in another year instead of shrinking it to one day of this year', () => {
+    expect(resolveCustomRange('2025-01-01', '2025-12-31', periodStart, periodEnd)).toBeNull()
+    expect(resolveCustomRange('2027-01-01', '2027-03-31', periodStart, periodEnd)).toBeNull()
+    expect(resolveCustomRange('2025-12-31', '2025-01-01', periodStart, periodEnd)).toBeNull()
   })
 })

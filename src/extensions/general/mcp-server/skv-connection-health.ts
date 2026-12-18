@@ -1,12 +1,16 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import {
   findCompanyTokenUser,
-  hasOmbudReadAccess,
+  findCompanyTokenUserOrThrow,
+  hasOmbudReadAccessOrThrow,
   keepRowsOfCurrentMembers,
 } from '@/extensions/general/skatteverket/lib/resolve-auth'
 import { createServiceClientNoCookies } from '@/lib/auth/api-keys'
 import { isSkatteverketEnabled } from '@/lib/skatteverket/enabled'
+import { createLogger } from '@/lib/logger'
 import { isSkvSessionRefreshable } from '@/lib/skatteverket/session-lifetime'
+
+const log = createLogger('mcp-server/skv-connection-health')
 
 /**
  * Can THIS caller file (momsdeklaration, AGI) right now? Filing runs on the
@@ -46,11 +50,13 @@ export const SKV_NEEDS_RECONSENT_MESSAGE =
  * briefing said active (another member's session) while validate and submit
  * refused on the caller's own long-expired one (crm#1263).
  *
- * null = no connection at all (or the integration is off). Best-effort: a
- * lookup failure also answers null, never a thrown tool call.
+ * null = no connection at all (or the integration is off). A failed lookup
+ * throws: null would tell the agent there is no connection and send the user
+ * to connect one again. The briefing catches it and says the status is
+ * unknown; gnubok_connect_skatteverket fails as a tool call.
  *
  * The system-before-user priority mirrors resolveReadAuth
- * (skatteverket/lib/resolve-auth.ts) through the same hasOmbudReadAccess;
+ * (skatteverket/lib/resolve-auth.ts) through the same grant check (hasOmbudReadAccessOrThrow);
  * not reused whole because callers need token metadata (createdAt, reconsent
  * status) that resolveReadAuth deliberately collapses into an auth result.
  */
@@ -59,31 +65,27 @@ export async function getSkvConnectionHealth(
   companyId: string,
   userId?: string,
 ): Promise<SkvConnectionHealth | null> {
-  try {
-    if (!isSkatteverketEnabled()) return null
-    let health: SkvConnectionHealth
-    if (await hasOmbudReadAccess(companyId)) {
-      health = { status: 'active', source: 'system' }
-    } else {
-      const token = await findCompanyTokenUser(supabase, companyId)
-      if (!token) return null
-      health = token.needsReconsent
-        ? {
-            status: 'needs_reconsent',
-            source: 'user',
-            connected_at: token.createdAt,
-            message: SKV_NEEDS_RECONSENT_MESSAGE,
-          }
-        : { status: 'active', source: 'user', connected_at: token.createdAt }
-    }
-    if (userId) {
-      const filing = await getSkvFilingReadiness(supabase, companyId, userId)
-      if (filing) health.filing = filing
-    }
-    return health
-  } catch {
-    return null
+  if (!isSkatteverketEnabled()) return null
+  let health: SkvConnectionHealth
+  if (await hasOmbudReadAccessOrThrow(companyId)) {
+    health = { status: 'active', source: 'system' }
+  } else {
+    const token = await findCompanyTokenUserOrThrow(supabase, companyId)
+    if (!token) return null
+    health = token.needsReconsent
+      ? {
+          status: 'needs_reconsent',
+          source: 'user',
+          connected_at: token.createdAt,
+          message: SKV_NEEDS_RECONSENT_MESSAGE,
+        }
+      : { status: 'active', source: 'user', connected_at: token.createdAt }
   }
+  if (userId) {
+    const filing = await getSkvFilingReadiness(supabase, companyId, userId)
+    if (filing) health.filing = filing
+  }
+  return health
 }
 
 interface FilingTokenRow {
@@ -185,7 +187,11 @@ export async function getSkvFilingReadiness(
       own_session: ownSession,
       message: filingMessage(ownSession, other ? { name: holderName } : null),
     }
-  } catch {
+  } catch (err) {
+    log.warn('filing readiness could not be read; the filing line is left out', {
+      companyId,
+      error: err instanceof Error ? err.message : String(err),
+    })
     return null
   }
 }
@@ -193,10 +199,12 @@ export async function getSkvFilingReadiness(
 /** The member's preferred name (profiles.full_name); null when unknown. */
 async function memberName(supabase: SupabaseClient, memberId: string): Promise<string | null> {
   try {
+    // read-error-ignored: the member's name only labels the message; it then says "another member"
     const { data } = await supabase.from('profiles').select('full_name').eq('id', memberId).maybeSingle()
     const name = ((data as { full_name: string | null } | null)?.full_name ?? '').trim()
     return name || null
   } catch {
+    // The name only labels the message, which then says "another member".
     return null
   }
 }

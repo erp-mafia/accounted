@@ -53,6 +53,8 @@ function makeContext(
     run?: { period_year: number; period_month: number }
     /** Other runs of that month already filed. */
     filedRuns?: Array<{ agi_submitted_at: string }>
+    /** The declaration lookup fails. */
+    declarationError?: { message: string; code: string }
   } = {},
 ) {
   const updates: Array<{ table: string; values: unknown }> = []
@@ -72,8 +74,8 @@ function makeContext(
         return chain
       })
       chain.maybeSingle = vi.fn().mockResolvedValue({
-        data: table === 'agi_declarations' ? latest : table === 'salary_runs' ? opts.run ?? null : null,
-        error: null,
+        data: table === 'agi_declarations' ? (opts.declarationError ? null : latest) : table === 'salary_runs' ? opts.run ?? null : null,
+        error: table === 'agi_declarations' ? opts.declarationError ?? null : null,
       })
       chain.then = (resolve: (v: unknown) => void) =>
         resolve({
@@ -210,6 +212,21 @@ describe('GET /agi/kvittenser', () => {
 
     expect(res.status).toBe(200)
     expect((await res.json()).data.kvittenser[0].uuidKvittens).toBe('uuid-1')
+    expect(updates).toEqual([])
+  })
+
+  it('stops when the declaration cannot be read, instead of marking the period signed and leaving the declaration unfiled', async () => {
+    mockAgiGetKvittenser.mockResolvedValueOnce({ ok: true, status: 200, data: { kvittenser: [KVITTENS] } } as any)
+    const { ctx, updates, settingsSet } = makeContext(
+      { id: 'decl-1', salary_run_id: 'run-1', status: 'pending_signature' },
+      { declarationError: { message: 'canceling statement due to statement timeout', code: '57014' } },
+    )
+
+    const res = await findRoute().handler(request(), ctx)
+
+    expect(res.status).toBeGreaterThanOrEqual(500)
+    expect(mockPromote).not.toHaveBeenCalled()
+    expect(settingsSet).not.toHaveBeenCalled()
     expect(updates).toEqual([])
   })
 

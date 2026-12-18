@@ -12,6 +12,7 @@ import { fetchLinesByEntryIds } from '@/lib/bookkeeping/entry-lines'
 import { isKronorCurrency, resolveSekAmountOrNull } from '@/lib/bookkeeping/currency-utils'
 import { fxDeviationTooLarge } from '@/lib/bookkeeping/fx-settlement'
 import { createLogger } from '@/lib/logger'
+import { dbError } from '@/lib/errors/db-error'
 import { daysBetweenIso } from '@/lib/dates/iso'
 import type { GLLineForMatching } from '@/lib/reconciliation/bank-reconciliation'
 import type { Transaction } from '@/types'
@@ -80,12 +81,13 @@ export const GET = withRouteContext(
     // the unit this account is reconciled in: see the ranking block below.
     // `iban` identifies the physical bank account so the ranked (dialog) path
     // can widen the candidate set to sibling ledgers of the same account.
-    const { data: cashAccount } = await supabase
+    const { data: cashAccount, error: cashAccountError } = await supabase
       .from('cash_accounts')
       .select('id, currency, iban')
       .eq('company_id', companyId)
       .eq('ledger_account', accountNumber)
       .maybeSingle()
+    if (cashAccountError) throw dbError(cashAccountError, 'cash account read')
 
     if (!cashAccount) {
       return NextResponse.json(
@@ -155,12 +157,15 @@ export const GET = withRouteContext(
       }
       // company-scoped fetch (defense-in-depth). A malformed/foreign id yields no
       // row → we fall through to the unranked list rather than erroring.
-      const { data: tx } = await supabase
+      const { data: tx, error: txError } = await supabase
         .from('transactions')
         .select('id, amount, date, currency, reference, amount_sek, exchange_rate')
         .eq('id', transactionId)
         .eq('company_id', companyId)
         .maybeSingle()
+      // An unread row is not a foreign one: "no candidates" would tell the
+      // person nothing matches.
+      if (txError) throw dbError(txError, 'bank row read')
 
       if (!tx) {
         // transaction_id was supplied but doesn't resolve to a row in the

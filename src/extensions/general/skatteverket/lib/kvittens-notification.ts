@@ -104,6 +104,7 @@ export async function sendKvittensNotification(
 
     // Dedup fast path: cheap read that skips the work below on re-observed
     // kvittenser. NOT the enforcement: the claim insert further down is.
+    // read-error-ignored: a fast path only; on a failed read the claim insert below still refuses a second send
     const { data: already } = await supabase
       .from('notification_log')
       .select('id')
@@ -145,9 +146,13 @@ export async function sendKvittensNotification(
     }
 
     const { label, labelLower } = DECLARATION_WORDS[input.kind]
-    // The status read answers no kvittens, so none is said to be kept.
+    // Skatteverket's income tax status answers no kvittens, so none is said to
+    // be kept, and it names a day and no underlag: one saved after the
+    // signature that day cannot be told apart.
     const closing =
-      input.kind === 'income_tax' ? 'Ingen åtgärd behövs.' : 'Ingen åtgärd behövs. Kvittensen finns sparad i Accounted.'
+      input.kind === 'income_tax'
+        ? 'Har ett nytt underlag sparats hos Skatteverket efter underskriften väntar det på en egen underskrift på Mina sidor. Annars behövs ingen åtgärd.'
+        : 'Ingen åtgärd behövs. Kvittensen finns sparad i Accounted.'
     const subject = `${label} för ${input.period} är inlämnad`
     const period =
       input.redovisningsperiod && input.redovisningsperiod !== input.period

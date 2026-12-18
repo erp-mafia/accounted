@@ -88,10 +88,15 @@ export interface VoucherVatCodeLine {
   vat_code?: VoucherLineVatCode | null
 }
 
-/** The chart_of_accounts columns the rule reads. */
+/**
+ * The chart_of_accounts columns the rule reads. The name is read for a sales
+ * account only: the declaration infers a 30x1-30x3 account's rate from it
+ * (./voucher-line-domestic-vat.ts).
+ */
 export interface VoucherVatCodeAccountRow {
   default_vat_treatment?: string | null
   default_vat_rate?: number | string | null
+  account_name?: string | null
 }
 
 /** Chart row per account number; undefined for an account the chart does not hold. */

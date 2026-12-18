@@ -246,6 +246,7 @@ export const PATCH = withRouteContext<{ params: Promise<{ id: string }> }>(
       })
     }
 
+    // read-error-ignored: the update is saved by now; the body only echoes the row, and the editor and the send sequence read nothing from it
     const { data: completeInvoice } = await supabase
       .from('invoices')
       .select('*, customer:customers(*), items:invoice_items(*)')

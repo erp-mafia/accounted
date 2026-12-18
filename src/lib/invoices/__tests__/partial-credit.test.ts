@@ -35,11 +35,15 @@ vi.mock('@/lib/core/documents/document-service', () => ({ uploadDocument: mocks.
 vi.mock('@/lib/invoices/invoice-deliveries', () => ({ recordManualInvoiceDelivery: vi.fn() }))
 vi.mock('@/lib/collections/forward-hook', () => ({ scheduleCollectionForwardDrain: vi.fn() }))
 
-import { creditInvoice, creditNoteRefusal } from '../credit-invoice'
+import { creditInvoice, creditNoteRefusal, draftPartialCredit } from '../credit-invoice'
 import {
+  creditedByRow,
+  hasUnlinkedCreditNote,
   partialCreditLedgerRefusal,
   partialCreditOriginalRefusal,
   planPartialCredit,
+  quantityLeftToCredit,
+  sameQuantity,
   type EarlierCreditNote,
 } from '../partial-credit'
 import type { Invoice, InvoiceItem } from '@/types'
@@ -704,5 +708,161 @@ describe('a full credit after a partial one', () => {
     expect(creditNoteRefusal({ ...base, credit_notes: draft })).toBeNull()
     expect(creditNoteRefusal({ ...base, credit_notes: partial })?.code).toBe('INVOICE_CREDIT_PARTIALLY_CREDITED')
     expect(creditNoteRefusal({ ...base, credit_notes: partial }, { partial: true })).toBeNull()
+  })
+})
+
+describe('4,5 of 53 hours on a paid invoice', () => {
+  // 53 h at 1 050 kr and 25 % moms: 55 650 + 13 912,50 = 69 562,50, paid.
+  const HOURS = row('item-hours', { quantity: 53, unit_price: 1050, line_total: 55650, vat_amount: 13912.5 })
+  const PAID = {
+    items: [HOURS],
+    subtotal: 55650,
+    subtotal_sek: 55650,
+    vat_amount: 13912.5,
+    vat_amount_sek: 13912.5,
+    total: 69562.5,
+    total_sek: 69562.5,
+    status: 'paid',
+    paid_amount: 69562.5,
+    remaining_amount: 0,
+  }
+  const issueBooked = (sek: number) => ({
+    'rpc:invoice_issue_receivable_sek': {
+      data: [{ invoice_id: ORIGINAL_ID, currency: 'SEK', total: 69562.5, deduction_total: 0, sek, payments: [] }],
+    },
+  })
+
+  it('booked at its exact total: credits those hours at their exact amounts, and the original stays paid', async () => {
+    const { supabase, state } = books({ original: PAID, extra: issueBooked(69562.5) })
+
+    const result = await creditInvoice(ctx(supabase), ORIGINAL_ID, { lines: [{ line_id: 'item-hours', quantity: 4.5 }] })
+
+    expect(result).toMatchObject({ ok: true, creditNoteId: CREDIT_ID, journalEntryId: 'je-credit' })
+    // 4,5 x 1 050 = 4 725 and moms 1 181,25: 5 906,25 back to the customer.
+    expect(state.inserted).toMatchObject({
+      invoice_number: 'KR-F-1042-1',
+      subtotal: -4725,
+      vat_amount: -1181.25,
+      total: -5906.25,
+      ore_rounding: false,
+    })
+    expect(state.insertedItems).toEqual([expect.objectContaining({ credited_item_id: 'item-hours', quantity: -4.5 })])
+    expect(entryLines()).toEqual([
+      ['3001', 4725, 0],
+      ['2611', 1181.25, 0],
+      ['1510', 0, 5906.25],
+    ])
+    expect(state.original).toMatchObject({ status: 'paid', remaining_amount: 0, paid_amount: 69562.5 })
+  })
+
+  it('issued at 69 563 with 0,50 on 3740: refused, paid or not, before anything is written', async () => {
+    // A payment storno after the credit would reopen it, and the payment of
+    // the rest clears the exact remainder: the 0,50 would stay on 1510.
+    const { supabase, state } = books({ original: PAID, extra: issueBooked(69563) })
+
+    const result = await creditInvoice(ctx(supabase), ORIGINAL_ID, { lines: [{ line_id: 'item-hours', quantity: 4.5 }] })
+
+    expect(result).toEqual({ ok: false, code: 'INVOICE_CREDIT_PARTIAL_NOT_SUPPORTED', details: { reason: 'ore_rounding_booked' } })
+    expect(state.inserted).toBeNull()
+  })
+})
+
+describe('what each row has left to credit', () => {
+  it('is its quantity less what the counted credit notes linked to it took', () => {
+    const notes = [
+      earlierNote('kr-1', [{ item: 'item-work', quantity: 2.5, net: 2500, vat: 625 }]),
+      earlierNote('kr-2', [
+        { item: 'item-work', quantity: 1, net: 1000, vat: 250 },
+        { item: 'item-parts', quantity: 3, net: 99.99, vat: 25 },
+      ]),
+    ]
+    const credited = creditedByRow(notes)
+    expect(credited.get('item-work')).toEqual({ quantity: 3.5, net: 3500, vat: 875 })
+    expect(quantityLeftToCredit(WORK, credited)).toBe(6.5)
+    expect(quantityLeftToCredit(PARTS, credited)).toBe(0)
+    expect(quantityLeftToCredit(WORK, creditedByRow([]))).toBe(10)
+  })
+
+  it('on a row stored with more than six decimals, the quantity left as shown is the whole row', () => {
+    // 1,2345678 h at 30 000: 37 037,03 + 9 259,26. The page shows 1,234568.
+    const long = row('item-long', { quantity: 1.2345678, unit_price: 30000, line_total: 37037.03, vat_amount: 9259.26 })
+    const original = { ...ORIGINAL, items: [WORK, long] }
+    const shown = quantityLeftToCredit(long, creditedByRow([]))
+    expect(shown).toBe(1.234568)
+    expect(sameQuantity(shown, 1.2345678)).toBe(true)
+    expect(sameQuantity(1.234567, 1.2345678)).toBe(false)
+    expect(planPartialCredit(original, [{ line_id: 'item-long', quantity: shown }], [])).toMatchObject({
+      ok: true,
+      subtotal: 37037.03,
+      vatAmount: 9259.26,
+    })
+    expect(
+      planPartialCredit(original, [{ line_id: 'item-work', quantity: 2 }, { line_id: 'item-long', quantity: shown }], []),
+    ).toMatchObject({ ok: true, subtotal: 39037.03, vatAmount: 9759.26 })
+    expect(planPartialCredit(original, [{ line_id: 'item-long', quantity: 1.234569 }], [])).toEqual({
+      ok: false,
+      code: 'INVOICE_CREDIT_QUANTITY_EXCEEDS_REMAINING',
+      details: { line_id: 'item-long', requested: 1.234569, remaining: 1.234568 },
+    })
+    expect(planPartialCredit(original, [{ line_id: 'item-long', quantity: 1.2 }], [])).toMatchObject({ ok: true, subtotal: 36000 })
+  })
+
+  it('a credit note without row links (a full credit) leaves nothing to credit by row', () => {
+    const full = { id: 'kr-full', status: 'sent', items: [{ credited_item_id: null, quantity: -10, line_total: -10000, vat_amount: -2500, line_type: 'product' }] }
+    expect(hasUnlinkedCreditNote([full] as never)).toBe(true)
+    expect(hasUnlinkedCreditNote([earlierNote('kr-1', [{ item: 'item-work', quantity: 1, net: 1000, vat: 250 }])])).toBe(false)
+  })
+})
+
+describe('draftPartialCredit: the credit page writes the draft, its send issues it', () => {
+  const ROUND = {
+    subtotal: 10000,
+    subtotal_sek: 10000,
+    vat_amount: 2500,
+    vat_amount_sek: 2500,
+    total: 12500,
+    total_sek: 12500,
+    remaining_amount: 12500,
+    items: [WORK],
+  }
+  const TWO_HOURS = [{ line_id: 'item-work', quantity: 2 }]
+
+  it('writes the partial credit note as a draft and books nothing', async () => {
+    const { supabase, state } = books({ original: ROUND })
+
+    const result = await draftPartialCredit(ctx(supabase), ORIGINAL_ID, { reason: 'Två timmar', lines: TWO_HOURS })
+
+    expect(result).toMatchObject({ ok: true, creditNote: { id: CREDIT_ID, invoice_number: 'KR-F-1042-1', total: -2500 } })
+    expect(state.notes).toEqual([expect.objectContaining({ id: CREDIT_ID, status: 'draft' })])
+    expect(state.insertedItems).toEqual([expect.objectContaining({ credited_item_id: 'item-work', quantity: -2 })])
+    // Not issued: no verifikat, and the original is as it was.
+    expect(mocks.createJournalEntry).not.toHaveBeenCalled()
+    expect(state.original).toMatchObject({ status: 'sent', remaining_amount: 12500 })
+  })
+
+  it('the same rows again answer the draft that was never sent, and write nothing new', async () => {
+    const unsent = earlierNote('kr-1', [{ item: 'item-work', quantity: 2, net: 2000, vat: 500 }], 'draft')
+    const { supabase, state } = books({ original: ROUND, earlier: [unsent] })
+
+    const result = await draftPartialCredit(ctx(supabase), ORIGINAL_ID, { lines: TWO_HOURS })
+
+    expect(result).toMatchObject({ ok: true, creditNote: { id: 'kr-1', status: 'draft' } })
+    expect(state.inserted).toBeNull()
+    expect(mocks.createJournalEntry).not.toHaveBeenCalled()
+  })
+
+  it('answers the same refusals as the one-call credit, before anything is written', async () => {
+    const { supabase, state } = books({ original: { ...ROUND, currency: 'EUR', exchange_rate: 11.2 } })
+
+    const result = await draftPartialCredit(ctx(supabase), ORIGINAL_ID, { lines: TWO_HOURS })
+
+    expect(result).toEqual({ ok: false, code: 'INVOICE_CREDIT_PARTIAL_NOT_SUPPORTED', details: { reason: 'foreign_currency' } })
+    expect(state.inserted).toBeNull()
+  })
+
+  it('takes no empty list of rows: that is the whole invoice, another door', async () => {
+    const { supabase, state } = books({ original: ROUND })
+    expect(await draftPartialCredit(ctx(supabase), ORIGINAL_ID, { lines: [] })).toEqual({ ok: false, code: 'VALIDATION_ERROR' })
+    expect(state.inserted).toBeNull()
   })
 })

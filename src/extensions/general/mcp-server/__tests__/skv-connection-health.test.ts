@@ -10,7 +10,9 @@ vi.mock('@/extensions/general/skatteverket/lib/resolve-auth', async (importOrigi
   keepRowsOfCurrentMembers: (await importOriginal<typeof import('@/extensions/general/skatteverket/lib/resolve-auth')>())
     .keepRowsOfCurrentMembers,
   findCompanyTokenUser: (...a: unknown[]) => findCompanyTokenUser(...a),
+  findCompanyTokenUserOrThrow: (...a: unknown[]) => findCompanyTokenUser(...a),
   hasOmbudReadAccess: (...a: unknown[]) => hasOmbudReadAccess(...a),
+  hasOmbudReadAccessOrThrow: (...a: unknown[]) => hasOmbudReadAccess(...a),
 }))
 
 // The filing readiness reads on the service role whichever client the door
@@ -251,6 +253,12 @@ describe('getSkvConnectionHealth with the caller', () => {
     const { supabase } = client([])
     const health = await getSkvConnectionHealth(supabase as never, COMPANY, CALLER)
     expect(health).toMatchObject({ status: 'active', source: 'system', filing: { ready: false, own_session: 'none' } })
+  })
+
+  it('throws when the ombud lookup fails, instead of answering null (no connection)', async () => {
+    hasOmbudReadAccess.mockRejectedValue(new Error('fetch failed'))
+    const { supabase } = client([])
+    await expect(getSkvConnectionHealth(supabase as never, COMPANY, CALLER)).rejects.toThrow('fetch failed')
   })
 
   it('without a caller, no filing block (the shape every other consumer had)', async () => {

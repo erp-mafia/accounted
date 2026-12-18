@@ -280,7 +280,7 @@ describe('POST :id/categorize', () => {
     mockServiceClient.mockReturnValue(
       createTableMockSupabase({
         company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
-        transactions: { data: null, error: { code: 'PGRST116' } },
+        transactions: { data: null, error: null },
       }).supabase,
     )
     const res = await categorizePOST(

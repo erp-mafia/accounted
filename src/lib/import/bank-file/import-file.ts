@@ -474,7 +474,7 @@ export async function importBankFile(
 
     let sieOverlap = false
     if (dateFrom) {
-      const { data } = await whereMigrationImportInPlace(
+      const { data, error: sieError } = await whereMigrationImportInPlace(
         supabase
           .from('sie_imports')
           .select('id')
@@ -483,9 +483,13 @@ export async function importBankFile(
         .gte('fiscal_year_end', dateFrom)
         .limit(1)
         .maybeSingle()
+      // The import record is written by now, so a failed read does not stop
+      // the import: it counts as an overlap, as the mailed-file check does,
+      // so no row is auto-categorized beside a verifikat that may book it.
+      if (sieError) log.warn('sie_imports overlap read failed: treating the window as covered', { importId, error: sieError.message })
       // A mailed SIE file is no migration, but its verifikat on the file's
       // accounts in its dates may book these rows (imported-entries.ts).
-      sieOverlap = Boolean(data) || (dateTo !== undefined && await mailedFileSyncOverlap(
+      sieOverlap = Boolean(data) || Boolean(sieError) || (dateTo !== undefined && await mailedFileSyncOverlap(
         supabase, companyId, groups.map((group) => group.ledger), { fromDate: dateFrom, toDate: dateTo }, log))
     }
 

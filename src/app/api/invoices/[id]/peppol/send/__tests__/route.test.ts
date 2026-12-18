@@ -366,7 +366,7 @@ describe('POST /api/invoices/[id]/peppol/send', () => {
     unregister = registerPeppolTransport(makeTransport())
     realCompany()
     grantAccess()
-    enqueue({ data: null, error: { message: 'not found' } })
+    enqueue({ data: null, error: null })
     const response = await send()
     expect(response.status).toBe(404)
     expect((await response.json()).error.code).toBe('INVOICE_NOT_FOUND')

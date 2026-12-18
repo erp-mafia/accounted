@@ -7,6 +7,9 @@ import {
   resolveInvoiceVatRules,
   type InvoiceVatTreatmentOverride,
 } from '@/lib/invoices/vat-rules'
+import { createLogger } from '@/lib/logger'
+
+const log = createLogger('invoices/sync-draft-vat-headers')
 
 interface DraftRow {
   id: string
@@ -82,19 +85,29 @@ export async function syncDraftVatHeadersForCustomer(
   customerId: string,
 ): Promise<number> {
   try {
-    const { data: customer } = await supabase
+    const { data: customer, error: customerError } = await supabase
       .from('customers')
       .select(`id, ${DRAFT_VAT_CUSTOMER_FIELDS.join(', ')}`)
       .eq('id', customerId)
       .eq('company_id', companyId)
       .maybeSingle()
+    // A failed read leaves every draft as it is (best effort, as above), logged:
+    // a stale header is issued as it stands.
+    if (customerError) {
+      log.warn('draft VAT header sync: customer could not be read; drafts left as they are', { companyId, customerId, error: customerError.message })
+      return 0
+    }
     if (!customer) return 0
 
-    const { data: drafts } = await followingDrafts(
+    const { data: drafts, error: draftsError } = await followingDrafts(
       supabase,
       companyId,
       'id, vat_treatment, moms_ruta, reverse_charge_text, vat_treatment_override, delivery_country, document_type, items:invoice_items(vat_rate, line_type, revenue_account)',
     ).eq('customer_id', customerId)
+    if (draftsError) {
+      log.warn('draft VAT header sync: drafts could not be read; drafts left as they are', { companyId, customerId, error: draftsError.message })
+      return 0
+    }
     if (!drafts || drafts.length === 0) return 0
 
     const { data: settings, error: settingsError } = await supabase
@@ -102,11 +115,17 @@ export async function syncDraftVatHeadersForCustomer(
       .select('vat_registered')
       .eq('company_id', companyId)
       .maybeSingle()
-    // A failed read leaves every draft as it is (best effort, as above).
-    if (settingsError) return 0
+    // A failed read leaves every draft as it is (best effort, as above), logged.
+    if (settingsError) {
+      log.warn('draft VAT header sync: company settings could not be read; drafts left as they are', { companyId, customerId, error: settingsError.message })
+      return 0
+    }
     const vatRegistered = settings?.vat_registered !== false
     const exemptionRead = vatRegistered ? null : await readSmallBusinessExemption(supabase, companyId)
-    if (exemptionRead && !exemptionRead.ok) return 0
+    if (exemptionRead && !exemptionRead.ok) {
+      log.warn('draft VAT header sync: small business exemption could not be read; drafts left as they are', { companyId, customerId })
+      return 0
+    }
     const smallBusinessExemption = exemptionRead?.exemption === true
 
     // The select is built from DRAFT_VAT_CUSTOMER_FIELDS, so its row type is
@@ -163,10 +182,24 @@ export async function syncDraftVatHeadersForCustomer(
         .eq('id', draft.id)
         .eq('company_id', companyId)
         .eq('status', 'draft')
-      if (!error) updated++
+      if (error) {
+        log.warn('draft VAT header sync: a draft could not be updated; it keeps its old header', {
+          companyId,
+          customerId,
+          invoiceId: draft.id,
+          error: error.message,
+        })
+        continue
+      }
+      updated++
     }
     return updated
-  } catch {
+  } catch (err) {
+    log.warn('draft VAT headers could not be synced after a customer change', {
+      companyId,
+      customerId,
+      error: err instanceof Error ? err.message : String(err),
+    })
     return 0
   }
 }

@@ -1357,13 +1357,12 @@ describe('an ended anstånd (2852 Anståndsbelopp)', () => {
     expect(vi.mocked(createDraftEntry)).not.toHaveBeenCalled()
   })
 
-  it("keeps today's refusal when the 2852 read fails", async () => {
+  it('refuses saying the 2852 balance could not be read when the read fails', async () => {
     vi.mocked(sumAccountBalance).mockResolvedValue(null)
 
     const refusal = bookOne(endedRow())
 
-    await expect(refusal).rejects.toMatchObject({ code: 'NO_COUNTER_ACCOUNT' })
-    await expect(refusal).rejects.toThrow(/Vi kunde inte gissa motkontot/)
+    await expect(refusal).rejects.toThrow(/Saldot på konto 2852 kunde inte läsas/)
     expect(vi.mocked(createDraftEntry)).not.toHaveBeenCalled()
   })
 
@@ -1470,6 +1469,63 @@ describe('VAT refund routing (1650 receivable)', () => {
       ['1630', 1242, 0],
       ['2650', 0, 1242],
     ])
+  })
+
+  it('stops instead of crediting 2650 when the 1650 balance cannot be read', async () => {
+    for (const fail of [
+      () => vi.mocked(sumAccountBalance).mockResolvedValueOnce(null),
+      () => vi.mocked(findOpeningBalanceFloor).mockRejectedValueOnce(new Error('statement timeout')),
+    ]) {
+      vi.mocked(createDraftEntry).mockClear()
+      const { supabase, enqueue } = makeSupabase()
+      const row = makeSkvRow({
+        transaktionstext: 'Moms juli 2026 - sept 2026',
+        transaktionsdatum: '2026-10-05',
+        belopp_skatteverket: 1240,
+      })
+      enqueue({ data: row })
+      enqueue({ data: [MOMS_RULE] })
+      enqueue({ data: { entity_type: 'aktiebolag' } })
+      enqueue({ data: [{ id: row.id }] })
+      fail()
+
+      await expect(
+        bokforSkattekontoTransaction(supabase as unknown as SupabaseClient, 'company-1', 'user-1', row.id),
+      ).rejects.toMatchObject({ code: 'SKATTEKONTO_LEDGER_READ_FAILED' })
+      expect(vi.mocked(createDraftEntry)).not.toHaveBeenCalled()
+    }
+  })
+
+  it('fails only the row whose 1650 read fails, never the whole batch', async () => {
+    const { supabase, enqueue } = makeSupabase()
+    const unread = makeSkvRow({ transaktionstext: 'Moms juli 2026 - sept 2026', transaktionsdatum: '2026-10-05', belopp_skatteverket: 1240 })
+    const read = makeSkvRow({ transaktionstext: 'Moms aug 2026 - okt 2026', transaktionsdatum: '2026-11-05', belopp_skatteverket: 900 })
+    // 1650 cannot be read on the first row's date, every time; it reads on the second's.
+    vi.mocked(sumAccountBalance).mockImplementation(async (_s, _c, _account, options) =>
+      (options as { cutoffDate?: string } | undefined)?.cutoffDate === '2026-10-05' ? null : 900,
+    )
+    // The direct-booking probe asks each row's counter line, as the real search does.
+    vi.mocked(findDirectLedgerHoldersForIds).mockImplementation(async (_s, _c, ids, _account, counterOf) => {
+      for (const row of [unread, read].filter((r) => ids.includes(r.id))) await counterOf(row as never)
+      return new Map()
+    })
+    enqueue({ data: [MOMS_RULE] })
+    enqueue({ data: { entity_type: 'aktiebolag' } })
+    enqueue({ data: unread }) // tx fetch: stops at the 1650 read, before any claim
+    enqueue({ data: read })
+    enqueue({ data: [{ id: read.id }] })
+
+    const result = await bokforSkattekontoTransactionsBatch(
+      supabase as unknown as SupabaseClient,
+      'company-1',
+      'user-1',
+      [unread.id, read.id],
+    )
+
+    expect(result.results[0]).toMatchObject({ id: unread.id, ok: false, error_code: 'SKATTEKONTO_LEDGER_READ_FAILED' })
+    expect(result.results[1]).toMatchObject({ id: read.id, ok: true })
+    expect(vi.mocked(createDraftEntry)).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(createDraftEntry).mock.calls[0][3].lines.map((l) => l.account_number)).toEqual(['1630', '1650'])
   })
 
   it('keeps D 2650 / K 1630 for a VAT charge', async () => {

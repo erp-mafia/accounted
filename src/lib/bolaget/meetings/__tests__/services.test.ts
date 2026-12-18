@@ -33,6 +33,7 @@ import { loadShareRegisterData } from '../../share-register'
 import { ensureRegisterParty } from '../../people'
 import { createMeeting, deleteMeeting, holdMeeting, loadDecision, recordDecision, updateMeeting } from '../store'
 import { applyRegisterEffects, registerEffectsRefusal } from '../effects'
+import { syncMeetingSigning } from '../signing-sync'
 import type { OperationContext } from '@/lib/operations/types'
 import type { ShareRegisterData } from '../../share-register'
 
@@ -242,6 +243,18 @@ describe('holdMeeting', () => {
       { onConflict: 'company_id,fiscal_period_id' },
     ])
     expect(service.findCall('deadlines', 'insert')?.[0]).toMatchObject({ source_key: `bolaget:meeting:${MEETING}:protokoll`, due_date: '2027-03-06' })
+  })
+})
+
+describe('syncMeetingSigning', () => {
+  it('keeps the meeting held when the signers cannot be read, instead of signing it without their names', async () => {
+    db.enqueue({ data: { status: 'completed', expires_at: '2027-06-01T00:00:00Z', completed_at: '2027-05-12T10:00:00Z', signed_document_id: 'doc-1' } }) // signing_requests
+    db.enqueue({ data: [] }) // corporate_decisions
+    db.enqueue({ data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } }) // signing_request_signers
+    const held = meetingRow({ status: 'held', signing_request_id: 'sr-1' }) as unknown as Parameters<typeof syncMeetingSigning>[1]
+    const outcome = await syncMeetingSigning(ctx, held)
+    expect(outcome).toBe(held)
+    expect(db.findCall('corporate_meetings', 'update')).toBeUndefined()
   })
 })
 

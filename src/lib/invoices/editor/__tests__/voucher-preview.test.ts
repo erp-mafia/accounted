@@ -6,6 +6,7 @@ import {
   proposeDraftSendLines,
   type DraftVoucherInput,
 } from '@/lib/invoices/editor/voucher-preview'
+import { planPartialCredit } from '@/lib/invoices/partial-credit'
 import { makeInvoice } from '@/tests/helpers'
 import type { InvoiceItem } from '@/types'
 
@@ -317,6 +318,29 @@ describe('proposeCreditNoteSendLines', () => {
     const lines = proposeCreditNoteSendLines(rounded(), { entityType: 'aktiebolag', today: '2026-10-05' })
     expect(lines.find((l) => l.account_number === '1510')?.credit_amount).toBe('999.75')
     expect(lines.some((l) => l.account_number === '3740')).toBe(false)
+  })
+
+  // A partial credit books its chosen rows at their exact amounts and never
+  // mirrors an öre (an original whose issue booked one is not partly credited).
+  it('a partial credit: only the chosen quantity at its exact amounts, no 3740 row', () => {
+    const o = rounded()
+    const hours = { ...o.items[0], quantity: 53, unit_price: 1050, line_total: 55650, vat_amount: 13912.5 }
+    const paid = { ...o, status: 'paid' as const, subtotal: 55650, vat_amount: 13912.5, total: 69562.5, items: [hours] }
+    const plan = planPartialCredit(paid, [{ line_id: 'item-1', quantity: 4.5 }], [])
+    if (!plan.ok) throw new Error(plan.code)
+
+    const lines = proposeCreditNoteSendLines(paid, {
+      entityType: 'aktiebolag',
+      today: '2026-10-05',
+      issueOre: 0.5,
+      partial: { plan, invoiceNumber: 'KR-1043-1' },
+    })
+
+    expect(amounts(lines)).toEqual([
+      ['3001', '4725', ''],
+      ['2611', '1181.25', ''],
+      ['1510', '', '5906.25'],
+    ])
   })
 })
 

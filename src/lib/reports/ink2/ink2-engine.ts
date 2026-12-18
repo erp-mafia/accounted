@@ -704,10 +704,8 @@ export async function generateINK2Declaration(
     warnings.push('Inga bokförda transaktioner hittades för perioden.')
   }
 
-  const balanceWarning = checkBalanceWarning(
-    withOre.totalAssets,
-    withOre.totalEquityLiabilities + (resultTransferred ? unclosedResult : withOre.aretsResultat),
-  )
+  const resultNotInEquity = resultTransferred ? unclosedResult : withOre.aretsResultat
+  const balanceWarning = checkBalanceWarning(withOre.totalAssets, withOre.totalEquityLiabilities + resultNotInEquity)
   if (balanceWarning) {
     warnings.push(balanceWarning)
     sruBlockers.push(balanceWarning)
@@ -767,6 +765,7 @@ export async function generateINK2Declaration(
       aretsResultat,
     },
     resultWithOre: roundOre(withOre.aretsResultat),
+    resultNotInEquity: roundOre(resultNotInEquity),
     arsredovisningUpplysningar: upplysningar.upplysningar,
     confirmedFigures,
     shareSales: shares.shareSales,

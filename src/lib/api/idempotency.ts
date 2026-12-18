@@ -39,6 +39,7 @@
 import crypto from 'crypto'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createLogger } from '@/lib/logger'
+import { dbError } from '@/lib/errors/db-error'
 
 const log = createLogger('idempotency')
 
@@ -309,7 +310,8 @@ function heldClaim(supabase: SupabaseClient, claimId: string): IdempotencyClaim 
  * Throws IdempotencyKeyReuseError when the key exists with a *different*
  * request hash (the caller is misusing the key), and
  * IdempotencyKeyInProgressError for a claim with the same hash: that request
- * is still running and has no response to replay yet.
+ * is still running and has no response to replay yet. A failed read throws
+ * too: the key may hold a finished write, so it must not answer as a miss.
  */
 export async function checkIdempotencyKey(
   supabase: SupabaseClient,
@@ -326,7 +328,9 @@ export async function checkIdempotencyKey(
     .eq('key', key)
     .maybeSingle()
 
-  if (error || !data) return null
+  // A failed read is not a miss: answering null would run the write again.
+  if (error) throw dbError(error, 'Idempotency key lookup failed')
+  if (!data) return null
 
   // Expired entries are treated as misses; the cleanup cron will delete them.
   if (data.expires_at && new Date(data.expires_at) < new Date()) {
@@ -377,7 +381,8 @@ export async function checkUserScopedIdempotencyKey(
     .limit(1)
     .maybeSingle()
 
-  if (error || !data) return null
+  if (error) throw dbError(error, 'Idempotency key lookup failed')
+  if (!data) return null
 
   if (data.request_hash !== requestHash) {
     throw new IdempotencyKeyReuseError(key)

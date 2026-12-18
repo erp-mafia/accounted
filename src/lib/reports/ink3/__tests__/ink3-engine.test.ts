@@ -50,6 +50,9 @@ const NO_INPUTS: Ink3Inputs = { allmannyttig: null, accountTreatments: {}, field
 
 /** The texts with ordinary spaces where an amount has no-break ones. */
 const plain = (texts: string[]) => texts.map((text) => text.replace(/\u00a0/g, ' '))
+/** The texts that say the declaration does not tie to the books. */
+const mismatches = (texts: string[]) =>
+  plain(texts).filter((text) => /inte i balans|stämmer inte med det bokförda resultatet/.test(text))
 
 function run(overrides: Partial<Ink3EngineInput> = {}) {
   return computeInk3Underlag({
@@ -328,17 +331,16 @@ describe('INK3 checks', () => {
     }
     const closed = (changes: Record<string, number> = {}) =>
       tb({ ...Object.fromEntries(Object.entries(ORE).filter(([account]) => account < '3')), '2069': -RESULT, ...changes })
-    const mismatch = /inte i balans|stämmer inte med det bokförda resultatet/
 
     it('does not warn about a closed year, its rows and sums as before', () => {
       const r = run({ closedRows: closed(), preClosingRows: tb(ORE) })
-      expect(r.warnings.filter((w) => mismatch.test(w))).toEqual([])
+      expect(mismatches(r.warnings)).toEqual([])
       expect(r.totals).toMatchObject({ totalAssets: 49_993, totalEquityLiabilities: 49_996, bookkeepingResult: 18_000 })
     })
 
     it('does not warn about an open year, whose result is still on the result accounts', () => {
       const r = run({ closedRows: tb(ORE), preClosingRows: tb(ORE), isClosed: false, hasLinkedClosingEntry: false })
-      expect(r.warnings.filter((w) => mismatch.test(w))).toEqual([])
+      expect(mismatches(r.warnings)).toEqual([])
       expect(r.totals.totalEquityLiabilities).toBe(50_000)
     })
 
@@ -349,28 +351,32 @@ describe('INK3 checks', () => {
     ])('warns when 2069 holds %s than the result, and says by how much', (_difference, difference, booked) => {
       const r = run({ closedRows: closed({ '2069': -(RESULT + difference), '2068': -20_000 + difference }), preClosingRows: tb(ORE) })
       expect(r.totals.bookkeepingResult).toBe(18_000)
-      expect(plain(r.warnings.filter((w) => mismatch.test(w)))).toEqual([
+      expect(mismatches(r.warnings)).toEqual([
         expect.stringContaining(`(17 996,40 kr) stämmer inte med det bokförda resultatet på konto 2069 (${booked}`),
       ])
     })
 
     it('warns about a balance sheet that is 3 kr apart', () => {
       const apart = run({ closedRows: closed({ '1930': 33_996.7 }), preClosingRows: tb(ORE) })
-      expect(plain(apart.warnings.filter((w) => mismatch.test(w)))).toEqual([
+      expect(mismatches(apart.warnings)).toEqual([
         'Balansräkningen är inte i balans. Tillgångar: 49 999,40 kr, eget kapital och skulder: 49 996,40 kr. Differensen är 3,00 kr, före avrundning till hela kronor.',
       ])
     })
 
     it('reads a figure the user entered as the change it makes, not as the öre it leaves out', () => {
-      // 5.4, 5.8, 5.10 and 5.11 entered by hand, as the form shows them.
-      const asShown = { '8723': 10_000, '8727': 5_000, '8729': 1_000, '8730': 33_993 }
+      // 5.4, 5.8, 5.10, 5.11 and 6.6 to 6.9 entered by hand, as the form shows them.
+      const asShown = { '8723': 10_000, '8727': 5_000, '8729': 1_000, '8730': 33_993, '8750': 60_000, '8751': 80_000, '8752': 4_000, '8753': 10_000 }
       const entered = (changes: Record<string, number>) =>
         run({ closedRows: closed(), preClosingRows: tb(ORE), inputs: { ...NO_INPUTS, fieldOverrides: { ...asShown, ...changes } } })
-          .warnings.filter((w) => mismatch.test(w))
-      expect(entered({})).toEqual([])
+      const same = entered({})
+      expect(mismatches(same.blockers)).toEqual([])
+      expect(mismatches(same.warnings)).toEqual([])
       // 300 kr moved from one row to another.
-      expect(entered({ '8723': 9_700, '8727': 5_300 })).toEqual([])
-      expect(plain(entered({ '8730': 34_993 }))).toEqual([expect.stringContaining('Differensen är 1 000,00 kr')])
+      expect(mismatches(entered({ '8723': 9_700, '8727': 5_300 }).blockers)).toEqual([])
+      expect(mismatches(entered({ '8730': 34_993 }).blockers)).toEqual([expect.stringContaining('Differensen är 1 000,00 kr')])
+      expect(mismatches(entered({ '8750': 61_000 }).blockers)).toEqual([
+        expect.stringContaining('(16 996,40 kr) stämmer inte med det bokförda resultatet på konto 2069 (17 996,40 kr)'),
+      ])
     })
   })
 
@@ -406,6 +412,94 @@ describe('INK3 checks', () => {
     const rows = tb({ ...PRE_CLOSING, '2069': -amount, '2510': -3_000, '8910': 3_000, '8999': amount })
     const r = run({ closedRows: rows, preClosingRows: rows, hasLinkedClosingEntry: false })
     expect(r.warnings.join(' ')).toMatch(/inte i balans/)
+  })
+})
+
+describe('INK3 blockers', () => {
+  // Every account classified, no INK3SUF: nothing is left to fill in.
+  const FILLED_IN: Ink3Inputs = {
+    allmannyttig: false,
+    accountTreatments: { '3010': 'taxable', '3990': 'taxable', '4010': 'taxable', '5010': 'taxable', '6110': 'taxable' },
+    fieldOverrides: {},
+  }
+  const filledIn = (fieldOverrides: Ink3Inputs['fieldOverrides'] = {}, overrides: Partial<Ink3EngineInput> = {}) =>
+    run({ inputs: { ...FILLED_IN, fieldOverrides }, ...overrides })
+
+  it('has none when the books tie and nothing is left to fill in, the year closed or not', () => {
+    expect(filledIn().blockers).toEqual([])
+    const open = filledIn({}, { closedRows: tb(PRE_CLOSING), isClosed: false, hasLinkedClosingEntry: false })
+    expect(open.blockers).toEqual([])
+    // Not a stop of the underlag: sending asks about the year, and refuses a result not yet in equity.
+    expect(open.warnings.join(' ')).toMatch(/inte stängt/)
+    expect(open.resultNotInEquity).toBe(18_000)
+  })
+
+  it('stops what is not filled in, each reason once and before the other warnings', () => {
+    const suf = { ...CLASSIFIED, accountTreatments: { '3990': 'exempt' as const } }
+    const cases = [
+      [run({ closedRows: tb({ ...CLOSED, '1357': 1_000, '1930': 49_000 }) }), [/^\d+ rutor behöver din bedömning/, /^Ange om föreningen är allmännyttig/]],
+      [run({ inputs: suf }), [/^\d+ rutor behöver din bedömning/, /^Kryssa i föreningens ändamål/]],
+    ] as const
+    for (const [r, reasons] of cases) {
+      expect(r.complete).toBe(false)
+      expect(r.blockers).toEqual(reasons.map((reason) => expect.stringMatching(reason)))
+      expect(r.warnings.slice(0, r.blockers.length)).toEqual(r.blockers)
+      expect(new Set(r.warnings).size).toBe(r.warnings.length)
+    }
+    // What the books need beside the underlag is asked about, not refused.
+    const [partnership] = cases[0]
+    expect(partnership.warnings.join(' ')).toContain('N3B')
+    expect(partnership.blockers.join(' ')).not.toContain('N3B')
+  })
+
+  it('stops a balance sheet that does not balance, and puts that warning first', () => {
+    const r = filledIn({}, { closedRows: tb({ ...CLOSED, '1930': 80_000 }) })
+    expect(r.complete).toBe(true)
+    expect(plain(r.blockers)).toEqual([
+      'Balansräkningen är inte i balans. Tillgångar: 80 000,00 kr, eget kapital och skulder: 50 000,00 kr. Differensen är 30 000,00 kr, före avrundning till hela kronor.',
+    ])
+    expect(r.warnings[0]).toBe(r.blockers[0])
+    expect(r.warnings.filter((warning) => warning === r.blockers[0])).toHaveLength(1)
+  })
+
+  it("lets the user's own figure for the missing amount lift the stop, and bring one on", () => {
+    expect(filledIn({ '8735': 68_000 }, { closedRows: tb({ ...CLOSED, '1930': 80_000 }) }).blockers).toEqual([])
+    expect(plain(filledIn({ '8730': 51_000 }).blockers)).toEqual([
+      expect.stringContaining('Tillgångar: 51 000,00 kr, eget kapital och skulder: 50 000,00 kr. Differensen är 1 000,00 kr'),
+    ])
+  })
+
+  it('stops a 6.20 that is not the booked result, and says it once, with the result as it would be filed', () => {
+    const closedRows = tb({ ...CLOSED, '2069': -17_000, '2068': -21_000 })
+    const r = filledIn({}, { closedRows })
+    expect(plain(r.blockers)).toEqual([
+      'Årets resultat enligt resultaträkningen (18 000,00 kr) stämmer inte med det bokförda resultatet på konto 2069 (17 000,00 kr). Differensen är 1 000,00 kr, före avrundning till hela kronor.',
+    ])
+
+    // 6.5 entered 5 000 too high: the accounts tie, the declaration does not.
+    const entered = filledIn({ '8654': 15_000 })
+    expect(entered.totals.bookkeepingResult).toBe(23_000)
+    expect(plain(entered.blockers)).toEqual([expect.stringContaining('(23 000,00 kr) stämmer inte med det bokförda resultatet på konto 2069 (18 000,00 kr)')])
+    expect(entered.warnings[0]).toBe(entered.blockers[0])
+
+    // Both wrong: one warning, about the 6.20 that would be filed.
+    expect(mismatches(filledIn({ '8654': 15_000 }, { closedRows }).warnings)).toEqual([
+      expect.stringContaining('(23 000,00 kr) stämmer inte med det bokförda resultatet på konto 2069 (17 000,00 kr)'),
+    ])
+    // The figure entered puts right what the accounts miss: nothing to say.
+    expect(mismatches(filledIn({ '8654': 9_000 }, { closedRows }).warnings)).toEqual([])
+  })
+
+  it('has none for a förening that files INK3SUF alone: no balance sheet is filed', () => {
+    const exempt: Ink3Inputs = {
+      allmannyttig: true,
+      accountTreatments: { '3010': 'exempt', '3990': 'exempt', '4010': 'exempt', '5010': 'exempt', '6110': 'exempt' },
+      fieldOverrides: { '8822': true },
+    }
+    const r = run({ inputs: exempt, closedRows: tb({ ...CLOSED, '1930': 80_000 }) })
+    expect(r.blanketter).toEqual(['INK3SUF'])
+    expect(r.blockers).toEqual([])
+    expect(r.warnings.join(' ')).toMatch(/Balansräkningen är inte i balans/)
   })
 })
 

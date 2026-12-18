@@ -124,13 +124,20 @@ export type PartialCreditPlan =
     }
   | ({ ok: false } & PartialCreditUnsupported)
 
-/** Quantities are numeric, not money: compared within a billionth. */
-const QUANTITY_EPSILON = 1e-9
-
 const num = (value: number | string | null | undefined): number => Number(value ?? 0) || 0
 const isTextRow = (row: { line_type?: string | null }): boolean => row.line_type === 'text'
 /** A quantity as an answer prints it: six decimals, no float noise. */
 const shownQuantity = (value: number): number => Math.round(value * 1e6) / 1e6 + 0
+
+/**
+ * Whether two quantities are the same quantity: quantities are numeric, not
+ * money, and two that print the same (shownQuantity) are one. A quantity the
+ * page or an answer printed is then the quantity it was read from, also on a
+ * row stored with more than six decimals.
+ */
+export function sameQuantity(a: number, b: number): boolean {
+  return shownQuantity(a) === shownQuantity(b)
+}
 
 const unsupported = (reason: PartialCreditUnsupportedReason): PartialCreditUnsupported => ({
   code: 'INVOICE_CREDIT_PARTIAL_NOT_SUPPORTED',
@@ -184,7 +191,7 @@ export function partialCreditOriginalRefusal(
  * original with öre in its total is refused then. Throws on a failed read.
  */
 export async function partialCreditLedgerRefusal(
-  supabase: SupabaseClient,
+  supabase: Pick<SupabaseClient, 'from' | 'rpc'>,
   companyId: string,
   original: PartialCreditOriginal,
   options: { booksOriginalFirst: boolean },
@@ -208,7 +215,7 @@ export async function partialCreditLedgerRefusal(
 
 /** Every credit note against the original, cancelled ones included, with their rows. */
 export async function readEarlierCreditNotes(
-  supabase: SupabaseClient,
+  supabase: Pick<SupabaseClient, 'from'>,
   companyId: string,
   originalId: string,
 ): Promise<EarlierCreditNote[]> {
@@ -224,6 +231,49 @@ export async function readEarlierCreditNotes(
 }
 
 /**
+ * Whether one of `creditNotes` (the ones that count) is a full credit note,
+ * or one imported without row links: it credits rows the links cannot see,
+ * so no part of the original can be credited after it.
+ */
+export function hasUnlinkedCreditNote(creditNotes: readonly EarlierCreditNote[]): boolean {
+  return creditNotes.some((note) => (note.items ?? []).some((row) => !isTextRow(row) && !row.credited_item_id))
+}
+
+/**
+ * What `creditNotes` credited of each row of the original, by the row's id,
+ * in the original's sign: the quantity, net and VAT their linked rows took.
+ * Pass the credit notes that count (active ones, isActiveCreditNote): a
+ * row's quantity left to credit is its own less this quantity.
+ */
+export function creditedByRow(
+  creditNotes: readonly EarlierCreditNote[],
+): Map<string, { quantity: number; net: number; vat: number }> {
+  const before = new Map<string, { quantity: number; net: number; vat: number }>()
+  for (const row of creditNotes.flatMap((note) => note.items ?? [])) {
+    if (!row.credited_item_id) continue
+    const sum = before.get(row.credited_item_id) ?? { quantity: 0, net: 0, vat: 0 }
+    // The credit note's rows are the original's negated (creditedAmount).
+    before.set(row.credited_item_id, {
+      quantity: sum.quantity - num(row.quantity),
+      net: roundOre(sum.net - num(row.line_total)),
+      vat: roundOre(sum.vat - num(row.vat_amount)),
+    })
+  }
+  return before
+}
+
+/**
+ * The quantity of `item` still open to credit after `creditNotes`
+ * (creditedByRow), never below zero, as an answer prints it.
+ */
+export function quantityLeftToCredit(
+  item: Pick<InvoiceItem, 'id' | 'quantity'>,
+  credited: ReadonlyMap<string, { quantity: number }>,
+): number {
+  return Math.max(0, shownQuantity(num(item.quantity) - (credited.get(item.id)?.quantity ?? 0)))
+}
+
+/**
  * The rows and amounts of a partial credit, in the original's sign. A row's
  * quantity left is its own less what the active credit notes credited of it;
  * more than that is refused. The amounts are positive here and negated on
@@ -236,22 +286,8 @@ export function planPartialCredit(
   options: { counts?: (note: EarlierCreditNote) => boolean } = {},
 ): PartialCreditPlan {
   const active = earlier.filter(options.counts ?? isActiveCreditNote)
-  // A full credit note, or one imported without row links, credits rows the
-  // links cannot see.
-  if (active.some((note) => (note.items ?? []).some((row) => !isTextRow(row) && !row.credited_item_id))) {
-    return { ok: false, ...unsupported('unlinked_credit_note') }
-  }
-  const before = new Map<string, { quantity: number; net: number; vat: number }>()
-  for (const row of active.flatMap((note) => note.items ?? [])) {
-    if (!row.credited_item_id) continue
-    const sum = before.get(row.credited_item_id) ?? { quantity: 0, net: 0, vat: 0 }
-    // The credit note's rows are the original's negated (creditedAmount).
-    before.set(row.credited_item_id, {
-      quantity: sum.quantity - num(row.quantity),
-      net: roundOre(sum.net - num(row.line_total)),
-      vat: roundOre(sum.vat - num(row.vat_amount)),
-    })
-  }
+  if (hasUnlinkedCreditNote(active)) return { ok: false, ...unsupported('unlinked_credit_note') }
+  const before = creditedByRow(active)
 
   const items = new Map((original.items ?? []).map((item) => [item.id, item]))
   const seen = new Set<string>()
@@ -272,7 +308,7 @@ export function planPartialCredit(
 
     const credited = before.get(item.id) ?? { quantity: 0, net: 0, vat: 0 }
     const remaining = num(item.quantity) - credited.quantity
-    if (line.quantity > remaining + QUANTITY_EPSILON) {
+    if (!sameQuantity(line.quantity, remaining) && line.quantity > remaining) {
       return {
         ok: false,
         code: 'INVOICE_CREDIT_QUANTITY_EXCEEDS_REMAINING',
@@ -281,7 +317,7 @@ export function planPartialCredit(
     }
     // The whole quantity left takes what is left of the row; any other
     // quantity is a row of its own, net and VAT by the invoice row rules.
-    const whole = Math.abs(remaining - line.quantity) <= QUANTITY_EPSILON
+    const whole = sameQuantity(remaining, line.quantity)
     const net = whole
       ? roundOre(num(item.line_total) - credited.net)
       : computeLineNet(line.quantity, num(item.unit_price), item.discount_percent)
@@ -343,7 +379,7 @@ export function asksForSameCredit(note: EarlierCreditNote, lines: readonly Parti
   const byRow = new Map(credited.map((line) => [line.line_id, line.quantity]))
   return lines.every((line) => {
     const quantity = byRow.get(line.line_id)
-    return quantity !== undefined && Math.abs(quantity - line.quantity) <= QUANTITY_EPSILON
+    return quantity !== undefined && sameQuantity(quantity, line.quantity)
   })
 }
 

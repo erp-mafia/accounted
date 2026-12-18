@@ -139,7 +139,7 @@ describe('POST /api/v1/companies/:companyId/invoices/:id/send-payment-confirmati
   })
 
   it('404 INVOICE_PAID_NOT_FOUND for an invoice outside the company', async () => {
-    const client = makeClient({ company_members: MEMBER, invoices: { data: null, error: { message: 'no rows' } } })
+    const client = makeClient({ company_members: MEMBER, invoices: { data: null, error: null } })
     mockServiceClient.mockReturnValue(client)
     const res = await post()
     expect(res.status).toBe(404)

@@ -281,6 +281,7 @@ async function previewPosting(
   const guard = await draftWarningsGuard(supabase, companyId, draft.id, draft, acknowledged, log)
   if (guard && !guard.ok) return guardFailure(guard)
 
+  // read-error-ignored: only the account names beside the lines in the approver's preview; posting checks the accounts itself
   const { data: accounts } = await supabase
     .from('chart_of_accounts')
     .select('account_number, account_name')

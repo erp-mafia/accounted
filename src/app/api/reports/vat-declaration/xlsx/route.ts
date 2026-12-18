@@ -48,6 +48,7 @@ export const GET = withRouteContext('report.vat_declaration.xlsx', async (reques
     return NextResponse.json({ error: 'Invalid year or period' }, { status: 400 })
   }
 
+  // read-error-ignored: the company name only goes into the file name
   const { data: companyRow } = await supabase
     .from('company_settings')
     .select('company_name')

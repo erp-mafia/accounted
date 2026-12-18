@@ -70,7 +70,9 @@ function makeSupabase(
   const from = vi.fn((table: string) => {
     reads.push(table)
     const chain: Record<string, unknown> = {}
-    for (const name of ['select', 'eq']) chain[name] = () => chain
+    for (const name of ['select', 'eq', 'not', 'order']) chain[name] = () => chain
+    // The NE engine's paged read of the class 3 momskoder: none here.
+    chain.range = async () => ({ data: [], error: null })
     chain.maybeSingle = async () => ({ data: rows[table] ?? null, error: null })
     chain.single = async () => ({ data: rows[table] ?? null, error: null })
     return chain
@@ -163,6 +165,19 @@ describe('computeEfDeclarationPreview: base is NE R11', () => {
     for (const call of vi.mocked(generateTrialBalance).mock.calls) {
       expect(call[3]).toMatchObject({ closingEntry: 'exclude-final' })
     }
+  })
+
+  it('takes R11, R13 and R14 from a declaration the caller passes, without building another', async () => {
+    const { supabase } = makeSupabase('enskild_firma')
+    const ne = await generateNEDeclaration(supabase, 'co-1', 'fp-1')
+    vi.mocked(generateTrialBalance).mockClear()
+    const passed = { ...ne, rutor: { ...ne.rutor, R11: 90_000 }, sida2: { ...ne.sida2, R13: 4_000, R14: 1_000 } }
+
+    const preview = await computeEfDeclarationPreview(supabase, 'co-1', 'fp-1', { pfondDesiredAmount: 0 }, passed)
+
+    expect(generateTrialBalance).not.toHaveBeenCalled()
+    expect(preview.bookedSurplus).toBe(90_000)
+    expect(preview.rutor).toMatchObject({ R12: 90_000, R13: 4_000, R14: 1_000, R29: 93_000 })
   })
 
   it('computes egenavgifter on that base', async () => {

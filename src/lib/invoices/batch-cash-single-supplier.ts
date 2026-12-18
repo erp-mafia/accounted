@@ -155,6 +155,7 @@ export async function settleSingleSupplierPayment(
       : { ok: false, code: booked.code, ...(booked.details ? { details: booked.details } : {}) }
   }
 
+  // read-error-ignored: the payment is booked by now; the series and number only label the answer, which names the verifikat by journal_entry_id
   const { data: entry } = await supabase
     .from('journal_entries')
     .select('voucher_series, voucher_number')

@@ -54,6 +54,7 @@ export const PATCH = withRouteContext(
     try {
       rawBody = await request.json()
     } catch {
+      // A body that cannot be read as JSON is the caller's error: answered as a 400.
       return NextResponse.json(
         { error: 'Invalid JSON in request body', type: 'validation_error' },
         { status: 400 },
@@ -89,13 +90,14 @@ export const PATCH = withRouteContext(
     // every cron run degrades to a draft + warning. Mirrors the create
     // route's guard.
     if (input.auto_send === true || input.customer_id !== undefined) {
-      const { data: current } = await supabase
+      const { data: current, error: currentError } = await supabase
         .from('recurring_invoice_schedules')
         .select('auto_send, customer_id')
         .eq('id', id)
         .eq('company_id', companyId)
-        .single()
+        .maybeSingle()
 
+      if (currentError) return errorResponse(currentError, log, { requestId })
       if (!current) {
         return NextResponse.json(
           { error: 'Schedule not found', type: 'not_found' },
@@ -105,13 +107,14 @@ export const PATCH = withRouteContext(
 
       const effectiveAutoSend = input.auto_send ?? current.auto_send
       if (effectiveAutoSend) {
-        const { data: customer } = await supabase
+        const { data: customer, error: customerError } = await supabase
           .from('customers')
           .select('email')
           .eq('id', input.customer_id ?? current.customer_id)
           .eq('company_id', companyId)
           .maybeSingle()
 
+        if (customerError) return errorResponse(customerError, log, { requestId })
         if (!customer?.email) {
           return NextResponse.json(
             {
@@ -136,13 +139,14 @@ export const PATCH = withRouteContext(
       input.day_of_month !== undefined ||
       input.next_run_date !== undefined
     ) {
-      const { data: existing } = await supabase
+      const { data: existing, error: existingError } = await supabase
         .from('recurring_invoice_schedules')
         .select('next_run_date, day_of_month, interval_months, status, end_date')
         .eq('id', id)
         .eq('company_id', companyId)
-        .single()
+        .maybeSingle()
 
+      if (existingError) return errorResponse(existingError, log, { requestId })
       if (!existing) {
         return NextResponse.json(
           { error: 'Schedule not found', type: 'not_found' },
@@ -225,12 +229,13 @@ export const PATCH = withRouteContext(
     // reactivation, a moved run date) is refused, as the machine doors refuse
     // it (recurring-schedule-actions.ts).
     if (!stored && input.end_date !== undefined) {
-      const { data } = await supabase
+      const { data, error: storedError } = await supabase
         .from('recurring_invoice_schedules')
         .select('status, next_run_date, end_date')
         .eq('id', id)
         .eq('company_id', companyId)
         .maybeSingle()
+      if (storedError) return errorResponse(storedError, log, { requestId })
       if (!data) {
         return NextResponse.json(
           { error: 'Schedule not found', type: 'not_found' },
@@ -259,12 +264,13 @@ export const PATCH = withRouteContext(
     // partial update may only touch notes, so merge with the stored row
     // before deciding.
     if (items !== undefined || input.notes !== undefined || input.period_start !== undefined) {
-      const { data: stored } = await supabase
+      const { data: stored, error: storedError } = await supabase
         .from('recurring_invoice_schedules')
         .select('notes, period_start, items:recurring_invoice_schedule_items(*)')
         .eq('id', id)
         .eq('company_id', companyId)
         .maybeSingle()
+      if (storedError) return errorResponse(storedError, log, { requestId })
       if (!stored) {
         return NextResponse.json(
           { error: 'Schedule not found', type: 'not_found' },
@@ -304,13 +310,14 @@ export const PATCH = withRouteContext(
     // Existence check BEFORE any write: with items in the payload the request
     // writes two tables, so a 404 must not leave a header update behind.
     if (items) {
-      const { data: existing } = await supabase
+      const { data: existing, error: existingError } = await supabase
         .from('recurring_invoice_schedules')
         .select('id')
         .eq('id', id)
         .eq('company_id', companyId)
-        .single()
+        .maybeSingle()
 
+      if (existingError) return errorResponse(existingError, log, { requestId })
       if (!existing) {
         return NextResponse.json(
           { error: 'Schedule not found', type: 'not_found' },
@@ -376,6 +383,7 @@ export const PATCH = withRouteContext(
       return errorResponse(result.error, log, { requestId })
     }
 
+    // read-error-ignored: the update is saved by now; the body only echoes the schedule, and the list and the dialog reload it instead
     const { data: complete } = await supabase
       .from('recurring_invoice_schedules')
       .select('*, customer:customers(*), items:recurring_invoice_schedule_items(*)')

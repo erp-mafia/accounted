@@ -601,6 +601,20 @@ describe('issueCreditNote: a deferred original that was never booked', () => {
     expect(mockCreateCreditNoteJournalEntry.mock.calls[0][6]).toBe('A-9')
   })
 
+  it('refuses, posting no reversal, when the verifikat a concurrent Bokför posted cannot be read', async () => {
+    enqueue({ data: null, error: null })
+    mockBookInvoice.mockResolvedValue({ ok: false, code: 'INVOICE_BOOK_ALREADY_BOOKED' })
+    enqueue({ data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } })
+
+    const result = await issueDeferred()
+
+    expect(result.complete).toBe(false)
+    expect(result.failures).toEqual([
+      expect.objectContaining({ step: 'original_booking', code: 'INVOICE_CREDIT_ORIGINAL_BOOK_FAILED' }),
+    ])
+    expect(mockCreateCreditNoteJournalEntry).not.toHaveBeenCalled()
+  })
+
   it('repairs an issued credit without booking anything again', async () => {
     enqueue({ data: { id: 'credit-journal-1' }, error: null }) // the credit verifikat exists
     enqueue({ data: [{ id: 'credit-1' }], error: null })

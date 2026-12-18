@@ -82,6 +82,16 @@ function failed(error: unknown): Failure {
   return { ok: false, code: 'UNKNOWN_ERROR', error }
 }
 
+/**
+ * A read that failed, as its own error. An id that is no uuid (22P02) can
+ * match no row, so it stays the not-found answer the routes always gave; any
+ * other failure is no answer about the row and never reads as missing.
+ */
+function readFailure(error: { code?: string | null } | null, notFound: Failure): Failure | null {
+  if (!error) return null
+  return error.code === '22P02' ? notFound : failed(error)
+}
+
 function isImmutabilityError(error: unknown): boolean {
   return ((error as { message?: string } | null)?.message ?? '').includes('BFL_DOCUMENT_IMMUTABILITY')
 }
@@ -322,15 +332,17 @@ async function attachDocument(
 ): Promise<OperationOutcome<AttachDocumentResult>> {
   const { supabase, companyId, userId, log } = ctx
 
-  // A failed read answers 404 like a missing row (a malformed id is a cast
-  // error in Postgres): the same answer the dashboard route always gave.
+  // A malformed id is a cast error in Postgres and answers 404 like a missing
+  // row, as the dashboard route always did; any other failed read is an error.
   const { data: tx, error: txError } = await supabase
     .from('transactions')
     .select('id, document_id, journal_entry_id, description, original_description, merchant_name, amount, currency, amount_sek, exchange_rate, instructed_amount, instructed_currency, date')
     .eq('id', transactionId)
     .eq('company_id', companyId)
     .maybeSingle()
-  if (txError || !tx) return TX_NOT_FOUND
+  const txReadFailure = readFailure(txError, TX_NOT_FOUND)
+  if (txReadFailure) return txReadFailure
+  if (!tx) return TX_NOT_FOUND
 
   // With copy, the row's booking is the live verifikat that books it however
   // it is anchored (bank_row_anchors): a payment books some rows with neither
@@ -399,7 +411,9 @@ async function attachDocument(
     .eq('id', documentId)
     .eq('company_id', companyId)
     .maybeSingle()
-  if (docError || !document) return DOC_NOT_FOUND
+  const docReadFailure = readFailure(docError, DOC_NOT_FOUND)
+  if (docReadFailure) return docReadFailure
+  if (!document) return DOC_NOT_FOUND
 
   // A document that already serves as underlag for a DIFFERENT verifikat
   // cannot be pinned here: propagating would either corrupt that link or be
@@ -519,6 +533,7 @@ async function attachDocument(
     // What the document says (the hints the pairing was chosen on), and who
     // else already holds it: one document backs one purchase.
     const replacesPin = previousDocumentId != null && previousDocumentId !== documentId && besidePinOn == null
+    // read-error-ignored: the inbox item only fills the dry-run preview's document hints (seller, amount, date); unread, they are left empty
     const [{ data: inbox }, claims, previousStays] = await Promise.all([
       supabase
         .from('invoice_inbox_items')
@@ -1113,7 +1128,9 @@ export async function detachDocumentFromTransaction(
     .eq('id', transactionId)
     .eq('company_id', companyId)
     .maybeSingle()
-  if (fetchError || !tx) return TX_NOT_FOUND
+  const txReadFailure = readFailure(fetchError, TX_NOT_FOUND)
+  if (txReadFailure) return txReadFailure
+  if (!tx) return TX_NOT_FOUND
 
   const pinnedDocumentId = (tx.document_id as string | null) ?? null
   if (pinnedDocumentId) {

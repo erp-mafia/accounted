@@ -168,6 +168,24 @@ describe('commitSubmitAgi', () => {
     consoleError.mockRestore()
   })
 
+  // A read of our own database that failed for a moment, before anything
+  // was posted: the approval is kept, not consumed.
+  it('a statement timeout in our own read keeps the operation, retryable, and posts nothing', async () => {
+    const { supabase } = createQueuedMockSupabase()
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    mockRefreshAgiUnderlag.mockRejectedValue(
+      Object.assign(new Error('Database error: canceling statement due to statement timeout'), { code: '57014' }),
+    )
+
+    const result = await commitSubmitAgi(supabase, 'user-1', 'company-1', { salary_run_id: 'run-1' })
+
+    expect(result).toEqual({
+      ok: false, code: 'TRANSIENT_ERROR', http_status: 503, recoverable: true,
+      error: 'Tillfälligt fel: försök igen om en stund.',
+    })
+    expect(mockAgiPostUnderlag).not.toHaveBeenCalled()
+  })
+
   // Skatteverket's service being down says nothing about the AGI: the
   // operation waits and the same approval can be given again, as an approved
   // momsdeklaration does (#212). Until then the proposal was consumed.

@@ -284,6 +284,17 @@ describe('resolveVoucherOwner', () => {
   })
 })
 
+describe('resolveVoucherOwner: a failed read', () => {
+  it('throws instead of answering an invoice voucher as owned by nothing', async () => {
+    const { db, enqueueMany } = client()
+    enqueueMany([{ data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } }])
+
+    await expect(
+      resolveVoucherOwner(db, COMPANY, { id: 'je-1', source_type: 'invoice_created', source_id: 'inv-1' }),
+    ).rejects.toMatchObject({ code: '57014' })
+  })
+})
+
 describe('voucherOwnerOrNull', () => {
   it('answers null instead of failing the action it rides on', async () => {
     const broken = {

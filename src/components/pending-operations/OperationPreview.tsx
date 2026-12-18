@@ -968,6 +968,18 @@ function readUpdate(data: Record<string, unknown>) {
   return { fields: Object.keys(changes), before, after }
 }
 
+// An inline rättelse of a posted verifikat's text or date stages the old and
+// new values side by side (correct_entry_metadata's dry run). They read as an
+// update's { from, to } pairs, so the approver sees what the approval
+// changes; a value it leaves alone is not listed.
+function metadataCorrectionAsChanges(data: Record<string, unknown>): Record<string, unknown> {
+  const { old_description, new_description, old_entry_date, new_entry_date, ...rest } = data
+  const changes: Record<string, { from: unknown; to: unknown }> = {}
+  if (new_entry_date !== old_entry_date) changes.voucher_date = { from: old_entry_date, to: new_entry_date }
+  if (new_description !== old_description) changes.voucher_description = { from: old_description, to: new_description }
+  return { ...rest, changes }
+}
+
 // Keys a staging tool adds about the change itself, beside the record it
 // stages (update_supplier's payment_details_changed): stated even when the
 // record's own fields are not.
@@ -1017,6 +1029,14 @@ function ValueChange({ before, after }: { before: ReactNode; after: ReactNode })
 // verifikat stops after a few; the Granskning panel shows them all.
 const ENTRY_LIST_COMPACT = 3
 
+// Free text a person wrote: a value shaped like a uuid is still their text,
+// not a database handle, and the approver sees it like any other.
+const FREE_TEXT_FIELDS = new Set(['voucher_description'])
+
+function isHandle(key: string, value: unknown): boolean {
+  return !FREE_TEXT_FIELDS.has(key) && isUuid(value)
+}
+
 function GenericPreview({ data, detail = false }: { data: Record<string, unknown>; detail?: boolean }) {
   const t = useTranslations('pending')
   const template = useIsTemplate()
@@ -1026,7 +1046,7 @@ function GenericPreview({ data, detail = false }: { data: Record<string, unknown
   // review template the bar states what the approval does, in the person's
   // language.
   const entries = Object.entries(data).filter(
-    ([k, v]) => v != null && v !== '' && !GENERIC_PREVIEW_SKIPPED_KEYS.has(k) && !isUuid(v) && !(template && k === 'will'),
+    ([k, v]) => v != null && v !== '' && !GENERIC_PREVIEW_SKIPPED_KEYS.has(k) && !isHandle(k, v) && !(template && k === 'will'),
   )
   const entryPreviews = entries.filter(([, v]) => isEntryPreview(v))
   const entryLists = entries.filter(([, v]) => isEntryPreviewList(v))
@@ -1035,10 +1055,10 @@ function GenericPreview({ data, detail = false }: { data: Record<string, unknown
   // under a preview_field label (sv and en), never as its raw key, and a
   // number shows as money when it is one (crm#1104). What the approval posts
   // is the verifikat above, from the executor's own builders.
-  const stated = (v: unknown): v is string | number | boolean | string[] =>
-    v != null && v !== '' && !isUuid(v) && isFactValue(v)
+  const stated = (key: string, v: unknown): v is string | number | boolean | string[] =>
+    v != null && v !== '' && !isHandle(key, v) && isFactValue(v)
   const labelled = (obj: Record<string, unknown>) =>
-    Object.entries(obj).filter(([k, v]) => stated(v) && t.has(`preview_field.${k}`)) as Array<
+    Object.entries(obj).filter(([k, v]) => stated(k, v) && t.has(`preview_field.${k}`)) as Array<
       [string, string | number | boolean | string[]]
     >
   const update = readUpdate(data)
@@ -1063,7 +1083,7 @@ function GenericPreview({ data, detail = false }: { data: Record<string, unknown
     const cleared = after == null || after === ''
     return (
       t.has(`preview_field.${field}`) &&
-      (stated(after) || (cleared && stated(before)) || isStructuredValue(after) || isStructuredValue(before))
+      (stated(field, after) || (cleared && stated(field, before)) || isStructuredValue(after) || isStructuredValue(before))
     )
   })
   const fact = (key: string, value: string | number | boolean | string[], scope: Record<string, unknown>): ReactNode => {
@@ -1081,14 +1101,14 @@ function GenericPreview({ data, detail = false }: { data: Record<string, unknown
   // An empty or unreadable value (a dimension bag) shows as '-'. A long text
   // is cut outside the review panel, where the whole text is a click away.
   const changeValue = (field: string, value: unknown, scope: Record<string, unknown>): ReactNode => {
-    if (!stated(value)) return '-'
+    if (!stated(field, value)) return '-'
     if (!detail && isLongText(value) && value.length > COMPACT_TEXT) return `${value.slice(0, COMPACT_TEXT).trimEnd()}…`
     return fact(field, value, scope)
   }
   const changeRow = (field: string) => {
     const before = update.before[field]
     const after = update.after[field]
-    const known = field in update.before && (stated(before) || before == null || before === '')
+    const known = field in update.before && (stated(field, before) || before == null || before === '')
     const beforeScope = { ...data, ...update.before }
     const afterScope = { ...data, ...update.after }
     const label = t(`preview_field.${field}`)
@@ -1105,7 +1125,7 @@ function GenericPreview({ data, detail = false }: { data: Record<string, unknown
       return (
         <Fact key={field} label={label} nested>
           <span className="block space-y-1 text-left">
-            {known && stated(before) && (
+            {known && stated(field, before) && (
               <del className="block whitespace-pre-wrap text-muted-foreground">{changeValue(field, before, beforeScope)}</del>
             )}
             <ins className="block whitespace-pre-wrap no-underline">{changeValue(field, after, afterScope)}</ins>
@@ -1508,6 +1528,8 @@ export function OperationPreview({
         return <BulkBookPreview data={op.preview_data} />
       case 'correct_entry':
         return <CorrectEntryPreview data={op.preview_data} />
+      case 'correct_entry_metadata':
+        return <GenericPreview data={metadataCorrectionAsChanges(op.preview_data)} detail={detail} />
       case 'update_recurring_schedule':
         return <RecurringSchedulePreview data={op.preview_data} detail={detail} />
       case 'update_account':

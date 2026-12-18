@@ -361,7 +361,7 @@ describe('POST /transactions/batch-categorize', () => {
             error: null,
           },
           { data: [{ id: TX_ID }], error: null }, // CAS update select for item 0
-          { data: null, error: { code: 'PGRST116' } }, // item 1 not found
+          { data: null, error: null }, // item 1 not found
         ],
       }),
     )

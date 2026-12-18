@@ -21,6 +21,7 @@ import {
   JournalEntryNotBalancedError,
   isBookkeepingError,
 } from '@/lib/bookkeeping/errors'
+import { dbError } from '@/lib/errors/db-error'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import type { OperationContext, OperationOutcome, OperationWarning } from '@/lib/operations/types'
 import { checkOrderBankRow, type OrderBankRow } from '@/lib/webshop-orders/order-bank-row'
@@ -231,13 +232,16 @@ async function loadStoreSettings(
   ctx: OperationContext,
   order: Pick<WebshopOrder, 'platform' | 'store_scope'>,
 ): Promise<WebshopStoreSettings | null> {
-  const { data } = await ctx.supabase
+  const { data, error } = await ctx.supabase
     .from('webshop_store_settings')
     .select('*')
     .eq('company_id', ctx.companyId)
     .eq('platform', order.platform)
     .eq('store_scope', order.store_scope)
     .maybeSingle()
+  // Unread is not "no store settings": the prefill would name the default
+  // payment account instead of the store's own.
+  if (error) throw dbError(error, 'webshop store settings read failed')
   return (data as WebshopStoreSettings | null) ?? null
 }
 
@@ -286,7 +290,13 @@ export async function getWebshopOrder(
       return { ok: false, code: 'WEBSHOP_ORDER_READ_FAILED' }
     }
   }
-  const settings = await loadStoreSettings(ctx, order)
+  let settings: WebshopStoreSettings | null
+  try {
+    settings = await loadStoreSettings(ctx, order)
+  } catch (err) {
+    ctx.log.error('failed to read the webshop store settings', err as Error)
+    return { ok: false, code: 'WEBSHOP_ORDER_READ_FAILED' }
+  }
   const payment = resolvePaymentAccount(order, settings)
   const entryDate = defaultEntryDate(order)
   return {
@@ -386,12 +396,16 @@ async function prepareBooking(
   const entryDate = input.entry_date ?? defaultEntryDate(resolved)
   let fiscalPeriodId = input.fiscal_period_id ?? null
   if (fiscalPeriodId) {
-    const { data: period } = await supabase
+    const { data: period, error: periodError } = await supabase
       .from('fiscal_periods')
       .select('id, name, period_start, period_end')
       .eq('id', fiscalPeriodId)
       .eq('company_id', companyId)
       .maybeSingle()
+    if (periodError) {
+      ctx.log.error('webshop order fiscal period read failed', periodError)
+      return { ok: false, code: 'WEBSHOP_ORDER_READ_FAILED' }
+    }
     if (!period) return typedFailure(new FiscalPeriodNotFoundError())
     if (entryDate < period.period_start || entryDate > period.period_end) {
       return typedFailure(
@@ -495,7 +509,13 @@ export async function bookWebshopOrderWithLines(
       if (!checked.ok) return { ok: false, code: checked.code, details: checked.details }
       bankRow = checked.row
     }
-    const settings = await loadStoreSettings(ctx, order)
+    let settings: WebshopStoreSettings | null
+    try {
+      settings = await loadStoreSettings(ctx, order)
+    } catch (err) {
+      ctx.log.error('failed to read the webshop store settings', err as Error)
+      return { ok: false, code: 'WEBSHOP_ORDER_READ_FAILED' }
+    }
     return {
       ok: true,
       dryRun: true,

@@ -21,6 +21,7 @@ export function providerMarkUrl(baseUrl: string | null | undefined, ref: string 
   try {
     url = new URL(baseUrl)
   } catch {
+    // No URL: BrandMark shows the initials chip.
     return null
   }
   const loopback = LOOPBACK_HOSTS.has(url.hostname) || LOOPBACK_HOSTS.has(`[${url.hostname}]`)

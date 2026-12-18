@@ -7,6 +7,7 @@ import { AGIIncompleteDataError } from '@/lib/salary/agi/xml-generator'
 import { AGI_COMPANY_DATA_MISSING, agiCompanyDataMessages } from '@/lib/salary/agi/missing-company-data'
 import { agiFiledForRun } from '@/lib/salary/agi-submission-state'
 import { codedRefusal } from '@/lib/errors/refusal'
+import { dbError } from '@/lib/errors/db-error'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
 import { createLogger } from '@/lib/logger'
 import { companyRedovisare } from '@/lib/company/org-number'
@@ -219,19 +220,21 @@ export async function refreshAgiUnderlag(
 ): Promise<AgiRefreshResult> {
   if (!salaryRunId) return { ok: true, outcome: 'skipped' }
 
-  const { data: run } = await supabase
+  const { data: run, error: runError } = await supabase
     .from('salary_runs')
     .select('status, agi_generated_at, agi_submitted_at')
     .eq('id', salaryRunId)
     .eq('company_id', companyId)
     .maybeSingle()
+  // An unread run is not a run to skip: the stored XML would be posted unrefreshed.
+  if (runError) throw dbError(runError, 'salary_runs read failed')
   const runRow = run as { status: string; agi_generated_at: string | null; agi_submitted_at: string | null } | null
   if (!runRow || !AGI_SUBMITTABLE_RUN_STATUSES.includes(runRow.status)) {
     return { ok: true, outcome: 'skipped' }
   }
   if (runRow.agi_submitted_at) return { ok: true, outcome: 'filed' }
 
-  const { data: declaration } = await supabase
+  const { data: declaration, error: declarationError } = await supabase
     .from('agi_declarations')
     .select('id, status, submitted_at')
     .eq('company_id', companyId)
@@ -239,6 +242,8 @@ export async function refreshAgiUnderlag(
     .order('created_at', { ascending: false })
     .limit(1)
     .maybeSingle()
+  // An unread declaration is not an unfiled one: a filed run would get a new AGI.
+  if (declarationError) throw dbError(declarationError, 'agi_declarations read failed')
   const declarationRow = declaration as { id: string; status: string; submitted_at: string | null } | null
   if (agiFiledForRun(runRow, declarationRow)) return { ok: true, outcome: 'filed' }
 
@@ -311,9 +316,11 @@ export async function buildAgiUnderlag(
     .select('status')
     .eq('id', salaryRunId)
     .eq('company_id', companyId)
-    .single()
+    .maybeSingle()
 
-  if (runError || !run) {
+  // A failed read is the read's error, never "Lönekörning hittades inte".
+  if (runError && runError.code !== '22P02') throw dbError(runError, 'salary_runs read failed')
+  if (!run) {
     throw new Error('Lönekörning hittades inte')
   }
 

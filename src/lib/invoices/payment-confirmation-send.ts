@@ -1,4 +1,5 @@
 import { renderInvoicePdfBuffer } from '@/lib/invoices/render-invoice-pdf'
+import { dbError } from '@/lib/errors/db-error'
 import { getEmailService } from '@/lib/email/service'
 import { resolveInvoiceSender } from '@/lib/email/invoice-sender'
 import {
@@ -78,9 +79,10 @@ export async function sendInvoicePaymentConfirmation(
     `)
     .eq('id', invoiceId)
     .eq('company_id', companyId)
-    .single()
+    .maybeSingle()
 
-  if (invoiceError || !invoice) return { ok: false, code: 'INVOICE_PAID_NOT_FOUND' }
+  if (invoiceError && invoiceError.code !== '22P02') throw dbError(invoiceError, 'Failed to read the invoice for the payment confirmation')
+  if (!invoice) return { ok: false, code: 'INVOICE_PAID_NOT_FOUND' }
 
   if (!isPaymentConfirmationEligible(invoice as Invoice)) {
     return {

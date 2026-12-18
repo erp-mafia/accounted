@@ -29,7 +29,7 @@ function patchRequest(body: unknown): Request {
 
 /**
  * Mocks the chain of supabase calls the PATCH route makes:
- *   1. from('fiscal_periods').select('*').eq.eq.single()        → existing period (null = 404)
+ *   1. from('fiscal_periods').select('*').eq.eq.maybeSingle()   → existing period (null = 404)
  *   2. from('fiscal_periods').select(count, head).eq.neq.lt()   → earlier-period count
  *   3. from('companies').select('entity_type').eq.single()      → entity type
  *   4. from('fiscal_periods').select('id, name').eq.neq.lte.gte.limit() → overlap
@@ -101,10 +101,7 @@ function buildMockSupabase(options: {
               return {
                 eq: vi.fn().mockReturnValue({
                   eq: vi.fn().mockReturnValue({
-                    single: vi.fn().mockResolvedValue({
-                      data: period,
-                      error: period ? null : { message: 'not found' },
-                    }),
+                    maybeSingle: vi.fn().mockResolvedValue({ data: period, error: null }),
                   }),
                 }),
               }

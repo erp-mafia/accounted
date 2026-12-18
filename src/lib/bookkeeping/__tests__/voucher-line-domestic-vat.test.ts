@@ -219,11 +219,11 @@ describe('domesticVatStates', () => {
     expect(stateOf(lines, 0)).toEqual({ status: 'vat_elsewhere' })
   })
 
-  it('leaves out every row that is no ordinary cost account', () => {
-    // 4531 reports its own ruta 22; 6230 here by the company's own momskod.
+  it('leaves out every row that is no ordinary cost account and no sale in ruta 05', () => {
+    // 4531 reports its own ruta 22; 6230 here by the company's own momskod; 3305 is export, ruta 40.
     const rowOf: VoucherVatCodeRowLookup = (account) =>
       account === '6230' ? { default_vat_treatment: 'reverse_charge_eu_services', default_vat_rate: 0.25 } : undefined
-    const lines = [line('4531', '500'), line('6230', '500'), line('4598', '500'), line('1930', '', '1500'), line('3001', '', '5')]
+    const lines = [line('4531', '500'), line('6230', '500'), line('4598', '500'), line('1930', '', '1500'), line('3305', '', '5')]
     expect(domesticVatStates(lines, rowOf).size).toBe(0)
     expect(pick(lines, 0, 0.25, rowOf)).toBe(lines)
   })

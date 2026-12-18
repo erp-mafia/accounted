@@ -69,11 +69,19 @@ describe('matchTransactionToRotRutPayout', () => {
   })
 
   it('reports an unknown transaction', async () => {
-    enqueue({ data: null, error: { message: 'not found' } })
+    enqueue({ data: null, error: null })
     const outcome = await matchTransactionToRotRutPayout(
       supabase, 'user-1', 'company-1', { transactionId: TX_ID, requestIds: [REQUEST_A] }, log,
     )
     expect(outcome).toMatchObject({ ok: false, code: 'TX_CATEGORIZE_TX_NOT_FOUND' })
+  })
+
+  it('answers a failed read of the transaction as BANK_ROW_READ_FAILED, not as an unknown transaction', async () => {
+    enqueue({ data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } })
+    const outcome = await matchTransactionToRotRutPayout(
+      supabase, 'user-1', 'company-1', { transactionId: TX_ID, requestIds: [REQUEST_A] }, log,
+    )
+    expect(outcome).toEqual({ ok: false, kind: 'code', code: 'BANK_ROW_READ_FAILED' })
   })
 
   it('refuses an expense row and a non-SEK row', async () => {

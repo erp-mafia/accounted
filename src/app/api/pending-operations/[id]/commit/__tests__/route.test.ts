@@ -390,7 +390,7 @@ describe('POST /api/pending-operations/:id/commit', () => {
       enqueueMany([
         { data: pendingOp },                          // fetch pending op
         { data: { id: 'op-1' } },                     // CAS claim
-        { data: null, error: { message: 'not found' } }, // customer not found
+        { data: null, error: null }, // customer not found
         { data: null, error: null },                  // auto-reject update
       ])
 

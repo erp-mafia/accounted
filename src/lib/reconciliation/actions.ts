@@ -638,12 +638,14 @@ export async function matchPairs(
   const resolveLedgerAccount = async (): Promise<string> => {
     if (ledgerAccount) return ledgerAccount
     if (parsed.kind !== 'bank') return DEFAULT_SETTLEMENT_ACCOUNT
-    const { data: account } = await supabase
+    const { data: account, error: accountError } = await supabase
       .from('cash_accounts')
       .select('ledger_account, currency')
       .eq('company_id', companyId)
       .eq('id', parsed.cashAccountId)
       .maybeSingle<{ ledger_account: string; currency?: string | null }>()
+    // An unread account is not a missing one: 1930 would stand in for it.
+    if (accountError) throw dbError(accountError, 'Kunde inte läsa kassakontot')
     ledgerAccount = account?.ledger_account ?? DEFAULT_SETTLEMENT_ACCOUNT
     ledgerCurrency = account?.currency || 'SEK'
     return ledgerAccount
@@ -1039,12 +1041,14 @@ export async function unmatchLink(
       log.info('skattekonto split undone with its row link', { companyId, rowId: linkId, settlementId: released })
     }
   } else {
-    const { data: tx } = await supabase
+    const { data: tx, error: txError } = await supabase
       .from('transactions')
       .select('journal_entry_id')
       .eq('company_id', companyId)
       .eq('id', linkId)
       .maybeSingle<{ journal_entry_id: string | null }>()
+    // An unread row is not a missing one: the id would be undone as a settlement.
+    if (txError) throw dbError(txError, 'Kunde inte läsa banktransaktionen')
     if (!tx) {
       const undone = await undoLedgerSettlement(supabase, companyId, userId, accountKey, linkId)
       if (undone) {

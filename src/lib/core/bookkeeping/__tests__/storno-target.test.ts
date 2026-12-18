@@ -113,10 +113,18 @@ describe('assertStornoTarget', () => {
     await expect(assertStornoTarget(supabase as never, 'company-1', ORIGINAL)).rejects.toBeInstanceOf(TargetPeriodLockedError)
   })
 
-  it('refuses when the original\'s year cannot be read', async () => {
+  it('refuses with the database error, not "no such year", when the original\'s year cannot be read', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue(NO_STORNO)
     enqueue({ error: { message: 'connection reset' } })
+
+    await expect(assertStornoTarget(supabase as never, 'company-1', ORIGINAL)).rejects.toBeInstanceOf(BookkeepingDatabaseError)
+  })
+
+  it('refuses when the original\'s year is not there', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue(NO_STORNO)
+    enqueue({ data: null })
 
     await expect(assertStornoTarget(supabase as never, 'company-1', ORIGINAL)).rejects.toBeInstanceOf(FiscalPeriodNotFoundError)
   })

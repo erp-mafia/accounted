@@ -19,6 +19,9 @@ async function readOptionalBody(request: Request): Promise<z.infer<typeof PollSc
     const parsed = PollSchema.safeParse(JSON.parse(text))
     return parsed.success ? parsed.data : {}
   } catch {
+    // A body that is not JSON reads as no body, as one the schema refuses
+    // does: every field is optional, and without them the connection row's
+    // own method and return page apply, as on a call with no body.
     return {}
   }
 }

@@ -108,12 +108,13 @@ export async function bookSupplierInvoice(
 ): Promise<OperationOutcome<BookSupplierInvoiceResult>> {
   const { supabase, companyId, userId, log } = ctx
 
-  const { data: row } = await supabase
+  const { data: row, error: readError } = await supabase
     .from('supplier_invoices')
     .select('*, items:supplier_invoice_items(*), supplier:suppliers(id, name, supplier_type)')
     .eq('id', supplierInvoiceId)
     .eq('company_id', companyId)
-    .single()
+    .maybeSingle()
+  if (readError) return { ok: false, code: 'SI_BOOK_FAILED', error: readError }
   const invoice = row as SupplierInvoiceWithJoins | null
 
   if (!invoice) return { ok: false, code: 'SI_NOT_FOUND' }

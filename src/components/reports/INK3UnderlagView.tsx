@@ -42,9 +42,10 @@ import type {
 /**
  * The INK3 underlag for an ideell förening (#47): what goes in each ruta of
  * INK3R, INK3S and INK3SUF, the per-account treatment that builds the taxable
- * column, the allmännyttig statement, and an override per ruta. Nothing is
- * filed from here: the user types the figures into Skatteverket's e-tjänst
- * and signs the first page there. Ruta labels are Skatteverket's and stay
+ * column, the allmännyttig statement, and an override per ruta. The user
+ * types the figures into Skatteverket's e-tjänst and signs the first page
+ * there, or sends the return to Skatteverket from here where the company can
+ * (IncomeTaxSkatteverketStatus). Ruta labels are Skatteverket's and stay
  * Swedish in both locales.
  */
 
@@ -152,7 +153,14 @@ function amountText(value: Ink3FieldValue | null, unit: 'kr' | 'kWh' = 'kr'): st
   return unit === 'kWh' ? `${(Math.trunc(value) + 0).toLocaleString('sv-SE')} kWh` : formatWholeKronor(value)
 }
 
-export function INK3UnderlagView({ periodId }: { periodId: string }) {
+export function INK3UnderlagView({
+  periodId,
+  sendsReturn = false,
+}: {
+  periodId: string
+  /** The page can send the return to Skatteverket (incomeTaxApiAvailable). */
+  sendsReturn?: boolean
+}) {
   const t = useTranslations('ink3_underlag')
   const { canWrite, lockedTitle } = useViewerLock()
   const errorLocale = useLocale() as ErrorLocale
@@ -323,7 +331,9 @@ export function INK3UnderlagView({ periodId }: { periodId: string }) {
         <div className="flex items-start gap-2">
           <InformationCircleIcon className="mt-1 h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
           <p className="text-[13px] leading-6 text-muted-foreground">
+            {sendsReturn && `${t('filing_note_send')} `}
             {t('filing_note')}{' '}
+            {!sendsReturn && `${t('filing_note_nothing_sent')} `}
             <a
               href={FORENING_GUIDE_URL}
               target="_blank"
@@ -347,7 +357,7 @@ export function INK3UnderlagView({ periodId }: { periodId: string }) {
 
       {/* What Skatteverket has registered for the year (Inkomstdeklaration
           2-4 API): nothing renders while that API is off here. */}
-      <IncomeTaxSkatteverketStatus periodId={periodId} />
+      <IncomeTaxSkatteverketStatus periodId={periodId} refreshKey={retryKey} unsaved={dirty} />
 
       <section className="space-y-2 px-1">
         <div className="flex flex-wrap items-center gap-3">

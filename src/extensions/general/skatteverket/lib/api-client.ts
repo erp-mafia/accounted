@@ -115,6 +115,7 @@ async function bodyExcerpt(response: Response): Promise<string | null> {
     if (!text) return null
     return text.length > MAX_AUDIT_ERROR_LEN ? text.slice(0, MAX_AUDIT_ERROR_LEN) + '…' : text
   } catch {
+    // Only the audit excerpt is lost; the status still records the failure.
     return null
   }
 }
@@ -140,6 +141,7 @@ async function outcomeOfResponse(response: Response, audit: SkvAudit): Promise<C
   try {
     body = await response.clone().json()
   } catch {
+    // Answered as a Skatteverket error, not as ok.
     return {
       outcome: 'skv_error',
       responseStatus: response.status,
@@ -589,6 +591,7 @@ function apiHintFromUrl(url: string): string {
     const parts = new URL(url).pathname.split('/').filter(Boolean)
     return parts.length >= 1 ? parts.slice(0, 3).join('/') : url
   } catch {
+    // Only names the service in a message: the whole URL names it too.
     return url
   }
 }
@@ -634,6 +637,7 @@ function connectorHost(connectBaseUrl: string): string {
   try {
     return new URL(connectBaseUrl).host
   } catch {
+    // Only names the operator in a message: the configured value names it too.
     return connectBaseUrl
   }
 }
@@ -1346,10 +1350,13 @@ export class SkatteverketAuthError extends Error {
      * isApigwClientRefusalResponse), an installation-level state no connection
      * can change. FORBIDDEN_UNEXPLAINED: a user-mode 403 whose body named no
      * cause the transport knows, which a service client may word as what its
-     * own 403 means. Kept off `code` on purpose: every existing consumer of
-     * ACCESS_DENIED / SYSTEM_AUTH_FAILED (error map, MCP, v1 API) stays correct.
+     * own 403 means. SCOPE_NOT_GRANTED: the stored token lacks the scope of the
+     * one API asked, and still works for the others (income-tax-client.ts), so
+     * connecting again may help and no cron asks for it. Kept off `code` on
+     * purpose: every existing consumer of ACCESS_DENIED / SYSTEM_AUTH_FAILED
+     * (error map, MCP, v1 API) stays correct.
      */
-    public readonly detail?: 'APIGW_CLIENT_REFUSED' | 'FORBIDDEN_UNEXPLAINED'
+    public readonly detail?: 'APIGW_CLIENT_REFUSED' | 'FORBIDDEN_UNEXPLAINED' | 'SCOPE_NOT_GRANTED'
   ) {
     super(message)
     this.name = 'SkatteverketAuthError'

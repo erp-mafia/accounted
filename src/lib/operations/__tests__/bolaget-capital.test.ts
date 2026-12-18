@@ -59,7 +59,8 @@ describe('Bolaget capital operations', () => {
       file_supported: true,
       dividends: [],
       unbooked_dividends: 0,
-      ledger_payouts: [{ journal_entry_id: 'je-1', voucher: 'A12', entry_date: '2026-04-30', description: 'Utdelning', amount: 50_000 }],
+      ledger_payouts: [{ journal_entry_id: 'je-1', voucher: 'A12', entry_date: '2026-04-30', description: 'Utdelning', amount: 50_000, account: '2898' }],
+      equity_payouts: [{ journal_entry_id: 'je-2', voucher: 'B31', entry_date: '2026-05-20', description: 'Aktieutdelning', amount: 20_000, account: '2091' }],
       recipients: [{ party_id: 'p1', name: 'Anna Ek', kind: 'person', identity: 'XXXXXXXX-1234', amount: 100.5, reported_amount: 100, reported: true, reason: null }],
       withdrawals: [{ id: 'w1', specification_number: 2, identity: 'XXXXXXXX-5678', name: 'Bo Ek', party_id: null, last_in_file_at: '2027-01-10T09:00:00Z', withdrawn_in_file_at: null, never_filed: false }],
       famansforetag: true,
@@ -73,6 +74,7 @@ describe('Bolaget capital operations', () => {
     const status = await ku31StatusGet.run(ctx, ku31StatusGet.input.parse({ income_year: '2026' }), { dryRun: false })
     expect(status).toMatchObject({ ok: true, data: { income_year: 2026, ready: true, warnings: [{ code: 'KU31_REPAYMENT_NOT_INCLUDED' }] } })
     expect(ku31StatusGet.output.safeParse((status as { data: unknown }).data).success).toBe(true)
+    expect((status as { data: { equity_payouts: unknown[] } }).data.equity_payouts).toEqual([expect.objectContaining({ voucher: 'B31', account: '2091' })])
     // The withdrawal's row id is the app's alone (the never-filed PATCH is UI only): the machine answer leaves it out.
     expect((status as { data: { withdrawals: unknown[] } }).data.withdrawals).toEqual([
       { specification_number: 2, identity: 'XXXXXXXX-5678', name: 'Bo Ek', party_id: null, last_in_file_at: '2027-01-10T09:00:00Z', withdrawn_in_file_at: null, never_filed: false },

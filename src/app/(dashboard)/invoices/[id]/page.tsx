@@ -35,6 +35,7 @@ import { workTypeLabel } from '@/lib/bookkeeping/rot-rut-rules'
 import { buildDetailVatRows } from '@/lib/invoices/detail-vat-rows'
 import { emailDeliveryAttention } from '@/lib/invoices/email-delivery-attention'
 import { isEditableInvoiceDraft } from '@/lib/invoices/is-editable-draft'
+import { invoiceBookVoucherPreviewUrl } from '@/lib/invoices/book-voucher-preview'
 import { countTextRowsLeftOutOfPeppol } from '@/lib/invoices/peppol-lines'
 import { buyerPeppolRecipientLabel } from '@/lib/invoices/peppol-recipient-label'
 import { peppolDeliveryAttention } from '@/lib/invoices/peppol-attention'
@@ -44,7 +45,7 @@ import {
   type SeriesContinuation,
 } from '@/lib/invoices/next-number-preview'
 import { creditNoteNeedsJournalEntry } from '@/lib/bookkeeping/booking-mode'
-import { settledByCredits, type OriginalAfterCredits } from '@/lib/bookkeeping/invoice-open-amount'
+import { creditsCoverInvoice, settledByCredits, type OriginalAfterCredits } from '@/lib/bookkeeping/invoice-open-amount'
 import { getCreditNoteSendMode } from '@/lib/invoices/credit-note-send-mode'
 import { canCopyInvoice } from '@/lib/invoices/copy-invoice'
 import { canCopyInvoiceToCustomers } from '@/lib/invoices/copy-to-customers-rules'
@@ -419,6 +420,10 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
     documents: Array<{ id: string; file_name: string }> | null
   } | null>(null)
   const [creditNote, setCreditNote] = useState<Invoice | null>(null)
+  // Whether the credit notes leave nothing for the credit page: they reach
+  // the invoice's total, or one was left half-created. Until then the rest of
+  // the invoice can still be credited there, in part.
+  const [creditNotesCoverInvoice, setCreditNotesCoverInvoice] = useState(true)
   // The credit note whose credit was undone (Ångra kreditering): kept with
   // its number, so the invoice links it and is not credited again here.
   const [undoneCreditNote, setUndoneCreditNote] = useState<Invoice | null>(null)
@@ -891,7 +896,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
         ['sent', 'paid', 'partially_paid', 'overdue', 'credited'].includes(data.status)
           ? supabase
               .from('invoices')
-              .select('id, invoice_number, status, credit_undone_at')
+              .select('id, invoice_number, status, credit_undone_at, total, creation_complete')
               .eq('credited_invoice_id', id)
               .or('status.neq.cancelled,credit_undone_at.not.is.null')
           : Promise.resolve(null),
@@ -937,8 +942,12 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
         // to the one the pager has since navigated to.
         if (seq !== fetchSeqRef.current) return
         setDeductionPersonnummerMasked(personnummerMasked)
-        const creditNotes = (creditNoteRes?.data ?? []) as Invoice[]
+        const creditNotes = (creditNoteRes?.data ?? []) as Array<Invoice & { creation_complete?: boolean | null }>
         setCreditNote(creditNotes.find((c) => c.status !== 'cancelled') ?? null)
+        setCreditNotesCoverInvoice(
+          creditNotes.some((c) => c.status !== 'cancelled' && c.creation_complete === false) ||
+            creditsCoverInvoice(data, creditNotes),
+        )
         setUndoneCreditNote(creditNotes.find((c) => !!c.credit_undone_at) ?? null)
         if (originalRes?.data) {
           // Its credit notes ride along (credit_notes) for settledByCredits.
@@ -962,12 +971,19 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
   // Confirm-before-posting (convention 10): booking an invoice writes an
   // immutable verifikat, so describe the outcome first. The predicted voucher
   // number is indicative; the toast afterwards reports what actually landed.
+  // The series and period are the booking's own (invoiceBookVoucherPreviewUrl).
+  // The answer depends on the invoice and the page stays mounted when the
+  // pager steps, so only the newest request may write the preview.
+  const bookPreviewSeqRef = useRef(0)
   function openBookConfirm() {
+    const seq = ++bookPreviewSeqRef.current
     setShowBookConfirm(true)
     setBookVoucherPreview(null)
-    fetch('/api/bookkeeping/voucher-sequences/next')
+    if (!invoice) return
+    fetch(invoiceBookVoucherPreviewUrl(invoice))
       .then((r) => r.json())
       .then(({ data }) => {
+        if (seq !== bookPreviewSeqRef.current) return
         if (data?.next != null) setBookVoucherPreview(`${data.series}${data.next}`)
       })
       .catch(() => {})
@@ -2265,7 +2281,9 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
     // A credit note, linked or imported without its original, is never
     // credited (the doors refuse it by the same rule).
     !isCreditNoteDocument(invoice) &&
-    !creditNote &&
+    // Credited in part (or a partial credit started): the credit page
+    // credits more of it, or finishes the one started.
+    (!creditNote || !creditNotesCoverInvoice) &&
     !undoneCreditNote
   // Ångra kreditering: the original of a credit note this app issued, or of
   // one already kept as undone by a run that stopped before the original was

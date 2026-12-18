@@ -62,6 +62,39 @@ describe('bookResidualAndLink', () => {
     expect(await bookResidualAndLink(supabase as never, COMPANY, USER, KEY, { external_ids: [T1], journal_entry_id: E1, kind: 'bank_fee' })).toBeNull()
   })
 
+  it('does not call an unread cash account unknown: it throws the database error and books nothing', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } })
+    await expect(
+      bookResidualAndLink(supabase as never, COMPANY, USER, KEY, { external_ids: [T1], journal_entry_id: E1, kind: 'bank_fee' }),
+    ).rejects.toMatchObject({ code: '57014' })
+    expect(matchMock).not.toHaveBeenCalled()
+    expect(createEntryMock).not.toHaveBeenCalled()
+  })
+
+  it('does not call unread bank rows missing: it throws the database error and books nothing', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { id: CASH, ledger_account: '1930', currency: 'SEK' } })
+    enqueue({ data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } })
+    await expect(
+      bookResidualAndLink(supabase as never, COMPANY, USER, KEY, { external_ids: [T1], journal_entry_id: E1, kind: 'bank_fee' }),
+    ).rejects.toMatchObject({ code: '57014' })
+    expect(matchMock).not.toHaveBeenCalled()
+    expect(createEntryMock).not.toHaveBeenCalled()
+  })
+
+  it('does not call an unread verifikat missing: it throws the database error and books nothing', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { id: CASH, ledger_account: '1930', currency: 'SEK' } })
+    enqueue({ data: [tx()] })
+    enqueue({ data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } })
+    await expect(
+      bookResidualAndLink(supabase as never, COMPANY, USER, KEY, { external_ids: [T1], journal_entry_id: E1, kind: 'bank_fee' }),
+    ).rejects.toMatchObject({ code: '57014' })
+    expect(matchMock).not.toHaveBeenCalled()
+    expect(createEntryMock).not.toHaveBeenCalled()
+  })
+
   it('refuses a foreign bank account before it reads or books anything (accounted#58)', async () => {
     // +101 EUR of rows against a 1,150 kr bank leg used to read as a 1,049 kr
     // residual: the rows' currency subtracted from kronor.

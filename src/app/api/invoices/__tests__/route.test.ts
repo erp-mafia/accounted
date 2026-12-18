@@ -62,6 +62,14 @@ vi.mock('@/lib/currency/riksbanken', () => ({
   convertToSEK: vi.fn(),
 }))
 
+// A partial credit's draft (lib/invoices/__tests__/partial-credit.test.ts
+// covers its checks and writes); a full credit runs the real code.
+const mockDraftPartialCredit = vi.fn()
+vi.mock('@/lib/invoices/credit-invoice', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/invoices/credit-invoice')>()),
+  draftPartialCredit: (...args: unknown[]) => mockDraftPartialCredit(...args),
+}))
+
 import { GET, POST } from '../route'
 
 describe('GET /api/invoices', () => {
@@ -351,6 +359,41 @@ describe('POST /api/invoices (create invoice)', () => {
     expect(emitSpy).toHaveBeenCalledWith(
       expect.objectContaining({ type: 'invoice.created' })
     )
+  })
+
+  it('says the invoice was saved, and emits nothing, when it cannot be read back', async () => {
+    const customer = makeCustomer({ id: VALID_UUID })
+    const createdInvoice = makeInvoice({ id: 'inv-1', invoice_number: null })
+    mockGetVatRules.mockReturnValue({ treatment: 'standard_25', rate: 25, momsRuta: '10', reverseChargeText: null })
+    mockGetAvailableVatRates.mockReturnValue([{ rate: 25, label: '25%', treatment: 'standard_25' }])
+
+    enqueue({ data: customer, error: null })
+    enqueue({ data: { vat_registered: true }, error: null })
+    enqueue({ data: createdInvoice, error: null })
+    enqueue({ data: null, error: null })
+    enqueue({ data: '2026001', error: null })
+    // The read back fails, as a statement timeout answers.
+    enqueue({ data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } })
+
+    const emitSpy = vi.spyOn(eventBus, 'emit')
+    const request = createMockRequest('/api/invoices', {
+      method: 'POST',
+      body: {
+        customer_id: VALID_UUID,
+        invoice_date: '2024-06-15',
+        due_date: '2024-07-15',
+        currency: 'SEK',
+        items: [{ description: 'Consulting', quantity: 10, unit: 'tim', unit_price: 1000 }],
+      },
+    })
+    const { status, body } = await parseJsonResponse<{ error: { code: string; details?: Record<string, unknown> } }>(
+      await POST(request, createMockRouteParams({})),
+    )
+
+    expect(status).toBe(409)
+    expect(body.error.code).toBe('INVOICE_SAVED_UNREAD')
+    expect(body.error.details).toMatchObject({ invoice_id: 'inv-1' })
+    expect(emitSpy).not.toHaveBeenCalled()
   })
 
   // Leveransadress from the invoice editor (crm#1547): the form sends every
@@ -1268,5 +1311,97 @@ describe('POST /api/invoices (create credit note)', () => {
 
     expect(status).toBe(400)
     expect(body.errors.map((e) => e.field)).toContain('valid_until')
+  })
+})
+
+describe('POST /api/invoices (partial credit note: chosen rows and quantities)', () => {
+  const mockUser = { id: 'user-1', email: 'test@test.se' }
+  const LINES = [{ line_id: VALID_UUID_2, quantity: 4.5 }]
+  const post = (body: unknown) => POST(createMockRequest('/api/invoices', { method: 'POST', body }), createMockRouteParams({}))
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    reset()
+    eventBus.clear()
+    mockSupabase.auth.getUser.mockResolvedValue({ data: { user: mockUser } })
+  })
+
+  it('returns 401 when not authenticated', async () => {
+    mockSupabase.auth.getUser.mockResolvedValue({ data: { user: null } })
+
+    const { status } = await parseJsonResponse(await post({ credited_invoice_id: VALID_UUID, lines: LINES }))
+
+    expect(status).toBe(401)
+    expect(mockDraftPartialCredit).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['an empty list', []],
+    ['a zero quantity', [{ line_id: VALID_UUID_2, quantity: 0 }]],
+    ['a negative quantity', [{ line_id: VALID_UUID_2, quantity: -1 }]],
+    ['a row id that is not a uuid', [{ line_id: 'row-1', quantity: 1 }]],
+  ])('returns 400 for %s', async (_label, lines) => {
+    const { status, body } = await parseJsonResponse<{ errors: Array<{ field: string }> }>(
+      await post({ credited_invoice_id: VALID_UUID, lines }),
+    )
+
+    expect(status).toBe(400)
+    expect(body.errors.some((e) => e.field.startsWith('lines'))).toBe(true)
+    expect(mockDraftPartialCredit).not.toHaveBeenCalled()
+  })
+
+  it('returns 404 when the original is not found', async () => {
+    mockDraftPartialCredit.mockResolvedValue({ ok: false, code: 'INVOICE_CREDIT_ORIGINAL_NOT_FOUND' })
+
+    const { status, body } = await parseJsonResponse<{ error: { code: string } }>(
+      await post({ credited_invoice_id: VALID_UUID, lines: LINES }),
+    )
+
+    expect(status).toBe(404)
+    expect(body.error.code).toBe('INVOICE_CREDIT_ORIGINAL_NOT_FOUND')
+  })
+
+  it('passes a refusal on with its details', async () => {
+    mockDraftPartialCredit.mockResolvedValue({
+      ok: false,
+      code: 'INVOICE_CREDIT_QUANTITY_EXCEEDS_REMAINING',
+      details: { line_id: VALID_UUID_2, requested: 4.5, remaining: 2 },
+    })
+
+    const { status, body } = await parseJsonResponse<{ error: { code: string; details: unknown } }>(
+      await post({ credited_invoice_id: VALID_UUID, lines: LINES }),
+    )
+
+    expect(status).toBe(400)
+    expect(body.error).toMatchObject({
+      code: 'INVOICE_CREDIT_QUANTITY_EXCEEDS_REMAINING',
+      details: { line_id: VALID_UUID_2, requested: 4.5, remaining: 2 },
+    })
+  })
+
+  it('writes the draft of those rows and answers it, issuing nothing', async () => {
+    const draft = makeInvoice({ id: 'credit-1', status: 'draft', invoice_number: 'KR-F-1042-1', credited_invoice_id: VALID_UUID, total: -5906.25 })
+    mockDraftPartialCredit.mockResolvedValue({ ok: true, creditNote: draft })
+
+    const { status, body } = await parseJsonResponse<{ data: { id: string; status: string; invoice_number: string } }>(
+      await post({ credited_invoice_id: VALID_UUID, reason: 'Fyra och en halv timme', lines: LINES }),
+    )
+
+    expect(status).toBe(200)
+    expect(body.data).toMatchObject({ id: 'credit-1', status: 'draft', invoice_number: 'KR-F-1042-1' })
+    expect(mockDraftPartialCredit).toHaveBeenCalledWith(
+      expect.objectContaining({ companyId: 'company-1', userId: 'user-1' }),
+      VALID_UUID,
+      { reason: 'Fyra och en halv timme', lines: LINES },
+    )
+  })
+
+  it('a credit without lines still takes the full path', async () => {
+    enqueue({ data: null, error: { message: 'Not found' } })
+
+    const { status } = await parseJsonResponse(await post({ credited_invoice_id: VALID_UUID }))
+
+    expect(status).toBe(404)
+    expect(mockDraftPartialCredit).not.toHaveBeenCalled()
   })
 })

@@ -197,6 +197,19 @@ describe('POST /api/bookkeeping/journal-entries/[id]/correct', () => {
       })
     })
 
+    // Read as missing, the rättelse would post with no pair to judge and no
+    // warning that it moves the moms of a filed period.
+    it('stops before any storno when the verifikat cannot be read', async () => {
+      mockOriginalRead.mockResolvedValue({ data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } })
+      mockCorrectEntry.mockResolvedValue({ reversal: makeJournalEntry({ id: 'r-1' }), corrected: makeJournalEntry({ id: 'c-1' }) })
+
+      const { status } = await parseJsonResponse(await correct({ lines }))
+
+      expect(status).toBeGreaterThanOrEqual(500)
+      expect(mockCorrectEntry).not.toHaveBeenCalled()
+      expect(mockBlockWarn).not.toHaveBeenCalled()
+    })
+
     it('keeps the date the rättelse was given as its own', async () => {
       mockCorrectEntry.mockResolvedValue({ reversal: makeJournalEntry({ id: 'r-1' }), corrected: makeJournalEntry({ id: 'c-1' }) })
 

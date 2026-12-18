@@ -105,6 +105,19 @@ describe('POST /api/reconciliation/bank/run', () => {
     expect(runReconciliationMock).not.toHaveBeenCalled()
   })
 
+  it('stops when the cash account cannot be read, instead of running 1930 unscoped', async () => {
+    enqueue({ data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } })
+
+    const request = createMockRequest('/api/reconciliation/bank/run', {
+      method: 'POST',
+      body: { dry_run: false },
+    })
+
+    const response = await POST(request, emptyParams)
+    expect(response.status).toBeGreaterThanOrEqual(500)
+    expect(runReconciliationMock).not.toHaveBeenCalled()
+  })
+
   it('passes confidence_threshold and selected_matches through to runReconciliation', async () => {
     // cash_accounts lookup: no row, '1930' default is exempt.
     enqueue({ data: null })

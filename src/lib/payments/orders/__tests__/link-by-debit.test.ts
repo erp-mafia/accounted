@@ -152,6 +152,20 @@ describe('linkOrderToDebit', () => {
       writer: db.supabase as unknown as SupabaseClient,
     })
 
+  it('links nothing when the order cannot be read again: link_failed, never "not linkable"', async () => {
+    db.setTable('payment_orders', { data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } })
+
+    expect(await link()).toEqual({ ok: false, reason: 'link_failed' })
+    expect(writes()).toEqual([])
+  })
+
+  it('links nothing when the debit cannot be read again: link_failed, never "not open"', async () => {
+    db.setTable('transactions', { data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } })
+
+    expect(await link()).toEqual({ ok: false, reason: 'link_failed' })
+    expect(writes()).toEqual([])
+  })
+
   it('moves the RCVD order of a finished signing to executed on its debit, linked, with a matched event, and books nothing', async () => {
     expect(await link()).toEqual({ ok: true, fromStatus: 'awaiting_signature' })
 

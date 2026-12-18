@@ -126,6 +126,7 @@ export interface ExtensionLogger {
 
 /** Settings accessor for extension-scoped key-value data */
 export interface ExtensionSettings {
+  /** The stored value, or null for a key never set. Throws when the read fails. */
   get<T>(key?: string): Promise<T | null>
   set<T>(key: string, value: T): Promise<void>
   /**

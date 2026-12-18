@@ -62,8 +62,13 @@ export interface FitPanel {
  * panel's scrollHeight minus the box is the chrome around it. The inner
  * scrollbar only shows once the text is taller than the box: at an exact fit a
  * rounding pixel would otherwise draw an empty one.
+ *
+ * A box that is not drawn (the docked panel minimized: display none) measures
+ * 0 everywhere, and fitting it would leave it 0px tall with its text clipped
+ * once it shows again. It is left as it is, to be fitted when it is drawn.
  */
 export function fitTextarea(el: FittableTextarea, panel: FitPanel | null, dialogMax: number): number {
+  if (el.offsetHeight === 0) return 0
   el.style.height = 'auto'
   const min = el.offsetHeight
   const content = el.scrollHeight + (el.offsetHeight - el.clientHeight)

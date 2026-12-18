@@ -44,7 +44,7 @@ function companySettingsQuery(data: unknown) {
   return {
     select: vi.fn().mockReturnThis(),
     eq: vi.fn().mockReturnThis(),
-    single: vi.fn().mockResolvedValue({ data, error: null }),
+    maybeSingle: vi.fn().mockResolvedValue({ data, error: null }),
   }
 }
 
@@ -109,6 +109,22 @@ describe('GET /api/reports/vat-declaration/pdf', () => {
     )
     const res = await GET(req, { params: Promise.resolve({}) })
     expect(res.status).toBe(404)
+  })
+
+  it('answers a failed company settings read as the read error, not as missing settings', async () => {
+    mockSupabase.from.mockReturnValue({
+      select: vi.fn().mockReturnThis(),
+      eq: vi.fn().mockReturnThis(),
+      single: vi.fn().mockResolvedValue({ data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } }),
+      maybeSingle: vi.fn().mockResolvedValue({ data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } }),
+    })
+    const req = new Request(
+      'http://localhost/api/reports/vat-declaration/pdf?periodType=quarterly&year=2026&period=3',
+    )
+    const res = await GET(req, { params: Promise.resolve({}) })
+    expect(res.status).not.toBe(404)
+    expect(res.status).toBeGreaterThanOrEqual(500)
+    expect(calculateVatDeclaration).not.toHaveBeenCalled()
   })
 
   it('happy path: returns a PDF attachment', async () => {

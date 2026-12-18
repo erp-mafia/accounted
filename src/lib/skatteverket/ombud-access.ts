@@ -41,7 +41,10 @@ export async function isSkatteverketOmbudEnabled(): Promise<boolean> {
   if (!check) return false
   try {
     return await check()
-  } catch {
+  } catch (err) {
+    log.warn('ombud enabled lookup failed; the BankID login is offered', {
+      error: err instanceof Error ? err.message : String(err),
+    })
     return false
   }
 }

@@ -171,6 +171,7 @@ export async function describeAttestBatch(
   const companyId = batch.company_id
   const attesterId = batch.attester_user_id
   const ids = batch.invoice_ids
+  // read-error-ignored: the company's name on the page only; unread, a neutral name stands in
   const [{ policy, projects }, limits, members, { data: settingsRow, error: settingsError }, { data: companyRow }, { data: invoiceRows, error: invoiceError }, attestations] =
     await Promise.all([
       loadAttestPolicyWithProjects(service, companyId, ids),

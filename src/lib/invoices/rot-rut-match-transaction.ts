@@ -75,9 +75,11 @@ export async function matchTransactionToRotRutPayout(
     )
     .eq('id', params.transactionId)
     .eq('company_id', companyId)
-    .single()
+    .maybeSingle()
 
-  if (fetchTxError || !transactionRow) {
+  // Unread is not "no such transaction": nothing is known about the row.
+  if (fetchTxError && fetchTxError.code !== '22P02') return { ok: false, kind: 'code', code: 'BANK_ROW_READ_FAILED' }
+  if (!transactionRow) {
     return { ok: false, kind: 'code', code: 'TX_CATEGORIZE_TX_NOT_FOUND' }
   }
   const transaction = transactionRow as GatedBankRow & {

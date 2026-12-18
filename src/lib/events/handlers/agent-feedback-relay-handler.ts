@@ -91,6 +91,7 @@ export async function relayAgentFeedback(feedback: AgentFeedback): Promise<void>
   const email = await getEmailService()
   if (!email.isConfigured()) return
   const service = createServiceClientNoCookies()
+  // read-error-ignored: the company name only labels the support mail, which falls back to the company id and names it in its facts either way
   const [{ data: userData, error: userError }, { data: company }] = await Promise.all([
     service.auth.admin.getUserById(feedback.userId),
     service.from('companies').select('name').eq('id', feedback.companyId).maybeSingle(),

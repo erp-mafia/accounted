@@ -174,6 +174,14 @@ describe('POST /api/webshop-orders/[id]/mark-booked', () => {
     expect(findCall('webshop_orders', 'update')).toBeUndefined()
   })
 
+  it('marks nothing when the open-twin check cannot be read', async () => {
+    enqueue({ data: makeOrderRow({ legacy_transaction_id: 'txn-1' }) })
+    enqueue({ data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } })
+    const { status } = await parseJsonResponse(await postMark())
+    expect(status).toBeGreaterThanOrEqual(500)
+    expect(findCall('webshop_orders', 'update')).toBeUndefined()
+  })
+
   it('marks when the legacy feed transaction is not open work: ignored or booked, no open twin remains', async () => {
     enqueue({ data: makeOrderRow({ legacy_transaction_id: 'txn-1' }) })
     enqueue({ data: null }) // open_bank_rows leaves it out

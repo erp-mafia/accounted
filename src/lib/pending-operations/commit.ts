@@ -181,7 +181,7 @@ import { registerRefusalMessageSv } from '@/lib/salary/register-locks'
 import { recordVoucherWarningsAcknowledged, runVoucherWarningsGuard } from '@/lib/bookkeeping/voucher-warnings-guard'
 import { foreignSellerVoucherWarnings } from '@/lib/vat/voucher-foreign-seller-warning'
 import { linkOpenBankRowsToCorrectedVoucher, linkOpenBankRowsToVoucher } from '@/lib/reconciliation/voucher-bank-link'
-import { classifyError, isPeriodLockRefusal } from '@/lib/errors/get-structured-error'
+import { classifyError, isPeriodLockRefusal, isTransientFailure } from '@/lib/errors/get-structured-error'
 import { requiresWebApproval, webOnlyRefusalCode } from '@/lib/pending-operations/risk-tiers'
 import { bookingReviewLimitCovers } from '@/lib/booking-review/operation-gate'
 import { stagedBookingReview } from '@/lib/pending-operations/staged-booking-review'
@@ -496,6 +496,21 @@ async function loadBookingContext(
 /** A read that failed while an invoice was built, before anything was written: the proposal stays pending. */
 function invoiceBuildReadFailure(error: unknown, companyId: string): ExecutorResult {
   log.error('invoice build read failed; the proposal stays pending', toError(error), { companyId })
+  return {
+    error: getErrorEntry('TRANSIENT_ERROR')?.message_sv ?? 'Tillfälligt fel: försök igen om en stund.',
+    errorCode: 'TRANSIENT_ERROR',
+    status: 503,
+    returnToPending: true,
+  }
+}
+
+/**
+ * A read before any write failed: it says nothing about whether the row is
+ * there, so it is not answered as "not found" (a 404 rejects the proposal and
+ * tells the agent the row is gone). The proposal stays pending.
+ */
+function readFailureKeepsPending(error: unknown, companyId: string, read: string): ExecutorResult {
+  log.error('executor read failed before any write; the proposal stays pending', toError(error), { companyId, read })
   return {
     error: getErrorEntry('TRANSIENT_ERROR')?.message_sv ?? 'Tillfälligt fel: försök igen om en stund.',
     errorCode: 'TRANSIENT_ERROR',
@@ -1222,7 +1237,15 @@ async function commitIgnoreTransaction(
       if (!result) return { error: 'Skattekontot finns inte för företaget.', status: 404 }
       return { data: { skattekonto_transaction_id: result.external_id, is_ignored: result.is_ignored } }
     } catch (err) {
-      if (!(err instanceof SkattekontoLinkError)) throw err
+      if (!(err instanceof SkattekontoLinkError)) {
+        // A failed read of the row changed nothing: the proposal stays
+        // pending instead of being used up. (A failed update is
+        // SkattekontoLinkError LINK_RACE, rethrown below.)
+        if (isTransientFailure(err, err instanceof Error ? err.message : String(err))) {
+          return readFailureKeepsPending(err, companyId, 'skattekonto_transactions')
+        }
+        throw err
+      }
       if (err.code === 'TRANSACTION_NOT_FOUND') {
         return { error: err.message, errorCode: 'NOT_FOUND', status: 404 }
       }
@@ -1605,6 +1628,7 @@ async function commitCreateInvoiceFromSalesOrder(
 
   // Same event the direct create_invoice executor emits, so extension
   // handlers (webhooks, digests) see order-born drafts too.
+  // read-error-ignored: only enriches the event payload; unread, the event carries the draft row the service returned
   const { data: completeInvoice } = await supabase
     .from('invoices')
     .select('*, customer:customers(*), items:invoice_items(*)')
@@ -2202,9 +2226,10 @@ async function commitCreateInvoice(
 ): Promise<ExecutorResult> {
   const customerId = typeof params.customer_id === 'string' ? params.customer_id : ''
   const { data: customer, error: customerError } = await supabase
-    .from('customers').select('*').eq('id', customerId).eq('company_id', companyId).single()
+    .from('customers').select('*').eq('id', customerId).eq('company_id', companyId).maybeSingle()
 
-  if (customerError || !customer) {
+  if (customerError && customerError.code !== '22P02') return readFailureKeepsPending(customerError, companyId, 'customers')
+  if (!customer) {
     return { error: 'Customer not found: they may have been deleted.', status: 404 }
   }
 
@@ -2319,6 +2344,7 @@ async function commitCreateInvoice(
   // invoice.created is for real invoices only: a quote is an offer, not a
   // claim, and has no downstream consumer obligation (v1 route parity).
   if (!isQuote) {
+    // read-error-ignored: feeds only the post-commit invoice.created notice; the draft is written and the answer does not depend on it
     const { data: completeInvoice } = await supabase
       .from('invoices')
       .select('*, customer:customers(*), items:invoice_items(*)')
@@ -2483,7 +2509,7 @@ async function commitUpdateInvoice(
     .eq('company_id', companyId)
     .maybeSingle()
 
-  if (fetchError) return { error: fetchError.message, status: 500 }
+  if (fetchError && fetchError.code !== '22P02') return readFailureKeepsPending(fetchError, companyId, 'invoices')
   if (!existing) return { error: 'Invoice not found: it may have been deleted.', status: 404 }
 
   if (!isEditableInvoiceDraft(existing)) {
@@ -2500,9 +2526,10 @@ async function commitUpdateInvoice(
     .select('*')
     .eq('id', existing.customer_id)
     .eq('company_id', companyId)
-    .single()
+    .maybeSingle()
 
-  if (customerError || !customer) {
+  if (customerError && customerError.code !== '22P02') return readFailureKeepsPending(customerError, companyId, 'customers')
+  if (!customer) {
     return { error: 'Customer not found: they may have been deleted.', status: 404 }
   }
 
@@ -2676,9 +2703,10 @@ async function commitMarkInvoicePaid(
     .select('*, customer:customers(*), items:invoice_items(*)')
     .eq('id', invoiceId)
     .eq('company_id', companyId)
-    .single()
+    .maybeSingle()
 
-  if (invoiceError || !invoice) return { error: 'Invoice not found', status: 404 }
+  if (invoiceError && invoiceError.code !== '22P02') return readFailureKeepsPending(invoiceError, companyId, 'invoices')
+  if (!invoice) return { error: 'Invoice not found', status: 404 }
   // A kreditfaktura: the refund paid back to the customer (Dr 1510 / Cr bank).
   if (invoice.credited_invoice_id) {
     return commitCreditNoteRefund(supabase, userId, companyId, invoice as Invoice, paymentDate, params.allow_duplicate === true, paymentAccount)
@@ -3191,9 +3219,10 @@ async function commitSendInvoice(
     .select('*, customer:customers(*), items:invoice_items(*)')
     .eq('id', invoiceId)
     .eq('company_id', companyId)
-    .single()
+    .maybeSingle()
 
-  if (invoiceError || !invoice) return { error: 'Invoice not found', status: 404 }
+  if (invoiceError && invoiceError.code !== '22P02') return readFailureKeepsPending(invoiceError, companyId, 'invoices')
+  if (!invoice) return { error: 'Invoice not found', status: 404 }
   // Priced at dispatch for a key's ceiling: the invoice goes out at that SEK
   // amount or less. One edited since, or whose amount in kronor is no longer
   // known, is not sent; it stays a draft for a person (403: nothing written).
@@ -3698,9 +3727,10 @@ async function commitMarkInvoiceSent(
     .select('*, customer:customers(*), items:invoice_items(*)')
     .eq('id', invoiceId)
     .eq('company_id', companyId)
-    .single()
+    .maybeSingle()
 
-  if (invoiceError || !invoice) return { error: 'Invoice not found', status: 404 }
+  if (invoiceError && invoiceError.code !== '22P02') return readFailureKeepsPending(invoiceError, companyId, 'invoices')
+  if (!invoice) return { error: 'Invoice not found', status: 404 }
   if (isCreditNoteDocument(invoice)) return creditNoteSendRefusal(invoice)
   if (invoice.status !== 'draft') return { error: 'Only draft invoices can be marked as sent', status: 409 }
   // Before the number below is taken (crm#263): the draft stays deletable.
@@ -3933,12 +3963,14 @@ async function commitLinkInvoiceVoucher(
 
   // Only a faktura carries a receivable to settle (parity with the dashboard
   // link route and the match executors); the RPC validates status only.
-  const { data: docRow } = await supabase
+  const { data: docRow, error: docError } = await supabase
     .from('invoices')
     .select('document_type')
     .eq('id', invoiceId)
     .eq('company_id', companyId)
     .maybeSingle()
+  // Unread, a credit note or a quote would pass as a faktura and be settled.
+  if (docError) return { error: docError.message, status: 500 }
   const docType = (docRow as { document_type?: string | null } | null)?.document_type
   if (docType && docType !== 'invoice') {
     const entry = getErrorEntry('MATCH_INVOICE_NOT_INVOICE_TYPE')
@@ -4387,7 +4419,7 @@ async function commitPostKontantmetodCutoff(
     return { error: 'Invalid staged kontantmetod cut-off parameters', status: 400 }
   }
 
-  const [{ data: period }, { data: settings }] = await Promise.all([
+  const [{ data: period, error: periodError }, { data: settings, error: settingsError }] = await Promise.all([
     supabase
       .from('fiscal_periods')
       .select('id, period_start, period_end, is_closed, locked_at')
@@ -4401,6 +4433,8 @@ async function commitPostKontantmetodCutoff(
       .maybeSingle(),
   ])
 
+  const readError = periodError ?? settingsError
+  if (readError) return { error: readError.message, status: 500 }
   if (!period) return { error: 'Fiscal period not found', status: 404 }
   if (period.is_closed || period.locked_at) {
     return { error: 'Räkenskapsperioden är stängd eller låst', status: 409 }
@@ -5438,7 +5472,8 @@ async function commitCreateVoucher(
       .eq('id', fiscalPeriodId)
       .eq('company_id', companyId)
       .maybeSingle()
-    if (periodErr || !period) {
+    if (periodErr && periodErr.code !== '22P02') return readFailureKeepsPending(periodErr, companyId, 'fiscal_periods')
+    if (!period) {
       return { error: 'Räkenskapsperioden hittades inte.', status: 404 }
     }
     if (entryDate !== period.period_start) {
@@ -5778,7 +5813,8 @@ async function commitCorrectEntry(
     lines: Array<{ account_number: string; debit_amount: number | string; credit_amount: number | string }> | null
   } | null
 
-  if (origErr || !original) {
+  if (origErr && origErr.code !== '22P02') return readFailureKeepsPending(origErr, companyId, 'journal_entries')
+  if (!original) {
     return { error: 'Verifikationen hittades inte.', status: 404 }
   }
   if (original.status !== 'posted') {
@@ -5893,7 +5929,8 @@ async function commitReverseEntry(
     .eq('company_id', companyId)
     .maybeSingle()
 
-  if (origErr || !original) {
+  if (origErr && origErr.code !== '22P02') return readFailureKeepsPending(origErr, companyId, 'journal_entries')
+  if (!original) {
     return { error: 'Verifikationen hittades inte.', status: 404 }
   }
   if (original.status !== 'posted') {

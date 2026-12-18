@@ -74,7 +74,7 @@ export function FilingStep() {
   const locale = useLocale() as ErrorLocale
   const { toast } = useToast()
   const { formatDateLong } = useFormat()
-  const { periodId, report, compliance, issues, lockingVersion, canWrite, lockedTitle, goTo, reload } = useAnnualReportFlow()
+  const { periodId, report, compliance, issues, lockingVersion, canWrite, lockedTitle, sendsReturn, goTo, reload } = useAnnualReportFlow()
   const base = `/api/bookkeeping/fiscal-periods/${periodId}/arsredovisning`
   const fb = report.forvaltningsberattelse
   const periodEnd = report.fiscal_period.period_end
@@ -241,7 +241,7 @@ export function FilingStep() {
 
   const ink2Row = ink2 !== null && ink2 !== 'failed' ? ink2.row : null
   const [markingInk2, setMarkingInk2] = React.useState(false)
-  // The uploaded files are an utkast until they are signed on Mina sidor, so
+  // What is uploaded or sent is an utkast until it is signed on Mina sidor, so
   // ticking the deadline off asks first whether the return is signed.
   const [confirmInk2Open, setConfirmInk2Open] = React.useState(false)
   const markInk2 = async (completed: boolean) => {
@@ -604,7 +604,7 @@ export function FilingStep() {
   } else {
     ink2Body = (
       <div className="space-y-4">
-        <p className="max-w-[560px] text-[13px] leading-5 text-pretty text-foreground/80">{t('filing.ink2_body')}</p>
+        <p className="max-w-[560px] text-[13px] leading-5 text-pretty text-foreground/80">{sendsReturn ? t('filing.ink2_body_send') : t('filing.ink2_body')}</p>
         {ink2 === 'failed' ? (
           <AttnLine
             tone="info"
@@ -733,7 +733,7 @@ export function FilingStep() {
             onToggle={() => toggle('ink2')}
             glyph={ink2Done ? 'done' : 'empty'}
             title={t('filing.ink2_title')}
-            sub={ink2Row ? t('filing.due', { date: formatDateLong(ink2Row.due_date) }) : t('filing.ink2_sub_no_deadline')}
+            sub={ink2Row ? t('filing.due', { date: formatDateLong(ink2Row.due_date) }) : sendsReturn ? t('filing.ink2_sub_no_deadline_send') : t('filing.ink2_sub_no_deadline')}
             badge={ink2Badge}
           >
             {ink2Body}

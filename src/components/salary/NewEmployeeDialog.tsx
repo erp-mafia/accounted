@@ -460,7 +460,7 @@ function NewEmployeeForm({ onCreated, onCancel }: { onCreated: () => void; onCan
             </Field>
             {salaryType === 'monthly' ? (
               <Field label="Månadslön (brutto)" htmlFor="monthly_salary" required>
-                <Input id="monthly_salary" name="monthly_salary" type="number" step="1" min="1" required />
+                <Input id="monthly_salary" name="monthly_salary" type="number" step="0.01" min="1" required />
               </Field>
             ) : (
               <Field label="Timlön (SEK)" htmlFor="hourly_rate" required>

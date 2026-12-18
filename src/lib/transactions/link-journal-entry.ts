@@ -54,6 +54,7 @@ import {
 import { createLogger } from '@/lib/logger'
 import { learnFromBankLink } from '@/lib/transactions/link-learning'
 import { conflictCode } from '@/lib/errors/structured-errors'
+import { dbError } from '@/lib/errors/db-error'
 import { isLockNotAvailable } from '@/lib/supabase/retry-while-locked'
 import type { Invoice, Transaction } from '@/types'
 import { getActor } from '@/lib/bookkeeping/actor-context'
@@ -161,6 +162,12 @@ function linkRefusal(
   switch (prepared.code) {
     case 'TRANSACTION_NOT_FOUND':
       return { ok: false, code: 'TX_CATEGORIZE_TX_NOT_FOUND' }
+    // A read behind the link (the bank account, the verifikat's lines or
+    // links) failed before anything was written: no answer about the pair,
+    // so the same link is tried again (an approval stays pending), never a
+    // changed settlement.
+    case 'WRITE_FAILED':
+      return { ok: false, code: 'TRANSIENT_ERROR' }
     case 'TRANSACTION_ALREADY_LINKED':
       return {
         ok: false,
@@ -302,9 +309,14 @@ export async function linkTransactionToJournalEntry(
       )
       .eq('id', invoiceId)
       .eq('company_id', companyId)
-      .single()
+      .maybeSingle()
 
-    if (fetchInvError || !invoiceRow) {
+    if (fetchInvError && fetchInvError.code !== '22P02') {
+      // Read before anything is written: retried, not answered as a missing invoice.
+      log.error('link: invoice read failed', dbError(fetchInvError, 'invoice read'), { invoiceId })
+      return { ok: false, code: 'TRANSIENT_ERROR' }
+    }
+    if (!invoiceRow) {
       return { ok: false, code: 'LINK_TX_INVOICE_NOT_FOUND' }
     }
 
@@ -678,12 +690,17 @@ export async function linkTransactionToJournalEntry(
     // it is re-read on this transition only. Same-currency only (guarded
     // above), so the applied amount is in the invoice currency.
     if (newStatus === 'paid') {
-      const { data: committedInvoice } = await supabase
+      const { data: committedInvoice, error: committedError } = await supabase
         .from('invoices')
         .select('*')
         .eq('id', invoiceId)
         .eq('company_id', companyId)
         .maybeSingle()
+      // The link has committed, so invoice.paid still goes out, on the narrow
+      // row; said, since a subscriber may miss a column it needs.
+      if (committedError) {
+        log.warn('committed invoice re-read failed; invoice.paid carries the narrow row', { invoiceId, error: committedError.message })
+      }
       await emitInvoicePaidIfSettled({
         newStatus,
         invoice: (committedInvoice as Invoice | null) ?? settledInvoice,

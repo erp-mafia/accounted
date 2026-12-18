@@ -10,13 +10,16 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
 const mockGetConnection = vi.fn()
+const mockGetConnectionOrThrow = vi.fn()
 const mockKeepRowsOnCurrentOrgNumber = vi.fn()
 vi.mock('../lib/connection-store', async (importOriginal) => {
   const actual = (await importOriginal()) as Record<string, unknown>
   return {
     ...actual,
     getConnection: (...a: unknown[]) => mockGetConnection(...a),
+    getConnectionOrThrow: (...a: unknown[]) => mockGetConnectionOrThrow(...a),
     keepRowsOnCurrentOrgNumber: (...a: unknown[]) => mockKeepRowsOnCurrentOrgNumber(...a),
+    keepRowsOnCurrentOrgNumberOrThrow: (...a: unknown[]) => mockKeepRowsOnCurrentOrgNumber(...a),
   }
 })
 
@@ -36,7 +39,9 @@ import {
   resolveUserReadAuth,
   hasVerifiedGrant,
   hasOmbudReadAccess,
+  hasOmbudReadAccessOrThrow,
   findCompanyTokenUser,
+  findCompanyTokenUserOrThrow,
 } from '../lib/resolve-auth'
 import type { SupabaseClient } from '@supabase/supabase-js'
 
@@ -257,6 +262,15 @@ describe('resolveReadAuth: two members of the same company (#1673)', () => {
     expect(result).toMatchObject({ ok: true, tokenUserId: B })
   })
 
+  it('goes on to the next connection when Skatteverket has refused the newest one, and ends when all are refused', async () => {
+    const supabase = makeSupabase([
+      { user_id: B, status: 'active', created_at: NEWER },
+      { user_id: A, status: 'active', created_at: OLDER },
+    ])
+    expect(await resolveUserReadAuth(supabase, 'company-1', { exceptUserIds: [B] })).toMatchObject({ ok: true, tokenUserId: A })
+    expect(await resolveUserReadAuth(supabase, 'company-1', { exceptUserIds: [B, A] })).toEqual({ ok: false, reason: 'no_token' })
+  })
+
   it('a dead own row does not shadow another member\'s live token', async () => {
     const supabase = makeSupabase([
       { user_id: B, status: 'needs_reconsent', created_at: NEWER },
@@ -368,6 +382,16 @@ describe('findCompanyTokenUser: a member who left the company', () => {
     })
   })
 
+  it('the OrThrow form throws on a failed token or membership read; null still means nobody connected', async () => {
+    await expect(
+      findCompanyTokenUserOrThrow(makeSupabase(null, { error: { message: 'statement timeout' } }), 'company-1'),
+    ).rejects.toThrow(/statement timeout/)
+    await expect(
+      findCompanyTokenUserOrThrow(makeSupabase(ROWS, { membersError: { message: 'boom' } }), 'company-1'),
+    ).rejects.toThrow()
+    expect(await findCompanyTokenUserOrThrow(makeSupabase(null), 'company-1')).toBeNull()
+  })
+
   it('a company without token rows never reads its members', async () => {
     const supabase = makeSupabase(null)
     expect(await findCompanyTokenUser(supabase, 'company-1')).toBeNull()
@@ -422,5 +446,15 @@ describe('hasOmbudReadAccess', () => {
 
     mockGetConnection.mockResolvedValue({ ...GRANTED_CONNECTION, lasombud_status: 'denied', status: 'partial' })
     expect(await hasOmbudReadAccess('company-1')).toBe(false)
+  })
+
+  it('the OrThrow form throws on a failed connection read instead of answering no grant', async () => {
+    mockMode.mockReturnValue('on')
+    mockConfigured.mockReturnValue(true)
+    mockGetConnectionOrThrow.mockRejectedValue(new Error('skatteverket_company_connections read failed: timeout'))
+    await expect(hasOmbudReadAccessOrThrow('company-1')).rejects.toThrow(/read failed/)
+
+    mockGetConnectionOrThrow.mockResolvedValue(GRANTED_CONNECTION)
+    expect(await hasOmbudReadAccessOrThrow('company-1')).toBe(true)
   })
 })

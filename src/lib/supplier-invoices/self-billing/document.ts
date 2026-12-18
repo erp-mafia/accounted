@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { dbError } from '@/lib/errors/db-error'
 import type { SelfBillingPdfItem } from './pdf-template'
 import { renderSelfBillingPdfBuffer, selfBillingPdfFilename } from './render'
 import { readSelfBillingSnapshot } from './snapshot'
@@ -29,7 +30,9 @@ export async function renderStoredSelfBillingPdf(
     .eq('id', supplierInvoiceId)
     .eq('company_id', companyId)
     .maybeSingle()
-  if (error || !row) return { ok: false, code: 'SI_NOT_FOUND' }
+  // The doors catch a throw as the document being unavailable: not as "no such invoice".
+  if (error) throw dbError(error, 'Failed to read the self-billing invoice')
+  if (!row) return { ok: false, code: 'SI_NOT_FOUND' }
   const invoice = row as unknown as {
     supplier_invoice_number: string | null
     invoice_date: string
@@ -48,6 +51,7 @@ export async function renderStoredSelfBillingPdf(
   const snapshot = readSelfBillingSnapshot(invoice.self_billing_snapshot)
   if (!snapshot) return { ok: false, code: 'SI_SELF_BILL_DOCUMENT_UNAVAILABLE' }
 
+  // read-error-ignored: the document's colours and logo only; its content comes from the invoice and its frozen snapshot
   const { data: settings } = await supabase
     .from('company_settings')
     .select('invoice_primary_color, invoice_accent_color, logo_url, invoice_show_logo')

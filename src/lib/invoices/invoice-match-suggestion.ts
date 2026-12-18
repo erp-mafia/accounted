@@ -16,6 +16,7 @@
  * code (TX_CATEGORIZE_SUGGEST_SI_MATCH / TX_CATEGORIZE_SUGGEST_CI_MATCH) and
  * honour the same override. Read-only: safe on a dry-run.
  */
+import { dbError } from '@/lib/errors/db-error'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import {
   DUPLICATE_AMOUNT_TOLERANCE_PCT,
@@ -92,6 +93,7 @@ export type InvoiceMatchSuggestion =
 /**
  * Returns the suggestion the caller must refuse with (the structured-error
  * code plus its `details`), or null when the categorization may proceed.
+ * Throws when a read fails: an unread candidate set is no "nothing matches".
  */
 export async function findInvoiceMatchSuggestion(
   supabase: SupabaseClient,
@@ -186,12 +188,15 @@ export async function findInvoiceMatchSuggestion(
     let supplierIds: string[] = []
     if (transaction.merchant_name) {
       const escapedMerchant = escapeLikePattern(transaction.merchant_name)
-      const { data: matchedSuppliers } = await supabase
+      const { data: matchedSuppliers, error: suppliersError } = await supabase
         .from('suppliers')
         .select('id')
         .eq('company_id', companyId)
         .ilike('name', `%${escapedMerchant}%`)
         .limit(10)
+      // A failed read is no answer on whether an open invoice covers the
+      // payment: let it through and the payment may be booked a second time.
+      if (suppliersError) throw dbError(suppliersError, 'suppliers for the invoice match')
       supplierIds = ((matchedSuppliers || []) as Array<{ id: string }>).map((s) => s.id)
     }
 
@@ -241,6 +246,7 @@ export async function findInvoiceMatchSuggestion(
 
       const byId = new Map<string, SupplierCandidateRow>()
       for (const res of sweepResults) {
+        if (res.error) throw dbError(res.error, 'open supplier invoices for the invoice match')
         for (const row of (res.data ?? []) as unknown as SupplierCandidateRow[]) {
           if (!byId.has(row.id)) byId.set(row.id, row)
         }
@@ -301,12 +307,13 @@ export async function findInvoiceMatchSuggestion(
     const collected = new Set<string>()
     for (const term of searchTerms) {
       const escaped = escapeLikePattern(term)
-      const { data: matched } = await supabase
+      const { data: matched, error: customersError } = await supabase
         .from('customers')
         .select('id')
         .eq('company_id', companyId)
         .ilike('name', `%${escaped}%`)
         .limit(10)
+      if (customersError) throw dbError(customersError, 'customers for the invoice match')
       for (const c of (matched ?? []) as Array<{ id: string }>) collected.add(c.id)
     }
     customerIds = Array.from(collected)
@@ -367,6 +374,7 @@ export async function findInvoiceMatchSuggestion(
         ),
       )
       for (const res of sweepResults) {
+        if (res.error) throw dbError(res.error, 'open invoices for the invoice match')
         for (const row of (res.data ?? []) as unknown as CandidateRow[]) {
           if (!comparable(row)) continue
           if (!openInvoiceCandidates.some((existing) => existing.id === row.id)) {
@@ -403,6 +411,9 @@ export async function findInvoiceMatchSuggestion(
             .limit(20),
         ),
       )
+      for (const res of refSweepResults) {
+        if (res.error) throw dbError(res.error, 'open invoices named by the reference')
+      }
       const refRows = refSweepResults.flatMap((res) => (res.data ?? []) as unknown as CandidateRow[]).filter(comparable)
       namedByReference = new Set(
         invoicesNamedByReference([...openInvoiceCandidates, ...refRows], normalizedTxRef).map((row) => row.id),

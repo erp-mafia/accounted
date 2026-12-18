@@ -156,6 +156,7 @@ function everyField(start: string, end: string): INK2Declaration {
     breakdown: {} as INK2Declaration['breakdown'],
     totals: { totalAssets: 0, totalEquityLiabilities: 0, operatingResult: 0, aretsResultat: 0 },
     resultWithOre: 0,
+    resultNotInEquity: 0,
     companyInfo: {
       companyName: 'Testbolaget AB',
       entityType: 'aktiebolag',

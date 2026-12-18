@@ -44,6 +44,15 @@ function failed(error: unknown): Failure {
   return { ok: false, code: 'UNKNOWN_ERROR', error }
 }
 
+/**
+ * The row's read failed: an id that is no uuid (22P02) matches no row and is
+ * not found, as before; any other failure is the read's own error, never
+ * "not found".
+ */
+function rowReadFailure(error: { code?: string | null }): Failure {
+  return error.code === '22P02' ? TX_NOT_FOUND : failed(error)
+}
+
 // ---------------------------------------------------------------------------
 // Delete
 // ---------------------------------------------------------------------------
@@ -72,8 +81,9 @@ export async function deleteTransaction(
     .select('id, journal_entry_id, bank_connection_id, import_source')
     .eq('id', transactionId)
     .eq('company_id', companyId)
-    .single()
-  if (fetchError || !transaction) return TX_NOT_FOUND
+    .maybeSingle()
+  if (fetchError) return rowReadFailure(fetchError)
+  if (!transaction) return TX_NOT_FOUND
 
   const row = transaction as {
     id: string
@@ -225,8 +235,9 @@ export async function updateTransaction(
     .select('id, description, original_description, currency, cash_account_id, journal_entry_id, invoice_id, supplier_invoice_id, external_id, cash_accounts(kind)')
     .eq('id', transactionId)
     .eq('company_id', companyId)
-    .single()
-  if (fetchError || !fetched) return TX_NOT_FOUND
+    .maybeSingle()
+  if (fetchError) return rowReadFailure(fetchError)
+  if (!fetched) return TX_NOT_FOUND
 
   const transaction = fetched as {
     id: string
@@ -430,8 +441,9 @@ export async function refreshTransactionExchangeRate(
     .select('*')
     .eq('id', transactionId)
     .eq('company_id', companyId)
-    .single()
-  if (fetchError || !fetched) return TX_NOT_FOUND
+    .maybeSingle()
+  if (fetchError) return rowReadFailure(fetchError)
+  if (!fetched) return TX_NOT_FOUND
 
   const transaction = fetched as Record<string, unknown> & {
     id: string

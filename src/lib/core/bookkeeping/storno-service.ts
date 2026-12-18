@@ -431,9 +431,11 @@ export async function correctEntry(
       .select('*, lines:journal_entry_lines(*)')
       .eq('id', originalEntryId)
       .eq('company_id', companyId)
-      .single()
+      .maybeSingle()
 
-    if (fetchError || !data) {
+    // A failed read is not "no such verifikat": the database error, retried.
+    if (fetchError && fetchError.code !== '22P02') throw new BookkeepingDatabaseError('fetch_committed_entry', fetchError.message, fetchError.code)
+    if (!data) {
       throw new JournalEntryNotFoundError()
     }
     original = data as OriginalWithLines
@@ -559,8 +561,9 @@ export async function correctEntry(
       .select('name, period_start, period_end')
       .eq('id', correctedPeriodId)
       .eq('company_id', companyId)
-      .single()
-    if (targetErr || !targetPeriod) {
+      .maybeSingle()
+    if (targetErr && targetErr.code !== '22P02') throw new BookkeepingDatabaseError('load_open_periods', targetErr.message, targetErr.code)
+    if (!targetPeriod) {
       throw new FiscalPeriodNotFoundError()
     }
     if (correctedDate < targetPeriod.period_start || correctedDate > targetPeriod.period_end) {
@@ -591,12 +594,17 @@ export async function correctEntry(
   // deactivated accounts fail fast with nothing written.
   const accountNumbers = [...new Set(correctedLines.map((l) => l.account_number))]
   const resolveActiveAccountIds = async (): Promise<Map<string, string>> => {
-    const { data: accounts } = await supabase
+    const { data: accounts, error: accountsError } = await supabase
       .from('chart_of_accounts')
       .select('id, account_number')
       .eq('company_id', companyId)
       .eq('is_active', true)
       .in('account_number', accountNumbers)
+    // A failed read is not a chart without these accounts: that would seed
+    // accounts and refuse the correction for the wrong reason.
+    if (accountsError) {
+      throw new BookkeepingDatabaseError('resolve_account_ids', accountsError.message, accountsError.code)
+    }
     const map = new Map<string, string>()
     for (const account of accounts || []) {
       map.set(account.account_number, account.id)
@@ -864,6 +872,7 @@ export async function correctEntry(
       // what an ambiguous CAS error that did land looks like. Then the chain is
       // complete (original reversed, reversal and replacement posted) and this
       // is a successful correction.
+      // read-error-ignored: a failed read falls into the refusal below, which invites no retry; after these writes a retryable error could post a second correction
       const { data: originalNow } = await supabase
         .from('journal_entries')
         .select('status, reversed_by_id')
@@ -924,12 +933,16 @@ export async function correctEntry(
   }
 
   // ===== Step 3: Fetch complete entries =====
+  // Both verifikat are posted by now: a stop on a failed read here would
+  // answer a correction that stands as failed and invite a second one.
+  // read-error-ignored: the correction is already posted; an error would invite a retry, so the storno as reverseEntry answered it stands in
   const { data: finalReversal } = await supabase
     .from('journal_entries')
     .select('*, lines:journal_entry_lines(*)')
     .eq('id', reversalEntry.id)
     .single()
 
+  // read-error-ignored: the correction is already posted; an error would invite a retry, so the correction as it was posted stands in
   const { data: finalCorrected } = await supabase
     .from('journal_entries')
     .select('*, lines:journal_entry_lines(*)')
@@ -937,8 +950,8 @@ export async function correctEntry(
     .single()
 
   const result = {
-    reversal: finalReversal as JournalEntry,
-    corrected: finalCorrected as JournalEntry,
+    reversal: (finalReversal ?? reversalEntry) as JournalEntry,
+    corrected: (finalCorrected ?? correctedEntry) as JournalEntry,
     ...(transactionRelinkError ? { transactionRelinkError } : {}),
     ...(documentRelinkError ? { documentRelinkError } : {}),
     ...(recordRelinkError ? { recordRelinkError } : {}),
@@ -1010,9 +1023,10 @@ export async function recordateEntry(
     .select('*, lines:journal_entry_lines(*)')
     .eq('id', originalEntryId)
     .eq('company_id', companyId)
-    .single()
+    .maybeSingle()
 
-  if (fetchError || !found) {
+  if (fetchError && fetchError.code !== '22P02') throw new BookkeepingDatabaseError('fetch_committed_entry', fetchError.message, fetchError.code)
+  if (!found) {
     throw new JournalEntryNotFoundError()
   }
   const original = await withAllLines(supabase, found)

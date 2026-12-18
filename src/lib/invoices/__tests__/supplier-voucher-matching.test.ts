@@ -164,6 +164,13 @@ describe('validateVoucherForSupplierInvoiceLink', () => {
     expect(result).toEqual({ ok: false, code: 'LINK_SI_VOUCHER_INVOICE_FULLY_PAID' })
   })
 
+  it('answers a failed voucher read as LINK_SI_VOUCHER_DB_ERROR, not as a missing voucher', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } })
+    const result = await validateVoucherForSupplierInvoiceLink(supabase as never, 'company-1', setup() as never, 'je-1')
+    expect(result).toMatchObject({ ok: false, code: 'LINK_SI_VOUCHER_DB_ERROR' })
+  })
+
   it('rejects when the voucher is missing', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     const invoice = setup()

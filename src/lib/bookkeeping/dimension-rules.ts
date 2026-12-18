@@ -25,6 +25,7 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { JournalEntrySourceType } from '@/types'
+import { createLogger } from '@/lib/logger'
 import { DIMENSION_RULE_POLICY } from '@/lib/bookkeeping/dimension-rule-policy'
 import {
   MandatoryDimensionMissingError,
@@ -35,6 +36,8 @@ import {
   type DimensionAliasInput,
   type LineDimensions,
 } from './dimension-resolver'
+
+const log = createLogger('bookkeeping/dimension-rules')
 
 export interface AccountDimensionRule {
   account_number: string
@@ -84,7 +87,12 @@ export async function fetchActiveDimensionRules(
       dimension_name: row.dimensions.name,
       value_code: row.dimension_values?.code ?? null,
     }))
-  } catch {
+  } catch (err) {
+    // Fails open by policy (see the module comment), but never silently.
+    log.warn('dimension rules could not be read; booking without them', {
+      companyId,
+      error: err instanceof Error ? err.message : String(err),
+    })
     return null
   }
 }

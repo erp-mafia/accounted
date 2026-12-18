@@ -65,6 +65,7 @@ function defaultStorage(): PrefillStorage | null {
   try {
     return typeof window === 'undefined' ? null : window.sessionStorage
   } catch {
+    // No storage: the prefill is skipped and the plain list shown.
     return null
   }
 }
@@ -118,6 +119,7 @@ export function takeSkvManualPrefill(
     raw = storage.getItem(STORAGE_KEY)
     storage.removeItem(STORAGE_KEY)
   } catch {
+    // Storage refused: no prefill, the caller degrades to the plain list.
     return null
   }
   if (!raw) return null
@@ -125,6 +127,7 @@ export function takeSkvManualPrefill(
   try {
     parsed = JSON.parse(raw)
   } catch {
+    // A corrupt payload: no prefill, the caller degrades to the plain list.
     return null
   }
   const p = parsed as {

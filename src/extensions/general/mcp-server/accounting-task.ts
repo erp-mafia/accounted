@@ -292,6 +292,7 @@ async function loadCompanyName(supabase: SupabaseClient, companyId: string): Pro
     const { data, error } = await supabase.from('companies').select('name').eq('id', companyId).maybeSingle()
     return error ? null : (data?.name as string | null | undefined) ?? null
   } catch {
+    // The name only labels the task; the company id still routes it.
     return null
   }
 }
@@ -307,6 +308,7 @@ async function storedClient(supabase: SupabaseClient, caller: TaskCaller): Promi
     if (error) return null
     return connectedAiClients([{ client: (data?.client as string | null | undefined) ?? null }])[0] ?? null
   } catch {
+    // Unknown client: the task takes Claude's harness, as for a key minted without one.
     return null
   }
 }

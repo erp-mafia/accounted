@@ -64,11 +64,56 @@ describe('INK2 help: what the SRU file does not contain', () => {
   })
 })
 
+describe('INK2 help where the page can send the return to Skatteverket', () => {
+  const helpWhenSending = (locale: 'sv' | 'en') =>
+    visibleText(renderInLocale(createElement(Ink2FilingHelp, { sendsReturn: true }), locale)).join(' ')
+
+  it('names the send step before the SRU files, and says sending is not filing', () => {
+    const text = helpWhenSending('sv')
+    expect(text).toContain('Skicka deklarationen till Skatteverket direkt från sidan')
+    expect(text).toContain('inlämnad först när en behörig företrädare har skrivit under den på Mina sidor')
+    expect(text.indexOf('Skicka deklarationen')).toBeLessThan(text.indexOf('Ladda ner SRU-filerna'))
+    expect(helpWhenSending('en')).toContain('Send the return to Skatteverket straight from the page')
+  })
+
+  it('says what is sent lacks what the file lacks', () => {
+    const text = helpWhenSending('sv')
+    expect(text).toContain('Det här finns varken i SRU-filen eller i underlaget som skickas härifrån')
+    expect(text).toContain('i stället för att skicka den härifrån eller ladda upp filen')
+  })
+
+  it('says nothing about sending where the page cannot', () => {
+    for (const locale of ['sv', 'en'] as const) {
+      expect(helpText(locale)).not.toContain(sv.reports.ink2_help_send)
+      expect(helpText(locale)).not.toContain(en.reports.ink2_help_send)
+      expect(helpText(locale)).not.toContain('skickas härifrån')
+    }
+  })
+})
+
+describe('the INK3 page on how the return is filed', () => {
+  it('says nothing is sent from there only in the sentence shown where the page cannot send', () => {
+    expect(sv.ink3_underlag.filing_note).not.toContain('skickas härifrån')
+    expect(en.ink3_underlag.filing_note).not.toContain('sent from here')
+    expect(sv.ink3_underlag.filing_note_nothing_sent).toContain('Inget skickas härifrån')
+    expect(sv.ink3_underlag.filing_note_send).toContain('skicka deklarationen till Skatteverket')
+  })
+})
+
 describe('INK2 in the year-end filing step', () => {
   it('says the upload is an utkast until it is signed on Mina sidor', () => {
     expect(sv.annualReportFlow.filing.ink2_body).toContain('Det som laddas upp är ett utkast')
     expect(sv.annualReportFlow.filing.ink2_body).toContain('underskriven på Mina sidor hos Skatteverket')
     expect(en.annualReportFlow.filing.ink2_body).toContain('signed on Mina sidor at Skatteverket')
+  })
+
+  it('names both ways where the return can be sent, each an utkast until signed', () => {
+    const { ink2_body_send: body, ink2_body: withoutSending } = sv.annualReportFlow.filing
+    expect(body).toContain('Skicka den till Skatteverket på sidan Inkomstdeklaration')
+    expect(body).toContain('ladda ner SRU-filerna')
+    expect(body).toContain('underskriven på Mina sidor hos Skatteverket')
+    expect(en.annualReportFlow.filing.ink2_body_send).toContain('signed on Mina sidor at Skatteverket')
+    expect(withoutSending).not.toContain('Skicka den')
   })
 
   it('has the question whether the return is signed, in both languages', () => {

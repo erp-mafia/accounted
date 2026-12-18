@@ -41,6 +41,7 @@ beforeEach(() => {
 })
 
 type AttentionResponse = {
+  could_not_read?: { categories: string[]; note: string }
   generated_at: string
   summary: { total_items: number; critical: number; warning: number; info: number }
   categories: Array<{
@@ -111,6 +112,8 @@ describe('Accounted://attention', () => {
     expect(result.generated_at).toMatch(/^\d{4}-\d{2}-\d{2}T/)
     expect(result.summary).toEqual({ total_items: 0, critical: 0, warning: 0, info: 0 })
     expect(result.categories).toEqual([])
+    // Every read answered: nothing is named as unread.
+    expect(result.could_not_read).toBeUndefined()
   })
 
   it('counts supplier approvals with the Att göra definition: a credit note is never one', async () => {
@@ -592,6 +595,53 @@ describe('Accounted://attention', () => {
     expect(result.summary.total_items).toBe(3)
     // Due today is on time: a warning, not overdue.
     expect(result.categories.find((c) => c.key === 'deadlines_upcoming')?.severity).toBe('warning')
+  })
+})
+
+describe('Accounted://attention: a read that fails is named, never shown as nothing to do', () => {
+  const TIMEOUT = { message: 'canceling statement due to statement timeout', code: '57014' }
+
+  it('names the deadline, bank consent, voucher gap and lock categories whose reads failed', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: [] })               // unbookedSamples
+    enqueue({ data: [] })               // overdueRows
+    enqueue({ count: 0 })               // pendingSupplierHead
+    enqueue({ data: null })             // accounting method
+    enqueue({ data: null })             // attest policy
+    enqueue({ data: [] })               // pendingSupplierSamples
+    enqueue({ count: 0 })               // pendingOpsHead
+    enqueue({ data: [] })               // pendingOpsSamples
+    enqueue({ count: 0 })               // unmatchedReceiptsHead
+    enqueue({ data: [] })               // unmatchedReceiptsSamples
+    enqueue({ error: TIMEOUT })         // voucherSeriesRows
+    enqueue({ error: TIMEOUT })         // deadlineRows
+    enqueue({ error: TIMEOUT })         // bankConnRows
+    enqueue({ data: null })             // activePeriodRow
+    enqueue({ error: TIMEOUT })         // companySettingsRow
+    enqueue({ data: [] })               // unlinked-document candidates
+
+    const result = (await attentionResource.read(ctx(supabase))) as AttentionResponse
+
+    expect(result.categories).toEqual([])
+    expect(result.could_not_read?.categories).toEqual(
+      expect.arrayContaining(['voucher_gaps_unexplained', 'deadlines_upcoming', 'bank_consent_expiring', 'period_lock_approaching']),
+    )
+    expect(result.could_not_read?.categories).toHaveLength(4)
+    expect(result.could_not_read?.note).toMatch(/does not mean nothing is outstanding/)
+  })
+
+  it('names the unbooked and overdue categories when their counts fail', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    countUnbooked.mockRejectedValue(new Error('untriaged transaction count failed: timeout'))
+    listOverdue.mockImplementationOnce(() => Promise.reject(new Error('boom')))
+    // No overdue slot: the failing seam reads nothing.
+    enqueue({ data: [] })
+    for (let i = 0; i < 13; i += 1) enqueue({ data: i === 11 || i === 12 ? null : [], count: 0 })
+    enqueue({ data: [] })
+
+    const result = (await attentionResource.read(ctx(supabase))) as AttentionResponse
+
+    expect(result.could_not_read?.categories).toEqual(['unbooked_transactions', 'overdue_invoices'])
   })
 })
 

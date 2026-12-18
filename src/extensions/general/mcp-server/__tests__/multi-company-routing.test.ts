@@ -276,6 +276,13 @@ describe('resolveOperationCompanyId', () => {
     )
   })
 
+  it('answers an operation read that answers an error as retryable, never as an unknown id', async () => {
+    const { client, operations, members } = routingClient({ company_id: OTHER_COMPANY_ID }, member('owner'))
+    operations.maybeSingle.mockResolvedValue({ data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } })
+    await expect(resolveOperationCompanyId(client as never, OPERATION_ID, caller)).rejects.toMatchObject({ code: 'TRANSIENT_ERROR' })
+    expect(members.maybeSingle).not.toHaveBeenCalled()
+  })
+
   it('returns null when the seat gate pauses the person in that company', async () => {
     vi.stubEnv('MULTI_USER_SEAT_GATE', 'true')
     vi.stubEnv('NEXT_PUBLIC_SELF_HOSTED', 'false')
@@ -289,14 +296,19 @@ describe('resolveOperationCompanyId', () => {
     }
   })
 
-  it('returns null for a malformed id, an unknown row or a failing lookup, reading no membership', async () => {
+  it('returns null for a malformed id or an unknown row, reading no membership', async () => {
     const { client, members } = routingClient(null, member('owner'))
     await expect(resolveOperationCompanyId(client as never, 'nope', caller)).resolves.toBeNull()
     await expect(resolveOperationCompanyId(client as never, undefined, caller)).resolves.toBeNull()
     await expect(resolveOperationCompanyId(client as never, OPERATION_ID, caller)).resolves.toBeNull()
     expect(members.maybeSingle).not.toHaveBeenCalled()
-    const throwing = { from: vi.fn(() => { throw new Error('down') }) }
-    await expect(resolveOperationCompanyId(throwing as never, OPERATION_ID, caller)).resolves.toBeNull()
+  })
+
+  it('answers an operation lookup that throws as retryable, never as an unknown id', async () => {
+    const throwing = { from: vi.fn(() => { throw new Error('fetch failed') }) }
+    await expect(resolveOperationCompanyId(throwing as never, OPERATION_ID, caller)).rejects.toMatchObject({
+      code: 'TRANSIENT_ERROR',
+    })
   })
 })
 

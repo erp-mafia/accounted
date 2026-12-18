@@ -55,6 +55,7 @@ import { checkPeriodDuration, isFirstFiscalPeriod } from '@/lib/bookkeeping/vali
 import { fiscalYearLockedToCalendar, resolveCompanyEntityType } from '@/lib/company/entity-type'
 import { resolvePreviousFiscalPeriod } from '@/lib/core/bookkeeping/period-service'
 import { userFacing } from '@/lib/errors/user-facing'
+import { dbError } from '@/lib/errors/db-error'
 import { createLogger } from '@/lib/logger'
 
 const log = createLogger('sie-import')
@@ -151,13 +152,17 @@ export async function checkDuplicateImport(
 ): Promise<SIEImport | null> {
   const fileHash = await calculateFileHash(fileContent)
 
-  const { data } = await whereSieImportInPlace(
+  // A failed read throws: read as "not imported before", the same file would be imported twice.
+  const { data, error } = await whereSieImportInPlace(
     supabase
       .from('sie_imports')
       .select('*')
       .eq('company_id', companyId)
       .eq('file_hash', fileHash),
-  ).single()
+  )
+    .limit(1)
+    .maybeSingle()
+  if (error) throw dbError(error, 'sie_imports read failed')
 
   return data as SIEImport | null
 }
@@ -307,14 +312,17 @@ export async function precheckFiscalPeriod(
   startDate: string,
   endDate: string
 ): Promise<FiscalYearPrecheck> {
-  // Check for an existing period that contains the SIE date range
-  const { data: containing } = await supabase
+  // Check for an existing period that contains the SIE date range. Every read
+  // here throws on failure: a year read as missing or empty would be created
+  // or replaced over the books it holds.
+  const { data: containing, error: containingError } = await supabase
     .from('fiscal_periods')
     .select('id, name, period_start, period_end, is_closed, locked_at, closed_externally, closing_entry_id')
     .eq('company_id', companyId)
     .lte('period_start', startDate)
     .gte('period_end', endDate)
-    .single()
+    .maybeSingle()
+  if (containingError) throw dbError(containingError, 'fiscal_periods read failed')
 
   if (containing) {
     // A closed or locked year would only fail later, inside the atomic
@@ -338,7 +346,7 @@ export async function precheckFiscalPeriod(
     return { verdict: 'match', periodId: containing.id }
   }
 
-  const { data: overlapping } = await supabase
+  const { data: overlapping, error: overlappingError } = await supabase
     .from('fiscal_periods')
     .select('id, period_start, period_end, name, is_closed, locked_at, opening_balances_set')
     .eq('company_id', companyId)
@@ -346,6 +354,7 @@ export async function precheckFiscalPeriod(
     .gte('period_end', startDate)
     .order('period_start', { ascending: false })
     .limit(1)
+  if (overlappingError) throw dbError(overlappingError, 'fiscal_periods read failed')
 
   if (!overlapping || overlapping.length === 0) {
     const invalid = await checkFiscalYearShape(supabase, companyId, startDate, endDate)
@@ -366,12 +375,13 @@ export async function precheckFiscalPeriod(
 
   let hasEntries = true
   if (replaceableGateOpen) {
-    const { data: existingEntries } = await supabase
+    const { data: existingEntries, error: entriesError } = await supabase
       .from('journal_entries')
       .select('id')
       .eq('fiscal_period_id', existing.id)
       .eq('company_id', companyId)
       .limit(1)
+    if (entriesError) throw dbError(entriesError, 'journal_entries read failed')
     hasEntries = (existingEntries?.length ?? 0) > 0
   }
 
@@ -596,7 +606,7 @@ export async function ensureFiscalPeriod(
   // Relink the immediate successor (e.g. when an earlier year is imported after
   // a later one) so the chain holds in both directions. Only a successor that
   // starts the day after this period qualifies (see above).
-  const { data: successors } = await supabase
+  const { data: successors, error: successorsError } = await supabase
     .from('fiscal_periods')
     .select('id, period_start')
     .eq('company_id', companyId)
@@ -604,6 +614,11 @@ export async function ensureFiscalPeriod(
     .neq('id', newPeriod.id)
     .order('period_start', { ascending: true })
     .limit(1)
+  // The year is created: a failure here must not refuse the import (a retry
+  // would meet the year it just made). The successor keeps its old link, logged.
+  if (successorsError) {
+    log.warn('successor fiscal year unreadable after creating a year: not relinked', successorsError, { companyId, newPeriodId: newPeriod.id })
+  }
   if (
     successors &&
     successors.length > 0 &&
@@ -832,7 +847,11 @@ export async function resolveAccumulatingDimensions(
 ): Promise<ReadonlySet<string>> {
   try {
     return await fetchAccumulatingDimensions(supabase, companyId)
-  } catch {
+  } catch (err) {
+    log.warn('accumulating dimensions could not be read; the IB split uses the SIE convention', {
+      companyId,
+      error: err instanceof Error ? err.message : String(err),
+    })
     return SIE_DEFAULT_ACCUMULATING_DIMENSIONS
   }
 }

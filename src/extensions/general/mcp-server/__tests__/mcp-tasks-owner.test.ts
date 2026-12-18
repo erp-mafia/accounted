@@ -89,7 +89,7 @@ function task(
   }
 }
 
-/** mcp_tasks answering from rows: eq, in and gt narrow, single answers one, update changes what matched. */
+/** mcp_tasks answering from rows: eq, in and gt narrow, single and maybeSingle answer one, update changes what matched. */
 function tasksTable(rows: Row[]): TableMockResolver {
   return (chain) => {
     const matched = rows.filter((row) =>
@@ -107,7 +107,9 @@ function tasksTable(rows: Row[]): TableMockResolver {
       return { data: matched, error: null }
     }
     if (chain.some(({ method }) => method === 'single' || method === 'maybeSingle')) {
-      return matched[0] ? { data: matched[0], error: null } : { data: null, error: { code: 'PGRST116', message: 'no rows' } }
+      if (matched[0]) return { data: matched[0], error: null }
+      // .single() answers no row as an error; .maybeSingle() as null.
+      return chain.some(({ method }) => method === 'single') ? { data: null, error: { code: 'PGRST116', message: 'no rows' } } : { data: null, error: null }
     }
     return { data: matched, error: null }
   }
@@ -191,6 +193,21 @@ describe('tasks/get answers only the connection that created the task', () => {
     expect(other.result).toBeUndefined()
     expect(other.error).toEqual(notFound(TASK.otherKeyHome))
     expect((await call('tasks/get', TASK.unknown)).error).toEqual(notFound(TASK.unknown))
+  })
+
+  it('a membership that cannot be read answers an internal error to poll again, not an unknown task', async () => {
+    serviceClientWith([task(TASK.ownHome, HOME, 'key-own', 'completed')])
+    const db = createRowsMockSupabase({})
+    db.setTable('company_members', () => ({ data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } }))
+    db.setTable('mcp_tasks', tasksTable([task(TASK.ownHome, HOME, 'key-own', 'completed')]))
+    mocks.serviceClient = db.supabase
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+
+    const answer = await call('tasks/get', TASK.ownHome)
+
+    expect(answer.result).toBeUndefined()
+    expect(answer.error?.code).toBe(-32603)
   })
 
   it("a pinned connection reads only the pinned company's tasks, its own key's included", async () => {

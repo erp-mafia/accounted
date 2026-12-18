@@ -110,6 +110,15 @@ describe('createExtensionContext', () => {
     expect(result).toBeNull()
   })
 
+  it('settings.get() throws when the read fails, instead of answering as if nothing was stored', async () => {
+    const { supabase, mockResult } = createMockSupabase()
+    mockResult({ data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } })
+
+    const ctx = createExtensionContext(supabase as never, 'user-1', 'company-1', 'test-ext')
+
+    await expect(ctx.settings.get('my-key')).rejects.toThrow(/extension_data get failed for test-ext\/my-key/)
+  })
+
   it('settings.set() upserts into extension_data table', async () => {
     const { supabase, mockResult } = createMockSupabase()
     mockResult({ data: null, error: null })

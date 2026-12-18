@@ -456,7 +456,9 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
   const isCopyMode = props.mode === 'copy'
   const initial = props.mode === 'edit' ? props.initial : null
   const copyInitial = props.mode === 'copy' ? props.initial : null
-  const initialOreRounding = initial?.ore_rounding ?? copyInitial?.ore_rounding
+  // Only a draft being edited keeps a choice of its own; a copy starts from
+  // the company setting like any new invoice (lib/invoices/copy-invoice.ts).
+  const initialOreRounding = initial?.ore_rounding
   const router = useRouter()
   const pathname = usePathname()
   const { toast } = useToast()

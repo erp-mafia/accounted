@@ -484,6 +484,7 @@ describe('listPayoutsAwaitingRecipients (who received, from the aktiebok)', () =
   it('splits the payout over the holders on its day, in whole öre summing to the payout', async () => {
     vi.mocked(fetchEntryLines)
       .mockResolvedValueOnce([payout('50000.01')] as never)
+      .mockResolvedValueOnce([] as never) // no payout straight from eget kapital
       .mockResolvedValueOnce([{ journal_entry_id: 'je-pay', account_number: '1930' }] as never)
     const [awaiting, ...rest] = await listPayoutsAwaitingRecipients(ctx, 2026)
     expect(rest).toEqual([])
@@ -501,6 +502,7 @@ describe('listPayoutsAwaitingRecipients (who received, from the aktiebok)', () =
   it("takes today's holders when the aktiebok has none on the payout's day (set up after it)", async () => {
     vi.mocked(fetchEntryLines)
       .mockResolvedValueOnce([payout('10000.00')] as never)
+      .mockResolvedValueOnce([] as never) // no payout straight from eget kapital
       .mockResolvedValueOnce([{ journal_entry_id: 'je-pay', account_number: '1930' }] as never)
     vi.mocked(loadShareRegisterData).mockResolvedValueOnce(register([]) as never)
     const [awaiting] = await listPayoutsAwaitingRecipients(ctx, 2026)
@@ -511,6 +513,7 @@ describe('listPayoutsAwaitingRecipients (who received, from the aktiebok)', () =
   it('suggests no rows when the aktiebok has no holders at all', async () => {
     vi.mocked(fetchEntryLines)
       .mockResolvedValueOnce([payout('10000.00')] as never)
+      .mockResolvedValueOnce([] as never) // no payout straight from eget kapital
       .mockResolvedValueOnce([{ journal_entry_id: 'je-pay', account_number: '1930' }] as never)
     vi.mocked(loadShareRegisterData).mockResolvedValue(register([]) as never)
     const [awaiting] = await listPayoutsAwaitingRecipients(ctx, 2026)
@@ -983,5 +986,127 @@ describe('recordLedgerPayout (who received, by the payout verifikat)', () => {
     })
     const outcome = await recordLedgerPayout(ctx, { payout_entry_id: 'je-bo', decided_by: 'arsstamma' }, { dryRun: true })
     expect(outcome).toMatchObject({ ok: false, code: 'DIVIDEND_ENTRY_TAKEN', details: { register_dividend_unpaid: true } })
+  })
+})
+
+describe('a dividend paid straight from eget kapital (D 2091 or 2098 / K an asset, no 2898)', () => {
+  const entry = (id: string, date: string) => ({ id, voucher_series: 'B', voucher_number: Number(id.replace(/\D/g, '')) || 1, entry_date: date, description: 'Utdelning' })
+  const line = (id: string, date: string, account: string, debit: number, credit: number) => ({
+    journal_entry_id: id,
+    account_number: account,
+    debit_amount: String(debit),
+    credit_amount: String(credit),
+    journal_entries: entry(id, date),
+  })
+  // Paid in two verifikat, both straight from 2091: from the bank, and a rättelse moving a payout first booked as a placement.
+  const bank = [line('je-31', '2026-05-20', '2091', 600_000, 0), line('je-31', '2026-05-20', '1930', 0, 600_000)]
+  const fromPlacement = [line('je-32', '2026-05-21', '2091', 150_000, 0), line('je-32', '2026-05-21', '1880', 0, 150_000)]
+  // Not payouts: the result moved within eget kapital, a decision to 2898, and a correction against a liability.
+  const disposition = [line('je-60', '2026-05-01', '2098', 50_000, 0), line('je-60', '2026-05-01', '2091', 0, 50_000)]
+  const decision = [line('je-61', '2026-05-02', '2098', 10_000, 0), line('je-61', '2026-05-02', '2898', 0, 10_000)]
+  const correction = [line('je-62', '2026-05-03', '2091', 5_000, 0), line('je-62', '2026-05-03', '2440', 0, 5_000)]
+  const all = [...bank, ...fromPlacement, ...disposition, ...decision, ...correction]
+
+  /** The entry-line reads in the order they come: the year's 2898 lines, its 2091 and 2098 debits, every line of those verifikat. */
+  function ledgerReads(...answers: unknown[][]) {
+    const queue = [...answers]
+    vi.mocked(fetchEntryLines).mockImplementation((async () => queue.shift() ?? []) as never)
+  }
+  const equityDebits = all.filter((l) => ['2091', '2098'].includes(l.account_number) && Number(l.debit_amount) > 0)
+
+  it('offers each payout verifikat on its own, with the account it came from, and nothing that only moves eget kapital or credits a liability', async () => {
+    mock.setTable('dividends', { data: [] })
+    ledgerReads([], equityDebits, all)
+    const payouts = await listPayoutsAwaitingRecipients(ctx, 2026)
+    expect(payouts.map((p) => [p.journal_entry_id, p.voucher, p.entry_date, p.amount, p.account])).toEqual([
+      ['je-31', 'B31', '2026-05-20', 600_000, '2091'],
+      ['je-32', 'B32', '2026-05-21', 150_000, '2091'],
+    ])
+    expect(payouts[0]!.suggestion.rows.map((r) => [r.party_id, r.amount])).toEqual([[ANNA, 360_000], [BO, 240_000]])
+  })
+
+  it('reads the 2091 and 2098 debits of posted verifikat only, and never a storno, an opening balance, a year-end entry or a system entry', async () => {
+    mock.setTable('dividends', { data: [] })
+    ledgerReads([], equityDebits, all)
+    await listPayoutsAwaitingRecipients(ctx, 2026)
+    const calls = vi.mocked(fetchEntryLines).mock.calls.map((c) => c[0] as { lineColumns: string; filterEntries: (q: unknown) => unknown; filterLines?: (q: unknown) => unknown })
+    const recorder = () => {
+      const seen: Array<[string, unknown[]]> = []
+      const q: Record<string, unknown> = {}
+      for (const m of ['eq', 'gte', 'lte', 'in', 'not', 'neq', 'gt']) q[m] = (...args: unknown[]) => (seen.push([m, args]), q)
+      return { q, seen }
+    }
+    const debitRead = recorder()
+    calls[1]!.filterLines!(debitRead.q)
+    expect(debitRead.seen).toEqual([['in', ['account_number', ['2098', '2091']]], ['gt', ['debit_amount', 0]]])
+    const linesRead = recorder()
+    calls[2]!.filterEntries(linesRead.q)
+    expect(linesRead.seen).toContainEqual(['eq', ['status', 'posted']])
+    expect(linesRead.seen).toContainEqual(['not', ['source_type', 'in', '(storno,opening_balance,year_end,system)']])
+  })
+
+  it('never takes a payout from eget kapital to be a dividend in the register: it is listed whatever the register holds', async () => {
+    mock.setTable('dividends', { data: [decidedRow({ decided_on: '2026-05-01', total_amount: '600000.00' })] })
+    ledgerReads([], equityDebits, all)
+    expect((await listPayoutsAwaitingRecipients(ctx, 2026)).map((p) => p.journal_entry_id)).toEqual(['je-31', 'je-32'])
+
+    mock.setTable('dividends', { data: [decidedRow({ decided_on: '2026-05-01', total_amount: '600000.00', status: 'booked', decision_entry_id: 'je-dec' })] })
+    ledgerReads([], equityDebits, all)
+    expect((await listPayoutsAwaitingRecipients(ctx, 2026)).map((p) => p.journal_entry_id)).toEqual(['je-31', 'je-32'])
+  })
+
+  it('records who received it against the verifikat, books nothing, and needs the amounts to add up to its 2091 debit', async () => {
+    mock.setTable('dividends', (chain) => (chain.some((c) => c.method === 'or') ? { data: [] } : { data: { id: DIVIDEND } }))
+    vi.mocked(ensureRegisterParty).mockImplementation(async (_ctx, ref) => ref.party_id as string)
+    const input = { decided_on: '2026-05-20', decided_by: 'arsstamma' as const, paid_on: '2026-05-20', payout_entry_id: 'je-32', recipients: [{ party_id: ANNA, amount: 150_000 }] }
+
+    ledgerReads([], fromPlacement)
+    expect(await recordLedgerDividend(ctx, input, { dryRun: false })).toMatchObject({ ok: true, data: { status: 'paid', total_amount: 150_000 } })
+    expect(mock.payloads('dividends', 'insert')[0]).toMatchObject({ origin: 'ledger', total_amount: 150_000, payout_entry_id: 'je-32' })
+    expect(postingPort.postJournalEntry).not.toHaveBeenCalled()
+
+    ledgerReads([], fromPlacement)
+    expect(await recordLedgerDividend(ctx, { ...input, recipients: [{ party_id: ANNA, amount: 140_000 }] }, { dryRun: true })).toMatchObject({
+      ok: false,
+      code: 'DIVIDEND_RECIPIENTS_MISMATCH',
+      details: { recipients_total: 140_000, payout: 150_000 },
+    })
+  })
+
+  it('warns in the preview when the register already has a dividend paid that year: it may be the same money booked again', async () => {
+    const paid = decidedRow({ status: 'paid', payment_date: '2026-05-20', paid_on: '2026-05-20', payout_entry_id: 'je-old' })
+    mock.setTable('dividends', (chain) => (chain.some((c) => c.method === 'or') ? { data: [] } : chain.some((c) => c.method === 'order') ? { data: [paid] } : { data: { id: DIVIDEND } }))
+    const input = { decided_on: '2026-05-21', decided_by: 'arsstamma' as const, paid_on: '2026-05-21', payout_entry_id: 'je-32', recipients: [{ party_id: ANNA, amount: 150_000 }] }
+    ledgerReads([], fromPlacement)
+    expect(await recordLedgerDividend(ctx, input, { dryRun: true })).toMatchObject({
+      ok: true,
+      dryRun: true,
+      preview: {
+        warnings: [
+          'Utdelningsregistret har redan en utdelning med betalningsdag 2026. Är det här samma pengar bokförda en gång till, till exempel efter en rättelse, ska de inte anges igen: då kommer de med två gånger i KU31.',
+        ],
+      },
+    })
+
+    mock.setTable('dividends', (chain) => (chain.some((c) => c.method === 'or') ? { data: [] } : chain.some((c) => c.method === 'order') ? { data: [{ ...paid, payment_date: '2025-05-20' }] } : { data: { id: DIVIDEND } }))
+    ledgerReads([], fromPlacement)
+    expect(await recordLedgerDividend(ctx, input, { dryRun: true })).toMatchObject({ ok: true, preview: { warnings: [] } })
+  })
+
+  it('refuses a verifikat that credits a liability or only moves eget kapital: no money left the company', async () => {
+    mock.setTable('dividends', (chain) => (chain.some((c) => c.method === 'or') ? { data: [] } : { data: { id: DIVIDEND } }))
+    const input = { decided_on: '2026-05-01', decided_by: 'arsstamma' as const, paid_on: '2026-05-03', recipients: [{ party_id: ANNA, amount: 5_000 }] }
+    ledgerReads([], correction)
+    expect(await recordLedgerDividend(ctx, { ...input, payout_entry_id: 'je-62' }, { dryRun: true })).toEqual({ ok: false, code: 'DIVIDEND_PAYOUT_ENTRY_INVALID' })
+    ledgerReads([], disposition)
+    expect(await recordLedgerDividend(ctx, { ...input, payout_entry_id: 'je-60' }, { dryRun: true })).toEqual({ ok: false, code: 'DIVIDEND_PAYOUT_ENTRY_INVALID' })
+  })
+
+  it('takes one by its verifikat through the machine door, starting from the aktiebok split', async () => {
+    mock.setTable('dividends', (chain) => (chain.some((c) => c.method === 'insert') ? { data: { id: DIVIDEND } } : { data: [] }))
+    // The verifikat read for its payout, the step's list (2898 lines, 2091 and 2098 debits, the lines of those verifikat), then the record's own read of the verifikat.
+    ledgerReads([], fromPlacement, [], equityDebits, all, [], fromPlacement)
+    const outcome = await recordLedgerPayout(ctx, { payout_entry_id: 'je-32', decided_by: 'arsstamma' }, { dryRun: true })
+    expect(outcome).toMatchObject({ ok: true, dryRun: true, preview: { voucher: 'B32', total_amount: 150_000, paid_on: '2026-05-21' } })
   })
 })

@@ -20,6 +20,7 @@
  * statements count (lib/usage/counters.ts), and past what the month
  * includes a send waits for the usage gate (lib/usage/gate.ts).
  */
+import { dbError } from '@/lib/errors/db-error'
 import { isCreditNoteDocument } from '@/lib/bookkeeping/credit-note-state'
 import { OWED_INVOICE_STATUSES } from '@/lib/bookkeeping/matchable-statuses'
 import type { SupabaseClient } from '@supabase/supabase-js'
@@ -139,6 +140,7 @@ export function invoiceMailboxRecipient(
     try {
       stored = revealStoredCustomerPersonalNumber(customer.personal_number)
     } catch {
+      // Undecryptable: no recipient, so the send refuses the invoice for want of one.
       return null
     }
     const pnr = personnummer12(stored)
@@ -178,13 +180,15 @@ export function invoiceMailboxPayment(invoice: Invoice, settings: CompanySetting
   return { amount, dueDate: invoice.due_date, method, account, reference, referenceType }
 }
 
+/** The invoice with its customer and items; null when there is none. Throws when the read fails. */
 async function loadInvoice(supabase: SupabaseClient, companyId: string, invoiceId: string): Promise<LoadedInvoice | null> {
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from('invoices')
     .select('*, customer:customers(*), items:invoice_items(*)')
     .eq('id', invoiceId)
     .eq('company_id', companyId)
     .maybeSingle()
+  if (error) throw dbError(error, 'invoice')
   return (data as LoadedInvoice | null) ?? null
 }
 
@@ -275,7 +279,12 @@ async function mailboxSendPreflight(
     return { ok: false, code: 'DIGITAL_MAILBOX_PROVIDER_FAILED' }
   }
 
-  const { data: settingsRow } = await ctx.supabase.from('company_settings').select('*').eq('company_id', ctx.companyId).single()
+  const { data: settingsRow, error: settingsError } = await ctx.supabase
+    .from('company_settings')
+    .select('*')
+    .eq('company_id', ctx.companyId)
+    .maybeSingle()
+  if (settingsError) throw dbError(settingsError, 'company settings')
   if (!settingsRow) return { ok: false, code: 'INVOICE_SEND_COMPANY_SETTINGS_MISSING' }
   return { ok: true, sender, tenantRef, invoice, recipient, settings: settingsRow as CompanySettings }
 }
@@ -349,14 +358,7 @@ export async function sendInvoiceToDigitalMailbox(
     }
     issued = true
     journalEntryId = result.journalEntryId
-    // The number, the frozen payee and the status are on the row now.
-    const reloaded = await loadInvoice(ctx.supabase, ctx.companyId, invoiceId)
-    if (reloaded) invoice = reloaded
   }
-
-  const customer = invoice.customer as Customer
-  const language = customer.language === 'en' ? 'en' : 'sv'
-  const items = (invoice.items ?? []).slice().sort((a, b) => a.sort_order - b.sort_order)
 
   const fail = async (code: DigitalMailboxSendCode, message: string): Promise<DigitalMailboxSendOutcome> => {
     await recordDispatch(ctx, {
@@ -369,6 +371,23 @@ export async function sendInvoiceToDigitalMailbox(
     })
     return { ok: false, code, details: { issued, journal_entry_id: journalEntryId } }
   }
+
+  if (issued) {
+    // The number, the frozen payee and the status are on the row now. A read
+    // that fails here answers as a send that failed: the issued invoice is
+    // never sent without its number.
+    try {
+      const reloaded = await loadInvoice(ctx.supabase, ctx.companyId, invoiceId)
+      if (reloaded) invoice = reloaded
+    } catch (err) {
+      ctx.log.error('invoice issued for a digital mailbox send but could not be read back', err as Error, { invoiceId })
+      return fail('DIGITAL_MAILBOX_SEND_FAILED', 'the issued invoice could not be read back')
+    }
+  }
+
+  const customer = invoice.customer as Customer
+  const language = customer.language === 'en' ? 'en' : 'sv'
+  const items = (invoice.items ?? []).slice().sort((a, b) => a.sort_order - b.sort_order)
 
   let pdf: Buffer
   try {

@@ -15,6 +15,7 @@
  *    schedule keeps its month phase across an outage or a pause.
  */
 
+import { dbError } from '@/lib/errors/db-error'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { eventBus } from '@/lib/events'
 import { emitInvoiceSent } from '@/lib/invoices/invoice-sent-event'
@@ -403,9 +404,11 @@ export async function executeRecurringSchedule(
     .select('*')
     .eq('id', schedule.customer_id)
     .eq('company_id', schedule.company_id)
-    .single<Customer>()
+    .maybeSingle<Customer>()
 
-  if (customerErr || !customer) {
+  // The message becomes the schedule's warning: a failed read is not a missing customer.
+  if (customerErr) throw new Error(`failed to read the customer of schedule ${schedule.id}: ${customerErr.message}`)
+  if (!customer) {
     throw new Error(`customer not found for schedule ${schedule.id}`)
   }
 
@@ -780,16 +783,16 @@ export async function executeRecurringSchedule(
   //    fires at finalize, or in the auto-send path once the number is taken.
 
   // 8. Re-fetch with relations so downstream PDF/email/event have full data.
-  const { data: completeInvoice } = await supabase
+  const { data: completeInvoice, error: reloadError } = await supabase
     .from('invoices')
     .select('*, customer:customers(*), items:invoice_items(*)')
     .eq('id', invoice.id)
     .single()
 
-  if (!completeInvoice) {
+  if (reloadError || !completeInvoice) {
     // The run stops here and its caller releases the claim, so the next run
     // creates the invoice again: this draft must not stay beside that one.
-    const failure = new Error('failed to reload created invoice')
+    const failure = reloadError ? dbError(reloadError, 'failed to reload created invoice') : new Error('failed to reload created invoice')
     if (await removeUnnumberedDraft(supabase, opLog, invoice.id, 'it could not be reloaded')) throw failure
     throw keptOrPlain(options, invoice.id, failure)
   }
@@ -1079,12 +1082,13 @@ async function sendInvoiceFromSchedule(
     return { sent: false }
   }
 
-  const { data: company } = await supabase
+  const { data: company, error: companyError } = await supabase
     .from('company_settings')
     .select('*')
     .eq('company_id', companyId)
     .single<CompanySettings>()
 
+  if (companyError) throw dbError(companyError, 'company settings')
   if (!company) {
     throw new Error('company settings missing: cannot send invoice')
   }

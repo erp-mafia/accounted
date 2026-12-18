@@ -152,6 +152,31 @@ describe('GET /api/skatteverket/tax-payments/[period]/payment-file', () => {
     expect(mockGenerateBgLb.mock.calls[0][1]).toMatchObject({ amount: 1500 })
   })
 
+  it.each([
+    ['the AGI', 0],
+    ['the company', 1],
+    ['the bankgiro', 4],
+  ])('makes no file and stamps nothing when %s cannot be read', async (_name, failAt) => {
+    const reads = [
+      { data: { id: 'agi-1', total_tax: 1000, total_avgifter: 500 } }, // agi
+      { data: { name: 'Test AB', org_number: '5566778899', entity_type: 'aktiebolag' } }, // companies
+      { data: { org_number: '5566778899' } }, // company_settings: the number's reader
+      { data: { vat_registered: true, vat_taxable_base_over_40m: false } }, // company_settings: the due day's inputs
+      { data: { bankgiro: '123-4567' } }, // company_settings
+    ]
+    reads[failAt] = { data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } } as never
+    for (const read of reads.slice(0, failAt + 1)) enqueue(read)
+
+    const response = await GET(
+      createMockRequest('/api/skatteverket/tax-payments/2026-04/payment-file'),
+      createMockRouteParams({ period: '2026-04' }),
+    )
+
+    expect(response.status).toBeGreaterThanOrEqual(500)
+    expect(mockGenerateBgLb).not.toHaveBeenCalled()
+    expect(findCalls('agi_declarations', 'update')).toEqual([])
+  })
+
   it('makes no file when the OCR Skatteverket reported could not be read', async () => {
     vi.mocked(resolveSkattekontoOcr).mockRejectedValueOnce(new ReportedOcrUnreadError({ message: 'statement timeout', code: '57014' }))
     enqueue({ data: { id: 'agi-1', total_tax: 1000, total_avgifter: 500 } }) // agi

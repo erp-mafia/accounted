@@ -49,6 +49,7 @@ function seriesBehindFrom(error: { code?: string; message?: string; details?: st
       ...(width !== null ? { width } : {}),
     }
   } catch {
+    // Unreadable details: the failure is answered with the door's own code (invoiceNumberingFailure).
     return null
   }
 }

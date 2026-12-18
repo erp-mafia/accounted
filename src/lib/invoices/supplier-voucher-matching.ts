@@ -32,6 +32,7 @@
  * left must fit inside the invoice's remainder
  * (LINK_SI_VOUCHER_AMOUNT_EXCEEDS_REMAINING otherwise).
  */
+import { dbError } from '@/lib/errors/db-error'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { emitSupplierInvoicePaidIfSettled } from '@/lib/invoices/paid-events'
 import type { ScopeFreeLinkBasis } from '@/lib/links/link-basis'
@@ -329,7 +330,17 @@ export async function findMatchingVouchersForSupplierInvoice(
   // The SEK-booked fallback reads the kronor voucher as the payment of this
   // invoice's whole remainder: it cannot also carry another invoice's row
   // (voucherCapacity, shared with the customer side).
-  const rows = await fetchVoucherPaymentRows(supabase, companyId, Array.from(byEntry.keys()))
+  // A failed read offers none: unread, a voucher another invoice used up looks free.
+  let rows: VoucherPaymentRow[]
+  try {
+    rows = await fetchVoucherPaymentRows(supabase, companyId, Array.from(byEntry.keys()))
+  } catch (error) {
+    log.warn('payment rows read failed; no voucher candidates', {
+      ...logContext,
+      message: error instanceof Error ? error.message : String(error),
+    })
+    return []
+  }
   const usedByEntry = new Map<string, number>()
   for (const [entryId, voucher] of byEntry) {
     const voucherRows = rows
@@ -483,7 +494,8 @@ export async function validateVoucherForSupplierInvoiceLink(
     .eq('company_id', companyId)
     .maybeSingle()
 
-  if (voucherError || !voucher) {
+  if (voucherError && voucherError.code !== '22P02') return { ok: false, code: 'LINK_SI_VOUCHER_DB_ERROR', details: { reason: voucherError.message } }
+  if (!voucher) {
     return { ok: false, code: 'LINK_SI_VOUCHER_VOUCHER_NOT_FOUND' }
   }
 
@@ -682,9 +694,19 @@ export async function validateVoucherForSupplierInvoiceLink(
   // OTHER invoices have used part of it; this invoice's own row is the
   // already-linked guard's.
   const sideKey: SupplierSettlementSideName = settlement.side
-  const rows = (await fetchVoucherPaymentRows(supabase, companyId, [journalEntryId])).filter(
-    (r) => r.supplier_invoice_id !== invoice.id,
-  )
+  // Unread, what other invoices took of the voucher counts as nothing.
+  let rows: VoucherPaymentRow[]
+  try {
+    rows = (await fetchVoucherPaymentRows(supabase, companyId, [journalEntryId])).filter(
+      (r) => r.supplier_invoice_id !== invoice.id,
+    )
+  } catch (error) {
+    return {
+      ok: false,
+      code: 'LINK_SI_VOUCHER_DB_ERROR',
+      details: { reason: error instanceof Error ? error.message : String(error) },
+    }
+  }
   if (sekFallback && rows.length > 0) {
     return {
       ok: false,
@@ -748,13 +770,16 @@ export async function validateVoucherForSupplierInvoiceLink(
     }
   }
 
-  const { data: existingLinks } = await supabase
+  const { data: existingLinks, error: existingLinksError } = await supabase
     .from('supplier_invoice_payments')
     .select('id')
     .eq('company_id', companyId)
     .eq('supplier_invoice_id', invoice.id)
     .eq('journal_entry_id', journalEntryId)
     .limit(1)
+  if (existingLinksError) {
+    return { ok: false, code: 'LINK_SI_VOUCHER_DB_ERROR', details: { reason: existingLinksError.message } }
+  }
   if (existingLinks && existingLinks.length > 0) {
     return { ok: false, code: 'LINK_SI_VOUCHER_ALREADY_LINKED' }
   }
@@ -954,12 +979,19 @@ export async function linkSupplierInvoiceToVoucher(
   // module-level singleton) and any consumer subscribing to this event
   // legitimately needs the full invoice context for downstream reminders
   // and audit-log routing. PR #602 compliance review note documented.
-  const { data: invoice } = await supabase
+  const { data: invoice, error: invoiceError } = await supabase
     .from('supplier_invoices')
     .select('*')
     .eq('id', params.supplierInvoiceId)
     .eq('company_id', companyId)
     .maybeSingle()
+  // The link has committed: a failed read only costs the event, so it is said in the log.
+  if (invoiceError) {
+    log.error('voucher link committed, but the supplier invoice could not be read: supplier_invoice.paid not emitted', invoiceError, {
+      companyId,
+      supplierInvoiceId: params.supplierInvoiceId,
+    })
+  }
 
   // supplier_invoice.paid only when this link settled the invoice in full: a
   // partial link leaves money owed. The RPC locks the row and refuses an
@@ -1092,7 +1124,8 @@ function linkRefusal(refusal: RegistrationFirstRefusal): { ok: false; code: stri
 // ── Helpers ─────────────────────────────────────────────────
 
 /** Every payment row pointing at the given vouchers, whichever invoice it
- *  belongs to. Chunked: a candidate list can outgrow one request URL. */
+ *  belongs to. Chunked: a candidate list can outgrow one request URL. Throws
+ *  when a read fails. */
 async function fetchVoucherPaymentRows(
   supabase: SupabaseClient,
   companyId: string,
@@ -1100,11 +1133,12 @@ async function fetchVoucherPaymentRows(
 ): Promise<VoucherPaymentRow[]> {
   const rows: VoucherPaymentRow[] = []
   for (let i = 0; i < journalEntryIds.length; i += PAYMENT_ROW_CHUNK) {
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from('supplier_invoice_payments')
       .select('journal_entry_id, supplier_invoice_id, amount, currency')
       .eq('company_id', companyId)
       .in('journal_entry_id', journalEntryIds.slice(i, i + PAYMENT_ROW_CHUNK))
+    if (error) throw dbError(error, 'payment rows on the vouchers')
     rows.push(...((data ?? []) as VoucherPaymentRow[]))
   }
   return rows

@@ -64,7 +64,7 @@ describe('POST /api/salary/runs/[id]/unapprove', () => {
     authed(supabase)
 
     enqueueMany([
-      { data: null, error: { message: 'Not found' } }, // salary_runs lookup
+      { data: null, error: null }, // salary_runs lookup
     ])
 
     const request = createMockRequest('/api/salary/runs/run-1/unapprove', { method: 'POST' })

@@ -270,6 +270,17 @@ describe('gnubok_mark_invoice_as_paid: the preview names the verifikationsserie'
     expect(result.preview.journal_entry_preview).toMatchObject({ voucher_series: 'A' })
   })
 
+  it('stops staging when the accounting method cannot be read, never previewing the accrual entry by default', async () => {
+    const mock = setup({ accounting_method: 'cash' }, sentInvoice({ journal_entry_id: null }))
+    mock.setTable('company_settings', (chain) =>
+      chain.some((c) => c.method === 'select' && c.args[0] === 'accounting_method, entity_type')
+        ? { data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } }
+        : { data: { entity_type: 'enskild_firma', accounting_method: 'cash', ...SELLER } },
+    )
+    await expect(stagePaid(mock)).rejects.toMatchObject({ code: '57014' })
+    expect(mock.findCall('pending_operations', 'insert')).toBeUndefined()
+  })
+
   it('states no series when the setting cannot be read', async () => {
     const mock = setup({ accounting_method: 'accrual' }, sentInvoice({ journal_entry_id: 'je-issue' }))
     mock.setTable('company_settings', (chain) =>
@@ -489,6 +500,24 @@ describe('gnubok_mark_invoice_as_sent with paid_at_issue_account (crm#1281)', ()
     expect(error?.message).toContain('1517')
     expect(findCall('invoices', 'select')).toBeUndefined()
     expect(findCall('pending_operations', 'insert')).toBeUndefined()
+  })
+
+  it('leaves the entry preview out when the accounting method cannot be read, never previewing another method', async () => {
+    const { supabase, setTable } = setup({ accounting_method: 'cash', defer_invoice_booking: false }, draft())
+    // The form is still known from the companies row, so only the method is missing.
+    setTable('companies', { data: { entity_type: 'enskild_firma' } })
+    setTable('company_settings', (chain) =>
+      chain.some((c) => c.method === 'select' && c.args[0] === 'entity_type, accounting_method')
+        ? { data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } }
+        : { data: { entity_type: 'enskild_firma', accounting_method: 'cash', defer_invoice_booking: false, bookkeeping_locked_through: null, ...SELLER } },
+    )
+
+    const result = (await markSent.execute(
+      { invoice_id: INVOICE_ID, paid_at_issue_account: '1930' },
+      'company-1', 'user-1', supabase as never, { type: 'api_key' } as never,
+    )) as { preview: Record<string, unknown> }
+
+    expect(result.preview.journal_entry_preview).toBeNull()
   })
 
   it('stages it paid to the account a store books Klarna to: that account debited, no 1510', async () => {

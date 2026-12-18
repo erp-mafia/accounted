@@ -137,6 +137,28 @@ describe('GET /api/reconciliation/bank/unmatched-entries', () => {
     expect(body.data).toEqual([])
   })
 
+  it('does not call an unread cash account unknown', async () => {
+    enqueue({ data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } })
+
+    const response = await GET(request({ account_number: '1930' }), emptyParams)
+
+    expect(response.status).toBeGreaterThanOrEqual(500)
+    expect(fetchGLLinesForMatchingMock).not.toHaveBeenCalled()
+  })
+
+  it('does not answer "no candidates" when the bank row cannot be read', async () => {
+    enqueueCashAccount('SEK')
+    enqueue({ data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } })
+    fetchGLLinesForMatchingMock.mockResolvedValue([makeGLLine()])
+
+    const response = await GET(
+      request({ account_number: '1930', transaction_id: TX_ID }),
+      emptyParams,
+    )
+
+    expect(response.status).toBeGreaterThanOrEqual(500)
+  })
+
   it('offers no verifikat that a link may not name', async () => {
     // A verifikat labelled opening_balance off a year start is ledger-only in
     // the bridge (20261122160000), but every link to it is refused, so the

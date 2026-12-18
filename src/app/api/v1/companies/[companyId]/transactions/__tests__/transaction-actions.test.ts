@@ -200,7 +200,7 @@ describe('DELETE /transactions/:id (transactions.delete)', () => {
   })
 
   it('404 when the row is not in the company', async () => {
-    mockServiceClient.mockReturnValue(makeClient({ company_members: OWNER, transactions: { data: null, error: { code: 'PGRST116' } } }))
+    mockServiceClient.mockReturnValue(makeClient({ company_members: OWNER, transactions: { data: null, error: null } }))
     const res = await del()
     expect(res.status).toBe(404)
     expect((await res.json()).error.code).toBe('TX_CATEGORIZE_TX_NOT_FOUND')
@@ -290,7 +290,7 @@ describe('PATCH /transactions/:id (transactions.update)', () => {
   })
 
   it('404 when the row is not in the company', async () => {
-    mockServiceClient.mockReturnValue(makeClient({ company_members: OWNER, transactions: { data: null, error: { code: 'PGRST116' } } }))
+    mockServiceClient.mockReturnValue(makeClient({ company_members: OWNER, transactions: { data: null, error: null } }))
     expect((await patch({ description: 'Lunch' })).status).toBe(404)
   })
 
@@ -390,7 +390,7 @@ describe('POST /transactions/:id/refresh-exchange-rate', () => {
 
   it('401 / 403 / 404', async () => {
     mockValidate.mockResolvedValueOnce({ error: 'Invalid API key', status: 401 })
-    mockServiceClient.mockReturnValue(makeClient({ company_members: OWNER, transactions: { data: null, error: { code: 'PGRST116' } } }))
+    mockServiceClient.mockReturnValue(makeClient({ company_members: OWNER, transactions: { data: null, error: null } }))
     expect((await post()).status).toBe(401)
     mockValidate.mockResolvedValueOnce({ userId: 'user-1', companyId: COMPANY_ID, scopes: ['transactions:read'], mode: 'live' })
     expect((await post()).status).toBe(403)
@@ -460,7 +460,7 @@ describe('POST /transactions/:id/link-journal-entry', () => {
   })
 
   it('404 when the transaction is not in the company', async () => {
-    mockServiceClient.mockReturnValue(makeClient({ company_members: OWNER, transactions: { data: null, error: { code: 'PGRST116' } } }))
+    mockServiceClient.mockReturnValue(makeClient({ company_members: OWNER, transactions: { data: null, error: null } }))
     expect((await (await post({ journal_entry_id: JE_ID })).json()).error.code).toBe('TX_CATEGORIZE_TX_NOT_FOUND')
   })
 

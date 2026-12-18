@@ -13,6 +13,7 @@ import { POPOVER_ENTER_CLASS, POPOVER_SURFACE_CLASS } from '@/components/ui/popo
 import { sameWindow, windowFitsPeriod } from '@/lib/reports/report-drilldown'
 import {
   clampToPeriod,
+  resolveCustomRange,
   resolvePreset,
   restoreRangeChoice,
   serializeRangeChoice,
@@ -78,7 +79,8 @@ const MENU_PRESETS: Exclude<Preset, 'custom'>[] = ['full_year', 'ytd', 'this_mon
  * Default = "Hittills i år" (YTD) which matches Fortnox/Visma. A "Hela året"
  * preset clears the range entirely so the API falls back to full-period
  * behaviour. Custom range is clamped to the fiscal period: cross-year
- * ranges are out of scope.
+ * ranges are out of scope, and one wholly in another year is refused with a
+ * pointer to the year in the menu (resolveCustomRange).
  */
 export function ReportDateRange({
   periodStart,
@@ -95,6 +97,7 @@ export function ReportDateRange({
   const [preset, setPreset] = useState<Preset>(defaultPreset)
   const [open, setOpen] = useState(false)
   const [draft, setDraft] = useState<{ from: string; to: string }>({ from: periodStart, to: periodEnd })
+  const [outsideYear, setOutsideYear] = useState(false)
   const triggerRef = useRef<HTMLButtonElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
   const [pos, setPos] = useState({ top: 0, left: 0 })
@@ -154,12 +157,16 @@ export function ReportDateRange({
   )
 
   const applyCustom = useCallback(() => {
-    const from = draft.from ? clampToPeriod(draft.from, periodStart, periodEnd) : periodStart
-    const to = draft.to ? clampToPeriod(draft.to, periodStart, periodEnd) : periodEnd
-    const ordered = from <= to ? { fromDate: from, toDate: to } : { fromDate: to, toDate: from }
+    const range = resolveCustomRange(draft.from, draft.to, periodStart, periodEnd)
+    if (!range) {
+      // Dates in another fiscal year: the year is chosen in the menu, so say
+      // so and keep the panel open instead of showing a day of this year.
+      setOutsideYear(true)
+      return
+    }
     setPreset('custom')
-    remember({ preset: 'custom', ...ordered })
-    onChange(ordered)
+    remember({ preset: 'custom', ...range })
+    onChange(range)
     setOpen(false)
   }, [draft.from, draft.to, onChange, periodEnd, periodStart, remember])
 
@@ -177,10 +184,17 @@ export function ReportDateRange({
   useEffect(() => {
     if (!open) return
     setDraft({ from: value.fromDate ?? periodStart, to: value.toDate ?? clampToPeriod(todayIsoStockholm(), periodStart, periodEnd) })
+    setOutsideYear(false)
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open])
+
+  // Placed once the panel has rendered, and again when the outside-year
+  // message changes its height, so the apply button stays inside the viewport.
+  useEffect(() => {
+    if (!open) return
     const raf = requestAnimationFrame(() => updatePosition())
     return () => cancelAnimationFrame(raf)
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, updatePosition])
+  }, [open, outsideYear, updatePosition])
 
   useEffect(() => {
     if (!open) return
@@ -279,7 +293,10 @@ export function ReportDateRange({
                     min={periodStart}
                     max={periodEnd}
                     value={draft.from}
-                    onChange={(e) => setDraft((d) => ({ ...d, from: e.target.value }))}
+                    onChange={(e) => {
+                      setDraft((d) => ({ ...d, from: e.target.value }))
+                      setOutsideYear(false)
+                    }}
                     className="h-8 tabular-nums"
                   />
                 </div>
@@ -290,11 +307,19 @@ export function ReportDateRange({
                     min={periodStart}
                     max={periodEnd}
                     value={draft.to}
-                    onChange={(e) => setDraft((d) => ({ ...d, to: e.target.value }))}
+                    onChange={(e) => {
+                      setDraft((d) => ({ ...d, to: e.target.value }))
+                      setOutsideYear(false)
+                    }}
                     className="h-8 tabular-nums"
                   />
                 </div>
               </div>
+              {outsideYear ? (
+                <p role="alert" className="text-xs text-destructive">
+                  {t('date_range_outside_year', { from: formatDate(periodStart), to: formatDate(periodEnd) })}
+                </p>
+              ) : null}
               <div className="flex justify-end">
                 <Button onClick={applyCustom}>
                   {t('date_range_apply')}

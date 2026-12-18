@@ -170,6 +170,7 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
       const text = await request.text()
       if (text.trim()) rawBody = JSON.parse(text)
     } catch {
+      // A body that cannot be read as JSON is the caller's error: answered as a 400.
       return v1ErrorResponseFromCode('VALIDATION_ERROR', ctx.log, {
         requestId: ctx.requestId,
         details: { field: 'body', message: 'Body is not valid JSON.' },
@@ -284,6 +285,7 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
           { requestId: ctx.requestId, log: ctx.log },
         )
       }
+      // read-error-ignored: the refund is already booked; a failed refetch answers with the row the route holds, and an error would invite a second refund
       const { data: storedCreditNote } = await ctx.supabase
         .from('invoices')
         .select(INVOICE_MARK_PAID_RESPONSE_COLUMNS)
@@ -662,6 +664,7 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
 
     // The response is the row as stored (the public projection, never the
     // pre-flight's items or customer).
+    // read-error-ignored: the payment is already booked; a failed refetch answers with the row the route holds, and an error would invite a second payment
     const { data: stored } = await ctx.supabase
       .from('invoices')
       .select(INVOICE_MARK_PAID_RESPONSE_COLUMNS)

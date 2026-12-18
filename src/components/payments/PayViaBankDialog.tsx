@@ -40,6 +40,7 @@ import {
   roomForNewBankPayments,
 } from './payments-client'
 import { todayIsoStockholm } from '@/lib/dates/iso'
+import { OpenSupplierCreditNotice } from '@/components/supplier-invoices/OpenSupplierCreditNotice'
 
 /**
  * Betala via banken, from the supplier invoice list or one invoice:
@@ -366,6 +367,10 @@ export default function PayViaBankDialog({ open, onOpenChange, invoiceIds, invoi
                   )}
                 </div>
               </div>
+
+              {preview && lines.length > 0 && (
+                <OpenSupplierCreditNotice credits={preview.open_credits} onLeave={() => close(false)} disabled={busy} />
+              )}
 
               {previewing && !preview ? (
                 <div className="space-y-3">

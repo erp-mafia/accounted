@@ -46,7 +46,7 @@ import {
 } from './plan'
 
 /** How many of the supplier's open invoices the dialog offers, oldest due first. */
-const OFFERED_INVOICES_MAX = 200
+export const OFFERED_INVOICES_MAX = 200
 
 type CreditSetoffRow = Pick<
   SupplierInvoice,
@@ -347,12 +347,14 @@ export async function bookCreditSetoff(
     return { ok: false, code: 'SETOFF_NO_FISCAL_PERIOD', details: { setoff_date: plan.setoffDate } }
   }
 
-  const { data: supplier } = await supabase
+  // The name goes into the text of a verifikat that cannot be changed after it is posted.
+  const { data: supplier, error: supplierError } = await supabase
     .from('suppliers')
     .select('name')
     .eq('company_id', companyId)
     .eq('id', credit.supplier_id)
     .maybeSingle()
+  if (supplierError) return failed(supplierError)
 
   const entryInput = setoffEntryInput(plan, rows, lock.fiscal_period_id, (supplier as { name: string } | null)?.name)
   let entry: JournalEntry

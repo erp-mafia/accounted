@@ -793,8 +793,14 @@ export async function matchExpensePayout(
       .select('id, date, amount, currency, journal_entry_id, reconciliation_method, is_ignored, cash_account_id, transaction_voucher_links(journal_entry_id, role)')
       .eq('id', input.transaction_id)
       .eq('company_id', companyId)
-      .single()
-    if (fetchTxError || !transactionRow) return { ok: false, code: 'TX_CATEGORIZE_TX_NOT_FOUND' }
+      .maybeSingle()
+    // A failed read is no answer about the row: nothing is booked and a retry
+    // is the way on (an approval stays pending), never "not found".
+    if (fetchTxError && fetchTxError.code !== '22P02') {
+      txLog.error('expense payout: the bank row could not be read', fetchTxError as unknown as Error)
+      return { ok: false, code: 'BANK_ROW_READ_FAILED' }
+    }
+    if (!transactionRow) return { ok: false, code: 'TX_CATEGORIZE_TX_NOT_FOUND' }
     const transaction = transactionRow as GatedBankRow & {
       date: string
       amount: number

@@ -188,6 +188,20 @@ describe('buildAgiUnderlag', () => {
     await expect(buildAgiUnderlag(supabase as never, 'company-1', 'sr-1')).rejects.toThrow(/efter granskning/)
   })
 
+  it('throws a failed read of the salary run as the read error, not "Lönekörning hittades inte"', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } })
+    const failed = buildAgiUnderlag(supabase as never, 'company-1', 'sr-1')
+    await expect(failed).rejects.toMatchObject({ code: '57014' })
+    await expect(failed).rejects.not.toThrow(/hittades inte/)
+  })
+
+  it('still throws "Lönekörning hittades inte" for a run that is not there', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: null })
+    await expect(buildAgiUnderlag(supabase as never, 'company-1', 'sr-1')).rejects.toThrow(/Lönekörning hittades inte/)
+  })
+
   it('throws when salaryRunId is missing', async () => {
     const { supabase } = createQueuedMockSupabase()
     await expect(buildAgiUnderlag(supabase as never, 'company-1', '')).rejects.toThrow(/salaryRunId/)
@@ -367,5 +381,25 @@ describe('refreshAgiUnderlag (issue #69: submit regenerates an unfiled underlag)
 
     expect(result).toMatchObject({ ok: false, code: 'AGI_PERIOD_CONFLICT', httpStatus: 409 })
     expect(result.ok === false && result.error).toMatch(/redovisningsperiod/)
+  })
+})
+
+describe('refreshAgiUnderlag: a failed read stops the submit instead of reading as nothing', () => {
+  const TIMEOUT = { data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } }
+
+  it('throws when the salary run cannot be read, instead of skipping the refresh', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue(TIMEOUT)
+    await expect(refreshAgiUnderlag(supabase as never, 'company-1', 'user-1', 'sr-1')).rejects.toMatchObject({ code: '57014' })
+    expect(mockGenerateAgiDeclaration).not.toHaveBeenCalled()
+  })
+
+  it('throws when the declaration cannot be read, instead of generating a new AGI for a run that may be filed', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { status: 'booked', agi_generated_at: '2026-10-10T10:00:00Z', agi_submitted_at: null } })
+    enqueue(TIMEOUT)
+    mockGenerateAgiDeclaration.mockResolvedValue({ ok: true, xml: '<fresh/>', agiDeclarationId: 'agi-2', periodYear: 2026, periodMonth: 9 })
+    await expect(refreshAgiUnderlag(supabase as never, 'company-1', 'user-1', 'sr-1')).rejects.toMatchObject({ code: '57014' })
+    expect(mockGenerateAgiDeclaration).not.toHaveBeenCalled()
   })
 })

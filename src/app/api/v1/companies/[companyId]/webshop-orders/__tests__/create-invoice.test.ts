@@ -185,7 +185,7 @@ describe('POST /api/v1/companies/:companyId/webshop-orders/:orderId/create-invoi
   })
 
   it('404 WEBSHOP_ORDER_NOT_FOUND for an order outside the company', async () => {
-    const client = makeClient({ company_members: MEMBER, webshop_orders: { data: null, error: { message: 'no rows' } } })
+    const client = makeClient({ company_members: MEMBER, webshop_orders: { data: null, error: null } })
     mockServiceClient.mockReturnValue(client)
     const res = await post()
     expect(res.status).toBe(404)
@@ -287,6 +287,40 @@ describe('POST /api/v1/companies/:companyId/webshop-orders/:orderId/create-invoi
     for (const table of ['customers', 'invoices', 'invoice_items', 'webshop_orders']) {
       expect(wroteTo(client, table), table).toBe(false)
     }
+  })
+
+  it("refuses when the buyer's email cannot be looked up, creating no second card and no invoice", async () => {
+    mockValidate.mockResolvedValue({
+      userId: 'user-1',
+      companyId: COMPANY_ID,
+      scopes: ['invoices:write', 'customers:write'],
+      mode: 'live',
+    })
+    const client = makeClient({
+      company_members: MEMBER,
+      webshop_orders: { data: order(), error: null },
+      customers: { data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } },
+    })
+    mockServiceClient.mockReturnValue(client)
+
+    const res = await post({ paid_at_issue: true })
+    expect(res.status).toBeGreaterThanOrEqual(500)
+    for (const table of ['customers', 'invoices', 'invoice_items', 'webshop_orders']) {
+      expect(wroteTo(client, table), table).toBe(false)
+    }
+  })
+
+  it("refuses when the named customer cannot be read, instead of answering that there is none", async () => {
+    const client = makeClient({
+      company_members: MEMBER,
+      webshop_orders: { data: order(), error: null },
+      customers: { data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } },
+    })
+    mockServiceClient.mockReturnValue(client)
+
+    const res = await post({ customer_id: CUSTOMER_ID, paid_at_issue: true })
+    expect(res.status).toBeGreaterThanOrEqual(500)
+    expect(wroteTo(client, 'invoices')).toBe(false)
   })
 
   it('403 INSUFFICIENT_SCOPE for a key without customers:write when the buyer would become a new customer, writing nothing', async () => {

@@ -34,6 +34,7 @@ export const GET = withRouteContext<{ params: Promise<{ id: string }> }>(
   // page rendered as "Krediterar: Ankomst #" with no number.
   let creditedOriginal: { id: string; supplier_invoice_number: string | null; arrival_number: number } | null = null
   if (invoice.credited_invoice_id) {
+    // read-error-ignored: the credited invoice's number on the page only; unread, the page shows the credit note without it
     const { data: original } = await supabase
       .from('supplier_invoices')
       .select('id, supplier_invoice_number, arrival_number')
@@ -54,6 +55,7 @@ export const GET = withRouteContext<{ params: Promise<{ id: string }> }>(
   // while that item still names this invoice. A hint: the conversion decides.
   let registerAgainInboxItemId: string | null = null
   if (releasesItsUnderlag(invoice) && (await releasesItsUnderlagNow(supabase, companyId, invoice))) {
+    // read-error-ignored: a hint for the page's "register again" link; the conversion decides, and unread the page offers no link
     const { data: item } = await supabase
       .from('invoice_inbox_items')
       .select('id')

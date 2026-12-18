@@ -1827,6 +1827,7 @@ export async function linkTransactionToVouchers(
   }
   const paymentAnchor = (paymentAnchors ?? [])[0] as { journal_entry_id: string | null } | undefined
   if (paymentAnchor) {
+    // read-error-ignored: the voucher only labels a refusal given either way; unread, the message names no voucher
     const { data: holder } = paymentAnchor.journal_entry_id
       ? await supabase
           .from('journal_entries')
@@ -1846,12 +1847,15 @@ export async function linkTransactionToVouchers(
   // as manualLink). Sibling-ledger re-pointing is deliberately not offered on
   // the split path: every verifikat must carry its line on this account.
   if (typeof tx.cash_account_id === 'string') {
-    const { data: txCa } = await supabase
+    const { data: txCa, error: txCaError } = await supabase
       .from('cash_accounts')
       .select('ledger_account')
       .eq('id', tx.cash_account_id)
       .eq('company_id', companyId)
       .maybeSingle()
+    if (txCaError) {
+      return refused('WRITE_FAILED', 'Kunde inte läsa transaktionens bankkonto. Försök igen.')
+    }
     if (txCa?.ledger_account && txCa.ledger_account !== accountNumber) {
       return refused('TRANSACTION_OTHER_ACCOUNT', `Transaktionen hör till ${txCa.ledger_account}, inte ${accountNumber}`)
     }
@@ -1868,11 +1872,12 @@ export async function linkTransactionToVouchers(
     source_type?: string | null
   }> = []
   for (const part of idParts) {
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from('journal_entries')
       .select('id, status, voucher_series, voucher_number, source_type')
       .eq('company_id', companyId)
       .in('id', part)
+    if (error) return refused('WRITE_FAILED', 'Kunde inte läsa verifikaten. Försök igen.')
     entries.push(...((data ?? []) as typeof entries))
   }
   const entryById = new Map(entries.map((e) => [e.id, e]))
@@ -1900,11 +1905,12 @@ export async function linkTransactionToVouchers(
   const currency = typeof tx.currency === 'string' && tx.currency ? tx.currency : 'SEK'
   const lines: Array<LedgerLineAmount & { journal_entry_id: string }> = []
   for (const part of idParts) {
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from('journal_entry_lines')
       .select('journal_entry_id, debit_amount, credit_amount, currency, amount_in_currency')
       .in('journal_entry_id', part)
       .eq('account_number', accountNumber)
+    if (error) return refused('WRITE_FAILED', 'Kunde inte läsa verifikatens rader. Försök igen.')
     lines.push(...((data ?? []) as typeof lines))
   }
   const netByEntry = new Map<string, number | null>()
@@ -2148,11 +2154,14 @@ export async function unlinkReconciliation(
   // previous_journal_entry_id are never null for a split row.
   const previousJournalEntryIds: string[] = tx.journal_entry_id ? [tx.journal_entry_id as string] : []
   if (!tx.journal_entry_id) {
-    const { data: junctionRows } = await supabase
+    const { data: junctionRows, error: junctionError } = await supabase
       .from('transaction_voucher_links')
       .select('journal_entry_id')
       .eq('company_id', companyId)
       .eq('transaction_id', transactionId)
+    if (junctionError) {
+      return { success: false, code: 'DB_ERROR', error: 'Failed to read transaction links', cause: junctionError }
+    }
     for (const row of (junctionRows ?? []) as Array<{ journal_entry_id: string }>) {
       previousJournalEntryIds.push(row.journal_entry_id)
     }
@@ -2271,30 +2280,32 @@ export async function autoReconcileTransactionForLinkedVoucher(
   const holders = held.holders.get(journalEntryId) ?? []
 
   // 2. Load the voucher (must be posted) and its lines.
-  const { data: entry } = await supabase
+  const { data: entry, error: entryError } = await supabase
     .from('journal_entries')
     .select('id, entry_date, status')
     .eq('id', journalEntryId)
     .eq('company_id', companyId)
     .maybeSingle()
-  if (!entry || entry.status !== 'posted' || !entry.entry_date) return null
+  if (entryError || !entry || entry.status !== 'posted' || !entry.entry_date) return null
 
   // currency + amount_in_currency: this path PERSISTS a reconciliation link, so
   // the bank movement it compares against must be in the cash account's own
   // currency. Without them a 100 EUR voucher leg was compared as its 1150 SEK
   // debit figure, and any unbooked 1150 EUR row on the account looked like the
   // settlement. See ledgerLineAmountIn.
-  const { data: lines } = await supabase
+  const { data: lines, error: linesError } = await supabase
     .from('journal_entry_lines')
     .select('account_number, debit_amount, credit_amount, currency, amount_in_currency')
     .eq('journal_entry_id', journalEntryId)
-  if (!lines || lines.length === 0) return null
+  if (linesError || !lines || lines.length === 0) return null
 
   // 3. Which BAS codes carry a bank feed? cash_accounts is the source of truth.
-  const { data: cashAccounts } = await supabase
+  const { data: cashAccounts, error: cashAccountsError } = await supabase
     .from('cash_accounts')
     .select('id, ledger_account, currency, is_primary')
     .eq('company_id', companyId)
+  // Unread accounts are not none: 1930 would stand in for every account.
+  if (cashAccountsError) return null
 
   const cashByAccount = new Map<string, CashAccountInfo>()
   for (const raw of (cashAccounts ?? []) as Array<{
@@ -2365,7 +2376,8 @@ export async function autoReconcileTransactionForLinkedVoucher(
     cashAccount.currency,
     cashAccount.isPrimary,
   )
-  const { data: candidates } = await candQuery
+  const { data: candidates, error: candidatesError } = await candQuery
+  if (candidatesError) return null
 
   const matches = (
     (candidates ?? []) as Array<{ id: string; amount: number; transaction_voucher_links?: Array<{ role?: string | null }> | null }>
@@ -2651,24 +2663,22 @@ export async function fetchGLLinesForMatching(
 ): Promise<GLLineForMatching[]> {
   // get_account_gl_lines_for_matching's rows (bank_account_candidate_entries,
   // then bank_account_candidate_lines), all of them in its chronological
-  // order, for the same reasons as fetchUnlinkedGLLines.
-  let data: GLLineForMatching[]
-  try {
-    data = await readCandidateLines<GLLineForMatching>(
-      supabase,
-      'bank_account_candidate_entries',
-      'bank_account_candidate_lines',
-      {
-        p_company_id: companyId,
-        p_account_number: accountNumber,
-        p_date_from: dateFrom || null,
-        p_date_to: dateTo || null,
-        p_include_matched: includeMatched,
-      },
-    )
-  } catch {
-    return []
-  }
+  // order, for the same reasons as fetchUnlinkedGLLines. A failed read throws:
+  // an empty list reads as "no verifikat to match", which invites booking the
+  // bank row a second time, and a settlement re-check that read nothing would
+  // call every cut settlement broken.
+  const data = await readCandidateLines<GLLineForMatching>(
+    supabase,
+    'bank_account_candidate_entries',
+    'bank_account_candidate_lines',
+    {
+      p_company_id: companyId,
+      p_account_number: accountNumber,
+      p_date_from: dateFrom || null,
+      p_date_to: dateTo || null,
+      p_include_matched: includeMatched,
+    },
+  )
   // count(*) can arrive as a bigint string over the wire: coerce defensively.
   return data.map((line) => ({
     ...line,

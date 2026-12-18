@@ -4282,6 +4282,15 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
     message_sv: 'Fakturanumret tilldelades men fakturan kunde inte läsas tillbaka. Ladda om sidan och kontrollera fakturan.',
     message_en: 'The invoice number was assigned but the invoice could not be re-read. Reload the page and verify the invoice.',
   },
+  // A 409 and not a 500: the invoice exists, and a client that tries again
+  // would save a second one.
+  INVOICE_SAVED_UNREAD: {
+    httpStatus: 409,
+    message_sv:
+      'Fakturan sparades, men den gick inte att läsa tillbaka. Spara den inte en gång till: ladda om sidan och öppna den under Fakturor.',
+    message_en:
+      'The invoice was saved, but it could not be read back. Do not save it again: reload the page and open it under Invoices.',
+  },
   INVOICE_RECURRING_UPDATE_PARTIAL: {
     httpStatus: 500,
     message_sv:
@@ -12766,6 +12775,18 @@ const SKATTEVERKET: Record<string, StructuredErrorEntry> = {
         'Ignore the row with gnubok_ignore_transaction (transaction_id = the row id), together with the other rows of the month the same verifikat holds, or have the user correct the verifikat to go via the skattekonto account and then link the row. Book anyway (allow_duplicate / allow_duplicate_ids, with the reason the user gives in duplicate_reason) only when the user confirms the event is really missing from the ledger.',
       tool: 'gnubok_ignore_transaction',
     },
+    thrown_message_sv: true,
+  },
+  // A skattekonto booking whose counter account depends on a balance (the
+  // 1650 receivable a VAT refund clears, the 2852 anstånd an ended anstånd
+  // clears) that could not be read: nothing was booked, and a retry reads it
+  // again. The thrown Swedish text names the account.
+  SKATTEKONTO_LEDGER_READ_FAILED: {
+    httpStatus: 503,
+    message_sv: 'Ett kontosaldo kunde inte läsas, så motkontot kunde inte avgöras och inget bokfördes. Försök igen om en stund.',
+    message_en:
+      'An account balance the counter account depends on could not be read, so nothing was booked. Retry the same request after a short backoff.',
+    retryable: true,
     thrown_message_sv: true,
   },
   // gnubok_book_skattekonto_row for a row no counter-account rule matches

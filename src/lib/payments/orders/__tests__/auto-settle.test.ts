@@ -304,6 +304,28 @@ describe('settleOrderWithDebit', () => {
     expect(db.findCalls('supplier_invoice_payments', 'insert')).toEqual([])
   })
 
+  it('books nothing when the order cannot be read again: booking_failed, never "not open"', async () => {
+    db.setTable('payment_orders', { data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } })
+
+    expect(await settle()).toEqual({ ok: false, reason: 'booking_failed', code: 'UNEXPECTED_ERROR' })
+    expect(mockCreateJournalEntry).not.toHaveBeenCalled()
+    expect(db.findCalls('supplier_invoice_payments', 'insert')).toEqual([])
+  })
+
+  it('books nothing when the debit cannot be read again: booking_failed, never "not open"', async () => {
+    db.setTable('transactions', { data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } })
+
+    expect(await settle()).toEqual({ ok: false, reason: 'booking_failed', code: 'UNEXPECTED_ERROR' })
+    expect(mockCreateJournalEntry).not.toHaveBeenCalled()
+  })
+
+  it('books nothing when the invoice cannot be read: booking_failed, never "not matchable"', async () => {
+    db.setTable('supplier_invoices', { data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } })
+
+    expect(await settle()).toEqual({ ok: false, reason: 'booking_failed', code: 'UNEXPECTED_ERROR' })
+    expect(mockCreateJournalEntry).not.toHaveBeenCalled()
+  })
+
   it('never throws: an unexpected failure is a refusal', async () => {
     db.supabase.from.mockImplementationOnce(() => {
       throw new Error('connection reset')

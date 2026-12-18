@@ -35,6 +35,7 @@ export async function ensureFiscalPeriod(
   date: string,
   fiscalYearStartMonth: number = 1
 ): Promise<boolean> {
+  // read-error-ignored: a fast path only; unread, the read of every recorded year below decides, and it answers true for any year that holds the date
   const { data: existing } = await supabase
     .from('fiscal_periods')
     .select('id')
@@ -150,12 +151,14 @@ export async function missingYearAt(
   const anyForm = fiscalYearOpenedBy(date, latest, today, false)
   if (!anyForm && !fiscalYearLockedToCalendar(await resolveCompanyEntityType(supabase, companyId))) return null
 
-  const { data: member } = await supabase
+  const { data: member, error: memberError } = await supabase
     .from('company_members')
     .select('role')
     .eq('company_id', companyId)
     .eq('user_id', userId)
     .maybeSingle()
+  // As the failed read above: no year is opened on a role nobody read.
+  if (memberError) return null
   const mayOpen = isBookkeepingWriterRole(member?.role) || (door === 'customer_invoice' && isInvoicerRole(member?.role))
   return mayOpen ? year : null
 }

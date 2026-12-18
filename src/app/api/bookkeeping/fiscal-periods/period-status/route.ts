@@ -31,6 +31,7 @@ export const GET = withRouteContext('period.status_for_date', async (request, ct
 
     let period_name: string | null = null
     if (status.period_id) {
+      // read-error-ignored: the period name is only the label beside the lock verdict, which status already gave
       const { data: period } = await supabase
         .from('fiscal_periods')
         .select('name')

@@ -382,7 +382,7 @@ describe('loadK10Year', () => {
   })
 
   it('names the year\'s payouts on 2898 without recipients: they count 0 kr and the PDF waits', async () => {
-    vi.mocked(listLedgerDividendPayouts).mockResolvedValue([{ journal_entry_id: 'je-1', voucher: 'A12', entry_date: '2026-05-20', description: 'Utdelning', amount: 100_000 }])
+    vi.mocked(listLedgerDividendPayouts).mockResolvedValue([{ journal_entry_id: 'je-1', voucher: 'A12', entry_date: '2026-05-20', description: 'Utdelning', amount: 100_000, account: '2898' }])
     const view = await loadK10Year(ctx, 2026)
     expect(vi.mocked(listLedgerDividendPayouts).mock.calls[0]!.slice(1)).toEqual([COMPANY, 2026])
     expect(view.unlinked_dividend_payouts).toHaveLength(1)

@@ -108,9 +108,10 @@ export async function createInvoiceFromWebshopOrder(
     .select('*')
     .eq('id', orderId)
     .eq('company_id', companyId)
-    .single<WebshopOrder>()
+    .maybeSingle<WebshopOrder>()
 
-  if (fetchError || !order) return { ok: false, code: 'WEBSHOP_ORDER_NOT_FOUND' }
+  if (fetchError && fetchError.code !== '22P02') return { ok: false, code: 'UNKNOWN_ERROR', error: fetchError }
+  if (!order) return { ok: false, code: 'WEBSHOP_ORDER_NOT_FOUND' }
   if (order.invoice_id) {
     return { ok: false, code: 'WEBSHOP_ORDER_ALREADY_INVOICED', details: { invoice_id: order.invoice_id } }
   }
@@ -183,12 +184,13 @@ export async function createInvoiceFromWebshopOrder(
   const sellerInVatRegister = async () =>
     (await (vatRegistration ??= readVatRegistration(supabase, companyId))) === true
   if (customer_id) {
-    const { data } = await supabase
+    const { data, error: customerError } = await supabase
       .from('customers')
       .select('*')
       .eq('id', customer_id)
       .eq('company_id', companyId)
-      .single<Customer>()
+      .maybeSingle<Customer>()
+    if (customerError) return { ok: false, code: 'UNKNOWN_ERROR', error: customerError }
     if (!data) return { ok: false, code: 'CUSTOMER_NOT_FOUND', details: { customerId: customer_id } }
     customer = data
   } else {
@@ -201,13 +203,16 @@ export async function createInvoiceFromWebshopOrder(
       // axb@x.se and put this order on another person's customer. What
       // escaping cannot cover (PostgREST reads `*` as `%`, the needle is
       // capped at 200 characters) the equality check below does.
-      const { data } = await supabase
+      const { data, error: matchError } = await supabase
         .from('customers')
         .select('*')
         .eq('company_id', companyId)
         .ilike('email', escapeLikePattern(billingEmail))
         .limit(1)
         .maybeSingle<Customer>()
+      // A failed read is no answer on whether the buyer is a customer: going
+      // on would create a second card for the same person.
+      if (matchError) return { ok: false, code: 'UNKNOWN_ERROR', error: matchError }
       customer = data && data.email?.toLowerCase() === billingEmail.toLowerCase() ? data : null
     }
     if (!customer) {
@@ -470,12 +475,13 @@ export async function createInvoiceFromWebshopOrder(
     if (linkError) return { ok: false, code: 'UNKNOWN_ERROR', error: linkError }
     // Zero rows matched: the order was invoiced, booked, marked or hidden
     // concurrently, or a sync changed it after it was read.
-    const { data: current } = await supabase
+    const { data: current, error: currentError } = await supabase
       .from('webshop_orders')
       .select('invoice_id, journal_entry_id, manually_booked_at, hidden_at')
       .eq('id', orderId)
       .eq('company_id', companyId)
       .maybeSingle<Pick<WebshopOrder, 'invoice_id' | 'journal_entry_id' | 'manually_booked_at' | 'hidden_at'>>()
+    if (currentError) return { ok: false, code: 'UNKNOWN_ERROR', error: currentError }
     if (!current || current.invoice_id || current.journal_entry_id || current.manually_booked_at || current.hidden_at) {
       return { ok: false, code: 'WEBSHOP_ORDER_ALREADY_INVOICED' }
     }

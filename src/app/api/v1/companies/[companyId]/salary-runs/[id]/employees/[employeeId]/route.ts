@@ -177,12 +177,15 @@ export const GET = withApiV1<{ params: Promise<{ companyId: string; id: string; 
     if (!data) {
       // Distinguish "run missing" from "employee not in run" so agents get an
       // actionable 404 body either way.
-      const { data: run } = await ctx.supabase
+      const { data: run, error: runError } = await ctx.supabase
         .from('salary_runs')
         .select('id')
         .eq('company_id', ctx.companyId!)
         .eq('id', runParse.data)
         .maybeSingle()
+      if (runError) {
+        return v1ErrorResponse(runError, ctx.log, { requestId: ctx.requestId })
+      }
       if (!run) {
         return v1ErrorResponseFromCode('SALARY_RUN_NOT_FOUND', ctx.log, { requestId: ctx.requestId })
       }
@@ -327,6 +330,7 @@ export const PATCH = withApiV1<{ params: Promise<{ companyId: string; id: string
     try {
       body = await request.json()
     } catch {
+      // A body that cannot be read as JSON is the caller's error: answered as a 400.
       return v1ErrorResponseFromCode('VALIDATION_ERROR', ctx.log, {
         requestId: ctx.requestId,
         details: { message: 'Request body must be JSON.' },

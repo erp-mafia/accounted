@@ -141,6 +141,26 @@ describe('gnubok_send_invoice: a credit note', () => {
     expect(staged.params).toEqual({ invoice_id: INVOICE_ID })
   })
 
+  it('answers a failed read of the accounting method as the failure, and stages nothing', async () => {
+    const mock = withOriginal(CREDIT_NOTE)
+    // The method the credit note's refusal is judged under; the other settings reads answer.
+    mock.setTable('company_settings', (chain) =>
+      chain.some((c) => c.method === 'select' && c.args[0] === 'accounting_method')
+        ? { data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } }
+        : {
+            data: {
+              entity_type: 'enskild_firma', accounting_method: 'accrual', bookkeeping_locked_through: null,
+              company_name: 'Test AB', address_line1: 'Testgatan 1', postal_code: '111 22', city: 'Stockholm',
+            },
+          },
+    )
+
+    await expect(
+      sendInvoice.execute({ invoice_id: INVOICE_ID }, 'company-1', 'user-1', mock.supabase as never, { type: 'api_key' } as never),
+    ).rejects.toMatchObject({ code: '57014' })
+    expect(mock.findCall('pending_operations', 'insert')).toBeUndefined()
+  })
+
   it('refuses a draft credit note with where it is sent from, and stages nothing', async () => {
     const { supabase, findCall } = withOriginal({ ...CREDIT_NOTE, status: 'draft', journal_entry_id: null })
 

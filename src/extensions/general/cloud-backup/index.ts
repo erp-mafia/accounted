@@ -128,6 +128,16 @@ async function handleOAuthCallback(
   }
 
   try {
+    // First-time connections get daily auto-sync on by default: a
+    // backup that defaults to off protects nobody. Reconnects keep
+    // whatever schedule the user had. Each provider is scheduled
+    // independently, so connecting a second one does not disturb the first.
+    // Read before anything is saved: a read that fails then leaves no
+    // connection without its schedule behind.
+    const existingSchedule = await ctx.settings.get<CloudSchedule>(
+      provider.keys.schedule
+    )
+
     const { refreshToken, accountLabel } = await provider.exchangeCode(origin, code)
 
     const connection: CloudConnection = {
@@ -140,13 +150,6 @@ async function handleOAuthCallback(
     }
     await ctx.settings.set(provider.keys.connection, connection)
 
-    // First-time connections get daily auto-sync on by default: a
-    // backup that defaults to off protects nobody. Reconnects keep
-    // whatever schedule the user had. Each provider is scheduled
-    // independently, so connecting a second one does not disturb the first.
-    const existingSchedule = await ctx.settings.get<CloudSchedule>(
-      provider.keys.schedule
-    )
     const firstConnect = !existingSchedule
     if (firstConnect) {
       await ctx.settings.set(provider.keys.schedule, {

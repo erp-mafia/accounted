@@ -323,6 +323,13 @@ export interface INK2Declaration {
    * books that tie.
    */
   resultWithOre: number
+  /**
+   * How much of årets resultat the books have not moved to equity, with its
+   * öre: the whole result until the bokslut, 0 after it. INK2R as it is filed
+   * lacks it; totals.totalEquityLiabilities has it added, so that the page can
+   * be followed during the year.
+   */
+  resultNotInEquity: number
   companyInfo: INK2CompanyInfo
   /**
    * Upplysningar om årsredovisningen (SFL 31 kap. 9 §), INK2S 8040/8041

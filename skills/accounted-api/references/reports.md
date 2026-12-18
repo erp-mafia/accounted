@@ -2661,6 +2661,7 @@ Response `200`:
     breakdown: Record<string, { accounts: { accountNumber: string, accountName: string, amount: number }[], total: number }>,
     totals: { totalAssets: number, totalEquityLiabilities: number, operatingResult: number, aretsResultat: number },
     resultWithOre: number,
+    resultNotInEquity: number,
     companyInfo: { companyName: string, orgNumber: string | null, entityType: string, addressLine1: string | null, postalCode: string | null, city: string | null, email: string | null },
     warnings: string[],
     sru_file: { download: string, content_type: "application/zip", files: string[] }
@@ -2710,6 +2711,7 @@ Example response `200`:
       "aretsResultat": 146000
     },
     "resultWithOre": 145998.35,
+    "resultNotInEquity": 0,
     "warnings": [],
     "sru_file": {
       "download": "/api/v1/companies/…/reports/ink2/sru?period_id=7c2b…",
@@ -2772,6 +2774,7 @@ The figures an ideell förening types into Skatteverket's e-tjänst Inkomstdekla
 - A field with needsInput true has no final figure yet: a shared or unclassified account feeds it. The treatments and overrides are set in the app, not over v1 or MCP.
 - allmannyttig null means the company has not stated it; INK3SUF is left out of filing until it says yes.
 - complete stays false for an allmännyttig förening until INK3SUF names at least one ändamål enligt stadgarna.
+- A non-empty blockers list says what to put right before anything is filed: the INK3R does not tie to the books (correct the entries, accounts or overrides), or something is left to fill in (complete is then false). The same sentences come first in warnings.
 - Amounts are whole kronor with öre dropped.
 
 | Parameter | In | Type | Required | Notes |
@@ -2795,7 +2798,9 @@ Response `200`:
     firstPage: { ruta: string, group: "inkomstskatt" | "sarskild_loneskatt" | "fastighetsavgift" | "fastighetsskatt" | "skattereduktion", label: string, unit: "kr" | "kWh", value: number | null, computed: number | null, source: "books" | "computed" | "input" | "override", overridable: boolean }[],
     accounts: { accountNumber: string, accountName: string, ruta: string, amount: number, treatment: "exempt" | "taxable" | "shared" | null }[],
     totals: { totalAssets: number, totalEquityLiabilities: number, bookkeepingResult: number, taxableResult: number, taxableSurplus: number },
+    resultNotInEquity: number,
     complete: boolean,
+    blockers: string[],
     warnings: string[]
   },
   meta: {
@@ -2847,7 +2852,9 @@ Example response `200`:
       "taxableResult": 9000,
       "taxableSurplus": 9000
     },
+    "resultNotInEquity": 0,
     "complete": true,
+    "blockers": [],
     "warnings": []
   },
   "meta": {

@@ -21,8 +21,9 @@
  *   recordLedgerDividend
  *                    the one-time "who received" step for a dividend booked
  *                    before the aktiebok existed: recipients and amounts
- *                    against the 2898 payout already in the ledger, so KU31
- *                    can be filed for it. listPayoutsAwaitingRecipients
+ *                    against the payout already in the ledger (from 2898, or
+ *                    straight from eget kapital), so KU31 can be filed for
+ *                    it. listPayoutsAwaitingRecipients
  *                    lists those payouts with the aktiebok's split as the
  *                    start; the person confirms or changes it.
  *                    recordLedgerPayout takes one such payout by its
@@ -54,6 +55,7 @@ import { dropEmptyKu31Deadline, syncKu31Deadline, upsertCapitalDeadline } from '
 import { ku31IncomeYear, ledgerPaymentDay } from './filing-year'
 import {
   DIVIDEND_LIABILITY_ACCOUNT,
+  DIVIDEND_SOURCE_ACCOUNTS,
   type DividendDecidedBy,
   type DividendSourceAccount,
   type DividendStatus,
@@ -777,11 +779,105 @@ async function unlinkedPayouts(supabase: SupabaseClient, companyId: string, from
       entry_date: entry?.entry_date ?? '',
       description: entry?.description ?? '',
       amount: 0,
+      account: DIVIDEND_LIABILITY_ACCOUNT,
     }
     current.amount = roundOre(current.amount + Number(line.debit_amount))
     byEntry.set(line.journal_entry_id, current)
   }
   return [...byEntry.values()].filter((p) => p.amount > 0).sort((a, b) => a.entry_date.localeCompare(b.entry_date))
+}
+
+/** The eget kapital accounts a dividend is taken from (DIVIDEND_SOURCE_ACCOUNTS). */
+const EQUITY_PAYOUT_ACCOUNTS: readonly string[] = DIVIDEND_SOURCE_ACCOUNTS
+
+interface EntryLine {
+  journal_entry_id: string
+  account_number: string
+  debit_amount: number | string
+  credit_amount: number | string
+  journal_entries: { id: string; voucher_series: string | null; voucher_number: number | null; entry_date: string; description: string | null } | null
+}
+
+/**
+ * Every line of these posted verifikat of this company. Never a storno, an
+ * opening balance (a loss carried forward debits 2091), a year-end entry or
+ * one the system books (an asset, leasing or K3 transition entry): none of
+ * them pays a holder.
+ */
+async function entryLinesOf(supabase: SupabaseClient, companyId: string, entryIds: readonly string[]): Promise<EntryLine[]> {
+  return fetchEntryLines<EntryLine>({
+    supabase,
+    entryColumns: 'id, voucher_series, voucher_number, entry_date, description',
+    lineColumns: 'journal_entry_id, account_number, debit_amount, credit_amount',
+    filterEntries: (q) => q.eq('company_id', companyId).eq('status', 'posted').not('source_type', 'in', '(storno,opening_balance,year_end,system)').in('id', [...entryIds]),
+  })
+}
+
+/**
+ * Of these lines (every line of each verifikat), the verifikat that pay a
+ * dividend straight from eget kapital, with no 2898 between the decision and
+ * the payout: a debit on 2091 or 2098 and every credit on an asset (class 1:
+ * the bank, or a placement the money was paid from). One with a 2898 line is
+ * a decision or a 2898 payout (unlinkedPayouts), never this. The amount is
+ * the debit on 2091 and 2098. Such a verifikat is a value transfer (ABL 17
+ * kap. 1 §): usually a vinstutdelning, but it can be another kind or an
+ * earlier year's error corrected against eget kapital, so it is offered and
+ * warned about, never assumed (ku31.ts).
+ */
+function equityPayoutsIn(lines: readonly EntryLine[]): LedgerPayout[] {
+  const byEntry = new Map<string, EntryLine[]>()
+  for (const line of lines) byEntry.set(line.journal_entry_id, [...(byEntry.get(line.journal_entry_id) ?? []), line])
+  const out: LedgerPayout[] = []
+  for (const [id, entryLines] of byEntry) {
+    if (entryLines.some((l) => l.account_number === DIVIDEND_LIABILITY_ACCOUNT)) continue
+    const credits = entryLines.filter((l) => Number(l.credit_amount) > 0)
+    if (credits.length === 0 || !credits.every((l) => l.account_number.startsWith('1'))) continue
+    const debited = entryLines.filter((l) => EQUITY_PAYOUT_ACCOUNTS.includes(l.account_number) && Number(l.debit_amount) > 0)
+    const amount = sumOre(debited.map((l) => Number(l.debit_amount)))
+    if (!(amount > 0)) continue
+    const entry = entryLines[0]!.journal_entries
+    out.push({
+      journal_entry_id: id,
+      voucher: formatVoucher(entry ?? {}),
+      entry_date: entry?.entry_date ?? '',
+      description: entry?.description ?? '',
+      amount,
+      account: [...new Set(debited.map((l) => l.account_number))].sort().join(', '),
+    })
+  }
+  return out.sort((a, b) => a.entry_date.localeCompare(b.entry_date))
+}
+
+/** Posted payouts straight from eget kapital between two days (equityPayoutsIn) that no dividend in the register names yet. */
+async function unlinkedEquityPayouts(supabase: SupabaseClient, companyId: string, from: string, to: string): Promise<LedgerPayout[]> {
+  const [debits, taken] = await Promise.all([
+    fetchEntryLines<Pick<EntryLine, 'journal_entry_id' | 'account_number' | 'debit_amount'>>({
+      supabase,
+      lineColumns: 'journal_entry_id, account_number, debit_amount',
+      filterEntries: (q) => q.eq('company_id', companyId).eq('status', 'posted').gte('entry_date', from).lte('entry_date', to),
+      filterLines: (q) => q.in('account_number', [...EQUITY_PAYOUT_ACCOUNTS]).gt('debit_amount', 0),
+    }),
+    linkedEntryIds(supabase, companyId),
+  ])
+  const ids = new Set(
+    debits
+      .filter((l) => EQUITY_PAYOUT_ACCOUNTS.includes(l.account_number) && Number(l.debit_amount) > 0 && !taken.has(l.journal_entry_id))
+      .map((l) => l.journal_entry_id),
+  )
+  if (ids.size === 0) return []
+  return equityPayoutsIn(await entryLinesOf(supabase, companyId, [...ids]))
+}
+
+/**
+ * The payout a "who received" record may name: a posted verifikat's 2898
+ * debit (payoutEntry), or its debit on eget kapital when it pays a dividend
+ * straight from there (equityPayoutsIn). Null when it is neither.
+ */
+async function ledgerPayoutEntry(supabase: SupabaseClient, companyId: string, entryId: string): Promise<{ debit: number; entry_date: string; account: string } | null> {
+  const liability = await payoutEntry(supabase, companyId, entryId)
+  if (liability !== null) return { ...liability, account: DIVIDEND_LIABILITY_ACCOUNT }
+  const [equity] = equityPayoutsIn(await entryLinesOf(supabase, companyId, [entryId]))
+  return equity ? { debit: equity.amount, entry_date: equity.entry_date, account: equity.account } : null
 }
 
 /**
@@ -1108,6 +1204,8 @@ export interface LedgerPayout {
   entry_date: string
   description: string
   amount: number
+  /** The account the payout was taken from: 2898, or the eget kapital account(s) it was paid straight from ("2091", "2098" or "2091, 2098"). */
+  account: string
 }
 
 /**
@@ -1177,6 +1275,11 @@ function payoutsPaying(candidates: readonly LedgerPayout[], amount: number): Set
  * Those are matched from its decision day on, across the years since, so a
  * transfer that paid it in an earlier year is never matched again against
  * one of this year.
+ *
+ * A payout straight from eget kapital (equityPayoutsIn) is one of them too,
+ * and is never matched against a dividend in the register: the register
+ * books and pays its dividends through 2898, so a payout from 2091 hidden
+ * behind one of them could be neither linked there nor reported.
  */
 export async function payoutsAwaitingRecipients(
   supabase: SupabaseClient,
@@ -1189,12 +1292,12 @@ export async function payoutsAwaitingRecipients(
   // A record from the ledger names its own payout and no other.
   const register = dividends.filter((d) => d.status !== 'cancelled' && d.origin !== 'ledger' && d.decided_on <= to)
   const since = register.reduce((earliest, d) => (d.decided_on < earliest ? d.decided_on : earliest), from)
-  const payouts = await unlinkedPayouts(supabase, companyId, since, to)
-  if (!payouts.some((p) => p.entry_date >= from)) return []
+  const [payouts, fromEquity] = await Promise.all([unlinkedPayouts(supabase, companyId, since, to), unlinkedEquityPayouts(supabase, companyId, since, to)])
+  if (![...payouts, ...fromEquity].some((p) => p.entry_date >= from)) return []
   const undone = await equityOnlyEntries(supabase, companyId, payouts.map((p) => p.journal_entry_id))
-  let left = payouts.filter((p) => !undone.has(p.journal_entry_id))
+  let left = [...payouts.filter((p) => !undone.has(p.journal_entry_id)), ...fromEquity].sort((a, b) => a.entry_date.localeCompare(b.entry_date))
   for (const d of register) {
-    const candidates = left.filter((p) => p.entry_date >= d.decided_on)
+    const candidates = left.filter((p) => p.entry_date >= d.decided_on && p.account === DIVIDEND_LIABILITY_ACCOUNT)
     if (candidates.length === 0) continue
     const own = d.payout_entry_id ? await payoutEntry(supabase, companyId, d.payout_entry_id) : null
     const unpaid = roundOre(Number(d.total_amount) - (own?.debit ?? 0))
@@ -1266,12 +1369,28 @@ export interface LedgerDividendInput {
    * Never in a year after the payout verifikat.
    */
   paid_on: string
-  /** The payout verifikat in the ledger (D 2898). */
+  /** The payout verifikat in the ledger: D 2898, or straight from eget kapital (D 2091 or 2098 / K an asset). */
   payout_entry_id: string
   /** The verifikat the decision was booked with, when the ledger has one. */
   decision_entry_id?: string | null
   recipients: Array<PartyRef & { amount: number; share_count?: number | null }>
   note?: string | null
+}
+
+/**
+ * What the preview of a payout straight from eget kapital says when the
+ * register already holds dividends with a payment day in the same year: such
+ * a verifikat is often the same money booked again (a payout from 2898
+ * corrected by storno, or booked by hand beside one already recorded), and
+ * recording it as well reports it twice in KU31.
+ */
+async function sameYearDividends(ctx: OperationContext, paidOn: string): Promise<string[]> {
+  const year = paidOn.slice(0, 4)
+  const count = (await loadDividends(ctx.supabase, ctx.companyId)).filter((d) => d.status !== 'cancelled' && d.payment_date.slice(0, 4) === year).length
+  if (count === 0) return []
+  return [
+    `Utdelningsregistret har redan ${count === 1 ? 'en utdelning' : `${count} utdelningar`} med betalningsdag ${year}. Är det här samma pengar bokförda en gång till, till exempel efter en rättelse, ska de inte anges igen: då kommer de med två gånger i KU31.`,
+  ]
 }
 
 /**
@@ -1288,7 +1407,7 @@ export async function recordLedgerDividend(
   if (input.paid_on < input.decided_on) return { ok: false, code: 'BOLAGET_DATES_INVALID', messageSv: 'Betalningsdagen kan inte ligga före beslutet.' }
   if (input.paid_on > todayIsoStockholm()) return { ok: false, code: 'BOLAGET_DATES_INVALID', messageSv: 'Betalningsdagen kan inte ligga i framtiden.' }
   if (input.recipients.length === 0) return { ok: false, code: 'DIVIDEND_NO_HOLDERS' }
-  const payout = await payoutEntry(ctx.supabase, ctx.companyId, input.payout_entry_id)
+  const payout = await ledgerPayoutEntry(ctx.supabase, ctx.companyId, input.payout_entry_id)
   if (payout === null || payout.debit <= 0) return { ok: false, code: 'DIVIDEND_PAYOUT_ENTRY_INVALID' }
   if (input.paid_on.slice(0, 4) > payout.entry_date.slice(0, 4)) {
     return {
@@ -1315,7 +1434,7 @@ export async function recordLedgerDividend(
       ok: false,
       code: 'DIVIDEND_RECIPIENTS_MISMATCH',
       details: { recipients_total: total, payout: debit },
-      messageSv: `Mottagarnas belopp (${total} kr) stämmer inte med utbetalningen på 2898 (${debit} kr).`,
+      messageSv: `Mottagarnas belopp (${total} kr) stämmer inte med utbetalningen i verifikatet (${debit} kr).`,
     }
   }
   if (amounts.some((a) => !(a > 0))) return { ok: false, code: 'VALIDATION_ERROR', messageSv: 'Varje mottagare ska ha ett belopp över noll.' }
@@ -1330,7 +1449,7 @@ export async function recordLedgerDividend(
         payout_entry_id: input.payout_entry_id,
         total_amount: total,
         recipients: input.recipients.map((r) => ({ party_id: r.party_id ?? null, name: r.name ?? null, amount: roundOre(r.amount) })),
-        warnings: [],
+        warnings: payout.account === DIVIDEND_LIABILITY_ACCOUNT ? [] : await sameYearDividends(ctx, input.paid_on),
       },
     }
   }
@@ -1390,7 +1509,7 @@ export async function recordLedgerDividend(
 }
 
 export interface LedgerPayoutRecordInput {
-  /** The payout verifikat in the ledger (D 2898), one the "who received" step offers. */
+  /** The payout verifikat in the ledger (D 2898, or straight from eget kapital), one the "who received" step offers. */
   payout_entry_id: string
   decided_by: DividendDecidedBy
   /** The payout's day when omitted, as the app's step starts. */
@@ -1430,7 +1549,7 @@ export async function recordLedgerPayout(
   input: LedgerPayoutRecordInput,
   { dryRun }: { dryRun: boolean },
 ): Promise<OperationOutcome<DividendCreated>> {
-  const entry = await payoutEntry(ctx.supabase, ctx.companyId, input.payout_entry_id)
+  const entry = await ledgerPayoutEntry(ctx.supabase, ctx.companyId, input.payout_entry_id)
   if (entry === null || entry.debit <= 0) return { ok: false, code: 'DIVIDEND_PAYOUT_ENTRY_INVALID' }
   const year = Number(entry.entry_date.slice(0, 4))
   const payout = (await listPayoutsAwaitingRecipients(ctx, year)).find((p) => p.journal_entry_id === input.payout_entry_id)

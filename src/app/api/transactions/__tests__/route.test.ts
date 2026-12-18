@@ -297,6 +297,19 @@ describe('GET /api/transactions', () => {
     ])
   })
 
+  it("does not list every account's rows when the account cannot be read", async () => {
+    enqueue({ data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } })
+    enqueue({ data: [makeTransaction({ id: 'tx-other-account' })], error: null })
+
+    const response = await GET(
+      createMockRequest('/api/transactions?unmatched=true&account_number=1930'),
+      createMockRouteParams({}),
+    )
+
+    expect(response.status).toBe(500)
+    expect(findCalls('open_bank_rows', 'or')).toEqual([])
+  })
+
   it('refuses a half cursor, an impossible date or an id that is not a uuid, before reading anything', async () => {
     const id = '00000000-0000-4000-8000-0000000001f3'
     const cursors = [

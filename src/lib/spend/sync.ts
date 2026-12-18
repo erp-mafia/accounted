@@ -719,6 +719,7 @@ export async function syncSpendConnection(admin: SupabaseClient, connectionId: s
 
   const claimed = await claimLease(admin, connectionId, now)
   if (!claimed) {
+    // read-error-ignored: another run holds the lease or the connection is not active, so nothing runs either way; the status only names which
     const { data } = await admin.from('spend_connections').select('status').eq('id', connectionId).maybeSingle()
     return { ...result, status: (data as { status: string } | null)?.status === 'active' ? 'locked' : 'inactive' }
   }

@@ -28,7 +28,7 @@ function draftRunClient(paymentDate: string): SupabaseClient {
   const chain = {
     select: () => chain,
     eq: () => chain,
-    single: async () => ({
+    maybeSingle: async () => ({
       data: { id: RUN_ID, company_id: COMPANY_ID, status: 'draft', payment_date: paymentDate },
       error: null,
     }),

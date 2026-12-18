@@ -10,6 +10,7 @@ export {
   ink2XbrlTaxonomyFor,
   IncomeTaxXbrlPeriodNotSupportedError,
   IncomeTaxXbrlRefusedError,
+  withoutSruAddressProblem,
 } from './ink2-xbrl'
 export { buildInk3Xbrl, INK3_FIRST_PAGE_CODES, ink3XbrlTaxonomyFor } from './ink3-xbrl'
 export { buildIncomeTaxPackage, INCOME_TAX_PACKAGE_MAX_CHARACTERS, type IncomeTaxPackage } from './package'

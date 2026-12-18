@@ -63,6 +63,8 @@ export interface AnnualReportFlowContextValue {
   /** The person may write (not a viewer). */
   canWrite: boolean
   lockedTitle: string | undefined
+  /** The INK2 page can send the return to Skatteverket (incomeTaxApiAvailable), beside its SRU files. */
+  sendsReturn: boolean
   goTo: (step: AnnualReportFlowStepKey) => void
   /** The step after the current one, or null on the last. */
   nextStep: AnnualReportFlowStepKey | null

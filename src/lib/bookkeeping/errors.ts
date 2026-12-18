@@ -1393,6 +1393,7 @@ export type BookkeepingOperation =
   | 'get_next_voucher_number'
   | 'peek_next_voucher_number'
   | 'resolve_account_ids'
+  | 'resolve_voucher_series'
   | 'create_draft_entry'
   | 'create_entry_lines'
   | 'cancel_draft_entry'

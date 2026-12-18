@@ -48,6 +48,13 @@ describe('withConfirmedNeSida2: the declaration both SRU doors file', () => {
     expect(result.warnings.at(-1)).toContain('R34 bekräftades med 19000 kr men är nu 20000 kr')
   })
 
+  it('checks the confirmed figures against the declaration it files, not a second build', async () => {
+    vi.mocked(loadNeDeclarationInputs).mockResolvedValue({ inputs: { confirmedSida2: { R43: 25_000 } }, source: 'saved' })
+    vi.mocked(computeEfDeclarationPreview).mockResolvedValue({ rutor: RUTOR } as never)
+    await withConfirmedNeSida2({} as never, 'co', 'fp', declaration)
+    expect(vi.mocked(computeEfDeclarationPreview).mock.calls[0][4]).toBe(declaration)
+  })
+
   it('files nothing from figures or answers carried from last year, nor without confirmations', async () => {
     vi.mocked(loadNeDeclarationInputs).mockResolvedValue({
       inputs: { priorYearSchablonavdrag: 18_000, category: 'passive', uppdragstagare: true },

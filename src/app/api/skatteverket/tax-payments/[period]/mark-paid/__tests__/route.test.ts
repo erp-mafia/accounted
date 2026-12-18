@@ -83,6 +83,17 @@ describe('POST /api/skatteverket/tax-payments/[period]/mark-paid', () => {
     expect(response.status).toBe(404)
   })
 
+  it('answers 500, marking nothing, when the AGI cannot be read', async () => {
+    enqueue({ data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } }) // agi lookup
+
+    const response = await POST(
+      createMockRequest('/api/skatteverket/tax-payments/2026-04/mark-paid', { method: 'POST' }),
+      createMockRouteParams({ period: '2026-04' }),
+    )
+    expect(response.status).toBe(500)
+    expect(mockSupabase.from).toHaveBeenCalledTimes(1)
+  })
+
   it('marks the AGI period as paid (happy path)', async () => {
     enqueue({ data: { id: 'agi-1' } }) // agi lookup
     enqueue({ data: null, error: null }) // update

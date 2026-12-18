@@ -36,6 +36,12 @@ vi.mock('../lib/income-tax-submissions', async (importOriginal) => ({
   latestIncomeTaxSubmissions: (...args: unknown[]) => latestMock(...args),
 }))
 
+const statusesMock = vi.fn()
+vi.mock('../lib/income-tax-client', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../lib/income-tax-client')>()),
+  getIncomeTaxStatuses: (...args: unknown[]) => statusesMock(...args),
+}))
+
 const redovisare = vi.fn()
 vi.mock('../lib/declaration-prep', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../lib/declaration-prep')>()),
@@ -50,6 +56,7 @@ vi.mock('@/lib/company/entity-type', async (importOriginal) => ({
 
 import { skatteverketExtension } from '../index'
 import { SkatteverketAuthError } from '../lib/api-client'
+import { INCOME_TAX_SCOPE_MISSING_SV } from '../lib/income-tax-client'
 import { xbrlSha256 } from '../lib/income-tax-upload'
 import { IncomeTaxXbrlRefusedError } from '@/lib/reports/income-tax-xbrl'
 
@@ -57,6 +64,12 @@ const FISCAL_PERIOD_ID = '0d1f6a52-3c55-4a8e-9a43-2f8f4f3c1b01'
 const BASE = 'https://api.test.skatteverket.se/foretag/inkomstdeklaration/v1'
 const DEEP_LINK = 'https://www7.skatteverket.se/portal/foretag-inkomstdeklaration-granska-och-skicka-in'
 const XBRL = '<xbrli:xbrl/>'
+/** An underlag with nothing to stop on or ask about. */
+const UNDERLAG = {
+  xbrl: XBRL,
+  companyName: 'Testbolaget AB',
+  check: { warnings: [] as string[], resultNotInEquity: 0, isClosed: true },
+}
 
 let role: string
 let profile: { full_name: string | null; email: string | null } | null
@@ -100,12 +113,19 @@ const upload = (body: unknown) =>
     makeCtx(),
   )
 
-const filed = (status: string) =>
+const NO_ATTEMPTS = { latest: null, latestSaved: null, latestUnclear: null }
+const FILED = 'Deklaration inlämnad'
+const DECIDED = 'Slutlig skatt fastställd'
+const statusRow = (status: string) => ({ raTom: '2025-12-31', deklarationstyp: 'INK2', status, statusDatum: '2026-05-04' })
+/** The status as it is kept, read by nobody before. */
+const keptStatus = (status: string, checkedAt = '2026-05-05T08:00:00.000Z') =>
   JSON.stringify({
     raTom: '2025-12-31',
     form: 'INK2',
-    current: { raTom: '2025-12-31', deklarationstyp: 'INK2', status, statusDatum: '2026-05-04' },
-    checkedAt: '2026-05-05T08:00:00.000Z',
+    current: statusRow(status),
+    checkedAt,
+    filed: status === FILED ? { statusDatum: '2026-05-04', checkedAt } : null,
+    filedBefore: null,
     environment: 'test',
   })
 
@@ -121,9 +141,10 @@ beforeEach(() => {
   sandboxMock.mockResolvedValue(false)
   entityType.mockResolvedValue('aktiebolag')
   redovisare.mockResolvedValue('165560000000')
-  buildMock.mockResolvedValue({ xbrl: XBRL, companyName: 'Testbolaget AB' })
+  buildMock.mockResolvedValue(UNDERLAG)
+  statusesMock.mockResolvedValue({ ok: true, statuses: [statusRow('Deklaration utskickad')] })
   uploadMock.mockResolvedValue({ kind: 'saved', mottaget: 'e525c595', signingUrl: DEEP_LINK })
-  latestMock.mockResolvedValue({ latest: null, latestSaved: null })
+  latestMock.mockResolvedValue(NO_ATTEMPTS)
 })
 
 afterEach(() => {
@@ -143,7 +164,7 @@ describe('POST /income-tax/upload', () => {
     expect(uploadMock).toHaveBeenCalledWith(
       expect.objectContaining({ companyId: 'company-1', userId: 'user-1' }),
       year,
-      { xbrl: XBRL, companyName: 'Testbolaget AB' },
+      UNDERLAG,
       { namn: 'Testbolaget AB', kontaktperson: 'Test Testsson', epost: 'test@example.se' },
     )
   })
@@ -192,6 +213,35 @@ describe('POST /income-tax/upload', () => {
     await expect(res.json()).resolves.toMatchObject({ code: 'NOT_CONNECTED' })
   })
 
+  describe('before any question, when the status read shows that the upload would be refused too', () => {
+    beforeEach(() => {
+      buildMock.mockResolvedValue({ ...UNDERLAG, check: { ...UNDERLAG.check, warnings: ['Konto 1110 visar byggnader eller mark.'] } })
+    })
+
+    it('401 when BankID is needed again', async () => {
+      statusesMock.mockRejectedValue(new SkatteverketAuthError('Anslut igen med BankID.', 'SESSION_EXPIRED'))
+      const res = await upload({ fiscal_period_id: FISCAL_PERIOD_ID })
+      expect(res.status).toBe(401)
+      await expect(res.json()).resolves.toMatchObject({ code: 'SESSION_EXPIRED' })
+      expect(uploadMock).not.toHaveBeenCalled()
+    })
+
+    it("403 for a connection without the API's scope, with the way to connect again", async () => {
+      statusesMock.mockRejectedValue(new SkatteverketAuthError(INCOME_TAX_SCOPE_MISSING_SV, 'ACCESS_DENIED', 'SCOPE_NOT_GRANTED'))
+      const res = await upload({ fiscal_period_id: FISCAL_PERIOD_ID })
+      expect(res.status).toBe(403)
+      await expect(res.json()).resolves.toEqual({ error: INCOME_TAX_SCOPE_MISSING_SV, code: 'ACCESS_DENIED', connect: true })
+
+      // Switched off, or Accounted refused: connecting again changes nothing.
+      statusesMock.mockRejectedValue(new SkatteverketAuthError('Avstängt.', 'ACCESS_DENIED'))
+      await expect((await upload({ fiscal_period_id: FISCAL_PERIOD_ID })).json()).resolves.toEqual({
+        error: 'Avstängt.',
+        code: 'ACCESS_DENIED',
+      })
+      expect(uploadMock).not.toHaveBeenCalled()
+    })
+  })
+
   it("sends an ideell förening's INK3 the same way", async () => {
     entityType.mockResolvedValue('ideell_forening')
 
@@ -222,19 +272,118 @@ describe('POST /income-tax/upload', () => {
     expect(uploadMock).not.toHaveBeenCalled()
   })
 
-  it('409 for a return Skatteverket already has, sent again only when the caller confirms', async () => {
-    settingsGet.mockResolvedValue(filed('Deklaration inlämnad'))
-    const refused = await upload({ fiscal_period_id: FISCAL_PERIOD_ID })
-    expect(refused.status).toBe(409)
-    await expect(refused.json()).resolves.toMatchObject({ code: 'INCOME_TAX_ALREADY_FILED', status: 'Deklaration inlämnad' })
-    expect(uploadMock).not.toHaveBeenCalled()
+  describe('asks before it sends', () => {
+    it('for a return Skatteverket already has, and sends it once the person confirms', async () => {
+      settingsGet.mockResolvedValue(keptStatus(FILED, new Date().toISOString()))
+      const asked = await upload({ fiscal_period_id: FISCAL_PERIOD_ID })
+      expect(asked.status).toBe(409)
+      const question = await asked.json()
+      expect(question).toMatchObject({ code: 'INCOME_TAX_CONFIRMATION_NEEDED', confirm: { filed: 'filed', warnings: [] } })
+      expect(question.error).toContain('redan tagit emot en underskriven deklaration')
+      expect(uploadMock).not.toHaveBeenCalled()
 
-    settingsGet.mockResolvedValue(filed('Slutlig skatt fastställd'))
-    const omprovning = await upload({ fiscal_period_id: FISCAL_PERIOD_ID })
-    expect(omprovning.status).toBe(409)
-    await expect(omprovning.json()).resolves.toMatchObject({ error: expect.stringContaining('omprövning') })
+      const sent = await upload({ fiscal_period_id: FISCAL_PERIOD_ID, confirmed: question.confirm })
+      expect(sent.status).toBe(200)
+      expect(uploadMock).toHaveBeenCalledTimes(1)
+    })
 
-    expect((await upload({ fiscal_period_id: FISCAL_PERIOD_ID, replace_filed: true })).status).toBe(200)
+    it('reads the status first, so a return filed another way is asked about though nobody has fetched it', async () => {
+      statusesMock.mockResolvedValue({ ok: true, statuses: [statusRow('Deklaration inlämnad')] })
+      const asked = await upload({ fiscal_period_id: FISCAL_PERIOD_ID })
+      expect(asked.status).toBe(409)
+      await expect(asked.json()).resolves.toMatchObject({ confirm: { filed: 'filed' } })
+      expect(statusesMock).toHaveBeenCalledWith(
+        expect.objectContaining({ mode: 'user', userId: 'user-1', companyId: 'company-1' }),
+        '165560000000',
+        expect.anything(),
+        expect.anything(),
+      )
+      expect(uploadMock).not.toHaveBeenCalled()
+    })
+
+    it('says a return after the slutskattebesked is an omprövning, and a confirmation of less does not cover it', async () => {
+      settingsGet.mockResolvedValue(keptStatus(DECIDED, new Date().toISOString()))
+      const asked = await upload({ fiscal_period_id: FISCAL_PERIOD_ID, confirmed: { filed: 'filed', warnings: [] } })
+      expect(asked.status).toBe(409)
+      await expect(asked.json()).resolves.toMatchObject({
+        error: expect.stringContaining('omprövning'),
+        confirm: { filed: 'final_tax' },
+      })
+      expect((await upload({ fiscal_period_id: FISCAL_PERIOD_ID, confirmed: { filed: 'final_tax', warnings: [] } })).status).toBe(200)
+    })
+
+    it("for every warning of the declaration, and again for one that was not shown", async () => {
+      const building = 'Konto 1110 visar byggnader eller mark.'
+      const open = 'Räkenskapsåret är inte stängt.'
+      buildMock.mockResolvedValue({ ...UNDERLAG, check: { ...UNDERLAG.check, warnings: [building] } })
+      const asked = await upload({ fiscal_period_id: FISCAL_PERIOD_ID })
+      expect(asked.status).toBe(409)
+      const question = await asked.json()
+      expect(question.confirm).toEqual({ filed: null, warnings: [building] })
+      expect(question.error).toContain(building)
+
+      // The books moved on between the question and the answer.
+      buildMock.mockResolvedValue({ ...UNDERLAG, check: { ...UNDERLAG.check, warnings: [building, open] } })
+      const again = await upload({ fiscal_period_id: FISCAL_PERIOD_ID, confirmed: question.confirm })
+      expect(again.status).toBe(409)
+      expect((await again.json()).confirm.warnings).toEqual([building, open])
+      expect(uploadMock).not.toHaveBeenCalled()
+
+      expect((await upload({ fiscal_period_id: FISCAL_PERIOD_ID, confirmed: { filed: null, warnings: [building, open] } })).status).toBe(200)
+    })
+
+    it('when the status cannot be read, saying so, and again once it can and the year is filed', async () => {
+      statusesMock.mockRejectedValue(new SkatteverketAuthError('Ingen behörighet.', 'BEHORIGHET_SAKNAS'))
+      const asked = await upload({ fiscal_period_id: FISCAL_PERIOD_ID })
+      expect(asked.status).toBe(409)
+      const question = await asked.json()
+      expect(question.confirm).toEqual({ filed: 'unread', warnings: [] })
+      expect(question.error).toContain('oklart om en deklaration redan är inlämnad')
+      expect(uploadMock).not.toHaveBeenCalled()
+
+      statusesMock.mockResolvedValueOnce({ ok: true, statuses: [statusRow('Deklaration inlämnad')] })
+      const again = await upload({ fiscal_period_id: FISCAL_PERIOD_ID, confirmed: question.confirm })
+      expect(again.status).toBe(409)
+      expect((await again.json()).confirm).toEqual({ filed: 'filed', warnings: [] })
+      expect(uploadMock).not.toHaveBeenCalled()
+
+      // Still not readable: the person has answered, and the return is sent.
+      expect((await upload({ fiscal_period_id: FISCAL_PERIOD_ID, confirmed: question.confirm })).status).toBe(200)
+      expect(uploadMock).toHaveBeenCalledTimes(1)
+    })
+
+    it('400 for a confirmation that is not one', async () => {
+      expect((await upload({ fiscal_period_id: FISCAL_PERIOD_ID, confirmed: true })).status).toBe(400)
+      expect(buildMock).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('422, whatever is confirmed,', () => {
+    const ALL = { filed: 'filed', warnings: [] }
+
+    it('for a räkenskapsår that has not ended, before anything is built or asked', async () => {
+      fiscalPeriod = { data: { period_end: '2999-12-31' }, error: null }
+      const res = await upload({ fiscal_period_id: FISCAL_PERIOD_ID, confirmed: ALL })
+      expect(res.status).toBe(422)
+      await expect(res.json()).resolves.toMatchObject({
+        code: 'INCOME_TAX_NOT_READY',
+        error: expect.stringContaining('2999-12-31'),
+      })
+      expect(buildMock).not.toHaveBeenCalled()
+      expect(statusesMock).not.toHaveBeenCalled()
+    })
+
+    it('for a result not carried into eget kapital', async () => {
+      buildMock.mockResolvedValue({ ...UNDERLAG, check: { ...UNDERLAG.check, resultNotInEquity: 18_000 } })
+      const res = await upload({ fiscal_period_id: FISCAL_PERIOD_ID, confirmed: ALL })
+      expect(res.status).toBe(422)
+      await expect(res.json()).resolves.toMatchObject({
+        code: 'INCOME_TAX_NOT_READY',
+        error: expect.stringContaining('inte rätt fört till eget kapital'),
+      })
+      expect(statusesMock).not.toHaveBeenCalled()
+      expect(uploadMock).not.toHaveBeenCalled()
+    })
   })
 
   it.each([
@@ -258,55 +407,111 @@ describe('GET /income-tax/overview: the upload part', () => {
       new Request(`http://localhost/api/extensions/ext/skatteverket/income-tax/overview?fiscal_period_id=${FISCAL_PERIOD_ID}`),
       makeCtx(),
     )
-  const attempt = (outcome: string, sha: string, createdAt: string) => ({
-    id: createdAt,
-    form: 'INK2',
-    ra_tom: '2025-12-31',
-    outcome,
-    mottaget: null,
-    signing_url: outcome === 'saved' ? DEEP_LINK : null,
-    skv_errors: outcome === 'refused' ? ['fel'] : null,
-    opens_on: null,
-    xbrl_sha256: sha,
-    document_id: null,
-    user_id: 'user-1',
-    created_at: createdAt,
+  const attempt = (outcome: string, sha: string, createdAt: string, earlierAt: string | null = null) => ({
+    submission: {
+      id: createdAt,
+      form: 'INK2',
+      ra_tom: '2025-12-31',
+      outcome,
+      mottaget: null,
+      signing_url: outcome === 'saved' ? DEEP_LINK : null,
+      skv_errors: outcome === 'refused' ? ['fel'] : null,
+      opens_on: null,
+      xbrl_sha256: sha,
+      document_id: null,
+      user_id: 'user-1',
+      created_at: createdAt,
+    },
+    earlierAt,
   })
+  const shown = async () => (await (await overview()).json()).data.upload
+  const TODAY = xbrlSha256(XBRL)
+  const CHANGED = 'a'.repeat(64)
 
-  it('shows the saved underlag with its link, and that the books have not moved on', async () => {
-    const saved = attempt('saved', xbrlSha256(XBRL), '2026-05-01T10:00:00.000Z')
-    latestMock.mockResolvedValue({ latest: saved, latestSaved: saved })
+  it('shows the saved underlag with its link, and that the figures have not changed', async () => {
+    const saved = attempt('saved', TODAY, '2026-05-01T10:00:00.000Z')
+    latestMock.mockResolvedValue({ latest: saved, latestSaved: saved, latestUnclear: null })
 
-    const res = await overview()
+    const { latest, latestSaved, stale } = await shown()
 
-    await expect(res.json()).resolves.toMatchObject({
-      data: {
-        upload: {
-          latestSaved: { outcome: 'saved', signingUrl: DEEP_LINK, createdAt: '2026-05-01T10:00:00.000Z' },
-          stale: false,
-        },
-      },
+    expect(latestSaved).toEqual({
+      outcome: 'saved',
+      unclear: false,
+      signingUrl: DEEP_LINK,
+      createdAt: '2026-05-01T10:00:00.000Z',
+      errors: null,
+      opensOn: null,
+      state: 'waiting',
     })
+    expect(latest).toEqual(latestSaved)
+    expect(stale).toBe(false)
+    expect(latestMock).toHaveBeenCalledWith(
+      expect.anything(),
+      'company-1',
+      expect.objectContaining({ fiscalPeriodId: FISCAL_PERIOD_ID, raTom: '2025-12-31' }),
+    )
   })
 
-  it('says when the books have moved on since, and keeps a later refused attempt apart', async () => {
+  it('says whether the saved underlag still waits for its signature', async () => {
+    const stateOf = async (createdAt: string, status: string) => {
+      latestMock.mockResolvedValue({ ...NO_ATTEMPTS, latestSaved: attempt('saved', TODAY, createdAt) })
+      settingsGet.mockResolvedValue(keptStatus(status))
+      return (await shown()).latestSaved.state
+    }
+    expect(await stateOf('2026-05-01T10:00:00.000Z', FILED)).toBe('filed')
+    expect(await stateOf('2026-05-01T10:00:00.000Z', DECIDED)).toBe('unknown')
+    // Saved after the return Skatteverket lists: a correction, not yet signed.
+    expect(await stateOf('2026-05-05T07:00:00.000Z', FILED)).toBe('waiting')
+  })
+
+  it('says of an attempt without an answer that it is unclear, and whether a return has come in since', async () => {
+    for (const outcome of ['unknown', 'skv_failing']) {
+      latestMock.mockResolvedValue({ ...NO_ATTEMPTS, latestUnclear: attempt(outcome, CHANGED, '2026-05-01T10:00:00.000Z') })
+      settingsGet.mockResolvedValue(null)
+      expect((await shown()).latestUnclear).toMatchObject({ outcome, unclear: true, state: 'waiting' })
+      settingsGet.mockResolvedValue(keptStatus(FILED))
+      expect((await shown()).latestUnclear).toMatchObject({ outcome, unclear: true, state: 'filed' })
+    }
+  })
+
+  it('cannot tell which one was signed when an attempt without an answer follows a saved one the same day', async () => {
+    // The saved one at 08:00 may have been signed before the attempt at 12:00 in Sweden.
+    const unclear = attempt('unknown', TODAY, '2026-05-04T10:00:00.000Z', '2026-05-04T06:00:00.000Z')
     latestMock.mockResolvedValue({
-      latest: attempt('refused', 'b'.repeat(64), '2026-05-02T10:00:00.000Z'),
-      latestSaved: attempt('saved', 'a'.repeat(64), '2026-05-01T10:00:00.000Z'),
+      latest: unclear,
+      latestSaved: attempt('saved', CHANGED, '2026-05-04T06:00:00.000Z'),
+      latestUnclear: unclear,
     })
+    settingsGet.mockResolvedValue(keptStatus(FILED))
 
-    const body = await (await overview()).json()
+    const { latestSaved, latestUnclear } = await shown()
 
-    expect(body.data.upload.stale).toBe(true)
-    expect(body.data.upload.latest).toMatchObject({ outcome: 'refused', errors: ['fel'] })
+    expect(latestUnclear).toMatchObject({ outcome: 'unknown', state: 'unknown' })
+    expect(latestSaved).toMatchObject({ outcome: 'saved', state: 'filed' })
   })
 
-  it('claims nothing about staleness when nothing is saved or today\'s underlag cannot be built', async () => {
-    expect((await (await overview()).json()).data.upload).toEqual({ latest: null, latestSaved: null, stale: null })
+  it('says when the figures have changed since, and keeps a later refused attempt apart', async () => {
+    latestMock.mockResolvedValue({
+      ...NO_ATTEMPTS,
+      latest: attempt('refused', 'b'.repeat(64), '2026-05-02T10:00:00.000Z', '2026-05-01T10:00:00.000Z'),
+      latestSaved: attempt('saved', CHANGED, '2026-05-01T10:00:00.000Z'),
+    })
+
+    const { latest, stale } = await shown()
+
+    expect(stale).toBe(true)
+    expect(latest).toMatchObject({ outcome: 'refused', unclear: false, errors: ['fel'], state: 'waiting' })
+  })
+
+  it("says why today's figures are refused without calling them changed, and nothing when they cannot be read", async () => {
+    expect(await shown()).toEqual({ ...NO_ATTEMPTS, stale: null, refused: null })
     expect(buildMock).not.toHaveBeenCalled()
 
-    latestMock.mockResolvedValue({ latest: null, latestSaved: attempt('saved', 'a'.repeat(64), '2026-05-01T10:00:00.000Z') })
-    buildMock.mockRejectedValue(new IncomeTaxXbrlRefusedError(['x']))
-    expect((await (await overview()).json()).data.upload.stale).toBeNull()
+    // The same figures as the saved underlag, refused by a rule added since.
+    latestMock.mockResolvedValue({ ...NO_ATTEMPTS, latestSaved: attempt('saved', TODAY, '2026-05-01T10:00:00.000Z') })
+    buildMock.mockRejectedValueOnce(new IncomeTaxXbrlRefusedError(['INK3R stämmer inte mot bokföringen.']))
+    expect(await shown()).toMatchObject({ stale: null, refused: ['INK3R stämmer inte mot bokföringen.'] })
+    buildMock.mockRejectedValueOnce(new Error('a SIE import is running'))
+    expect(await shown()).toMatchObject({ stale: null, refused: null })
   })
 })
