@@ -33,7 +33,8 @@ export interface ClientProfileChoice {
   preselected: ProfileId
 }
 
-async function isByraMemberOf(serviceClient: SupabaseClient, teamId: string, userId: string): Promise<boolean> {
+/** Whether the team is an accounting firm's (teams.kind 'byra') and the user is in it (team_members). Service role. */
+export async function isByraMemberOf(serviceClient: SupabaseClient, teamId: string, userId: string): Promise<boolean> {
   const [{ data: team }, { data: member }] = await Promise.all([
     serviceClient.from('teams').select('kind').eq('id', teamId).maybeSingle(),
     serviceClient.from('team_members').select('role').eq('team_id', teamId).eq('user_id', userId).maybeSingle(),

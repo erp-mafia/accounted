@@ -58,6 +58,13 @@ export const QUESTION_LIMITS = {
   maxOperations: 5,
 } as const
 
+/**
+ * The actor_type of a question a person at the company's accounting firm
+ * asked on the question page (fileByraQuestion): its label is the firm's
+ * name.
+ */
+export const BYRA_ASKER_TYPE = 'byra_member'
+
 /** Who filed a question, as the credential is named in the records it writes. */
 export interface QuestionActor {
   type?: string | null
@@ -86,6 +93,12 @@ export interface CompanyQuestion {
   evidence: EvidenceRef[]
   /** The label of the credential that filed it, when one was recorded. */
   asked_by: string | null
+  /**
+   * The kind of asker it was recorded with (BYRA_ASKER_TYPE for a person at
+   * the accounting firm, else the credential's type), when the row was read
+   * with it.
+   */
+  asker_type?: string | null
   /** The MCP client label of the connection that filed it, when one was recorded. */
   client: string | null
   answer_option: string | null

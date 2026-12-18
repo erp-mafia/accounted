@@ -1,7 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createTableMockSupabase, type TableMockResolver } from '@/tests/helpers'
-import { evidenceFingerprint, fileQuestion, type FileQuestionInput } from '../file'
-import { QUESTION_LIMITS } from '../types'
+import {
+  evidenceFingerprint,
+  fileByraQuestion,
+  fileQuestion,
+  personQuestionFingerprint,
+  type FileByraQuestionInput,
+  type FileQuestionInput,
+} from '../file'
+import { BYRA_ASKER_TYPE, QUESTION_LIMITS } from '../types'
 
 const COMPANY = 'c0000000-0000-4000-8000-000000000001'
 const USER = 'a0000000-0000-4000-8000-000000000001'
@@ -314,5 +321,83 @@ describe('fileQuestion', () => {
       transactions,
     })
     await expect(fileQuestion(mock.supabase as never, input())).rejects.toMatchObject({ code: '57014' })
+  })
+})
+
+describe('fileByraQuestion', () => {
+  beforeEach(() => {
+    vi.stubEnv('COMPANY_QUESTIONS_COMPANY_IDS', COMPANY)
+  })
+  afterEach(() => {
+    vi.unstubAllEnvs()
+  })
+
+  const byra = (overrides: Partial<FileByraQuestionInput> = {}): FileByraQuestionInput => ({
+    companyId: COMPANY,
+    question: 'Har du kvittot till inköpet på 4 990 kr?',
+    about: { kind: 'transaction', id: TX },
+    userId: USER,
+    byraName: 'Siffror & Co',
+    ...overrides,
+  })
+
+  it('files a question in plain words, about one record, as asked by the firm', async () => {
+    const mock = createTableMockSupabase({ company_questions: questionsTable(), transactions })
+    await fileByraQuestion(mock.supabase as never, byra())
+
+    const [inserted] = mock.payloads('company_questions', 'insert') as Array<Record<string, unknown>>
+    expect(inserted).toMatchObject({
+      question: 'Har du kvittot till inköpet på 4 990 kr?',
+      why: null,
+      options: [],
+      evidence: [{ kind: 'transaction', id: TX }],
+      fingerprint: personQuestionFingerprint(USER, 'Har du kvittot till inköpet på 4 990 kr?', [{ kind: 'transaction', id: TX }]),
+      created_by_user_id: USER,
+      actor_type: BYRA_ASKER_TYPE,
+      actor_id: USER,
+      actor_label: 'Siffror & Co',
+      client: null,
+    })
+  })
+
+  it('files a question about no record, which may then name no amount', async () => {
+    const mock = createTableMockSupabase({ company_questions: questionsTable(), transactions })
+    await fileByraQuestion(mock.supabase as never, byra({ question: 'Har ni anställt någon i år?', about: null }))
+    expect(mock.payloads('company_questions', 'insert')[0]).toMatchObject({ evidence: [] })
+
+    const refused = createTableMockSupabase({ company_questions: questionsTable(), transactions })
+    await expect(fileByraQuestion(refused.supabase as never, byra({ about: null }))).rejects.toMatchObject({ code: 'VALIDATION_ERROR', message: expect.stringContaining('Amount not on the evidence') })
+    expect(refused.payloads('company_questions', 'insert')).toEqual([])
+  })
+
+  it('refuses a record of another kind than a transaction or a document', async () => {
+    const mock = createTableMockSupabase({ company_questions: questionsTable(), transactions })
+    await expect(fileByraQuestion(mock.supabase as never, byra({ about: { kind: 'invoice', id: TX } }))).rejects.toMatchObject({
+      code: 'VALIDATION_ERROR',
+      issues: [{ field: 'about', message: 'Frågan kan gälla en transaktion eller ett dokument.' }],
+    })
+    expect(mock.tables()).not.toContain('company_questions')
+  })
+
+  it('is held to the same limits as an agent\'s question', async () => {
+    const mock = createTableMockSupabase({ company_questions: questionsTable({ open: QUESTION_LIMITS.maxOpen }), transactions })
+    await expect(fileByraQuestion(mock.supabase as never, byra())).rejects.toMatchObject({ code: 'COMPANY_QUESTION_LIMIT_REACHED' })
+    expect(mock.payloads('company_questions', 'insert')).toEqual([])
+  })
+})
+
+describe('personQuestionFingerprint', () => {
+  const ref = { kind: 'transaction' as const, id: TX }
+
+  it('never equals the fingerprint of an agent question on the same records', () => {
+    expect(personQuestionFingerprint(USER, 'Vad är det här?', [ref])).not.toBe(evidenceFingerprint([ref]))
+    expect(personQuestionFingerprint(USER, '', [])).not.toBe(evidenceFingerprint([]))
+  })
+
+  it('tells two questions, or two askers, apart on the same record, and reads one question the same however it is spaced', () => {
+    const one = personQuestionFingerprint(USER, 'Vad är det här?', [ref])
+    expect(personQuestionFingerprint(USER, 'Vem betalade?', [ref])).not.toBe(one)
+    expect(personQuestionFingerprint('a0000000-0000-4000-8000-000000000002', 'Vad är det här?', [ref])).not.toBe(one)
+    expect(personQuestionFingerprint(USER, '  vad är   det här? ', [ref])).toBe(one)
   })
 })
