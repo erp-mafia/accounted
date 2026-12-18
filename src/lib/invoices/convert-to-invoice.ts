@@ -106,9 +106,10 @@ export async function convertToInvoice(params: {
     .select('*, items:invoice_items(*), customer:customers(customer_type, default_payment_terms, language, invoice_reference, invoice_marking)')
     .eq('id', sourceId)
     .eq('company_id', companyId)
-    .single()
+    .maybeSingle()
 
-  if (sourceError || !sourceRaw) {
+  if (sourceError && sourceError.code !== '22P02') return { ok: false, code: 'INVOICE_CONVERT_FAILED', cause: sourceError }
+  if (!sourceRaw) {
     return { ok: false, code: 'INVOICE_NOT_FOUND' }
   }
   const source = sourceRaw as SourceRow

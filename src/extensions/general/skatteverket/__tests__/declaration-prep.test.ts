@@ -188,6 +188,20 @@ describe('buildAgiUnderlag', () => {
     await expect(buildAgiUnderlag(supabase as never, 'company-1', 'sr-1')).rejects.toThrow(/efter granskning/)
   })
 
+  it('throws a failed read of the salary run as the read error, not "Lönekörning hittades inte"', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } })
+    const failed = buildAgiUnderlag(supabase as never, 'company-1', 'sr-1')
+    await expect(failed).rejects.toMatchObject({ code: '57014' })
+    await expect(failed).rejects.not.toThrow(/hittades inte/)
+  })
+
+  it('still throws "Lönekörning hittades inte" for a run that is not there', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: null })
+    await expect(buildAgiUnderlag(supabase as never, 'company-1', 'sr-1')).rejects.toThrow(/Lönekörning hittades inte/)
+  })
+
   it('throws when salaryRunId is missing', async () => {
     const { supabase } = createQueuedMockSupabase()
     await expect(buildAgiUnderlag(supabase as never, 'company-1', '')).rejects.toThrow(/salaryRunId/)

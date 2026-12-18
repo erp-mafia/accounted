@@ -182,6 +182,31 @@ describe('bank link parity: manualLink and linkTransactionToJournalEntry', () =>
     expect(linkDoor.findCalls('transactions', 'update')).toEqual([])
   })
 
+  // A read behind the link that fails (a statement timeout) is no answer
+  // about the verifikat: the shared core answers WRITE_FAILED, and the link
+  // door answers it as a retry, never as a changed settlement (a 409 that
+  // consumed an approval as if the pair no longer fit). Nothing is written.
+  it('a failed read of the verifikat lines is a retry on both doors', async () => {
+    const c = CASES[0]
+    const failing = () => {
+      const mock = mockFor(c)
+      mock.setTable('journal_entry_lines', { data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } })
+      return mock
+    }
+    const reconciliation = failing()
+    const manual = await manualLink(reconciliation.supabase as never, COMPANY, TX, JE, USER, '1930', MANUAL)
+    const linkDoor = failing()
+    const linked = await linkTransactionToJournalEntry(linkDoor.supabase as never, USER, COMPANY, {
+      transactionId: TX,
+      journalEntryId: JE,
+    })
+
+    expect(manual).toMatchObject({ success: false, code: 'WRITE_FAILED' })
+    expect(linked).toMatchObject({ ok: false, code: 'TRANSIENT_ERROR' })
+    expect(reconciliation.findCalls('transactions', 'update')).toEqual([])
+    expect(linkDoor.findCalls('transactions', 'update')).toEqual([])
+  })
+
   it('a dry run of linkTransactionToJournalEntry refuses the voucher with no bank line too', async () => {
     const c = CASES.find((x) => x.codes?.[0] === 'NOT_SETTLED')!
     const { supabase, findCalls } = mockFor(c)

@@ -37,6 +37,7 @@
  * failed submission at the access point (replacesSubmissionId). The buyer's
  * business rejection is final: credit the invoice and issue a new one.
  */
+import { dbError } from '@/lib/errors/db-error'
 import { isCreditNoteDocument } from '@/lib/bookkeeping/credit-note-state'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
@@ -1122,8 +1123,9 @@ export async function listInvoicePeppolDeliveries(
     .select('id')
     .eq('id', invoiceId)
     .eq('company_id', companyId)
-    .single()
-  if (invoiceError || !invoice) return { ok: false, code: 'INVOICE_NOT_FOUND' }
+    .maybeSingle()
+  if (invoiceError && invoiceError.code !== '22P02') throw dbError(invoiceError, 'Failed to read the invoice for its Peppol deliveries')
+  if (!invoice) return { ok: false, code: 'INVOICE_NOT_FOUND' }
 
   try {
     const deliveries = await listPeppolDeliveriesForInvoice({ service, companyId, invoiceId })

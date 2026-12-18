@@ -66,7 +66,7 @@ describe('GET /api/invoices/[id]/peppol/deliveries', () => {
   })
 
   it('returns 404 for an invoice outside the active company', async () => {
-    enqueue({ data: null, error: { message: 'not found' } })
+    enqueue({ data: null, error: null })
 
     const response = await GET(
       createMockRequest(`/api/invoices/${INVOICE_ID}/peppol/deliveries`),

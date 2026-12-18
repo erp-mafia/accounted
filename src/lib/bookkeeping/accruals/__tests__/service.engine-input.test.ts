@@ -312,7 +312,7 @@ function tables(s: Scenario) {
         return { data: schedule }
       }
       if (methodOf(chain, 'update')) return { data: null }
-      if (methodOf(chain, 'single')) return { data: schedule }
+      if (methodOf(chain, 'single') || methodOf(chain, 'maybeSingle')) return { data: schedule }
       return { data: schedule ? [schedule] : [] }
     },
     accrual_schedule_installments: (chain: Chain) => {

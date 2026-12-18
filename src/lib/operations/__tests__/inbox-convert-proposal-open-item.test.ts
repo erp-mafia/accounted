@@ -32,7 +32,7 @@ function setUp(itemOverrides: Record<string, unknown>, hold: Record<string, unkn
   db = createTableMockSupabase({
     invoice_inbox_items: { data: { ...makeInvoiceInboxItem({ id: 'item-1', document_id: 'doc-1' }), routed_to_arkiv_at: null, document_hold: hold, ...itemOverrides } },
     // Supplier missing: an open item passes the gate and stops at the supplier read.
-    suppliers: { data: null, error: { message: 'not found' } },
+    suppliers: { data: null },
   })
 }
 

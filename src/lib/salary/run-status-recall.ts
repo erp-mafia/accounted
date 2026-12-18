@@ -412,9 +412,13 @@ export async function unapproveSalaryRun(
     .select('id, status, is_correction, agi_submitted_at, agi_generated_at, payment_file_format, payment_file_generated_at')
     .eq('id', salaryRunId)
     .eq('company_id', companyId)
-    .single()
+    .maybeSingle()
 
-  if (runError || !run) return { ok: false, code: 'SALARY_RUN_NOT_FOUND' }
+  if (runError && runError.code !== '22P02') {
+    log.error('salary run unapprove: run read failed', dbError(runError, 'Salary run'))
+    return { ok: false, code: 'SALARY_RUN_UNAPPROVE_FAILED' }
+  }
+  if (!run) return { ok: false, code: 'SALARY_RUN_NOT_FOUND' }
   const runRow = run as {
     status: string
     is_correction?: boolean | null

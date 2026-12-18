@@ -301,6 +301,12 @@ describe('linkSkattekontoRows (N:1)', () => {
     expect(updates[0][0]).toMatchObject({ journal_entry_id: ENTRY, suggested_journal_entry_id: null })
   })
 
+  it('throws a failed read of the rows as the database error, not "not found", and writes nothing', async () => {
+    enqueue({ data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } })
+    await expect(linkSkattekontoRows(supabase as never, COMPANY, [ROW, ROW2], ENTRY)).rejects.toMatchObject({ code: '57014' })
+    expect(findCalls('skattekonto_transactions', 'update')).toEqual([])
+  })
+
   it('refuses a group where a row is already linked, ignored or upcoming', async () => {
     enqueue({ data: [row(), row({ id: ROW2, journal_entry_id: 'other' })] })
     await expect(linkSkattekontoRows(supabase as never, COMPANY, [ROW, ROW2], ENTRY)).rejects.toMatchObject({ code: 'ALREADY_BOOKED' })
@@ -708,5 +714,36 @@ describe('an enskild firma that runs the skattekonto on 2012 (PH 175)', () => {
     expect(
       await linkSkattekontoRow(second.supabase as never, COMPANY, ROW, ENTRY, { account: '2012' }),
     ).toMatchObject({ via: 'line', remainder: 0 })
+  })
+})
+
+// A read that fails (a statement timeout) is no answer about the row or the
+// verifikat: every door throws the database error and writes nothing, never
+// TRANSACTION_NOT_FOUND / ENTRY_NOT_FOUND. An approval of an ignore used to be
+// rejected as if the row were gone, and the unlink door then went looking for
+// a settlement under the row's id.
+describe('a failed read is not "not found"', () => {
+  const timeout = { code: '57014', message: 'canceling statement due to statement timeout' }
+
+  it.each([
+    ['linkSkattekontoRow, the row', (s: never) => linkSkattekontoRow(s, COMPANY, ROW, ENTRY), [] as unknown[]],
+    ['linkSkattekontoRow, the verifikat', (s: never) => linkSkattekontoRow(s, COMPANY, ROW, ENTRY), [row()]],
+    ['linkSkattekontoRows, the verifikat', (s: never) => linkSkattekontoRows(s, COMPANY, [ROW, 'row-2'], ENTRY), [[row({ belopp_skatteverket: 3000 }), row({ id: 'row-2', belopp_skatteverket: 2000 })]]],
+    ['unlinkSkattekontoRow, the row', (s: never) => unlinkSkattekontoRow(s, COMPANY, ROW), []],
+    ['setSkattekontoRowIgnored, the row', (s: never) => setSkattekontoRowIgnored(s, COMPANY, ROW, true), []],
+  ])('%s: throws the read error and writes nothing', async (_name, run, before) => {
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    for (const data of before) enqueue({ data })
+    enqueue({ data: null, error: timeout })
+    const failed = run(supabase as never)
+    await expect(failed).rejects.toMatchObject({ code: '57014' })
+    await expect(failed).rejects.not.toBeInstanceOf(SkattekontoLinkError)
+    expect(findCalls('skattekonto_transactions', 'update')).toEqual([])
+  })
+
+  it('an id that is no uuid still answers not found', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: null, error: { code: '22P02', message: 'invalid input syntax for type uuid' } })
+    await expect(setSkattekontoRowIgnored(supabase as never, COMPANY, 'nope', true)).rejects.toMatchObject({ code: 'TRANSACTION_NOT_FOUND' })
   })
 })

@@ -227,6 +227,29 @@ describe('createSupplierInvoice dry run', () => {
       expect(result).toMatchObject({ ok: false, code: 'SI_CREATE_FAILED', error: { code: '57014' }, details: { step: 'employee' } })
       expectNothingWritten()
     })
+
+    it('the inbox item unread is SI_CREATE_FAILED, never inbox_item_not_found', async () => {
+      setTable('company_settings', { data: { accounting_method: 'accrual' } })
+      setTable('companies', { data: { entity_type: 'aktiebolag' } })
+      setTable('invoice_inbox_items', { data: null, error: timeout })
+
+      const result = await createSupplierInvoice(
+        ctx(),
+        body({ paid_with_private_funds: true, inbox_item_id: '770e8400-e29b-41d4-a716-446655440000' } as Partial<CreateSupplierInvoiceInput>),
+      )
+
+      expect(result).toMatchObject({ ok: false, code: 'SI_CREATE_FAILED', error: { code: '57014' }, details: { step: 'inbox_item_lookup' } })
+      expectNothingWritten()
+    })
+  })
+
+  it('the supplier unread is SI_CREATE_FAILED, never SUPPLIER_NOT_FOUND, and nothing is written', async () => {
+    setTable('suppliers', { data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } })
+
+    const result = await createSupplierInvoice(ctx(), body())
+
+    expect(result).toMatchObject({ ok: false, code: 'SI_CREATE_FAILED', error: { code: '57014' }, details: { step: 'supplier_lookup' } })
+    expectNothingWritten()
   })
 
   // #73: ML 2023:200 7 kap. 26 och 40 §§ put an EU goods acquisition's

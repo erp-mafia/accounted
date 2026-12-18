@@ -266,6 +266,16 @@ describe('correctEntry', () => {
     expect(inserts.filter((i) => i.table === 'journal_entries')).toHaveLength(1)
   })
 
+  it('answers a failed read of the original as a database error, not "no such verifikat", and writes nothing', async () => {
+    results = [{ data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } }]
+    const supabase = makeClient()
+    await expect(correctEntry(supabase as never, 'company-1', 'user-1', 'orig-1', correctedLines)).rejects.toBeInstanceOf(
+      BookkeepingDatabaseError,
+    )
+    expect(supabase.rpc).not.toHaveBeenCalled()
+    expect(updatesOf(supabase)).toEqual([])
+  })
+
   it('creates reversal with swapped debit/credit lines', async () => {
     setupResults()
     const supabase = makeClient()
@@ -1607,7 +1617,7 @@ describe('correctEntry: date/period override (recordate engine)', () => {
   it('rejects when the target period cannot be found', async () => {
     results = [
       { data: originalEntry, error: null },           // 0 fetch original
-      { data: null, error: { message: 'no rows' } },  // 1 target period missing
+      { data: null, error: null },                    // 1 target period missing
     ]
     const supabase = makeClient()
     await expect(
@@ -1616,6 +1626,21 @@ describe('correctEntry: date/period override (recordate engine)', () => {
         newFiscalPeriodId: 'fp-2',
       })
     ).rejects.toMatchObject({ code: 'FISCAL_PERIOD_NOT_FOUND' })
+  })
+
+  it('answers a failed read of the target period as a database error, not "no such period"', async () => {
+    results = [
+      { data: originalEntry, error: null },
+      { data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } },
+    ]
+    const supabase = makeClient()
+    await expect(
+      correctEntry(supabase as never, 'company-1', 'user-1', 'orig-1', identicalLines, {
+        newEntryDate: '2025-06-15',
+        newFiscalPeriodId: 'fp-2',
+      })
+    ).rejects.toBeInstanceOf(BookkeepingDatabaseError)
+    expect(supabase.rpc).not.toHaveBeenCalled()
   })
 })
 

@@ -494,7 +494,8 @@ export async function validateVoucherForSupplierInvoiceLink(
     .eq('company_id', companyId)
     .maybeSingle()
 
-  if (voucherError || !voucher) {
+  if (voucherError && voucherError.code !== '22P02') return { ok: false, code: 'LINK_SI_VOUCHER_DB_ERROR', details: { reason: voucherError.message } }
+  if (!voucher) {
     return { ok: false, code: 'LINK_SI_VOUCHER_VOUCHER_NOT_FOUND' }
   }
 

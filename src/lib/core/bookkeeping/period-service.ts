@@ -90,7 +90,10 @@ export async function getEarliestFiscalPeriodStart(
     .order('period_start', { ascending: true })
     .limit(1)
 
-  if (error || !data || data.length === 0) return null
+  // A failed read is not "no fiscal period yet": the skattekonto sync would
+  // fetch without its lower bound and import rows from before the books.
+  if (error) throw dbError(error, 'Failed to read the earliest fiscal period')
+  if (!data || data.length === 0) return null
   const start = (data[0] as { period_start?: unknown }).period_start
   return typeof start === 'string' ? start : null
 }

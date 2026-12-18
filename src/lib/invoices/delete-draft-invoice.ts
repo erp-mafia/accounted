@@ -84,9 +84,13 @@ export async function deleteDraftInvoice(
     .select('id, status, invoice_number, user_id, credited_invoice_id, journal_entry_id, spawned_by:recurring_invoice_schedules!last_invoice_id(id, period_start, interval_months)')
     .eq('id', invoiceId)
     .eq('company_id', companyId)
-    .single()
+    .maybeSingle()
 
-  if (fetchError || !invoice) {
+  if (fetchError && fetchError.code !== '22P02') {
+    log?.error('invoice draft read before delete failed', fetchError)
+    return { ok: false, code: 'INVOICE_DELETE_FAILED', cause: { message: fetchError.message, code: fetchError.code } }
+  }
+  if (!invoice) {
     return { ok: false, code: 'INVOICE_NOT_FOUND' }
   }
 

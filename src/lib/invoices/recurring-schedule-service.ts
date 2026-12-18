@@ -404,9 +404,11 @@ export async function executeRecurringSchedule(
     .select('*')
     .eq('id', schedule.customer_id)
     .eq('company_id', schedule.company_id)
-    .single<Customer>()
+    .maybeSingle<Customer>()
 
-  if (customerErr || !customer) {
+  // The message becomes the schedule's warning: a failed read is not a missing customer.
+  if (customerErr) throw new Error(`failed to read the customer of schedule ${schedule.id}: ${customerErr.message}`)
+  if (!customer) {
     throw new Error(`customer not found for schedule ${schedule.id}`)
   }
 

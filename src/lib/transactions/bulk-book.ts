@@ -99,6 +99,7 @@ import {
   type BookedDuplicateCandidate,
 } from '@/lib/transactions/booking-duplicate-detection'
 import { bookingTargetOf } from '@/lib/transactions/booking-target'
+import { dbError } from '@/lib/errors/db-error'
 import { bankLegConsumedMessage } from '@/lib/transactions/voucher-bank-leg'
 import { appendProcessingHistory } from '@/lib/processing-history/append'
 import { accountsOutsideChart } from '@/lib/bookkeeping/accounts-on-approval'
@@ -193,7 +194,13 @@ export async function bulkBookTransactions(
     .in('id', body.tx_ids)
     .eq('company_id', companyId)
 
-  if (txError || !txs) return { ok: false, code: 'BULK_BOOK_TXS_NOT_FOUND' }
+  // A failed read is no answer about the rows: nothing is booked and a retry
+  // is the way on (an approval stays pending), never "not found".
+  if (txError) {
+    opLog.error('bulk book: the selected rows could not be read', dbError(txError, 'transactions read'))
+    return { ok: false, code: 'BANK_ROW_READ_FAILED' }
+  }
+  if (!txs) return { ok: false, code: 'BULK_BOOK_TXS_NOT_FOUND' }
   if (txs.length !== body.tx_ids.length) {
     // Which ids, so the caller can drop or correct them instead of guessing
     // ("One or more transactions not found" was all an agent was told).
@@ -335,9 +342,17 @@ export async function bulkBookTransactions(
       .from('booking_template_library')
       .select('id, name, lines, amount_mode, is_active, is_system, company_id, team_id')
       .eq('id', body.template_id)
-      .single()
+      .maybeSingle()
 
-    if (templateError || !template) return { ok: false, code: 'BULK_BOOK_TEMPLATE_NOT_FOUND' }
+    // Read before anything is booked: the read's own error, never "template
+    // not found". The dry run answers it; at approval the proposal goes back
+    // to pending, as for the verifikat read of a bulk link below.
+    if (templateError && templateError.code !== '22P02') {
+      if (options.dryRun) return { ok: false, code: 'UNKNOWN_ERROR', error: templateError }
+      opLog.error('bulk book: the booking template could not be read', templateError)
+      return { ok: false, code: 'UNKNOWN_ERROR', error: templateError, returnToPending: true }
+    }
+    if (!template) return { ok: false, code: 'BULK_BOOK_TEMPLATE_NOT_FOUND' }
     const tpl = template as {
       lines: BookingTemplateLibraryLine[] | null
       amount_mode?: BookingTemplateAmountMode | null

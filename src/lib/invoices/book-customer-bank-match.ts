@@ -239,8 +239,10 @@ export async function bookCustomerBankMatch(
     .select('*')
     .eq('id', transactionId)
     .eq('company_id', companyId)
-    .single()
-  if (fetchTxError || !transactionRow) return { ok: false, code: 'TX_CATEGORIZE_TX_NOT_FOUND' }
+    .maybeSingle()
+  // Unread is not "no such transaction": nothing is known about the row.
+  if (fetchTxError && fetchTxError.code !== '22P02') return { ok: false, code: 'BANK_ROW_READ_FAILED', details: { read: 'transactions' } }
+  if (!transactionRow) return { ok: false, code: 'TX_CATEGORIZE_TX_NOT_FOUND' }
   const transaction = transactionRow as Transaction
   const row = rowRefusal(transaction)
   if (row) return row
@@ -250,8 +252,9 @@ export async function bookCustomerBankMatch(
     .select('*, customer:customers(*), items:invoice_items(*), credit_notes:invoices!credited_invoice_id(id, status, creation_complete, total)')
     .eq('id', invoiceId)
     .eq('company_id', companyId)
-    .single()
-  if (fetchInvError || !invoiceRow) return { ok: false, code: 'MATCH_INVOICE_NOT_FOUND' }
+    .maybeSingle()
+  if (fetchInvError && fetchInvError.code !== '22P02') return { ok: false, code: 'BANK_ROW_READ_FAILED', details: { read: 'invoices' } }
+  if (!invoiceRow) return { ok: false, code: 'MATCH_INVOICE_NOT_FOUND' }
   const invoice = invoiceRow as Invoice & CustomerMatchInvoice & { customer?: { name?: string | null } | null }
 
   const refused = await refuseCustomerBankMatch(ctx, transaction, invoice)

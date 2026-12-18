@@ -110,7 +110,7 @@ describe('GET /api/invoices/[id]/peppol', () => {
   })
 
   it('returns 404 when the invoice does not exist in the active company', async () => {
-    enqueue({ data: null, error: { message: 'not found' } })
+    enqueue({ data: null, error: null })
 
     const response = await GET(
       createMockRequest(`/api/invoices/${INVOICE_ID}/peppol`),
@@ -200,7 +200,7 @@ describe('GET /api/invoices/[id]/peppol?preview=1 (accounted#44)', () => {
   })
 
   it('returns 404 when the invoice does not exist in the active company', async () => {
-    enqueue({ data: null, error: { message: 'not found' } })
+    enqueue({ data: null, error: null })
 
     const response = await GET(
       createMockRequest(`/api/invoices/${INVOICE_ID}/peppol?preview=1`),
@@ -300,7 +300,7 @@ describe('POST /api/invoices/[id]/peppol', () => {
   })
 
   it('returns 404 when the invoice does not exist in the active company', async () => {
-    enqueue({ data: null, error: { message: 'not found' } })
+    enqueue({ data: null, error: null })
 
     const response = await POST(
       createMockRequest(`/api/invoices/${INVOICE_ID}/peppol`, { method: 'POST' }),

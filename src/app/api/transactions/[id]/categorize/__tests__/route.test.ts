@@ -422,7 +422,7 @@ describe('POST /api/transactions/[id]/categorize', () => {
   })
 
   it('returns 404 when transaction not found', async () => {
-    enqueue({ data: null, error: { message: 'Not found' } })
+    enqueue({ data: null, error: null })
 
     const request = createMockRequest('/api/transactions/tx-999/categorize', {
       method: 'POST',

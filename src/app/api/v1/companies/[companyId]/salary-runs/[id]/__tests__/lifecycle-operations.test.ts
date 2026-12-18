@@ -668,7 +668,7 @@ describe('POST /salary-runs/:id/unapprove', () => {
 
   it('404 SALARY_RUN_NOT_FOUND', async () => {
     mockServiceClient.mockReturnValue(
-      makeClient({ company_members: MEMBER, salary_runs: { data: null, error: { code: 'PGRST116', message: 'no rows' } } }),
+      makeClient({ company_members: MEMBER, salary_runs: { data: null, error: null } }),
     )
     const res = await post()
     expect(res.status).toBe(404)

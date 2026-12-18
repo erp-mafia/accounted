@@ -527,7 +527,8 @@ export async function createSupplierInvoice(
       .eq('id', body.inbox_item_id)
       .eq('company_id', companyId)
       .maybeSingle()
-    if (itemError || !item) {
+    if (itemError) return { ok: false, code: 'SI_CREATE_FAILED', error: itemError, details: { step: 'inbox_item_lookup' } }
+    if (!item) {
       return invalid('inbox_item_not_found')
     }
     if (itemStage(withDocumentHold(item as DocumentHoldRow)) === 'booked') {
@@ -573,7 +574,8 @@ export async function createSupplierInvoice(
     .eq('id', body.supplier_id)
     .eq('company_id', companyId)
     .maybeSingle()
-  if (supplierError || !supplier || supplier.archived_at) {
+  if (supplierError) return { ok: false, code: 'SI_CREATE_FAILED', error: supplierError, details: { step: 'supplier_lookup' } }
+  if (!supplier || supplier.archived_at) {
     return { ok: false, code: 'SUPPLIER_NOT_FOUND' }
   }
   // The bag the request sent ({} included), else the supplier's default

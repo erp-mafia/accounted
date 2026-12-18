@@ -12,7 +12,9 @@
  * row at once keeps the tool's answer whole (fact_id, content, created_at),
  * which every connection's copy of its outputSchema requires.
  */
+import { isUuid } from '@/lib/invariants/uuid'
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { dbError } from '@/lib/errors/db-error'
 import { createLogger } from '@/lib/logger'
 import { isMissingColumnError } from '@/lib/pending-operations/agent-reason'
 import { RememberFactParamsSchema } from '@/lib/pending-operations/schemas/remember-fact'
@@ -102,6 +104,10 @@ export async function agentMemoryRequiresApproval(supabase: SupabaseClient, comp
  * returned, so a proposal can show what it replaces.
  */
 export async function readReplacedFact(supabase: SupabaseClient, companyId: string, factId: string): Promise<{ id: string; content: string } | null> {
+  // The agent's fact_id arrives unvalidated: one that is no uuid names no
+  // fact, so the caller answers with the guidance to read the fact_ids from
+  // the briefing instead of a database error.
+  if (!isUuid(factId)) return null
   const { data, error } = await supabase
     .from('agent_memory')
     .select('id, content')
@@ -109,7 +115,9 @@ export async function readReplacedFact(supabase: SupabaseClient, companyId: stri
     .eq('company_id', companyId)
     .eq('is_active', true)
     .maybeSingle()
-  if (error || !data) return null
+  // A failed read is not "no such fact": the agent would save it again as a new one.
+  if (error) throw dbError(error, 'agent_memory read failed')
+  if (!data) return null
   return data as { id: string; content: string }
 }
 

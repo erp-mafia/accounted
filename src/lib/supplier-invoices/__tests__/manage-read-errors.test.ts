@@ -44,6 +44,15 @@ describe('a failed read stops the supplier invoice actions', () => {
     expect(mock.calls.filter((c) => WRITES.has(c.method))).toEqual([])
   })
 
+  it('uncredit: the original unread is SI_UNCREDIT_FAILED, never "not found", and nothing is written', async () => {
+    const mock = createTableMockSupabase({ supplier_invoices: { data: null, error: TIMEOUT } })
+
+    const outcome = await uncreditSupplierInvoice(ctx(mock.supabase), 'inv-1')
+
+    expect(outcome).toMatchObject({ ok: false, code: 'SI_UNCREDIT_FAILED' })
+    expect(mock.calls.filter((c) => WRITES.has(c.method))).toEqual([])
+  })
+
   it('uncredit: the credit note unread stops the undo; the invoice is not restored beside a standing credit verifikat', async () => {
     const mock = createTableMockSupabase({
       supplier_invoices: [{ data: credited() }, { data: null, error: TIMEOUT }, { data: null }, { data: credited() }],

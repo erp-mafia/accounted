@@ -431,9 +431,11 @@ export async function correctEntry(
       .select('*, lines:journal_entry_lines(*)')
       .eq('id', originalEntryId)
       .eq('company_id', companyId)
-      .single()
+      .maybeSingle()
 
-    if (fetchError || !data) {
+    // A failed read is not "no such verifikat": the database error, retried.
+    if (fetchError && fetchError.code !== '22P02') throw new BookkeepingDatabaseError('fetch_committed_entry', fetchError.message, fetchError.code)
+    if (!data) {
       throw new JournalEntryNotFoundError()
     }
     original = data as OriginalWithLines
@@ -559,8 +561,9 @@ export async function correctEntry(
       .select('name, period_start, period_end')
       .eq('id', correctedPeriodId)
       .eq('company_id', companyId)
-      .single()
-    if (targetErr || !targetPeriod) {
+      .maybeSingle()
+    if (targetErr && targetErr.code !== '22P02') throw new BookkeepingDatabaseError('load_open_periods', targetErr.message, targetErr.code)
+    if (!targetPeriod) {
       throw new FiscalPeriodNotFoundError()
     }
     if (correctedDate < targetPeriod.period_start || correctedDate > targetPeriod.period_end) {
@@ -1020,9 +1023,10 @@ export async function recordateEntry(
     .select('*, lines:journal_entry_lines(*)')
     .eq('id', originalEntryId)
     .eq('company_id', companyId)
-    .single()
+    .maybeSingle()
 
-  if (fetchError || !found) {
+  if (fetchError && fetchError.code !== '22P02') throw new BookkeepingDatabaseError('fetch_committed_entry', fetchError.message, fetchError.code)
+  if (!found) {
     throw new JournalEntryNotFoundError()
   }
   const original = await withAllLines(supabase, found)

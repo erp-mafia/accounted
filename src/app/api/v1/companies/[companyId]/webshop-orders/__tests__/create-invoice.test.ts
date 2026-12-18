@@ -185,7 +185,7 @@ describe('POST /api/v1/companies/:companyId/webshop-orders/:orderId/create-invoi
   })
 
   it('404 WEBSHOP_ORDER_NOT_FOUND for an order outside the company', async () => {
-    const client = makeClient({ company_members: MEMBER, webshop_orders: { data: null, error: { message: 'no rows' } } })
+    const client = makeClient({ company_members: MEMBER, webshop_orders: { data: null, error: null } })
     mockServiceClient.mockReturnValue(client)
     const res = await post()
     expect(res.status).toBe(404)

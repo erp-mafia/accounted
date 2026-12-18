@@ -278,6 +278,25 @@ describe('claimIdempotencyKey', () => {
     })
   })
 
+  it('refuses, never claims, when the fallback lookup itself fails: a miss would run the write again', async () => {
+    // The claim is unavailable and the key lookup times out. The key may hold
+    // a finished write, so answering it as a miss would run that write twice.
+    const failingLookup = () => {
+      const chain: Record<string, unknown> = {}
+      for (const method of ['select', 'eq', 'gt', 'order', 'limit']) chain[method] = vi.fn(() => chain)
+      chain.maybeSingle = vi.fn().mockResolvedValue({
+        data: null,
+        error: { code: '57014', message: 'canceling statement due to statement timeout' },
+      })
+      return chain
+    }
+    const client = { from: vi.fn(failingLookup), rpc: vi.fn().mockRejectedValue(new Error('fetch failed')) } as never
+
+    await expect(claimIdempotencyKey(client, companyKey())).rejects.toMatchObject({ code: '57014' })
+    await expect(claimIdempotencyKey(client, createKey())).rejects.toMatchObject({ code: '57014' })
+    await expect(checkIdempotencyKey(client, 'user-1', 'company-1', 'k', 'h')).rejects.toMatchObject({ code: '57014' })
+  })
+
   it('falls back when the claim answers nothing usable, never treating it as held', async () => {
     const fake = createIdempotencyKeysFake()
     const client = { from: () => fake.table(), rpc: vi.fn().mockResolvedValue({ data: null, error: null }) } as never

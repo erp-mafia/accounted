@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { dbError } from '@/lib/errors/db-error'
 import type { EmailService } from '@/lib/email/service'
 import type { Logger } from '@/lib/logger'
 import { resolveInvoiceSender } from '@/lib/email/invoice-sender'
@@ -94,7 +95,8 @@ export async function resendInvoiceEmail(args: {
     .eq('company_id', companyId)
     .maybeSingle()
 
-  if (invoiceError || !invoice) return fail('INVOICE_NOT_FOUND')
+  if (invoiceError && invoiceError.code !== '22P02') throw dbError(invoiceError, 'Failed to read the invoice to send again')
+  if (!invoice) return fail('INVOICE_NOT_FOUND')
 
   if (!isInvoiceResendEligible(invoice as Invoice)) {
     return fail('INVOICE_RESEND_NOT_ELIGIBLE', { currentStatus: (invoice as Invoice).status })
