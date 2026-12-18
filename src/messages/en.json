@@ -11761,6 +11761,7 @@
     "vat_review_confirm_all": "Confirm all suggested ({count})",
     "vat_review_gate": "{count, plural, one {# suggested VAT treatment needs confirming} other {# suggested VAT treatments need confirming}} before you can continue.",
     "vat_review_choose": "{count, plural, one {# sales account is} other {# sales accounts are}} booked with output VAT in the file but no VAT treatment is chosen. Choose one for {count, plural, one {the account} other {each account}} before you continue.",
+    "vat_review_unregistered_note": "The company is not VAT-registered, so 25, 12 and 6% are asked about only where the file books output VAT on the account. Other VAT treatments, such as exempt sales and reverse charge, are asked about as usual.",
     "vat_review_filter": "{count} VAT treatments to review",
     "vat_treatment_column": "VAT treatment",
     "vat_treatment_confirm": "Confirm",

@@ -399,6 +399,7 @@ import {
   enrichAccountMappingsWithVat,
   vatReviewForRegistration,
 } from '@/lib/import/account-vat-treatment'
+import type { VatRegistration } from '@/lib/bookkeeping/vat-registration'
 import { skippedVouchersSentence } from '@/lib/import/skipped-vouchers'
 import type { TheaterModel } from '@/lib/import/theater-model'
 import type { AccountMapping, ImportResult } from '@/lib/import/types'
@@ -1904,6 +1905,7 @@ function MappingStep({
   onMappingChange,
   onVatTreatmentChange,
   onConfirmAllVatTreatments,
+  vatRegistered,
   onContinue,
   onBack,
 }: {
@@ -1918,6 +1920,7 @@ function MappingStep({
     rate: number | null,
   ) => void
   onConfirmAllVatTreatments: () => void
+  vatRegistered: VatRegistration
   onContinue: () => void
   onBack: () => void
 }) {
@@ -1962,6 +1965,7 @@ function MappingStep({
       onMappingChange={onMappingChange}
       onVatTreatmentChange={onVatTreatmentChange}
       onConfirmAllVatTreatments={onConfirmAllVatTreatments}
+      vatRegistered={vatRegistered}
       onContinue={onContinue}
       onBack={onBack}
     />
@@ -5246,6 +5250,7 @@ export default function ArcimMigrationWorkspace({
           onMappingChange={handleMappingChange}
           onVatTreatmentChange={handleVatTreatmentChange}
           onConfirmAllVatTreatments={handleConfirmAllVatTreatments}
+          vatRegistered={vatRegistered}
           onContinue={handleMappingContinue}
           onBack={() => setStep('preview')}
         />
