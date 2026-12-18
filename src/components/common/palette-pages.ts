@@ -91,6 +91,15 @@ export function palettePages(input: PalettePagesInput): PalettePage[] {
   // ("Kundfakturor", "Granskning", "API och MCP"), so they join the keywords.
   const aliasWords = (href: string): string[] =>
     PAGE_ALIASES.filter((alias) => alias.href === href).flatMap((alias) => [alias.label, alias.hint ?? '', alias.keywords ?? ''])
+  // The decision inbox's row takes the place of the rows it hides (Att
+  // bokföra, Att godkänna, Frågor), so it answers to their names and aliases:
+  // "granskning" or "frågor" still finds where that work now lives.
+  const replacedWords = (areaId: NavAreaId, replaces: boolean): string[] =>
+    replaces
+      ? areaItems(areaOf(areaId))
+          .filter((other) => other.hiddenWithDecisionInbox)
+          .flatMap((other) => [navLabel(other.labelKey), ...aliasWords(other.href)])
+      : []
 
   const pages: PalettePage[] = []
   const rowHrefs = new Set<string>()
@@ -102,7 +111,9 @@ export function palettePages(input: PalettePagesInput): PalettePage[] {
         label: navLabel(item.labelKey),
         icon: item.icon,
         href: item.href,
-        keywords: [navLabel(area.labelKey), ...aliasWords(item.href)].filter(Boolean).join(' '),
+        keywords: [navLabel(area.labelKey), ...aliasWords(item.href), ...replacedWords(area.id, item.requiresDecisionInbox === true)]
+          .filter(Boolean)
+          .join(' '),
         group: navLabel(area.labelKey),
         extension: PAGE_EXTENSION[item.href],
       })

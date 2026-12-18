@@ -56,6 +56,14 @@ describe('palettePages: the shell tree is the page list', () => {
     expect(todo({}).map(([, href]) => href)).toEqual(['/', '/att-bokfora', '/pending', '/questions', '/?vy=gjort'])
   })
 
+  it('finds Inkorg by the names of the rows it gathers where the decision inbox is on', () => {
+    const pages = pagesFor({ decisionInboxEnabled: true })
+    const first = (query: string) => pages.find((p) => matches(p, query))?.href
+    expect(first('granskning')).toBe('/att-gora')
+    expect(first('agentförslag')).toBe('/att-gora')
+    expect(first(nav.v3_to_book.toLowerCase())).toBe('/att-gora')
+  })
+
   it('hides a row the sidebar hides for the company, and its alias with it', () => {
     const pages = pagesFor({ surface: { hidden: [], notForLegalForm: ['payroll'] }, agentsEnabled: false })
     expect(pages.some((p) => p.href === '/salary')).toBe(false)
