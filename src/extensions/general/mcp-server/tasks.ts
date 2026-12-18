@@ -191,9 +191,10 @@ export async function cancelOwnMcpTask(supabase: SupabaseClient, taskId: string,
  * inside the pin or allowlist, whose role may use the task's tool there (the
  * role's scope rule, roleAllowsScope with the tool's TOOL_SCOPE_MAP scope),
  * as the dispatcher checks a call to it? A role that could not start the
- * task now does not read its result either. A refusal and a membership read
- * that failed both answer no: the task is then answered as an unknown one,
- * as a failed read of the task itself is.
+ * task now does not read its result either. A refusal answers no, and the
+ * task is then answered as an unknown one. A membership read that failed
+ * throws, as a failed read of the task itself does: the caller answers it as
+ * an internal error to poll again, not as a task that does not exist.
  */
 async function ownerReachesTaskCompany(
   supabase: SupabaseClient,
@@ -211,11 +212,12 @@ async function ownerReachesTaskCompany(
     return roleAllowsScope(context.role, TOOL_SCOPE_MAP[row.tool_name])
   } catch (error) {
     if ((error as { code?: unknown } | null)?.code === 'INTERNAL_ERROR') {
-      log.warn('MCP task answered as unknown: the membership in its company could not be read', {
+      log.warn('MCP task membership could not be read', {
         taskId: row.id,
         companyId: row.company_id,
         reason: error instanceof Error ? error.message : String(error),
       })
+      throw error
     }
     return false
   }

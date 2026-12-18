@@ -195,6 +195,21 @@ describe('tasks/get answers only the connection that created the task', () => {
     expect((await call('tasks/get', TASK.unknown)).error).toEqual(notFound(TASK.unknown))
   })
 
+  it('a membership that cannot be read answers an internal error to poll again, not an unknown task', async () => {
+    serviceClientWith([task(TASK.ownHome, HOME, 'key-own', 'completed')])
+    const db = createRowsMockSupabase({})
+    db.setTable('company_members', () => ({ data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } }))
+    db.setTable('mcp_tasks', tasksTable([task(TASK.ownHome, HOME, 'key-own', 'completed')]))
+    mocks.serviceClient = db.supabase
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+
+    const answer = await call('tasks/get', TASK.ownHome)
+
+    expect(answer.result).toBeUndefined()
+    expect(answer.error?.code).toBe(-32603)
+  })
+
   it("a pinned connection reads only the pinned company's tasks, its own key's included", async () => {
     serviceClientWith([task(TASK.ownHome, HOME, 'key-own', 'completed'), task(TASK.ownSecond, SECOND, 'key-own', 'completed')])
 

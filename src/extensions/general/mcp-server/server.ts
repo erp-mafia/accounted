@@ -7040,20 +7040,24 @@ export const tools: McpTool[] = [
       // Team membership and the companies' team ids: only when the user is on
       // a byrå team, so a plain one-company user pays nothing extra.
       const teamIds = new Map<string, string | null>()
-      let team: { team_id: string; name: string; role: 'owner' | 'admin' | 'member'; client_count: number } | null = null
+      let team: { team_id: string; name: string; role: 'owner' | 'admin' | 'member'; client_count: number | null } | null = null
       if (companyIds.length > 0) {
         try {
           const byra = await getByraMembership(supabase, userId)
           if (byra) {
-            // read-error-ignored: team ids only group the listing and count the byrå's clients; access is decided elsewhere
-            const { data: teamRows } = await supabase
+            // Team ids only group the listing and count the byrå's clients;
+            // access is decided elsewhere. Unread, the count is null, not 0.
+            const { data: teamRows, error: teamRowsError } = await supabase
               .from('companies')
               .select('id, team_id')
               .in('id', companyIds)
+            if (teamRowsError) {
+              log.warn('gnubok_list_companies team ids could not be read', { error: teamRowsError.message })
+            }
             for (const row of (teamRows ?? []) as Array<{ id: string; team_id: string | null }>) {
               teamIds.set(row.id, row.team_id)
             }
-            const clientCount = companyIds.filter((id) => teamIds.get(id) === byra.teamId).length
+            const clientCount = teamRowsError ? null : companyIds.filter((id) => teamIds.get(id) === byra.teamId).length
             team = { team_id: byra.teamId, name: byra.teamName, role: byra.role, client_count: clientCount }
           }
         } catch (error) {
@@ -9596,7 +9600,7 @@ export const tools: McpTool[] = [
       }>
       let dimensionsBlock:
         | {
-            enabled: boolean
+            enabled: boolean | null
             dimensions: Array<{
               sie_dim_no: number
               name: string
@@ -9651,7 +9655,8 @@ export const tools: McpTool[] = [
             }
           }
           dimensionsBlock = {
-            enabled: settingsRow?.dimensions_enabled === true,
+            // Unread settings say nothing about the switch: null, not off.
+            enabled: settingsRow ? settingsRow.dimensions_enabled === true : null,
             dimensions: dimensionRows.map((d) => {
               const values = byDimension.get(d.id) ?? []
               return {
