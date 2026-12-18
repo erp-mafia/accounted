@@ -1093,13 +1093,15 @@ export async function executeYearEndClosing(
     // Not a year of this company: a 404 at every door, not a close that failed.
     if (validation.blockers.some((blocker) => blocker.code === 'PERIOD_NOT_FOUND')) throw fiscalPeriodNotFound()
     // A refusal the readiness check wrote for the reader: a 4xx with its own
-    // sentence at every door, never an internal error (a second close of a
-    // closed year answered 500).
-    const closed = validation.blockers.some((blocker) => blocker.code === 'PERIOD_ALREADY_CLOSED')
-    throw userFacing(
-      new Error(`Bokslutet kan inte verkställas: ${validation.errors.join('; ')}`),
-      closed ? 'PERIOD_ALREADY_CLOSED' : 'YEAR_END_FAILED',
-    )
+    // sentence, never an internal error (a second close of a closed year
+    // answered 500). A check that could not read its data (a *_CHECK_FAILED
+    // blocker) is a fault on our side, so it stays a retryable server error.
+    const refusal = new Error(`Bokslutet kan inte verkställas: ${validation.errors.join('; ')}`)
+    if (validation.blockers.some((blocker) => blocker.code === 'PERIOD_ALREADY_CLOSED')) {
+      throw userFacing(refusal, 'PERIOD_ALREADY_CLOSED')
+    }
+    if (validation.blockers.some((blocker) => blocker.code.endsWith('_CHECK_FAILED'))) throw refusal
+    throw userFacing(refusal, 'YEAR_END_FAILED')
   }
 
   // Fetch the period for dates

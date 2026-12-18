@@ -437,6 +437,23 @@ describe('validateYearEndReadiness', () => {
     expect(body.error.message).toMatch(/^Bokslutet kan inte verkställas: /)
   })
 
+  it('keeps a readiness check that could not read its data a server error, not a 4xx', async () => {
+    results = noGapResults(makeFiscalPeriod({ id: 'fp-1', is_closed: false, closing_entry_id: null }))
+    results[1] = { data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' }, count: null }
+    vi.mocked(generateTrialBalance).mockResolvedValue({
+      rows: [],
+      isBalanced: true,
+      totalDebit: 0,
+      totalCredit: 0,
+    } as never)
+
+    const thrown = await executeYearEndClosing(makeClient() as never, 'company-1', 'user-1', 'fp-1').catch((e: unknown) => e)
+    const response = errorResponse(thrown, { error: vi.fn(), warn: vi.fn() })
+
+    expect(response.status).toBeGreaterThanOrEqual(500)
+    expect(createJournalEntry).not.toHaveBeenCalled()
+  })
+
   // executeYearEndClosing posts the closing entry INTO the period before it
   // locks it (steps 4 and 7): a period locked beforehand used to pass
   // readiness and then hit the period-lock trigger at commit. The MCP skill
