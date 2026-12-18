@@ -1,5 +1,6 @@
 'use client'
 
+import { useEffect, useRef } from 'react'
 import { usePathname } from 'next/navigation'
 import { useTranslations } from 'next-intl'
 import { useFabHidden } from '@/components/agent/use-fab-hidden'
@@ -51,6 +52,15 @@ export function SupportAskTrigger({
     'support',
   )
 
+  // Folding moves the focus here: the minimize button that had it is gone
+  // with the panel, and a keyboard user would land on the top of the page.
+  const restoreRef = useRef<HTMLButtonElement>(null)
+  const wasMinimizedRef = useRef(minimized)
+  useEffect(() => {
+    if (minimized && !wasMinimizedRef.current) restoreRef.current?.focus()
+    wasMinimizedRef.current = minimized
+  }, [minimized])
+
   const segments = pathname?.split('/').filter(Boolean) ?? []
   const onEditor = segments[0] === 'bookkeeping' && Boolean(segments[1]) && segments[1] !== 'year-end' && segments[1] !== 'new'
   if (open) return null
@@ -62,6 +72,7 @@ export function SupportAskTrigger({
       className={`fixed bottom-4 right-4 z-[45] hidden items-center gap-0.5 rounded-pop bg-popover p-1 shadow-float md:flex ${FAB_ABOVE_BOTTOM_BAR_CLASS}`}
     >
       <Button
+        ref={restoreRef}
         type="button"
         variant="ghost"
         size="toolbar"

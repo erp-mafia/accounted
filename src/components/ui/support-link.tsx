@@ -198,6 +198,10 @@ export function SupportLink({
   const panelRef = useRef<HTMLDivElement>(null)
   // The compose and the reply box: never both on screen, so one ref.
   const textareaRef = useRef<HTMLTextAreaElement>(null)
+  // The panel is folded right now (kept by the polling effect below). Read by
+  // showTicket after its await: a read already under way when the panel
+  // folded must not mark a reply read that nobody sees.
+  const minimizedRef = useRef(minimized)
   const viewport = useVisualViewport(open)
 
   const setOpen = useCallback(
@@ -223,7 +227,7 @@ export function SupportLink({
     setLoadFailed(false)
     setThread(next)
     setView('thread')
-    if (next.unreadCount > 0) {
+    if (next.unreadCount > 0 && !minimizedRef.current) {
       await markThreadRead(ticketId)
       setTickets((prev) => prev.map((x) => (x.id === ticketId ? { ...x, unreadCount: 0 } : x)))
       setUnread((n) => Math.max(0, n - next.unreadCount))
@@ -300,10 +304,9 @@ export function SupportLink({
   // minimized: a reply read then would be marked read with nobody seeing it.
   // Unfolded, the thread is read again at once.
   const viewingId = thread?.ticketId ?? null
-  const wasMinimizedRef = useRef(minimized)
   useEffect(() => {
-    const unfolded = wasMinimizedRef.current && !minimized
-    wasMinimizedRef.current = minimized
+    const unfolded = minimizedRef.current && !minimized
+    minimizedRef.current = minimized
     if (!open || minimized || view !== 'thread' || !viewingId) return
     const now = unfolded ? setTimeout(() => void showTicket(viewingId, true), 0) : undefined
     const id = setInterval(() => void showTicket(viewingId, true), POLL_MS)
@@ -321,12 +324,13 @@ export function SupportLink({
   // The message box grows with its text, so a long message reads in full
   // while it is written, up to what the dialog's max height leaves beside the
   // rest of the dialog; past that it scrolls inside (PH 216). Re-fitted on
-  // everything that changes its text, its width or the room around it.
+  // everything that changes its text, its width or the room around it, and
+  // when a minimized panel is drawn again (a box that is not drawn is not fitted).
   useLayoutEffect(() => {
     const el = textareaRef.current
     if (!el) return
     fitTextarea(el, panelRef.current, dialogMaxHeight(panelRef.current, viewport?.height ?? window.innerHeight))
-  }, [message, view, viewport, attachments.length, thread, composeBack])
+  }, [message, view, viewport, attachments.length, thread, composeBack, minimized])
 
   if (companyCtx?.isSandbox) return null
 
