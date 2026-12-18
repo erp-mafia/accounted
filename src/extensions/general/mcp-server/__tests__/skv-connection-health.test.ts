@@ -10,7 +10,9 @@ vi.mock('@/extensions/general/skatteverket/lib/resolve-auth', async (importOrigi
   keepRowsOfCurrentMembers: (await importOriginal<typeof import('@/extensions/general/skatteverket/lib/resolve-auth')>())
     .keepRowsOfCurrentMembers,
   findCompanyTokenUser: (...a: unknown[]) => findCompanyTokenUser(...a),
+  findCompanyTokenUserOrThrow: (...a: unknown[]) => findCompanyTokenUser(...a),
   hasOmbudReadAccess: (...a: unknown[]) => hasOmbudReadAccess(...a),
+  hasOmbudReadAccessOrThrow: (...a: unknown[]) => hasOmbudReadAccess(...a),
 }))
 
 // The filing readiness reads on the service role whichever client the door

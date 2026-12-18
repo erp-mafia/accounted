@@ -64,6 +64,7 @@ import type {
 import type {
   SkattekontoBatchResult,
   SkattekontoBatchRowResult,
+  SkattekontoBookingErrorCode,
   SkattekontoBookingGate,
   SkattekontoBookingSuggestion,
   SkattekontoLedgerCoverInfo,
@@ -129,17 +130,7 @@ interface SkattekontoRuleRow {
 export class SkattekontoBookingError extends Error {
   constructor(
     message: string,
-    public readonly code:
-      | 'NO_COUNTER_ACCOUNT'
-      | 'NO_FISCAL_PERIOD'
-      | 'PERIOD_LOCKED'
-      | 'ALREADY_BOOKED'
-      | 'NOT_SETTLED'
-      | 'ROW_IGNORED'
-      | 'TRANSACTION_NOT_FOUND'
-      | 'LEDGER_TWIN_EXISTS'
-      | 'LEDGER_COVER_EXISTS'
-      | 'LEDGER_DIRECT_EXISTS',
+    public readonly code: SkattekontoBookingErrorCode,
     /** The verifikat that already carry the event (LEDGER_TWIN_EXISTS only). */
     public readonly ledgerTwins?: SkattekontoLedgerTwin[],
     /** The unlinked verifikat that already hold the event (LEDGER_COVER_EXISTS only). */
@@ -208,16 +199,19 @@ function readLedgerBalance(
     try {
       balance = await accountBalanceThrough(supabase, companyId, account, eventDate ?? todayIsoStockholm())
     } catch (err) {
-      if (onFailedRead === 'stop') throw err
-      log.warn('skattekonto suggestion: account balance could not be read; the rule decides', {
+      log.warn('skattekonto: account balance could not be read', {
         companyId,
         account,
+        onFailedRead,
         error: err instanceof Error ? err.message : String(err),
       })
-      return null
+      balance = null
     }
     if (balance === null && onFailedRead === 'stop') {
-      throw new Error(`Saldot på konto ${account} kunde inte läsas, så motkontot kan inte avgöras. Försök igen.`)
+      throw new SkattekontoBookingError(
+        `Saldot på konto ${account} kunde inte läsas, så motkontot kan inte avgöras. Försök igen om en stund.`,
+        'SKATTEKONTO_LEDGER_READ_FAILED',
+      )
     }
     return balance
   }
@@ -1982,7 +1976,10 @@ export async function bokforSkattekontoTransactionsBatch(
   // The direct-booking check (skattekonto-direct.ts) for the rows neither a
   // twin nor the holding answers, in one search: each row's counter line is
   // resolved the way its booking resolves it. A row whose line has changed
-  // by its turn (a refund before it cleared 1650) searches for itself.
+  // by its turn (a refund before it cleared 1650) searches for itself. The
+  // probe reads balances as a suggestion does ('unknown'): one unread 1650
+  // must not fail every row of the batch, and that row's own booking reads
+  // again and stops on its own (SKATTEKONTO_LEDGER_READ_FAILED).
   const directByRow = await findDirectLedgerHoldersForIds(
     supabase,
     companyId,
@@ -1996,7 +1993,7 @@ export async function bokforSkattekontoTransactionsBatch(
           belopp: Number(row.belopp_skatteverket),
           transaktionsdatum: row.transaktionsdatum,
         },
-        readLedgerBalance(supabase, companyId, 'stop'),
+        readLedgerBalance(supabase, companyId, 'unknown'),
       )
       return outcome.kind === 'match' && !outcome.match.rotRutPayout
         ? counterLineOf(buildSkattekontoEntry(row, outcome.match, ruleContext.account), ruleContext.account)

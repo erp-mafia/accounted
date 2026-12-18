@@ -3366,6 +3366,7 @@ export const skatteverketExtension: Extension = {
               : err.code === 'LEDGER_DIRECT_EXISTS' ? 409
               : err.code === 'PERIOD_LOCKED' ? 423
               : err.code === 'NO_COUNTER_ACCOUNT' ? 422
+              : err.code === 'SKATTEKONTO_LEDGER_READ_FAILED' ? 503
               : 400
             return NextResponse.json(
               {

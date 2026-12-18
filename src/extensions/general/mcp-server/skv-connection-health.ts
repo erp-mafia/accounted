@@ -1,7 +1,8 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import {
   findCompanyTokenUser,
-  hasOmbudReadAccess,
+  findCompanyTokenUserOrThrow,
+  hasOmbudReadAccessOrThrow,
   keepRowsOfCurrentMembers,
 } from '@/extensions/general/skatteverket/lib/resolve-auth'
 import { createServiceClientNoCookies } from '@/lib/auth/api-keys'
@@ -55,7 +56,7 @@ export const SKV_NEEDS_RECONSENT_MESSAGE =
  * unknown; gnubok_connect_skatteverket fails as a tool call.
  *
  * The system-before-user priority mirrors resolveReadAuth
- * (skatteverket/lib/resolve-auth.ts) through the same hasOmbudReadAccess;
+ * (skatteverket/lib/resolve-auth.ts) through the same grant check (hasOmbudReadAccessOrThrow);
  * not reused whole because callers need token metadata (createdAt, reconsent
  * status) that resolveReadAuth deliberately collapses into an auth result.
  */
@@ -66,10 +67,10 @@ export async function getSkvConnectionHealth(
 ): Promise<SkvConnectionHealth | null> {
   if (!isSkatteverketEnabled()) return null
   let health: SkvConnectionHealth
-  if (await hasOmbudReadAccess(companyId)) {
+  if (await hasOmbudReadAccessOrThrow(companyId)) {
     health = { status: 'active', source: 'system' }
   } else {
-    const token = await findCompanyTokenUser(supabase, companyId)
+    const token = await findCompanyTokenUserOrThrow(supabase, companyId)
     if (!token) return null
     health = token.needsReconsent
       ? {

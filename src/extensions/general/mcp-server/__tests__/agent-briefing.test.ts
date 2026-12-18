@@ -1371,15 +1371,21 @@ describe('skatteverket_connection health block', () => {
     expect('skatteverket_connection' in result).toBe(false)
   })
 
-  it('says the status is unknown when the lookup fails, instead of leaving the block out (never connected)', async () => {
+  it.each([
+    ['answers an error', () => {
+      const answer = { data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } }
+      const chain: Record<string, unknown> = {}
+      for (const m of ['select', 'eq', 'order']) chain[m] = () => chain
+      chain.then = (resolve: (v: unknown) => void) => resolve(answer)
+      return chain
+    }],
+    ['throws', () => { throw new Error('fetch failed') }],
+  ])('says the status is unknown when the token read %s, instead of leaving the block out (never connected)', async (_case, tokens) => {
     const base = withServiceReads(mockSupabase({ profile: null, skvTokenRows: [] }))
     const baseFrom = base.from
     const supabase = {
       ...base,
-      from: vi.fn((table: string) => {
-        if (table === 'skatteverket_tokens') throw new Error('fetch failed')
-        return baseFrom(table)
-      }),
+      from: vi.fn((table: string) => (table === 'skatteverket_tokens' ? tokens() : baseFrom(table))),
     }
     const result = (await tool().execute(
       {},

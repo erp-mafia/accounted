@@ -718,10 +718,11 @@ export async function detectExplainingVoucherSets(
       // wrapper exists, the set-returning read as before (at most 1000
       // legs). Delete this branch once 20261202131700 has run everywhere.
       const fallback = await supabase.rpc('get_unexplained_bank_legs', legArgs)
-      if (fallback.error) return result
+      // Logged with the thrown failures below.
+      if (fallback.error) throw new Error(fallback.error.message)
       legRows = (fallback.data ?? []) as UnexplainedLegRow[]
     } else {
-      return result
+      throw new Error(error.message)
     }
   } catch (err) {
     // Fails open (see above): no row is proposed as explained, so nothing is settled on it.

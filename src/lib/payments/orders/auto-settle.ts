@@ -114,7 +114,8 @@ export async function loadOpenPaymentOrders(
       .gte('created_at', since)
       .order('created_at', { ascending: true })
       .limit(500)
-    if (error) return []
+    // Logged with the thrown failures below.
+    if (error) throw new Error(error.message)
     const orders = await withFinishedSignings(supabase, Array.isArray(data) ? (data as PaymentOrderRow[]) : [])
     return orders.filter((order) => isDebitSettleableOrder(order) || isDebitLinkableOrder(order))
   } catch (err) {
