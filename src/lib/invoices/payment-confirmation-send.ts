@@ -207,8 +207,11 @@ export async function sendInvoicePaymentConfirmation(
   })
 
   if (!result.success) {
-    if (result.outcomeUnknown === false) await releaseFreeEmails(claimed.claim)
     opLog.error('email provider failed to send payment confirmation', new Error(result.error || 'Unknown'))
+    // Only a refusal says that nothing went out. Anything else may have
+    // reached the customer, and the answer must not invite a second one.
+    if (result.outcomeUnknown !== false) return { ok: false, code: 'INVOICE_PAYMENT_CONFIRMATION_UNCONFIRMED' }
+    await releaseFreeEmails(claimed.claim)
     return { ok: false, code: 'INVOICE_SEND_PROVIDER_FAILED', details: { retryable: true } }
   }
 

@@ -9450,6 +9450,7 @@
     "payment_confirmation_sent_description": "The email with the paid copy went to {email}.",
     "payment_confirmation_send_failed_title": "Could not send the payment confirmation",
     "payment_confirmation_send_failed_description": "The email could not be sent. Try again.",
+    "payment_confirmation_send_unclear_title": "The payment confirmation may have been sent",
     "payment_confirmation_confirm_title": "Send payment confirmation?",
     "payment_confirmation_confirm_description": "An email titled \"Payment confirmation for invoice {number}\" is sent to {email} with the paid copy (PAID stamp, nothing left to pay) attached. The invoice status and delivery history are not affected.",
     "payment_confirmation_confirm_action": "Send",
