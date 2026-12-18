@@ -1,8 +1,10 @@
 import { NextResponse } from 'next/server'
 import { withRouteContext } from '@/lib/api/with-route-context'
 import { fetchEntryLines, type EntryLinesQuery } from '@/lib/bookkeeping/entry-lines'
-import { isEntityType, usesInk2 } from '@/lib/company/entity-type'
+import { earlierYearDividendEntries } from '@/lib/bolaget/capital/dividends'
+import { isEntityType, keepsShareRegister, usesInk2 } from '@/lib/company/entity-type'
 import { todayIsoStockholm } from '@/lib/dates/iso'
+import { isBolagetEnabled } from '@/lib/env/bolaget-switch'
 import {
   DIVIDEND_ACCOUNT,
   isOwnerLoanInterestAccount,
@@ -24,7 +26,9 @@ import {
  * used to be, and fired for every interest-free ägarlån (crm#1171).
  *
  * The window is the previous and the current calendar year: the inkomstår of
- * the next kontrolluppgifter and the one being booked. The settings UI uses
+ * the next kontrolluppgifter and the one being booked. A dividend the
+ * register has in a year before the window is left out, however late it was
+ * paid out (crm#3042). The settings UI uses
  * the signal to prompt the user to enable the KU deadline; it never flips
  * the flag itself (mirrors the EU-trade signal).
  */
@@ -50,7 +54,8 @@ export const GET = withRouteContext(
       return NextResponse.json({ data: { has_ku_signal: false, triggers: [] } })
     }
 
-    const since = `${Number(todayIsoStockholm().slice(0, 4)) - 1}-01-01`
+    const currentYear = Number(todayIsoStockholm().slice(0, 4))
+    const since = `${currentYear - 1}-01-01`
 
     const [rows, closing] = await Promise.all([
       fetchEntryLines<{
@@ -68,6 +73,8 @@ export const GET = withRouteContext(
             .eq('company_id', companyId)
             .eq('status', 'posted')
             .neq('source_type', 'storno')
+            // The opening balance carries the debt of an earlier decision.
+            .neq('source_type', 'opening_balance')
             .gte('entry_date', since),
         // The loan, dividend and räntekostnad accounts; the rule pairs them
         // per verifikat.
@@ -98,12 +105,21 @@ export const GET = withRouteContext(
         credit_amount: Number(r.credit_amount) || 0,
         entry_date: r.journal_entries.entry_date,
       }))
-    const closingIds = new Set(
+    const excludedIds = new Set(
       ((closing.data ?? []) as Array<{ closing_entry_id: string | null }>)
         .map((r) => r.closing_entry_id)
         .filter((id): id is string => !!id),
     )
-    const triggers = kuSignalTriggers(lines, closingIds)
+    const hasRegister = keepsShareRegister(settings.entity_type) && isBolagetEnabled(companyId)
+    if (hasRegister && lines.some((l) => l.account_number === DIVIDEND_ACCOUNT)) {
+      try {
+        for (const id of await earlierYearDividendEntries(supabase, companyId, since, `${currentYear}-12-31`)) excludedIds.add(id)
+      } catch (error) {
+        // Unread, the dividend still triggers: a suggestion too many, never one too few.
+        log.warn('ku-signal: dividend register lookup failed', { message: error instanceof Error ? error.message : String(error) })
+      }
+    }
+    const triggers = kuSignalTriggers(lines, excludedIds, hasRegister)
 
     return NextResponse.json({ data: { has_ku_signal: triggers.length > 0, triggers } })
   },

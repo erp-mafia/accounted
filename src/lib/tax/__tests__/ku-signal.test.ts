@@ -72,10 +72,16 @@ describe('kuSignalTriggers', () => {
 
   it('reports utdelning paid out, or decided when nothing is paid yet', () => {
     expect(kuSignalTriggers([line('d', '2898', 0, 80000), line('p', '2898', 80000, 0)])).toEqual([
-      { kind: 'dividend', account_number: '2898', amount: 80000 },
+      { kind: 'dividend', account_number: '2898', amount: 80000, has_register: false },
     ])
-    expect(kuSignalTriggers([line('d', '2898', 0, 80000)])).toEqual([
-      { kind: 'dividend', account_number: '2898', amount: 80000 },
+    expect(kuSignalTriggers([line('d', '2898', 0, 80000)], new Set(), true)).toEqual([
+      { kind: 'dividend', account_number: '2898', amount: 80000, has_register: true },
     ])
+  })
+
+  it('counts only the dividend of the window when an earlier one was paid out late (crm#3042)', () => {
+    const late = line('late', '2898', 100000, 0, '2026-03-10')
+    expect(kuSignalTriggers([late], new Set(['late']))).toEqual([])
+    expect(kuSignalTriggers([late, line('own', '2898', 30000, 0)], new Set(['late']))).toMatchObject([{ kind: 'dividend', amount: 30000 }])
   })
 })

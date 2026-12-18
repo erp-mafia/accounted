@@ -1285,15 +1285,31 @@ export async function payoutsAwaitingRecipients(
   supabase: SupabaseClient,
   companyId: string,
   year: number,
-  dividends: ReadonlyArray<Pick<DividendRow, 'origin' | 'status' | 'decided_on' | 'total_amount' | 'payout_entry_id'>>,
+  dividends: ReadonlyArray<MatchableDividend>,
 ): Promise<LedgerPayout[]> {
-  const from = `${year}-01-01`
-  const to = `${year}-12-31`
+  return (await matchLedgerPayouts(supabase, companyId, `${year}-01-01`, `${year}-12-31`, dividends)).awaiting
+}
+
+type MatchableDividend = Pick<DividendRow, 'origin' | 'status' | 'decided_on' | 'total_amount' | 'payout_entry_id'>
+
+/**
+ * The unlinked payouts between two days, told apart: the ones still awaiting
+ * their recipients, and the ones a dividend in the register pays without
+ * naming them, by verifikat (the rule is payoutsAwaitingRecipients').
+ */
+async function matchLedgerPayouts<D extends MatchableDividend>(
+  supabase: SupabaseClient,
+  companyId: string,
+  from: string,
+  to: string,
+  dividends: ReadonlyArray<D>,
+): Promise<{ awaiting: LedgerPayout[]; paying: Map<string, D> }> {
+  const matched = new Map<string, D>()
   // A record from the ledger names its own payout and no other.
   const register = dividends.filter((d) => d.status !== 'cancelled' && d.origin !== 'ledger' && d.decided_on <= to)
   const since = register.reduce((earliest, d) => (d.decided_on < earliest ? d.decided_on : earliest), from)
   const [payouts, fromEquity] = await Promise.all([unlinkedPayouts(supabase, companyId, since, to), unlinkedEquityPayouts(supabase, companyId, since, to)])
-  if (![...payouts, ...fromEquity].some((p) => p.entry_date >= from)) return []
+  if (![...payouts, ...fromEquity].some((p) => p.entry_date >= from)) return { awaiting: [], paying: matched }
   const undone = await equityOnlyEntries(supabase, companyId, payouts.map((p) => p.journal_entry_id))
   let left = [...payouts.filter((p) => !undone.has(p.journal_entry_id)), ...fromEquity].sort((a, b) => a.entry_date.localeCompare(b.entry_date))
   for (const d of register) {
@@ -1303,9 +1319,28 @@ export async function payoutsAwaitingRecipients(
     const unpaid = roundOre(Number(d.total_amount) - (own?.debit ?? 0))
     if (unpaid <= 0) continue
     const paying = payoutsPaying(candidates, unpaid)
+    for (const id of paying) matched.set(id, d)
     left = left.filter((p) => !paying.has(p.journal_entry_id))
   }
-  return left.filter((p) => p.entry_date >= from)
+  return { awaiting: left.filter((p) => p.entry_date >= from), paying: matched }
+}
+
+/**
+ * The verifikat between two days that belong to a dividend whose KU31
+ * inkomstår (ku31IncomeYear) is before the first of them: its late payout,
+ * linked or matched by amount, and its decision when that was booked late.
+ * The money moves in these years, the kontrolluppgift does not.
+ */
+export async function earlierYearDividendEntries(supabase: SupabaseClient, companyId: string, from: string, to: string): Promise<Set<string>> {
+  const dividends = await loadDividends(supabase, companyId)
+  const isEarlier = (d: DividendRow) => d.status !== 'cancelled' && ku31IncomeYear(d.payment_date) < ku31IncomeYear(from)
+  const earlier = dividends.filter(isEarlier)
+  if (earlier.length === 0) return new Set()
+  const { paying } = await matchLedgerPayouts(supabase, companyId, from, to, dividends)
+  return new Set([
+    ...earlier.flatMap((d) => [d.decision_entry_id, d.payout_entry_id]).filter((id): id is string => Boolean(id)),
+    ...[...paying].filter(([, d]) => isEarlier(d)).map(([id]) => id),
+  ])
 }
 
 /**

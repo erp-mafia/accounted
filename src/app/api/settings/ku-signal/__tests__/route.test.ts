@@ -5,6 +5,7 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { NextResponse } from 'next/server'
+import { todayIsoStockholm } from '@/lib/dates/iso'
 import { createMockRequest, parseJsonResponse } from '@/tests/helpers'
 
 const requireAuthMock = vi.fn()
@@ -20,6 +21,11 @@ vi.mock('@/lib/company/context', () => ({
 const fetchEntryLinesMock = vi.fn()
 vi.mock('@/lib/bookkeeping/entry-lines', () => ({
   fetchEntryLines: (...args: unknown[]) => fetchEntryLinesMock(...args),
+}))
+
+const earlierYearMock = vi.fn()
+vi.mock('@/lib/bolaget/capital/dividends', () => ({
+  earlierYearDividendEntries: (...args: unknown[]) => earlierYearMock(...args),
 }))
 
 import { GET } from '../route'
@@ -49,6 +55,8 @@ type SignalBody = { data: { has_ku_signal: boolean; triggers: Array<Record<strin
 
 beforeEach(() => {
   vi.clearAllMocks()
+  vi.stubEnv('BOLAGET_COMPANY_IDS', '*')
+  earlierYearMock.mockResolvedValue(new Set())
 })
 
 describe('GET /api/settings/ku-signal', () => {
@@ -73,7 +81,9 @@ describe('GET /api/settings/ku-signal', () => {
       await GET(createMockRequest('/api/settings/ku-signal'), { params: Promise.resolve({}) }),
     )
     expect(body.data.has_ku_signal).toBe(true)
-    expect(body.data.triggers).toEqual([{ kind: 'dividend', account_number: '2898', amount: 50000 }])
+    expect(body.data.triggers).toEqual([{ kind: 'dividend', account_number: '2898', amount: 50000, has_register: false }])
+    // No aktiebok, so no dividend register to ask.
+    expect(earlierYearMock).not.toHaveBeenCalled()
   })
 
   it('names the interest and the loan account when an ägarlån carries interest', async () => {
@@ -105,6 +115,10 @@ describe('GET /api/settings/ku-signal', () => {
     expect(calls).toContainEqual(['eq', ['company_id', 'company-1']])
     expect(calls).toContainEqual(['eq', ['status', 'posted']])
     expect(calls).toContainEqual(['neq', ['source_type', 'storno']])
+    // An opening balance only carries an earlier year's dividend debt forward.
+    expect(calls).toContainEqual(['neq', ['source_type', 'opening_balance']])
+    // Nothing on 2898: the dividend register is not read.
+    expect(earlierYearMock).not.toHaveBeenCalled()
   })
 
   it('reports no signal for an interest-free ägarlån (crm#1171)', async () => {
@@ -137,6 +151,37 @@ describe('GET /api/settings/ku-signal', () => {
       await GET(createMockRequest('/api/settings/ku-signal'), { params: Promise.resolve({}) })
     )
     expect(body.data.has_ku_signal).toBe(false)
+  })
+
+  describe('a dividend paid out in a later year than it could be drawn (crm#3042)', () => {
+    const get = async () =>
+      (await parseJsonResponse<SignalBody>(await GET(createMockRequest('/api/settings/ku-signal'), { params: Promise.resolve({}) }))).body.data
+    beforeEach(() => {
+      requireAuthMock.mockResolvedValue({ user: { id: 'user-1' }, supabase: supabaseWithEntityType('aktiebolag'), error: null })
+      fetchEntryLinesMock.mockResolvedValue([line('je-late', '2898', 100000, 0)])
+    })
+
+    it('is no signal once the register has it in an earlier year', async () => {
+      earlierYearMock.mockResolvedValue(new Set(['je-late']))
+      expect(await get()).toEqual({ has_ku_signal: false, triggers: [] })
+      const thisYear = Number(todayIsoStockholm().slice(0, 4))
+      expect(earlierYearMock.mock.calls[0]!.slice(1)).toEqual(['company-1', `${thisYear - 1}-01-01`, `${thisYear}-12-31`])
+    })
+
+    it('is one until then, and says the company can give the decision day', async () => {
+      expect((await get()).triggers).toEqual([{ kind: 'dividend', account_number: '2898', amount: 100000, has_register: true }])
+    })
+
+    it('is one, without that pointer, for a company outside the Bolaget rollout', async () => {
+      vi.stubEnv('BOLAGET_COMPANY_IDS', '')
+      expect((await get()).triggers).toMatchObject([{ kind: 'dividend', has_register: false }])
+      expect(earlierYearMock).not.toHaveBeenCalled()
+    })
+
+    it('still signals when the register cannot be read', async () => {
+      earlierYearMock.mockRejectedValue(new Error('timeout'))
+      expect((await get()).has_ku_signal).toBe(true)
+    })
   })
 
   it('never signals for enskild firma, even with matching postings', async () => {

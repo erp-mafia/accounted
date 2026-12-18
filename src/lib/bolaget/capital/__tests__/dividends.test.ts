@@ -45,7 +45,7 @@ const { loadShareRegisterData } = await import('@/lib/bolaget/share-register')
 const { loadRegisterParties, loadRegisterPeople, ensureRegisterParty } = await import('@/lib/bolaget/people')
 const { checkFreeEquity } = await import('../free-equity')
 const { syncKu31Deadline, upsertCapitalDeadline, dropEmptyKu31Deadline } = await import('../deadlines')
-const { createDividend, bookDividend, payDividend, cancelDividend, recordLedgerDividend, recordLedgerPayout, listLedgerDividendPayouts, listPayoutsAwaitingRecipients, ku31YearHasDividend } = await import('../dividends')
+const { createDividend, bookDividend, payDividend, cancelDividend, recordLedgerDividend, recordLedgerPayout, listLedgerDividendPayouts, listPayoutsAwaitingRecipients, ku31YearHasDividend, earlierYearDividendEntries } = await import('../dividends')
 const { linesBalance } = await import('../postings')
 
 const COMPANY = '00000000-0000-4000-8000-00000000c001'
@@ -560,6 +560,39 @@ describe('ku31YearHasDividend (does the KU31 of a year have a dividend in it)', 
     expect(await ku31YearHasDividend(client(), COMPANY, 2026)).toBe(false)
     registerOf([decidedRow()])
     expect(await ku31YearHasDividend(client(), COMPANY, 2026)).toBe(true)
+  })
+
+  describe('earlierYearDividendEntries (the verifikat the settings suggestion leaves out)', () => {
+    const entriesSince2025 = async () => [...(await earlierYearDividendEntries(client(), COMPANY, '2025-01-01', '2026-12-31'))].sort()
+    const of2024 = { decided_on: '2024-05-20', record_date: '2024-05-20', payment_date: '2024-05-20', total_amount: '50000.00' }
+
+    it('names the late payout recorded on a 2024 dividend', async () => {
+      payoutOn('2026-03-10')
+      registerOf([decidedRow({ ...of2024, origin: 'ledger', status: 'paid', payout_entry_id: 'je-pay', paid_on: '2024-05-20' })])
+      expect(await entriesSince2025()).toEqual(['je-pay'])
+    })
+
+    it('names a late transfer that pays a booked 2024 dividend by its amount, and its decision', async () => {
+      payoutOn('2026-03-10')
+      registerOf([decidedRow({ ...of2024, status: 'booked', decision_entry_id: 'je-decision' })])
+      expect(await entriesSince2025()).toEqual(['je-decision', 'je-pay'])
+    })
+
+    it('names nothing for a payout no dividend pays, a cancelled one, or a dividend of the window', async () => {
+      payoutOn('2026-03-10')
+      registerOf([])
+      expect(await entriesSince2025()).toEqual([])
+      registerOf([decidedRow({ ...of2024, status: 'cancelled', payout_entry_id: 'je-pay' })])
+      expect(await entriesSince2025()).toEqual([])
+      registerOf([decidedRow({ ...of2024, payment_date: '2025-01-01', origin: 'ledger', status: 'paid', payout_entry_id: 'je-pay' })])
+      expect(await entriesSince2025()).toEqual([])
+    })
+
+    it('keeps a payout of another amount beside an unpaid 2024 dividend', async () => {
+      payoutOn('2026-03-10')
+      registerOf([decidedRow({ ...of2024, total_amount: '70000.00', status: 'booked', decision_entry_id: 'je-decision' })])
+      expect(await entriesSince2025()).toEqual(['je-decision'])
+    })
   })
 })
 

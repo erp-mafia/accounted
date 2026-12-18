@@ -18,11 +18,18 @@
  *     K 1930), or accrued beside a loan movement. Interest paid in a
  *     verifikat of its own (D 84xx / K 1930) cannot be told from interest to
  *     a bank and is not counted.
- *   - Utdelning, any posting on 2898 Outtagen vinstutdelning (KU31).
+ *   - Utdelning, any posting on 2898 Outtagen vinstutdelning (KU31), but
+ *     for the year it could be drawn, not the year it was paid out (IL 42
+ *     kap. 12 §; ku31IncomeYear). Two kinds of posting are therefore no
+ *     event: an opening balance, which only carries the debt of an earlier
+ *     decision forward, and the late payout of a dividend the register has
+ *     in an earlier year (earlierYearDividendEntries). The caller leaves
+ *     both out. A payout nobody has given a decision day still triggers:
+ *     the ledger does not say which year it belongs to.
  *
  * Interest is summed per calendar year (the inkomstår a kontrolluppgift
- * covers). The caller passes posted verifikat only, without stornos: a
- * reversed verifikat and its storno are no event. A year whose interest nets
+ * covers). The caller passes posted verifikat only, without stornos and
+ * opening balances: a reversed verifikat and its storno are no event. A year whose interest nets
  * to nothing (booked, then corrected away) is no trigger.
  */
 import { roundOre } from '@/lib/money'
@@ -55,16 +62,24 @@ export type KuSignalTrigger =
       interest_accounts: string[]
       loan_accounts: string[]
     }
-  | { kind: 'dividend'; account_number: typeof DIVIDEND_ACCOUNT; amount: number }
+  | {
+      kind: 'dividend'
+      account_number: typeof DIVIDEND_ACCOUNT
+      amount: number
+      /** Whether the company has the dividend register (Bolaget, Kapital), where an earlier decision day is given. */
+      has_register: boolean
+    }
 
 /**
  * The triggers in these lines, interest years with the most recent first.
  * `excludedEntryIds` are verifikat that are no business event (the
- * bokslutsverifikat that moves the year's result).
+ * bokslutsverifikat that moves the year's result, the verifikat of a dividend
+ * of an earlier year). `hasRegister` is passed on to the dividend trigger.
  */
 export function kuSignalTriggers(
   lines: KuSignalLine[],
   excludedEntryIds: ReadonlySet<string> = new Set(),
+  hasRegister = false,
 ): KuSignalTrigger[] {
   const byEntry = new Map<string, KuSignalLine[]>()
   for (const line of lines) {
@@ -109,9 +124,8 @@ export function kuSignalTriggers(
       loan_accounts: [...bucket.loans].sort(),
     })
   }
-  // The utdelning paid out (debit) is what a KU31 reports; a dividend only
-  // decided so far (credit) still announces one.
+  // The utdelning paid out (debit), or one only decided so far (credit).
   const dividend = roundOre(dividendDebit > 0 ? dividendDebit : dividendCredit)
-  if (dividend > 0) triggers.push({ kind: 'dividend', account_number: DIVIDEND_ACCOUNT, amount: dividend })
+  if (dividend > 0) triggers.push({ kind: 'dividend', account_number: DIVIDEND_ACCOUNT, amount: dividend, has_register: hasRegister })
   return triggers
 }
