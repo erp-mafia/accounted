@@ -308,12 +308,11 @@ export async function loadFromTables(kind: StepItemsKind, companyId: string, hre
       // (need-rows.ts). A receipt found for an open bank row is that row, as
       // on the list, however new the row is: those rows are read too.
       const back = stepBack()
-      const columns = 'id, date, description, amount, currency, cash_account_id, document_id'
       const [oldest, documents, skattekonto] = await Promise.all([
         rows(
           supabase
             .from('open_bank_rows')
-            .select(columns)
+            .select('id, date, description, amount, currency, cash_account_id, document_id')
             .eq('company_id', companyId)
             .order('date', { ascending: true })
             .order('id', { ascending: true })
@@ -325,7 +324,7 @@ export async function loadFromTables(kind: StepItemsKind, companyId: string, hre
       const read = new Set(oldest.map((r) => String(r.id)))
       const paired = [...new Set(documents.map((d) => d.bankMatchTransactionId))].filter((id): id is string => !!id && !read.has(id))
       const pairedRows = await readInSlices<Row>(paired, (slice) =>
-        supabase.from('open_bank_rows').select(columns).eq('company_id', companyId).in('id', slice),
+        supabase.from('open_bank_rows').select('id, date, description, amount, currency, cash_account_id, document_id').eq('company_id', companyId).in('id', slice),
       )
       if (pairedRows.error) throw new Error(pairedRows.error.message)
       const bankRows = [...oldest, ...pairedRows.data].map(
