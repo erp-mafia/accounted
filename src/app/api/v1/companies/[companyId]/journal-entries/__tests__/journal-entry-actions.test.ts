@@ -765,6 +765,17 @@ describe('POST /journal-entries/:id/strike-lines', () => {
     expect((await same.json()).error.code).toBe('MEANINGLESS_CORRECTION')
   })
 
+  it.each([
+    ['the underlag of a struck line', 'document_attachments'],
+    ['a payment the verifikat books', 'invoice_payments'],
+  ])('dry run: a failed read of %s fails the preview instead of passing it', async (_name, table) => {
+    const failed = { data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } }
+    mockServiceClient.mockReturnValue(makeClient(strikePreviewTables({ [table]: failed })))
+    const res = await post(SWAP, '?dry_run=true')
+    expect(res.status).not.toBe(200)
+    expect((await res.json()).error.code).toBe('JOURNAL_RATTELSE_FAILED')
+  })
+
   it('dry run: a non-BAS account missing from the chart is ACCOUNTS_NOT_IN_CHART; a BAS one would be seeded', async () => {
     mockServiceClient.mockReturnValue(makeClient(strikePreviewTables({ chart_of_accounts: { data: [], error: null } })))
     const unknown = await post(

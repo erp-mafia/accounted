@@ -1104,12 +1104,31 @@ describe('findNextPeriod', () => {
     expect(result).toBeNull()
   })
 
+  it.each([
+    ['the chained lookup', [{ data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } }]],
+    ['the date lookup', [{ data: null, error: null }, { data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } }]],
+  ])('throws when %s fails, instead of answering that no next period exists', async (_name, failing) => {
+    const current = makeFiscalPeriod({ id: 'fp-2024', period_start: '2024-01-01', period_end: '2024-12-31' })
+    results = [{ data: current, error: null }, ...failing]
+
+    const supabase = makeClient()
+    await expect(findNextPeriod(supabase as never, 'company-1', 'fp-2024')).rejects.toMatchObject({ code: '57014' })
+  })
+
   it('returns null when current period not found', async () => {
-    results = [{ data: null, error: { message: 'not found' } }]
+    results = [{ data: null, error: null }]
 
     const supabase = makeClient()
     const result = await findNextPeriod(supabase as never, 'company-1', 'missing')
     expect(result).toBeNull()
+  })
+
+  it('throws when the current period cannot be read, instead of answering that it does not exist', async () => {
+    // Readiness would skip the next year's checks on a null.
+    results = [{ data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } }]
+
+    const supabase = makeClient()
+    await expect(findNextPeriod(supabase as never, 'company-1', 'fp-2024')).rejects.toMatchObject({ code: '57014' })
   })
 
   // Feedback seq 249297: an SIE import had wired 2026/2027.previous_period_id
@@ -1130,14 +1149,20 @@ describe('findNextPeriod', () => {
       previous_period_id: 'fp-2024-25',
     })
 
+    void twoYearsOut // linked to fp-2024-25, but starts 2026-05-01: the chained read asks for 2025-05-01
     results = [
-      { data: current, error: null },     // fetch current
-      { data: twoYearsOut, error: null }, // chained lookup hits the wrong period
-      { data: null, error: null },        // date lookup: 2025-05-01 does not exist
+      { data: current, error: null }, // fetch current
+      { data: null, error: null },    // chained lookup at the adjacent day misses the wrong period
+      { data: null, error: null },    // date lookup: 2025-05-01 does not exist
     ]
 
     const supabase = makeClient()
     const result = await findNextPeriod(supabase as never, 'company-1', 'fp-2024-25')
+    // The link is only read together with the day the next year must start,
+    // so two years linked to one (a gap filled since) never meet .maybeSingle().
+    const chainedRead = (supabase.from as ReturnType<typeof vi.fn>).mock.results[1].value as { eq: ReturnType<typeof vi.fn> }
+    expect(chainedRead.eq).toHaveBeenCalledWith('previous_period_id', 'fp-2024-25')
+    expect(chainedRead.eq).toHaveBeenCalledWith('period_start', '2025-05-01')
     expect(result).toBeNull()
   })
 
@@ -1160,9 +1185,10 @@ describe('findNextPeriod', () => {
       previous_period_id: null,
     })
 
+    void twoYearsOut
     results = [
       { data: current, error: null },
-      { data: twoYearsOut, error: null },
+      { data: null, error: null }, // the chained read at 2025-05-01 does not meet the mis-chained year
       { data: adjacent, error: null },
     ]
 

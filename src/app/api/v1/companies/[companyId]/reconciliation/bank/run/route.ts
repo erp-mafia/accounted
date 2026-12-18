@@ -14,9 +14,10 @@ import { ok } from '@/lib/api/v1/response'
 import { dryRunPreview } from '@/lib/api/v1/dry-run'
 import { registerEndpoint, dataEnvelope } from '@/lib/api/v1/registry'
 import { withApiV1 } from '@/lib/api/v1/with-api-v1'
-import { v1ErrorResponse, v1ErrorResponseFromCode, v1ValidationError } from '@/lib/api/v1/errors'
+import { v1ErrorResponse, v1ValidationError } from '@/lib/api/v1/errors'
 import { runReconciliation } from '@/lib/reconciliation/bank-reconciliation'
 import { DEFAULT_SETTLEMENT_ACCOUNT } from '@/lib/reconciliation/cash-account-scope'
+import { readSettlementCashAccount } from '@/lib/api/v1/settlement-cash-account'
 
 const RunRequest = z
   .object({
@@ -128,20 +129,9 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string }> }>(
     // back to currency-only scoping, matching the status endpoint and the
     // pre-feature behaviour. A non-default unknown account is rejected.
     const accountNumber = body.account_number ?? DEFAULT_SETTLEMENT_ACCOUNT
-    const { data: cashAccount } = await ctx.supabase
-      .from('cash_accounts')
-      .select('id, currency, is_primary')
-      .eq('company_id', ctx.companyId!)
-      .eq('ledger_account', accountNumber)
-      .maybeSingle()
-    if (!cashAccount && accountNumber !== DEFAULT_SETTLEMENT_ACCOUNT) {
-      return v1ErrorResponseFromCode('VALIDATION_ERROR', ctx.log, {
-        requestId: ctx.requestId,
-        details: {
-          issues: [{ field: 'account_number', message: 'Okänt kassakonto för det här företaget' }],
-        },
-      })
-    }
+    const settlement = await readSettlementCashAccount(ctx, accountNumber)
+    if (!settlement.ok) return settlement.response
+    const { cashAccount } = settlement
 
     let result
     try {

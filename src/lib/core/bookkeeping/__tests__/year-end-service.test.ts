@@ -1509,6 +1509,15 @@ describe('generateOpeningBalances: one IB per year', () => {
     expect(generateTrialBalance).not.toHaveBeenCalled()
     expect(createJournalEntry).not.toHaveBeenCalled()
   })
+
+  it('throws the read error, posting nothing, when the next year cannot be read', async () => {
+    results = [{ data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } }]
+
+    await expect(
+      generateOpeningBalances(makeClient() as never, 'company-1', 'user-1', 'fp-1', 'fp-2'),
+    ).rejects.toMatchObject({ code: '57014' })
+    expect(createJournalEntry).not.toHaveBeenCalled()
+  })
 })
 
 describe('validateYearEndReadiness: kontantmetoden cut-off gate', () => {
@@ -2618,6 +2627,39 @@ describe('previewYearEndClosing: the omföring it discloses', () => {
     })
     expect(inClose.resultAppropriation).toBeNull()
     expect(findNextPeriod).not.toHaveBeenCalled()
+  })
+})
+
+describe('previewYearEndClosing: a failed read of the year', () => {
+  const TIMEOUT = { data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } }
+
+  it('throws instead of disclosing no revaluation and no omföring', async () => {
+    results = [{ data: { entity_type: 'aktiebolag' }, error: null }, TIMEOUT]
+    vi.mocked(generateTrialBalance).mockResolvedValue({
+      rows: [{ account_number: '3001', account_name: 'Tjänsteintäkter', account_class: 3, closing_debit: 0, closing_credit: 50000 }],
+      isBalanced: true,
+      totalDebit: 0,
+      totalCredit: 50000,
+    } as never)
+
+    await expect(previewYearEndClosing(makeClient() as never, 'company-1', 'user-1', 'fp-1')).rejects.toMatchObject({
+      code: '57014',
+    })
+  })
+
+  it('goes on inside the close itself, which reads neither figure and has already posted its revaluation', async () => {
+    results = [{ data: { entity_type: 'aktiebolag' }, error: null }, TIMEOUT]
+    vi.mocked(generateTrialBalance).mockResolvedValue({
+      rows: [{ account_number: '3001', account_name: 'Tjänsteintäkter', account_class: 3, closing_debit: 0, closing_credit: 50000 }],
+      isBalanced: true,
+      totalDebit: 0,
+      totalCredit: 50000,
+    } as never)
+
+    const preview = await previewYearEndClosing(makeClient() as never, 'company-1', 'user-1', 'fp-1', {
+      resultAppropriation: false,
+    })
+    expect(preview.closingLines).toHaveLength(2)
   })
 })
 

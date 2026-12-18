@@ -7,6 +7,7 @@ import { actorUnattendedCeiling } from '@/lib/bookkeeping/unattended-ceiling'
 import { postingPort } from '@/lib/posting/port'
 import { roundOre, ORE_TOLERANCE } from '@/lib/bokslut/rounding'
 import { createLogger } from '@/lib/logger'
+import { dbError } from '@/lib/errors/db-error'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
 
 const log = createLogger('year-end-service')
@@ -546,6 +547,7 @@ export async function validateYearEndReadiness(
     )
   ) {
     try {
+      // read-error-ignored: without a hint resolveCompanyEntityType reads the form off the company itself and throws when that fails
       const { data: formSettings } = await supabase
         .from('company_settings')
         .select('entity_type')
@@ -604,6 +606,7 @@ export async function validateYearEndReadiness(
   }
 
   // Check: at least some entries exist
+  // read-error-ignored: only adds the warning that the period has no posted verifikat; it blocks nothing
   const { count: entryCount } = await supabase
     .from('journal_entries')
     .select('id', { count: 'exact', head: true })
@@ -622,6 +625,7 @@ export async function validateYearEndReadiness(
   // so one interim run (a June month-end revaluation) silenced the check for
   // every item still outstanding on 31 December: "we already did one, so stop
   // looking". An interim revaluation says nothing about the balansdagen value.
+  // read-error-ignored: only picks between two warnings, never a blocker; the close runs the revaluation itself in step 2
   const { count: balansdagenRevalCount } = await supabase
     .from('journal_entries')
     .select('id', { count: 'exact', head: true })
@@ -900,6 +904,7 @@ export async function previewYearEndClosing(
 ): Promise<YearEndPreview> {
 
   // Get entity type to determine closing account
+  // read-error-ignored: without a hint resolveCompanyEntityType reads the form off the company itself and throws when that fails
   const { data: settings } = await supabase
     .from('company_settings')
     .select('entity_type')
@@ -971,12 +976,19 @@ export async function previewYearEndClosing(
   }
 
   // Fetch fiscal period for closing date
-  const { data: periodData } = await supabase
+  const { data: periodData, error: periodError } = await supabase
     .from('fiscal_periods')
     .select('period_end')
     .eq('id', fiscalPeriodId)
     .eq('company_id', companyId)
-    .single()
+    .maybeSingle()
+  // A failed read is not "no revaluation, no omföring": readiness would pass
+  // its next-year result check on that. The close itself
+  // (resultAppropriation: false) reads neither off this row and calls this
+  // after posting its revaluation, so it goes on as before.
+  if (periodError && options.resultAppropriation !== false) {
+    throw dbError(periodError, 'year-end preview: fiscal period')
+  }
 
   let currencyRevaluation = null
   if (periodData) {
@@ -1340,13 +1352,21 @@ export async function executeYearEndClosing(
     })
   }
 
-  // Fetch the now-closed period for the event payload
-  const { data: closedPeriod } = await supabase
+  // Fetch the now-closed period for the event payload. The year is closed
+  // by now: a failed read is logged, never answered as a failed close.
+  const { data: closedPeriod, error: closedPeriodError } = await supabase
     .from('fiscal_periods')
     .select('*')
     .eq('id', fiscalPeriodId)
     .eq('company_id', companyId)
     .single()
+  if (closedPeriodError) {
+    log.error('year-end: closed period read failed; period.year_closed not emitted', closedPeriodError, {
+      companyId,
+      entityType: 'fiscal_period',
+      entityId: fiscalPeriodId,
+    })
+  }
 
   if (closedPeriod) {
     await eventBus.emit({
@@ -1400,13 +1420,15 @@ export async function generateOpeningBalances(
   await assertNoOpeningBalance(supabase, companyId, nextPeriodId)
 
   // Get next period for the entry date
-  const { data: nextPeriod } = await supabase
+  const { data: nextPeriod, error: nextPeriodError } = await supabase
     .from('fiscal_periods')
     .select('*')
     .eq('id', nextPeriodId)
     .eq('company_id', companyId)
-    .single()
+    .maybeSingle()
 
+  // Nothing is posted yet here, and a retry meets assertNoOpeningBalance.
+  if (nextPeriodError) throw dbError(nextPeriodError, 'opening balances: next fiscal period')
   if (!nextPeriod) {
     throw new Error('Next fiscal period not found')
   }

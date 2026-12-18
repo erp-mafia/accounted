@@ -452,6 +452,7 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string }> }>(
         input: { ...input, lines },
       })
       // Refetch with lines to return the full detail shape.
+      // read-error-ignored: the draft is already created; a failed refetch answers with the engine's row, and an error would invite a second draft
       const { data: complete } = await ctx.supabase
         .from('journal_entries')
         .select(`${JE_COLUMNS}, lines:journal_entry_lines(${JE_LINE_COLUMNS})`)

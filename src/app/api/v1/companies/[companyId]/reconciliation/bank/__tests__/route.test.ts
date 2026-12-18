@@ -235,6 +235,23 @@ describe('POST /reconciliation/bank/run', () => {
     )
   })
 
+  it('stops on a failed cash account read instead of matching every account in the currency', async () => {
+    mockServiceClient.mockReturnValue(
+      createTableMockSupabase({
+        company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
+        cash_accounts: { data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } },
+      }).supabase,
+    )
+    const res = await runPOST(
+      postRequest(`https://x.test/api/v1/companies/${COMPANY_ID}/reconciliation/bank/run`, {
+        account_number: '1930',
+      }),
+      { params: Promise.resolve({ companyId: COMPANY_ID }) },
+    )
+    expect(res.status).toBeGreaterThanOrEqual(500)
+    expect(runRecMock).not.toHaveBeenCalled()
+  })
+
   it('dry-run passes dryRun: true into the matcher', async () => {
     mockServiceClient.mockReturnValue(
       createTableMockSupabase({
@@ -308,6 +325,21 @@ describe('GET /reconciliation/bank/status', () => {
     expect(body.data.unmatched_transaction_count).toBe(5)
     expect(body.data.bank_transaction_total).toBe(48500)
     expect(body.data.is_reconciled).toBe(false)
+  })
+
+  it('fails on a failed cash account read instead of reporting every account in the currency', async () => {
+    mockServiceClient.mockReturnValue(
+      createTableMockSupabase({
+        company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
+        cash_accounts: { data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } },
+      }).supabase,
+    )
+    const res = await statusGET(
+      getRequest(`https://x.test/api/v1/companies/${COMPANY_ID}/reconciliation/bank/status`),
+      { params: Promise.resolve({ companyId: COMPANY_ID }) },
+    )
+    expect(res.status).toBeGreaterThanOrEqual(500)
+    expect(statusMock).not.toHaveBeenCalled()
   })
 
   it('rejects invalid date filter', async () => {

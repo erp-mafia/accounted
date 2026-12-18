@@ -283,6 +283,22 @@ describe('getJournalEntryUnderlagReferences', () => {
     expect(refs).toEqual([])
   })
 
+  it('throws when the salary run cannot be read, instead of answering a verifikat without underlag', async () => {
+    const { supabase, enqueueMany } = createQueuedMockSupabase()
+    enqueueMany([
+      { data: [] }, // 1. invoices direct
+      { data: [] }, // 2. invoice_payments
+      { data: [] }, // 4. supplier registration
+      { data: [] }, // 5. supplier payment
+      { data: [] }, // 6. supplier_invoice_payments
+      { data: { source_type: 'salary_payment', source_id: 'run-1' } }, // 8. journal_entries
+      { data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } }, // 9. salary_runs
+    ])
+    await expect(
+      getJournalEntryUnderlagReferences(supabase as unknown as SupabaseClient, 'company-1', 'je-1'),
+    ).rejects.toMatchObject({ code: '57014' })
+  })
+
   it('leaves a non-salary source_type alone and never reads salary_runs', async () => {
     const mock = createQueuedMockSupabase()
     mock.enqueueMany([
