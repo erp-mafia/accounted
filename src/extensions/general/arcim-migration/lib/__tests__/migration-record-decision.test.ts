@@ -64,6 +64,18 @@ it.each(['MIGRATION_REVIEW_BOOKED_CONFLICT', 'MIGRATION_REVIEW_STALE', 'MIGRATIO
   const response = await call({ jobId, recordId, action: 'ignore' })
   expect(response.status).toBe(409);expect((await response.json()).error.code).toBe(code)
 })
+it('reports an approved, attested, accrued or batched invoice as protected without queueing the worker', async () => {
+  db.enqueue({ data: row, error: null })
+  mocks.differences.mockResolvedValueOnce([{ field: 'paid_amount', source: 100, accounted: 0 }])
+  mocks.rpc.mockResolvedValue({ data: null, error: { code: 'P0001', message: 'MIGRATION_REVIEW_BOOKED_CONFLICT' } })
+  const response = await call({ jobId, recordId, action: 'source', expectedUpdatedAt: updatedAt })
+  expect(mocks.rpc).toHaveBeenCalledWith('decide_provider_migration_record',
+    expect.objectContaining({ p_action: 'source', p_values: { paid_amount: 100 }, p_expected_updated_at: updatedAt }))
+  expect(response.status).toBe(409)
+  expect(await response.json()).toEqual({ error: { code: 'MIGRATION_REVIEW_BOOKED_CONFLICT' } })
+  const { runProviderMigrationWorker } = await import('../migration-job-worker')
+  expect(runProviderMigrationWorker).not.toHaveBeenCalled()
+})
 
 it('does not replace retained invoice rows with incomplete provider evidence', async () => {
   db.enqueue({ data: row, error: null })

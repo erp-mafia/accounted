@@ -57,7 +57,12 @@ BEGIN
       protected:=old_row->>'journal_entry_id' IS NOT NULL OR old_row->>'registration_journal_entry_id' IS NOT NULL
         OR old_row->>'payment_journal_entry_id' IS NOT NULL;
       IF c.resource='supplierInvoices' THEN
-        protected:=protected OR EXISTS(SELECT 1 FROM supplier_invoice_payments WHERE supplier_invoice_id=c.target_id);
+        -- Approval, attestation, accrual and payment-batch state is protected as in confirm_migration_invoice_vat.
+        protected:=protected OR old_row->>'approved_at' IS NOT NULL
+          OR EXISTS(SELECT 1 FROM supplier_invoice_payments WHERE supplier_invoice_id=c.target_id)
+          OR EXISTS(SELECT 1 FROM supplier_invoice_attestations WHERE supplier_invoice_id=c.target_id)
+          OR EXISTS(SELECT 1 FROM accrual_schedules WHERE supplier_invoice_id=c.target_id)
+          OR EXISTS(SELECT 1 FROM supplier_payment_batch_items WHERE supplier_invoice_id=c.target_id);
       ELSE
         protected:=protected OR EXISTS(SELECT 1 FROM invoice_payments WHERE invoice_id=c.target_id);
       END IF;

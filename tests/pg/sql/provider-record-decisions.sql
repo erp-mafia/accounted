@@ -3,7 +3,7 @@ DO $$
 DECLARE u uuid:=gen_random_uuid(); viewer uuid:=gen_random_uuid(); company uuid:=gen_random_uuid(); consent uuid:=gen_random_uuid(); worker uuid:=gen_random_uuid();
   j public.migration_jobs; old_job public.migration_jobs; target uuid; first_record uuid; second_record uuid;
   invoice uuid; paid_invoice uuid; customer uuid; sales uuid; revision timestamptz; before_row jsonb; result jsonb;
-  a text:=repeat('a',64); b text:=repeat('b',64); c text:=repeat('c',64); original_payments integer;
+  a text:=repeat('a',64); b text:=repeat('b',64); c text:=repeat('c',64); original_payments integer; guard integer; batch uuid;
 BEGIN
   ASSERT NOT has_function_privilege('anon','public.decide_provider_migration_record(uuid,uuid,uuid,uuid,text,jsonb,jsonb,timestamptz)','EXECUTE');
   ASSERT NOT has_function_privilege('authenticated','public.decide_provider_migration_record(uuid,uuid,uuid,uuid,text,jsonb,jsonb,timestamptz)','EXECUTE');
@@ -96,6 +96,40 @@ BEGIN
   ASSERT (SELECT to_jsonb(i)=before_row FROM supplier_invoices i WHERE id=paid_invoice),'refusal altered invoice';
   ASSERT (SELECT count(*)=1 FROM supplier_invoice_payments WHERE supplier_invoice_id=paid_invoice);
   PERFORM decide_provider_migration_record(j.id,first_record,company,u,'ignore');
+
+  -- Approved, attested, accrued or batched invoices keep their amounts and lines, as in the VAT review.
+  FOR guard IN 1..4 LOOP
+    INSERT INTO supplier_invoices(id,company_id,user_id,supplier_id,arrival_number,supplier_invoice_number,invoice_date,due_date,total,remaining_amount,status,approved_at)
+      VALUES(gen_random_uuid(),company,u,target,10+guard,'Guarded '||guard,'2026-11-12','2026-11-20',100,100,'registered',
+        CASE WHEN guard=1 THEN clock_timestamp() END) RETURNING id INTO invoice;
+    IF guard=2 THEN
+      INSERT INTO supplier_invoice_attestations(company_id,supplier_invoice_id,user_id,decision) VALUES(company,invoice,u,'approved');
+    ELSIF guard=3 THEN
+      INSERT INTO accrual_schedules(user_id,company_id,direction,supplier_invoice_id,balance_account,target_account,total_amount,period_start,period_end,months)
+        VALUES(u,company,'expense',invoice,'1790','6540',100,'2026-11-01','2026-12-31',2);
+    ELSIF guard=4 THEN
+      INSERT INTO supplier_payment_batches(company_id,user_id,format,total_amount,item_count,msg_id,debtor_snapshot)
+        VALUES(company,u,'bg_lb',100,1,'guarded-batch','{}') RETURNING id INTO batch;
+      INSERT INTO supplier_payment_batch_items(batch_id,company_id,supplier_invoice_id,amount,payment_date,payee_type,payee_bankgiro,payee_name,reference_type,reference)
+        VALUES(batch,company,invoice,100,'2026-11-20','bankgiro','5050-1055','Supplier','invoice_number','Guarded 4');
+    END IF;
+    INSERT INTO migration_job_chunks(job_id,company_id,resource,resource_order,source_id,payload,payload_hash,source_hash,state,error_code,error_phase,target_id)
+      VALUES(j.id,company,'supplierInvoices',1,'guarded-'||guard,'encrypted','integrity',a,'needs_attention','MIGRATION_SOURCE_CHANGED','import',invoice) RETURNING id INTO first_record;
+    SELECT updated_at,to_jsonb(i) INTO revision,before_row FROM supplier_invoices i WHERE id=invoice;
+    BEGIN
+      PERFORM decide_provider_migration_record(j.id,first_record,company,u,'source','{"total":200,"subtotal":200,"remaining_amount":200}',NULL,revision);
+      RAISE EXCEPTION 'guarded invoice % amounts rewritten',guard;
+    EXCEPTION WHEN OTHERS THEN ASSERT SQLERRM='MIGRATION_REVIEW_BOOKED_CONFLICT',SQLERRM; END;
+    BEGIN
+      PERFORM decide_provider_migration_record(j.id,first_record,company,u,'source','{}',
+        '[{"description":"Replaced line","quantity":1,"unit_price":200,"line_total":200,"vat_rate":0,"vat_amount":0,"sort_order":0,"account_number":"6540"}]',revision);
+      RAISE EXCEPTION 'guarded invoice % lines replaced',guard;
+    EXCEPTION WHEN OTHERS THEN ASSERT SQLERRM='MIGRATION_REVIEW_BOOKED_CONFLICT',SQLERRM; END;
+    ASSERT (SELECT to_jsonb(i)=before_row FROM supplier_invoices i WHERE id=invoice),'refusal altered guarded invoice';
+    ASSERT NOT EXISTS(SELECT 1 FROM supplier_invoice_items WHERE supplier_invoice_id=invoice),'refusal wrote invoice lines';
+    ASSERT (SELECT state='needs_attention' FROM migration_job_chunks WHERE id=first_record),'refusal resolved the record';
+    PERFORM decide_provider_migration_record(j.id,first_record,company,u,'ignore');
+  END LOOP;
 
   -- Unbooked imported payment facts can be refreshed without creating a voucher or duplicate payment.
   INSERT INTO supplier_invoices(id,company_id,user_id,supplier_id,arrival_number,supplier_invoice_number,invoice_date,due_date,total,remaining_amount,status)
