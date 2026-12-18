@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 /**
- * Guard: a Supabase read on a money path whose `error` is dropped.
+ * Guard: a Supabase read on a path that decides money, a booking or a filing
+ * whose `error` is dropped.
  *
  * supabase-js does not throw. A read that fails for a moment (a statement
  * timeout, a dropped connection) answers `{ data: null, error }`, and code
@@ -10,21 +11,34 @@
  * VAT register, posted the same accrual twice and let a rättelse move a bank
  * row's money to another account (#5380, #5381, #5389).
  *
- * Flagged, in the money paths below (tests and generated files excluded), for
- * a PostgREST read (`.from(...).select(...)`, `.rpc(...)` or `readInSlices(...)`,
- * which answers the same way):
+ * Scanned (tests and generated files excluded): the money areas under lib/
+ * (AREAS: bookkeeping, invoices, payments, salary, VAT and the rest), the
+ * filing, import and commerce paths that book or file on their own
+ * (skatteverket, import, operations, pos-sales, webshop-orders, bolaget,
+ * collections, booking-review, posting, customer-loss, spend, the event
+ * handlers and the v1 API helpers), the API routes that serve them (ROUTES,
+ * also under v1/companies/[companyId]/), and the skatteverket and mcp-server
+ * extensions.
+ *
+ * Flagged, for a PostgREST read (`.from(...).select(...)`, `.rpc(...)` or
+ * `readInSlices(...)`, which answers the same way):
  *   - `const { data } = await <read>` (also `count`), with no `error` taken;
  *   - the same with `error` renamed to a name that starts with `_`;
  *   - the same element of `const [{ data }, ...] = await Promise.all([<read>, ...])`;
- *   - `(await <read>).data`, and `<read>.then(({ data }) => ...)`.
+ *   - `(await <read>).data`, and `<read>.then(({ data }) => ...)`;
+ *   - the answer kept whole and never checked: `const read = await <read>`
+ *     (also `let`, and an element of `const [a, b] = await Promise.all([...])`)
+ *     where the code takes `read.data` or `read.count` (or destructures it
+ *     without `error`) and never reads `read.error`.
  * The read may be a variable (`const query = supabase.from(...)...`) declared
  * in an enclosing block, or a filter's answer that is chained on
  * (`onlyOpen(supabase.from(...).select(...)).limit(1)`).
  *
  * Not flagged, because nothing is known to be dropped:
- *   - `const read = await ...`, whatever follows: the error is in `read`. Code
- *     that then never looks at `read.error` is the same bug, and this guard
- *     does not see it;
+ *   - a kept answer that is handed on whole: passed to a call
+ *     (`requirePeriod(read)`), put into an array or object
+ *     (`for (const r of [a, b]) if (r.error) ...`), spread, returned, or given
+ *     another name. Whoever receives it may check the error;
  *   - a rest element (`{ data, ...rest }`), and a chain with `.throwOnError()`;
  *   - a write (`.insert/.update/.upsert/.delete`, with or without `.select()`),
  *     storage, auth, and a helper that returns `{ data }` of its own.
@@ -44,23 +58,30 @@ import { fileURLToPath } from 'node:url'
 import ts from 'typescript'
 
 export const DROPPED_READ_ERROR_HINT = [
-  'Take `error` too and stop on it before the answer is used: return the code the door already has, or',
-  'throw dbError(error, ...) (src/lib/errors/db-error.ts). A list can be read with fetchAllRows(), which throws.',
+  'Take `error` too (on a kept answer, read `read.error`) and stop on it before the answer is used: return the code',
+  'the door already has, or throw dbError(error, ...) (src/lib/errors/db-error.ts). A list can be read with',
+  'fetchAllRows(), which throws.',
   'Where a missing row is a normal answer, read with .maybeSingle(): .single() answers it as an error.',
   'Where a failed read may pass for an empty one, say why on the line above:',
   '  // read-error-ignored: <reason>',
 ]
 
 const AREAS =
-  'bookkeeping|bokslut|core/bookkeeping|expenses|invoices|payments|pending-operations|reconciliation|salary|supplier-invoices|tax|transactions|vat'
+  'api/v1|bokslut|bolaget|booking-review|bookkeeping|collections|core/bookkeeping|customer-loss|events/handlers|expenses|' +
+  'import|invoices|operations|payments|pending-operations|pos-sales|posting|reconciliation|salary|skatteverket|spend|' +
+  'supplier-invoices|tax|transactions|vat|webshop-orders'
 /** The API folders that serve those areas: the session routes and the v1 routes name some of them differently. */
 const ROUTES =
-  'accrual-schedules|betala|bookkeeping|expense-claims|fiscal-periods|invoices|journal-entries|payment-orders|payments|' +
-  'pending-operations|reconciliation|recurring-invoice-schedules|salary|salary-runs|skatteverket/tax-payments|' +
-  'supplier-invoices|supplier-payment-batches|tax-deadlines|transactions|vat'
-const MONEY_PATH = new RegExp(`^(?:lib/(?:${AREAS})|app/api/(?:v1/companies/\\[companyId\\]/)?(?:${ROUTES}))/`)
+  'accrual-schedules|betala|bookkeeping|expense-claims|extensions|fiscal-periods|import|invoices|journal-entries|' +
+  'payment-orders|payments|pending-operations|pos-sales|reconciliation|recurring-invoice-schedules|reports/vat-declaration|' +
+  'salary|salary-runs|skatteverket|supplier-invoices|supplier-payment-batches|tax-deadlines|transactions|vat|webshop-orders'
+/** The extensions that file with Skatteverket or book through the MCP tools. */
+const EXTENSIONS = 'mcp-server|skatteverket'
+const MONEY_PATH = new RegExp(
+  `^(?:lib/(?:${AREAS})|app/api/(?:v1/companies/\\[companyId\\]/)?(?:${ROUTES})|extensions/general/(?:${EXTENSIONS}))/`,
+)
 
-const SCANNED_DIRS = ['lib', 'app/api']
+const SCANNED_DIRS = ['lib', 'app/api', 'extensions']
 const IGNORE_DIRS = new Set(['node_modules', '__tests__', '__fixtures__', '_generated'])
 const GENERATED_HEADER = /AUTO-GENERATED|@generated|DO NOT EDIT/
 const MARKER = /(?:\/\/|\/\*|^\s*\*)\s*read-error-ignored:\s*[^\s*<]/
@@ -179,6 +200,84 @@ function dropsError(pattern) {
   return takesAnswer
 }
 
+/** The block a declaration's name is seen in. */
+function scopeOf(declaration) {
+  for (let node = declaration.parent; node; node = node.parent) {
+    if (ts.isBlock(node) || ts.isSourceFile(node) || ts.isCaseOrDefaultClause(node)) return node
+  }
+  return declaration.getSourceFile()
+}
+
+/** Whether `node`, a function, block or loop inside the scope, declares `name` again for its own body. */
+function redeclares(node, name) {
+  if (ts.isFunctionLike(node) && node.parameters.some((p) => binds(p.name, name))) return true
+  if (ts.isCatchClause(node) && node.variableDeclaration && binds(node.variableDeclaration.name, name)) return true
+  if ((ts.isForStatement(node) || ts.isForOfStatement(node) || ts.isForInStatement(node)) && node.initializer) {
+    if (ts.isVariableDeclarationList(node.initializer) && node.initializer.declarations.some((d) => binds(d.name, name))) return true
+  }
+  if (ts.isBlock(node) || ts.isCaseOrDefaultClause(node)) {
+    return node.statements.some((s) => ts.isVariableStatement(s) && s.declarationList.declarations.some((d) => binds(d.name, name)))
+  }
+  return false
+}
+
+/**
+ * `const read = await <read>`: whether the code takes `read.data` or
+ * `read.count` and never reads `read.error`. Handing the whole answer on (an
+ * argument, an array or object, a spread, a return, another name) counts as
+ * checked: the error goes with it.
+ */
+function keptAnswerDropsError(nameNode, declaration) {
+  const name = nameNode.text
+  const scope = scopeOf(declaration)
+  let answered = false
+  let checked = false
+  const visit = (node) => {
+    if (checked) return
+    if (node !== scope && redeclares(node, name)) return
+    if (ts.isIdentifier(node) && node.text === name && node !== nameNode) {
+      const parent = node.parent
+      // A property or key of that name, not the answer.
+      if (
+        (ts.isPropertyAccessExpression(parent) && parent.name === node) ||
+        ((ts.isPropertyAssignment(parent) || ts.isBindingElement(parent) || ts.isPropertyDeclaration(parent)) && parent.propertyName === node) ||
+        (ts.isPropertyAssignment(parent) && parent.name === node)
+      ) {
+        return
+      }
+      // `read = await <another read>` gives the name a new answer; its uses are the same uses.
+      if (ts.isBinaryExpression(parent) && parent.left === node && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken) return
+      let use = node
+      while (
+        ts.isParenthesizedExpression(use.parent) ||
+        ts.isNonNullExpression(use.parent) ||
+        ts.isAsExpression(use.parent) ||
+        ts.isSatisfiesExpression(use.parent)
+      ) {
+        use = use.parent
+      }
+      const at = use.parent
+      if (ts.isPropertyAccessExpression(at) && at.expression === use) {
+        const key = at.name.text
+        if (key === 'error') checked = true
+        else if (key === 'data' || key === 'count') answered = true
+        return
+      }
+      if (ts.isVariableDeclaration(at) && at.initializer === use && ts.isObjectBindingPattern(at.name)) {
+        if (dropsError(at.name)) answered = true
+        else checked = true
+        return
+      }
+      // Handed on whole, or used in a way this guard does not read.
+      checked = true
+      return
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(scope)
+  return answered && !checked
+}
+
 /** [{ line }] for every dropped read error in one source text. */
 export function findDroppedReadErrorsInSource(fileName, src) {
   if (!/\bawait\b|\bthen\b/.test(src)) return []
@@ -219,6 +318,8 @@ export function findDroppedReadErrorsInSource(fileName, src) {
       const initializer = unwrap(node.initializer)
       if (dropsError(node.name)) {
         if (isAwaitedRead(initializer)) report(node)
+      } else if (ts.isIdentifier(node.name)) {
+        if (isAwaitedRead(initializer) && keptAnswerDropsError(node.name, node)) report(node)
       } else if (ts.isAwaitExpression(initializer)) {
         const awaited = unwrap(initializer.expression)
         if (
@@ -232,7 +333,9 @@ export function findDroppedReadErrorsInSource(fileName, src) {
           for (const [index, element] of node.name.elements.entries()) {
             // Past a spread the positions no longer line up.
             if (!reads[index] || ts.isSpreadElement(reads[index])) break
-            if (ts.isBindingElement(element) && dropsError(element.name) && isRead(reads[index])) report(element)
+            if (!ts.isBindingElement(element) || !isRead(reads[index])) continue
+            if (dropsError(element.name)) report(element)
+            else if (ts.isIdentifier(element.name) && keptAnswerDropsError(element.name, element)) report(element)
           }
         }
       }
