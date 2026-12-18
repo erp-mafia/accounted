@@ -1,4 +1,5 @@
 import type { StoredSkattekontoTransaction } from '@/types/skatteverket'
+import { roundOre } from '@/lib/money'
 
 /**
  * Heuristic for spotting a 1930↔1630-transfer that has been observed
@@ -59,11 +60,11 @@ export function findBankSkvCounterparts({
   if (skvRows.length === 0 || bankRows.length === 0) return result
 
   for (const tx of bankRows) {
-    const txAmount = Math.round(Math.abs(tx.amount) * 100) / 100
+    const txAmount = roundOre(Math.abs(tx.amount))
     if (txAmount === 0) continue
     const txSign = Math.sign(tx.amount)
     for (const r of skvRows) {
-      const skvAmount = Math.round(Math.abs(Number(r.belopp_skatteverket)) * 100) / 100
+      const skvAmount = roundOre(Math.abs(Number(r.belopp_skatteverket)))
       if (skvAmount !== txAmount) continue
       // Transfer scenario: bank-side and SKV-side have opposite signs.
       if (txSign === Math.sign(Number(r.belopp_skatteverket))) continue

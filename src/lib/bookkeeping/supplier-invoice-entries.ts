@@ -354,7 +354,7 @@ export function buildSupplierInvoicePaymentLines(
     // Debit: Clear leverantörsskulder at original booked SEK amount
     lines.push({
       account_number: '2440',
-      debit_amount: Math.round(originalSekAmount * 100) / 100,
+      debit_amount: roundOre(originalSekAmount),
       credit_amount: 0,
       line_description: desc,
     })
@@ -363,7 +363,7 @@ export function buildSupplierInvoicePaymentLines(
     lines.push({
       account_number: creditAccount,
       debit_amount: 0,
-      credit_amount: Math.round(actualSekPaid * 100) / 100,
+      credit_amount: roundOre(actualSekPaid),
       line_description: desc,
     })
 
@@ -374,7 +374,7 @@ export function buildSupplierInvoicePaymentLines(
     // Standard SEK payment
     lines.push({
       account_number: '2440',
-      debit_amount: Math.round(paymentAmount * 100) / 100,
+      debit_amount: roundOre(paymentAmount),
       credit_amount: 0,
       line_description: desc,
     })
@@ -382,7 +382,7 @@ export function buildSupplierInvoicePaymentLines(
     lines.push({
       account_number: creditAccount,
       debit_amount: 0,
-      credit_amount: Math.round(paymentAmount * 100) / 100,
+      credit_amount: roundOre(paymentAmount),
       line_description: desc,
     })
   }

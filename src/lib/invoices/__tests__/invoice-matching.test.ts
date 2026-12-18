@@ -49,6 +49,12 @@ describe('amountsMatchExact', () => {
   it('rejects amounts differing by 0.01', () => {
     expect(amountsMatchExact(1000.01, 1000)).toBe(false)
   })
+
+  it('rounds an exact half öre up, as roundOre does', () => {
+    // 1.005 is stored as 1.00499999…: a naive Math.round(x * 100) / 100 read it as 1.00.
+    expect(amountsMatchExact(1.005, 1.01)).toBe(true)
+    expect(amountsMatchExact(10.075, 10.08)).toBe(true)
+  })
 })
 
 // ============================================================

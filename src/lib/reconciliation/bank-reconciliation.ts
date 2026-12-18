@@ -1199,7 +1199,7 @@ export async function getReconciliationStatus(
   // split).
   const glPeriodMovement = glBalance - glOpeningBalance - beforeHistoryTotal
 
-  const difference = Math.round((bankTotal - glPeriodMovement) * 100) / 100
+  const difference = roundOre(bankTotal - glPeriodMovement)
 
   // The candidate RPCs project neither `currency` nor `amount_in_currency`, so
   // on a foreign account every line resolves to null and there is no sum to
@@ -1256,16 +1256,16 @@ export async function getReconciliationStatus(
 
   return {
     currency,
-    bank_transaction_total: Math.round(bankTotal * 100) / 100,
+    bank_transaction_total: roundOre(bankTotal),
     bank_transaction_inflow: roundOre(bankInflow),
     bank_transaction_outflow: roundOre(bankOutflow),
     bank_transaction_count: Number(facts.bank.count),
     ignored_transaction_total: roundOre(ignoredTotal),
     ignored_transaction_count: Number(facts.bank.ignored_count),
-    gl_1930_balance: openingBalanceKnown ? Math.round(glBalance * 100) / 100 : null,
-    gl_1930_period_movement: Math.round(glPeriodMovement * 100) / 100,
-    gl_1930_opening_balance: openingBalanceKnown ? Math.round(glOpeningBalance * 100) / 100 : null,
-    gl_1930_correction_adjustment: Math.round(glCorrectionAdjustment * 100) / 100,
+    gl_1930_balance: openingBalanceKnown ? roundOre(glBalance) : null,
+    gl_1930_period_movement: roundOre(glPeriodMovement),
+    gl_1930_opening_balance: openingBalanceKnown ? roundOre(glOpeningBalance) : null,
+    gl_1930_correction_adjustment: roundOre(glCorrectionAdjustment),
     difference,
     // Avstämt requires BOTH sides to hold: the totals agree AND nothing is left
     // unidentified. A zero net difference alone is not a reconciliation, two

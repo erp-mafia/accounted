@@ -43,6 +43,7 @@
 
 import type { Transaction, SupplierInvoice } from '@/types'
 import { resolveSekAmountOrNull } from '@/lib/bookkeeping/currency-utils'
+import { roundOre } from '@/lib/money'
 import { isMatchableSupplierInvoiceStatus } from '@/lib/bookkeeping/matchable-statuses'
 import { counterpartyGiroDigits, giroKey, isOwnGiroSettlement } from '@/lib/transactions/giro-counterparty'
 import { descriptionMentionsReference, normalizeOcrReference } from '@/lib/invariants/reference-number'
@@ -83,7 +84,7 @@ function normalizeCurrency(code: string | null | undefined): string {
  */
 function remainingTotalSek(invoice: SupplierInvoice, remaining: number): number | null {
   if (invoice.total_sek == null || !invoice.total) return null
-  return Math.round((remaining / invoice.total) * invoice.total_sek * 100) / 100
+  return roundOre((remaining / invoice.total) * invoice.total_sek)
 }
 
 /**
