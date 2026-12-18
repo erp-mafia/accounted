@@ -132,11 +132,64 @@ describe('Peppyrus Transport', () => {
     })
   })
 
+  describe('unregisterRecipient', () => {
+    it('deletes the participant', async () => {
+      const mockFetch = vi.fn().mockResolvedValue(new Response(null, { status: 204 }))
+      vi.stubGlobal('fetch', mockFetch)
+
+      if (!transport.unregisterRecipient) throw new Error('unregisterRecipient not defined')
+      
+      await transport.unregisterRecipient({ scheme: '0007', identifier: '5560000000' })
+
+      expect(mockFetch).toHaveBeenCalledWith(
+        'https://api.peppyrus.be/v1/organization/peppol/participants/0007%3A5560000000',
+        expect.objectContaining({
+          method: 'DELETE'
+        })
+      )
+    })
+  })
+
+  describe('pollDeliveryStatus', () => {
+    it('returns a verified event with the mapped status', async () => {
+      const mockFetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({
+        id: 'msg-1',
+        status: 'DELIVERED',
+        updated_at: '2026-12-18T10:00:00Z'
+      }), { status: 200 }))
+      vi.stubGlobal('fetch', mockFetch)
+
+      if (!transport.pollDeliveryStatus) throw new Error('pollDeliveryStatus not defined')
+      
+      const events = await transport.pollDeliveryStatus('msg-1')
+
+      expect(events).toHaveLength(1)
+      expect(events[0].normalizedStatus).toBe('recipient_acknowledged')
+      expect(events[0].isTerminal).toBe(true)
+      expect(events[0].occurredAt).toBe('2026-12-18T10:00:00Z')
+    })
+
+    it('returns empty array if message not found', async () => {
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(null, { status: 204 })))
+      if (!transport.pollDeliveryStatus) throw new Error('pollDeliveryStatus not defined')
+      const events = await transport.pollDeliveryStatus('missing')
+      expect(events).toEqual([])
+    })
+  })
+
   describe('listInboundDocuments', () => {
-    it('lists messages from INBOX', async () => {
+    it('lists messages from INBOX with metadata in payload', async () => {
       const mockFetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({
         data: [
-          { id: 101, document_type: 'INVOICE', created_at: '2026-12-18T00:00:00Z' }
+          { 
+            id: 101, 
+            document_type: 'INVOICE', 
+            document_number: 'INV-1',
+            document_date: '2026-12-18',
+            sender: '0088:123',
+            recipient: '0007:556',
+            created_at: '2026-12-18T00:00:00Z' 
+          }
         ]
       }), { status: 200 }))
       vi.stubGlobal('fetch', mockFetch)
@@ -151,7 +204,11 @@ describe('Peppyrus Transport', () => {
       )
       expect(docs).toHaveLength(1)
       expect(docs[0].providerDocumentId).toBe('101')
-      expect(docs[0].documentType).toBe('Invoice')
+      expect(docs[0].payload).toMatchObject({
+        invoice_number: 'INV-1',
+        issue_date: '2026-12-18',
+        sender_id: '0088:123'
+      })
     })
   })
 

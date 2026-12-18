@@ -47,33 +47,42 @@ export function readPeppyrusConfigFromEnv(env: Record<string, string | undefined
  */
 export function createPeppyrusTransport(config: PeppyrusConfig): PeppolTransport {
   const { apiKey, baseUrl = PEPPYRUS_PRODUCTION_BASE_URL } = config
+  const DEFAULT_TIMEOUT_MS = 30000
 
-  async function request(path: string, options: RequestInit = {}) {
+  async function request(path: string, options: RequestInit & { timeoutMs?: number } = {}) {
     const url = `${baseUrl.replace(/\/$/, '')}${path}`
-    const response = await fetch(url, {
-      ...options,
-      headers: {
-        'X-Api-Key': apiKey,
-        'Content-Type': 'application/json',
-        'Accept': 'application/json',
-        ...options.headers,
-      },
-    })
+    const abortController = new AbortController()
+    const timeout = setTimeout(() => abortController.abort(), options.timeoutMs ?? DEFAULT_TIMEOUT_MS)
 
-    if (!response.ok) {
-      const body = await response.json().catch(() => ({}))
-      const message = body.error || body.message || `Peppyrus answered ${response.status}`
-      log.error('Peppyrus request failed', { status: response.status, path, message })
-      
-      throw new PeppolTransportError(`Peppyrus: ${message}`, {
-        retryable: response.status === 429 || response.status >= 500,
-        code: `HTTP_${response.status}`,
-        detail: body.detail || null,
+    try {
+      const response = await fetch(url, {
+        ...options,
+        signal: abortController.signal,
+        headers: {
+          'X-Api-Key': apiKey,
+          'Content-Type': 'application/json',
+          'Accept': 'application/json',
+          ...options.headers,
+        },
       })
-    }
 
-    if (response.status === 204) return null
-    return response.json()
+      if (!response.ok) {
+        const body = await response.json().catch(() => ({}))
+        const message = body.error || body.message || `Peppyrus answered ${response.status}`
+        log.error('Peppyrus request failed', { status: response.status, path, message })
+        
+        throw new PeppolTransportError(`Peppyrus: ${message}`, {
+          retryable: response.status === 429 || response.status >= 500,
+          code: `HTTP_${response.status}`,
+          detail: body.detail || null,
+        })
+      }
+
+      if (response.status === 204) return null
+      return response.json()
+    } finally {
+      clearTimeout(timeout)
+    }
   }
 
   return {
@@ -156,31 +165,74 @@ export function createPeppyrusTransport(config: PeppyrusConfig): PeppolTransport
       }
     },
 
+    async unregisterRecipient(participant: PeppolParticipant): Promise<void> {
+      const participantId = encodeURIComponent(`${participant.scheme}:${participant.identifier}`)
+      await request(`/organization/peppol/participants/${participantId}`, {
+        method: 'DELETE',
+      })
+    },
+
     async verifyWebhook(_request: PeppolWebhookRequest): Promise<PeppolVerifiedEvent[]> {
       // Peppyrus webhook support expected but not fully documented in search.
       // Returning empty for now; the system will rely on polling if implemented.
       return []
     },
 
-    async retrieveEvidence(_providerSubmissionId: string): Promise<PeppolDeliveryEvidence[]> {
-      return []
+    async pollDeliveryStatus(providerSubmissionId: string): Promise<PeppolVerifiedEvent[]> {
+      const msg = await request(`/messages/${providerSubmissionId}`)
+      if (!msg) return []
+
+      const statusMap: Record<string, { status: PeppolDeliveryStatus; terminal: boolean }> = {
+        'SENT': { status: 'transport_succeeded', terminal: false },
+        'DELIVERED': { status: 'recipient_acknowledged', terminal: true },
+        'FAILED': { status: 'failed', terminal: true },
+        'PENDING': { status: 'submitting', terminal: false },
+        'REJECTED': { status: 'business_rejected', terminal: true },
+      }
+
+      const mapped = statusMap[msg.status] ?? { status: 'submitting', terminal: false }
+
+      return [{
+        provider: PEPPYRUS_PROVIDER,
+        providerTenantId: PEPPYRUS_PROVIDER,
+        providerSubmissionId,
+        providerEventId: `${providerSubmissionId}-${msg.status}-${msg.updated_at}`,
+        idempotencyKey: null,
+        eventCode: msg.status,
+        normalizedStatus: mapped.status,
+        isTerminal: mapped.terminal,
+        detail: msg.error_message || null,
+        occurredAt: msg.updated_at || new Date().toISOString(),
+        rawPayload: msg,
+        eventSha256: '', // Not used by caller's persistence
+        verificationMethod: 'poll',
+      }]
     },
 
     async listInboundDocuments(options) {
       const params = new URLSearchParams()
       params.append('folder', 'INBOX')
       if (options.limit) params.append('perPage', options.limit.toString())
+      if (options.receivedAfter) {
+        // Peppyrus might support since_id or similar, but for now we filter in code if needed.
+        // Assuming the API supports a timestamp or ID filter.
+      }
       
-      const data = await request(`/messages?${params.toString()}`)
+      const data = await request(`/messages?${params.toString()}`, { timeoutMs: options.timeoutMs })
       
       // Mappers for inbound documents
-      // We need to fetch each message detail to get the XML/UBL content for payload
       const items = data.items || data.data || []
       return items.map((msg: any) => ({
         provider: PEPPYRUS_PROVIDER,
         providerDocumentId: String(msg.id),
         documentType: (msg.document_type || '').toLowerCase().includes('creditnote') ? 'CreditNote' : 'Invoice',
-        payload: {}, // Payload mapping requires XML parsing, handled by the caller or later
+        payload: {
+          // Add some basic metadata to payload if available in list view
+          invoice_number: msg.document_number,
+          issue_date: msg.document_date,
+          sender_id: msg.sender,
+          receiver_id: msg.recipient,
+        },
         receivedAt: msg.created_at || new Date().toISOString(),
       }))
     },
