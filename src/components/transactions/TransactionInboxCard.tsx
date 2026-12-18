@@ -462,7 +462,7 @@ export default function TransactionInboxCard({
         </td>
         {/* Datum, Kategori and Konto hide on a phone (below sm), where the
             row is the description, the amount and Bokför; the drawer shows
-            all three. */}
+            all three, and the date is also a line under the description. */}
         {show('date') && (
           <td className={cn(TD_CLASS, 'hidden !pl-0 whitespace-nowrap date-figures text-muted-foreground sm:table-cell')}>
             {formatDate(transaction.date)}
@@ -483,7 +483,11 @@ export default function TransactionInboxCard({
                 {giroText.short(giroCounterparty)}
               </span>
             )}
-            <TransactionAttachmentIndicator documentId={attachedDocumentId} />
+            {/* On a phone the marker is on the line below, with the date: beside the
+                title it left only a few letters of the description. */}
+            <span className="hidden sm:contents">
+              <TransactionAttachmentIndicator documentId={attachedDocumentId} />
+            </span>
             {/* The markers below are desktop-only (hidden md:*): on mobile
                 they overflowed the cell into Belopp; their info stays
                 reachable in the drawer (TransactionHistoryList gates its
@@ -531,6 +535,12 @@ export default function TransactionInboxCard({
                 {t('managed_payments_marker')}
               </span>
             )}
+          </span>
+          {/* A phone has no Datum column: the date and the underlag marker are a line
+              under the description, as on the rows under Alla. */}
+          <span className="row-collapsible flex min-w-0 items-center gap-x-2 text-xs text-muted-foreground sm:hidden">
+            {show('date') && <span className="date-figures">{formatDate(transaction.date)}</span>}
+            <TransactionAttachmentIndicator documentId={attachedDocumentId} />
           </span>
         </td>
         {columns.has('category') && (
