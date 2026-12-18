@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import { useTranslations } from 'next-intl'
+import { ChevronRightIcon } from '@/components/icons'
 import { LateReveal, Skeleton } from '@/components/ui/skeleton'
 import { fetchWithTimeout } from '@/lib/http/fetch-with-timeout'
 import { cn, formatCurrency, formatDate } from '@/lib/utils'
@@ -156,10 +157,78 @@ function EInvoiceSheet({ view, fileUrl, className }: { view: EInvoiceView; fileU
           </p>
         )}
 
-        <a href={fileUrl} target="_blank" rel="noopener noreferrer" className="block text-xs text-muted-foreground underline">
-          {t('einvoice_open_xml')}
-        </a>
+        <EInvoiceXmlPanel fileUrl={fileUrl} />
       </div>
+    </div>
+  )
+}
+
+/**
+ * The archived XML itself, folded away: the invoice drawn above is what a
+ * person reads, the raw file is there for whoever needs to check it. The
+ * file is read once the panel is first opened, so a closed panel loads
+ * nothing, and shown as text: never framed, so nothing in the sender's
+ * XML (a stylesheet, a script) runs.
+ */
+export function EInvoiceXmlPanel({ fileUrl, className }: { fileUrl: string; className?: string }) {
+  const t = useTranslations('inkorg')
+  const [opened, setOpened] = useState(false)
+  const [xml, setXml] = useState<{ url: string; text: string | null } | null>(null)
+
+  useEffect(() => {
+    if (!opened) return
+    let cancelled = false
+    ;(async () => {
+      try {
+        const res = await fetchWithTimeout(fileUrl, { method: 'GET' }, { timeoutMs: E_INVOICE_FETCH_TIMEOUT_MS, description: 'e-invoice xml' })
+        const text = res.ok ? await res.text() : null
+        if (!cancelled) setXml({ url: fileUrl, text })
+      } catch {
+        if (!cancelled) setXml({ url: fileUrl, text: null })
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [opened, fileUrl])
+
+  const read = xml && xml.url === fileUrl ? xml : null
+  return (
+    <details className={cn('group text-xs', className)} onToggle={(e) => { if (e.currentTarget.open) setOpened(true) }}>
+      <summary className="flex cursor-pointer list-none items-center gap-1 text-muted-foreground transition-colors duration-150 hover:text-foreground [&::-webkit-details-marker]:hidden">
+        <ChevronRightIcon className="h-3.5 w-3.5 transition-transform duration-150 group-open:rotate-90" aria-hidden />
+        {t('einvoice_show_xml')}
+      </summary>
+      {opened && (
+        <div className="space-y-2 pt-2">
+          {!read ? (
+            <Skeleton className="h-24 w-full rounded-md" />
+          ) : read.text === null ? (
+            <p className="text-muted-foreground">{t('einvoice_xml_failed')}</p>
+          ) : (
+            <pre data-ph-mask="" className="max-h-96 overflow-auto whitespace-pre-wrap break-all rounded-md border-hairline bg-muted/40 p-3 font-mono text-[11px] leading-4 text-foreground">
+              {read.text}
+            </pre>
+          )}
+          <a href={fileUrl} target="_blank" rel="noopener noreferrer" className="block text-muted-foreground underline">
+            {t('einvoice_open_xml')}
+          </a>
+        </div>
+      )}
+    </details>
+  )
+}
+
+/**
+ * An XML document that could not be drawn as an invoice (no e-invoice reading
+ * of it, or the read failed): said in a line, the raw file folded away below.
+ */
+export function EInvoiceXmlOnly({ fileUrl, className }: { fileUrl: string; className?: string }) {
+  const t = useTranslations('inkorg')
+  return (
+    <div className={cn('w-full space-y-3 p-6 text-sm text-muted-foreground', className)}>
+      <p>{t('einvoice_xml_not_drawn')}</p>
+      <EInvoiceXmlPanel fileUrl={fileUrl} />
     </div>
   )
 }

@@ -6,7 +6,7 @@ import { DocumentTextIcon } from '@/components/icons'
 import { EmptyState, LoadError } from '@/components/ui/empty-state'
 import { LateReveal, Skeleton } from '@/components/ui/skeleton'
 import { DocumentPreview } from '@/components/bookkeeping/DocumentPreview'
-import { EInvoicePreview } from '@/components/inkorg/EInvoicePreview'
+import { EInvoicePreview, EInvoiceXmlOnly } from '@/components/inkorg/EInvoicePreview'
 import { documentPreviewKind } from '@/lib/documents/preview-kind'
 import { fetchWithTimeout } from '@/lib/http/fetch-with-timeout'
 import { cn } from '@/lib/utils'
@@ -134,7 +134,7 @@ export function FocusDocumentPreview({
       <EInvoicePreview
         documentId={meta.documentId}
         fileUrl={meta.url}
-        fallback={file}
+        fallback={<EInvoiceXmlOnly fileUrl={meta.url} />}
         className={cn(frame, 'block overflow-y-auto', paper && 'shadow-[var(--shadow-lg)]')}
       />
     )

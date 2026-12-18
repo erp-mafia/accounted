@@ -71,7 +71,7 @@ import { subscribeAsUser } from '@/lib/supabase/realtime-subscribe'
 import { fetchWithTimeout } from '@/lib/http/fetch-with-timeout'
 import { copyInboxAddress, type AddressCopyState } from '@/components/extensions/general/inbox-address-copy'
 import { useAssistantAvailable, useAssistantChatEnabled, useCapability, useCompanyOptional } from '@/contexts/CompanyContext'
-import { EInvoicePreview } from '@/components/inkorg/EInvoicePreview'
+import { EInvoicePreview, EInvoiceXmlOnly } from '@/components/inkorg/EInvoicePreview'
 import { RemovedItemsLink } from '@/components/inkorg/RemovedItems'
 import { UnsavedArrivalsLine } from '@/components/inkorg/UnsavedArrivalsLine'
 import { useUndoRemoval } from '@/components/inkorg/use-undo-removal'
@@ -2777,8 +2777,14 @@ export function DocumentPreview({
         </div>
       ) : documentId && (docMime === 'application/xml' || docMime === 'text/xml') ? (
         // A received e-invoice with no PDF: its XML drawn as the invoice, as in
-        // the newer Inkorg (FocusDocumentPreview).
-        <EInvoicePreview documentId={documentId} fileUrl={docUrl} fallback={file} className="h-full max-w-3xl rounded-lg border-hairline" />
+        // the newer Inkorg (FocusDocumentPreview), the raw XML folded away
+        // beneath it (and below a line saying so when no invoice is drawn).
+        <EInvoicePreview
+          documentId={documentId}
+          fileUrl={docUrl}
+          fallback={<EInvoiceXmlOnly fileUrl={docUrl} className="h-full max-w-3xl overflow-y-auto rounded-lg border-hairline bg-card" />}
+          className="h-full max-w-3xl rounded-lg border-hairline"
+        />
       ) : (
         file
       )}
