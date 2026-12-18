@@ -480,8 +480,11 @@ export async function convertInboxItemToSupplierInvoice(
     .select(`*, ${INBOX_ITEM_DOCUMENT_HOLD}`)
     .eq('id', inboxItemId)
     .eq('company_id', companyId)
-    .single()
-  if (fetchError || !stored) return { ok: false, code: 'INBOX_ITEM_NOT_FOUND' }
+    .maybeSingle()
+  // A failed read is not a missing item; an id that is no uuid (22P02) is.
+  // Nothing is written yet: at approval the proposal stays pending.
+  if (fetchError && fetchError.code !== '22P02') return { ...failed(fetchError), returnToPending: true }
+  if (!stored) return { ok: false, code: 'INBOX_ITEM_NOT_FOUND' }
   // A credited (or reversed) invoice no longer holds the item, nor does the
   // verifikat its document sits on once that books nothing: the underlag can
   // be registered again (released-underlag.ts). Fails closed on a read error.

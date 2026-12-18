@@ -15,6 +15,7 @@ import { assertSkattekontoInBooks } from '@/lib/company/skattekonto-in-books'
 import { KRONOFOGDEN_ROW_REFUSAL, isKronofogdenOnlyRow } from '@/lib/skatteverket/skattekonto-open-rows'
 import { resolvePrimaryBankAccount } from '@/lib/bookkeeping/settlement-account'
 import { createLogger } from '@/lib/logger'
+import { cancelOrphanedEntry } from '@/lib/bookkeeping/engine'
 import { isLockDateRefusal, isPeriodLockRefusal } from '@/lib/errors/get-structured-error'
 import { linkOpenBankRowsToVoucher } from '@/lib/reconciliation/voucher-bank-link'
 import { accountBalanceThrough } from '@/lib/bookkeeping/account-balance'
@@ -1906,10 +1907,14 @@ export async function bokforSkattekontoTransaction(
   // longer reach this point (the unique index above stops it), so zero
   // affected rows now means a concurrent Koppla (match to an existing
   // verifikat) took the row between our precheck and now: surface
-  // ALREADY_BOOKED instead of double-posting. The just-created draft is left
-  // behind unlinked: the engine has no sanctioned draft-discard function and
-  // journal tables must never be raw-deleted, so an orphan draft (legally
-  // deletable by the user in /bookkeeping) is the safe leftover.
+  // ALREADY_BOOKED instead of double-posting.
+  //
+  // Either way the new draft is cancelled through the engine's compensation
+  // door (cancelOrphanedEntry): left live, it holds the row's one-live-
+  // verifikat index (journal_entries_system_source_live_unique counts
+  // drafts), so every retry was refused as booked. A rot/rut set-off's draft
+  // is kept: the begäran it settled above points at it, and a cancel would
+  // leave the begäran settled by nothing.
   const { data: claimed, error: claimError } = await supabase
     .from('skattekonto_transactions')
     .update({ journal_entry_id: entry.id, ...linkBasisColumns('user_created') })
@@ -1919,6 +1924,44 @@ export async function bokforSkattekontoTransaction(
     .select('id')
 
   if (claimError || !claimed || claimed.length === 0) {
+    const releaseDraft = async () => {
+      if (guess.rotRutPayout) {
+        log.error('skattekonto claim failed after a rot/rut begäran was settled; the draft is kept for it', undefined, {
+          companyId,
+          transactionId: tx.id,
+          entryId: entry.id,
+        })
+        return
+      }
+      await cancelOrphanedEntry(supabase, companyId, userId, entry.id)
+    }
+    if (claimError) {
+      // An error does not prove the claim did not apply (its answer can be
+      // lost): unlink this draft first, then cancel it. A failed write is no
+      // booking by someone else: the row can be booked again.
+      log.error('skattekonto claim failed', claimError, { companyId, transactionId: tx.id, entryId: entry.id })
+      if (!guess.rotRutPayout) {
+        const unlink = async () =>
+          (await supabase
+            .from('skattekonto_transactions')
+            .update({ journal_entry_id: null })
+            .eq('id', tx.id)
+            .eq('company_id', companyId)
+            .eq('journal_entry_id', entry.id)).error
+        const unlinkError = (await unlink()) && (await unlink())
+        if (unlinkError) {
+          // Still pointing at the draft: cancelling it would leave the row on a cancelled verifikat.
+          log.error('skattekonto unlink after a failed claim failed; the draft is kept', unlinkError, { transactionId: tx.id, entryId: entry.id })
+        } else {
+          await releaseDraft()
+        }
+      }
+      throw new SkattekontoBookingError(
+        'Transaktionen kunde inte kopplas till verifikatet, så inget bokfördes. Försök igen.',
+        'CLAIM_FAILED',
+      )
+    }
+    await releaseDraft()
     throw new SkattekontoBookingError(
       'Transaktionen är redan bokförd.',
       'ALREADY_BOOKED',

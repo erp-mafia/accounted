@@ -4888,13 +4888,14 @@ async function findCompaniesWithSieOrgNumber(
       .filter((company) => company.company_id !== currentCompanyId)
     if (reachable.length === 0) return []
     const ids = reachable.map((company) => company.company_id)
-    // One marker per read (companies, settings):
-    // read-error-ignored: a hint naming where the file may belong; a failed read names nothing, as a thrown one does
-    // read-error-ignored: the settings org numbers feed the same hint; a failed read names nothing
     const [companies, settings] = await Promise.all([
       supabase.from('companies').select('id, org_number').in('id', ids),
       supabase.from('company_settings').select('company_id, org_number').in('company_id', ids),
     ])
+    // A hint naming where the file may belong: a failed read names nothing,
+    // as a thrown one does. With one of the two unread, the other would name
+    // a company by a number the unread one may replace.
+    if (companies.error || settings.error) return []
     const settingsByCompany = new Map(
       ((Array.isArray(settings.data) ? settings.data : []) as Array<{ company_id: string; org_number: string | null }>)
         .map((row) => [row.company_id, row.org_number]),
@@ -9520,10 +9521,9 @@ export const tools: McpTool[] = [
         ? readRecentRefusals(supabase, companyId)
         : Promise.resolve([])
 
-      // One marker per read (profiles, companies, company_settings):
+      // One marker per read (profiles, companies); the settings read is checked below.
       // read-error-ignored: the user's first name only addresses them; unread, it is null
       // read-error-ignored: the company's name, org number and form read null when unread, never a wrong value; the id is always known
-      // read-error-ignored: the settings fields read null when unread (vat_registered null, not false), never a wrong value; the tools read the settings again before any write
       const [profile, remembered, userRes, companyRes, settingsRes, dimensionsRes, bankSyncRes] = await Promise.all([
         // The profile's items with the company-form items its records call
         // for (Fåmansbolag from the aktiebok). Throws when a read fails.
@@ -9597,7 +9597,8 @@ export const tools: McpTool[] = [
         // The name the owner edits in Inställningar, as gnubok_list_companies
         // shows it; companies.name is the onboarding snapshot and goes stale on
         // a rename (feedback seq 580571, 670221: two names for one company).
-        name: settingsRow?.company_name || companyRow?.name || null,
+        // Unread settings name no company: companies.name alone may be the stale one.
+        name: settingsRes.error ? null : settingsRow?.company_name || companyRow?.name || null,
         org_number: companyRow?.org_number ?? null,
         entity_type: companyRow?.entity_type ?? null,
         accounting_method: settingsRow?.accounting_method ?? null,

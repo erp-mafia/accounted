@@ -200,6 +200,12 @@ const cases: Array<{ name: string; op: PendingOperation; before: Array<{ data: u
     code: 'UNKNOWN_ERROR',
   },
   {
+    name: 'uncredit_supplier_invoice: the registered-again check',
+    op: makePendingOp('uncredit_supplier_invoice', { supplier_invoice_id: SUPPLIER_INVOICE_ID }),
+    before: [{ data: { id: SUPPLIER_INVOICE_ID, status: 'credited', is_credit_note: false, document_id: 'doc-1', total: 1000, payments: [] } }],
+    code: 'UNKNOWN_ERROR',
+  },
+  {
     name: 'book_salary_run: the run read',
     op: makePendingOp('book_salary_run', { salary_run_id: SALARY_RUN_ID }),
     before: [],

@@ -198,6 +198,8 @@ export type SkattekontoBookingErrorCode =
   | 'LEDGER_DIRECT_EXISTS'
   /** A balance the counter account depends on could not be read: retry. */
   | 'SKATTEKONTO_LEDGER_READ_FAILED'
+  /** The row could not be linked to its new verifikat; the draft was cancelled: retry. */
+  | 'CLAIM_FAILED'
 
 /**
  * Per-row outcome from POST /skattekonto/transaktioner/bokfor-batch.

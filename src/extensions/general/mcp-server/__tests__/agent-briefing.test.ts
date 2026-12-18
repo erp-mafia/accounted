@@ -103,6 +103,8 @@ function mockSupabase(opts: {
   accountingMethod?: string | null
   // company_settings.company_name: the name edited in Inställningar.
   settingsCompanyName?: string | null
+  // The company_settings read fails (a statement timeout).
+  settingsReadFails?: boolean
   // company_settings.vat_registered and moms_period. undefined → not on the row.
   vat?: { registered: boolean | null; period: string | null }
   // fiscal_periods rows. undefined → the read fails (unexpected table).
@@ -226,7 +228,7 @@ function mockSupabase(opts: {
         return {
           select: vi.fn(() => ({
             eq: vi.fn(() => ({
-              maybeSingle: vi.fn().mockResolvedValue({
+              maybeSingle: vi.fn().mockResolvedValue(opts.settingsReadFails ? { data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } } : {
                 data:
                   opts.accountingMethod === undefined &&
                   opts.dimensionsEnabled === undefined &&
@@ -593,6 +595,20 @@ describe('gnubok_get_agent_briefing tool', () => {
       company: { name: string | null }
     }
     expect(result.company.name).toBe('Exempelbolaget')
+  })
+
+  it('names no company when the settings cannot be read, never the onboarding snapshot alone', async () => {
+    const tool = tools.find((t) => t.name === 'gnubok_get_agent_briefing')!
+    const supabase = mockSupabase({
+      profile: null,
+      company: { name: 'Piteå kyl & hushåll', org_number: '556677-8899', entity_type: 'aktiebolag' },
+      settingsReadFails: true,
+    })
+    const result = (await tool.execute({}, 'company-1', 'user-1', supabase as never, { type: 'api_key' })) as {
+      company: { name: string | null; org_number: string | null }
+    }
+    expect(result.company.name).toBeNull()
+    expect(result.company.org_number).toBe('556677-8899')
   })
 
   it('always returns the company id even when the company/settings rows are missing', async () => {
