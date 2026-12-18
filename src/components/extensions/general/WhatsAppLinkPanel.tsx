@@ -33,6 +33,7 @@ import { useViewerLock } from '@/components/ui/viewer-lock'
 import { useToast } from '@/components/ui/use-toast'
 import { useCompany } from '@/contexts/CompanyContext'
 import { useFormat } from '@/lib/hooks/use-format'
+import { ConnectHeader } from '@/components/connect/connect-header'
 import {
   SettingsGroup,
   SettingsRow,
@@ -326,8 +327,12 @@ export function WhatsAppLinkPanel() {
 
   return (
     <SettingsGroup label={t('group_label')}>
-      <div className="space-y-4 px-1 py-4">
-        <p className="max-w-prose text-sm text-muted-foreground">{t('unlinked_intro')}</p>
+      <div className="space-y-5 px-1 py-4">
+        {/* The connect dialogs' picture and lines (components/connect): this step, the code, is the one before WhatsApp. */}
+        <div className="max-w-md space-y-5">
+          <ConnectHeader service="whatsapp" />
+          <ConnectHeader service="whatsapp" part="lines" />
+        </div>
 
         {minted ? (
           <div className="space-y-3">

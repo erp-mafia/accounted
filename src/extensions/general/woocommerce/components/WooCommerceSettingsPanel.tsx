@@ -2,7 +2,7 @@
 
 import { useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
-import { KeyIcon, LinkIcon, ShoppingCartIcon } from '@/components/icons'
+import { LinkIcon, ShoppingCartIcon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -12,6 +12,8 @@ import type { ErrorLocale } from '@/lib/errors/get-error-message'
 import { CountryAccountRulesForm } from '@/components/orders/CountryAccountRulesForm'
 import { PaymentMethodMappingForm } from '@/components/orders/PaymentMethodMappingForm'
 import { FeedConnectorPanel } from '@/components/extensions/shared/FeedConnectorPanel'
+import { QUIET_LINK_CLASS } from '@/components/ui/dry-table'
+import { ConnectDialogSlot, useConnectDialog, type ConnectStep } from '@/components/connect/use-connect-dialog'
 import {
   wooRequest,
   syncSummary,
@@ -102,14 +104,17 @@ function StoreProofForm({ connectionId, reload }: { connectionId: string; reload
  */
 export default function WooCommerceSettingsPanel() {
   const t = useTranslations('woocommerce')
-  const tf = useTranslations('feed_connector')
+  const tConnect = useTranslations('connect_dialog')
   const locale = useLocale() as ErrorLocale
   const { toast } = useToast()
   const [storeUrl, setStoreUrl] = useState('')
   const [manualMode, setManualMode] = useState(false)
   const [consumerKey, setConsumerKey] = useState('')
   const [consumerSecret, setConsumerSecret] = useState('')
-  const [connecting, setConnecting] = useState(false)
+  // Anslut butik opens the connect dialog: the store's address, then the
+  // store's own approval, or REST keys pasted in the same dialog.
+  const connectDialog = useConnectDialog()
+  const connecting = connectDialog.busy
 
   return (
     <FeedConnectorPanel<WooCommerceConnectionStatusView, WooSyncPayload>
@@ -173,129 +178,101 @@ export default function WooCommerceSettingsPanel() {
         )
       }}
       renderConnect={({ reload, hasActive, failureCopy }) => {
-        async function handleConnect() {
-          if (connecting) return
-          setConnecting(true)
-          try {
-            const result = await wooRequest<{ url?: string }>({
-              url: '/api/extensions/ext/woocommerce/connect',
-              body: { store_url: storeUrl },
-              locale,
-              timeoutMs: WOO_CONNECT_TIMEOUT_MS,
-            })
-            if (!result.ok || !result.data?.url) {
-              toast({
-                title: tf('connect_failed_title'),
-                description: result.ok ? t('error_generic') : failureDescription(result, failureCopy),
-                variant: 'destructive',
-              })
-              return
-            }
-            window.location.href = result.data.url
-          } finally {
-            setConnecting(false)
-          }
+        /** The store's own approval: leaves for the store; a refusal is said in the dialog's footer. */
+        async function handleConnect(): Promise<ConnectStep> {
+          const result = await wooRequest<{ url?: string }>({
+            url: '/api/extensions/ext/woocommerce/connect',
+            body: { store_url: storeUrl },
+            locale,
+            timeoutMs: WOO_CONNECT_TIMEOUT_MS,
+          })
+          if (!result.ok || !result.data?.url) return { text: result.ok ? t('error_generic') : failureDescription(result, failureCopy) }
+          window.location.href = result.data.url
+          return 'leaving'
         }
 
-        async function handleManualConnect() {
-          if (connecting) return
-          setConnecting(true)
-          try {
-            const result = await wooRequest({
-              url: '/api/extensions/ext/woocommerce/manual-connect',
-              body: { store_url: storeUrl, consumer_key: consumerKey, consumer_secret: consumerSecret },
-              locale,
-              timeoutMs: WOO_CONNECT_TIMEOUT_MS,
-            })
-            if (!result.ok) {
-              toast({
-                title: tf('connect_failed_title'),
-                description: failureDescription(result, failureCopy),
-                variant: 'destructive',
-              })
-              return
-            }
-            toast({ title: t('connected_toast_title'), description: t('connected_toast_description') })
-            setConsumerKey('')
-            setConsumerSecret('')
-            setStoreUrl('')
-            setManualMode(false)
-            await reload()
-          } finally {
-            setConnecting(false)
-          }
+        async function handleManualConnect(): Promise<ConnectStep> {
+          const result = await wooRequest({
+            url: '/api/extensions/ext/woocommerce/manual-connect',
+            body: { store_url: storeUrl, consumer_key: consumerKey, consumer_secret: consumerSecret },
+            locale,
+            timeoutMs: WOO_CONNECT_TIMEOUT_MS,
+          })
+          if (!result.ok) return { text: failureDescription(result, failureCopy) }
+          toast({ title: t('connected_toast_title'), description: t('connected_toast_description') })
+          setConsumerKey('')
+          setConsumerSecret('')
+          setStoreUrl('')
+          setManualMode(false)
+          await reload()
+          return 'done'
         }
 
         return (
-          <div className="space-y-4">
-            {hasActive && <p className="text-sm font-medium">{t('add_store')}</p>}
-            <div className="space-y-2">
-              <Label htmlFor="woocommerce-store-url">{t('store_url_label')}</Label>
-              <Input
-                id="woocommerce-store-url"
-                type="url"
-                inputMode="url"
-                placeholder="https://minbutik.se"
-                value={storeUrl}
-                onChange={(e) => setStoreUrl(e.target.value)}
-                disabled={connecting}
-              />
-            </div>
-
-            {manualMode ? (
-              <div className="space-y-4 rounded-lg p-4 bg-control shadow-raised">
-                <p className="text-sm text-muted-foreground">{t('manual_hint')}</p>
-                <div className="space-y-2">
-                  <Label htmlFor="woocommerce-consumer-key">{t('consumer_key_label')}</Label>
-                  <Input
-                    id="woocommerce-consumer-key"
-                    autoComplete="off"
-                    placeholder="ck_..."
-                    value={consumerKey}
-                    onChange={(e) => setConsumerKey(e.target.value)}
+          <div>
+            <Button onClick={connectDialog.ask}>
+              <LinkIcon className="h-4 w-4" />
+              {hasActive ? t('add_store') : t('connect')}
+            </Button>
+            <ConnectDialogSlot
+              dialog={connectDialog}
+              service="woocommerce"
+              mode={manualMode ? 'key' : 'service'}
+              onContinue={manualMode ? handleManualConnect : handleConnect}
+              continueDisabled={manualMode ? !storeUrl || !consumerKey || !consumerSecret : !storeUrl}
+              hint={manualMode ? <p>{t('manual_hint')}</p> : null}
+              fields={
+                <div className="space-y-4">
+                  <div className="space-y-2">
+                    <Label htmlFor="woocommerce-store-url">{t('store_url_label')}</Label>
+                    <Input
+                      id="woocommerce-store-url"
+                      type="url"
+                      inputMode="url"
+                      placeholder="https://minbutik.se"
+                      value={storeUrl}
+                      onChange={(e) => setStoreUrl(e.target.value)}
+                      disabled={connecting}
+                    />
+                  </div>
+                  {manualMode ? (
+                    <>
+                      <div className="space-y-2">
+                        <Label htmlFor="woocommerce-consumer-key">{t('consumer_key_label')}</Label>
+                        <Input
+                          id="woocommerce-consumer-key"
+                          autoComplete="off"
+                          placeholder="ck_..."
+                          value={consumerKey}
+                          onChange={(e) => setConsumerKey(e.target.value)}
+                          disabled={connecting}
+                        />
+                      </div>
+                      <div className="space-y-2">
+                        <Label htmlFor="woocommerce-consumer-secret">{t('consumer_secret_label')}</Label>
+                        <Input
+                          id="woocommerce-consumer-secret"
+                          type="password"
+                          autoComplete="off"
+                          placeholder="cs_..."
+                          value={consumerSecret}
+                          onChange={(e) => setConsumerSecret(e.target.value)}
+                          disabled={connecting}
+                        />
+                      </div>
+                    </>
+                  ) : null}
+                  <button
+                    type="button"
+                    className={QUIET_LINK_CLASS}
                     disabled={connecting}
-                  />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="woocommerce-consumer-secret">{t('consumer_secret_label')}</Label>
-                  <Input
-                    id="woocommerce-consumer-secret"
-                    type="password"
-                    autoComplete="off"
-                    placeholder="cs_..."
-                    value={consumerSecret}
-                    onChange={(e) => setConsumerSecret(e.target.value)}
-                    disabled={connecting}
-                  />
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <Button
-                    onClick={handleManualConnect}
-                    disabled={!storeUrl || !consumerKey || !consumerSecret}
-                    loading={connecting}
+                    onClick={() => setManualMode((on) => !on)}
                   >
-                    {!connecting && <KeyIcon className="h-4 w-4" />}
-                    {connecting ? tf('connecting') : t('manual_connect')}
-                  </Button>
-                  <Button variant="ghost" onClick={() => setManualMode(false)} disabled={connecting}>
-                    {tf('cancel')}
-                  </Button>
+                    {manualMode ? tConnect('woocommerce_store') : t('manual_toggle')}
+                  </button>
                 </div>
-              </div>
-            ) : (
-              <div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <Button onClick={handleConnect} disabled={!storeUrl} loading={connecting}>
-                    {!connecting && <LinkIcon className="h-4 w-4" />}
-                    {connecting ? tf('connecting') : t('connect')}
-                  </Button>
-                  <Button variant="ghost" onClick={() => setManualMode(true)} disabled={connecting}>
-                    {t('manual_toggle')}
-                  </Button>
-                </div>
-                <p className="mt-3 text-sm text-muted-foreground">{t('connect_hint')}</p>
-              </div>
-            )}
+              }
+            />
           </div>
         )
       }}

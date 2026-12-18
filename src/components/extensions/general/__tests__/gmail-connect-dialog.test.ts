@@ -45,7 +45,10 @@ describe('starting a Gmail connection', () => {
 
   it('goes to Google only from the dialog, and keeps it open while the URL is on its way', () => {
     expect(hook).toContain('onContinue={() => void proceed()}')
-    expect(dialog).toContain('if (!connecting) onOpenChange(next)')
+    // Drawn by the shared connect dialog, which holds itself open while busy.
+    expect(dialog).toContain('<ConnectDialog')
+    expect(dialog).toContain('busy={connecting}')
+    expect(read('components/connect/ConnectDialog.tsx')).toContain('if (!busy) onOpenChange(next)')
   })
 
   it('claims automatic reading only where connecting turns it on', () => {
@@ -58,8 +61,11 @@ describe('starting a Gmail connection', () => {
   })
 
   it('stills the picture under reduced motion', () => {
-    const css = read('components/extensions/general/GmailConnectDialog.module.css')
-    expect(css).toMatch(/@media \(prefers-reduced-motion: reduce\) \{\s*\.receipt,\s*\.landing \{\s*animation: none;/)
+    const css = read('components/connect/ConnectPicture.module.css')
+    expect(css).toMatch(/@media \(prefers-reduced-motion: reduce\) \{\s*\.traveler,\s*\.landing \{\s*animation: none;/)
+    // Gmail's picture: its mark, a receipt, Inkommande.
+    expect(dialog).toContain("traveler: 'receipt'")
+    expect(dialog).toContain("place: t('connect_dialog_to')")
   })
 
   it('has every text of the dialog in Swedish and English', () => {

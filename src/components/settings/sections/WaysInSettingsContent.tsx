@@ -94,8 +94,8 @@ export function WaysInSettingsContent() {
       ) : null}
 
       <SettingsGroup label={t('group_other')}>
-        {offers('kivra') && <KivraRow {...digital.rowProps('kivra')} Row={WayRow} connectVariant="outline" refusalInRow />}
-        {offers('billo') && <BilloRow {...digital.rowProps('billo')} Row={WayRow} connectVariant="outline" />}
+        {offers('kivra') && <KivraRow {...digital.rowProps('kivra')} Row={WayRow} connectVariant="outline" refusalInRow explained />}
+        {offers('billo') && <BilloRow {...digital.rowProps('billo')} Row={WayRow} connectVariant="outline" explained />}
         {hasWhatsApp && <WhatsAppRow Row={WayRow} />}
         <PeppolRow />
         {hasInbox && <UploadRow />}

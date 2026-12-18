@@ -4,6 +4,7 @@ import { useMemo, useState } from 'react'
 import Link from 'next/link'
 import { Button } from '@/components/ui/button'
 import { BrandMark } from '@/components/parties/BrandMark'
+import { ConnectHeader } from '@/components/connect/connect-header'
 import { Checkbox } from '@/components/ui/checkbox'
 import { QUIET_LINK_CLASS } from '@/components/ui/dry-table'
 import {
@@ -211,6 +212,10 @@ export function ActivationStepper({ data, onChanged }: ActivationStepperProps) {
 
   return (
     <div>
+      {/* The connect dialogs' picture (components/connect): invoices leave for the provider. This step is the one before it, so no dialog is put in front. */}
+      <div className="pt-8">
+        <ConnectHeader service="collections" name={profile.displayName} markUrl={data.availability.markUrl} />
+      </div>
       {!connected && (
         <SettingsGroup label={t('step_consent')}>
           {profile.termsUrl ? (

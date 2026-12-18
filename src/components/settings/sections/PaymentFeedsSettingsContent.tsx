@@ -63,6 +63,8 @@ export function PaymentFeedsSettingsContent() {
   const [providers, setProviders] = useState<PaymentFeedProviderJson[] | null>(null)
   const [providersError, setProvidersError] = useState<string | null>(null)
   const [connectingTo, setConnectingTo] = useState<PaymentFeedProviderJson | null>(null)
+  // Koppla igen asks for the same keys again: it needs no picture of what connecting means.
+  const [reconnecting, setReconnecting] = useState(false)
 
   const load = useCallback(async () => {
     let connectionsRead = false
@@ -163,7 +165,14 @@ export function PaymentFeedsSettingsContent() {
                 connection={connection}
                 otherConnections={live.filter((other) => other.id !== connection.id)}
                 canWrite={canWrite}
-                onReconnect={provider ? () => setConnectingTo(provider) : null}
+                onReconnect={
+                  provider
+                    ? () => {
+                        setReconnecting(true)
+                        setConnectingTo(provider)
+                      }
+                    : null
+                }
                 onDisconnect={() => void disconnect(connection)}
                 onChanged={() => void load()}
               />
@@ -189,7 +198,14 @@ export function PaymentFeedsSettingsContent() {
                 offered.map((provider) => (
                   <SettingsRow key={provider.ref} label={<MarkedLabel provider={provider.displayName}>{provider.displayName}</MarkedLabel>} help={provider.setupNoteSv ?? undefined}>
                     <SettingsRowEnd>
-                      <Button variant="outline" disabled={!canWrite} onClick={() => setConnectingTo(provider)}>
+                      <Button
+                        variant="outline"
+                        disabled={!canWrite}
+                        onClick={() => {
+                          setReconnecting(false)
+                          setConnectingTo(provider)
+                        }}
+                      >
                         {t('connect_button')}
                       </Button>
                     </SettingsRowEnd>
@@ -213,6 +229,7 @@ export function PaymentFeedsSettingsContent() {
 
       <ConnectPaymentFeedDialog
         provider={connectingTo}
+        explained={!reconnecting}
         onOpenChange={(open) => {
           if (!open) setConnectingTo(null)
         }}

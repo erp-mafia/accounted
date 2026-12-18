@@ -27,6 +27,7 @@ import { useCanWrite } from '@/lib/hooks/use-can-write'
 import { useAccounts } from '@/lib/reference-data/hooks'
 import { formatDate } from '@/lib/utils'
 import { addDaysIso, todayIsoStockholm } from '@/lib/dates/iso'
+import { ConnectDialogSlot, useConnectDialog, type ConnectStep } from '@/components/connect/use-connect-dialog'
 
 interface VenueJson {
   provider: { ref: string; displayName: string; accessRequestSv: string | null }
@@ -83,7 +84,9 @@ export function PosSalesSettingsContent() {
   const [venues, setVenues] = useState<VenuesJson | null>(null)
   const [venuesError, setVenuesError] = useState<string | null>(null)
   const [syncFrom, setSyncFrom] = useState<string>(yesterday())
-  const [connecting, setConnecting] = useState<string | null>(null)
+  // The venue a Koppla press asked about: the connect dialog says what connecting it means.
+  const [asked, setAsked] = useState<VenueJson | null>(null)
+  const connectDialog = useConnectDialog()
 
   const load = useCallback(async () => {
     let res: Response
@@ -127,26 +130,18 @@ export function PosSalesSettingsContent() {
   const active = (connections ?? []).filter((c) => c.status === 'active')
   const connectable = (venues?.venues ?? []).filter((v) => !v.connected)
 
-  async function connect(venue: VenueJson) {
-    setConnecting(venue.venueRef)
-    try {
-      const res = await fetch('/api/pos-sales/connections', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ provider: venue.provider.ref, venue_ref: venue.venueRef, sync_from: syncFrom }),
-      })
-      const json = await res.json()
-      if (!res.ok || json.error) {
-        toast({ title: t('connect_failed'), description: getErrorMessage(json, { statusCode: res.status, locale: errorLocale }), variant: 'destructive' })
-        return
-      }
-      toast({ title: t('connected_toast', { venue: venue.name }) })
-      void load()
-    } catch {
-      toast({ title: t('connect_failed'), variant: 'destructive' })
-    } finally {
-      setConnecting(null)
-    }
+  /** Connects the venue from the dialog; a refusal is said in its footer. */
+  async function connect(venue: VenueJson): Promise<ConnectStep> {
+    const res = await fetch('/api/pos-sales/connections', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ provider: venue.provider.ref, venue_ref: venue.venueRef, sync_from: syncFrom }),
+    })
+    const json = await res.json().catch(() => null)
+    if (!res.ok || !json || json.error) return { text: getErrorMessage(json, { statusCode: res.status, locale: errorLocale }) }
+    toast({ title: t('connected_toast', { venue: venue.name }) })
+    void load()
+    return 'done'
   }
 
   async function disconnect(connection: PosConnectionJson) {
@@ -248,8 +243,11 @@ export function PosSalesSettingsContent() {
                         <Button
                           variant="outline"
                           disabled={!canWrite || !venue.available || !syncFrom}
-                          loading={connecting === venue.venueRef}
-                          onClick={() => void connect(venue)}
+                          loading={connectDialog.busy && asked?.venueRef === venue.venueRef}
+                          onClick={() => {
+                            setAsked(venue)
+                            connectDialog.ask()
+                          }}
                         >
                           {t('connect_button')}
                         </Button>
@@ -264,6 +262,15 @@ export function PosSalesSettingsContent() {
       )}
 
       <DestructiveConfirmDialog {...dialogProps} />
+      {asked ? (
+        <ConnectDialogSlot
+          dialog={connectDialog}
+          service="pos"
+          name={asked.name}
+          serviceName={asked.provider.displayName}
+          onContinue={() => connect(asked)}
+        />
+      ) : null}
     </div>
   )
 }

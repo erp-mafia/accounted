@@ -16,6 +16,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
+import { ConnectHeader } from '@/components/connect/connect-header'
 import type { PaymentFeedCredentialFieldJson, PaymentFeedProviderJson } from './types'
 
 /**
@@ -30,11 +31,14 @@ import type { PaymentFeedCredentialFieldJson, PaymentFeedProviderJson } from './
  */
 export function ConnectPaymentFeedDialog({
   provider,
+  explained = true,
   onOpenChange,
   onConnected,
 }: {
   /** The provider to connect; null keeps the dialog closed. */
   provider: PaymentFeedProviderJson | null
+  /** A first connection wears the connect dialog's picture and lines; Koppla igen does not. */
+  explained?: boolean
   onOpenChange: (open: boolean) => void
   onConnected: (reconnected: boolean) => void
 }) {
@@ -43,7 +47,7 @@ export function ConnectPaymentFeedDialog({
       <DialogContent size="form">
         {/* Keyed by provider and unmounted on close: every opening starts empty. */}
         {provider ? (
-          <ConnectForm key={provider.ref} provider={provider} onClose={() => onOpenChange(false)} onConnected={onConnected} />
+          <ConnectForm key={provider.ref} provider={provider} explained={explained} onClose={() => onOpenChange(false)} onConnected={onConnected} />
         ) : null}
       </DialogContent>
     </Dialog>
@@ -52,10 +56,12 @@ export function ConnectPaymentFeedDialog({
 
 function ConnectForm({
   provider,
+  explained,
   onClose,
   onConnected,
 }: {
   provider: PaymentFeedProviderJson
+  explained: boolean
   onClose: () => void
   onConnected: (reconnected: boolean) => void
 }) {
@@ -98,10 +104,13 @@ function ConnectForm({
 
   return (
     <>
+      {/* The connect dialog's picture and lines (components/connect): this dialog is the step before the provider. */}
+      {explained ? <ConnectHeader service="payment_feed" name={provider.displayName} /> : null}
       <DialogHeader>
         <DialogTitle>{t('connect_title', { provider: provider.displayName })}</DialogTitle>
-        {provider.setupNoteSv ? <DialogDescription>{provider.setupNoteSv}</DialogDescription> : null}
       </DialogHeader>
+      {explained ? <ConnectHeader service="payment_feed" name={provider.displayName} part="lines" /> : null}
+      {provider.setupNoteSv ? <DialogDescription>{provider.setupNoteSv}</DialogDescription> : null}
       <form
         id="payment-feed-connect"
         className="space-y-4"

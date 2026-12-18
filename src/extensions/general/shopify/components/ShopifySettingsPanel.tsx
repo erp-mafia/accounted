@@ -11,6 +11,7 @@ import { useToast } from '@/components/ui/use-toast'
 import { failureDescription } from '@/lib/browser/action-failure'
 import type { ErrorLocale } from '@/lib/errors/get-error-message'
 import { FeedConnectorPanel } from '@/components/extensions/shared/FeedConnectorPanel'
+import { ConnectDialogSlot, useConnectDialog, type ConnectStep } from '@/components/connect/use-connect-dialog'
 import { CountryAccountRulesForm } from '@/components/orders/CountryAccountRulesForm'
 import { PaymentMethodMappingForm } from '@/components/orders/PaymentMethodMappingForm'
 import {
@@ -34,13 +35,14 @@ type ConnectionInfo = ShopifyConnectionStatus
  */
 export default function ShopifySettingsPanel() {
   const t = useTranslations('shopify')
-  const tf = useTranslations('feed_connector')
   const locale = useLocale() as ErrorLocale
   const { toast } = useToast()
   const [shopDomain, setShopDomain] = useState('')
   const [clientId, setClientId] = useState('')
   const [clientSecret, setClientSecret] = useState('')
-  const [connecting, setConnecting] = useState(false)
+  // Anslut butik opens the connect dialog: what connecting means, and the app's details to paste.
+  const connectDialog = useConnectDialog()
+  const connecting = connectDialog.busy
   // Learned per connection from the last sync or backfill in this session:
   // the store withholds shipping addresses, so orders carry no destination
   // country.
@@ -81,77 +83,70 @@ export default function ShopifySettingsPanel() {
         ) : null
       }
       renderConnect={({ reload, hasActive, failureCopy }) => {
-        async function handleConnect() {
-          if (connecting) return
-          setConnecting(true)
-          try {
-            const result = await shopifyRequest({
-              url: '/api/extensions/ext/shopify/connect',
-              body: { shop_domain: shopDomain, client_id: clientId, client_secret: clientSecret },
-              locale,
-              timeoutMs: SHOPIFY_CONNECT_TIMEOUT_MS,
-            })
-            if (!result.ok) {
-              toast({
-                title: tf('connect_failed_title'),
-                description: failureDescription(result, failureCopy),
-                variant: 'destructive',
-              })
-              return
-            }
-            toast({ title: t('connected_toast_title'), description: t('connected_toast_description') })
-            setShopDomain('')
-            setClientId('')
-            setClientSecret('')
-            await reload()
-          } finally {
-            setConnecting(false)
-          }
+        async function handleConnect(): Promise<ConnectStep> {
+          const result = await shopifyRequest({
+            url: '/api/extensions/ext/shopify/connect',
+            body: { shop_domain: shopDomain, client_id: clientId, client_secret: clientSecret },
+            locale,
+            timeoutMs: SHOPIFY_CONNECT_TIMEOUT_MS,
+          })
+          if (!result.ok) return { text: failureDescription(result, failureCopy) }
+          toast({ title: t('connected_toast_title'), description: t('connected_toast_description') })
+          setShopDomain('')
+          setClientId('')
+          setClientSecret('')
+          await reload()
+          return 'done'
         }
         return (
-          <div className="space-y-4">
-            {hasActive && <p className="text-sm font-medium">{t('add_store')}</p>}
-            <p className="text-sm text-muted-foreground">{t('connect_hint')}</p>
-            <div className="space-y-2">
-              <Label htmlFor="shopify-shop-domain">{t('shop_domain_label')}</Label>
-              <Input
-                id="shopify-shop-domain"
-                inputMode="url"
-                placeholder="minbutik.myshopify.com"
-                value={shopDomain}
-                onChange={(e) => setShopDomain(e.target.value)}
-                disabled={connecting}
-              />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="shopify-client-id">{t('client_id_label')}</Label>
-              <Input
-                id="shopify-client-id"
-                autoComplete="off"
-                value={clientId}
-                onChange={(e) => setClientId(e.target.value)}
-                disabled={connecting}
-              />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="shopify-client-secret">{t('client_secret_label')}</Label>
-              <Input
-                id="shopify-client-secret"
-                type="password"
-                autoComplete="off"
-                value={clientSecret}
-                onChange={(e) => setClientSecret(e.target.value)}
-                disabled={connecting}
-              />
-            </div>
-            <Button
-              onClick={handleConnect}
-              disabled={!shopDomain || !clientId || !clientSecret}
-              loading={connecting}
-            >
-              {!connecting && <KeyIcon className="h-4 w-4" />}
-              {connecting ? tf('connecting') : t('connect')}
+          <div>
+            <Button onClick={connectDialog.ask}>
+              <KeyIcon className="h-4 w-4" />
+              {hasActive ? t('add_store') : t('connect')}
             </Button>
+            <ConnectDialogSlot
+              dialog={connectDialog}
+              service="shopify"
+              onContinue={handleConnect}
+              continueDisabled={!shopDomain || !clientId || !clientSecret}
+              hint={<p>{t('connect_hint')}</p>}
+              fields={
+                <div className="space-y-4">
+                  <div className="space-y-2">
+                    <Label htmlFor="shopify-shop-domain">{t('shop_domain_label')}</Label>
+                    <Input
+                      id="shopify-shop-domain"
+                      inputMode="url"
+                      placeholder="minbutik.myshopify.com"
+                      value={shopDomain}
+                      onChange={(e) => setShopDomain(e.target.value)}
+                      disabled={connecting}
+                    />
+                  </div>
+                  <div className="space-y-2">
+                    <Label htmlFor="shopify-client-id">{t('client_id_label')}</Label>
+                    <Input
+                      id="shopify-client-id"
+                      autoComplete="off"
+                      value={clientId}
+                      onChange={(e) => setClientId(e.target.value)}
+                      disabled={connecting}
+                    />
+                  </div>
+                  <div className="space-y-2">
+                    <Label htmlFor="shopify-client-secret">{t('client_secret_label')}</Label>
+                    <Input
+                      id="shopify-client-secret"
+                      type="password"
+                      autoComplete="off"
+                      value={clientSecret}
+                      onChange={(e) => setClientSecret(e.target.value)}
+                      disabled={connecting}
+                    />
+                  </div>
+                </div>
+              }
+            />
           </div>
         )
       }}

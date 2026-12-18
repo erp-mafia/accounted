@@ -4,6 +4,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { useLocale, useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useToast } from '@/components/ui/use-toast'
 import { DestructiveConfirmDialog, useDestructiveConfirm } from '@/components/ui/destructive-confirm-dialog'
@@ -11,8 +13,6 @@ import AccountCombobox from '@/components/bookkeeping/AccountCombobox'
 import {
   SettingsBackLink,
   SettingsGroup,
-  SettingsInput,
-  SettingsReveal,
   SettingsRow,
   SettingsRowEnd,
   SettingsRowNote,
@@ -27,6 +27,7 @@ import { useBasCatalog } from '@/lib/hooks/use-bas-catalog'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
 import { useAccounts } from '@/lib/reference-data/hooks'
 import { formatDate } from '@/lib/utils'
+import { ConnectDialogSlot, useConnectDialog, type ConnectStep } from '@/components/connect/use-connect-dialog'
 
 /** A code from the return route's ?spend_error=, never free text from the URL. */
 const RETURN_ERROR_CODE = /^[A-Z][A-Z0-9_]{2,63}$/
@@ -54,9 +55,10 @@ export function SpendSettingsContent() {
   const [connectionsFailed, setConnectionsFailed] = useState(false)
   const [providers, setProviders] = useState<SpendProviderJson[] | null>(null)
   const [providersError, setProvidersError] = useState<string | null>(null)
-  const [connecting, setConnecting] = useState<string | null>(null)
-  const [keyFor, setKeyFor] = useState<string | null>(null)
+  // The provider a connect press asked about, and how: at the provider's own page or with a key typed in the dialog.
+  const [asked, setAsked] = useState<{ provider: SpendProviderJson; mode: 'service' | 'key' } | null>(null)
   const [apiKey, setApiKey] = useState('')
+  const connectDialog = useConnectDialog()
 
   const load = useCallback(async () => {
     let connectionsRead = false
@@ -112,51 +114,39 @@ export function SpendSettingsContent() {
   const ended = (connections ?? []).filter((c) => c.status === 'disconnected')
   const connectable = (providers ?? []).filter((p) => !active.some((c) => c.provider === p.ref))
 
-  async function connect(provider: SpendProviderJson) {
-    setConnecting(provider.ref)
-    try {
-      const res = await fetch('/api/spend/connections', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ provider: provider.ref }),
-      })
-      const json = await res.json()
-      const authorizeUrl = json.data?.authorize_url as string | undefined
-      if (!res.ok || json.error || !authorizeUrl) {
-        toast({ title: t('connect_failed'), description: getErrorMessage(json, { statusCode: res.status, locale: errorLocale }), variant: 'destructive' })
-        setConnecting(null)
-        return
-      }
-      // The provider's consent page; the return route brings the browser back here.
-      window.location.assign(authorizeUrl)
-    } catch {
-      toast({ title: t('connect_failed'), variant: 'destructive' })
-      setConnecting(null)
-    }
+  /** The provider's consent page; the return route brings the browser back here. A refusal is said in the dialog's footer. */
+  async function connect(provider: SpendProviderJson): Promise<ConnectStep> {
+    const res = await fetch('/api/spend/connections', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ provider: provider.ref }),
+    })
+    const json = await res.json().catch(() => null)
+    const authorizeUrl = json?.data?.authorize_url as string | undefined
+    if (!res.ok || !json || json.error || !authorizeUrl) return { text: getErrorMessage(json, { statusCode: res.status, locale: errorLocale }) }
+    window.location.assign(authorizeUrl)
+    return 'leaving'
   }
 
-  async function connectWithKey(provider: SpendProviderJson) {
-    setConnecting(provider.ref)
-    try {
-      const res = await fetch('/api/spend/connections/key', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ provider: provider.ref, api_key: apiKey.trim() }),
-      })
-      const json = await res.json()
-      if (!res.ok || json.error) {
-        toast({ title: t('connect_failed'), description: getErrorMessage(json, { statusCode: res.status, locale: errorLocale }), variant: 'destructive' })
-        return
-      }
-      setApiKey('')
-      setKeyFor(null)
-      toast({ title: t('connected_toast'), description: t('connected_toast_description') })
-      void load()
-    } catch {
-      toast({ title: t('connect_failed'), variant: 'destructive' })
-    } finally {
-      setConnecting(null)
-    }
+  async function connectWithKey(provider: SpendProviderJson): Promise<ConnectStep> {
+    const res = await fetch('/api/spend/connections/key', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ provider: provider.ref, api_key: apiKey.trim() }),
+    })
+    const json = await res.json().catch(() => null)
+    if (!res.ok || !json || json.error) return { text: getErrorMessage(json, { statusCode: res.status, locale: errorLocale }) }
+    setApiKey('')
+    toast({ title: t('connected_toast'), description: t('connected_toast_description') })
+    void load()
+    return 'done'
+  }
+
+  function ask(provider: SpendProviderJson, mode: 'service' | 'key') {
+    // A key belongs to one provider: switching starts empty.
+    if (asked?.provider.ref !== provider.ref || asked.mode !== mode) setApiKey('')
+    setAsked({ provider, mode })
+    connectDialog.ask()
   }
 
   async function disconnect(connection: SpendConnectionJson) {
@@ -240,61 +230,27 @@ export function SpendSettingsContent() {
                 connectable.map((provider) => {
                   const oauth = provider.connectModes.includes('oauth')
                   const withKey = provider.connectModes.includes('api_key')
-                  const keyOpen = keyFor === provider.ref
+                  const busy = connectDialog.busy && asked?.provider.ref === provider.ref
                   return (
-                    <div key={provider.ref}>
-                      <SettingsRow label={provider.displayName} help={provider.setupNoteSv ?? undefined} borderless={keyOpen}>
-                        <SettingsRowEnd>
-                          {withKey ? (
-                            <Button
-                              variant="ghost"
-                              disabled={!canWrite}
-                              onClick={() => {
-                                // A key belongs to one provider: switching forms starts empty.
-                                setApiKey('')
-                                setKeyFor(keyOpen ? null : provider.ref)
-                              }}
-                            >
-                              {t('connect_key_toggle')}
-                            </Button>
-                          ) : null}
-                          {oauth ? (
-                            <Button
-                              variant="outline"
-                             
-                              disabled={!canWrite || connecting !== null}
-                              loading={connecting === provider.ref && !keyOpen}
-                              onClick={() => void connect(provider)}
-                            >
-                              {t('connect_button')}
-                            </Button>
-                          ) : null}
-                        </SettingsRowEnd>
-                      </SettingsRow>
-                      {withKey ? (
-                        <SettingsReveal open={keyOpen}>
-                          <SettingsRow label={t('api_key_label')} htmlFor={`spend-key-${provider.ref}`} help={t('api_key_help')} align="baseline">
-                            <SettingsInput
-                              id={`spend-key-${provider.ref}`}
-                              type="password"
-                              autoComplete="off"
-                              value={apiKey}
-                              onChange={(e) => setApiKey(e.target.value)}
-                              disabled={!canWrite}
-                            />
-                            <Button
-                              variant="outline"
-                             
-                              disabled={!canWrite || apiKey.trim().length < 8 || connecting !== null}
-                              loading={connecting === provider.ref && keyOpen}
-                              onClick={() => void connectWithKey(provider)}
-                            >
-                              {t('connect_key_button')}
-                            </Button>
-                          </SettingsRow>
-                        </SettingsReveal>
-                      ) : null}
-                    </div>
+                    <SettingsRow key={provider.ref} label={provider.displayName} help={provider.setupNoteSv ?? undefined}>
+                      <SettingsRowEnd>
+                        {withKey ? (
+                          <Button variant="ghost" disabled={!canWrite} onClick={() => ask(provider, 'key')}>
+                            {t('connect_key_toggle')}
+                          </Button>
+                        ) : null}
+                        {oauth ? (
+                          <Button
+                            variant="outline"
+                            disabled={!canWrite || connectDialog.busy}
+                            loading={busy && asked?.mode === 'service'}
+                            onClick={() => ask(provider, 'service')}
+                          >
+                            {t('connect_button')}
+                          </Button>
+                        ) : null}
+                      </SettingsRowEnd>
+                    </SettingsRow>
                   )
                 })
               )}
@@ -316,6 +272,32 @@ export function SpendSettingsContent() {
       )}
 
       <DestructiveConfirmDialog {...dialogProps} />
+      {asked ? (
+        <ConnectDialogSlot
+          dialog={connectDialog}
+          service="spend"
+          name={asked.provider.displayName}
+          mode={asked.mode}
+          onContinue={() => (asked.mode === 'key' ? connectWithKey(asked.provider) : connect(asked.provider))}
+          continueDisabled={asked.mode === 'key' && apiKey.trim().length < 8}
+          hint={asked.mode === 'key' ? <p>{t('api_key_help')}</p> : null}
+          fields={
+            asked.mode === 'key' ? (
+              <div className="space-y-2">
+                <Label htmlFor={`spend-key-${asked.provider.ref}`}>{t('api_key_label')}</Label>
+                <Input
+                  id={`spend-key-${asked.provider.ref}`}
+                  type="password"
+                  autoComplete="off"
+                  value={apiKey}
+                  onChange={(e) => setApiKey(e.target.value)}
+                  disabled={connectDialog.busy}
+                />
+              </div>
+            ) : null
+          }
+        />
+      ) : null}
     </div>
   )
 }
