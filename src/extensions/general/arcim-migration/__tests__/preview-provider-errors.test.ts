@@ -264,7 +264,7 @@ describe('GET /sie-data: Bokio SIE permissions', () => {
     expect(body.error.code).toBe('PROVIDER_AUTH_EXPIRED')
   })
 
-  it('keeps no-years when the exports failed for another reason', async () => {
+  it('answers the first failed year\'s reason, never no-years, when the exports failed for different reasons', async () => {
     ;(fetchProviderSieFiles as Mock).mockResolvedValue({
       files: [], availableYears: [2025, 2026], sourceYears: [], omittedYears: [],
       failedYears: [
@@ -276,7 +276,7 @@ describe('GET /sie-data: Bokio SIE permissions', () => {
       searchParams: { consentId: 'consent-1' },
     })
     const { body } = await parseJsonResponse<{ error: { code: string } }>(await handler(request, buildCtx()))
-    expect(body.error.code).toBe('PROVIDER_SIE_NO_YEARS')
+    expect(body.error.code).toBe('PROVIDER_AUTH_EXPIRED')
   })
 
   it('still treats an invalid token as expired authentication', async () => {
