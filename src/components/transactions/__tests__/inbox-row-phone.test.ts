@@ -30,7 +30,8 @@ describe('Att bokföra on a phone', () => {
   it('says the date and the underlag marker under the description', () => {
     const line = phoneLine()
     expect(line).toContain("{show('date') && <span className=\"date-figures\">{formatDate(transaction.date)}</span>}")
-    expect(line).toContain('<TransactionAttachmentIndicator documentId={attachedDocumentId} />')
+    // Icon only there: the visible label beside the date squeezed the line.
+    expect(line).toContain('<TransactionAttachmentIndicator documentId={attachedDocumentId} compact />')
     // The row's exit animation collapses the line with the title.
     expect(DESCRIPTION_CELL).toMatch(/<span className="row-collapsible [^"]*sm:hidden">/)
   })
@@ -40,5 +41,21 @@ describe('Att bokföra on a phone', () => {
       /<span className="hidden sm:contents">\s*<TransactionAttachmentIndicator documentId=\{attachedDocumentId\} \/>\s*<\/span>/,
     )
     expect(DESCRIPTION_CELL.match(/<TransactionAttachmentIndicator /g)).toHaveLength(2)
+  })
+})
+
+const INDICATOR = fs.readFileSync(path.resolve(__dirname, '../TransactionAttachmentIndicator.tsx'), 'utf8')
+
+describe('the compact underlag marker', () => {
+  it('drops the visible label of an attached underlag only, keeping its aria-label and title', () => {
+    const attached = INDICATOR.slice(INDICATOR.indexOf('if (documentId) {'), INDICATOR.indexOf('if (earlierSystem) {'))
+    expect(attached.match(/\{!compact && t\('attached_label'\)\}/g)).toHaveLength(2)
+    expect(attached).not.toMatch(/^\s*\{t\('attached_label'\)\}/m)
+    expect(attached.match(/aria-label=\{t\('attached_aria'\)\}/g)).toHaveLength(2)
+    expect(attached.match(/title=\{t\('attached_title'\)\}/g)).toHaveLength(2)
+  })
+
+  it('is used on the phone line only: the marker beside the title keeps its label', () => {
+    expect(CARD.match(/<TransactionAttachmentIndicator [^>]*compact/g)).toHaveLength(1)
   })
 })

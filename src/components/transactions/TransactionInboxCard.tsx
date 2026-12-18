@@ -540,7 +540,7 @@ export default function TransactionInboxCard({
               under the description, as on the rows under Alla. */}
           <span className="row-collapsible flex min-w-0 items-center gap-x-2 text-xs text-muted-foreground sm:hidden">
             {show('date') && <span className="date-figures">{formatDate(transaction.date)}</span>}
-            <TransactionAttachmentIndicator documentId={attachedDocumentId} />
+            <TransactionAttachmentIndicator documentId={attachedDocumentId} compact />
           </span>
         </td>
         {columns.has('category') && (
