@@ -5,6 +5,7 @@ import {
   planCreditSetoff,
   referencedFirst,
   suggestCreditSetoff,
+  suggestReferencedSetoff,
   type CreditSetoffFacts,
 } from '../plan'
 
@@ -165,5 +166,27 @@ describe('referencedFirst', () => {
   it('keeps the order given when it names none, or one not offered', () => {
     expect(referencedFirst(offered, null).map((i) => i.id)).toEqual(['inv-1', 'inv-2'])
     expect(referencedFirst(offered, 'inv-9').map((i) => i.id)).toEqual(['inv-1', 'inv-2'])
+  })
+})
+
+describe('suggestReferencedSetoff', () => {
+  const eligible = [
+    { id: 'inv-1', remaining: 300 },
+    { id: 'inv-2', remaining: 1000 },
+  ]
+
+  it('fills the named invoice first', () => {
+    expect(suggestReferencedSetoff(500, eligible, 'inv-2')).toEqual([{ supplierInvoiceId: 'inv-2', amount: 500 }])
+  })
+
+  it('spreads oldest first when the credit note names none', () => {
+    expect(suggestReferencedSetoff(500, eligible, null)).toEqual([
+      { supplierInvoiceId: 'inv-1', amount: 300 },
+      { supplierInvoiceId: 'inv-2', amount: 200 },
+    ])
+  })
+
+  it('suggests nothing when the named invoice cannot take it now, rather than another invoice', () => {
+    expect(suggestReferencedSetoff(500, eligible, 'inv-blocked')).toEqual([])
   })
 })

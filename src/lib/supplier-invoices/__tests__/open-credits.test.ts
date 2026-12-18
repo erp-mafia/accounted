@@ -43,6 +43,11 @@ describe('openSupplierCreditsBeside', () => {
     expect(await openSupplierCreditsBeside(supabase as never, 'co-1', ['inv-1'])).toEqual([])
   })
 
+  it('leaves out a credit in another currency than kronor, which set-off does not take', async () => {
+    enqueueMany([{ data: [{ supplier_id: 'sup-1' }] }, { data: [credit({ id: 'cre-eur', currency: 'EUR' }), credit()] }])
+    expect((await openSupplierCreditsBeside(supabase as never, 'co-1', ['inv-1'])).map((c) => c.supplier_invoice_id)).toEqual(['cre-1'])
+  })
+
   it('reads nothing when nothing is paid, and no credits when the invoices have no supplier', async () => {
     expect(await openSupplierCreditsBeside(supabase as never, 'co-1', [])).toEqual([])
     expect(supabase.from).not.toHaveBeenCalled()

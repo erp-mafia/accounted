@@ -16,7 +16,7 @@ import { getErrorMessage, getResponseErrorMessage, type ErrorLocale } from '@/li
 import { isIsoDateShaped } from '@/lib/invariants'
 import { formatAmountInput, parseAmountInput, roundOre, sumOre } from '@/lib/money'
 import type { CreditSetoffView } from '@/lib/invoices/supplier-credit-setoff/book'
-import { referencedFirst, suggestCreditSetoff } from '@/lib/invoices/supplier-credit-setoff/plan'
+import { referencedFirst, suggestReferencedSetoff } from '@/lib/invoices/supplier-credit-setoff/plan'
 import { formatCurrency, formatDate } from '@/lib/utils'
 
 /** The route's answer: the set-off view and the invoice the credit note names (lib/supplier-invoices/credit-reference.ts). */
@@ -62,14 +62,13 @@ export function CreditSetoffDialog({
       const { data } = (await res.json()) as { data: SetoffDialogView }
       const eligible = data.invoices.filter((i) => !i.ineligible_reason)
       setView(data)
-      // In the order the rows show them, so the suggestion fills the named invoice first.
-      const offered = referencedFirst(
-        eligible.map((i) => ({ id: i.supplier_invoice_id, remaining: i.remaining_amount })),
-        data.referenced_invoice_id ?? null,
-      )
       setAmounts(
         Object.fromEntries(
-          suggestCreditSetoff(data.credit.remaining_amount, offered).map((a) => [a.supplierInvoiceId, formatAmountInput(a.amount)]),
+          suggestReferencedSetoff(
+            data.credit.remaining_amount,
+            eligible.map((i) => ({ id: i.supplier_invoice_id, remaining: i.remaining_amount })),
+            data.referenced_invoice_id ?? null,
+          ).map((a) => [a.supplierInvoiceId, formatAmountInput(a.amount)]),
         ),
       )
     } catch {
@@ -208,7 +207,9 @@ export function CreditSetoffDialog({
           <ul className="space-y-1 text-xs text-muted-foreground">
             {blocked.map((invoice) => (
               <li key={invoice.supplier_invoice_id}>
-                {labelOf(invoice)}: {t(`setoff_reason_${invoice.ineligible_reason!}`)}
+                {labelOf(invoice)}
+                {invoice.supplier_invoice_id === referencedId ? ' · ' + t('setoff_row_referenced') : ''}:{' '}
+                {t(`setoff_reason_${invoice.ineligible_reason!}`)}
               </li>
             ))}
           </ul>

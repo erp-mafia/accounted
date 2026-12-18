@@ -15,6 +15,7 @@
  * Reads only.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
 import { MATCHABLE_SUPPLIER_INVOICE_STATUSES } from '@/lib/bookkeeping/matchable-statuses'
 import { FULLY_PAID_EPSILON } from '@/lib/bookkeeping/supplier-invoice-rest-status'
 import type { Logger } from '@/lib/logger'
@@ -81,7 +82,8 @@ export async function openSupplierCreditsBeside(
   )
   if (credits.error) throw credits.error
   return credits.data
-    .filter((row) => -Number(row.remaining_amount) > FULLY_PAID_EPSILON)
+    // Set-off takes kronor only: a credit in another currency is not one the notice's button can set off.
+    .filter((row) => isLedgerCurrency(row.currency) && -Number(row.remaining_amount) > FULLY_PAID_EPSILON)
     .sort((a, b) => a.invoice_date.localeCompare(b.invoice_date))
     .slice(0, OPEN_CREDITS_MAX)
     .map((row) => {

@@ -843,7 +843,11 @@ export default function SupplierInvoiceDetailPage() {
   const setoffOnArrival = searchParams.get('action') === 'setoff'
   const setoffOnArrivalHandled = useRef(false)
   useEffect(() => {
-    if (!setoffOnArrival || setoffOnArrivalHandled.current || !invoice || invoice.id !== params.id) return
+    if (!setoffOnArrival) {
+      setoffOnArrivalHandled.current = false
+      return
+    }
+    if (setoffOnArrivalHandled.current || !invoice || invoice.id !== params.id) return
     setoffOnArrivalHandled.current = true
     router.replace(`/supplier-invoices/${invoice.id}`, { scroll: false })
     if (canWrite && isStandaloneSupplierCredit(invoice) && isMatchableSupplierInvoiceStatus(invoice.status)) setIsSetoffOpen(true)

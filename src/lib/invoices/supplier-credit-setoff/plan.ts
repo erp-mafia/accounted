@@ -89,6 +89,22 @@ export function suggestCreditSetoff(
   return allocations
 }
 
+/**
+ * The dialog's opening suggestion: the credit spread over the invoices it can
+ * take part in now, the one the credit note names first. None when the named
+ * invoice cannot take it now (a payment on its way, not booked): spread over
+ * the supplier's other invoices, the credit would be suggested against ones it
+ * does not credit. The person can still fill the amounts in.
+ */
+export function suggestReferencedSetoff(
+  creditLeft: number,
+  eligible: ReadonlyArray<{ id: string; remaining: number }>,
+  referencedId: string | null,
+): CreditSetoffAllocation[] {
+  if (referencedId && !eligible.some((invoice) => invoice.id === referencedId)) return []
+  return suggestCreditSetoff(creditLeft, referencedFirst(eligible, referencedId))
+}
+
 export type CreditSetoffRefusalCode =
   | 'SI_SETOFF_NOT_A_CREDIT'
   | 'SI_SETOFF_OTHER_SUPPLIER'
