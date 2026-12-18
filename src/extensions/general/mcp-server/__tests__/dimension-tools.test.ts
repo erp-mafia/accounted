@@ -550,6 +550,13 @@ describe('resolveDimensionBags', () => {
     expect(supabase.rpc).not.toHaveBeenCalled() // no ensure, no registry reads
   })
 
+  it('answers a failed setting read as the failure, never passing the bags through unresolved', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } }) // company_settings
+
+    await expect(resolveDimensionBags(supabase as never, 'company-1', [{ '6': 'Projekt Alfa' }])).rejects.toMatchObject({ code: '57014' })
+  })
+
   it('resolves names to codes and echoes non-exact resolutions when enabled', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: { dimensions_enabled: true }, error: null }) // company_settings

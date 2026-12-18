@@ -324,11 +324,14 @@ export async function resolveDimensionBags(
   const hasAny = bags.some((b) => b && Object.keys(b).length > 0)
   if (!hasAny) return { bags, resolutions: [] }
 
-  const { data: settings } = await supabase
+  const { data: settings, error: settingsError } = await supabase
     .from('company_settings')
     .select('dimensions_enabled')
     .eq('company_id', companyId)
     .maybeSingle()
+  // An unread setting would pass every bag through as free text, unresolved
+  // against the register, into a staged verifikat.
+  if (settingsError) throw dbError(settingsError, 'Failed to read the dimension setting')
 
   const finalize = (resolved: Array<LineDimensions | undefined>): void => {
     // Whatever path produced the bags, the staged result must satisfy THE bag

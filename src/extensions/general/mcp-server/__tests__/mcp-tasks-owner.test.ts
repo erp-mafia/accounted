@@ -89,7 +89,7 @@ function task(
   }
 }
 
-/** mcp_tasks answering from rows: eq, in and gt narrow, single answers one, update changes what matched. */
+/** mcp_tasks answering from rows: eq, in and gt narrow, single and maybeSingle answer one, update changes what matched. */
 function tasksTable(rows: Row[]): TableMockResolver {
   return (chain) => {
     const matched = rows.filter((row) =>
@@ -107,7 +107,9 @@ function tasksTable(rows: Row[]): TableMockResolver {
       return { data: matched, error: null }
     }
     if (chain.some(({ method }) => method === 'single' || method === 'maybeSingle')) {
-      return matched[0] ? { data: matched[0], error: null } : { data: null, error: { code: 'PGRST116', message: 'no rows' } }
+      if (matched[0]) return { data: matched[0], error: null }
+      // .single() answers no row as an error; .maybeSingle() as null.
+      return chain.some(({ method }) => method === 'single') ? { data: null, error: { code: 'PGRST116', message: 'no rows' } } : { data: null, error: null }
     }
     return { data: matched, error: null }
   }

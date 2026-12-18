@@ -4848,6 +4848,7 @@ interface SieTargetCompany {
  */
 async function readSieTargetCompany(supabase: SupabaseClient, companyId: string): Promise<SieTargetCompany> {
   const { readCompanyOrgNumber } = await import('@/lib/company/org-number')
+  // read-error-ignored: the two names only label the drop card; the org number the import is checked on is read by readCompanyOrgNumber
   const [orgNumber, company, settings] = await Promise.all([
     readCompanyOrgNumber(supabase, companyId),
     supabase.from('companies').select('name').eq('id', companyId).maybeSingle(),
@@ -4885,6 +4886,7 @@ async function findCompaniesWithSieOrgNumber(
       .filter((company) => company.company_id !== currentCompanyId)
     if (reachable.length === 0) return []
     const ids = reachable.map((company) => company.company_id)
+    // read-error-ignored: a hint naming where the file may belong; a failed read names nothing, as a thrown one does
     const [companies, settings] = await Promise.all([
       supabase.from('companies').select('id, org_number').in('id', ids),
       supabase.from('company_settings').select('company_id, org_number').in('company_id', ids),
@@ -6457,12 +6459,14 @@ async function approveOneOperation(params: {
   // its outcome rather than a bare conflict an agent could read as "try
   // staging it again".
   if (result.status === 'failed' && result.http_status === 409 && !result.operation_status) {
-    const { data: current } = await supabase
+    // A failed read answers the conflict as it came, logged: never a new stop here.
+    const { data: current, error: currentError } = await supabase
       .from('pending_operations')
       .select('*')
       .eq('id', operationId)
       .eq('company_id', companyId)
       .maybeSingle()
+    if (currentError) log.warn('approval conflict: the settled operation could not be read', { operationId, error: currentError.message })
     const settledMeanwhile = current ? settledApprovalOutcome(current as PendingOperation) : null
     if (settledMeanwhile) return settledMeanwhile
   }
@@ -7041,6 +7045,7 @@ export const tools: McpTool[] = [
         try {
           const byra = await getByraMembership(supabase, userId)
           if (byra) {
+            // read-error-ignored: team ids only group the listing and count the byrå's clients; access is decided elsewhere
             const { data: teamRows } = await supabase
               .from('companies')
               .select('id, team_id')
@@ -7063,6 +7068,7 @@ export const tools: McpTool[] = [
       const lastUsed = new Map<string, string>()
       if (companyIds.length > 1) {
         try {
+          // read-error-ignored: recency only orders the list, as the comment above says
           const { data: recent } = await supabase
             .from('event_log')
             .select('company_id, created_at')
@@ -9485,6 +9491,7 @@ export const tools: McpTool[] = [
         ? readRecentRefusals(supabase, companyId)
         : Promise.resolve([])
 
+      // read-error-ignored: the name, identity and settings fields read null when unread (vat_registered null, not false), never a wrong value; the tools read the settings again before any write
       const [profile, remembered, userRes, companyRes, settingsRes, dimensionsRes, bankSyncRes] = await Promise.all([
         // The profile's items with the company-form items its records call
         // for (Fåmansbolag from the aktiebok). Throws when a read fails.
@@ -13723,9 +13730,12 @@ export const tools: McpTool[] = [
       const isCreditNote = isCreditNoteDocument(invoice)
       if (isCreditNote) {
         const original = await readCreditNoteEmailOriginal(supabase, companyId, invoice)
-        const method = original
-          ? (await supabase.from('company_settings').select('accounting_method').eq('company_id', companyId).maybeSingle()).data
-          : null
+        let method: unknown = null
+        if (original) {
+          const methodRead = await supabase.from('company_settings').select('accounting_method').eq('company_id', companyId).maybeSingle()
+          if (methodRead.error) throw dbError(methodRead.error)
+          method = methodRead.data
+        }
         const refusedCredit = creditNoteEmailRefusal(invoice, original, (method as { accounting_method?: string } | null)?.accounting_method)
         if (refusedCredit) throw registryError(refusedCredit)
       } else {
@@ -13917,11 +13927,13 @@ export const tools: McpTool[] = [
       }
       if (issues.length > 0) throw fieldValidationError('gnubok_bulk_send_invoices', issues)
 
-      const { data: settings } = await supabase
+      // Unread settings would title the batch "Skicka" for drafts the approval books.
+      const { data: settings, error: settingsError } = await supabase
         .from('company_settings')
         .select('accounting_method, defer_invoice_booking')
         .eq('company_id', companyId)
         .maybeSingle()
+      if (settingsError) throw dbError(settingsError)
       // Per draft, by the issue step's rule: under kontantmetoden only an EU
       // sale books at issue (customerInvoiceBookingMoment).
       const postsOnIssue = (invoice: Invoice): boolean =>
@@ -15286,13 +15298,16 @@ export const tools: McpTool[] = [
         throw codedRefusal('TX_CATEGORIZE_TX_NOT_FOUND', 'No transactions found in this company for transaction_ids: gnubok_list_uncategorized_transactions lists them.')
       }
 
-      // Fetch mapping rules
-      const { data: mappingRules } = await supabase
+      // Fetch mapping rules. A failed read stops the tool: without the rules
+      // a row would come back under no_signal_transaction_ids, which tells the
+      // agent no source matched.
+      const { data: mappingRules, error: mappingRulesError } = await supabase
         .from('mapping_rules')
         .select('*')
         .or(`company_id.eq.${companyId},company_id.is.null`)
         .eq('is_active', true)
         .order('priority', { ascending: false })
+      if (mappingRulesError) throw dbError(mappingRulesError)
 
       // Without the company's auto-learned rows where they are not read, and
       // beside its switched-off counterparty rules, read when a learned row is
@@ -15317,7 +15332,7 @@ export const tools: McpTool[] = [
       // is read with each row, not filtered on, so its cost stays with the
       // 200 rows fetched; buildMerchantHistory counts no tag whose verifikat
       // is gone (crm#1920).
-      const { data: historicalTxns } = await supabase
+      const { data: historicalTxns, error: historyError } = await supabase
         .from('transactions')
         .select('category, merchant_name, description, original_description, is_booked')
         .eq('company_id', companyId)
@@ -15326,6 +15341,7 @@ export const tools: McpTool[] = [
         .neq('category', 'private')
         .order('date', { ascending: false })
         .limit(200)
+      if (historyError) throw dbError(historyError)
 
       const merchantHistory = buildMerchantHistory(historicalTxns ?? [])
 
@@ -15378,7 +15394,8 @@ export const tools: McpTool[] = [
       // The same proposals the app shows a person, with the arguments this
       // agent books them with: one recommendation, the same evidence, the
       // same booking (lib/transactions/propose.ts, lib/bookkeeping/proposal.ts).
-      const { data: companyRow } = await supabase.from('companies').select('entity_type').eq('id', companyId).maybeSingle()
+      const { data: companyRow, error: companyError } = await supabase.from('companies').select('entity_type').eq('id', companyId).maybeSingle()
+      if (companyError) throw dbError(companyError)
       const entityType = (companyRow?.entity_type as EntityType | undefined) ?? undefined
       const { proposals: proposed, direct_booking, precedent_lines } = await proposeForTransactions(
         supabase,
@@ -17680,11 +17697,12 @@ export const tools: McpTool[] = [
       // total. preview_data carries only aggregate counts + sum: no per-item
       // PII (GDPR Art.25), same rationale as gnubok_bulk_book_transactions.
       const txIds = bookable.map((it) => it.matched_transaction_id as string)
-      const { data: txs } = await supabase
+      const { data: txs, error: txsError } = await supabase
         .from('transactions')
         .select('id, date, amount, currency, amount_sek, exchange_rate')
         .in('id', txIds)
         .eq('company_id', companyId)
+      if (txsError) throw dbError(txsError)
       const txDates = (txs ?? []).map((t) => t.date as string).filter(Boolean).sort()
       const earliestDate = txDates[0]
       const totalSek = (txs ?? []).reduce((s, t) => {
@@ -19317,12 +19335,13 @@ export const tools: McpTool[] = [
       // A skattekonto kept outside the books is never booked from.
       await assertSkattekontoInBooks(supabase, companyId)
 
-      const { data: row } = await supabase
+      const { data: row, error: rowError } = await supabase
         .from('skattekonto_transactions')
         .select('id, transaktionsdatum, transaktionstext, belopp_skatteverket, status, is_ignored, journal_entry_id')
         .eq('id', transactionId)
         .eq('company_id', companyId)
         .maybeSingle()
+      if (rowError) throw dbError(rowError)
       if (!row) throw codedRefusal('NOT_FOUND', 'Skattekonto-transaktionen hittades inte.')
       const tx = row as SkattekontoStageRow
 
@@ -19527,11 +19546,13 @@ export const tools: McpTool[] = [
       // A skattekonto kept outside the books is never booked from.
       await assertSkattekontoInBooks(supabase, companyId)
 
-      const { data: rows } = await supabase
+      const { data: rows, error: rowsError } = await supabase
         .from('skattekonto_transactions')
         .select('id, transaktionsdatum, transaktionstext, belopp_skatteverket, status, is_ignored, journal_entry_id')
         .in('id', ids)
         .eq('company_id', companyId)
+      // Unread rows would be skipped as not found.
+      if (rowsError) throw dbError(rowsError)
       const found = (rows ?? []) as SkattekontoStageRow[]
 
       const foundIds = new Set(found.map((r) => r.id))
@@ -20543,11 +20564,13 @@ export const tools: McpTool[] = [
         const extractedOrg = supplierIdentity.orgNumber
 
         const CANDIDATE_POOL_CAP = 500
-        const { data: companySuppliers } = await supabase
+        // An unread list would answer "no similar supplier exists, create it".
+        const { data: companySuppliers, error: suppliersError } = await supabase
           .from('suppliers')
           .select('id, name, org_number, vat_number')
           .eq('company_id', companyId)
           .limit(CANDIDATE_POOL_CAP)
+        if (suppliersError) throw dbError(suppliersError)
 
         const candidates = findSupplierCandidates(
           (companySuppliers ?? []) as SupplierRow[],
@@ -23171,7 +23194,7 @@ export const tools: McpTool[] = [
         run = data as Record<string, unknown>
       }
       const id = run.id as string
-      const { data: employees } = await supabase
+      const { data: employees, error: employeesError } = await supabase
         .from('salary_run_employees')
         // The embed deliberately excludes personnummer_last4: the mask plus
         // last4 reconstructs the full personnummer (see maskEmployeeForResponse).
@@ -23180,6 +23203,8 @@ export const tools: McpTool[] = [
         // books with.
         .select('*, employee:employees(first_name, last_name, personnummer, f_skatt_status, personnel_category)')
         .eq('salary_run_id', id)
+      // Unread rows would answer a run with no employees and zero totals.
+      if (employeesError) throw dbError(employeesError)
       const rows = (employees || []) as Array<Record<string, unknown> & EffectiveFiguresInput>
       // total_* and per-employee amounts are the stored (calculated) values;
       // `effective` applies the review-step overrides exactly as the booking,
@@ -23314,11 +23339,12 @@ export const tools: McpTool[] = [
       // Preview: count active employees and surface base monthly salaries so
       // the approver knows what would be seeded. No writes here: the commit
       // path re-runs createSalaryRunWithEmployees atomically.
-      const { count: activeCount } = await supabase
+      const { count: activeCount, error: activeCountError } = await supabase
         .from('employees')
         .select('id', { count: 'exact', head: true })
         .eq('company_id', companyId)
         .eq('is_active', true)
+      if (activeCountError) throw dbError(activeCountError)
       // An extra run is seeded with the active employees no other run of
       // its period or payout month has (lib/salary/extra-runs.ts).
       let employeeCount = activeCount
@@ -24066,13 +24092,15 @@ export const tools: McpTool[] = [
         // Local cached submission state (extension_data key agi_submission_${period}),
         // falling back to the receipt on agi_declarations once the kvittens
         // reconciliation has deleted that cache (same read as GET /agi/status).
-        const { data: localRow } = await supabase
+        // An unread record would answer "not filed" for a filed AGI.
+        const { data: localRow, error: localError } = await supabase
           .from('extension_data')
           .select('value')
           .eq('company_id', companyId)
           .eq('extension_id', 'skatteverket')
           .eq('key', `agi_submission_${period}`)
           .maybeSingle()
+        if (localError) throw dbError(localError)
         const periodRecord: AgiSubmissionState | null = await readAgiSubmissionStatus(
           supabase, companyId, period, localRow?.value ?? null,
         )
@@ -24511,12 +24539,14 @@ export const tools: McpTool[] = [
       }
       const merged = preflight.data
 
-      const { data: run } = await supabase
+      // The payment date is what the period check at staging is made on.
+      const { data: run, error: runError } = await supabase
         .from('salary_runs')
         .select('payment_date')
         .eq('id', salary_run_id)
         .eq('company_id', companyId)
         .maybeSingle()
+      if (runError) throw dbError(runError)
 
       return stage({
         supabase,
@@ -24600,7 +24630,8 @@ export const tools: McpTool[] = [
         throw serviceRefusal('Cannot set run salary', preflight)
       }
 
-      const [{ data: run }, { data: emp }] = await Promise.all([
+      // read-error-ignored: the employee's name only labels the title; it falls back to the employee id
+      const [{ data: run, error: runError }, { data: emp }] = await Promise.all([
         supabase
           .from('salary_runs')
           .select('payment_date, period_year, period_month')
@@ -24614,6 +24645,8 @@ export const tools: McpTool[] = [
           .eq('company_id', companyId)
           .maybeSingle(),
       ])
+      // The payment date is what the period check at staging is made on.
+      if (runError) throw dbError(runError)
       const employeeName = emp ? `${emp.first_name} ${emp.last_name}` : employee_id
 
       const title = hasHours
@@ -24822,6 +24855,7 @@ export const tools: McpTool[] = [
         throw serviceRefusal('Cannot register absence', preflight)
       }
 
+      // read-error-ignored: the employee's name only labels the title; it falls back to the employee id
       const { data: emp } = await supabase
         .from('employees')
         .select('first_name, last_name')
@@ -24939,6 +24973,7 @@ export const tools: McpTool[] = [
         throw new Error('No registered absence days in that range: nothing to delete')
       }
 
+      // read-error-ignored: the employee's name only labels the title; it falls back to the employee id
       const { data: emp } = await supabase
         .from('employees')
         .select('first_name, last_name')
@@ -25786,13 +25821,14 @@ export const tools: McpTool[] = [
       if (txError || !tx) throw codedRefusal('NOT_FOUND', 'Transaction not found')
       if (!tx.journal_entry_id) throw new Error('Transaction has no journal entry to reverse')
 
-      const { data: entry } = await supabase
+      const { data: entry, error: entryError } = await supabase
         .from('journal_entries')
         .select('id, voucher_number, voucher_series, status')
         .eq('id', tx.journal_entry_id)
         .eq('company_id', companyId)
-        .single()
+        .maybeSingle()
 
+      if (entryError) throw dbError(entryError)
       if (!entry || entry.status !== 'posted') {
         throw new Error('Linked journal entry is not posted: nothing to reverse')
       }
@@ -26067,12 +26103,13 @@ export const tools: McpTool[] = [
       }
       const excludeYearEndClosing = args.exclude_year_end_closing === true
 
-      const { data: company } = await supabase
+      const { data: company, error: companyError } = await supabase
         .from('company_settings')
         .select('company_name, org_number')
         .eq('company_id', companyId)
-        .single()
+        .maybeSingle()
 
+      if (companyError) throw dbError(companyError)
       if (!company) throw codedRefusal('SIE_EXPORT_COMPANY_NOT_FOUND', 'Company settings not found')
 
       const sieContent = await generateSIEExport(supabase, companyId, {
@@ -27061,7 +27098,7 @@ export const tools: McpTool[] = [
       // capped: draft_count stays the total.
       let drafts: Array<Record<string, unknown>> = []
       if (validation.draftCount > 0) {
-        const { data: draftRows } = await supabase
+        const { data: draftRows, error: draftError } = await supabase
           .from('journal_entries')
           .select('id, voucher_series, entry_date, description, source_type, created_at')
           .eq('company_id', companyId)
@@ -27069,6 +27106,7 @@ export const tools: McpTool[] = [
           .eq('status', 'draft')
           .order('created_at', { ascending: true })
           .limit(YEAR_END_READINESS_DRAFT_LIMIT)
+        if (draftError) throw dbError(draftError)
         drafts = ((draftRows ?? []) as Array<Record<string, unknown>>).map((d) => ({
           journal_entry_id: d.id,
           voucher_series: d.voucher_series,
@@ -27317,11 +27355,12 @@ export const tools: McpTool[] = [
       const fiscalPeriodId = args.fiscal_period_id as string
       if (!fiscalPeriodId) throw badArgument('fiscal_period_id', 'fiscal_period_id is required')
 
-      const { data: period } = await supabase
+      const { data: period, error: periodError } = await supabase
         .from('fiscal_periods')
         .select('id, name, period_start, period_end, is_closed, locked_at')
-        .eq('id', fiscalPeriodId).eq('company_id', companyId).single()
+        .eq('id', fiscalPeriodId).eq('company_id', companyId).maybeSingle()
 
+      if (periodError) throw dbError(periodError)
       if (!period) throw periodNotFound()
       if (period.is_closed) throw codedRefusal('PERIOD_ALREADY_CLOSED', 'Period is already closed')
       // The closing entry posts INTO the period and the service locks it
@@ -27450,6 +27489,8 @@ export const tools: McpTool[] = [
       // Resolve human-readable period names so the approver doesn't see two raw
       // UUIDs in the staged-ops list. Both lookups are scoped to the company so
       // a mis-typed UUID from another tenant just yields a thin (but safe) title.
+      // read-error-ignored: the closed year's name only labels the staged title and preview; it falls back to the id
+      // read-error-ignored: the next year's name only labels the staged title and preview; it falls back to the id
       const [{ data: closed }, { data: next }] = await Promise.all([
         supabase.from('fiscal_periods').select('name, period_end').eq('id', closedId).eq('company_id', companyId).maybeSingle(),
         supabase.from('fiscal_periods').select('name, period_start').eq('id', nextId).eq('company_id', companyId).maybeSingle(),
@@ -27701,10 +27742,11 @@ export const tools: McpTool[] = [
       const id = args.supplier_invoice_id as string
       if (!id) throw badArgument('supplier_invoice_id', 'supplier_invoice_id is required')
 
-      const { data: inv } = await supabase
+      const { data: inv, error: invError } = await supabase
         .from('supplier_invoices')
         .select('id, arrival_number, supplier_invoice_number, invoice_date, total, total_sek, exchange_rate, currency, status, approved_at, supplier:suppliers(name)')
-        .eq('id', id).eq('company_id', companyId).single()
+        .eq('id', id).eq('company_id', companyId).maybeSingle()
+      if (invError) throw dbError(invError)
       if (!inv) throw codedRefusal('SI_NOT_FOUND', 'Supplier invoice not found')
       // 'overdue' is approvable: the daily cron puts unbooked invoices there
       // just by aging (#1206). approved_at is the durable attest marker.
@@ -27871,10 +27913,11 @@ export const tools: McpTool[] = [
             : null
       if (part && toOrder) throw badArgument('target', 'percent and amount invoice a part of a quote; a kundorder takes the whole quote')
 
-      const { data: inv } = await supabase
+      const { data: inv, error: invError } = await supabase
         .from('invoices')
         .select('id, invoice_number, document_type, status, quote_status, subtotal, total, currency, customer:customers(name)')
-        .eq('id', id).eq('company_id', companyId).single()
+        .eq('id', id).eq('company_id', companyId).maybeSingle()
+      if (invError) throw dbError(invError)
       if (!inv) throw registryError('INVOICE_NOT_FOUND')
       const isQuote = inv.document_type === 'quote'
       // Same pre-checks as convertToInvoice / convertToSalesOrder (the commit
@@ -28130,11 +28173,11 @@ export const tools: McpTool[] = [
       // The booked-ness fields decide whether approval will post a verifikat:
       // the preview must say which, so the agent never promises "nothing is
       // booked" for a paid kontantmetod invoice (issue #2552).
-      const [{ data: inv }, settingsRead] = await Promise.all([
+      const [{ data: inv, error: invError }, settingsRead] = await Promise.all([
         supabase
           .from('invoices')
           .select('id, invoice_number, external_invoice_number, document_type, status, invoice_date, total, currency, credited_invoice_id, deduction_total, deduction_reclaimed_total, journal_entry_id, paid_at, paid_amount, customer:customers(name), credit_notes:invoices!credited_invoice_id(id, status, creation_complete, total, deduction_total)')
-          .eq('id', id).eq('company_id', companyId).single(),
+          .eq('id', id).eq('company_id', companyId).maybeSingle(),
         supabase
           .from('company_settings')
           .select('accounting_method, defer_invoice_booking')
@@ -28143,6 +28186,7 @@ export const tools: McpTool[] = [
       ])
       const settings = settingsRead.data
 
+      if (invError) throw dbError(invError)
       if (!inv) throw codedRefusal('NOT_FOUND', 'Invoice not found')
       // The guard list every credit door runs: a credit note cannot be
       // credited (that would reverse the same sale twice).
@@ -28700,11 +28744,12 @@ export const tools: McpTool[] = [
       const invoiceId = args.invoice_id as string
       if (!invoiceId) throw badArgument('invoice_id', 'invoice_id is required. Use gnubok_list_invoices to find IDs.')
 
-      const { data: inv } = await supabase
+      const { data: inv, error: invError } = await supabase
         .from('invoices')
         .select('id, invoice_number, status, total, currency, customer:customers(name)')
-        .eq('id', invoiceId).eq('company_id', companyId).single()
+        .eq('id', invoiceId).eq('company_id', companyId).maybeSingle()
 
+      if (invError) throw dbError(invError)
       if (!inv) throw codedRefusal('NOT_FOUND', 'Invoice not found')
       if (inv.status !== 'draft') {
         throw new Error(
@@ -29645,11 +29690,13 @@ export const tools: McpTool[] = [
       // deliberately deactivated (the backfill never resurrects those), are
       // rejected here.
       const accountNumbers = [...new Set(bookedLines.map((l) => l.account_number))]
-      const { data: accounts } = await supabase
+      // An unread chart would pass deactivated accounts and seed every number as new.
+      const { data: accounts, error: accountsError } = await supabase
         .from('chart_of_accounts')
         .select('account_number, account_name, is_active')
         .eq('company_id', companyId)
         .in('account_number', accountNumbers)
+      if (accountsError) throw dbError(accountsError)
       const accountInfo = new Map<string, { name: string; active: boolean }>()
       for (const a of accounts || []) {
         accountInfo.set(a.account_number as string, {
@@ -30549,12 +30596,13 @@ export const tools: McpTool[] = [
       if (!fiscalPeriodId) throw badArgument('fiscal_period_id', 'fiscal_period_id is required')
       const assetIds = Array.isArray(args.asset_ids) ? (args.asset_ids as string[]) : undefined
 
-      const { data: period } = await supabase
+      const { data: period, error: periodError } = await supabase
         .from('fiscal_periods')
         .select('id, name, period_end, is_closed, locked_at, closing_entry_id')
         .eq('id', fiscalPeriodId)
         .eq('company_id', companyId)
-        .single()
+        .maybeSingle()
+      if (periodError) throw dbError(periodError)
       if (!period) throw periodNotFound()
       if (period.is_closed || period.closing_entry_id || period.locked_at) {
         throw new Error('Period is locked or closed')
@@ -34880,12 +34928,23 @@ async function handleMcpMessage(request: Request, parsed: ParsedMcpBody): Promis
         return NextResponse.json(jsonRpcError(id ?? null, -32602, 'taskId is required'))
       }
       // Only the connection that created the task polls it (readOwnMcpTask):
-      // its key, within the pin or allowlist it has now.
-      const taskRow = await readOwnMcpTask(supabase, taskId, {
-        userId,
-        apiKeyId,
-        companies: effectiveCompanyRestriction(actor),
-      })
+      // its key, within the pin or allowlist it has now. A read that failed
+      // is answered as an internal error, never as "not found": the call may
+      // still be running or done, and running it again would do it twice.
+      let taskRow: Awaited<ReturnType<typeof readOwnMcpTask>>
+      try {
+        taskRow = await readOwnMcpTask(supabase, taskId, {
+          userId,
+          apiKeyId,
+          companies: effectiveCompanyRestriction(actor),
+        })
+      } catch (err) {
+        log.error('tasks/get: the task could not be read', toError(err), { taskId })
+        return NextResponse.json(
+          jsonRpcError(id ?? null, -32603, `Task "${taskId}" could not be read just now. Poll it again; do not repeat the call.`),
+          { status: 500 },
+        )
+      }
       if (!taskRow) {
         return NextResponse.json(jsonRpcError(id ?? null, -32602, `Task not found: "${taskId}"`))
       }
@@ -34912,11 +34971,19 @@ async function handleMcpMessage(request: Request, parsed: ParsedMcpBody): Promis
       // execution is not interrupted, and its late completion becomes a
       // no-op against the now-terminal row. Only the connection that created
       // the task cancels it, as tasks/get reads it.
-      await cancelOwnMcpTask(supabase, taskId, {
-        userId,
-        apiKeyId,
-        companies: effectiveCompanyRestriction(actor),
-      })
+      try {
+        await cancelOwnMcpTask(supabase, taskId, {
+          userId,
+          apiKeyId,
+          companies: effectiveCompanyRestriction(actor),
+        })
+      } catch (err) {
+        log.error('tasks/cancel: the task could not be read', toError(err), { taskId })
+        return NextResponse.json(
+          jsonRpcError(id ?? null, -32603, `Task "${taskId}" could not be read just now, so it was not cancelled. Try again.`),
+          { status: 500 },
+        )
+      }
       return NextResponse.json(jsonRpc(id ?? null, { resultType: 'complete' }))
     }
 
