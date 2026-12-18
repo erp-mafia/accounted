@@ -34,7 +34,7 @@ import { isMissingColumnError } from '@/lib/pending-operations/agent-reason'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { consentCovers, readOpenConsentsByCompany } from '@/lib/usage/consent'
 import { USAGE_PRICES } from '@/lib/usage/kinds'
-import type { PeppolAccessRow } from './peppol-access'
+import { peppolIncludedInPlan, type PeppolAccessRow } from './peppol-access'
 import { describePeppolParticipantEligibility, describePeppolReceivingEligibility } from './peppol-registration'
 
 /** Transmissions a paying company may send per calendar month (Europe/Stockholm). */
@@ -223,9 +223,9 @@ export async function applyPeppolPlanRule(args: {
   const paidRequests = rows.filter((row) => row.status === 'requested' && paid.has(row.company_id))
   const addonOpen = await peppolAddonOpenCompanyIds(
     service,
-    paidRequests.filter((row) => !row.included_in_plan).map((row) => row.company_id),
+    paidRequests.filter((row) => !peppolIncludedInPlan(row)).map((row) => row.company_id),
   )
-  const waiting = paidRequests.filter((row) => row.included_in_plan || addonOpen.has(row.company_id))
+  const waiting = paidRequests.filter((row) => peppolIncludedInPlan(row) || addonOpen.has(row.company_id))
   const lapsed = rows.filter((row) => row.status === 'enabled' && !paid.has(row.company_id))
   const participants = waiting.length > 0
     ? await participantCompanyIds(service, waiting.map((row) => row.company_id))
