@@ -6,6 +6,7 @@ import { CAPABILITY } from '@/lib/entitlements/keys'
 import { huntCompany } from '@/lib/receipt-hunt/hunt'
 import { checkRateLimit, getRedis } from '@/lib/auth/rate-limit-http'
 import { withAiDeadline } from '@/lib/ai/call-limit'
+import type { Logger } from '@/lib/logger'
 
 /**
  * A run of the hunt that a person asked for.
@@ -86,12 +87,13 @@ function leaseKey(companyId: string): string {
  * and the per-pass bounds above remain the only limit, as before. A Redis
  * error does not refuse the press either: the lease guards cost, not access.
  */
-async function claimPassSlot(companyId: string, runId: string): Promise<boolean> {
+async function claimPassSlot(companyId: string, runId: string, log: Logger): Promise<boolean> {
   const redis = getRedis()
   if (!redis) return true
   try {
     return (await redis.set(leaseKey(companyId), runId, { nx: true, px: LEASE_MS })) === 'OK'
-  } catch {
+  } catch (err) {
+    log.warn('receipt hunt lease not claimed; the pass runs without it', { companyId, err })
     return true
   }
 }
@@ -131,7 +133,7 @@ export const POST = withRouteContext('receipt_hunt.run', async (_request, ctx) =
   // One pass at a time per company: the page runs passes one after another,
   // so a second pass in flight is a duplicate press, another tab, or a
   // script, and running both would double the mail reads and the AI spend.
-  if (!(await claimPassSlot(companyId, runId))) {
+  if (!(await claimPassSlot(companyId, runId, log))) {
     return NextResponse.json(
       {
         error: 'Kvittojakten letar redan i det här företaget. Vänta tills den är klar.',

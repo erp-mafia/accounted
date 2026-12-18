@@ -25,6 +25,7 @@ export const POST = withRouteContext<{ params: Promise<{ accountKey: string; sig
       const text = await request.text()
       body = text ? JSON.parse(text) : {}
     } catch {
+      // A body that cannot be read as JSON is the caller's error: answered as a 400.
       return NextResponse.json({ error: 'Ogiltig JSON' }, { status: 400 })
     }
     const parsed = ReopenBodySchema.safeParse(body)

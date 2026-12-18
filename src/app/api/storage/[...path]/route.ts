@@ -168,6 +168,8 @@ function fileNameFromObjectPath(objectPath: string): string {
   try {
     return decodeURIComponent(last) || 'download'
   } catch {
+    // A malformed escape: the raw segment still names the file, it is only a
+    // download name.
     return last || 'download'
   }
 }

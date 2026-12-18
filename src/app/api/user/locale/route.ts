@@ -20,6 +20,7 @@ export async function POST(request: Request) {
   try {
     body = await request.json()
   } catch {
+    // A body that cannot be read as JSON is the caller's error: answered as a 400.
     return NextResponse.json({ error: 'Invalid JSON body' }, { status: 400 })
   }
 

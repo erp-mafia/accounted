@@ -53,6 +53,7 @@ export const POST = withRouteContext(
       try {
         columnOverrides = JSON.parse(columnOverridesRaw)
       } catch {
+        // Column overrides that are not JSON are the caller's error: answered as a 400.
         return errorResponseFromCode('OB_INVALID_COLUMN_OVERRIDES', opLog, { requestId })
       }
     }
