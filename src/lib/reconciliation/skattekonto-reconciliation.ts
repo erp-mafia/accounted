@@ -1478,23 +1478,33 @@ export interface SkattekontoBalanceRow {
 }
 
 /**
- * The skattekonto rows not booked yet, through `today`: the open rows (skattekonto-open-rows.ts)
- * and the upcoming charges no verifikat holds (the caller keeps the ones already due). Throws on
- * a failed read.
+ * The skattekonto rows not booked yet, dated from `openingDate` (the account's latest IB; null:
+ * none) through `today`: the open rows (skattekonto-open-rows.ts) and the upcoming charges no
+ * verifikat holds that are due by `today` (forfallodatum, else the transaction day). Each read
+ * takes at most `maxRows` rows. Throws on a failed read and when a read holds more than
+ * `maxRows`: a balance that silently left rows out would be wrong without a sign.
  */
 export async function readUnbookedSkattekontoRows(
   supabase: SupabaseClient,
   companyId: string,
   today: string,
+  options: { openingDate: string | null; maxRows: number },
 ): Promise<{ open: SkattekontoBalanceRow[]; upcoming: SkattekontoBalanceRow[] }> {
+  const { openingDate, maxRows } = options
   const open = await fetchAllRows<SkattekontoBalanceRow>(
     ({ from, to }) =>
-      whereSkattekontoRowOpen(supabase.from('skattekonto_transactions').select('id, transaktionsdatum, forfallodatum, belopp_skatteverket').eq('company_id', companyId), null)
+      whereSkattekontoRowOpen(
+        supabase.from('skattekonto_transactions').select('id, transaktionsdatum, forfallodatum, belopp_skatteverket').eq('company_id', companyId),
+        openingDate,
+      )
         .lte('transaktionsdatum', today)
         .order('id', { ascending: true })
         .range(from, to),
-    { dedupeBy: (r) => r.id },
+    { dedupeBy: (r) => r.id, maxRows: maxRows + 1 },
   )
+  if (open.length > maxRows) throw new Error(`more than ${maxRows} open skattekonto rows`)
+  // Due on (forfallodatum, else the transaction day) within [openingDate, today].
+  const dueWindow = (column: string) => (openingDate ? `${column}.gte.${openingDate},` : '') + `${column}.lte.${today}`
   const upcoming = await fetchAllRows<SkattekontoBalanceRow>(
     ({ from, to }) =>
       supabase
@@ -1504,9 +1514,11 @@ export async function readUnbookedSkattekontoRows(
         .eq('status', 'upcoming')
         .is('journal_entry_id', null)
         .eq('is_ignored', false)
+        .or(`and(${dueWindow('forfallodatum')}),and(forfallodatum.is.null,${dueWindow('transaktionsdatum')})`)
         .order('id', { ascending: true })
         .range(from, to),
-    { dedupeBy: (r) => r.id },
+    { dedupeBy: (r) => r.id, maxRows: maxRows + 1 },
   )
+  if (upcoming.length > maxRows) throw new Error(`more than ${maxRows} upcoming skattekonto rows`)
   return { open, upcoming }
 }

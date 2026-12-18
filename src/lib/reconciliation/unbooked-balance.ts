@@ -248,8 +248,15 @@ export async function readUnbookedMovements(
   if (bankRows.length > UNBOOKED_READ_MAX_ROWS) throw new Error(`more than ${UNBOOKED_READ_MAX_ROWS} open bank rows`)
   const skattekontoRows: OpenSkattekontoRowForBalance[] = []
   const bookedSkattekontoRows: OpenSkattekontoRowForBalance[] = []
+  const floors = new Map<string, string | null>()
   if (skattekontoAccount) {
-    const read = await readUnbookedSkattekontoRows(supabase, companyId, today)
+    // The skattekonto's IB bounds its reads from below: an older row is history the IB holds.
+    const skattekontoFloor = (await findOpeningBalanceFloor(supabase, companyId, skattekontoAccount, today))?.date ?? null
+    floors.set(skattekontoAccount, skattekontoFloor)
+    const read = await readUnbookedSkattekontoRows(supabase, companyId, today, {
+      openingDate: skattekontoFloor,
+      maxRows: UNBOOKED_READ_MAX_ROWS,
+    })
     skattekontoRows.push(...read.open, ...drawnUpcomingCharges(read.upcoming, today))
 
     // The deposits a verifikat holds that an open payment to Skatteverket can pair with: each
@@ -296,12 +303,8 @@ export async function readUnbookedMovements(
     const ledger = cashAccountId ? ledgerOf.get(cashAccountId) : row.ledger_account
     if (ledger) touched.add(ledger)
   }
-  if (skattekontoAccount && (skattekontoRows.length > 0 || bankRows.some((r) => Number(r.amount) < 0))) {
-    touched.add(skattekontoAccount)
-  }
-  const floors = new Map<string, string | null>()
   await Promise.all(
-    [...touched].map(async (account) => {
+    [...touched].filter((account) => !floors.has(account)).map(async (account) => {
       floors.set(account, (await findOpeningBalanceFloor(supabase, companyId, account, today))?.date ?? null)
     }),
   )

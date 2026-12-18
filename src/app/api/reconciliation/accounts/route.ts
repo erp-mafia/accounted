@@ -16,7 +16,8 @@ const RATE_LIMIT = { maxRequests: 60, windowMs: 60_000 }
  * The balance including unbooked rows pages every open bank and skattekonto row (capped in
  * lib/reconciliation/unbooked-balance.ts). Konton asks for it on load and on a change; a person
  * needs a handful a minute. Past the limit the list comes without it: two balances, never an error.
- * A limiter that cannot answer (store error) fails open, as checkRateLimit does without Redis.
+ * A limiter that cannot answer (store error) fails closed for it: the list still comes, without
+ * the balance, so a broken store never lets the scans through unlimited.
  */
 const RATE_LIMIT_UNBOOKED = { maxRequests: 30, windowMs: 60 * 1000 }
 
@@ -55,7 +56,8 @@ export const GET = withRouteContext(
           await checkRateLimit({ prefix: 'reconciliation:unbooked', identifier: `${companyId}:${user.id}`, ...RATE_LIMIT_UNBOOKED })
         ).ok
       } catch (err) {
-        log.warn('unbooked-balance rate limit check failed; allowing the request', {
+        includeUnbooked = false
+        log.warn('unbooked-balance rate limit check failed; listing without the balance including unbooked rows', {
           error: err instanceof Error ? err.message : String(err),
         })
       }

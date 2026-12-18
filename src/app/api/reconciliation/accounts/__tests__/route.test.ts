@@ -164,13 +164,14 @@ describe('dashboard reconciliation routes', () => {
     expect(listAccountsMock).toHaveBeenCalledWith(supabase, 'company-1', expect.objectContaining({ includeUnbooked: false }))
   })
 
-  it('include_unbooked: a limiter store error fails open instead of failing the list', async () => {
+  it('include_unbooked: a limiter store error omits the balance (never fails open) and still serves the list', async () => {
     unbookedLimiter(() => Promise.reject(new Error('redis unavailable')))
     const res = await listGET(createMockRequest('/api/reconciliation/accounts?include_unbooked=true'), { params: Promise.resolve({}) })
     expect(res.status).toBe(200)
     const { body } = await parseJsonResponse<{ data: { accounts: unknown[] } }>(res)
     expect(body.data.accounts).toHaveLength(1)
-    expect(listAccountsMock).toHaveBeenCalledWith(supabase, 'company-1', expect.objectContaining({ includeUnbooked: true }))
+    expect(listAccountsMock).toHaveBeenCalledTimes(1)
+    expect(listAccountsMock).toHaveBeenCalledWith(supabase, 'company-1', expect.objectContaining({ includeUnbooked: false }))
   })
 
   it('does not ask the include_unbooked limiter without include_unbooked', async () => {

@@ -9,7 +9,8 @@ vi.mock('@/lib/bookkeeping/ledger-balance', () => ({
   findOpeningBalanceFloor: vi.fn().mockResolvedValue(null),
 }))
 
-import { bookedDepositInterval, readUnbookedMovements, type OpenBankRowForBalance } from '../unbooked-balance'
+import { findOpeningBalanceFloor } from '@/lib/bookkeeping/ledger-balance'
+import { bookedDepositInterval, readUnbookedMovements, UNBOOKED_READ_MAX_ROWS, type OpenBankRowForBalance } from '../unbooked-balance'
 
 const COMPANY = 'company-1'
 const TODAY = '2026-01-03'
@@ -123,6 +124,27 @@ describe('readUnbookedMovements', () => {
     })
     await readUnbookedMovements(supabase as never, COMPANY, targets, TODAY)
     expect(tables()).not.toContain('skattekonto_transactions')
+  })
+
+  it('bounds the skattekonto reads by its IB date and caps them', async () => {
+    vi.mocked(findOpeningBalanceFloor).mockClear()
+    vi.mocked(findOpeningBalanceFloor).mockImplementation(async (_s, _c, account) => (account === '1630' ? ({ date: '2025-01-01' } as never) : null))
+    const { supabase } = createTableMockSupabase({ open_bank_rows: { data: [] } })
+    try {
+      await readUnbookedMovements(supabase as never, COMPANY, targets, TODAY)
+    } finally {
+      vi.mocked(findOpeningBalanceFloor).mockResolvedValue(null)
+    }
+    expect(skattekontoRowsMock).toHaveBeenCalledWith(supabase, COMPANY, TODAY, { openingDate: '2025-01-01', maxRows: UNBOOKED_READ_MAX_ROWS })
+    expect(UNBOOKED_READ_MAX_ROWS).toBe(20_000)
+    // The skattekonto IB is read once, not again for the floors.
+    expect(vi.mocked(findOpeningBalanceFloor).mock.calls.filter((c) => c[2] === '1630')).toHaveLength(1)
+  })
+
+  it('fails the third balance when a skattekonto read is past the cap, never a partial sum', async () => {
+    skattekontoRowsMock.mockRejectedValue(new Error(`more than ${UNBOOKED_READ_MAX_ROWS} open skattekonto rows`))
+    const { supabase } = createTableMockSupabase({ open_bank_rows: { data: [] } })
+    await expect(readUnbookedMovements(supabase as never, COMPANY, targets, TODAY)).rejects.toThrow(/open skattekonto rows/)
   })
 
   it('caps the open bank row read', async () => {
