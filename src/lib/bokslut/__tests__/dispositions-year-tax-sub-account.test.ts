@@ -1,7 +1,7 @@
 /**
  * The year-end step on books whose bolagsskatt for the year is already booked
- * on an underkonto of 8910 Skatt som belastar årets resultat (8911, as an SIE
- * import from another system can bring). The result before tax leaves every
+ * on 8900 or an underkonto of 8910 Skatt som belastar årets resultat (8911),
+ * as an SIE import from another system can bring. The result before tax leaves every
  * income-tax account out (INK2S 4.3a adds INK2R 3.25 back), so a tax the
  * "already booked" check does not see is proposed, and booked, a second time.
  * The real result reader, booked-tax reader and bolagsskatt calculator run
@@ -124,9 +124,9 @@ beforeEach(() => {
   vi.clearAllMocks()
 })
 
-describe('year-end step: the year\'s bolagsskatt booked on an underkonto of 8910', () => {
-  it('reads tax on 8910 and its underkonton as booked, and leaves it out of the result before tax', async () => {
-    for (const account of ['8910', '8911', '8919']) {
+describe('year-end step: the year\'s bolagsskatt booked on 8900 or an underkonto of 8910', () => {
+  it('reads tax on 8900, 8910 and its underkonton as booked, and leaves it out of the result before tax', async () => {
+    for (const account of ['8900', '8910', '8911', '8919']) {
       ledgerWithTaxOn(account)
       expect((await readYearResult(supabase(), 'company-1', 'period-1')).beforeTax).toBe(400_000)
       expect(await getBookedBolagsskatt(supabase(), 'company-1', 'period-1')).toBe(82_400)
@@ -140,8 +140,8 @@ describe('year-end step: the year\'s bolagsskatt booked on an underkonto of 8910
     expect(await getBookedBolagsskatt(supabase(), 'company-1', 'period-1')).toBe(82_400)
   })
 
-  it('proposes no second bolagsskatt when the tax is on 8911, and shows the booked one', async () => {
-    ledgerWithTaxOn('8911')
+  it.each(['8900', '8911'])('proposes no second bolagsskatt when the tax is on %s, and shows the booked one', async (account) => {
+    ledgerWithTaxOn(account)
 
     const result = await buildDispositionsProposal(supabase(), 'company-1', 'period-1', {
       skip: ['periodiseringsfond_avsattning'],
@@ -151,6 +151,18 @@ describe('year-end step: the year\'s bolagsskatt booked on an underkonto of 8910
     expect(result.completedDispositions).toContainEqual(
       expect.objectContaining({ kind: 'bolagsskatt', status: 'booked', amount: 82_400 }),
     )
+  })
+
+  it('proposes the tax when a booking on 8910 is reversed on an underkonto', async () => {
+    // 8910 D 82 400 and 8911 C 82 400: nothing is booked as the year's tax.
+    const rows = [row('3001', -500_000), row('5010', 100_000), row('1930', 400_000), row('8910', 82_400), row('8911', -82_400)]
+    vi.mocked(generateTrialBalance).mockResolvedValue({ rows, totalDebit: 0, totalCredit: 0, isBalanced: true } as never)
+
+    expect(await getBookedBolagsskatt(supabase(), 'company-1', 'period-1')).toBe(0)
+    const result = await buildDispositionsProposal(supabase(), 'company-1', 'period-1', {
+      skip: ['periodiseringsfond_avsattning'],
+    })
+    expect(result.proposals.find((p) => p.kind === 'bolagsskatt')?.amount).toBe(82_400)
   })
 
   it('still proposes the year\'s tax when only an earlier year\'s, a refunded or a deferred tax is booked', async () => {

@@ -5,7 +5,7 @@ import {
   loadTaxAdjustmentSnapshot,
   MEMBERSHIP_FEE_ACCOUNT,
 } from '@/lib/bokslut/tax-provision/tax-adjustment-service'
-import { isYearTaxAccount } from '@/lib/bokslut/tax-provision/income-tax-accounts'
+import { isYearTaxAccount } from '@/lib/bookkeeping/bas-data/result-accounts'
 import { generateTrialBalance } from '@/lib/reports/trial-balance'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { roundOre, sumOre, truncateToWholeKronor } from '@/lib/money'
@@ -680,9 +680,9 @@ export async function generateINK2Declaration(
   // this form declares, computed the way the bokslut books it. Apart, the
   // årsredovisning and 2512 carry a tax worked out on another base (a
   // run_year_end over a stale 8910, an adjustment saved after the tax was
-  // booked), so one of the two is wrong. 8910 and its underkonton only
-  // (isYearTaxAccount): 7528 also holds earlier years' tax (8920) and
-  // deferred tax. Quiet in an open year whose tax is not booked yet.
+  // booked), so one of the two is wrong. The year's tax accounts only
+  // (isYearTaxAccount: 8900, 8910-8919): 7528 also holds earlier years' tax
+  // (8920) and deferred tax. Quiet in an open year whose tax is not booked yet.
   const bookedYearTax = truncateToWholeKronor(
     sumOre([...incomeBalances].filter(([account]) => isYearTaxAccount(account)).map(([, balance]) => balance)),
   )
@@ -690,7 +690,7 @@ export async function generateINK2Declaration(
     const taxOnDeclared = bolagsskattOn(taxableResult)
     if (Math.abs(bookedYearTax - taxOnDeclared) > BOOKED_TAX_TOLERANCE_KR) {
       warnings.push(
-        `Bokförd skatt på årets resultat (konto 8910) är ${bookedYearTax} kr, men 20,6 % av överskottet i punkt 1.1 (${ink2['7104']} kr) är ${taxOnDeclared} kr. Skatten är bokförd på ett annat underlag än deklarationen: rätta skatten i bokslutet (Dispositioner) eller de skattemässiga justeringarna innan deklarationen och årsredovisningen lämnas in.`,
+        `Bokförd skatt på årets resultat (konto 8900 och 8910-8919) är ${bookedYearTax} kr, men 20,6 % av överskottet i punkt 1.1 (${ink2['7104']} kr) är ${taxOnDeclared} kr. Skatten är bokförd på ett annat underlag än deklarationen: rätta skatten i bokslutet (Dispositioner) eller de skattemässiga justeringarna innan deklarationen och årsredovisningen lämnas in.`,
       )
     }
   }

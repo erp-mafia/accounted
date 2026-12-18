@@ -1554,7 +1554,7 @@ describe('generateINK2Declaration: the booked tax against the declared överskot
     // The fixture books 60 000 kr on an överskott of 506 000 kr (tax 104 236 kr).
     const result = await generateINK2Declaration(anySupabase(makeSupabase()), COMPANY_ID, PERIOD_ID)
     expect(result.warnings).toContainEqual(expect.stringContaining(TAX_WARNING))
-    expect(result.warnings).toContainEqual(expect.stringContaining('(konto 8910) är 60000 kr'))
+    expect(result.warnings).toContainEqual(expect.stringContaining('(konto 8900 och 8910-8919) är 60000 kr'))
     expect(result.warnings).toContainEqual(expect.stringContaining('är 104236 kr'))
   })
 

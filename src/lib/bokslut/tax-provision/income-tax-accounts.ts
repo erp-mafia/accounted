@@ -14,19 +14,3 @@ export function isIncomeTaxAccount(accountNumber: string): boolean {
   if (!mapping) throw new Error(`INK2R mapping ${INCOME_TAX_SRU_CODE} (Skatt på årets resultat) is missing`)
   return isAccountInMapping(accountNumber, mapping)
 }
-
-/**
- * True for an account that holds the year's own income tax as booked: BAS
- * 8910 Skatt som belastar årets resultat and its underkonton 8911-8919 (BAS
- * 2026 lists 8910 as a huvudkonto; an underkonto belongs to it). Not 8920
- * Skatt på grund av ändrad beskattning, 8930 Restituerad skatt, 8940
- * Uppskjuten skatt or 8980 Övriga skatter, which INK2 3.25 also holds.
- *
- * What these accounts hold is what the bokslut counts as bolagsskatt already
- * booked (getBookedBolagsskatt) and what the INK2 check compares with the
- * declared överskott. The result before tax leaves every income-tax account
- * out, so a tax booked here and not read as booked would be proposed again.
- */
-export function isYearTaxAccount(accountNumber: string): boolean {
-  return /^891\d$/.test(accountNumber)
-}
