@@ -33,6 +33,7 @@ const db = vi.hoisted(() => ({
   rpcs: [] as string[],
   memberships: [] as { company_id: string; role: string }[],
   settings: null as Record<string, unknown> | null,
+  startPage: null as Record<string, string> | null,
 }))
 
 const loaders = vi.hoisted(() => ({
@@ -62,7 +63,17 @@ function fakeUserClient() {
             : { data: null, error: null, count: 0 }
       const chain: Record<string, unknown> = {}
       for (const method of ['select', 'eq', 'order', 'limit', 'in', 'is', 'not']) chain[method] = () => chain
-      chain.maybeSingle = async () => ({ data: table === 'company_settings' ? db.settings : null, error: null })
+      chain.maybeSingle = async () => ({
+        data:
+          table === 'company_settings'
+            ? db.settings
+            : table === 'user_preferences'
+              ? { ui_state: db.startPage ? { start_page: db.startPage } : {} }
+              : table === 'company_members'
+                ? (db.memberships[0] ?? null)
+                : null,
+        error: null,
+      })
       chain.then = (resolve: (value: unknown) => void) => resolve(result)
       return chain
     },
@@ -124,6 +135,7 @@ beforeEach(() => {
   db.tables = []
   db.rpcs = []
   db.settings = null
+  db.startPage = null
 })
 
 describe('Hem for an invoicer', () => {
@@ -165,5 +177,40 @@ describe('Hem for a member', () => {
     expect(loaders.readAiConnection).not.toHaveBeenCalled()
     expect(loaders.readFirstTaskClient).not.toHaveBeenCalled()
     expect(loaders.hasSkatteverketOmbudReadAccess).not.toHaveBeenCalled()
+  })
+})
+
+describe('the front door', () => {
+  beforeEach(() => {
+    db.memberships = [{ company_id: 'company-1', role: 'owner' }]
+    db.settings = { onboarding_complete: true }
+  })
+
+  it('opens the start page the person chose for the company', async () => {
+    db.startPage = { 'company-1': 'kpi' }
+
+    await expect(renderHem()).rejects.toThrow('redirect:/kpi')
+  })
+
+  it('shows Hem without a choice, or with one for another company only', async () => {
+    await expect(renderHem()).resolves.toBeTruthy()
+
+    db.startPage = { 'company-2': 'kpi' }
+    await expect(renderHem()).resolves.toBeTruthy()
+  })
+
+  it("shows Hem at Hem's own address whatever was chosen, without reading the choice", async () => {
+    db.startPage = { 'company-1': 'kpi' }
+
+    await expect(renderHem('hem')).resolves.toBeTruthy()
+
+    expect(db.tables).not.toContain('user_preferences')
+  })
+
+  it('sends a company that never finished onboarding there first', async () => {
+    db.startPage = { 'company-1': 'kpi' }
+    db.settings = { onboarding_complete: false }
+
+    await expect(renderHem()).rejects.toThrow('redirect:/onboarding')
   })
 })

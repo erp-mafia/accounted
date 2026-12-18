@@ -1,10 +1,12 @@
 /**
  * Startsida: the page a person lands on in a company when nothing asked for
- * another one, after signing in (lib/company/landing-server.ts, also behind
- * MFA) and after switching company (POST /api/company/switch). An explicit
- * destination (a `next` or `returnTo`, a deep link, a switch made for a given
- * page) still goes first: the callers ask for the start page only when they
- * would have landed on '/'.
+ * another one: opening the app at its bare address (app/(dashboard)/page.tsx),
+ * after signing in (lib/company/landing-server.ts, also behind MFA) and after
+ * switching company (POST /api/company/switch). An explicit destination (a
+ * `next` or `returnTo`, a deep link, a switch made for a given page) still
+ * goes first: the callers ask for the start page only when they would have
+ * landed on '/'. The menu's Hem row is such a destination: it leads to Hem's
+ * own address (lib/navigation/hem-address.ts).
  *
  * Chosen per person and per company under Inställningar > Ditt konto, stored
  * in user_preferences.ui_state.start_page (company id -> start page id). No

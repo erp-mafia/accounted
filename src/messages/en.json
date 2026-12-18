@@ -1322,7 +1322,7 @@
     "language_saved": "Language updated",
     "language_save_failed": "Could not save language preference",
     "start_page_label": "Start page",
-    "start_page_description": "The page you land on when you sign in or switch to the company. A link you open goes first.",
+    "start_page_description": "The page you land on when you open the app, sign in or switch to the company. A link you open goes first.",
     "start_page_company": "Applies to {company}.",
     "start_page_saved": "Start page saved",
     "start_page_save_failed": "Could not save the start page",

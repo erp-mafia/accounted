@@ -36,6 +36,7 @@ import { useWorklistBadges } from '@/lib/hooks/use-worklist-badges'
 import { SidebarFiscalYear } from './SidebarFiscalYear'
 import { passesNavGates, type NavGateContext, type ShellNavGate } from '@/lib/navigation/nav-gates'
 import { resolveFavorites } from '@/lib/navigation/favorites'
+import { menuAddress } from '@/lib/navigation/hem-address'
 import { isInvoicerPagePath, isInvoicerRole } from '@/lib/auth/invoicer-role'
 import { signOutAndNavigate } from '@/lib/auth/session-client'
 import { SettingsRail } from '@/components/settings/SettingsRail'
@@ -598,7 +599,7 @@ export default function DashboardNav({ navGate, isSandbox = false, extensionNavI
                   // top, NavLink refreshes and the tab dims while it runs, as
                   // any tab does while the page it leads to loads.
                   if (window.scrollY < 8) return
-                  if (!isCurrentPageHref(item.href, window.location.pathname, window.location.search)) return
+                  if (!isCurrentPageHref(menuAddress(item.href), window.location.pathname, window.location.search)) return
                   e.preventDefault()
                   const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
                   window.scrollTo({ top: 0, behavior: reduceMotion ? 'auto' : 'smooth' })

@@ -14,6 +14,7 @@ import { ChevronLeftIcon, ChevronRightIcon, CheckIcon } from '@/components/icons
 import { CountTile } from '@/components/ui/count-tile'
 import { cn, formatAmount, formatCurrency, formatDate } from '@/lib/utils'
 import { useClockValue } from '@/lib/hooks/use-clock-value'
+import { HEM_HREF } from '@/lib/navigation/hem-address'
 import { HEM_ACTION_SLOT_ID } from './hem-slot'
 import { HemPrimaryTaken, StepSummarySink } from './need-count'
 import {
@@ -41,7 +42,7 @@ import {
 export type HemView = 'hem' | 'borja'
 
 const hemHref = (view: HemView | 'gjort', step?: string) =>
-  view === 'hem' ? '/' : `/?vy=${view}${step ? `&steg=${encodeURIComponent(step)}` : ''}`
+  view === 'hem' ? HEM_HREF : `/?vy=${view}${step ? `&steg=${encodeURIComponent(step)}` : ''}`
 
 export interface NeedRow extends NeedRowFacts {
   icon: ComponentType<{ className?: string }>

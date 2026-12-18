@@ -7,6 +7,7 @@ import { useTransition, type ComponentProps } from 'react'
 import { IntentLink } from '@/components/ui/intent-link'
 import { announceNavClick } from './nav-click'
 import { isCurrentPageHref, shouldWarmNavRoute } from './nav-prefetch'
+import { menuAddress } from '@/lib/navigation/hem-address'
 
 type Props = Omit<ComponentProps<typeof Link>, 'prefetch'> & { href: LinkProps['href'] }
 
@@ -37,13 +38,15 @@ type Props = Omit<ComponentProps<typeof Link>, 'prefetch'> & { href: LinkProps['
  * landed. A click that leads to another page holds a `data-nav-pending` mark
  * inside the link until that page is there (NavLinkPending). The rail, the
  * area sidebar and the phone tab bar dim the row on either
- * (NAV_LINK_BUSY_CLASS in nav-row-class.ts). A refresh keeps what the page
+ * (NAV_LINK_BUSY_CLASS in nav-row-class.ts). Hem's row leads to Hem's own
+ * address, not to '/', which opens the person's start page (menuAddress). A refresh keeps what the page
  * holds in its own state, so every plain click is also told to the page it
  * leads to while that page is showing (nav-click.ts). Modified clicks (new
  * tab, etc.) and string-less hrefs keep the browser's and Link's own
  * behaviour.
  */
-export function NavLink({ href, onClick, children, ...rest }: Props) {
+export function NavLink({ href: row, onClick, children, ...rest }: Props) {
+  const href = typeof row === 'string' ? menuAddress(row) : row
   const router = useRouter()
   const pathname = usePathname()
   const [refreshing, startRefresh] = useTransition()
