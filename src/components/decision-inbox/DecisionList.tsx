@@ -4,13 +4,12 @@ import Link from 'next/link'
 import { useLocale, useTranslations } from 'next-intl'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { CountTile } from '@/components/ui/count-tile'
 import { QUIET_LINK_CLASS } from '@/components/ui/dry-table'
 import { LIST_BLEED_CLASS } from '@/components/ui/dry-table-classes'
+import { SegmentedControl } from '@/components/ui/segmented-control'
 import {
   BanknotesIcon,
   BookOpenIcon,
-  ChevronRightIcon,
   ClipboardDocumentCheckIcon,
   ClockIcon,
   DocumentMagnifyingGlassIcon,
@@ -20,15 +19,16 @@ import {
   type Icon as AppIcon,
 } from '@/components/icons'
 import { BrandMark, GlyphMark } from '@/components/parties/BrandMark'
-import { ROW_CLASS, RowChevron, RowTitle } from '@/components/inkorg/row-parts'
+import { RowChevron } from '@/components/inkorg/row-parts'
 import { toBookAmountLabel, toBookIsMoneyIn } from '@/lib/bookkeeping/to-book'
 import { shortDate } from '@/lib/inkorg/dates'
 import { OVERDUE_CHIP } from '@/lib/status-display'
-import type { NextStepList, NextStepPlace, NextStepRow } from '@/lib/worklist/next-step-list'
-import { groupCount } from '@/lib/worklist/decision-inbox'
+import type { NextStepList, NextStepPlace } from '@/lib/worklist/next-step-list'
+import { groupCount, listPlaces, placeRows } from '@/lib/worklist/decision-inbox'
 import { cn, formatCurrency, formatDate } from '@/lib/utils'
 import { useMatchWhat } from './match-words'
-import { rowFace, type RowAsk, type RowFaceSources } from './row-face'
+import { rowFace, sharedAsk, type RowAsk, type RowFaceSources } from './row-face'
+import { SkatteverketMark } from './SkatteverketMark'
 
 /** Each group's verb has its icon: beside the heading, and in the mark of a row that names nobody. */
 const GROUP_ICON: Record<NextStepPlace, AppIcon> = {
@@ -42,16 +42,16 @@ const GROUP_ICON: Record<NextStepPlace, AppIcon> = {
   pa_vag: ClockIcon,
 }
 
-/** Skatteverket's own mark (public/logos), as the skattekonto and Bankrader show it. */
-const SKATTEVERKET_LOGO = '/logos/skatteverket_color.svg'
-
 /**
- * A group's heading carries the list's hierarchy: the verb in the strong ink
- * at the view heading's size, its icon and its count, with the air above it
- * and none between it and its rows.
+ * A row is one line, as Hanterat's are: its date, the counterpart's mark (the
+ * verb's icon where the row names nobody), its name with what it asks when
+ * that differs from what the group asks, the red Förfallen where it is late,
+ * its amount. The press shows on the press (:active).
  */
-const GROUP_CLASS = 'pt-8 first:pt-2'
-const HEADING_CLASS = 'flex min-h-8 items-center gap-2 px-2 pb-2 text-[15px] font-medium leading-[22px]'
+const ROW_LINE_CLASS = cn(
+  'flex min-h-11 w-full items-center gap-3 border-b-hairline px-2 py-2 text-left text-[13px] transition-colors duration-150',
+  'hover:bg-secondary/35 active:bg-secondary/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
+)
 
 /** The id a row's element carries, so the keys can bring it into view. */
 export function rowElementId(key: string): string {
@@ -113,26 +113,29 @@ function useAskText(): (ask: RowAsk) => string {
 }
 
 /**
- * The decision inbox's list: one row per affär under the verb of its next
- * step, most urgent group first, with På väg folded at the foot. A row is
- * Inkommande's row: the counterpart's mark (the verb's icon where the row
- * names nobody), its name over what the opened row asks or its main button
- * does (rowFace), the red Förfallen where it is late, and its amount over its
- * date. A row is a button (the keys move the focus between them, Enter opens
- * one); pressing it opens the row (`onOpen`). Nothing is decided here.
+ * The decision inbox's list, one place at a time: the places are its tabs
+ * (each group's verb with its count, most urgent first, På väg last), and the
+ * one shown lists its rows under one line that says what they share, with the
+ * one press that starts on the first (for Koppla, the press that confirms the
+ * exact matches comes first). A row is a button (the keys move the focus
+ * between them, Enter opens one); pressing it opens the row (`onOpen`).
+ * Nothing is decided here.
  */
 export function DecisionList({
   list,
+  shown,
+  onShow,
   faceSources,
   onOpen,
   proposalCount,
   proposalsRead,
   exactCount,
   onPressExact,
-  onTheWayOpen,
-  onToggleOnTheWay,
 }: {
   list: NextStepList
+  /** The place whose rows are listed (shownPlace). */
+  shown: NextStepPlace
+  onShow: (place: NextStepPlace) => void
   /** What the rows' faces read: the items, questions and proposals as read. */
   faceSources: RowFaceSources
   onOpen: (key: string) => void
@@ -143,8 +146,6 @@ export function DecisionList({
   /** The exact matches under Koppla the press confirms; 0 hides the press (and for a viewer). */
   exactCount: number
   onPressExact: () => void
-  onTheWayOpen: boolean
-  onToggleOnTheWay: () => void
 }) {
   const t = useTranslations('decision_inbox')
   const tGroups = useTranslations('att_gora_list')
@@ -152,55 +153,57 @@ export function DecisionList({
   const groupLabel = useGroupLabel()
   const askText = useAskText()
 
-  const renderRow = (row: NextStepRow, quiet = false) => {
+  const placeCount = (place: NextStepPlace) =>
+    place === 'pa_vag' ? list.onTheWay.length : groupCount(place, placeRows(list, place).length, proposalCount)
+  const quiet = shown === 'pa_vag'
+  const faces = placeRows(list, shown).map((row) => {
     const face = rowFace(row, faceSources)
+    return { row, face, ask: face.ask ? askText(face.ask) : null }
+  })
+  const shared = sharedAsk(faces.map((entry) => entry.ask))
+  const first = faces[0]?.row.key ?? null
+
+  const renderRow = ({ row, face, ask }: (typeof faces)[number]) => {
     const title = face.title ?? (row.subject.kind === 'task' ? tGroups('hantera_row_unnamed') : tList('unnamed'))
     const Verb = GROUP_ICON[row.place]
-    const overdue = row.overdue ? (
-      <Badge variant={OVERDUE_CHIP} className="shrink-0">
-        {t('overdue')}
-      </Badge>
-    ) : null
-    const date = row.date ? (
-      <span className={cn('date-figures whitespace-nowrap text-xs', row.overdue ? 'text-destructive' : 'text-muted-foreground')}>{formatDate(row.date)}</span>
-    ) : null
     return (
       <li key={row.key}>
-        <button
-          type="button"
-          id={rowElementId(row.key)}
-          data-inbox-row={row.key}
-          onClick={() => onOpen(row.key)}
-          className={cn(ROW_CLASS, 'grid-cols-[28px_minmax(0,1fr)_auto] sm:grid-cols-[28px_minmax(0,1fr)_auto_7.5rem_1rem]')}
-        >
+        <button type="button" id={rowElementId(row.key)} data-inbox-row={row.key} onClick={() => onOpen(row.key)} className={ROW_LINE_CLASS}>
+          <span
+            className={cn(
+              'date-figures hidden w-[5.5rem] shrink-0 whitespace-nowrap text-xs sm:block',
+              row.overdue ? 'text-destructive' : 'text-muted-foreground',
+            )}
+          >
+            {row.date ? formatDate(row.date) : null}
+          </span>
           {face.counterpart?.skatteverket ? (
-            // Skatteverket's whole mark, letters and all, as the skattekonto shows it: a crop to the chip would cut them.
-            <span aria-hidden="true" className="inline-flex h-7 w-7 flex-none items-center justify-center overflow-hidden rounded-full border border-border bg-white">
-              {/* eslint-disable-next-line @next/next/no-img-element -- a small SVG shipped in public/logos; nothing for the optimiser to do */}
-              <img src={SKATTEVERKET_LOGO} alt="" width={20} height={20} className="h-5 w-5 object-contain" />
-            </span>
+            <SkatteverketMark size={22} />
           ) : face.counterpart ? (
-            <BrandMark name={face.counterpart.name} variant="mark" size={28} logoUrl={face.counterpart.logoUrl} className={quiet ? 'opacity-60' : undefined} />
+            <BrandMark name={face.counterpart.name} variant="mark" size={22} logoUrl={face.counterpart.logoUrl} className={quiet ? 'opacity-60' : undefined} />
           ) : (
-            <GlyphMark size={28}>
-              <Verb aria-hidden="true" className="h-3.5 w-3.5 text-muted-foreground" />
+            <GlyphMark size={22}>
+              <Verb aria-hidden="true" className="h-3 w-3 text-muted-foreground" />
             </GlyphMark>
           )}
-          <RowTitle name={title} meta={face.ask ? askText(face.ask) : undefined} muted={quiet} />
-          {/* The one exception a row shows: late with money left. On a phone it rides under the amount. */}
-          <span className="hidden justify-end sm:flex">{overdue}</span>
-          <span className="flex flex-col items-end gap-0.5">
-            <span
-              data-ph-mask=""
-              className={cn(
-                'whitespace-nowrap font-medium tabular-nums',
-                quiet ? 'text-muted-foreground' : toBookIsMoneyIn(face.figure) ? 'text-success' : 'text-strong',
-              )}
-            >
-              {toBookAmountLabel(face.figure)}
-            </span>
-            <span className="hidden sm:inline">{date}</span>
-            <span className="sm:hidden">{overdue ?? date}</span>
+          <span data-ph-mask="" className={cn('min-w-0 flex-1 truncate', quiet ? 'text-muted-foreground' : 'text-strong')}>
+            {title}
+            {ask && ask !== shared && <span className="hidden text-muted-foreground sm:inline">{` · ${ask}`}</span>}
+          </span>
+          {/* The one exception a row shows: late with money left. */}
+          {row.overdue && (
+            <Badge variant={OVERDUE_CHIP} className="shrink-0">
+              {t('overdue')}
+            </Badge>
+          )}
+          <span
+            data-ph-mask=""
+            className={cn(
+              'shrink-0 whitespace-nowrap font-medium tabular-nums',
+              quiet ? 'text-muted-foreground' : toBookIsMoneyIn(face.figure) ? 'text-success' : 'text-strong',
+            )}
+          >
+            {toBookAmountLabel(face.figure)}
           </span>
           <RowChevron />
         </button>
@@ -208,58 +211,49 @@ export function DecisionList({
     )
   }
 
-  const heading = (place: NextStepPlace, count: number) => {
-    const Verb = GROUP_ICON[place]
-    return (
-      <>
-        <Verb aria-hidden="true" className="h-4 w-4 shrink-0 text-muted-foreground" />
-        <span>{groupLabel(place)}</span>
-        <CountTile value={count} />
-      </>
-    )
-  }
-
+  const pressExact = shown === 'koppla' && exactCount > 0
   return (
     <div className={cn(LIST_BLEED_CLASS, 'min-w-0')}>
-      {list.groups.map(({ group, rows }) => (
-        <section key={group} aria-labelledby={`inkorg-grupp-${group}`} className={cn(GROUP_CLASS, 'stagger-enter')}>
-          <h2 id={`inkorg-grupp-${group}`} className={cn(HEADING_CLASS, 'text-strong')}>
-            {heading(group, groupCount(group, rows.length, proposalCount))}
-            {group === 'koppla' && exactCount > 0 && (
-              <Button variant="outline" className="ml-auto" onClick={onPressExact}>
-                {tGroups('exact_press', { count: exactCount })}
-              </Button>
-            )}
-          </h2>
-          <ul className="border-t-hairline">{rows.map((row) => renderRow(row))}</ul>
-          {group === 'godkann' && proposalCount > proposalsRead && (
-            <p className="px-2 py-3">
-              <Link href="/pending" className={QUIET_LINK_CLASS}>
-                {tGroups('proposals_more', { count: proposalCount - proposalsRead })}
-              </Link>
-            </p>
-          )}
-        </section>
-      ))}
-      {list.onTheWay.length > 0 && (
-        <section aria-labelledby="inkorg-grupp-pa_vag" className={GROUP_CLASS}>
-          <h2 id="inkorg-grupp-pa_vag" className={cn(HEADING_CLASS, 'text-muted-foreground')}>
-            {/* Folded, and in the muted ink: nothing here waits for the person. */}
-            <button
-              type="button"
-              aria-expanded={onTheWayOpen}
-              onClick={onToggleOnTheWay}
-              className="-mx-1 flex items-center gap-2 rounded-md px-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/70"
-            >
-              <ChevronRightIcon
-                aria-hidden="true"
-                className={cn('h-3.5 w-3.5 shrink-0 transition-transform duration-150', onTheWayOpen && 'rotate-90')}
-              />
-              {heading('pa_vag', list.onTheWay.length)}
-            </button>
-          </h2>
-          {onTheWayOpen && <ul className="border-t-hairline">{list.onTheWay.map((row) => renderRow(row, true))}</ul>}
-        </section>
+      <div className="max-w-full overflow-x-auto rounded-lg px-2">
+        <SegmentedControl<NextStepPlace>
+          aria-label={tGroups('places_label')}
+          className="whitespace-nowrap"
+          value={shown}
+          onChange={onShow}
+          options={listPlaces(list).map((place) => {
+            const Verb = GROUP_ICON[place]
+            return {
+              value: place,
+              label: (
+                <>
+                  <Verb aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
+                  {groupLabel(place)}
+                </>
+              ),
+              count: placeCount(place),
+            }
+          })}
+        />
+      </div>
+      <div className="flex flex-col gap-3 px-2 pb-3 pt-5 sm:flex-row sm:items-center">
+        <p className="min-w-0 flex-1 text-[13px] text-muted-foreground">
+          {shared && <span className="font-medium text-strong">{`${shared} `}</span>}
+          {tGroups(`lead_${shown}`)}
+        </p>
+        {pressExact && <Button onClick={onPressExact}>{tGroups('exact_press', { count: exactCount })}</Button>}
+        {!quiet && first && (
+          <Button variant={pressExact ? 'outline' : 'default'} onClick={() => onOpen(first)}>
+            {tGroups('start_first')}
+          </Button>
+        )}
+      </div>
+      <ul className="stagger-enter border-t-hairline">{faces.map(renderRow)}</ul>
+      {shown === 'godkann' && proposalCount > proposalsRead && (
+        <p className="px-2 py-3">
+          <Link href="/pending" className={QUIET_LINK_CLASS}>
+            {tGroups('proposals_more', { count: proposalCount - proposalsRead })}
+          </Link>
+        </p>
       )}
     </div>
   )

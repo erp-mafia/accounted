@@ -170,3 +170,22 @@ export function rowFace(row: NextStepRow, sources: RowFaceSources): RowFace {
       return face
   }
 }
+
+/**
+ * The ask a shown group's rows have in common, said once over them instead of
+ * on every row: the words at least half of the rows ask, when two or more do.
+ * A row that asks something else still says it. Null when no ask is shared.
+ */
+export function sharedAsk(asks: readonly (string | null)[]): string | null {
+  const counts = new Map<string, number>()
+  for (const ask of asks) if (ask) counts.set(ask, (counts.get(ask) ?? 0) + 1)
+  let best: string | null = null
+  let bestCount = 0
+  for (const [ask, count] of counts) {
+    if (count > bestCount) {
+      best = ask
+      bestCount = count
+    }
+  }
+  return best !== null && bestCount >= 2 && bestCount * 2 >= asks.length ? best : null
+}

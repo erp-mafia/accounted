@@ -32,6 +32,19 @@ export function parseRowKey(raw: string | readonly string[] | null | undefined):
   return value && ROW_KEY_RE.test(value) ? value : null
 }
 
+/** The address parameter that names the tab the list shows (a group's verb, or På väg). */
+export const DECISION_INBOX_PLACE_PARAM = 'grupp'
+
+/** The list's places, as the address spells them (next-step-list.ts NEXT_STEP_GROUPS, then På väg). */
+const PLACES = ['svara', 'hantera', 'betala', 'koppla', 'bokfor', 'hitta', 'godkann', 'pa_vag'] as const
+export type DecisionInboxPlace = (typeof PLACES)[number]
+
+/** A place from an address, or null for anything that is not one. */
+export function parsePlace(raw: string | readonly string[] | null | undefined): DecisionInboxPlace | null {
+  const value = (typeof raw === 'string' ? raw : raw?.[0])?.trim()
+  return (PLACES as readonly string[]).includes(value ?? '') ? (value as DecisionInboxPlace) : null
+}
+
 /**
  * The address parameter that names the row to open when the one named by
  * DECISION_INBOX_ROW_PARAM has left the list: a page opened from a row (the

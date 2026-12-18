@@ -15,7 +15,7 @@ import { toBookRowDoor, type ToBookDoor, type ToBookRow } from '@/lib/bookkeepin
 import { inboxItemHref } from '@/lib/inkorg/flag'
 import { claimedTransactionIds } from '@/lib/pending-operations/claimed-rows'
 import { focusKeyAction, type FocusKeyInput } from '@/lib/inkorg/focus'
-import type { NextStepGroup, NextStepList, NextStepRow } from './next-step-list'
+import type { NextStepGroup, NextStepList, NextStepPlace, NextStepRow } from './next-step-list'
 
 /**
  * The stage a row opens on, with what the stage reads. Each is the decision the
@@ -71,6 +71,29 @@ function toBookPane(row: ToBookRow, missing: boolean): DecisionStage | null {
   // Listed under Hitta: Saknar underlag's question, where the document comes from.
   if (missing && door === 'screen') return { kind: 'missing', transactionId: row.transactionId }
   return { kind: 'bank', row, door }
+}
+
+/** The places the list shows one at a time, as its tabs: its groups in order, then På väg when anything is on its way. */
+export function listPlaces(list: NextStepList): NextStepPlace[] {
+  const places: NextStepPlace[] = list.groups.map((entry) => entry.group)
+  return list.onTheWay.length > 0 ? [...places, 'pa_vag'] : places
+}
+
+/**
+ * The place the list shows: the one asked for while it still holds rows, else
+ * the first that does (the most urgent group; På väg only when nothing waits).
+ * Null for an empty list.
+ */
+export function shownPlace(list: NextStepList, wanted: NextStepPlace | null): NextStepPlace | null {
+  const places = listPlaces(list)
+  return wanted !== null && places.includes(wanted) ? wanted : (places[0] ?? null)
+}
+
+/** The rows of one place, in the list's order: what the keys step through while it is shown. */
+export function placeRows(list: NextStepList, place: NextStepPlace | null): NextStepRow[] {
+  if (place === null) return []
+  if (place === 'pa_vag') return list.onTheWay
+  return list.groups.find((entry) => entry.group === place)?.rows ?? []
 }
 
 /** The rows a key steps through, in the list's order: every group, then På väg while it is unfolded. */
