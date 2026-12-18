@@ -138,6 +138,57 @@ describe('DELETE /api/salary/runs/[id]', () => {
     ])
   })
 
+  it('answers 409 with the registry code when late days carried to the draft refuse its delete', async () => {
+    const { supabase, enqueueMany } = createQueuedMockSupabase()
+    vi.mocked(requireAuth).mockResolvedValue({
+      user: mockUser as never,
+      supabase: supabase as never,
+      error: null,
+    })
+
+    enqueueMany([
+      { data: { id: RUN_1, status: 'draft' } }, // salary_runs lookup
+      {
+        data: null,
+        error: {
+          code: '23503',
+          message:
+            'update or delete on table "salary_runs" violates foreign key constraint "salary_absence_days_carried_to_run_fkey" on table "salary_absence_days"',
+          details: null,
+          hint: null,
+        },
+      },
+    ])
+
+    const request = createMockRequest(`/api/salary/runs/${RUN_1}`, { method: 'DELETE' })
+    const response = await DELETE(request, createMockRouteParams({ id: RUN_1 }))
+    const { status, body } = await parseJsonResponse<{ error: { code: string; message: string; details: Record<string, unknown> } }>(response)
+
+    expect(status).toBe(409)
+    expect(body.error.code).toBe('SALARY_RUN_DELETE_BLOCKED_BY_LATE_DAYS')
+    expect(body.error.message).toContain('sent kända dagar')
+    expect(body.error.details).toMatchObject({ salary_run_id: RUN_1, referenced_by: 'salary_absence_days' })
+  })
+
+  it('still answers 500 for a database failure that is not a refused delete', async () => {
+    const { supabase, enqueueMany } = createQueuedMockSupabase()
+    vi.mocked(requireAuth).mockResolvedValue({
+      user: mockUser as never,
+      supabase: supabase as never,
+      error: null,
+    })
+
+    enqueueMany([
+      { data: { id: RUN_1, status: 'draft' } }, // salary_runs lookup
+      { data: null, error: { code: '57014', message: 'canceling statement due to statement timeout', details: null, hint: null } },
+    ])
+
+    const request = createMockRequest(`/api/salary/runs/${RUN_1}`, { method: 'DELETE' })
+    const response = await DELETE(request, createMockRouteParams({ id: RUN_1 }))
+
+    expect(response.status).toBe(500)
+  })
+
   it('deletes a draft run and returns success', async () => {
     const { supabase, enqueueMany } = createQueuedMockSupabase()
     vi.mocked(requireAuth).mockResolvedValue({
