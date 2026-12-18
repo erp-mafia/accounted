@@ -9,6 +9,7 @@ import { LIST_BLEED_CLASS } from '@/components/ui/dry-table-classes'
 import { ChevronRightIcon } from '@/components/icons'
 import { toBookAmountLabel, toBookIsMoneyIn } from '@/lib/bookkeeping/to-book'
 import type { NextStepList, NextStepPlace, NextStepRow } from '@/lib/worklist/next-step-list'
+import { groupCount } from '@/lib/worklist/decision-inbox'
 import { cn, formatDate } from '@/lib/utils'
 
 /** A group's heading, as Hem draws its groups: a 12px label over a hairline, the count beside it. */
@@ -136,7 +137,7 @@ export function DecisionList({
         <section key={group} aria-labelledby={`inkorg-grupp-${group}`} className="stagger-enter">
           <h2 id={`inkorg-grupp-${group}`} className={BAND_CLASS}>
             <span>{groupLabel(group)}</span>
-            <span className="font-normal tabular-nums">{group === 'godkann' ? Math.max(rows.length, proposalCount) : rows.length}</span>
+            <span className="font-normal tabular-nums">{groupCount(group, rows.length, proposalCount)}</span>
             {group === 'koppla' && exactCount > 0 && (
               <Button variant="outline" className="-mb-0.5 ml-auto" onClick={onPressExact}>
                 {tGroups('exact_press', { count: exactCount })}

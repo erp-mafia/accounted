@@ -7116,8 +7116,6 @@
     "open_invoice": "Open the invoice",
     "task_meta": "Letter to handle",
     "approve_closed": "The proposal was closed",
-    "approved_sign": "Approved. Sign with BankID to file it.",
-    "sign": "Sign",
     "approve_no_answer": "The approval got no answer. Try again.",
     "reject_failed": "Could not reject",
     "rejected": "Rejected",

@@ -42,7 +42,7 @@ import { SettingsRail } from '@/components/settings/SettingsRail'
 import NewClientCompanyDialog from './NewClientCompanyDialog'
 import { AREA_SIDEBAR_ID, AreaSidebar, type AreaRow, type AreaRowGroup } from './AreaSidebar'
 import { ShellRail, type RailEntry } from './ShellRail'
-import { useNeedCount } from './need-count'
+import { useInboxCount, useNeedCount } from './need-count'
 import { useInboxUpload } from '@/components/inkorg/UploadButton'
 import { NAV_LINK_BUSY_CLASS, NAV_ROW_ICON_CLASS } from './nav-row-class'
 import type { NavGateFlags } from './nav-v2'
@@ -198,6 +198,8 @@ export default function DashboardNav({ navGate, isSandbox = false, extensionNavI
   // Behöver dig's count: the number Hem's "Visa alla N som lista" shows,
   // published by the page that builds the rows (need-count.ts).
   const needCount = useNeedCount(company?.id)
+  // Inkorg's count: the decisions its list says wait, published by the inbox (need-count.ts).
+  const inboxDecisions = useInboxCount(company?.id)
   const router = useRouter()
   // "Ladda upp underlag": files land in the inbox; the page showing re-reads so its counts follow.
   const inboxUpload = useInboxUpload(async () => router.refresh())
@@ -397,22 +399,17 @@ export default function DashboardNav({ navGate, isSandbox = false, extensionNavI
     item.betaBadge ? tNav('badge_beta') : item.newBadge ? tNav('badge_new') : undefined
 
   // Design convention 18: counts sit only where waiting work is the page's
-  // point: Hem (the things it lists), Rutin (the agent's proposals) and
-  // Inkommande (the inbox). Every other page shows its own. Where the
-  // decision inbox is switched on, Hem's number is on Inkorg, the list of it
-  // (its row is the one that needs the switch).
-  const needCountOn = (item: NavGateFlags): boolean => (navGate.decisionInboxEnabled ? !!item.requiresDecisionInbox : item.href === '/')
+  // point: Hem (the things it lists), Rutin (the agent's proposals),
+  // Inkommande (the inbox) and, where it is switched on, Inkorg (the
+  // decisions its list says wait). Every other page shows its own.
   const badgeFor = (item: NavGateFlags): number | null => {
     const href = item.href
-    return cockpitMode
-      ? null
-      : needCountOn(item) && needCount !== null && needCount > 0
-        ? needCount
-        : href === '/pending' && pendingOpsCount > 0
-          ? pendingOpsCount
-          : href === '/inkorg' && inboxCount > 0
-            ? inboxCount
-            : null
+    if (cockpitMode) return null
+    if (href === '/') return needCount !== null && needCount > 0 ? needCount : null
+    if (item.requiresDecisionInbox) return inboxDecisions !== null && inboxDecisions > 0 ? inboxDecisions : null
+    if (href === '/pending') return pendingOpsCount > 0 ? pendingOpsCount : null
+    if (href === '/inkorg') return inboxCount > 0 ? inboxCount : null
+    return null
   }
 
   /** A menu row can be opened here: its page is not gated off and is not still coming. */

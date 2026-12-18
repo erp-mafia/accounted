@@ -186,10 +186,10 @@ function InkorgPageInner({
     [refresh],
   )
   // An item back in focus, from the left: a one-click booking refused, or undone with Ångra.
-  const bringBack = useCallback((id: string, scroll: boolean) => {
+  const bringBack = useCallback((id: string, asked: boolean) => {
     setMotionState({ direction: -1, completed: false })
     setFocusId(id)
-    if (scroll) scrollContentTop()
+    if (asked) scrollContentTop()
   }, [])
   // What the focus view's answers do (one click held for Ångra, the voucher guard, Jag betalar i banken).
   const { following, booking, revision, finishingId, setFinishingId, editorRequest, onDone, bookInOneClick, dialogs: focusDialogs } = useFocusActions({

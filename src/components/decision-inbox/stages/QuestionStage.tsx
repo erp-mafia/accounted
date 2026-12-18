@@ -1,7 +1,9 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslations } from 'next-intl'
+import { ToastAction } from '@/components/ui/toast'
+import { useToast } from '@/components/ui/use-toast'
 import { FocusDesk } from '@/components/inkorg/FocusDesk'
 import { QuestionBlock, useQuestionWrites } from '@/components/questions/QuestionList'
 import { listItems, type QuestionItem } from '@/components/questions/question-items'
@@ -11,17 +13,14 @@ import { formatCurrency, formatDate } from '@/lib/utils'
 import type { StageContext } from '../stage-context'
 import { DocumentSheet, PaneHead, RecordLine, RecordSheet } from '../stage-parts'
 
-/** How long the saved answer stays on the desk, with its Ångra, before the next row opens. */
-const SAVED_SHOWN_MS = 1500
-
 /**
  * A question only the person can answer. On the left what it is about: the
  * document it names, else the bank row, else the first record it rests on.
  * On the right the question asked large, why it is asked and Frågor's own
  * answers (QuestionBlock), written through the question's routes
- * (useQuestionWrites). Answered or closed, the block says what was saved,
- * with Ångra, a moment before the row leaves the list; Ångra within it keeps
- * the question open here.
+ * (useQuestionWrites). Answered or closed, the list is read again at once,
+ * so the row leaves and the next one opens; what was saved is said in a
+ * toast whose Ångra opens the question again and brings its row back.
  */
 export default function QuestionStage({ questionId, ctx }: { questionId: string; ctx: StageContext }) {
   const question = ctx.read.questions.get(questionId)
@@ -50,14 +49,32 @@ function OpenQuestion({ question, ctx }: { question: AppQuestion; ctx: StageCont
     setItem((current) => (current.question.question_id === id ? { ...current, ...change } : current))
   }, [])
   const writes = useQuestionWrites(patch)
+  const { toast } = useToast()
   const { handled } = ctx
   const ended = item.ended
 
+  // Answered or closed: said once, and the list read again at once (the row leaves, the next opens).
+  const announced = useRef<typeof ended>(null)
   useEffect(() => {
-    if (!ended || (ended.kind !== 'answered' && ended.kind !== 'closed')) return
-    const timer = setTimeout(() => void handled('question'), SAVED_SHOWN_MS)
-    return () => clearTimeout(timer)
-  }, [ended, handled])
+    if (!ended || (ended.kind !== 'answered' && ended.kind !== 'closed') || announced.current === ended) return
+    announced.current = ended
+    const answered = item
+    toast({
+      title: ended.kind === 'answered' ? tQuestions('saved', { fact: ended.fact }) : tQuestions(ended.reason === 'dont_know' ? 'closed_dont_know' : 'closed_not_relevant'),
+      action: (
+        <ToastAction
+          altText={tQuestions('undo')}
+          onClick={async () => {
+            await writes.onUndo(answered)
+            await handled('question')
+          }}
+        >
+          {tQuestions('undo')}
+        </ToastAction>
+      ),
+    })
+    void handled('question')
+  }, [ended, handled, item, tQuestions, toast, writes])
 
   const { document, record } = aboutOf(question)
   const amount = record?.amount != null ? formatCurrency(record.amount, record.currency ?? 'SEK') : null

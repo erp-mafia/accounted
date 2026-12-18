@@ -349,8 +349,9 @@ export function useQuestionWrites(patch: (id: string, change: Partial<QuestionIt
       void send(item, 'close', { reason }, t('action_failed'), () => ({ ended: closedState(reason) })),
     [send, t],
   )
+  // Resolves once the question is open again (or the reopen failed), so a caller can read its list again.
   const onUndo = useCallback(
-    (item: QuestionItem) => void send(item, 'reopen', {}, t('undo_failed'), () => ({ ended: null })),
+    (item: QuestionItem): Promise<void> => send(item, 'reopen', {}, t('undo_failed'), () => ({ ended: null })),
     [send, t],
   )
   return { onAnswer, onClose, onUndo }

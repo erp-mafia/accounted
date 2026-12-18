@@ -5,6 +5,7 @@ import type { DecisionStage } from '@/lib/worklist/decision-inbox'
 import type { NextStepRow } from '@/lib/worklist/next-step-list'
 import type { NextStepRowsRead } from '@/components/bookkeeping/use-next-step-rows'
 import type { FocusActions } from '@/components/inkorg/use-focus-actions'
+import type { SigningPrompt } from '@/components/pending-operations/approval-outcome'
 import type { RowActions } from './use-row-actions'
 
 /** What every stage of the decision inbox reads and calls: the page's reads and the doors they decide through. */
@@ -28,4 +29,6 @@ export interface StageContext {
   handled: (kind: DecisionStage['kind']) => Promise<void>
   /** Back to the list (Esc, the back arrow). */
   close: () => void
+  /** A filing approved that is filed only once it is signed with BankID: the page's signing dialog, which outlives the row. */
+  promptSigning: (prompt: SigningPrompt) => void
 }

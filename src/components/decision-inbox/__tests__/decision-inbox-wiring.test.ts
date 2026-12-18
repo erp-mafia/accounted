@@ -120,14 +120,45 @@ describe('each stage decides through the UI of its own page', () => {
 })
 
 describe('the writes', () => {
-  it('the row actions use the doors that exist: ignore a bank row, take a document out, a letter Klar or back', () => {
+  it('the row actions use the doors that exist: ignore a bank row, a letter Klar or back, and read the list again as a decision does', () => {
     expect(ACTIONS).toContain("fetch(`/api/transactions/${id}/ignore`, { method: 'POST' })")
     expect(ACTIONS).toContain("fetch(`/api/transactions/${id}/ignore`, { method: 'DELETE' })")
-    expect(ACTIONS).toContain("removeInboxItems([inboxItemId], locale === 'en' ? 'en' : 'sv')")
     expect(ACTIONS).toContain('fetch(`/api/inkorg/items/${inboxItemId}/handled`, {')
     expect(ACTIONS).toContain('fetch(`/api/inkorg/items/${inboxItemId}/return`, {')
     expect(ACTIONS).toContain("variant: 'warning',")
-    expect(ACTIONS).toContain('action: removed && putBack ? undoRemoval([inboxItemId]) : undefined,')
+    expect(ACTIONS).not.toContain('removeInboxItems')
+    expect(PAGE).toContain("useRowActions({ refreshBankRows: () => handled('bank'), refreshDocuments: () => handled('task') })")
+  })
+
+  it("a letter's Klar and Lägg i Inkommande take one press at a time", () => {
+    expect(STAGES.task).toContain('if (busy) return')
+    expect(STAGES.task).toContain('disabled={busy !== null}')
+  })
+
+  it("an approval says what Att godkänna says: the shared outcome, a partial batch send, the signing dialog", () => {
+    expect(STAGES.proposal).toContain('afterCommitAnswer(op, json)')
+    expect(STAGES.proposal).toContain('const partial = bulkSendPartialToast(op, json.data, t)')
+    expect(STAGES.proposal).toContain('ctx.promptSigning({ title: titleOf(op), url: signingUrl })')
+    expect(PAGE).toContain('<SigningPromptDialog prompt={signingPrompt} onClose={() => setSigningPrompt(null)} />')
+  })
+
+  it('an answered question leaves the list at once, with Ångra in its toast', () => {
+    expect(STAGES.question).toContain("void handled('question')")
+    expect(STAGES.question).not.toContain('setTimeout')
+  })
+
+  it("a refused one-click booking never pulls the person off another row: a toast with Öppna instead", () => {
+    expect(PAGE).toContain('if (!asked && current !== null && current !== key) return false')
+  })
+
+  it('back from the booking screen, a booked row is followed by the next one', () => {
+    expect(PAGE).toContain('backHref: decisionInboxHref(row.key, neighbour(keys, row.key, 1) ?? neighbour(keys, row.key, -1)),')
+    expect(PAGE).toContain('if (next && byKey.has(next)) {')
+  })
+
+  it("the menu's Inkorg row says what the list says", () => {
+    expect(PAGE).toContain('usePublishInboxCount(companyId, loading || failed ? null : decisionCount(list, proposalCount))')
+    expect(LIST).toContain('{groupCount(group, rows.length, proposalCount)}')
   })
 
   it("the proposal stage commits and rejects through the queue's routes and nothing else", () => {

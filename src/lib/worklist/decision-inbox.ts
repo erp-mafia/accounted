@@ -12,7 +12,7 @@
  */
 import { toBookRowDoor, type ToBookDoor, type ToBookRow } from '@/lib/bookkeeping/to-book'
 import { focusKeyAction, type FocusKeyInput } from '@/lib/inkorg/focus'
-import type { NextStepList, NextStepRow } from './next-step-list'
+import type { NextStepGroup, NextStepList, NextStepRow } from './next-step-list'
 
 /**
  * The stage a row opens on, with what the stage reads. Each is the decision the
@@ -134,4 +134,22 @@ export function rowKeyOfItem(list: NextStepList, itemId: string): string | null 
     if (rowInboxItemId(row) === itemId) return row.key
   }
   return null
+}
+
+/**
+ * How many a group of the list says wait: its rows, and for Godkänn every
+ * proposal waiting in Att godkänna, beyond the ones the list read (the queue's
+ * own count). The group's heading shows it.
+ */
+export function groupCount(group: NextStepGroup, rows: number, proposalCount: number): number {
+  return group === 'godkann' ? Math.max(rows, proposalCount) : rows
+}
+
+/**
+ * How many decisions wait in the inbox: the groups' counts as their headings
+ * say them, På väg left out. The one number the list and the menu's Inkorg
+ * row show.
+ */
+export function decisionCount(list: NextStepList, proposalCount: number): number {
+  return list.groups.reduce((sum, entry) => sum + groupCount(entry.group, entry.rows.length, proposalCount), 0)
 }

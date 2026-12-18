@@ -2,7 +2,6 @@
 
 import { Fragment, useState, useEffect, useCallback, useId, useRef, useSyncExternalStore, type ComponentProps, type ComponentType } from 'react'
 import { useCompanySettings } from '@/lib/reference-data/hooks'
-import { invalidateReferenceData } from '@/lib/reference-data/invalidate'
 import { useCompanyOptional } from '@/contexts/CompanyContext'
 import dynamic from 'next/dynamic'
 import Link from 'next/link'
@@ -46,7 +45,6 @@ import { Textarea } from '@/components/ui/textarea'
 import { useToast } from '@/components/ui/use-toast'
 import { ToastAction } from '@/components/ui/toast'
 import { cn, formatAmount, formatCurrency, formatDate } from '@/lib/utils'
-import { BULK_SEND_FAILURES_NAMED, bulkSendFailureLines } from '@/lib/invoices/bulk-send'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { noteActiveCompanyChanged } from '@/lib/company/active-company-changed'
 import { createClient } from '@/lib/supabase/client'
@@ -123,6 +121,7 @@ import {
 import { describeRetrievedSkills } from '@/lib/agent-skills/retrieved-skills'
 import { useAttribution } from '@/lib/attribution/use-attribution'
 import { originLabel } from '@/components/pending-operations/origin-label'
+import { afterCommitAnswer, bulkSendPartialToast, refreshChartAfter, SigningPromptDialog, type SigningPrompt } from '@/components/pending-operations/approval-outcome'
 import {
   chunkIds,
   sharedAcknowledgmentGroup,
@@ -221,14 +220,6 @@ const FIXABLE_REFUSAL_COPY: Record<string, { note: string; link: string; noteInT
 function bulkActionKey(op: PendingOperation): string {
   const ledger = registerBookedLedgerOf(op.operation_type, op.params)
   return ledger ? REGISTER_BOOKED_BULK_KEYS[ledger] : op.operation_type
-}
-
-/**
- * Reads the chart again after approvals that may have added accounts to it,
- * so a proposal still waiting no longer says it adds one that is there.
- */
-function refreshChartAfter(approved: readonly PendingOperation[]): void {
-  if (approved.some((op) => Array.isArray(op.preview_data?.will_activate_accounts))) void invalidateReferenceData('ref:accounts')
 }
 
 /** The label of a bulkActionKey: a registration's key names its label (type_<key>). */
@@ -619,7 +610,7 @@ export default function PendingOperationsPage() {
   const [isRejecting, setIsRejecting] = useState(false)
   // An approved Skatteverket filing is locked there, not filed: its BankID
   // signing link opens in a dialog right after the approval (crm#1478).
-  const [signingPrompt, setSigningPrompt] = useState<{ title: string; url: string } | null>(null)
+  const [signingPrompt, setSigningPrompt] = useState<SigningPrompt | null>(null)
   // An approval refused for something the person fixes around the proposal:
   // the proposal is still pending. The row says what to fix (by refusal
   // code) until the approval goes through; a create_voucher refused for its
@@ -986,12 +977,9 @@ export default function PendingOperationsPage() {
           : {}),
       })
       const json = await res.json().catch(() => ({}))
-      refreshChartAfter([op])
+      // The chart read again, the tab guard told of a batch a company switch stopped (approval-outcome.tsx).
+      afterCommitAnswer(op, json)
       const code = json?.error?.code
-      // A batch a company switch in another tab stopped (bulk_send_invoices),
-      // part-way or before anything went out: the tab guard checks which
-      // company is active and raises its dialog, as for the bulk approval.
-      noteActiveCompanyChanged(json?.data?.stopped ?? code)
       // Already approved (another tab, or a second click), rejected, or being
       // approved right now: nothing ran and nothing failed. Say that, not
       // "Misslyckades", and let the row go.
@@ -1018,31 +1006,9 @@ export default function PendingOperationsPage() {
       // `{ error: { code, message } }` envelope (the latter would otherwise
       // toast "[object Object]") and never surfaces raw English.
       if (!res.ok) throw new Error(getErrorMessage(json, { statusCode: res.status }))
-      // A batch send answers per draft (commitBulkSendInvoices): the row
-      // leaving the list says the batch ran, so the drafts that did not go
-      // out are said here, or nobody would know.
-      const sendSummary = op.operation_type === 'bulk_send_invoices' ? json.data?.summary : undefined
-      if (typeof sendSummary?.failed === 'number' && sendSummary.failed > 0) {
-        toast({
-          title: t('bulk_send_partial_title'),
-          description: [
-            t('bulk_send_partial_description', {
-              sent: typeof sendSummary.sent === 'number' ? sendSummary.sent : 0,
-              failed: sendSummary.failed,
-            }),
-            ...bulkSendFailureLines(op.preview_data, json.data?.results, {
-              amount: (total, currency) => formatCurrency(total, currency),
-              reason: (error) => getErrorMessage(error, { context: 'invoice' }),
-            }),
-            sendSummary.failed > BULK_SEND_FAILURES_NAMED
-              ? t('bulk_send_failed_more', { count: sendSummary.failed - BULK_SEND_FAILURES_NAMED })
-              : '',
-          ]
-            .filter(Boolean)
-            .join(' '),
-          variant: 'destructive',
-        })
-      }
+      // A batch send that left drafts unsent says which, or nobody would know.
+      const partial = bulkSendPartialToast(op, json.data, t)
+      if (partial) toast(partial)
       // The row leaving the list is the confirmation: no "Godkänd" toast. One
       // opened top-right, over the next row's Godkänn and Avvisa, and a
       // pointer resting there paused its timer, so approving rows in a row
@@ -2644,20 +2610,8 @@ export default function PendingOperationsPage() {
         />
       )}
 
-      {/* After approving a Skatteverket filing: the declaration is locked
-          there and filed only once someone signs with BankID (crm#1478). */}
-      <Dialog open={signingPrompt != null} onOpenChange={(open) => { if (!open) setSigningPrompt(null) }}>
-        <DialogContent size="confirm">
-          <DialogHeader>
-            <DialogTitle>{tSigning('sign_action')}</DialogTitle>
-            <DialogDescription data-ph-mask="">{signingPrompt?.title}</DialogDescription>
-          </DialogHeader>
-          {signingPrompt && <SigningStep url={signingPrompt.url} />}
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setSigningPrompt(null)}>{tCommon('close')}</Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      {/* After approving a Skatteverket filing: signed with BankID before it is filed (approval-outcome.tsx). */}
+      <SigningPromptDialog prompt={signingPrompt} onClose={() => setSigningPrompt(null)} />
 
       {/* A possible duplicate stopped an approval: the proposal waits while
           the person matches the bank row to the verifikat that is already

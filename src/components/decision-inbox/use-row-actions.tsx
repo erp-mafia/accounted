@@ -4,11 +4,6 @@ import { useLocale, useTranslations } from 'next-intl'
 import { useToast } from '@/components/ui/use-toast'
 import { ToastAction } from '@/components/ui/toast'
 import { DestructiveConfirmDialog, useDestructiveConfirm } from '@/components/ui/destructive-confirm-dialog'
-import { removeInboxItems } from '@/components/inkorg/remove-items-client'
-import { useUndoRemoval } from '@/components/inkorg/use-undo-removal'
-import { removalCanBePutBack } from '@/lib/documents/inbox-item-state'
-import { removalUndoSentence, summariseRemovals } from '@/lib/inkorg/remove-items'
-import type { InkorgItem } from '@/lib/inkorg/items'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { toBookAmountLabel, type ToBookRow } from '@/lib/bookkeeping/to-book'
 import { formatDate } from '@/lib/utils'
@@ -16,8 +11,6 @@ import { formatDate } from '@/lib/utils'
 export interface RowActions {
   /** Ignore a bank row (Bankrader's door), confirmed up front, with Ångra. */
   ignore: (row: ToBookRow) => Promise<void>
-  /** Take a document out of the Inkorg (its own door), confirmed up front, with Ångra where it can be put back. */
-  remove: (inboxItemId: string) => Promise<void>
   /** A letter the inflow sorter made a task: Klar, with Ångra. */
   markHandled: (inboxItemId: string, name: string) => Promise<void>
   /** A letter the sorter mis-sorted: back in Inkommande as the person's own decision. */
@@ -28,23 +21,20 @@ export interface RowActions {
 
 /**
  * A row's ways off the list that are not its decision: ignore a bank row,
- * take a document out of the Inkorg, and a letter's Klar and "Lägg i
- * Inkommande". Each goes through the door its own page uses (Bankrader,
- * Inkommande, the inflow sorter's routes); `refreshBankRows` and
- * `refreshDocuments` read the list's sources again afterwards.
+ * and a letter's Klar and "Lägg i Inkommande". Each goes through the door its
+ * own page uses (Bankrader, the inflow sorter's routes); `refreshBankRows`
+ * and `refreshDocuments` read the list's sources again afterwards, with the
+ * menu's counts.
  */
 export function useRowActions({
-  items,
   refreshBankRows,
   refreshDocuments,
 }: {
-  items: ReadonlyMap<string, InkorgItem>
   refreshBankRows: () => Promise<unknown>
   refreshDocuments: () => Promise<unknown>
 }): RowActions {
   const t = useTranslations('att_gora_list')
   const tList = useTranslations('to_book_list')
-  const tInkorg = useTranslations('inkorg')
   const locale = useLocale() as ErrorLocale
   const { toast } = useToast()
   const { dialogProps, confirm } = useDestructiveConfirm()
@@ -94,37 +84,6 @@ export function useRowActions({
       return
     }
     void refreshBankRows()
-  }
-
-  const undoRemoval = useUndoRemoval(async () => {
-    await refreshDocuments()
-  })
-
-  async function remove(inboxItemId: string) {
-    const item = items.get(inboxItemId)
-    const putBack = item ? removalCanBePutBack(item) : false
-    const undo = removalUndoSentence(1, putBack ? 1 : 0)
-    await confirm(
-      {
-        title: tInkorg('bulk_drop_confirm_title', { count: 1 }),
-        description: tInkorg(undo.key, undo.values),
-        confirmLabel: tInkorg('drop_confirm_label'),
-        variant: 'destructive',
-      },
-      async () => {
-        const answer = await removeInboxItems([inboxItemId], locale === 'en' ? 'en' : 'sv')
-        const summary = summariseRemovals(answer.results, locale === 'en' ? 'en' : 'sv')
-        const removed = summary.removedIds.length > 0
-        const reason = [...summary.refused.map((r) => r.message), answer.failure].filter(Boolean).join(' ')
-        toast({
-          title: removed ? tInkorg('bulk_drop_done', { count: 1 }) : tInkorg('drop_failed'),
-          description: removed ? undefined : reason || undefined,
-          variant: removed ? 'default' : 'destructive',
-          action: removed && putBack ? undoRemoval([inboxItemId]) : undefined,
-        })
-        if (removed) await refreshDocuments()
-      },
-    )
   }
 
   async function setHandled(inboxItemId: string, handled: boolean): Promise<boolean> {
@@ -184,5 +143,5 @@ export function useRowActions({
     toast({ title: t('to_inbox_done'), description: name || undefined })
   }
 
-  return { ignore, remove, markHandled, returnToInbox, confirmDialog: <DestructiveConfirmDialog {...dialogProps} /> }
+  return { ignore, markHandled, returnToInbox, confirmDialog: <DestructiveConfirmDialog {...dialogProps} /> }
 }

@@ -14,6 +14,9 @@ import { useNavClickTo } from '@/components/dashboard/nav-click'
 import { PROPOSALS_READ, useNextStepRows } from '@/components/bookkeeping/use-next-step-rows'
 import type { FocusMotion } from '@/components/inkorg/InkorgFocus'
 import { useFocusActions } from '@/components/inkorg/use-focus-actions'
+import { SigningPromptDialog, type SigningPrompt } from '@/components/pending-operations/approval-outcome'
+import { usePublishInboxCount } from '@/components/dashboard/need-count'
+import { useCompanyOptional } from '@/contexts/CompanyContext'
 import { usePreviousSystemRowsNotice } from '@/components/transactions/PreviousSystemRowsNotice'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
 import { isEditableTarget, isOverlayBlocking } from '@/lib/hooks/detail-pager-guards'
@@ -24,8 +27,15 @@ import { focusAfterChange, focusKeyAction, neighbour } from '@/lib/inkorg/focus'
 import type { InkorgPaymentAccount } from '@/lib/inkorg/payment-accounts'
 import { IGNORED_ROWS_HREF } from '@/lib/transactions/history-filter'
 import type { ReadyMatch } from '@/lib/transactions/ready-matches'
-import { inboxKeyAction, rowKeyOfItem, rowKeys, rowsByKey, withoutItems, type DecisionStage } from '@/lib/worklist/decision-inbox'
-import { DECISION_INBOX_PATH, DECISION_INBOX_ROW_PARAM, decisionInboxHref, parseRowKey, proposalReviewHref } from '@/lib/worklist/decision-inbox-address'
+import { decisionCount, inboxKeyAction, rowKeyOfItem, rowKeys, rowsByKey, withoutItems, type DecisionStage } from '@/lib/worklist/decision-inbox'
+import {
+  DECISION_INBOX_NEXT_PARAM,
+  DECISION_INBOX_PATH,
+  DECISION_INBOX_ROW_PARAM,
+  decisionInboxHref,
+  parseRowKey,
+  proposalReviewHref,
+} from '@/lib/worklist/decision-inbox-address'
 import { exactTransactionIds, type NextStepRow } from '@/lib/worklist/next-step-list'
 import { DecisionList, rowElementId } from './DecisionList'
 import type { StageContext } from './stage-context'
@@ -94,6 +104,7 @@ function DecisionInboxInner({ documentsOnDesk, questionsEnabled, startable, owne
   const router = useRouter()
   const searchParams = useSearchParams()
   const { canWrite } = useCanWrite()
+  const companyId = useCompanyOptional()?.company?.id ?? null
   const read = useNextStepRows({ questionsEnabled })
   const { toBook, proposalCount, loading, failed, retry } = read
   const inboxBase = documentsOnDesk ? INKORG_HREF : LEGACY_INBOX_HREF
@@ -124,18 +135,31 @@ function DecisionInboxInner({ documentsOnDesk, questionsEnabled, startable, owne
   const [openKey, setOpenKey] = useState<string | null>(() => parseRowKey(searchParams.get(DECISION_INBOX_ROW_PARAM)))
   const [motion, setMotion] = useState<FocusMotion>({ direction: 0, completed: false })
   const [onTheWayOpen, setOnTheWayOpen] = useState(false)
+  // A filing approved here that is filed only once it is signed: the dialog outlives its row.
+  const [signingPrompt, setSigningPrompt] = useState<SigningPrompt | null>(null)
 
   // An opened document's answers: Inkommande's own (one click held for Ångra, the voucher guard, Jag betalar i banken).
   const listRef = useRef(read.list)
   useEffect(() => {
     listRef.current = read.list
   }, [read.list])
-  const bringBack = useCallback((itemId: string, scroll: boolean) => {
+  // Where the person is, for the answers that arrive later (a refused one-click booking).
+  const openKeyRef = useRef(openKey)
+  useEffect(() => {
+    openKeyRef.current = openKey
+  }, [openKey])
+  // An item back in focus: always when the person asked (Ångra, Öppna); a booking that came back
+  // refused only while they are on the list or still on that row, never pulling them off another
+  // row's open dialog or note: the focus actions then say it in a toast with Öppna.
+  const bringBack = useCallback((itemId: string, asked: boolean): boolean => {
     const key = rowKeyOfItem(listRef.current, itemId)
-    if (!key) return
+    if (!key) return false
+    const current = openKeyRef.current
+    if (!asked && current !== null && current !== key) return false
     setMotion({ direction: -1, completed: false })
     setOpenKey(key)
-    if (scroll) scrollContentTop()
+    if (asked) scrollContentTop()
+    return true
   }, [])
   const refreshDocuments = useCallback(() => refreshRef.current('document'), [])
   const onRemovalUndone = useCallback(
@@ -149,24 +173,30 @@ function DecisionInboxInner({ documentsOnDesk, questionsEnabled, startable, owne
   const hiddenItems = useMemo(() => new Set([...focusActions.booking, ...focusActions.following]), [focusActions.booking, focusActions.following])
   const list = useMemo(() => withoutItems(read.list, hiddenItems), [read.list, hiddenItems])
 
-  const rowActions = useRowActions({ items, refreshBankRows: toBook.refreshBankRows, refreshDocuments: toBook.refreshDocuments })
+  // A row's way off the list reads the list again as a decision does, with the menu's counts.
+  const rowActions = useRowActions({ refreshBankRows: () => handled('bank'), refreshDocuments: () => handled('task') })
 
   const keys = useMemo(() => rowKeys(list, onTheWayOpen), [list, onTheWayOpen])
   const byKey = useMemo(() => rowsByKey(list), [list])
   const openRow = openKey ? (byKey.get(openKey) ?? null) : null
   const empty = list.groups.length === 0 && list.onTheWay.length === 0
+  // The menu's Inkorg row says what this list says (decisionCount), as the list stands.
+  usePublishInboxCount(companyId, loading || failed ? null : decisionCount(list, proposalCount))
 
   // The address names the open row, so a reload or a shared link opens it; no navigation, no server render.
   useEffect(() => {
     const url = new URL(window.location.href)
     if (openKey) url.searchParams.set(DECISION_INBOX_ROW_PARAM, openKey)
     else url.searchParams.delete(DECISION_INBOX_ROW_PARAM)
+    url.searchParams.delete(DECISION_INBOX_NEXT_PARAM)
     if (url.href !== window.location.href) window.history.replaceState(null, '', url)
   }, [openKey])
 
-  // Once the list has loaded, the row the address asked for; where it waits no more, the
-  // proposal's or the question's own page, else the list.
+  // Once the list has loaded, the row the address asked for. Where it waits no more: the row
+  // after it when the address names one (back from the booking screen, booked: the next one
+  // opens, as Inkommande steps on), the proposal's or the question's own page, else the list.
   const settled = useRef(false)
+  const askedNext = useRef(parseRowKey(searchParams.get(DECISION_INBOX_NEXT_PARAM)))
   useEffect(() => {
     if (loading || failed || settled.current) return
     settled.current = true
@@ -178,6 +208,12 @@ function DecisionInboxInner({ documentsOnDesk, questionsEnabled, startable, owne
     }
     if (asked.startsWith('op:')) {
       router.replace(proposalReviewHref(asked.slice(3)))
+      return
+    }
+    const next = askedNext.current
+    if (next && byKey.has(next)) {
+      setMotion({ direction: 1, completed: true })
+      setOpenKey(next)
       return
     }
     if (asked.startsWith('q:') && questionsEnabled) {
@@ -290,9 +326,11 @@ function DecisionInboxInner({ documentsOnDesk, questionsEnabled, startable, owne
     canWrite,
     rowActions,
     focusActions,
-    backHref: decisionInboxHref(row.key),
+    // Back from a page opened here (the booking screen): this row, or once it has left, the one after it.
+    backHref: decisionInboxHref(row.key, neighbour(keys, row.key, 1) ?? neighbour(keys, row.key, -1)),
     handled,
     close: back,
+    promptSigning: setSigningPrompt,
   })
 
   return (
@@ -350,6 +388,7 @@ function DecisionInboxInner({ documentsOnDesk, questionsEnabled, startable, owne
       )}
       {rowActions.confirmDialog}
       {focusActions.dialogs}
+      <SigningPromptDialog prompt={signingPrompt} onClose={() => setSigningPrompt(null)} />
     </div>
   )
 }

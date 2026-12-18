@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { ToBookRow } from '@/lib/bookkeeping/to-book'
 import type { FocusKeyInput } from '@/lib/inkorg/focus'
-import { inboxKeyAction, stageOf, rowInboxItemId, rowKeyOfItem, rowKeys, rowsByKey, withoutItems } from '../decision-inbox'
+import { decisionCount, groupCount, inboxKeyAction, rowInboxItemId, rowKeyOfItem, rowKeys, rowsByKey, stageOf, withoutItems } from '../decision-inbox'
 import type { NextStepList, NextStepPlace, NextStepRow, NextStepSubject } from '../next-step-list'
 
 function toBookRow(overrides: Partial<ToBookRow> = {}): ToBookRow {
@@ -172,5 +172,34 @@ describe('the rows of an inbox item on its way', () => {
     expect(rowKeyOfItem(list, 'i-2')).toBe('tx:t-2')
     expect(rowKeyOfItem(list, 'i-3')).toBe('reading:i-3')
     expect(rowKeyOfItem(list, 'nope')).toBeNull()
+  })
+})
+
+describe('how many decisions wait', () => {
+  const list: NextStepList = {
+    groups: [
+      { group: 'svara', rows: [row('q:1', 'svara', { kind: 'question', questionId: '1' })] },
+      {
+        group: 'godkann',
+        rows: [row('op:1', 'godkann', { kind: 'proposal', operationId: '1' }), row('op:2', 'godkann', { kind: 'proposal', operationId: '2' })],
+      },
+    ],
+    onTheWay: [row('reading:3', 'pa_vag', { kind: 'reading', inboxItemId: '3' })],
+  }
+
+  it('counts every group as its heading says it, and leaves På väg out', () => {
+    expect(decisionCount(list, 2)).toBe(3)
+  })
+
+  it('counts every proposal waiting in Att godkänna, beyond the ones the list read', () => {
+    expect(groupCount('godkann', 2, 140)).toBe(140)
+    expect(decisionCount(list, 140)).toBe(141)
+    // A count read before the latest proposals never makes the group smaller than its rows.
+    expect(groupCount('godkann', 2, 0)).toBe(2)
+    expect(groupCount('svara', 1, 140)).toBe(1)
+  })
+
+  it('is nothing for an empty list', () => {
+    expect(decisionCount({ groups: [], onTheWay: [] }, 0)).toBe(0)
   })
 })

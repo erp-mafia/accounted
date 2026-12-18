@@ -7116,8 +7116,6 @@
     "open_invoice": "Öppna fakturan",
     "task_meta": "Brev att hantera",
     "approve_closed": "Förslaget stängdes",
-    "approved_sign": "Godkänt. Signera med BankID för att skicka in.",
-    "sign": "Signera",
     "approve_no_answer": "Godkännandet fick inget svar. Försök igen.",
     "reject_failed": "Kunde inte avvisa",
     "rejected": "Avvisat",

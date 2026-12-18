@@ -17,6 +17,13 @@ describe('the inbox address', () => {
     expect(decisionInboxHref('tx:6f1c0a52-9b44-4c40-9a4e-2f6f1e0c9a11')).toBe('/att-gora?rad=tx%3A6f1c0a52-9b44-4c40-9a4e-2f6f1e0c9a11')
   })
 
+  it('names the row to open once the named one has left, never the same one twice', () => {
+    expect(decisionInboxHref('tx:a1', 'q:b2')).toBe('/att-gora?rad=tx%3Aa1&nasta=q%3Ab2')
+    expect(decisionInboxHref('tx:a1', 'tx:a1')).toBe('/att-gora?rad=tx%3Aa1')
+    expect(decisionInboxHref('tx:a1', 'nonsense')).toBe('/att-gora?rad=tx%3Aa1')
+    expect(decisionInboxHref(null, 'q:b2')).toBe('/att-gora')
+  })
+
   it('takes only the row keys the list makes', () => {
     for (const key of ['tx:a1', 'doc:a1', 'skv:a1', 'q:a1', 'op:a1', 'si:a1', 'task:a1', 'reading:a1']) expect(parseRowKey(key)).toBe(key)
     expect(parseRowKey(['op:a1', 'op:b2'])).toBe('op:a1')

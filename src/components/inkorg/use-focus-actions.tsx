@@ -68,9 +68,12 @@ export interface FocusActions {
  * the decision inbox (/att-gora) open items through it, so an answer does the
  * same on both.
  *
- * `bringBack` puts an item back in focus, from the left (a booking refused
- * or undone; `scroll`: to the top of the content); `onRemovalUndone` is
- * called with the items a removal's Ångra put back.
+ * `bringBack` puts an item back in focus, from the left: `asked` when the
+ * person asked for it (Ångra on the held booking, Öppna), which also scrolls
+ * to the top of the content; not asked when a booking came back refused,
+ * where a page may answer false to keep the person where they are, and the
+ * refusal is then said in a toast with Öppna. `onRemovalUndone` is called
+ * with the items a removal's Ångra put back.
  */
 export function useFocusActions({
   refresh,
@@ -78,7 +81,7 @@ export function useFocusActions({
   onRemovalUndone,
 }: {
   refresh: () => Promise<unknown>
-  bringBack: (id: string, scroll: boolean) => void
+  bringBack: (id: string, asked: boolean) => boolean | void
   onRemovalUndone: (ids: string[]) => void | Promise<void>
 }): FocusActions {
   const t = useTranslations('inkorg')
@@ -176,7 +179,23 @@ export function useFocusActions({
           notifySessionExpired(res)
           // Back in the queue, in focus; a date the books refuse opens its editor.
           release(id)
-          bringBackRef.current(id, false)
+          // A page that keeps the person where they are (they moved on to another item) says so
+          // in the toast instead, with Öppna; the warnings and the editor wait for that press.
+          if (bringBackRef.current(id, false) === false) {
+            closeVoucherConfirm(id)
+            toast({
+              title: t('booking_failed'),
+              description: getErrorMessage(json, { statusCode: res.status, locale: errorLocale }),
+              variant: 'destructive',
+              action: (
+                <ToastAction altText={t('open')} onClick={() => bringBackRef.current(id, true)}>
+                  {t('open')}
+                </ToastAction>
+              ),
+            })
+            setRevision((r) => r + 1)
+            return
+          }
           // Lines the voucher guard questions: the warnings the refusal came
           // with are shown at once, with "Bokför ändå" for the same plan and
           // "Rätta raderna" for the editor. No toast: the dialog says it.

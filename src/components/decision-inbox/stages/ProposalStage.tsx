@@ -4,7 +4,6 @@ import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { useTranslations } from 'next-intl'
-import { ToastAction } from '@/components/ui/toast'
 import { useToast } from '@/components/ui/use-toast'
 import { QUIET_LINK_CLASS } from '@/components/ui/dry-table'
 import { FOCUS_SHEET_CLASS, FocusDesk } from '@/components/inkorg/FocusDesk'
@@ -27,6 +26,7 @@ import { originLabel } from '@/components/pending-operations/origin-label'
 import { useProposalTitle } from '@/components/pending-operations/proposal-title'
 import { headlineAmount, periodStatusOf } from '@/components/pending-operations/review-model'
 import { signingUrlOf } from '@/components/pending-operations/SigningStep'
+import { afterCommitAnswer, bulkSendPartialToast } from '@/components/pending-operations/approval-outcome'
 import { operationLabel, singleActionWarning } from '@/components/pending-operations/vocabulary'
 import { cannotBeUndone } from '@/lib/pending-operations/risk-tiers'
 import { useAttribution } from '@/lib/attribution/use-attribution'
@@ -77,7 +77,12 @@ export default function ProposalStage({ operationId, ctx }: { operationId: strin
     try {
       // The approval is given: leaving the page must not drop it.
       const res = await fetch(`/api/pending-operations/${op.id}/commit`, { method: 'POST', keepalive: true })
-      const json = (await res.json().catch(() => ({}))) as { data?: Record<string, unknown>; error?: { code?: string } }
+      const json = (await res.json().catch(() => ({}))) as {
+        data?: Record<string, unknown> & { summary?: { sent?: unknown; failed?: unknown }; results?: unknown; stopped?: unknown }
+        error?: { code?: string }
+      }
+      // As Att godkänna answers it (approval-outcome.tsx): the chart read again, a stopped batch to the tab guard.
+      afterCommitAnswer(op, json)
       if (res.status === 409 && json.error?.code === 'PENDING_OPERATION_NOT_PENDING') {
         toast({ title: t('already_resolved'), description: getErrorMessage(json, { statusCode: res.status }) })
         await ctx.handled('proposal')
@@ -94,18 +99,12 @@ export default function ProposalStage({ operationId, ctx }: { operationId: strin
         setRefused(refusal.message)
         return
       }
-      // The row leaving the list is the confirmation; a filing that still needs a BankID signature says where it is signed.
+      // The row leaving the list is the confirmation. A batch send that left drafts unsent says
+      // which; a filing that still needs a BankID signature opens the signing dialog.
+      const partial = bulkSendPartialToast(op, json.data, t)
+      if (partial) toast(partial)
       const signingUrl = signingUrlOf(json.data)
-      if (signingUrl) {
-        toast({
-          title: tInbox('approved_sign'),
-          action: (
-            <ToastAction altText={tInbox('sign')} onClick={() => window.open(signingUrl, '_blank', 'noopener')}>
-              {tInbox('sign')}
-            </ToastAction>
-          ),
-        })
-      }
+      if (signingUrl) ctx.promptSigning({ title: titleOf(op), url: signingUrl })
       await ctx.handled('proposal')
     } catch {
       setRefused(tInbox('approve_no_answer'))

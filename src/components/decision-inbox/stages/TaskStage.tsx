@@ -1,5 +1,6 @@
 'use client'
 
+import { useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
 import { FocusDesk } from '@/components/inkorg/FocusDesk'
@@ -18,6 +19,18 @@ export default function TaskStage({ inboxItemId, documentId, ctx }: { inboxItemI
   const t = useTranslations('decision_inbox')
   const tGroups = useTranslations('att_gora_list')
   const row = ctx.row
+  // One press at a time: Klar and "Lägg i Inkommande" each move the letter, never both.
+  const [busy, setBusy] = useState<'klar' | 'to_inbox' | null>(null)
+  const run = async (which: 'klar' | 'to_inbox', action: () => Promise<void>) => {
+    if (busy) return
+    setBusy(which)
+    try {
+      // Each action reads the list again itself (useRowActions), and the letter leaves it.
+      await action()
+    } finally {
+      setBusy(null)
+    }
+  }
 
   return (
     <FocusDesk sheet={documentId ? <DocumentSheet documentId={documentId} /> : null}>
@@ -27,20 +40,18 @@ export default function TaskStage({ inboxItemId, documentId, ctx }: { inboxItemI
           <StageActions>
             <Button
               className={STAGE_ACTION_WIDTH}
-              onClick={async () => {
-                await ctx.rowActions.markHandled(inboxItemId, row.name)
-                await ctx.handled('task')
-              }}
+              loading={busy === 'klar'}
+              disabled={busy !== null}
+              onClick={() => void run('klar', () => ctx.rowActions.markHandled(inboxItemId, row.name))}
             >
               {tGroups('klar')}
             </Button>
             <Button
               variant="ghost"
               className={STAGE_ACTION_WIDTH}
-              onClick={async () => {
-                await ctx.rowActions.returnToInbox(inboxItemId, row.name)
-                await ctx.handled('task')
-              }}
+              loading={busy === 'to_inbox'}
+              disabled={busy !== null}
+              onClick={() => void run('to_inbox', () => ctx.rowActions.returnToInbox(inboxItemId, row.name))}
             >
               {tGroups('to_inbox')}
             </Button>

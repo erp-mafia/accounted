@@ -32,10 +32,22 @@ export function parseRowKey(raw: string | readonly string[] | null | undefined):
   return value && ROW_KEY_RE.test(value) ? value : null
 }
 
-/** The inbox's address, with a row open when one is named. */
-export function decisionInboxHref(rowKey?: string | null): string {
+/**
+ * The address parameter that names the row to open when the one named by
+ * DECISION_INBOX_ROW_PARAM has left the list: a page opened from a row (the
+ * booking screen) returns with both, and once the row is booked the next one
+ * opens, as Inkommande steps to the next item.
+ */
+export const DECISION_INBOX_NEXT_PARAM = 'nasta'
+
+/** The inbox's address, with a row open when one is named, and the row after it for when it has left. */
+export function decisionInboxHref(rowKey?: string | null, nextKey?: string | null): string {
   const key = parseRowKey(rowKey)
-  return key ? `${DECISION_INBOX_PATH}?${new URLSearchParams({ [DECISION_INBOX_ROW_PARAM]: key })}` : DECISION_INBOX_PATH
+  if (!key) return DECISION_INBOX_PATH
+  const params = new URLSearchParams({ [DECISION_INBOX_ROW_PARAM]: key })
+  const next = parseRowKey(nextKey)
+  if (next && next !== key) params.set(DECISION_INBOX_NEXT_PARAM, next)
+  return `${DECISION_INBOX_PATH}?${params}`
 }
 
 /**
