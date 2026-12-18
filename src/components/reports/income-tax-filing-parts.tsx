@@ -75,7 +75,7 @@ export function FilingPanel({
   const locale = useLocale() as ErrorLocale
   const timeOf = useTimeOf()
   const { stored, form, raTom } = overview
-  const { received, saved, stale, unclear, notSaved, failed, sendIsNext } = filingView(overview, sent)
+  const { received, saved, stale, refused, unclear, notSaved, failed, sendIsNext } = filingView(overview, sent)
 
   const failures: Failure[] = [
     ...(failed?.kind === 'refused' ? [failureFrom(failed.refusal, { locale, fallback: t('send_failed') })] : []),
@@ -108,7 +108,7 @@ export function FilingPanel({
           <p className="text-muted-foreground">{t('send_signers')}</p>
           {form === 'INK3' && <p className="text-muted-foreground">{t('send_signers_ink3')}</p>}
           <p className="text-muted-foreground">{t('send_audit')}</p>
-          {saved && <SavedUnderlag saved={saved} stale={stale} received={received} />}
+          {saved && <SavedUnderlag saved={saved} stale={stale} refused={refused} received={received} />}
           {unclear && <p className="text-foreground">{t('attempt_unclear', { time: timeOf(unclear.createdAt) })}</p>}
           {notSaved && <NotSavedAttempt attempt={notSaved} raTom={raTom} />}
           {/* Once the return is filed nothing waits in eget utrymme to replace. */}
@@ -167,7 +167,17 @@ export function FilingPanel({
  * come in the link is there to look: the status names a day and no underlag
  * (savedUnderlagState), so only Mina sidor shows whether one still waits.
  */
-function SavedUnderlag({ saved, stale, received }: { saved: Attempt; stale: boolean | null; received: Received }) {
+function SavedUnderlag({
+  saved,
+  stale,
+  refused,
+  received,
+}: {
+  saved: Attempt
+  stale: boolean | null
+  refused: string[] | null
+  received: Received
+}) {
   const t = useTranslations('income_tax_filing')
   const time = useTimeOf()(saved.createdAt)
   const waiting = saved.state === 'waiting'
@@ -187,8 +197,8 @@ function SavedUnderlag({ saved, stale, received }: { saved: Attempt; stale: bool
       {saved.signingUrl ? (
         <>
           <p className="text-xs leading-snug text-muted-foreground">{waiting ? t('sign_purpose') : t('look_purpose')}</p>
-          {/* The figures have changed: sending again comes before the signature. */}
-          <Button asChild variant={waiting && stale !== true ? 'default' : 'outline'} className="gap-2">
+          {/* The figures have changed, or what stops a new underlag comes first: not the signature. */}
+          <Button asChild variant={waiting && stale !== true && refused === null ? 'default' : 'outline'} className="gap-2">
             <a href={saved.signingUrl} target="_blank" rel="noopener noreferrer">
               <ArrowTopRightOnSquareIcon className="h-4 w-4" />
               {waiting ? t('sign_action') : t('look_action')}
@@ -200,6 +210,12 @@ function SavedUnderlag({ saved, stale, received }: { saved: Attempt; stale: bool
       )}
       {stale === true && (
         <p className="text-xs leading-snug text-foreground">{waiting ? t('stale') : t('stale_after_filing')}</p>
+      )}
+      {refused && (
+        <div className="space-y-1 text-xs leading-snug text-foreground">
+          <p>{t('refused_today')}</p>
+          <FindingList items={refused} />
+        </div>
       )}
     </div>
   )

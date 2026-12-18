@@ -261,7 +261,7 @@ describe('GET /income-tax/overview', () => {
         raTom: '2025-12-31',
         form: 'INK2',
         stored: STORED,
-        upload: { latest: null, latestSaved: null, latestUnclear: null, stale: null },
+        upload: { latest: null, latestSaved: null, latestUnclear: null, stale: null, refused: null },
       },
     })
     expect(settingsGet).toHaveBeenCalledWith(`income_tax_status_${FISCAL_PERIOD_ID}`)

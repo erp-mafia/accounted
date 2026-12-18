@@ -283,6 +283,23 @@ describe('checkUploadedIncomeTaxReturns', () => {
       },
     )
 
+    it('is asked about for 30 days after it was sent, when no later return comes to tell them apart', async () => {
+      // Sent on 1 May without an answer that says whether it was saved; a return from that day came in.
+      uploads = [upload('company-1', FP_2025, '2025-12-31', '2026-05-01T10:00:00.000Z', 'unknown')]
+      stored = [filedOn('2026-05-01')]
+      const asked = async (now: string) => {
+        statusesMock.mockReset()
+        skatteverketSays('Deklaration inlämnad', '2026-05-01')
+        const results = await run({ now: new Date(now) })
+        return statusesMock.mock.calls.length > 0 && results.length > 0
+      }
+
+      expect(await asked('2026-05-30T08:00:00.000Z')).toBe(true)
+      expect(await asked('2026-05-31T10:00:00.000Z')).toBe(false)
+      expect(await asked('2027-05-01T08:00:00.000Z')).toBe(false)
+      expect(notifyMock).not.toHaveBeenCalled()
+    })
+
     it('is asked about no more when Skatteverket names no day: nothing would tell them apart', async () => {
       stored = [filedOn(null)]
       expect(await run()).toEqual([])

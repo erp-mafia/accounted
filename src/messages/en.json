@@ -21387,6 +21387,7 @@
     "look_no_link": "An authorised representative sees on Mina sidor at Skatteverket whether any underlag is still waiting for a signature.",
     "stale": "The figures have changed since the underlag was sent. Send it again so Skatteverket has the new figures before the return is signed.",
     "stale_after_filing": "The figures have changed since the underlag was sent. For Skatteverket to get the new figures, send it again and sign again.",
+    "refused_today": "A new underlag cannot be built from today's figures, so it cannot be told whether they have changed since the underlag was sent. What stops a new underlag:",
     "last_attempt_not_saved": "The latest attempt on {time} was not saved at Skatteverket.",
     "attempt_unclear": "It is unclear whether the underlag sent on {time} was saved at Skatteverket. An authorised representative sees on Mina sidor whether it is waiting for a signature.",
     "not_saved_refused": "Skatteverket's check found errors. Correct them and send again:",

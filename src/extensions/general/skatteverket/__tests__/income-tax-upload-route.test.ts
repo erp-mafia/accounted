@@ -503,14 +503,15 @@ describe('GET /income-tax/overview: the upload part', () => {
     expect(latest).toMatchObject({ outcome: 'refused', unclear: false, errors: ['fel'], state: 'waiting' })
   })
 
-  it("says they have changed when today's figures could not be sent, and nothing when they cannot be read", async () => {
-    expect(await shown()).toEqual({ ...NO_ATTEMPTS, stale: null })
+  it("says why today's figures are refused without calling them changed, and nothing when they cannot be read", async () => {
+    expect(await shown()).toEqual({ ...NO_ATTEMPTS, stale: null, refused: null })
     expect(buildMock).not.toHaveBeenCalled()
 
+    // The same figures as the saved underlag, refused by a rule added since.
     latestMock.mockResolvedValue({ ...NO_ATTEMPTS, latestSaved: attempt('saved', TODAY, '2026-05-01T10:00:00.000Z') })
-    buildMock.mockRejectedValueOnce(new IncomeTaxXbrlRefusedError(['x']))
-    expect((await shown()).stale).toBe(true)
+    buildMock.mockRejectedValueOnce(new IncomeTaxXbrlRefusedError(['INK3R stämmer inte mot bokföringen.']))
+    expect(await shown()).toMatchObject({ stale: null, refused: ['INK3R stämmer inte mot bokföringen.'] })
     buildMock.mockRejectedValueOnce(new Error('a SIE import is running'))
-    expect((await shown()).stale).toBeNull()
+    expect(await shown()).toMatchObject({ stale: null, refused: null })
   })
 })

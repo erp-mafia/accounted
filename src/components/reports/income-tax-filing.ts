@@ -44,6 +44,8 @@ export interface Upload {
   latestUnclear: Attempt | null
   /** The figures have changed since the saved underlag was built; null when unknown. */
   stale: boolean | null
+  /** Why no underlag can be built from today's figures, so `stale` cannot tell; null when one can. */
+  refused: string[] | null
 }
 
 /** The year as the server has it. */
@@ -167,6 +169,8 @@ export interface FilingView {
   /** The underlag that waits, or waited, in eget utrymme. */
   saved: Attempt | null
   stale: boolean | null
+  /** Why no underlag can be built from today's figures; null when one can, or one was just saved. */
+  refused: string[] | null
   /** One sent after it that may wait there instead: no answer says whether it was saved. */
   unclear: Attempt | null
   /** The newest attempt when it was not saved, unless `failed` says so. */
@@ -193,12 +197,14 @@ export function filingView({ stored, upload }: Pick<Overview, 'stored' | 'upload
   const justSaved = unlisted?.kind === 'saved' ? attemptOf(unlisted) : null
   const saved = justSaved ?? upload.latestSaved
   const stale = justSaved ? false : upload.stale
+  const refused = justSaved ? null : upload.refused
   const failed = sent?.outcome.kind === 'refused' ? sent.outcome : unlisted?.kind === 'lost' ? unlisted : null
 
   return {
     received,
     saved,
     stale,
+    refused,
     // One just saved took its place, and one just lost says the same.
     unclear: !justSaved && failed?.kind !== 'lost' && latestUnclear?.state !== 'filed' ? latestUnclear : null,
     notSaved: !justSaved && !failed && latest && isFailure(latest) && latest.state !== 'filed' ? latest : null,

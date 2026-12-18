@@ -28,7 +28,7 @@ const attempt = (outcome: string, createdAt: string, overrides: Partial<Attempt>
   state: 'waiting',
   ...overrides,
 })
-const NONE: Upload = { latest: null, latestSaved: null, latestUnclear: null, stale: null }
+const NONE: Upload = { latest: null, latestSaved: null, latestUnclear: null, stale: null, refused: null }
 const stored = (status: string | null, filed = status === 'Deklaration inlämnad'): Overview['stored'] => ({
   current: status === null ? null : { raTom: '2025-12-31', deklarationstyp: 'INK2', status, statusDatum: '2026-05-04' },
   checkedAt: '2026-05-05T06:00:00.000Z',
@@ -140,9 +140,20 @@ describe('what stands on the page', () => {
   const justSaved = (before: Attempt | null): Sent => ({ outcome: { kind: 'saved', signingUrl: LINK, savedAt: T0900 }, before })
 
   it('has sending as the next step until an underlag waits or Skatteverket has a return', () => {
-    expect(view()).toEqual({ received: null, saved: null, stale: null, unclear: null, notSaved: null, failed: null, sendIsNext: true })
+    expect(view()).toEqual({
+      received: null,
+      saved: null,
+      stale: null,
+      refused: null,
+      unclear: null,
+      notSaved: null,
+      failed: null,
+      sendIsNext: true,
+    })
     expect(view({ latest: saved, latestSaved: saved, stale: false }).sendIsNext).toBe(false)
     expect(view({ latest: saved, latestSaved: saved, stale: true }).sendIsNext).toBe(true)
+    // Today's figures are refused: sending would be refused too.
+    expect(view({ latest: saved, latestSaved: saved, refused: ['Skäl.'] })).toMatchObject({ stale: null, refused: ['Skäl.'], sendIsNext: false })
     expect(view({}, null, stored('Deklaration inlämnad'))).toMatchObject({ received: 'filed', sendIsNext: false })
     expect(view({}, null, stored('Slutlig skatt fastställd'))).toMatchObject({ received: 'final_tax', sendIsNext: false })
     // Seen as filed before: still so when the status says something else.
@@ -181,6 +192,7 @@ describe('what stands on the page', () => {
       received: null,
       saved: { ...attempt('saved', T0900) },
       stale: false,
+      refused: null,
       unclear: null,
       notSaved: null,
       failed: null,
