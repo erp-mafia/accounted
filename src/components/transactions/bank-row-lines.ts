@@ -53,3 +53,6 @@ export function bankRowInitialLines(
 
   return [bankLine, counterLine]
 }
+
+/** Where bankRowInitialLines puts the counter line: the row a picked account is on. */
+export const BANK_ROW_COUNTER_INDEX = 1
