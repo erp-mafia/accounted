@@ -307,6 +307,7 @@ export default function CommandPalette({
           capabilities,
           hiddenNavHrefs: new Set(getBranding().hiddenNavHrefs),
           role,
+          byraRole: byraTeam?.role ?? null,
         }
       : null
     return palettePages({
@@ -319,7 +320,7 @@ export default function CommandPalette({
       .map((page) => localizeEntry(page, (key) => t(key as never)))
       .filter(allowedByCapability)
       .filter((page) => paletteOpensForRole(role, page.href))
-  }, [navGate, capabilities, role, hasCompany, isByraMember, tNav, t, allowedByCapability])
+  }, [navGate, capabilities, role, byraTeam?.role, hasCompany, isByraMember, tNav, t, allowedByCapability])
   const filteredPages = useMemo(
     () => (q ? pages.filter(e => matches(e, q)) : paletteStartPages(pages)),
     [q, pages],
