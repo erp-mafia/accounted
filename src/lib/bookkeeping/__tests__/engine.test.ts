@@ -717,6 +717,84 @@ describe('createDraftEntry: cancelled status on line-insert failure', () => {
   })
 })
 
+describe('createDraftEntry: a draft that cannot be read back', () => {
+  it('cancels the draft and throws instead of answering no entry', async () => {
+    const updateMock = vi.fn().mockReturnValue({ eq: vi.fn().mockResolvedValue({ error: null }) })
+    const supabase = {
+      from: vi.fn().mockImplementation((table: string) => {
+        if (table === 'fiscal_periods') {
+          return {
+            select: vi.fn().mockReturnValue({
+              eq: vi.fn().mockReturnValue({
+                eq: vi.fn().mockReturnValue({
+                  single: vi.fn().mockResolvedValue({
+                    data: { name: 'FY 2024', period_start: '2024-01-01', period_end: '2024-12-31' },
+                    error: null,
+                  }),
+                }),
+              }),
+            }),
+          }
+        }
+        if (table === 'journal_entries') {
+          return {
+            insert: vi.fn().mockReturnValue({
+              select: vi.fn().mockReturnValue({
+                single: vi.fn().mockResolvedValue({
+                  data: { id: 'entry-1', user_id: 'user-1', status: 'draft' as JournalEntryStatus },
+                  error: null,
+                }),
+              }),
+            }),
+            select: vi.fn().mockReturnValue({
+              eq: vi.fn().mockReturnValue({
+                single: vi.fn().mockResolvedValue({
+                  data: null,
+                  error: { message: 'canceling statement due to statement timeout', code: '57014' },
+                }),
+              }),
+            }),
+            update: updateMock,
+          }
+        }
+        if (table === 'journal_entry_lines') {
+          return { insert: vi.fn().mockResolvedValue({ error: null }) }
+        }
+        if (table === 'chart_of_accounts') {
+          return {
+            select: vi.fn().mockReturnValue({
+              eq: vi.fn().mockReturnValue({
+                in: vi.fn().mockReturnValue({
+                  eq: vi.fn().mockResolvedValue({
+                    data: [{ account_number: '1930', id: 'acc-1' }, { account_number: '3001', id: 'acc-2' }],
+                    error: null,
+                  }),
+                }),
+              }),
+            }),
+          }
+        }
+        return createMockChain()
+      }),
+    }
+
+    await expect(
+      createDraftEntry(supabase as never, 'company-1', 'user-1', {
+        fiscal_period_id: 'period-1',
+        entry_date: '2024-01-01',
+        description: 'Test',
+        source_type: 'manual',
+        lines: [
+          { account_number: '1930', debit_amount: 1000, credit_amount: 0 },
+          { account_number: '3001', debit_amount: 0, credit_amount: 1000 },
+        ],
+      }),
+    ).rejects.toThrow(BookkeepingDatabaseError)
+
+    expect(updateMock).toHaveBeenCalledWith({ status: 'cancelled' })
+  })
+})
+
 describe('createDraftEntry: date/period cross-validation', () => {
   function buildSupabase(periodData: { name: string; period_start: string; period_end: string } | null) {
     return {
@@ -1172,6 +1250,70 @@ describe('reverseEntry: entry_date defaults to original entry date', () => {
 // closed year, is refused before next_voucher_number is called, so a refused
 // storno never burns a number (the period-lock trigger refused only the
 // insert, after the sequence had moved on).
+describe('reverseEntry: a posted storno that cannot be read back', () => {
+  it('answers with the storno as written, never with no entry, and announces it', async () => {
+    const original = {
+      id: 'entry-1',
+      company_id: 'company-1',
+      status: 'posted',
+      fiscal_period_id: 'period-1',
+      voucher_series: 'A',
+      voucher_number: 3,
+      entry_date: '2024-11-15',
+      description: 'Hyra november',
+      source_type: 'manual',
+      source_id: null,
+      lines: [
+        { account_number: '5010', debit_amount: 10000, credit_amount: 0 },
+        { account_number: '1930', debit_amount: 0, credit_amount: 10000 },
+      ],
+    }
+    const reversal = { id: 'reversal-1', reverses_id: 'entry-1', status: 'draft', entry_date: '2024-11-15' }
+    const timeout = { data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } }
+
+    let jeCall = 0
+    const jeResults = [
+      { data: original, error: null },
+      { data: reversal, error: null },
+      { data: [{ id: 'entry-1' }], error: null },
+      timeout,
+      timeout,
+    ]
+    function jeBuilder() {
+      const b: Record<string, unknown> = {}
+      for (const m of ['select', 'eq', 'in', 'update', 'insert']) b[m] = vi.fn().mockReturnValue(b)
+      b.single = vi.fn().mockImplementation(async () => jeResults[jeCall++])
+      b.then = (resolve: (v: unknown) => void) => resolve(jeResults[jeCall++])
+      return b
+    }
+    const supabase = {
+      rpc: vi.fn().mockResolvedValue({ data: 4, error: null }),
+      from: vi.fn().mockImplementation((table: string) => {
+        if (table === 'journal_entries') return jeBuilder()
+        if (table === 'chart_of_accounts') {
+          const b: Record<string, unknown> = {}
+          for (const m of ['select', 'eq', 'in']) b[m] = vi.fn().mockReturnValue(b)
+          b.then = (resolve: (v: unknown) => void) =>
+            resolve({ data: [{ id: 'acc-5010', account_number: '5010' }, { id: 'acc-1930', account_number: '1930' }], error: null })
+          return b
+        }
+        if (table === 'journal_entry_lines') return { insert: vi.fn().mockResolvedValue({ error: null }) }
+        return createMockChain()
+      }),
+    }
+
+    const { eventBus } = await import('@/lib/events')
+    vi.mocked(eventBus.emit).mockClear()
+
+    const storno = await reverseEntry(supabase as never, 'company-1', 'user-1', 'entry-1')
+
+    expect(storno).toMatchObject({ id: 'reversal-1', status: 'posted' })
+    expect(storno.lines).toHaveLength(2)
+    const committed = vi.mocked(eventBus.emit).mock.calls.find(([event]) => event.type === 'journal_entry.committed')
+    expect(committed?.[0]).toMatchObject({ payload: { entry: { id: 'reversal-1' } } })
+  })
+})
+
 describe('reverseEntry: refused targets draw no voucher number', () => {
   const original = {
     id: 'entry-1',

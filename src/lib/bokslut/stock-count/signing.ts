@@ -239,7 +239,7 @@ export async function syncStockCountSigning(
   let patch: SigningSyncPatch | null = null
   if (request?.status === 'completed') {
     if (record.status === 'draft') {
-      const { data: signer } = await supabase
+      const { data: signer, error: signerError } = await supabase
         .from('signing_request_signers')
         .select('name, bankid_given_name, bankid_surname, signed_at')
         .eq('company_id', companyId)
@@ -247,6 +247,12 @@ export async function syncStockCountSigning(
         .order('position', { ascending: true })
         .limit(1)
         .maybeSingle()
+      // Unread, the count would be signed for good under a stand-in name and
+      // date; left as it is, the next sync signs it with the BankID ones.
+      if (signerError) {
+        log.warn('signer unreadable for the count', { countId: record.id, message: signerError.message })
+        return record
+      }
       const s = (signer ?? {}) as { name?: string; bankid_given_name?: string | null; bankid_surname?: string | null; signed_at?: string | null }
       const bankIdName = [s.bankid_given_name, s.bankid_surname].filter(Boolean).join(' ').trim()
       patch = {

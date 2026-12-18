@@ -188,6 +188,19 @@ describe('syncStockCountSigning', () => {
     expect(mocks.setChecklistItem).toHaveBeenCalled()
   })
 
+  it('leaves the count unsigned when the BankID signer cannot be read', async () => {
+    const pending = record({ signing_request_id: 'sr-1' })
+    const mock = createTableMockSupabase({
+      signing_requests: { data: { status: 'completed', expires_at: '2027-02-01T00:00:00Z', completed_at: '2027-01-03T10:00:00Z', signed_document_id: 'doc-signed' } },
+      signing_request_signers: { data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } },
+      inventory_counts: { data: { ...pending, status: 'signed' } },
+    })
+    const next = await syncStockCountSigning(client(mock), COMPANY, USER, pending)
+    expect(next).toBe(pending)
+    expect(mock.payloads('inventory_counts', 'update')).toEqual([])
+    expect(mocks.setChecklistItem).not.toHaveBeenCalled()
+  })
+
   it('opens the draft again when the request was cancelled', async () => {
     const pending = record({ signing_request_id: 'sr-1' })
     const mock = createTableMockSupabase({

@@ -489,7 +489,7 @@ export async function correctSalaryRun(
   // deleted): resume at step 5 instead of leaving the run uncorrectable.
   let resume = false
   if (originalRun.status === 'corrected') {
-    const { data: existing } = await supabase
+    const { data: existing, error: existingError } = await supabase
       .from('salary_runs')
       .select('id')
       .eq('company_id', companyId)
@@ -497,6 +497,11 @@ export async function correctSalaryRun(
       .order('created_at', { ascending: false })
       .limit(1)
       .maybeSingle()
+    // An unread correction run is not a missing one: resuming would insert a
+    // second correction draft beside the first.
+    if (existingError) {
+      return { ok: false, code: 'DB_ERROR', stage: 'load_run', error: existingError }
+    }
     const existingId = (existing as { id: string } | null)?.id ?? null
     if (existingId) {
       return {

@@ -457,6 +457,7 @@ export async function buildDispositionsProposal(
     .single()
   const period = requireFiscalPeriod(periodRead)
 
+  // read-error-ignored: the settings row is only a hint; unread, resolveCompanyEntityType reads companies and throws on its own failure
   const { data: settings } = await supabase
     .from('company_settings')
     .select('entity_type')

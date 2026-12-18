@@ -12,6 +12,7 @@ import { fetchKontoplanExportAccounts, kontoplanCsv } from '@/lib/reports/kontop
  * code (lib/reports/kontoplan-export.ts). Read-only: viewers may export.
  */
 export const GET = withRouteContext('bookkeeping.accounts.export', async (_request, { supabase, companyId }) => {
+  // read-error-ignored: the company name only names the downloaded file; an unread one names it without it
   const [accounts, { data: company }] = await Promise.all([
     fetchKontoplanExportAccounts(supabase, companyId),
     supabase.from('company_settings').select('company_name').eq('company_id', companyId).maybeSingle(),

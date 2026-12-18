@@ -376,6 +376,31 @@ describe('DELETE /api/bookkeeping/journal-entries/[id]', () => {
     expect(mockSupabase.rpc).not.toHaveBeenCalled()
     expect(syncInvoiceStatusFromPaymentEntry).not.toHaveBeenCalled()
   })
+
+  // Read as missing, a customer payment's verifikat would be deleted with no
+  // payment sync after it: the invoice would stay paid with no verifikat.
+  it('refuses the delete when the verifikat itself cannot be read', async () => {
+    enqueue({ data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } })
+
+    const { status } = await parseJsonResponse(await run())
+
+    expect(status).toBeGreaterThanOrEqual(500)
+    expect(mockSupabase.rpc).not.toHaveBeenCalled()
+    expect(loadPaymentEntryLinks).not.toHaveBeenCalled()
+    expect(syncInvoiceStatusFromPaymentEntry).not.toHaveBeenCalled()
+  })
+
+  // Read as none, the documents the delete orphans would never be re-anchored.
+  it('refuses the delete when the linked documents cannot be read', async () => {
+    enqueue({ data: { id: 'je-1', source_type: 'manual', source_id: null } })
+    enqueue({ data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } })
+
+    const { status } = await parseJsonResponse(await run())
+
+    expect(status).toBeGreaterThanOrEqual(500)
+    expect(mockSupabase.rpc).not.toHaveBeenCalled()
+    expect(reanchorOrphanedSupplierInvoiceDocuments).not.toHaveBeenCalled()
+  })
   // PH 212, crm#1438: the database never deletes an SIE-imported verifikat
   // (retain_sie_batch_entry, 55000) nor the storno of an undone SIE import
   // (retain_sie_undo_reversal, P0001). The route refuses both up front with a

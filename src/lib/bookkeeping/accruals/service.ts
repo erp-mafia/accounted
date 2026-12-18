@@ -78,6 +78,7 @@ import { coerceDimensionsBag } from '@/lib/bookkeeping/dimension-resolver'
 import { isAccruedIncomeAccount } from '@/lib/bookkeeping/accruals/account-suggestions'
 import { roundOre, sumOre } from '@/lib/money'
 import { createLogger } from '@/lib/logger'
+import { dbError } from '@/lib/errors/db-error'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { linkBasisColumns } from '@/lib/links/stamp'
 import { postingPort } from '@/lib/posting/port'
@@ -165,11 +166,13 @@ async function fetchLockDateFloor(
   supabase: SupabaseClient,
   companyId: string,
 ): Promise<string | null> {
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from('company_settings')
     .select('bookkeeping_locked_through')
     .eq('company_id', companyId)
     .maybeSingle()
+  // Unread, the lock date would read as none and months dated behind it.
+  if (error) throw dbError(error, 'Failed to load the lock date')
   return lockDateFloorOf((data as { bookkeeping_locked_through?: string | null } | null)?.bookkeeping_locked_through)
 }
 
@@ -183,7 +186,7 @@ async function findNextOpenPeriodStart(
   companyId: string,
   date: string,
 ): Promise<{ fiscalPeriodId: string; periodStart: string } | null> {
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from('fiscal_periods')
     .select('id, period_start')
     .eq('company_id', companyId)
@@ -192,6 +195,8 @@ async function findNextOpenPeriodStart(
     .order('period_start', { ascending: true })
     .limit(1)
     .maybeSingle()
+  // Unread is not "no open period": the month's last_error says what failed.
+  if (error) throw dbError(error, 'Failed to load the next open fiscal period')
   const row = data as { id: string; period_start: string } | null
   return row ? { fiscalPeriodId: row.id, periodStart: row.period_start } : null
 }

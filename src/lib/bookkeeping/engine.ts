@@ -655,12 +655,39 @@ export async function createDraftEntry(
     throw new BookkeepingDatabaseError('create_entry_lines', linesError.message, linesError.code)
   }
 
-  // Fetch complete entry with lines
-  const { data: completeEntry } = await supabase
+  // Fetch complete entry with lines. Still a draft without a number: an
+  // unread one is cancelled like a draft whose lines failed, so the caller
+  // never goes on with no entry and a retry starts a fresh draft.
+  const { data: completeEntry, error: completeError } = await supabase
     .from('journal_entries')
     .select('*, lines:journal_entry_lines(*)')
     .eq('id', entry.id)
     .single()
+
+  if (completeError || !completeEntry) {
+    logWriteFailure('create draft: reload of the new draft failed', completeError ?? new Error('draft not found'), {
+      operation: 'create_draft_entry',
+      companyId,
+      userId,
+      entityType: 'journal_entry',
+      entityId: entry.id,
+      pgCode: (completeError as { code?: string } | null)?.code,
+    })
+    const { error: cancelError } = await supabase
+      .from('journal_entries')
+      .update({ status: 'cancelled' })
+      .eq('id', entry.id)
+    if (cancelError) {
+      log.error('orphan draft cleanup failed (phantom draft remains)', cancelError, {
+        operation: 'create_draft_entry.cleanup',
+        companyId,
+        entityType: 'journal_entry',
+        entityId: entry.id,
+        pgCode: (cancelError as { code?: string }).code,
+      })
+    }
+    throw new BookkeepingDatabaseError('create_draft_entry', completeError?.message ?? 'draft not found', completeError?.code)
+  }
 
   const result = completeEntry as JournalEntry
 
@@ -814,12 +841,17 @@ export async function updateDraftEntry(
     throw new BookkeepingDatabaseError('create_entry_lines', linesError.message, linesError.code)
   }
 
-  const { data: completeEntry } = await supabase
+  // The edit is in place and replays the same lines when tried again, so an
+  // unread draft is answered as the failure it is, never as no entry.
+  const { data: completeEntry, error: completeError } = await supabase
     .from('journal_entries')
     .select('*, lines:journal_entry_lines(*)')
     .eq('id', entryId)
     .single()
 
+  if (completeError || !completeEntry) {
+    throw new BookkeepingDatabaseError('create_entry_lines', completeError?.message ?? 'draft not found', completeError?.code)
+  }
   return completeEntry as JournalEntry
 }
 
@@ -921,12 +953,14 @@ export async function cancelDraftEntry(
   if (!cancelled) {
     // Zero rows matched: the entry left 'draft' between the read and the
     // write. Re-read so the caller is told what it actually became.
-    const { data: current } = await supabase
+    const { data: current, error: currentError } = await supabase
       .from('journal_entries')
       .select('status')
       .eq('id', entryId)
       .eq('company_id', companyId)
       .maybeSingle()
+    // Nothing was written: an unread status is a failure, not an 'unknown' one.
+    if (currentError) throw new BookkeepingDatabaseError('cancel_draft_entry', currentError.message, currentError.code)
     const status = (current as { status?: string } | null)?.status
     if (status === 'cancelled') {
       return { ...entry, status: 'cancelled' }
@@ -4017,18 +4051,15 @@ export async function reverseEntry(
     if (hook.afterReversal) await hook.afterReversal(reversalHookAfterContext)
   }
 
-  // Fetch complete reversal entry with lines
-  const { data: completeEntry } = await supabase
-    .from('journal_entries')
-    .select('*, lines:journal_entry_lines(*)')
-    .eq('id', reversalEntry.id)
-    .single()
-
-  const result = completeEntry as JournalEntry
-
-  await eventBus.emit({
-    type: 'journal_entry.committed',
-    payload: { entry: result, userId, companyId },
+  // Fetch complete reversal entry with lines. The storno is posted and the
+  // original marked reversed: a reload that fails is tried once more and then
+  // answered with the storno as it was written, never as a failed reversal
+  // (reloadCommittedSqlEntry, which also announces it as committed).
+  const result = await reloadCommittedSqlEntry(supabase, companyId, userId, reversalEntry.id, {
+    operation: 'reverse_entry',
+    fetchOperation: 'fetch_committed_entry',
+    what: 'storno',
+    standIn: { ...(reversalEntry as JournalEntry), status: 'posted', lines: lineInserts as unknown as JournalEntry['lines'] },
   })
 
   await eventBus.emit({

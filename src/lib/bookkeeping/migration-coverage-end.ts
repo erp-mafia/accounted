@@ -35,6 +35,7 @@ export async function fetchMigrationCoverageEnd(
   supabase: SupabaseDataClient,
   companyId: string,
 ): Promise<string | null> {
+  // read-error-ignored: as a failed first voucher page below, a failure before any voucher is read is no end, which ledgerCoverage documents as leaving the backfill as it was
   const { data: completedImport } = await whereMigrationImportInPlace(
     supabase
       .from('sie_imports')

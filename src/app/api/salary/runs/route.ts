@@ -4,6 +4,7 @@ import { CreateSalaryRunWithDefaultsSchema } from '@/lib/api/schemas'
 import { withRouteContext } from '@/lib/api/with-route-context'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { errorResponse, errorResponseFromCode } from '@/lib/errors/get-structured-error'
+import { dbError } from '@/lib/errors/db-error'
 import { createSalaryRunWithEmployees, type SalaryExtraRunError } from '@/lib/salary/create-run'
 import { isSalaryExtraRunsEnabled } from '@/lib/env/salary-extra-runs-switch'
 import { SalaryDeviationPeriodError } from '@/lib/salary/deviation-period'
@@ -75,12 +76,15 @@ export const POST = withRouteContext(
     if (!validation.success) return validation.response
     const body = validation.data
 
-    // Settings drive the defaults; tolerate a missing row (fresh company).
-    const { data: settings } = await supabase
+    // Settings drive the defaults; tolerate a missing row (fresh company),
+    // not an unread one: the pay day sets the payment date, and so the tax
+    // table year and the AGI month.
+    const { data: settings, error: settingsError } = await supabase
       .from('company_settings')
       .select('salary_pay_day')
       .eq('company_id', companyId)
       .maybeSingle()
+    if (settingsError) return errorResponse(dbError(settingsError, 'Company settings'), log, { requestId })
 
     // An extra run is asked for a period that has a run: it names it.
     if (body.extra_run && (!body.period_year || !body.period_month)) {
@@ -95,7 +99,7 @@ export const POST = withRouteContext(
     let periodYear = body.period_year
     let periodMonth = body.period_month
     if (!periodYear || !periodMonth) {
-      const { data: latest } = await supabase
+      const { data: latest, error: latestError } = await supabase
         .from('salary_runs')
         .select('period_year, period_month')
         .eq('company_id', companyId)
@@ -104,6 +108,7 @@ export const POST = withRouteContext(
         .order('period_month', { ascending: false })
         .limit(1)
         .maybeSingle()
+      if (latestError) return errorResponse(dbError(latestError, 'Salary runs'), log, { requestId })
 
       // One rule, shared with the Löner page's button, which names the month
       // a click creates (lib/salary/next-run-period.ts).
@@ -132,8 +137,8 @@ export const POST = withRouteContext(
     // Corrected runs coexist with their correction in the same period (the
     // unique index is partial), so exclude them - and use maybeSingle():
     // .single() errors on multiple rows and would skip the 409.
-    const { data: existing } = body.extra_run
-      ? { data: null }
+    const { data: existing, error: existingError } = body.extra_run
+      ? { data: null, error: null }
       : await supabase
           .from('salary_runs')
           .select('id')
@@ -144,6 +149,7 @@ export const POST = withRouteContext(
           .limit(1)
           .maybeSingle()
 
+    if (existingError) return errorResponse(dbError(existingError, 'Salary runs'), log, { requestId })
     if (existing) {
       return duplicatePeriod({ existingId: existing.id })
     }
