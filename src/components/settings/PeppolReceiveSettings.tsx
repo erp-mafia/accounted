@@ -21,6 +21,8 @@ import { getErrorEntry, loadErrorTexts } from '@/lib/errors/structured-errors'
 import { peppolReceivingOn } from '@/lib/invoices/peppol-access'
 import { isSelfHosted } from '@/lib/env/public-flags'
 import { formatCurrency } from '@/lib/utils'
+import { ConnectDialogSlot, useConnectDialog, type ConnectStep } from '@/components/connect/use-connect-dialog'
+import { peppolOrderReceiving } from '@/lib/invoices/peppol-order-receiving'
 import { useLocale } from 'next-intl'
 
 interface PeppolRegistrationView {
@@ -111,6 +113,8 @@ export function PeppolReceiveSettings() {
   const [isSaving, setIsSaving] = useState(false)
   const [isRequesting, setIsRequesting] = useState(false)
   const [wantsReceiving, setWantsReceiving] = useState(false)
+  // Beställ Peppol says what ordering means first; the order is placed from the dialog.
+  const orderDialog = useConnectDialog()
 
   const load = useCallback(async () => {
     try {
@@ -175,7 +179,8 @@ export function PeppolReceiveSettings() {
     && registration.status !== 'deregistered'
     && (retryRepeatsWithdrawal ? transportAvailable : receivingAvailable && !participantBlocked && !receivingBlocked)
 
-  const requestAccess = useCallback(async () => {
+  /** Orders Peppol. From the connect dialog (`inDialog`) a refusal is said in its footer instead of a toast. */
+  const requestAccess = useCallback(async (inDialog = false): Promise<ConnectStep> => {
     setIsRequesting(true)
     try {
       const response = await fetch('/api/settings/peppol/access', {
@@ -204,12 +209,16 @@ export function PeppolReceiveSettings() {
           ? { title: t('request_addon_title'), description: canOpenAddon ? t('request_addon_description') : t('request_addon_member_description') }
           : { title: t('request_sent_title'), description: t('request_sent_description') })
       await load()
+      return 'done'
     } catch (error) {
+      const description = getUserErrorMessage(error, { locale: localeKey })
+      if (inDialog) return { text: description }
       toast({
         title: t('request_failed_title'),
-        description: getUserErrorMessage(error, { locale: localeKey }),
+        description,
         variant: 'destructive',
       })
+      return 'done'
     } finally {
       setIsRequesting(false)
     }
@@ -352,11 +361,17 @@ export function PeppolReceiveSettings() {
                 type="button"
                 variant="outline"
                 className="ml-auto"
-                onClick={() => void requestAccess()}
+                onClick={orderDialog.ask}
                 disabled={isRequesting || !canWrite}
               >
-                {isRequesting ? t('request_sending') : t('request_button')}
+                {t('request_button')}
               </Button>
+              <ConnectDialogSlot
+                dialog={orderDialog}
+                service="peppol"
+                receiving={peppolOrderReceiving({ receivingBlocked, receivingSupported: !!state?.receiving_supported, wantsReceiving })}
+                onContinue={() => requestAccess(true)}
+              />
             </div>
           )}
         </div>

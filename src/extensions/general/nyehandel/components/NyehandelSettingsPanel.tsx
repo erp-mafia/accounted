@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { KeyIcon, ShoppingCartIcon } from '@/components/icons'
 import { FeedConnectorPanel, type FeedConnectArgs } from '@/components/extensions/shared/FeedConnectorPanel'
+import { ConnectDialogSlot, useConnectDialog, type ConnectStep } from '@/components/connect/use-connect-dialog'
 import { CountryAccountRulesForm } from '@/components/orders/CountryAccountRulesForm'
 import { PaymentMethodMappingForm } from '@/components/orders/PaymentMethodMappingForm'
 import { Button } from '@/components/ui/button'
@@ -30,65 +31,70 @@ const FIELDS = [
   { name: 'client_secret', label: 'client_secret_label', secret: true },
 ] as const
 
-/** What the store's owner copies from the API integration in Nyehandel. */
+/**
+ * Anslut butik: the connect dialog, with what the store's owner copies from
+ * the API integration in Nyehandel under its lines.
+ */
 function ConnectForm({ reload, hasActive, failureCopy }: FeedConnectArgs) {
   const t = useTranslations('nyehandel')
-  const tf = useTranslations('feed_connector')
   const locale = useLocale() as ErrorLocale
   const { toast } = useToast()
   const [values, setValues] = useState(EMPTY)
-  const [connecting, setConnecting] = useState(false)
+  const connectDialog = useConnectDialog()
+  const connecting = connectDialog.busy
   const complete = FIELDS.every(({ name }) => values[name].trim() !== '')
 
-  async function handleConnect() {
-    if (connecting) return
-    setConnecting(true)
-    try {
-      const result = await nyehandelRequest({
-        url: '/api/extensions/ext/nyehandel/connect',
-        body: values,
-        locale,
-        timeoutMs: NYEHANDEL_CONNECT_TIMEOUT_MS,
-      })
-      if (!result.ok) {
-        const description = failureDescription(result, failureCopy)
-        toast({ title: tf('connect_failed_title'), description, variant: 'destructive' })
-        return
-      }
-      toast({ title: t('connected_toast_title'), description: t('connected_toast_description') })
-      setValues(EMPTY)
-      await reload()
-    } finally {
-      setConnecting(false)
-    }
+  async function handleConnect(): Promise<ConnectStep> {
+    const result = await nyehandelRequest({
+      url: '/api/extensions/ext/nyehandel/connect',
+      body: values,
+      locale,
+      timeoutMs: NYEHANDEL_CONNECT_TIMEOUT_MS,
+    })
+    if (!result.ok) return { text: failureDescription(result, failureCopy) }
+    toast({ title: t('connected_toast_title'), description: t('connected_toast_description') })
+    setValues(EMPTY)
+    await reload()
+    return 'done'
   }
 
   return (
-    <div className="max-w-prose space-y-4">
-      {hasActive && <p className="text-sm font-medium">{t('add_store')}</p>}
-      <div className="space-y-2 text-sm text-muted-foreground">
-        <p>{t('connect_hint')}</p>
-        <p>{t('connect_hint_rights')}</p>
-        <p>{t('connect_hint_secret')}</p>
-      </div>
-      {FIELDS.map(({ name, label, secret }) => (
-        <div key={name} className="space-y-2">
-          <Label htmlFor={`nyehandel-${name}`}>{t(label)}</Label>
-          <Input
-            id={`nyehandel-${name}`}
-            type={secret ? 'password' : 'text'}
-            autoComplete="off"
-            spellCheck={false}
-            value={values[name]}
-            onChange={(event) => setValues((prev) => ({ ...prev, [name]: event.target.value }))}
-            disabled={connecting}
-          />
-        </div>
-      ))}
-      <Button onClick={handleConnect} disabled={!complete} loading={connecting}>
-        {!connecting && <KeyIcon className="h-4 w-4" />}
-        {connecting ? tf('connecting') : t('connect')}
+    <div>
+      <Button onClick={connectDialog.ask}>
+        <KeyIcon className="h-4 w-4" />
+        {hasActive ? t('add_store') : t('connect')}
       </Button>
+      <ConnectDialogSlot
+        dialog={connectDialog}
+        service="nyehandel"
+        onContinue={handleConnect}
+        continueDisabled={!complete}
+        hint={
+          <>
+            <p>{t('connect_hint')}</p>
+            <p>{t('connect_hint_rights')}</p>
+            <p>{t('connect_hint_secret')}</p>
+          </>
+        }
+        fields={
+          <div className="space-y-4">
+            {FIELDS.map(({ name, label, secret }) => (
+              <div key={name} className="space-y-2">
+                <Label htmlFor={`nyehandel-${name}`}>{t(label)}</Label>
+                <Input
+                  id={`nyehandel-${name}`}
+                  type={secret ? 'password' : 'text'}
+                  autoComplete="off"
+                  spellCheck={false}
+                  value={values[name]}
+                  onChange={(event) => setValues((prev) => ({ ...prev, [name]: event.target.value }))}
+                  disabled={connecting}
+                />
+              </div>
+            ))}
+          </div>
+        }
+      />
     </div>
   )
 }

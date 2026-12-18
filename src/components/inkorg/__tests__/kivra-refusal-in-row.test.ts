@@ -14,8 +14,8 @@ const dialog = read('inkorg/AddMailboxDialog.tsx')
 
 describe('a refused Kivra connect', () => {
   it('stays under the row on Vägar in and on Kopplingar', () => {
-    expect(read('settings/sections/WaysInSettingsContent.tsx')).toMatch(/<KivraRow [^\n]*\brefusalInRow \/>/)
-    expect(read('settings/sections/ConnectionsSettingsContent.tsx')).toMatch(/<KivraRow [^\n]*\brefusalInRow \/>/)
+    expect(read('settings/sections/WaysInSettingsContent.tsx')).toMatch(/<KivraRow [^\n]*\brefusalInRow\b[^\n]*\/>/)
+    expect(read('settings/sections/ConnectionsSettingsContent.tsx')).toMatch(/<KivraRow [^\n]*\brefusalInRow\b[^\n]*\/>/)
   })
 
   it('is left as it was in the onboarding step', () => {

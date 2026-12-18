@@ -5,10 +5,10 @@ import { useLocale, useTranslations } from 'next-intl'
 import { CreditCardIcon, LinkIcon } from '@/components/icons'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { useToast } from '@/components/ui/use-toast'
 import { failureDescription } from '@/lib/browser/action-failure'
 import type { ErrorLocale } from '@/lib/errors/get-error-message'
 import { FeedConnectorPanel } from '@/components/extensions/shared/FeedConnectorPanel'
+import { ConnectDialogSlot, useConnectDialog, type ConnectStep } from '@/components/connect/use-connect-dialog'
 import {
   stripeRequest,
   syncSummary,
@@ -54,10 +54,9 @@ const GENERIC_CONNECT_ERRORS = ['invalid_state', 'missing_parameters', 'connecti
  */
 export default function StripeSettingsPanel() {
   const t = useTranslations('settings_payments')
-  const tf = useTranslations('feed_connector')
   const locale = useLocale() as ErrorLocale
-  const { toast } = useToast()
-  const [connecting, setConnecting] = useState(false)
+  // Anslut Stripe says what connecting means first; Stripe opens from the dialog.
+  const connectDialog = useConnectDialog()
   // Bumped after a balance-account change on any card and after every sync or
   // backfill request (balanceRefreshKey).
   const [balanceChanges, setBalanceChanges] = useState(0)
@@ -121,36 +120,27 @@ export default function StripeSettingsPanel() {
         ) : null
       }
       renderConnect={({ hasActive, failureCopy }) => {
-        async function handleConnect() {
-          if (connecting) return
-          setConnecting(true)
-          try {
-            // The route ignores the request body, so none is sent.
-            const result = await stripeRequest<{ url?: string }>({
-              url: '/api/extensions/ext/stripe/connect',
-              locale,
-            })
-            if (!result.ok || !result.data?.url) {
-              toast({
-                title: tf('connect_failed_title'),
-                // A 2xx with no url is a route bug: nothing more specific is known.
-                description: result.ok ? t('error_generic') : failureDescription(result, failureCopy),
-                variant: 'destructive',
-              })
-              return
-            }
-            window.location.href = result.data.url
-          } finally {
-            setConnecting(false)
+        /** Asks the route for Stripe's consent URL and leaves for it; a refusal is said in the dialog's footer. */
+        async function handleConnect(): Promise<ConnectStep> {
+          // The route ignores the request body, so none is sent.
+          const result = await stripeRequest<{ url?: string }>({
+            url: '/api/extensions/ext/stripe/connect',
+            locale,
+          })
+          if (!result.ok || !result.data?.url) {
+            // A 2xx with no url is a route bug: nothing more specific is known.
+            return { text: result.ok ? t('error_generic') : failureDescription(result, failureCopy) }
           }
+          window.location.href = result.data.url
+          return 'leaving'
         }
         return (
           <div>
-            <Button onClick={handleConnect} disabled={connecting}>
+            <Button onClick={connectDialog.ask}>
               <LinkIcon className="h-4 w-4" />
-              {connecting ? tf('connecting') : hasActive ? t('add_account') : t('connect')}
+              {hasActive ? t('add_account') : t('connect')}
             </Button>
-            <p className="mt-3 text-sm text-muted-foreground">{t('connect_hint')}</p>
+            <ConnectDialogSlot dialog={connectDialog} service="stripe" onContinue={handleConnect} />
           </div>
         )
       }}

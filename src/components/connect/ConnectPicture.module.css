@@ -1,9 +1,10 @@
-/* The picture over the Gmail connect dialog (GmailConnectDialog.tsx): Gmail's
-   mark on the left, the app's mark on the right, and a receipt that leaves
-   Gmail, follows the dashed arc and lands in Inkommande, three times, after
-   which it rests half way along the arc. That resting frame is also the whole
-   picture under prefers-reduced-motion. Transform, opacity and the motion
-   path only; the app's named curves. */
+/* The picture over a connect dialog (ConnectPicture.tsx): the service's mark
+   on one end, the app's mark and the place in the app on the other, and the
+   thing the connection moves (a receipt, an invoice, a letter, an order, a
+   payment line) that follows the dashed arc from left to right three times,
+   after which it rests half way along the arc. That resting frame is also
+   the whole picture under prefers-reduced-motion. Transform, opacity and the
+   motion path only; the app's named curves. */
 
 .stage {
   display: flex;
@@ -31,7 +32,7 @@
   place-items: center;
 }
 
-/* Gmail's mark on a white plate, as large and as round as the app's own icon (a third-party mark is drawn for white). */
+/* A service's mark on a white plate, as large and as round as the app's own icon (a third-party mark is drawn for white). */
 .plate {
   display: grid;
   width: 40px;
@@ -48,13 +49,38 @@
   height: 22px;
 }
 
-/* A brand's own uploaded logo (a byrå host) on the same plate. */
+/* A brand's own uploaded logo (a byrå host), or a service's logo file, on the same plate. */
 .plate img {
   width: 32px;
   height: 32px;
   object-fit: contain;
 }
 
+/* A service whose mark is an app icon of its own (its colour fills the square): the icon is the plate. */
+.tile {
+  display: grid;
+  width: 40px;
+  height: 40px;
+  place-items: center;
+  overflow: hidden;
+  border-radius: 10px;
+  box-shadow: var(--sh);
+}
+
+.tile img {
+  width: 40px;
+  height: 40px;
+  object-fit: cover;
+}
+
+/* A service with no mark of its own: the row's icon on the plate, in the ink. */
+.glyph {
+  width: 20px;
+  height: 20px;
+  color: rgb(28 24 18 / 0.72);
+}
+
+/* A name longer than the end ("Webshop-order") reaches past it, still centred under its mark. */
 .name {
   font-size: 12px;
   line-height: 16px;
@@ -62,7 +88,7 @@
   white-space: nowrap;
 }
 
-/* The way between the two marks: the dashed arc, and the receipt on it. */
+/* The way between the two marks: the dashed arc, and the thing on it. */
 .track {
   position: relative;
   width: 128px;
@@ -85,27 +111,29 @@
   stroke-linecap: round;
 }
 
-.receipt {
+.traveler {
   position: absolute;
   left: 0;
   top: 0;
-  width: 18px;
-  height: 22px;
   offset-path: path('M -8 30 Q 64 -6 136 30');
   offset-rotate: 0deg;
   offset-distance: 50%;
   filter: drop-shadow(0 1px 1px rgb(28 24 18 / 0.14));
   animation:
-    gc-travel 2.8s var(--ease-out) 450ms 3 backwards,
-    gc-settle 300ms var(--ease-out) 8.7s;
+    cd-travel 2.8s var(--ease-out) 450ms 3 backwards,
+    cd-settle 300ms var(--ease-out) 8.7s;
 }
 
-/* The app's mark gives a little as each receipt lands. */
+.traveler svg {
+  display: block;
+}
+
+/* The mark at the end of the trip gives a little as each one lands. */
 .landing {
-  animation: gc-land 2.8s var(--ease-out) 450ms 3;
+  animation: cd-land 2.8s var(--ease-out) 450ms 3;
 }
 
-@keyframes gc-travel {
+@keyframes cd-travel {
   0% { offset-distance: 0%; opacity: 0; transform: scale(0.8); }
   14% { opacity: 1; transform: scale(1); }
   76% { opacity: 1; transform: scale(1); }
@@ -113,20 +141,20 @@
   100% { offset-distance: 100%; opacity: 0; transform: scale(0.8); }
 }
 
-/* gc-settle starts while the last receipt is already inside, so the resting one fades in on its own. No fill: before it starts it must not hide the trips. */
-@keyframes gc-settle {
+/* cd-settle starts while the last one is already inside, so the resting one fades in on its own. No fill: before it starts it must not hide the trips. */
+@keyframes cd-settle {
   from { offset-distance: 50%; opacity: 0; transform: scale(0.9); }
   to { offset-distance: 50%; opacity: 1; transform: none; }
 }
 
-@keyframes gc-land {
+@keyframes cd-land {
   0%, 82% { transform: none; }
   88% { transform: translateY(-2px) scale(1.04); }
   96%, 100% { transform: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .receipt,
+  .traveler,
   .landing {
     animation: none;
   }
