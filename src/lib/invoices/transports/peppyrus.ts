@@ -10,6 +10,8 @@ import {
   type PeppolParticipant,
   type PeppolRecipientCapability,
   type PeppolRecipientLookup,
+  type PeppolRecipientRegistration,
+  type PeppolRecipientRegistrationInput,
   type PeppolSubmission,
   type PeppolSubmissionReceipt,
   type PeppolTransport,
@@ -202,10 +204,12 @@ const FOLDER_STATUS: Record<'Outbox' | 'Sent' | 'Failed', { status: PeppolDelive
  * Peppyrus provides a free Peppol Access Point with a JSON API.
  * Docs: https://api.peppyrus.be/v1/openapi.json
  *
- * Send-only for registration: the published API has no operation to register
- * a receiving participant, so registerRecipient/unregisterRecipient are not
- * offered. Participants are registered in the Peppyrus portal; documents they
- * receive are read from the inbox.
+ * The published API has no operation to register a receiving participant:
+ * participants are registered in the Peppyrus portal. registerRecipient links
+ * such a participant to the company in Accounted (the inbound sync routes by
+ * that link) after checking that the API key's organization holds it and can
+ * receive (GET /organization/peppol). unregisterRecipient only ends that link;
+ * the portal registration stays.
  */
 export function createPeppyrusTransport(config: PeppyrusConfig): PeppolTransport {
   const { apiKey, baseUrl = PEPPYRUS_PRODUCTION_BASE_URL } = config
@@ -229,7 +233,11 @@ export function createPeppyrusTransport(config: PeppyrusConfig): PeppolTransport
       })
 
       if (!response.ok) {
-        const body: unknown = await response.json().catch(() => null)
+        // An abort while reading the error body is the timeout, not a parse failure.
+        const body: unknown = await response.json().catch((error: unknown) => {
+          if (abortController.signal.aborted) throw error
+          return null
+        })
         const message = typeof body === 'string' && body.trim()
           ? body.trim()
           : isRecord(body) && typeof body.message === 'string'
@@ -240,6 +248,7 @@ export function createPeppyrusTransport(config: PeppyrusConfig): PeppolTransport
         throw new PeppolTransportError(`Peppyrus: ${message}`, {
           retryable: response.status === 429 || response.status >= 500,
           code: `HTTP_${response.status}`,
+          detail: message,
         })
       }
 
@@ -268,6 +277,28 @@ export function createPeppyrusTransport(config: PeppyrusConfig): PeppolTransport
   return {
     provider: PEPPYRUS_PROVIDER,
     tenantId: PEPPYRUS_PROVIDER,
+
+    async registerRecipient(input: PeppolRecipientRegistrationInput): Promise<PeppolRecipientRegistration> {
+      const data = await request('/organization/peppol')
+      if (!isRecord(data) || !Array.isArray(data.participants)) throw shapeError('organization peppol')
+      const wanted = `${input.participant.scheme}:${input.participant.identifier}`.toLowerCase()
+      const participant = data.participants
+        .filter(isRecord)
+        .find((p) => optionalString(p.participantId)?.trim().toLowerCase() === wanted)
+      if (!participant) {
+        const detail = `${wanted} is not a participant of this Peppyrus account; register it in the Peppyrus portal first`
+        throw new PeppolTransportError(`Peppyrus: ${detail}`, { retryable: false, code: 'PEPPYRUS_PARTICIPANT_NOT_ON_ACCOUNT', detail })
+      }
+      if (participant.canReceive !== true) {
+        const detail = `${wanted} cannot receive yet in Peppyrus (canReceive is false)`
+        throw new PeppolTransportError(`Peppyrus: ${detail}`, { retryable: false, code: 'PEPPYRUS_PARTICIPANT_CANNOT_RECEIVE', detail })
+      }
+      return { status: 'registered', participant: input.participant, providerAccountReference: null, raw: participant }
+    },
+
+    async unregisterRecipient(_participant: PeppolParticipant): Promise<void> {
+      // Nothing to call: the portal owns the registration; Accounted drops its link.
+    },
 
     async lookupRecipient(participant: PeppolParticipant): Promise<PeppolRecipientLookup> {
       const query = new URLSearchParams({ participantId: `${participant.scheme}:${participant.identifier}` })

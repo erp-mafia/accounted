@@ -85,10 +85,82 @@ describe('Peppyrus Transport', () => {
   })
 
   describe('capabilities', () => {
-    it('restores retrieveEvidence and offers no recipient registration (not in the published API)', async () => {
+    it('restores retrieveEvidence', async () => {
       expect(await transport.retrieveEvidence('msg-1')).toEqual([])
-      expect(transport.registerRecipient).toBeUndefined()
-      expect(transport.unregisterRecipient).toBeUndefined()
+    })
+  })
+
+  describe('registerRecipient (links a portal-registered participant)', () => {
+    const input = {
+      participant: { scheme: '0007', identifier: '5591638076' },
+      businessCard: { companyName: 'Hartmark IT AB', countryCode: 'SE' },
+      documentTypes: [],
+    }
+    const peppol = (participants: unknown[]) => json({ participants })
+
+    it('accepts a participant the key\'s organization holds and can receive on', async () => {
+      const mockFetch = vi.fn().mockResolvedValue(peppol([{ participantId: '0007:5591638076', canReceive: true, isSender: true }]))
+      vi.stubGlobal('fetch', mockFetch)
+      const result = await transport.registerRecipient!(input)
+      expect(mockFetch).toHaveBeenCalledWith(
+        'https://api.peppyrus.be/v1/organization/peppol',
+        expect.objectContaining({ headers: expect.objectContaining({ 'X-Api-Key': 'test-key' }) }),
+      )
+      expect(mockFetch.mock.calls[0][1].method).toBeUndefined()
+      expect(result).toMatchObject({ status: 'registered', participant: input.participant, providerAccountReference: null })
+    })
+
+    it('refuses a participant that is not on this Peppyrus account (ownership check)', async () => {
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue(peppol([{ participantId: '0007:5560000000', canReceive: true }])))
+      await expect(transport.registerRecipient!(input)).rejects.toMatchObject({
+        retryable: false,
+        code: 'PEPPYRUS_PARTICIPANT_NOT_ON_ACCOUNT',
+        detail: expect.stringContaining('0007:5591638076'),
+      })
+    })
+
+    it('refuses a participant that cannot receive', async () => {
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue(peppol([{ participantId: '0007:5591638076', canReceive: false }])))
+      await expect(transport.registerRecipient!(input)).rejects.toMatchObject({ retryable: false, code: 'PEPPYRUS_PARTICIPANT_CANNOT_RECEIVE' })
+    })
+
+    it('refuses an unexpected response shape', async () => {
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue(json({ participants: null })))
+      await expect(transport.registerRecipient!(input)).rejects.toMatchObject({ retryable: false })
+    })
+
+    it('unregisterRecipient calls nothing: the portal keeps the registration', async () => {
+      const mockFetch = vi.fn()
+      vi.stubGlobal('fetch', mockFetch)
+      await transport.unregisterRecipient!(input.participant)
+      expect(mockFetch).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('request errors', () => {
+    it('carries the provider reason in detail', async () => {
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue(json('Invalid document', 422)))
+      await expect(transport.lookupRecipient({ scheme: '0088', identifier: '1' }))
+        .rejects.toMatchObject({ code: 'HTTP_422', detail: 'Invalid document' })
+    })
+
+    it('reports an abort while reading the error body as a retryable timeout', async () => {
+      vi.useFakeTimers()
+      try {
+        vi.stubGlobal('fetch', vi.fn().mockImplementation(async (_url: string, init: RequestInit) => ({
+          ok: false,
+          status: 500,
+          json: () => new Promise((_resolve, reject) => {
+            init.signal!.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')))
+          }),
+        })))
+        const pending = transport.lookupRecipient({ scheme: '0088', identifier: '1' })
+        const assertion = expect(pending).rejects.toMatchObject({ retryable: true, code: 'TIMEOUT' })
+        await vi.advanceTimersByTimeAsync(20_000)
+        await assertion
+      } finally {
+        vi.useRealTimers()
+      }
     })
   })
 
