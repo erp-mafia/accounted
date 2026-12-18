@@ -15,8 +15,8 @@ function readYear(request: Request): number | null {
 
 /**
  * GET /api/bolaget/capital/dividends/ledger?year=: the dividend payouts of a
- * year already in the ledger (posted verifikat debiting 2898) that KU31
- * still lacks the recipients of, each with the aktiebok's split as the
+ * year already in the ledger (posted verifikat debiting 2898, or debiting
+ * 2091 or 2098 against an asset) that KU31 still lacks the recipients of, each with the aktiebok's split as the
  * start: where the one-time "who received" step starts for a dividend paid
  * before the aktiebok existed.
  */

@@ -22,7 +22,7 @@ import { useCanWrite } from '@/lib/hooks/use-can-write'
 import { cn, formatCurrency, formatDate, formatRowAmount } from '@/lib/utils'
 import { parseAmountInput, parseDecimalInput } from '@/lib/money'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
-import { CAPITAL_CHANGE_KINDS, FONDEMISSION_SOURCE_ACCOUNTS, MINSKNING_PURPOSES } from '@/lib/bolaget/capital/types'
+import { CAPITAL_CHANGE_KINDS, DIVIDEND_LIABILITY_ACCOUNT, FONDEMISSION_SOURCE_ACCOUNTS, MINSKNING_PURPOSES } from '@/lib/bolaget/capital/types'
 import { usePaymentBankLedger } from '@/lib/reference-data/hooks'
 import type { CapitalView } from '@/lib/bolaget/capital/view'
 import type { Ku31Status } from '@/lib/bolaget/capital/ku31'
@@ -540,8 +540,18 @@ export function CapitalEvents() {
   /** What keeps the KU31 file from being made, or what it leaves out, as one sentence (convention 6); the rows keep their own chips. */
   function ku31Attention(status: Ku31Status): string {
     const blocking = filingGaps(status.blockers, KU31_GAP_KEYS, status.income_year, { KU31_UNBOOKED_DIVIDEND: status.unbooked_dividends, KU31_LEDGER_PAYOUT: status.ledger_payouts.length })
-    const gaps = [...blocking, ...filingGaps(status.warnings ?? [], KU31_GAP_KEYS, status.income_year)]
+    const gaps = [...blocking, ...filingGaps(status.warnings ?? [], KU31_GAP_KEYS, status.income_year, { KU31_EQUITY_PAYOUT: (status.equity_payouts ?? []).length })]
     return t(blocking.length > 0 ? 'ku31_blocked' : 'ku31_check', { list: filingGapList(gaps, (key, values) => t(key, values), locale) })
+  }
+
+  /** The payouts without recipients the KU31 section lists: through 2898 (they block) and straight from eget kapital (warned about). */
+  function ku31Unrecorded(status: Ku31Status): LedgerPayout[] {
+    return [...status.ledger_payouts, ...(status.equity_payouts ?? [])]
+  }
+
+  /** A payout's account, said only when it is not 2898: "straight from 2091". */
+  function payoutSource(p: LedgerPayout): string | null {
+    return p.account && p.account !== DIVIDEND_LIABILITY_ACCOUNT ? t('ledger_from_account', { account: p.account }) : null
   }
 
   if (loading && !data) {
@@ -713,7 +723,7 @@ export function CapitalEvents() {
             ) : (
               <p className="text-[13px] text-muted-foreground">{t('ku31_deadline', { date: formatDate(ku31.deadline) })}</p>
             )}
-            {ku31.ledger_payouts.length > 0 && (
+            {ku31Unrecorded(ku31).length > 0 && (
               <div className="space-y-2">
                 <h3 className={PREVIEW_LABEL_CLASS}>{t('ku31_ledger_heading')}</h3>
                 <div className={cn(LIST_BLEED_CLASS, 'overflow-x-auto')}>
@@ -727,9 +737,12 @@ export function CapitalEvents() {
                       </tr>
                     </thead>
                     <tbody>
-                      {ku31.ledger_payouts.map((p) => (
+                      {ku31Unrecorded(ku31).map((p) => (
                         <tr key={p.journal_entry_id} className="group hover:bg-secondary/35">
-                          <td className={cn(TD_CLASS, 'font-mono tabular-nums')}>{p.voucher}</td>
+                          <td className={TD_CLASS}>
+                            <span className="font-mono tabular-nums">{p.voucher}</span>
+                            {payoutSource(p) ? <span className="ml-2 text-xs text-muted-foreground">{payoutSource(p)}</span> : null}
+                          </td>
                           <td className={cn(TD_CLASS, 'date-figures')}>{formatDate(p.entry_date)}</td>
                           <td className={cn(TD_CLASS, 'text-right tabular-nums')}>{formatRowAmount(p.amount)}</td>
                           <td className={ROW_ACTIONS_TD}>
@@ -785,7 +798,7 @@ export function CapitalEvents() {
             {(ku31.blockers.length > 0 || (ku31.warnings ?? []).length > 0) && !ku31NothingToFile(ku31) && (
               <AttnLine
                 action={
-                  canWrite && ku31.ledger_payouts.length > 0
+                  canWrite && ku31Unrecorded(ku31).length > 0
                     ? { label: t('ku31_ledger_action'), onClick: () => void openLedger(ku31Year) }
                     : ku31.blockers.some((b) => b.code === 'KU31_PERSONNUMMER_MISSING')
                       ? { label: tNav('v3_share_register'), href: '/bolaget/aktiebok' }
@@ -1351,7 +1364,7 @@ export function CapitalEvents() {
                       <option value="none">{t('choose')}</option>
                       {ledger.payouts.map((p) => (
                         <option key={p.journal_entry_id} value={p.journal_entry_id}>
-                          {`${p.voucher} ${formatDate(p.entry_date)} ${formatCurrency(p.amount)}`}
+                          {[p.voucher, formatDate(p.entry_date), formatCurrency(p.amount), payoutSource(p)].filter(Boolean).join(' ')}
                         </option>
                       ))}
                     </SettingsSelect>
