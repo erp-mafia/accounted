@@ -1,3 +1,5 @@
+import { roundOre } from '@/lib/money'
+
 /**
  * Swedish benefit value calculations (förmånsbeskattning).
  * Implements Skatteverket's rules for taxable benefits.
@@ -37,7 +39,7 @@ export function calculateBikeBenefit(annualMarketValue: number): {
   taxFreePortion: number
   steps: BenefitStep[]
 } {
-  const r = (x: number) => Math.round(x * 100) / 100
+  const r = (x: number) => roundOre(x)
   const annual = Math.max(0, annualMarketValue)
   const taxFreePortion = Math.min(annual, BIKE_BENEFIT_TAX_FREE_ALLOWANCE)
   const annualTaxable = r(annual - taxFreePortion)

@@ -187,6 +187,23 @@ describe('calculateSalary', () => {
     expect(result.grossSalary).toBe(40000) // 250 * 160
   })
 
+  it('rounds an hourly salary that lands on an exact half öre up', () => {
+    // 150,45 kr × 0,5 h is exactly 75,225 kr. The naive Math.round(x * 100) / 100
+    // gave 75,22 because the double nearest 75,225 sits just below it.
+    const result = calculateSalary(
+      makeBasicInput({
+        salaryType: 'hourly',
+        monthlySalary: 0,
+        hourlyRate: 150.45,
+        hoursWorked: 0.5,
+      }),
+      config2026,
+      emptyTaxRates
+    )
+
+    expect(result.grossSalary).toBe(75.23)
+  })
+
   it('applies sidoinkomst flat 30%', () => {
     const result = calculateSalary(
       makeBasicInput({ isSidoinkomst: true }),

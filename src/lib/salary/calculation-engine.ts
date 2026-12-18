@@ -243,7 +243,7 @@ export interface AvgifterCalculation {
 // ============================================================
 
 function r(x: number): number {
-  return Math.round(x * 100) / 100
+  return roundOre(x)
 }
 
 /**

@@ -7,6 +7,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { formatCurrency } from '@/lib/utils'
 import type { TrialBalanceRow } from '@/types'
 import { CHART_TOOLTIP_PROPS } from '@/components/reports/chart-tooltip'
+import { roundOre } from '@/lib/money'
 
 interface TrialBalanceChartProps {
   rows: TrialBalanceRow[]
@@ -19,7 +20,7 @@ export function TrialBalanceChart({ rows }: TrialBalanceChartProps) {
       .map((row) => ({
         name: `${row.account_number} ${row.account_name}`,
         account: row.account_number,
-        net: Math.round((row.closing_debit - row.closing_credit) * 100) / 100,
+        net: roundOre(row.closing_debit - row.closing_credit),
       }))
       .sort((a, b) => Math.abs(b.net) - Math.abs(a.net))
       .slice(0, 10)

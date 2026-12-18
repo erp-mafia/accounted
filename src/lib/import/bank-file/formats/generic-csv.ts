@@ -9,7 +9,7 @@ import type { BankFileFormat, BankFileParseResult, ParsedBankTransaction, BankFi
 import { prepareContent } from '../../shared/encoding'
 import { parseCSVLine } from './nordea'
 import { normalizeDate } from '../date-utils'
-import { inferDecimalMark, parseSwedishAmount, type DecimalMark } from '@/lib/money'
+import { inferDecimalMark, parseSwedishAmount, type DecimalMark, roundOre } from '@/lib/money'
 
 /**
  * Normalize Unicode minus variants (U+2212 "−", U+2013 "–", U+2014 "—", U+2010 "‐")
@@ -214,8 +214,8 @@ export function parseGenericCSV(
       total_rows: lines.length - startRow,
       parsed_rows: transactions.length,
       skipped_rows: skippedRows,
-      total_income: Math.round(transactions.filter((t) => t.amount > 0).reduce((s, t) => s + t.amount, 0) * 100) / 100,
-      total_expenses: Math.round(transactions.filter((t) => t.amount < 0).reduce((s, t) => s + t.amount, 0) * 100) / 100,
+      total_income: roundOre(transactions.filter((t) => t.amount > 0).reduce((s, t) => s + t.amount, 0)),
+      total_expenses: roundOre(transactions.filter((t) => t.amount < 0).reduce((s, t) => s + t.amount, 0)),
     },
   }
 }

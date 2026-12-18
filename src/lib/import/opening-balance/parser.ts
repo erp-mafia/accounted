@@ -10,7 +10,7 @@ import type {
   ParsedOpeningBalanceRow,
   OpeningBalanceParseResult,
 } from './types'
-import { parseSwedishAmount } from '@/lib/money'
+import { parseSwedishAmount, roundOre } from '@/lib/money'
 import { lineBalance } from '@/lib/bookkeeping/line-balance'
 
 /**
@@ -193,8 +193,8 @@ export async function parseOpeningBalanceFile(
   for (const row of rows) {
     const existing = mergedMap.get(row.account_number)
     if (existing) {
-      existing.debit_amount = Math.round((existing.debit_amount + row.debit_amount) * 100) / 100
-      existing.credit_amount = Math.round((existing.credit_amount + row.credit_amount) * 100) / 100
+      existing.debit_amount = roundOre(existing.debit_amount + row.debit_amount)
+      existing.credit_amount = roundOre(existing.credit_amount + row.credit_amount)
       if (!existing.account_name && row.account_name) {
         existing.account_name = row.account_name
       }

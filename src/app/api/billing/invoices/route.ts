@@ -4,6 +4,7 @@ import { withRouteContext } from '@/lib/api/with-route-context'
 import { isSandboxCompany } from '@/lib/sandbox/guard'
 import { createServiceClient } from '@/lib/supabase/server'
 import { getStripe, isStripeConfigured } from '@/lib/stripe/client'
+import { roundOre } from '@/lib/money'
 
 /** Statuses a customer can have a receipt for. Drafts and voided invoices are not shown. */
 const SHOWN_STATUSES = new Set<Stripe.Invoice.Status>(['paid', 'open', 'uncollectible'])
@@ -33,7 +34,7 @@ function toBillingInvoice(invoice: Stripe.Invoice): BillingInvoice {
     id: invoice.id,
     number: invoice.number ?? null,
     created: new Date(invoice.created * 1000).toISOString(),
-    amountPaid: Math.round((minor / 100) * 100) / 100,
+    amountPaid: roundOre(minor / 100),
     currency: invoice.currency,
     status,
     description: invoice.description ?? invoice.lines?.data?.[0]?.description ?? null,

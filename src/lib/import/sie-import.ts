@@ -664,7 +664,7 @@ export function validateIBBalance(
 
   // First: check the raw file-level IB balance (all accounts, before mapping)
   const rawTotal = currentYearBalances.reduce((sum, b) => sum + b.amount, 0)
-  const fileImbalance = Math.round(Math.abs(rawTotal) * 100) / 100
+  const fileImbalance = roundOre(Math.abs(rawTotal))
 
   // Build mapped lines and track excluded account totals
   const lines: CreateJournalEntryLineInput[] = []
@@ -703,7 +703,7 @@ export function validateIBBalance(
     lines,
     roundingAdjustment: lineBalance(lines).difference,
     fileImbalance,
-    excludedAccountsTotal: Math.round(excludedTotal * 100) / 100,
+    excludedAccountsTotal: roundOre(excludedTotal),
   }
 }
 

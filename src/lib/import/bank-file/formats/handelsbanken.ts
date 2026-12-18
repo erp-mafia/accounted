@@ -31,7 +31,7 @@ import { preambleAccountIdentity } from '../account-identity'
 import { headerLikeCells, unrecognizedColumnsMessages, type ExpectedColumns } from '../columns'
 import { normalizeDate } from '../date-utils'
 import { parseCSVLine } from './nordea'
-import { parseSwedishAmount } from '@/lib/money'
+import { parseSwedishAmount, roundOre } from '@/lib/money'
 
 // How many leading lines to scan for the header (allows for a metadata preamble)
 const HEADER_SCAN_LIMIT = 15
@@ -233,8 +233,8 @@ export const handelsbankenFormat: BankFileFormat = {
         total_rows: lines.length - headerLineIdx - 1,
         parsed_rows: transactions.length,
         skipped_rows: skippedRows,
-        total_income: Math.round(transactions.filter((t) => t.amount > 0).reduce((s, t) => s + t.amount, 0) * 100) / 100,
-        total_expenses: Math.round(transactions.filter((t) => t.amount < 0).reduce((s, t) => s + t.amount, 0) * 100) / 100,
+        total_income: roundOre(transactions.filter((t) => t.amount > 0).reduce((s, t) => s + t.amount, 0)),
+        total_expenses: roundOre(transactions.filter((t) => t.amount < 0).reduce((s, t) => s + t.amount, 0)),
       },
     }
   },

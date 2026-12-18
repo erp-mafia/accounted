@@ -377,7 +377,7 @@ export function calculateVabDeduction(
   totalVabDaysThisYear: number = 0,
   dailyDivisor: number = 21
 ): { deduction: number; semesterGrundande: boolean; steps: AbsenceStep[] } {
-  const r = (x: number) => Math.round(x * 100) / 100
+  const r = (x: number) => roundOre(x)
   const dailyRate = r(monthlySalary / dailyDivisor)
   const deduction = r(dailyRate * vabDays)
   const semesterGrundande = totalVabDaysThisYear + vabDays <= 120
@@ -405,7 +405,7 @@ export function calculateParentalLeaveDeduction(
   totalParentalDaysThisPregnancy: number = 0,
   dailyDivisor: number = 21
 ): { deduction: number; semesterGrundande: boolean; steps: AbsenceStep[] } {
-  const r = (x: number) => Math.round(x * 100) / 100
+  const r = (x: number) => roundOre(x)
   const dailyRate = r(monthlySalary / dailyDivisor)
   const deduction = r(dailyRate * parentalDays)
   const semesterGrundande = totalParentalDaysThisPregnancy + parentalDays <= 120
@@ -511,7 +511,7 @@ export interface DeriveInput {
 export function deriveAbsenceLineItems(input: DeriveInput): DeriveResult {
   const { monthlySalary, payrollConfig, periodDays } = input
   const lineItems: DerivedLineItem[] = []
-  const r = (x: number) => Math.round(x * 100) / 100
+  const r = (x: number) => roundOre(x)
   const hoursPerDay =
     typeof input.hoursPerDay === 'number' && Number.isFinite(input.hoursPerDay) && input.hoursPerDay > 0
       ? input.hoursPerDay

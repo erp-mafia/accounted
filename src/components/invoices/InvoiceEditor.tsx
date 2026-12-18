@@ -2580,7 +2580,7 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
   }
   // (x + 0 is exact, so a ROT/RUT-only form sums exactly as before.)
   const deductionTotal =
-    Math.round((deductionByKind.rot + deductionByKind.rut + deductionByKind.gron_teknik) * 100) / 100
+    roundOre(deductionByKind.rot + deductionByKind.rut + deductionByKind.gron_teknik)
   // Same helper as the server validator (validateInvoice → deductionCapWarnings):
   // per-kind and shared yearly ceilings, on top of what this customer already
   // has this year. Statutory Swedish text (Skatteverket wording, stays Swedish
