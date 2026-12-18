@@ -7,6 +7,7 @@ import { toEntryPreview } from '@/lib/bookkeeping/entry-preview'
 import { BookkeepingDatabaseError, isBookkeepingError } from '@/lib/bookkeeping/errors'
 import { uploadDocument } from '@/lib/core/documents/document-service'
 import { todayIsoStockholm } from '@/lib/dates/iso'
+import { dbError } from '@/lib/errors/db-error'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import type { CreateJournalEntryInput, JournalEntry } from '@/types'
 import { posDayReportFilename, renderPosDayReport } from './day-report-pdf'
@@ -54,7 +55,7 @@ async function loadDayAndConnection(
   ctx: OperationContext,
   dayId: string,
 ): Promise<{ day: PosSalesDayRow; connection: PosConnectionRow } | null> {
-  const { data: day } = await ctx.supabase
+  const { data: day, error: dayError } = await ctx.supabase
     .from('pos_sales_days')
     .select(
       'id, company_id, connection_id, business_date, currency, status, review_reasons, gross, net, vat, tips, receipt_count, tenders, vat_groups, raw_sha256, fetched_at, fetch_count, changed_after_booking, latest_raw_sha256, latest_fetched_at, journal_entry_id, booked_at, booked_by, created_at, updated_at, day',
@@ -62,13 +63,15 @@ async function loadDayAndConnection(
     .eq('id', dayId)
     .eq('company_id', ctx.companyId)
     .maybeSingle()
+  if (dayError) throw dbError(dayError, 'pos day read failed')
   if (!day) return null
-  const { data: connection } = await ctx.supabase
+  const { data: connection, error: connectionError } = await ctx.supabase
     .from('pos_connections')
     .select('id, company_id, provider, provider_name, venue_ref, venue_name, settings, status')
     .eq('id', (day as { connection_id: string }).connection_id)
     .eq('company_id', ctx.companyId)
     .maybeSingle()
+  if (connectionError) throw dbError(connectionError, 'pos connection read failed')
   if (!connection) return null
   return {
     day: normalizeDaySummary(day as unknown as PosSalesDayRow),
@@ -82,6 +85,7 @@ async function archiveDayReport(
   args: { day: PosSalesDayRow; connection: PosConnectionRow; entry: JournalEntry | null; entryId: string; input: CreateJournalEntryInput },
 ): Promise<string | null> {
   try {
+    // read-error-ignored: the company name and org number only head the day report, which is valid without them (as the webshop order underlag's header)
     const { data: settings } = await ctx.supabase
       .from('company_settings')
       .select('company_name, org_number')
@@ -157,7 +161,13 @@ export async function bookPosSalesDay(
   options: { dryRun?: boolean } = {},
 ): Promise<OperationOutcome<BookPosDayResult>> {
   const { supabase, companyId, userId, log } = ctx
-  const loaded = await loadDayAndConnection(ctx, input.day_id)
+  let loaded: Awaited<ReturnType<typeof loadDayAndConnection>>
+  try {
+    loaded = await loadDayAndConnection(ctx, input.day_id)
+  } catch (err) {
+    log.error('pos day read failed', err as Error, { dayId: input.day_id })
+    return { ok: false, code: 'POS_DAY_BOOKING_FAILED' }
+  }
   if (!loaded) return { ok: false, code: 'POS_DAY_NOT_FOUND', details: { day_id: input.day_id } }
   const { day, connection } = loaded
 
@@ -248,6 +258,11 @@ export async function bookPosSalesDay(
     const { error } = await supabase.from('journal_entries').update({ status: 'cancelled' }).eq('id', draft.id).eq('status', 'draft')
     if (error) log.error('pos day draft cleanup failed', error, { entryId: draft.id })
   }
+  const unlinkDraft = async () => {
+    const unlink = async () => (await admin.from('pos_sales_days').update({ journal_entry_id: null }).eq('id', day.id).eq('journal_entry_id', draft.id)).error
+    const error = (await unlink()) && (await unlink())
+    if (error) log.error('pos day unlink after a failed booking failed; it points at a cancelled draft', error, { dayId: day.id, entryId: draft.id })
+  }
 
   const { data: claimed, error: claimError } = await admin
     .from('pos_sales_days')
@@ -258,13 +273,21 @@ export async function bookPosSalesDay(
     .eq('raw_sha256', day.raw_sha256)
     .select('id')
   if (claimError || !claimed || claimed.length === 0) {
-    await cancelDraft()
     if (claimError) {
+      // An error does not prove the claim did not apply (its answer can be
+      // lost): unlink this draft first, as after a failed commit.
       log.error('pos day claim failed', claimError, { dayId: day.id })
+      await unlinkDraft()
+      await cancelDraft()
       return { ok: false, code: 'POS_DAY_BOOKING_FAILED' }
     }
+    await cancelDraft()
     // Booked by someone else, or replaced by a newer fetch, since our read.
-    const { data: now } = await admin.from('pos_sales_days').select('journal_entry_id, raw_sha256').eq('id', day.id).maybeSingle()
+    const { data: now, error: nowError } = await admin.from('pos_sales_days').select('journal_entry_id, raw_sha256').eq('id', day.id).maybeSingle()
+    if (nowError) {
+      log.error('pos day re-read after a lost claim failed', nowError, { dayId: day.id })
+      return { ok: false, code: 'POS_DAY_BOOKING_FAILED' }
+    }
     const current = now as { journal_entry_id: string | null; raw_sha256: string } | null
     if (current?.journal_entry_id) {
       return { ok: false, code: 'POS_DAY_ALREADY_BOOKED', details: { journal_entry_id: current.journal_entry_id } }

@@ -82,12 +82,14 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
     // user must book or ignore the feed row first; an ignored or booked feed
     // row unlocks the mark (no open path to a duplicate remains).
     if (order.legacy_transaction_id) {
-      const { data: legacyTxn } = await supabase
+      const { data: legacyTxn, error: legacyError } = await supabase
         .from('open_bank_rows')
         .select('id')
         .eq('id', order.legacy_transaction_id)
         .eq('company_id', companyId)
         .maybeSingle()
+      // Unread is not "no open twin": the mark would hide a row still bookable there.
+      if (legacyError) return errorResponse(legacyError, log, { requestId })
       if (legacyTxn) {
         return errorResponseFromCode('WEBSHOP_ORDER_LEGACY_TRANSACTION_OPEN', log, {
           requestId,
@@ -100,12 +102,13 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
     // company: linking a draft/cancelled entry would assert underlag that
     // does not exist in the ledger.
     if (journal_entry_id) {
-      const { data: entry } = await supabase
+      const { data: entry, error: entryError } = await supabase
         .from('journal_entries')
         .select('id, status')
         .eq('id', journal_entry_id)
         .eq('company_id', companyId)
         .maybeSingle()
+      if (entryError) return errorResponse(entryError, log, { requestId })
       if (!entry) {
         return errorResponseFromCode('WEBSHOP_ORDER_MARK_ENTRY_NOT_FOUND', log, {
           requestId,

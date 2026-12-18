@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { createFakeDb, type FakeDb } from './fake-db'
+import { createFakeDb, failReads, type FakeDb } from './fake-db'
 import { eventBus } from '@/lib/events'
 
 const h = vi.hoisted(() => ({ db: null as unknown as FakeDb }))
@@ -121,6 +121,14 @@ describe('venues and connecting', () => {
     expect(await connectPosVenue(ctx(), { provider: 'heynow', venue_ref: 'v' })).toMatchObject({ ok: false, code: 'POS_ALREADY_CONNECTED' })
   })
 
+  it('connects nothing at Connect when the existing connection cannot be read', async () => {
+    const fetchImpl = connectFetch(() => new Response('{}', { status: 200 }))
+    failReads(h.db, 'pos_connections')
+    expect(await connectPosVenue(ctx(), { provider: 'heynow', venue_ref: 'v' })).toMatchObject({ ok: false, code: 'POS_READ_FAILED' })
+    expect(fetchImpl).not.toHaveBeenCalled()
+    expect(h.db.inserts).toEqual([])
+  })
+
   it('answers Connect\'s refusal as a connect failure with its code', async () => {
     connectFetch(() => new Response(JSON.stringify({ error: 'x', code: 'CONNECTOR_POS_VENUE_TAKEN', retryable: false }), { status: 409 }))
     expect(await connectPosVenue(ctx(), { provider: 'heynow', venue_ref: 'v' })).toMatchObject({
@@ -165,6 +173,14 @@ describe('disconnecting', () => {
     expect(outcome).toMatchObject({ ok: true })
     expect((outcome as { warnings?: Array<{ code: string }> }).warnings?.[0].code).toBe('POS_DISCONNECT_REMOTE_FAILED')
     expect(h.db.tables.pos_connections[0].status).toBe('disconnected')
+  })
+
+  it('ends nothing when the handle cannot be read, instead of ending locally and leaving the venue connected at Connect', async () => {
+    const fetchImpl = connectFetch(() => new Response(JSON.stringify({ disconnected: true }), { status: 200 }))
+    failReads(h.db, 'pos_connections', 'connection_handle')
+    expect(await disconnectPosConnection(ctx(), { connection_id: 'conn-1' })).toMatchObject({ ok: false, code: 'POS_READ_FAILED' })
+    expect(fetchImpl).not.toHaveBeenCalled()
+    expect(h.db.tables.pos_connections[0].status).toBe('active')
   })
 
   it('previews without calling Connect, and refuses another company\'s connection', async () => {
@@ -222,6 +238,14 @@ describe('settings', () => {
     })
     h.db.tables.chart_of_accounts.push({ company_id: COMPANY, account_number: '2828', is_active: true })
     expect(await updatePosSalesSettings(ctx(), { connection_id: 'conn-1', settings: { tips_account: '2828' } })).toMatchObject({ ok: true })
+  })
+
+  it('answers an unread chart as a failed read, not as accounts the chart lacks', async () => {
+    failReads(h.db, 'chart_of_accounts')
+    expect(await updatePosSalesSettings(ctx(), { connection_id: 'conn-1', settings: { tips_account: '2828' } })).toMatchObject({
+      ok: false,
+      code: 'POS_READ_FAILED',
+    })
   })
 
   it('refuses a malformed patch and an unknown connection', async () => {

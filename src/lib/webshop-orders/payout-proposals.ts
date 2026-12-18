@@ -3,6 +3,7 @@ import { isCashLedger } from '@/lib/bookkeeping/bank-leg'
 import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
 import { accountProposal, clearingReasonSv, type BookingProposal, type WebshopPayoutEvidence } from '@/lib/bookkeeping/proposal'
 import { addDaysIso, daysBetweenIso, todayIsoStockholm } from '@/lib/dates/iso'
+import { dbError } from '@/lib/errors/db-error'
 import { createLogger } from '@/lib/logger'
 import { equalOre } from '@/lib/money'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
@@ -202,7 +203,10 @@ function clearingAccountOf(payout: PayoutRow, settings: ClearingSettings): strin
 }
 
 async function vatRegisteredOf(supabase: SupabaseClient, companyId: string): Promise<boolean> {
-  const { data } = await supabase.from('company_settings').select('vat_registered').eq('company_id', companyId).maybeSingle()
+  const { data, error } = await supabase.from('company_settings').select('vat_registered').eq('company_id', companyId).maybeSingle()
+  // A failed read is not a missing value: it would plan VAT on the fees for a
+  // company outside the VAT register.
+  if (error) throw dbError(error, 'company VAT registration read failed')
   // A missing value counts as registered, as for the collections settlement.
   return (data as { vat_registered?: boolean | null } | null)?.vat_registered !== false
 }
@@ -434,6 +438,7 @@ async function settle(
     }
     const payout = normalize(data[0] as PayoutRow)
     const { buildPayoutUnderlagModel, renderWebshopPayoutUnderlagPdf } = await import('./payout-underlag')
+    // read-error-ignored: the company name and org number only head the specification, which is valid without them (as the order underlag's header)
     const { data: company } = await supabase
       .from('company_settings')
       .select('company_name, org_number')

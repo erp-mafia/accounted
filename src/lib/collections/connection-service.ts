@@ -11,6 +11,7 @@ import { resolveCompanyEntityType, usesPersonnummerAsOrgNumber } from '@/lib/com
 import { effectiveOrgNumber } from '@/lib/company/org-number'
 import { normalizeOrgNumber } from '@/lib/invariants/org-number'
 import { todayIsoStockholm } from '@/lib/dates/iso'
+import { dbError } from '@/lib/errors/db-error'
 import { createLogger } from '@/lib/logger'
 import { roundOre } from '@/lib/money'
 import { emitProposalsResolved } from '@/lib/pending-operations/events'
@@ -220,7 +221,10 @@ async function applySnapshot(
 }
 
 async function personName(db: SupabaseClient, userId: string): Promise<string> {
-  const { data } = await db.from('profiles').select('full_name, email').eq('id', userId).maybeSingle()
+  const { data, error } = await db.from('profiles').select('full_name, email').eq('id', userId).maybeSingle()
+  // The name goes to the provider as who consented or accepted: unread, it
+  // would send the user id in its place.
+  if (error) throw dbError(error, 'profiles lookup failed')
   const profile = data as { full_name: string | null; email: string | null } | null
   return profile?.full_name?.trim() || profile?.email?.trim() || userId
 }
@@ -275,7 +279,9 @@ export async function loadActivationContext(
     db.from('invoice_payee_defaults').select('cash_account_id').eq('company_id', companyId).eq('currency', 'SEK').maybeSingle(),
   ])
   if (companyRes.error) throw new Error(`companies lookup failed: ${companyRes.error.message}`)
+  if (settingsRes.error) throw dbError(settingsRes.error, 'company_settings lookup failed')
   if (accountsRes.error) throw new Error(`cash_accounts lookup failed: ${accountsRes.error.message}`)
+  if (defaultRes.error) throw dbError(defaultRes.error, 'invoice_payee_defaults lookup failed')
   const company = companyRes.data as { name: string | null; org_number: string | null; entity_type: string } | null
   const settings = settingsRes.data as {
     entity_type: string | null
@@ -524,7 +530,9 @@ export async function submitOnboarding(deps: ConnectionServiceDeps, body: Onboar
     throw error
   }
   row = await applySnapshot(deps, row, snapshot)
-  return acceptConsentedTerms(deps, row)
+  // The name read before sending: a read failing now would answer failure
+  // for an application the provider already holds.
+  return acceptConsentedTerms(deps, row, { userId: row.consented_by, name: consentedByName })
 }
 
 /**
@@ -532,19 +540,24 @@ export async function submitOnboarding(deps: ConnectionServiceDeps, body: Onboar
  * before anything was sent, accept it with that consent, so the admin is not
  * asked twice for the same text. Another version waits for acceptTerms.
  */
-async function acceptConsentedTerms(deps: ConnectionServiceDeps, row: CollectionConnectionRow): Promise<CollectionConnectionRow> {
+async function acceptConsentedTerms(
+  deps: ConnectionServiceDeps,
+  row: CollectionConnectionRow,
+  knownName?: { userId: string; name: string },
+): Promise<CollectionConnectionRow> {
   if (row.sub_status !== 'awaiting_terms' || row.provider_terms?.version !== row.catalogue_terms_version) return row
   return sendTermsAcceptance(deps, row, {
     version: row.catalogue_terms_version,
     acceptedBy: row.consented_by,
     acceptedAt: row.consented_at,
-  })
+  }, knownName)
 }
 
 async function sendTermsAcceptance(
   deps: ConnectionServiceDeps,
   row: CollectionConnectionRow,
   acceptance: { version: string; acceptedBy: string; acceptedAt: string },
+  knownName?: { userId: string; name: string },
 ): Promise<CollectionConnectionRow> {
   const adapter = requireAdapter(deps, row)
   // Stored first: the record of who accepted which version and when is the
@@ -557,7 +570,8 @@ async function sendTermsAcceptance(
       terms_accepted_at: acceptance.acceptedAt,
     })
   }
-  const acceptedByName = await personName(deps.db, current.terms_accepted_by ?? acceptance.acceptedBy)
+  const acceptedBy = current.terms_accepted_by ?? acceptance.acceptedBy
+  const acceptedByName = knownName?.userId === acceptedBy ? knownName.name : await personName(deps.db, acceptedBy)
   const snapshot = await withProvider(deps, current, () =>
     adapter.acceptTerms(callContext(current), {
       idempotencyKey: connectionIdempotencyKey(current.id, `terms:${acceptance.version}`),
