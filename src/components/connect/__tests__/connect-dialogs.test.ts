@@ -133,6 +133,22 @@ describe('connect dialogs', () => {
     }
   })
 
+  it('promises receiving through Peppol only to a company that can receive', () => {
+    const settings = read('components/settings/PeppolReceiveSettings.tsx')
+    expect(settings).toMatch(/receiving=\{peppolOrderReceiving\(\{ receivingBlocked,/)
+    const peppol = services.slice(services.indexOf("case 'peppol':"), services.indexOf("case 'whatsapp':"))
+    const never = peppol.slice(peppol.indexOf("ask.receiving === 'never'"), peppol.indexOf('            : ['))
+    expect(never).toContain("t('peppol_receive_never')")
+    expect(never).not.toMatch(/peppol_off|peppol_receive_later|'peppol_receive'/)
+  })
+
+  it('says what a disconnect keeps, and where it can be refused does not promise "whenever"', () => {
+    // A payment provider is not disconnected while invoices are handed to it (PAYMENT_FEED_HOLDS_INVOICES); its keys go, the rows stay.
+    expect(svTexts.payment_feed_off).not.toMatch(/när du vill/)
+    expect(svTexts.payment_feed_off).toMatch(/nycklarna/)
+    expect(enTexts.payment_feed_off).not.toMatch(/whenever/)
+  })
+
   it('claims read-only only where the code only reads, and never automatic booking', () => {
     // Read-only lines: the shops (read scopes, no writes), Zettle (READ scopes) and the kassa (nothing written to the POS).
     const READ_ONLY_SERVICES = new Set(['zettle', 'woocommerce', 'shopify', 'nyehandel', 'pos'])

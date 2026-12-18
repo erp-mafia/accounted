@@ -22,6 +22,7 @@ import { peppolReceivingOn } from '@/lib/invoices/peppol-access'
 import { isSelfHosted } from '@/lib/env/public-flags'
 import { formatCurrency } from '@/lib/utils'
 import { ConnectDialogSlot, useConnectDialog, type ConnectStep } from '@/components/connect/use-connect-dialog'
+import { peppolOrderReceiving } from '@/lib/invoices/peppol-order-receiving'
 import { useLocale } from 'next-intl'
 
 interface PeppolRegistrationView {
@@ -365,7 +366,12 @@ export function PeppolReceiveSettings() {
               >
                 {t('request_button')}
               </Button>
-              <ConnectDialogSlot dialog={orderDialog} service="peppol" receiving={wantsReceiving && !receivingBlocked} onContinue={() => requestAccess(true)} />
+              <ConnectDialogSlot
+                dialog={orderDialog}
+                service="peppol"
+                receiving={peppolOrderReceiving({ receivingBlocked, receivingSupported: !!state?.receiving_supported, wantsReceiving })}
+                onContinue={() => requestAccess(true)}
+              />
             </div>
           )}
         </div>

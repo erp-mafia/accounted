@@ -3,6 +3,7 @@
 import dynamic from 'next/dynamic'
 import { useEffect, useRef, useState } from 'react'
 import type { ConnectRefusal } from './ConnectDialog'
+import { useLeavingRelease } from './leaving'
 import type { ConnectServiceAsk } from './connect-services'
 
 // Loaded on the first press: the pages that offer a connection carry only its button.
@@ -50,6 +51,8 @@ export function useConnectDialog(): ConnectDialogHandle {
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [refusal, setRefusal] = useState<ConnectRefusal | null>(null)
+  // The browser was asked to leave for the service; until it has, the dialog stays busy.
+  const [leaving, setLeaving] = useState(false)
   const running = useRef(false)
 
   // Back from the service's page without finishing: a page restored from the
@@ -63,6 +66,14 @@ export function useConnectDialog(): ConnectDialogHandle {
     window.addEventListener('pageshow', reset)
     return () => window.removeEventListener('pageshow', reset)
   }, [])
+
+  // A navigation that never happens (the tab is shown again, or the page is
+  // still here after a while) gives the dialog back, so Avbryt and Esc work.
+  useLeavingRelease(leaving, () => {
+    running.current = false
+    setBusy(false)
+    setLeaving(false)
+  })
 
   function ask() {
     setRefusal(null)
@@ -81,8 +92,11 @@ export function useConnectDialog(): ConnectDialogHandle {
     } catch {
       result = { text: '' }
     }
-    // Leaving for the service: busy until the browser has gone.
-    if (result === 'leaving') return
+    // Leaving for the service: busy until the browser has gone, or useLeavingRelease says it will not.
+    if (result === 'leaving') {
+      setLeaving(true)
+      return
+    }
     running.current = false
     setBusy(false)
     if (result === 'done') setOpen(false)

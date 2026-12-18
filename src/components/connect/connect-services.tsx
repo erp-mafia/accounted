@@ -65,8 +65,13 @@ export interface ConnectServiceAsk {
    * not at the service's own page (Spend's API key, WooCommerce's REST keys).
    */
   mode?: 'service' | 'key'
-  /** Peppol: the order includes receiving. */
-  receiving?: boolean
+  /**
+   * Peppol: the order includes receiving ('on'), receiving can be switched on
+   * later ('later'), or this company cannot receive through Peppol at all
+   * ('never': a sole trader, whose org number is a personnummer, or an
+   * installation that does not receive).
+   */
+  receiving?: 'on' | 'later' | 'never'
   /** What the connection needs typed in, under the lines. */
   fields?: ReactNode
   /** Where those values are made at the service, small, under the fields. */
@@ -239,16 +244,24 @@ export function useConnectCopy(ask: ConnectServiceAsk): ConnectCopy {
         continueLabel: keyed ? t('continue') : toService,
       }
     // lib/invoices/peppol-*: a person sends each invoice; receiving publishes
-    // the company's id and fills Inkommande; the switch withdraws it.
+    // the company's id and fills Inkommande; the switch withdraws it. A
+    // company that cannot receive (preparePeppolParticipant) is told so, and
+    // offered no switch it will never see.
     case 'peppol':
       return {
         picture: { service: { mark: { kind: 'image', src: '/logos/peppol.png' }, name: brand }, place: t('place_invoices'), traveler: 'invoice', direction: 'out' },
         title: t('peppol_title'),
-        lines: [
-          [PaperAirplaneIcon, t('peppol_send')],
-          [InboxArrowDownIcon, t(ask.receiving ? 'peppol_receive' : 'peppol_receive_later')],
-          [LockClosedIcon, t('peppol_off')],
-        ],
+        lines:
+          ask.receiving === 'never'
+            ? [
+                [PaperAirplaneIcon, t('peppol_send')],
+                [InboxArrowDownIcon, t('peppol_receive_never')],
+              ]
+            : [
+                [PaperAirplaneIcon, t('peppol_send')],
+                [InboxArrowDownIcon, t(ask.receiving === 'on' ? 'peppol_receive' : 'peppol_receive_later')],
+                [LockClosedIcon, t('peppol_off')],
+              ],
         continueLabel: t('peppol_continue'),
       }
     // whatsapp-inbox extension: process-inbound.ts (only what is sent to the

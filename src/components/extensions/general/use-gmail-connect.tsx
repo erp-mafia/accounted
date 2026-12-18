@@ -4,6 +4,7 @@ import dynamic from 'next/dynamic'
 import { useEffect, useState, type ReactNode } from 'react'
 import { useTranslations } from 'next-intl'
 import { useToast } from '@/components/ui/use-toast'
+import { useLeavingRelease } from '@/components/connect/leaving'
 import { requestMailConnect, type MailConnectRefusal } from './mail-connections'
 
 // Loaded on the first press: the pages that offer Gmail carry only the button.
@@ -48,6 +49,8 @@ export function useGmailConnect({ automatic, onRefused }: { automatic: boolean; 
   const [open, setOpen] = useState(false)
   const [connecting, setConnecting] = useState(false)
   const [refusal, setRefusal] = useState<MailConnectRefusal | null>(null)
+  // Google's URL is assigned; until the browser has left, the button stays busy.
+  const [leaving, setLeaving] = useState(false)
 
   // Back from Google's consent screen without finishing: a page restored
   // from the back-forward cache still holds the busy button.
@@ -59,11 +62,18 @@ export function useGmailConnect({ automatic, onRefused }: { automatic: boolean; 
     return () => window.removeEventListener('pageshow', reset)
   }, [])
 
+  // A navigation to Google that never happens gives the dialog back (the shared rule, components/connect/leaving.ts).
+  useLeavingRelease(leaving, () => {
+    setConnecting(false)
+    setLeaving(false)
+  })
+
   /** Ask the route for Google's URL and go there, the same tab: Google sends the browser back to Vägar in with ?mail=<code>. */
   async function start(): Promise<MailConnectRefusal | null> {
     setConnecting(true)
     const result = await requestMailConnect()
     if (result.ok) {
+      setLeaving(true)
       window.location.assign(result.url)
       return null
     }
