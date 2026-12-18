@@ -461,6 +461,30 @@ describe('buildDispositionsProposal: the result the declaration reads', () => {
     vi.mocked(getBookedBolagsskatt).mockResolvedValue(12_360)
     expect(await bookedTaxCorrection(supabase, 'company-1', 'period-1')).toBeNull()
   })
+
+  it('takes the tax the bokslut booked before the öre were dropped as booked, and nothing above it', async () => {
+    // 90 460 x 20,6 % = 18 634,76: the tax is 18 634 kr, the bokslut booked 18 635 kr before.
+    vi.mocked(readYearResult).mockResolvedValue({ beforeDispositions: 90_460, beforeTax: 90_460 })
+    vi.mocked(calculateBolagsskatt).mockReturnValue({
+      ...bolagsskattProposal,
+      amount: 18_634,
+      computation: { taxableResult: 90_460, taxableResultClamped: 90_460, taxAmount: 18_634 },
+    })
+    const supabase = supabaseFor({ period_start: '2025-01-01', period_end: '2025-12-31' })
+
+    vi.mocked(getBookedBolagsskatt).mockResolvedValue(18_635)
+    const asBooked = await buildDispositionsProposal(supabase, 'company-1', 'period-1')
+    expect(asBooked.completedDispositions).toEqual([
+      expect.objectContaining({ kind: 'bolagsskatt', amount: 18_635, status: 'booked', warnings: [] }),
+    ])
+    expect(await bookedTaxCorrection(supabase, 'company-1', 'period-1')).toBeNull()
+
+    vi.mocked(getBookedBolagsskatt).mockResolvedValue(18_636)
+    const above = await buildDispositionsProposal(supabase, 'company-1', 'period-1')
+    expect(above.completedDispositions).toEqual([
+      expect.objectContaining({ kind: 'bolagsskatt', amount: 18_636, status: 'needs_correction' }),
+    ])
+  })
 })
 
 /**

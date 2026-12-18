@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { roundOre } from '@/lib/money'
-import { BOLAGSSKATT_RATE, bolagsskattOn } from '../corporate-tax'
+import { BOLAGSSKATT_RATE, bolagsskattOn, isBolagsskattOn } from '../corporate-tax'
 
 describe('bolagsskattOn', () => {
   it('drops the öre of the tax (SFF 22 kap. 1 §)', () => {
@@ -25,6 +25,16 @@ describe('bolagsskattOn', () => {
   it('is 0 on a loss or a zero result', () => {
     expect(bolagsskattOn(-50_000)).toBe(0)
     expect(bolagsskattOn(0)).toBe(0)
+  })
+
+  it('takes as booked the tax with its öre dropped, or the nearest krona the bokslut booked before', () => {
+    expect(isBolagsskattOn(18_634, 90_460)).toBe(true)
+    expect(isBolagsskattOn(18_635, 90_460)).toBe(true)
+    expect(isBolagsskattOn(18_636, 90_460)).toBe(false)
+    expect(isBolagsskattOn(18_633, 90_460)).toBe(false)
+    // Öre below 50: the two roundings agree, and 1 kr above is a tax on another base.
+    expect(isBolagsskattOn(20_600, 100_000)).toBe(true)
+    expect(isBolagsskattOn(20_601, 100_000)).toBe(false)
   })
 
   it('never rounds up: the tax is the 20.6 % with only its öre dropped, on every whole-ten base', () => {

@@ -19,6 +19,7 @@ import {
   ateforingDispositions,
   avsattningDisposition,
   bolagsskattDisposition,
+  bookedTaxIsProposed,
   closingDeficitOnLedger,
   fondUppraekning,
   buildDispositionsProposal,
@@ -436,7 +437,7 @@ async function computeProposal(
         schablonintaktAmount: ateforingDispositions(state).schablonintaktAmount,
         uppraekningAmount: fondUppraekning(state).amount,
       })
-      if (state.bookedTax > 0 && state.bookedTax === proposal.amount) return null
+      if (state.bookedTax > 0 && bookedTaxIsProposed(state.bookedTax, proposal)) return null
       if (state.bookedTax > 0) throw new TaxProvisionConflictError(state.bookedTax, proposal.amount)
       return proposal.amount > 0 ? proposal : null
     }
