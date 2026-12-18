@@ -343,7 +343,7 @@ export async function createSelfBilledSaleInvoice(
     return { ok: false, failure: { code: 'items_failed', pgCode: itemsError.code, pgMessage: itemsError.message } }
   }
 
-  const { data: completeInvoice } = await supabase
+  const { data: completeInvoice, error: completeError } = await supabase
     .from('invoices')
     .select('*, customer:customers(*), items:invoice_items(*)')
     .eq('id', invoice.id)
@@ -353,9 +353,9 @@ export async function createSelfBilledSaleInvoice(
   // 30xx + 26xx). Kontantmetoden: leave unbooked until payment.
   let journalEntryId: string | null = null
   if (accountingMethod === 'accrual') {
-    if (!completeInvoice) {
+    if (completeError || !completeInvoice) {
       await supabase.from('invoices').delete().eq('id', invoice.id)
-      log.error('self-billed invoice re-fetch returned no row before booking; rolled back', undefined, {
+      log.error('self-billed invoice re-fetch returned no row before booking; rolled back', completeError ?? undefined, {
         invoiceId: invoice.id,
       })
       return { ok: false, failure: { code: 'insert_failed', stage: 'refetch_before_booking' } }
@@ -423,6 +423,7 @@ export async function createSelfBilledSaleInvoice(
     }
   }
 
+  // read-error-ignored: registered and booked by now, so stopping would invite a second registration; the answer carries journalEntryId on its own, and the fallback is the row read before booking
   const { data: finalInvoice } = await supabase
     .from('invoices')
     .select('*, customer:customers(*), items:invoice_items(*)')

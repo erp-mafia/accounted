@@ -56,6 +56,7 @@
  * (creditBooksOriginalFirst, accounted#45): a missing link means unbooked only
  * where the company books in a separate step.
  */
+import { dbError } from '@/lib/errors/db-error'
 import { isCreditNoteDocument } from '@/lib/bookkeeping/credit-note-state'
 import { checkBookingPeriod } from '@/lib/bookkeeping/booking-period'
 import { PINNED_JURISDICTION, resolveAccountRole } from '@/lib/bookkeeping/account-roles'
@@ -310,14 +311,15 @@ export type SaleFirstBooking =
     }
   | SaleFirstRefusal
 
-/** The sale verifikat a concurrent request linked, or null. */
+/** The sale verifikat a concurrent request linked, or null. Throws when the read fails. */
 async function linkedSaleEntryId(ctx: OperationContext, invoiceId: string): Promise<string | null> {
-  const { data } = await ctx.supabase
+  const { data, error } = await ctx.supabase
     .from('invoices')
     .select('journal_entry_id')
     .eq('id', invoiceId)
     .eq('company_id', ctx.companyId)
     .maybeSingle()
+  if (error) throw dbError(error, 'the sale verifikat')
   return (data as { journal_entry_id?: string | null } | null)?.journal_entry_id ?? null
 }
 

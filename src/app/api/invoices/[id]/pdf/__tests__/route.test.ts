@@ -95,6 +95,21 @@ describe('GET /api/invoices/[id]/pdf', () => {
     expect(response.headers.get('Cache-Control')).toBe('private, no-store')
   })
 
+  it('renders no credit note without its reference to the original when that read fails', async () => {
+    enqueue({ data: { ...invoice, credited_invoice_id: 'invoice-0' }, error: null })
+    enqueue({ data: company, error: null })
+    enqueue({ data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } })
+
+    const response = await GET(
+      createMockRequest('/api/invoices/invoice-1/pdf'),
+      createMockRouteParams({ id: 'invoice-1' }),
+    )
+
+    expect(response.status).toBeGreaterThanOrEqual(500)
+    expect(renderToBufferMock).not.toHaveBeenCalled()
+    expect(response.headers.get('Cache-Control')).toBe('private, no-store')
+  })
+
   it('forces a download by default', async () => {
     enqueue({ data: invoice, error: null })
     enqueue({ data: company, error: null })

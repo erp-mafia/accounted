@@ -120,6 +120,8 @@ describe('sendInvoiceToDigitalMailbox', () => {
   }
   const customer = makeCustomer({ customer_type: 'swedish_business', org_number: '442005-9208', language: 'sv' })
   let invoiceRow: Record<string, unknown>
+  /** Set to make the next reads of the invoice fail, as a statement timeout answers. */
+  let invoiceReadFails = false
   const dispatches: Array<Record<string, unknown>> = []
 
   function memberClient(): SupabaseClient {
@@ -129,8 +131,11 @@ describe('sendInvoiceToDigitalMailbox', () => {
         const self = () => chain
         chain.select = self
         chain.eq = self
-        chain.maybeSingle = async () => ({ data: table === 'invoices' ? invoiceRow : null, error: null })
-        chain.single = async () => ({ data: table === 'company_settings' ? makeCompanySettings({ bankgiro: '991-2346' }) : null, error: null })
+        chain.maybeSingle = async () => {
+          if (table === 'invoices' && invoiceReadFails) return { data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } }
+          if (table === 'invoices') return { data: invoiceRow, error: null }
+          return { data: table === 'company_settings' ? makeCompanySettings({ bankgiro: '991-2346' }) : null, error: null }
+        }
         return chain
       },
     } as unknown as SupabaseClient
@@ -147,6 +152,7 @@ describe('sendInvoiceToDigitalMailbox', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     dispatches.length = 0
+    invoiceReadFails = false
     providers.value = { kivra: { sender } }
     isSandboxCompany.mockResolvedValue(false)
     usageGateRefusal.mockResolvedValue(null)
@@ -206,6 +212,27 @@ describe('sendInvoiceToDigitalMailbox', () => {
     expect(recipient).toEqual({ kind: 'company', orgNumber: '4420059208' })
     expect(invoice).toMatchObject({ invoiceNumber: '1042', payment: { method: 'bankgiro', account: '991-2346', referenceType: 'ocr' } })
     expect(dispatches[0]).toMatchObject({ provider: 'kivra', invoice_id: 'inv-1', status: 'sent', provider_ref: 'content-1', recipient_kind: 'company' })
+  })
+
+  it('never sends the issued invoice without its number when the read after the issue fails', async () => {
+    sender.isReachable.mockResolvedValue(true)
+    issueAndBookInvoice.mockImplementation(async () => {
+      invoiceRow = { ...invoiceRow, status: 'sent', invoice_number: '1042' }
+      invoiceReadFails = true
+      return { ok: true, journalEntryId: 'je-1', partialFailures: [] }
+    })
+    const outcome = await sendInvoiceToDigitalMailbox(ctx(), 'inv-1', 'kivra')
+    expect(outcome).toMatchObject({ ok: false, code: 'DIGITAL_MAILBOX_SEND_FAILED', details: { issued: true, journal_entry_id: 'je-1' } })
+    expect(sender.sendInvoice).not.toHaveBeenCalled()
+    expect(dispatches[0]).toMatchObject({ status: 'failed', error_code: 'DIGITAL_MAILBOX_SEND_FAILED' })
+  })
+
+  it('stops before anything is issued when the invoice cannot be read', async () => {
+    sender.isReachable.mockResolvedValue(true)
+    invoiceReadFails = true
+    await expect(sendInvoiceToDigitalMailbox(ctx(), 'inv-1', 'kivra')).rejects.toThrow(/statement timeout/)
+    expect(issueAndBookInvoice).not.toHaveBeenCalled()
+    expect(sender.sendInvoice).not.toHaveBeenCalled()
   })
 
   it("refuses an invoice issued elsewhere when the caller planned to issue a draft (the list's send), sending nothing", async () => {

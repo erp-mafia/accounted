@@ -1,17 +1,26 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { createMockRequest, parseJsonResponse } from '@/tests/helpers'
 
-// Capturing mock: one shared chain whose .single() resolves the schedule row,
-// whose bare await resolves the issued invoices read, and whose .update() records the
+// Capturing mock: one shared chain whose by-id schedule reads resolve the
+// schedule row (the other single-row reads resolve customerRow), whose bare
+// await resolves the issued invoices read, and whose .update() records the
 // payload so tests can assert exactly what gets written.
 const updatePayloads: Record<string, unknown>[] = []
 let scheduleRow: Record<string, unknown> | null = null
 let customerRow: Record<string, unknown> | null = null
 let issuedRows: Array<{ id: string }> = []
+/** The columns of a single-row read that fails, as a statement timeout answers it. */
+let failingRead: string | null = null
+let lastSelect = ''
+/** The columns of the route's by-id reads of the schedule row. */
+const SCHEDULE_READS = new Set(['auto_send, customer_id', 'next_run_date, day_of_month, interval_months, status, end_date', 'id'])
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const chain: any = {
-  select: () => chain,
+  select: (columns?: string) => {
+    lastSelect = columns ?? ''
+    return chain
+  },
   update: (payload: Record<string, unknown>) => {
     updatePayloads.push(payload)
     return chain
@@ -22,7 +31,12 @@ const chain: any = {
   in: () => chain,
   not: () => chain,
   single: () => Promise.resolve({ data: scheduleRow, error: null }),
-  maybeSingle: () => Promise.resolve({ data: customerRow, error: null }),
+  maybeSingle: () =>
+    Promise.resolve(
+      failingRead === lastSelect
+        ? { data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } }
+        : { data: SCHEDULE_READS.has(lastSelect) ? scheduleRow : customerRow, error: null },
+    ),
   then: (resolve: (v: unknown) => void) => resolve({ data: issuedRows, error: null }),
 }
 
@@ -56,6 +70,7 @@ describe('PATCH /api/invoices/recurring/[id] reactivation', () => {
     vi.clearAllMocks()
     updatePayloads.length = 0
     customerRow = null
+    failingRead = null
     mockSupabase.auth.getUser.mockResolvedValue({ data: { user: mockUser } })
     vi.useFakeTimers()
     // 08:30 UTC = 10:30 Stockholm (CEST) -> today is 2026-07-06 in Sweden.
@@ -277,6 +292,25 @@ describe('PATCH /api/invoices/recurring/[id] reactivation', () => {
     const { status } = await parseJsonResponse(await PATCH(patchReq({ auto_send: true }), params))
     expect(status).toBe(200)
     expect(updatePayloads[0]).toEqual({ auto_send: true })
+  })
+
+  it("stops on a customer read that fails instead of reading it as a customer without email", async () => {
+    scheduleRow = { auto_send: false, customer_id: 'c-1' }
+    customerRow = { email: 'kund@test.se' }
+    failingRead = 'email'
+
+    const { status, body } = await parseJsonResponse<{ type?: string }>(await PATCH(patchReq({ auto_send: true }), params))
+    expect(status).toBeGreaterThanOrEqual(500)
+    expect(body.type).not.toBe('validation_error')
+    expect(updatePayloads).toHaveLength(0)
+  })
+
+  it('stops on a schedule read that fails instead of answering 404', async () => {
+    failingRead = 'status, next_run_date, end_date'
+
+    const { status } = await parseJsonResponse(await PATCH(patchReq({ end_date: '2026-08-06' }), params))
+    expect(status).toBeGreaterThanOrEqual(500)
+    expect(updatePayloads).toHaveLength(0)
   })
 })
 
@@ -507,6 +541,7 @@ describe('PATCH /api/invoices/recurring/[id]: billing period placeholders', () =
     vi.clearAllMocks()
     updatePayloads.length = 0
     customerRow = null
+    failingRead = null
     mockSupabase.auth.getUser.mockResolvedValue({ data: { user: mockUser } })
     scheduleRow = { id: 's-1', status: 'active', auto_send: false, customer_id: 'c-1' }
   })

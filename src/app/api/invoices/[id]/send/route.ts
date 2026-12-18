@@ -275,13 +275,14 @@ export const POST = withRouteContext(
     let originalInvoice: CreditNoteOriginalInvoice | undefined
     let originalInvoiceNumber: string | undefined
     if (invoice.credited_invoice_id) {
-      const { data: original } = await supabase
+      const { data: original, error: originalError } = await supabase
         .from('invoices')
         .select('id, invoice_number, external_invoice_number, status, journal_entry_id, paid_at, paid_amount, total')
         .eq('id', invoice.credited_invoice_id)
         .eq('company_id', companyId)
-        .single()
+        .maybeSingle()
 
+      if (originalError) return errorResponse(originalError, opLog, { requestId })
       if (!original) {
         return errorResponseFromCode('INVOICE_CREDIT_ORIGINAL_NOT_FOUND', opLog, { requestId })
       }

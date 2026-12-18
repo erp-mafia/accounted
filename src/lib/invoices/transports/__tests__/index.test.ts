@@ -52,3 +52,43 @@ describe('registerConfiguredPeppolTransports in connector mode', () => {
     expect(await m.getPeppolTransportAvailability()).toEqual({ available: false, provider: null, reason: 'provider_selection_required' })
   })
 })
+
+describe('the connector transport finds the company in its own tables', () => {
+  afterEach(() => {
+    vi.doUnmock('@/lib/auth/api-keys')
+    vi.doUnmock('@/lib/invoices/transports/connector')
+  })
+
+  it('throws when that read fails, so no call goes out bound to no company', async () => {
+    vi.stubEnv('GNUBOK_CONNECTOR_KEY', 'gnubok_ck_test')
+    const { createTableMockSupabase } = await import('@/tests/helpers')
+    const timeout = { error: { code: '57014', message: 'canceling statement due to statement timeout' } }
+    const failing = createTableMockSupabase({ peppol_deliveries: timeout, peppol_registrations: timeout })
+    vi.doMock('@/lib/auth/api-keys', async (importOriginal) => ({
+      ...(await importOriginal<typeof import('@/lib/auth/api-keys')>()),
+      createServiceClientNoCookies: () => failing.supabase,
+    }))
+    type Deps = {
+      companyFor: (providerSubmissionId: string) => Promise<string | null>
+      companyForParticipant: (participant: { scheme: string; identifier: string }) => Promise<string | null>
+    }
+    const captured: { deps?: Deps } = {}
+    vi.doMock('@/lib/invoices/transports/connector', async (importOriginal) => {
+      const actual = await importOriginal<typeof import('@/lib/invoices/transports/connector')>()
+      return {
+        ...actual,
+        createConnectorPeppolTransport: (...args: Parameters<typeof actual.createConnectorPeppolTransport>) => {
+          captured.deps = args[1] as unknown as Deps
+          return actual.createConnectorPeppolTransport(...args)
+        },
+      }
+    })
+    const m = await load()
+    m.registerConfiguredPeppolTransports({})
+
+    const deps = captured.deps
+    if (!deps) throw new Error('the connector transport was not created')
+    await expect(deps.companyFor('submission-1')).rejects.toThrow(/statement timeout/)
+    await expect(deps.companyForParticipant({ scheme: '0007', identifier: '5560000000' })).rejects.toThrow(/statement timeout/)
+  })
+})

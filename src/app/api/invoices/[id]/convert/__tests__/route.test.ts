@@ -241,6 +241,31 @@ describe('POST /api/invoices/[id]/convert', () => {
     )
   })
 
+  it('answers with the saved invoice and still emits invoice.created when the numbered invoice cannot be read back', async () => {
+    enqueue({ data: baseProforma, error: null })
+    enqueue({ data: { id: 'inv-1', invoice_number: null, document_type: 'invoice' }, error: null })
+    enqueue({ data: null, error: null })
+    enqueue({ data: [{ id: 'pf-1' }], error: null })
+    enqueue({ data: 'F-2026005', error: null })
+    // The read back fails, as a statement timeout answers.
+    enqueue({ data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } })
+    const emitSpy = vi.spyOn(eventBus, 'emit')
+
+    const response = await POST(
+      createMockRequest('/api/invoices/pf-1/convert', { method: 'POST' }),
+      createMockRouteParams({ id: 'pf-1' })
+    )
+    const { status, body } = await parseJsonResponse<{ data: { id: string; invoice_number: string } }>(response)
+
+    // An error would invite converting again: a part conversion would pass
+    // its coverage check a second time.
+    expect(status).toBe(200)
+    expect(body.data).toMatchObject({ id: 'inv-1', invoice_number: 'F-2026005' })
+    expect(emitSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'invoice.created', payload: expect.objectContaining({ invoice: expect.objectContaining({ id: 'inv-1' }) }) })
+    )
+  })
+
   describe('quotes (offert)', () => {
     const baseQuote = {
       ...baseProforma,

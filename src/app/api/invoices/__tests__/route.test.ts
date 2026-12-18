@@ -353,6 +353,41 @@ describe('POST /api/invoices (create invoice)', () => {
     )
   })
 
+  it('says the invoice was saved, and emits nothing, when it cannot be read back', async () => {
+    const customer = makeCustomer({ id: VALID_UUID })
+    const createdInvoice = makeInvoice({ id: 'inv-1', invoice_number: null })
+    mockGetVatRules.mockReturnValue({ treatment: 'standard_25', rate: 25, momsRuta: '10', reverseChargeText: null })
+    mockGetAvailableVatRates.mockReturnValue([{ rate: 25, label: '25%', treatment: 'standard_25' }])
+
+    enqueue({ data: customer, error: null })
+    enqueue({ data: { vat_registered: true }, error: null })
+    enqueue({ data: createdInvoice, error: null })
+    enqueue({ data: null, error: null })
+    enqueue({ data: '2026001', error: null })
+    // The read back fails, as a statement timeout answers.
+    enqueue({ data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } })
+
+    const emitSpy = vi.spyOn(eventBus, 'emit')
+    const request = createMockRequest('/api/invoices', {
+      method: 'POST',
+      body: {
+        customer_id: VALID_UUID,
+        invoice_date: '2024-06-15',
+        due_date: '2024-07-15',
+        currency: 'SEK',
+        items: [{ description: 'Consulting', quantity: 10, unit: 'tim', unit_price: 1000 }],
+      },
+    })
+    const { status, body } = await parseJsonResponse<{ error: { code: string; details?: Record<string, unknown> } }>(
+      await POST(request, createMockRouteParams({})),
+    )
+
+    expect(status).toBe(409)
+    expect(body.error.code).toBe('INVOICE_SAVED_UNREAD')
+    expect(body.error.details).toMatchObject({ invoice_id: 'inv-1' })
+    expect(emitSpy).not.toHaveBeenCalled()
+  })
+
   // Leveransadress from the invoice editor (crm#1547): the form sends every
   // part as a string, '' for one left empty. Made-up address.
   const EDITOR_DELIVERY_ADDRESS = {

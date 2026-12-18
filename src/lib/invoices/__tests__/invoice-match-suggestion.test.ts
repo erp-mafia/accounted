@@ -209,4 +209,31 @@ describe('findInvoiceMatchSuggestion', () => {
     mock.setTable('invoices', { data: [openInvoice('inv-316', '316'), openInvoice('inv-31658', '31658')] })
     expect(await reasons()).toEqual([['inv-31658', 'ocr_exact']])
   })
+
+  describe('a read that fails is no "nothing matches": the plain booking is not let through', () => {
+    const timeout = { error: { code: '57014', message: 'canceling statement due to statement timeout' } }
+    const plainSupplierPayment = { transaction: supplierPayment, debitAccount: '2440', creditAccount: '1930', isBusiness: true }
+
+    it('throws when the suppliers cannot be read', async () => {
+      mock.setTable('suppliers', timeout)
+      await expect(findInvoiceMatchSuggestion(supabase(), 'company-1', plainSupplierPayment, log)).rejects.toThrow(/statement timeout/)
+    })
+
+    it('throws when the open supplier invoices cannot be read', async () => {
+      mock.setTable('supplier_invoices', timeout)
+      await expect(findInvoiceMatchSuggestion(supabase(), 'company-1', plainSupplierPayment, log)).rejects.toThrow(/statement timeout/)
+    })
+
+    it('throws when the open customer invoices cannot be read', async () => {
+      mock.setTable('customers', { data: [{ id: 'cust-1' }] })
+      mock.setTable('invoices', timeout)
+      const receipt = {
+        transaction: { ...supplierPayment, amount: 5000, reference: '31658' },
+        debitAccount: '1930',
+        creditAccount: '1510',
+        isBusiness: true,
+      }
+      await expect(findInvoiceMatchSuggestion(supabase(), 'company-1', receipt, log)).rejects.toThrow(/statement timeout/)
+    })
+  })
 })
