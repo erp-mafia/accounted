@@ -185,10 +185,16 @@ export function ReportDateRange({
     if (!open) return
     setDraft({ from: value.fromDate ?? periodStart, to: value.toDate ?? clampToPeriod(todayIsoStockholm(), periodStart, periodEnd) })
     setOutsideYear(false)
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open])
+
+  // Placed once the panel has rendered, and again when the outside-year
+  // message changes its height, so the apply button stays inside the viewport.
+  useEffect(() => {
+    if (!open) return
     const raf = requestAnimationFrame(() => updatePosition())
     return () => cancelAnimationFrame(raf)
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, updatePosition])
+  }, [open, outsideYear, updatePosition])
 
   useEffect(() => {
     if (!open) return
