@@ -2,6 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { roundOre } from '@/lib/money'
 import { generateTrialBalance } from '@/lib/reports/trial-balance'
 import type { ProposedDisposition } from '../types'
+import { isYearTaxAccount } from '@/lib/bookkeeping/bas-data/result-accounts'
 import {
   BOLAGSSKATT_RATE,
   bolagsskattOn,
@@ -58,7 +59,8 @@ export interface BolagsskattComputation {
 }
 
 /**
- * Return the effective tax expense on 8910 for an open fiscal period.
+ * Return the effective tax expense on the year's tax accounts (8900, 8910 and its
+ * underkonton, isYearTaxAccount) for an open fiscal period.
  * Trial balance already nets storno and correction entries, which makes this
  * suitable as the idempotency check before a new tax voucher is posted.
  */
@@ -75,7 +77,7 @@ export async function getBookedBolagsskatt(
     closingEntry: 'include',
   })
   const amount = trialBalance.rows
-    .filter((row) => row.account_number === '8910')
+    .filter((row) => isYearTaxAccount(row.account_number))
     .reduce((sum, row) => sum + row.closing_debit - row.closing_credit, 0)
   return roundOre(Math.max(0, amount))
 }
