@@ -7172,7 +7172,11 @@
     "do_it_myself": "I'll do it myself",
     "do_it_myself_reason": "Doing it myself",
     "a_voucher": "an existing verifikat",
-    "match_pick_other": "Pick another verifikat"
+    "match_pick_other": "Pick another verifikat",
+    "ask_pay_by": "Pay by {date}",
+    "ask_pay_overdue": "Pay, it was due {date}",
+    "ask_approve": "Approve the proposal",
+    "ask_expected": "The document is on its way"
   },
   "att_gora_list": {
     "to_inbox": "Move to Incoming",

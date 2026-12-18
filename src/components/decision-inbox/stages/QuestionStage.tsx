@@ -8,8 +8,8 @@ import { FocusDesk } from '@/components/inkorg/FocusDesk'
 import { QuestionBlock, useQuestionWrites } from '@/components/questions/QuestionList'
 import { listItems, type QuestionItem } from '@/components/questions/question-items'
 import type { AppQuestion } from '@/lib/questions/app-answer'
-import type { EvidenceLine } from '@/lib/questions/evidence-lines'
 import { formatCurrency, formatDate } from '@/lib/utils'
+import { questionAbout } from '../row-face'
 import type { StageContext } from '../stage-context'
 import { DocumentSheet, PaneHead, RecordLine, RecordSheet } from '../stage-parts'
 
@@ -31,14 +31,6 @@ export default function QuestionStage({ questionId, ctx }: { questionId: string;
 function QuestionGone() {
   const t = useTranslations('decision_inbox')
   return <p className="text-[13px] text-muted-foreground">{t('row_gone')}</p>
-}
-
-/** The record a question is about, in the order the sheet prefers them. */
-function aboutOf(question: AppQuestion): { document: EvidenceLine | null; record: EvidenceLine | null } {
-  const found = question.evidence.filter((line) => line.found)
-  const document = found.find((line) => line.kind === 'document') ?? null
-  const record = found.find((line) => line.kind === 'transaction') ?? found[0] ?? null
-  return { document, record }
 }
 
 function OpenQuestion({ question, ctx }: { question: AppQuestion; ctx: StageContext }) {
@@ -76,7 +68,7 @@ function OpenQuestion({ question, ctx }: { question: AppQuestion; ctx: StageCont
     void handled('question')
   }, [ended, handled, item, tQuestions, toast, writes])
 
-  const { document, record } = aboutOf(question)
+  const { document, record } = questionAbout(question)
   const amount = record?.amount != null ? formatCurrency(record.amount, record.currency ?? 'SEK') : null
   const sheet = document ? (
     <DocumentSheet documentId={document.id} />

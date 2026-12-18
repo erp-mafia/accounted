@@ -1,0 +1,207 @@
+import { describe, expect, it } from 'vitest'
+import { buildToBookRows, type ToBookBankRow, type ToBookDocument, type ToBookSuggestionSources } from '@/lib/bookkeeping/to-book'
+import { makeItem, reading } from '@/lib/inkorg/__tests__/fixtures'
+import type { InkorgItem } from '@/lib/inkorg/items'
+import type { AppQuestion } from '@/lib/questions/app-answer'
+import { buildNextStepList, type NextStepList, type NextStepRow, type NextStepSources } from '@/lib/worklist/next-step-list'
+import type { PendingOperation } from '@/types'
+import { questionAbout, rowFace, type RowFaceSources } from '../row-face'
+
+const TODAY = '2026-12-16'
+
+function bank(id: string, overrides: Partial<ToBookBankRow> = {}): ToBookBankRow {
+  return { id, date: '2026-12-10', description: `Rad ${id}`, amount: -100, currency: 'SEK', cash_account_id: 'ca-1', document_id: null, ...overrides }
+}
+
+function documentOf(item: InkorgItem): ToBookDocument {
+  return { id: item.id, name: item.extracted_data?.supplier?.name ?? item.id, date: '2026-12-01', amount: 250, currency: 'SEK', bankMatchTransactionId: null, kind: null }
+}
+
+function question(id: string, overrides: Partial<AppQuestion> = {}): AppQuestion {
+  return { question_id: id, question: `Fråga ${id}?`, why: null, options: [], evidence: [], asked_at: '2026-12-15T09:00:00.000Z', ...overrides }
+}
+
+function proposal(id: string, previewData: Record<string, unknown>): Pick<PendingOperation, 'operation_type' | 'preview_data'> & { id: string } {
+  return { id, operation_type: 'create_supplier_invoice_from_inbox', preview_data: previewData as PendingOperation['preview_data'] }
+}
+
+/** The list and the faces' reads from one set of sources, as the page builds them. */
+function build(
+  overrides: Partial<NextStepSources> & {
+    bankRows?: ToBookBankRow[]
+    items?: InkorgItem[]
+    suggestions?: ToBookSuggestionSources
+    appQuestions?: AppQuestion[]
+    ops?: Array<ReturnType<typeof proposal>>
+  } = {},
+): { list: NextStepList; faces: RowFaceSources } {
+  const bankRows = overrides.bankRows ?? []
+  const items = overrides.items ?? []
+  const appQuestions = overrides.appQuestions ?? []
+  const ops = overrides.ops ?? []
+  const list = buildNextStepList({
+    toBook: overrides.toBook ?? buildToBookRows(bankRows, items.filter((item) => item.status !== 'processing').map(documentOf), [], overrides.suggestions ?? {}),
+    bankRows,
+    inboxItems: items,
+    missingUnderlag: overrides.missingUnderlag ?? new Set(),
+    onTheWay: overrides.onTheWay ?? new Set(),
+    exact: overrides.exact ?? new Set(),
+    supplierInvoices: overrides.supplierInvoices ?? [],
+    questions: appQuestions.map((q) => ({
+      id: q.question_id,
+      text: q.question,
+      askedAt: q.asked_at,
+      transactionIds: q.evidence.filter((line) => line.kind === 'transaction' && line.found).map((line) => line.id),
+    })),
+    proposals: ops.map((op) => ({ id: op.id, title: `Förslag ${op.id}`, createdAt: '2026-12-15T09:00:00.000Z', operationType: op.operation_type, params: null })),
+    today: TODAY,
+  })
+  return {
+    list,
+    faces: {
+      items: new Map(items.map((item) => [item.id, item])),
+      questions: new Map(appQuestions.map((q) => [q.question_id, q])),
+      proposals: new Map(ops.map((op) => [op.id, op])),
+      today: TODAY,
+    },
+  }
+}
+
+function rowOf(list: NextStepList, key: string): NextStepRow {
+  const row = [...list.groups.flatMap((g) => g.rows), ...list.onTheWay].find((r) => r.key === key)
+  if (!row) throw new Error(`no row ${key}`)
+  return row
+}
+
+const evidence = (overrides: Record<string, unknown>) =>
+  ({ kind: 'transaction', id: 'tx-q', found: true, date: '2026-12-03', label: 'Restaurang Pelikan', detail: null, amount: -1640, currency: 'SEK', href: null, ...overrides }) as AppQuestion['evidence'][number]
+
+describe('a question row', () => {
+  it('is named for what it is about, as its opened sheet is, with the question under it and its amount', () => {
+    const { list, faces } = build({ appQuestions: [question('q-1', { evidence: [evidence({})] })] })
+    const face = rowFace(rowOf(list, list.groups[0].rows[0].key), faces)
+    expect(face.title).toBe('Restaurang Pelikan')
+    expect(face.counterpart).toEqual({ name: 'Restaurang Pelikan', logoUrl: null, skatteverket: false })
+    expect(face.ask).toEqual({ kind: 'text', text: 'Fråga q-1?' })
+    expect(face.figure).toEqual({ kind: 'bank', amount: -1640, currency: 'SEK' })
+  })
+
+  it('leads with the question, why under it, and no mark of a party, when it is about nothing named', () => {
+    const { list, faces } = build({ appQuestions: [question('q-2', { why: 'Svaret avgör momsen.' })] })
+    const face = rowFace(list.groups[0].rows[0], faces)
+    expect(face).toMatchObject({ title: 'Fråga q-2?', counterpart: null, ask: { kind: 'text', text: 'Svaret avgör momsen.' } })
+  })
+
+  it('prefers the document a question names over the first record, as the sheet does', () => {
+    const doc = evidence({ kind: 'document', id: 'doc-9', label: 'Kvitto Pelikan' })
+    expect(questionAbout({ evidence: [evidence({}), doc] })).toEqual({ document: doc, record: evidence({}) })
+    expect(questionAbout({ evidence: [evidence({ found: false })] })).toEqual({ document: null, record: null })
+  })
+})
+
+describe('a bank row', () => {
+  it("says Koppla to the match Att bokföra has for it", () => {
+    const { list, faces } = build({ bankRows: [bank('inv', { amount: 500 })], suggestions: { invoices: new Map([['inv', { number: '1042' }]]) } })
+    expect(rowFace(rowOf(list, 'tx:inv'), faces).ask).toEqual({ kind: 'match', suggestion: { kind: 'invoice', number: '1042' } })
+  })
+
+  it('says Bokför betalningen and never names an account the list has not read', () => {
+    const { list, faces } = build({ bankRows: [bank('plain', { document_id: 'doc-on-row' })] })
+    expect(rowFace(rowOf(list, 'tx:plain'), faces).ask).toEqual({ kind: 'book_payment' })
+  })
+
+  it('names the salary run a payout is booked on', () => {
+    const { list, faces } = build({ bankRows: [bank('pay')], suggestions: { salaryToBook: new Map([['pay', { href: '/salary/run-1', period: '2026-11' }]]) } })
+    expect(rowFace(rowOf(list, 'tx:pay'), faces).ask).toEqual({ kind: 'book_salary', period: '2026-11' })
+  })
+
+  it('says the underlag is missing under Hitta, and that it is on its way under På väg', () => {
+    const { list, faces } = build({ bankRows: [bank('taxi'), bank('cafe')], missingUnderlag: new Set(['taxi', 'cafe']), onTheWay: new Set(['cafe']) })
+    expect(rowFace(rowOf(list, 'tx:taxi'), faces).ask).toEqual({ kind: 'missing' })
+    expect(rowFace(rowOf(list, 'tx:cafe'), faces).ask).toEqual({ kind: 'expected' })
+  })
+
+  it('wears Skatteverket\'s own mark when the row names Skatteverket', () => {
+    const { list, faces } = build({ bankRows: [bank('skv', { description: 'SKATTEVERKET' })] })
+    expect(rowFace(rowOf(list, 'tx:skv'), faces).counterpart).toEqual({ name: 'SKATTEVERKET', logoUrl: null, skatteverket: true })
+  })
+})
+
+describe('a skattekonto event', () => {
+  it("is Skatteverket's, whatever its text says, and asks how it is booked", () => {
+    const { list, faces } = build({
+      toBook: buildToBookRows([], [], [{ id: 'skv-1', date: '2026-12-12', text: 'Debiterad preliminärskatt', amount: -3000 }], {}),
+    })
+    const face = rowFace(rowOf(list, 'skv:skv-1'), faces)
+    expect(face.title).toBe('Debiterad preliminärskatt')
+    expect(face.counterpart).toEqual({ name: 'Skatteverket', logoUrl: null, skatteverket: true })
+    expect(face.ask).toEqual({ kind: 'skattekonto' })
+  })
+})
+
+describe('a document', () => {
+  it("asks the Inkorg's own question for it, with the sender's stored icon", () => {
+    const receipt = makeItem({ id: 'r', logo_url: '/vendor-logos/abc.png', extracted_data: reading({ documentKind: 'receipt', supplier: { name: 'Clas Ohlson' }, totals: { total: 249 } }) })
+    const { list, faces } = build({ items: [receipt] })
+    const face = rowFace(rowOf(list, 'doc:r'), faces)
+    expect(face.counterpart).toEqual({ name: 'Clas Ohlson', logoUrl: '/vendor-logos/abc.png', skatteverket: false })
+    expect(face.ask).toEqual({ kind: 'document', question: 'who_paid', paidOn: null })
+  })
+
+  it('says when an unpaid invoice under Betala falls due, as the supplier invoices beside it do', () => {
+    const bill = makeItem({ id: 'bill', extracted_data: reading({ documentKind: 'supplier_invoice', invoice: { dueDate: '2026-12-01' }, totals: { total: 900 } }) })
+    const { list, faces } = build({ items: [bill] })
+    expect(rowFace(rowOf(list, 'doc:bill'), faces).ask).toEqual({ kind: 'pay', dueDate: '2026-12-01', overdue: true })
+  })
+
+  it('says it is being read while it is', () => {
+    const { list, faces } = build({ items: [makeItem({ id: 'new', status: 'processing', email_from: 'faktura@exempel.se' })] })
+    expect(rowFace(rowOf(list, 'reading:new'), faces).ask).toEqual({ kind: 'reading' })
+  })
+})
+
+describe('a supplier invoice', () => {
+  const invoice = { id: 'si-1', supplierName: 'Fortum Värme AB', number: '7731', dueDate: '2026-12-10', remaining: 1875, currency: 'SEK', isCreditNote: false }
+
+  it('says when it falls due, and that it is late once it has', () => {
+    const { list, faces } = build({ supplierInvoices: [invoice] })
+    expect(rowFace(rowOf(list, 'si:si-1'), faces).ask).toEqual({ kind: 'pay', dueDate: '2026-12-10', overdue: true })
+  })
+
+  it('names the verifikat that already books its payment', () => {
+    const { list, faces } = build({ supplierInvoices: [{ ...invoice, bookedPayment: { journalEntryId: 'je-1', voucher: 'A214', date: '2026-12-01' } }] })
+    expect(rowFace(rowOf(list, 'si:si-1'), faces).ask).toEqual({ kind: 'link_paid', voucher: 'A214' })
+  })
+})
+
+describe('a proposal', () => {
+  it('says Godkänn with the amount its review heads with, and shows that amount, beside the party it names', () => {
+    const { list, faces } = build({ ops: [proposal('op-1', { supplier_name: 'Kaffekompaniet', total: 640, currency: 'SEK' })] })
+    const face = rowFace(list.groups[0].rows[0], faces)
+    expect(face.counterpart).toEqual({ name: 'Kaffekompaniet', logoUrl: null, skatteverket: false })
+    expect(face.ask).toEqual({ kind: 'approve', amount: { value: 640, currency: 'SEK' } })
+    expect(face.figure).toEqual({ kind: 'document', amount: 640, currency: 'SEK' })
+  })
+
+  it('names no party it does not have, and no amount', () => {
+    const { list, faces } = build({ ops: [proposal('op-2', {})] })
+    expect(rowFace(list.groups[0].rows[0], faces)).toMatchObject({ counterpart: null, ask: { kind: 'approve', amount: null } })
+  })
+})
+
+describe('a letter to handle', () => {
+  it("wears its sender's mark and says it is a letter to handle", () => {
+    const letter = makeItem({
+      id: 'brev',
+      email_from: 'Skatteverket',
+      extracted_data: reading({ documentKind: 'government_letter', supplier: { name: 'Skatteverket' } }),
+      sorted_as: 'task',
+      sort_reason: 'letter_to_handle',
+      sorted_at: '2026-12-14T10:01:00.000Z',
+      handled_at: null,
+    } as Partial<InkorgItem>)
+    const { list, faces } = build({ items: [letter] })
+    const face = rowFace(rowOf(list, 'task:brev'), faces)
+    expect(face).toMatchObject({ title: 'Skatteverket', counterpart: { name: 'Skatteverket', skatteverket: true }, ask: { kind: 'task' } })
+  })
+})

@@ -26,6 +26,7 @@ import { INKORG_HREF, LEGACY_INBOX_HREF } from '@/lib/inkorg/flag'
 import { focusAfterChange, focusKeyAction, neighbour } from '@/lib/inkorg/focus'
 import type { InkorgPaymentAccount } from '@/lib/inkorg/payment-accounts'
 import { IGNORED_ROWS_HREF } from '@/lib/transactions/history-filter'
+import { todayIsoStockholm } from '@/lib/dates/iso'
 import type { ReadyMatch } from '@/lib/transactions/ready-matches'
 import { decisionCount, inboxKeyAction, rowKeyOfItem, rowKeys, rowsByKey, withoutItems, type DecisionStage } from '@/lib/worklist/decision-inbox'
 import {
@@ -38,6 +39,7 @@ import {
 } from '@/lib/worklist/decision-inbox-address'
 import { exactTransactionIds, type NextStepRow } from '@/lib/worklist/next-step-list'
 import { DecisionList, rowElementId } from './DecisionList'
+import type { RowFaceSources } from './row-face'
 import type { StageContext } from './stage-context'
 import { useRowActions } from './use-row-actions'
 
@@ -109,6 +111,11 @@ function DecisionInboxInner({ documentsOnDesk, questionsEnabled, startable, owne
   const { toBook, proposalCount, loading, failed, retry } = read
   const inboxBase = documentsOnDesk ? INKORG_HREF : LEGACY_INBOX_HREF
   const items = useMemo(() => new Map(toBook.inboxItems.map((item) => [item.id, item])), [toBook.inboxItems])
+  // What the rows show before they open: read from what the list already read, nothing more.
+  const faceSources = useMemo<RowFaceSources>(
+    () => ({ items, questions: read.questions, proposals: read.proposals, today: todayIsoStockholm() }),
+    [items, read.questions, read.proposals],
+  )
 
   // What a decision touches is read again, by the kind of row decided; the menu's counts follow.
   const refreshFor = async (kind: DecisionStage['kind']) => {
@@ -368,6 +375,7 @@ function DecisionInboxInner({ documentsOnDesk, questionsEnabled, startable, owne
       ) : (
         <DecisionList
           list={list}
+          faceSources={faceSources}
           onOpen={open}
           proposalCount={proposalCount}
           proposalsRead={PROPOSALS_READ}

@@ -160,7 +160,7 @@ describe('the writes', () => {
 
   it("the menu's Inkorg row says what the list says", () => {
     expect(PAGE).toContain('usePublishInboxCount(companyId, loading || failed ? null : decisionCount(list, proposalCount))')
-    expect(LIST).toContain('{groupCount(group, rows.length, proposalCount)}')
+    expect(LIST).toContain('{heading(group, groupCount(group, rows.length, proposalCount))}')
   })
 
   it("the proposal stage commits and rejects through the queue's routes and nothing else", () => {
@@ -208,18 +208,27 @@ describe('each stage steers, and lets the person change course', () => {
 })
 
 describe('the list', () => {
-  it("draws Hem's group heading and one line per row", () => {
-    expect(LIST).toContain("const BAND_CLASS = 'flex min-h-11 items-end gap-2 border-b-hairline px-2 pb-1.5 pt-4 text-xs font-medium text-muted-foreground'")
+  it("draws Inkommande's row: the party's mark, the name over what the row asks, the amount over the date", () => {
+    expect(LIST).toContain("import { ROW_CLASS, RowChevron, RowTitle } from '@/components/inkorg/row-parts'")
+    expect(LIST).toContain('<BrandMark name={face.counterpart.name} variant="mark" size={28} logoUrl={face.counterpart.logoUrl}')
+    expect(LIST).toContain('<RowTitle name={title} meta={face.ask ? askText(face.ask) : undefined} muted={quiet} />')
+    expect(LIST).toContain('const face = rowFace(row, faceSources)')
     expect(LIST).not.toMatch(/<Card\b/)
   })
 
+  it('heads each group with its verb, its icon and its count, with the air between the groups', () => {
+    expect(LIST).toContain("const HEADING_CLASS = 'flex min-h-8 items-center gap-2 px-2 pb-2 text-[15px] font-medium leading-[22px]'")
+    expect(LIST).toContain("const GROUP_CLASS = 'pt-8 first:pt-2'")
+    expect(LIST).toContain('<CountTile value={count} />')
+  })
+
   it('marks a row late with money left in red, as the founders asked', () => {
-    expect(LIST).toContain('<Badge variant="destructive" className="shrink-0">')
+    expect(LIST).toContain('<Badge variant={OVERDUE_CHIP} className="shrink-0">')
     expect(LIST).toContain("row.overdue ? 'text-destructive' : 'text-muted-foreground'")
   })
 
   it('folds På väg at the foot, closed until opened', () => {
     expect(PAGE).toContain('const [onTheWayOpen, setOnTheWayOpen] = useState(false)')
-    expect(LIST).toContain('{onTheWayOpen && <ul>{list.onTheWay.map((row) => renderRow(row, true))}</ul>}')
+    expect(LIST).toContain('{onTheWayOpen && <ul className="border-t-hairline">{list.onTheWay.map((row) => renderRow(row, true))}</ul>}')
   })
 })

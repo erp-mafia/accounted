@@ -7172,7 +7172,11 @@
     "do_it_myself": "Jag gör det själv",
     "do_it_myself_reason": "Gör det själv",
     "a_voucher": "ett befintligt verifikat",
-    "match_pick_other": "Välj ett annat verifikat"
+    "match_pick_other": "Välj ett annat verifikat",
+    "ask_pay_by": "Betala senast {date}",
+    "ask_pay_overdue": "Betala, förföll {date}",
+    "ask_approve": "Godkänn förslaget",
+    "ask_expected": "Underlaget är på väg"
   },
   "att_gora_list": {
     "to_inbox": "Lägg i Inkommande",
