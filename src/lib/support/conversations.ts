@@ -182,7 +182,10 @@ export async function whenConversationsReady({
 }: { timeoutMs?: number; startGraceMs?: number; pollMs?: number } = {}): Promise<boolean> {
   if (conversationsAvailable()) return true
   if (!isAnalyticsEnabled()) return false
-  const startedAt = Date.now()
+  // performance.now() and not Date.now(): the load time it is compared with
+  // can be hours old, and a system clock set back since then must not
+  // stretch the wait.
+  const startedAt = performance.now()
   // When the Support timeout starts: when the SDK loaded, or at the call
   // while it has not, so its download does not count against Support.
   const timedOut = (now: number) => now - (analyticsLoadedAt() ?? startedAt) >= timeoutMs
@@ -191,7 +194,7 @@ export async function whenConversationsReady({
     await new Promise((resolve) => setTimeout(resolve, pollMs))
     if (conversationsAvailable()) return true
     if (analyticsLoadFailed()) return false
-    const now = Date.now()
+    const now = performance.now()
     if (timedOut(now)) return false
     if (!isAnalyticsActive() && now - startedAt >= startGraceMs) return false
   }

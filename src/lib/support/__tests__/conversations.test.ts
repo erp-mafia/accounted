@@ -197,7 +197,7 @@ describe('whenConversationsReady (crm#1393)', () => {
     analyticsEnabled = true
     analyticsStarted = true
     sdkLoaded = true
-    sdkLoadedAt = Date.now()
+    sdkLoadedAt = performance.now()
     sdkLoadFailed = false
   })
   afterEach(() => {
@@ -279,7 +279,7 @@ describe('whenConversationsReady (crm#1393)', () => {
     })
     await vi.advanceTimersByTimeAsync(4_000)
     sdkLoaded = true
-    sdkLoadedAt = Date.now()
+    sdkLoadedAt = performance.now()
     // Support gets its full five seconds from the load, not from the call.
     await vi.advanceTimersByTimeAsync(4_800)
     expect(answer).toBeUndefined()
@@ -291,7 +291,7 @@ describe('whenConversationsReady (crm#1393)', () => {
     // A page open for hours whose Support never loaded: each open of the
     // dialog waited the whole timeout again before it showed anything.
     sdkAvailable = false
-    sdkLoadedAt = Date.now() - 60_000
+    sdkLoadedAt = performance.now() - 60_000
     let answer: boolean | undefined
     void whenConversationsReady().then((ready) => {
       answer = ready
@@ -302,7 +302,7 @@ describe('whenConversationsReady (crm#1393)', () => {
 
   it('waits only for what is left of the timeout when the SDK loaded a moment ago', async () => {
     sdkAvailable = false
-    sdkLoadedAt = Date.now() - 3_000
+    sdkLoadedAt = performance.now() - 3_000
     let answer: boolean | undefined
     void whenConversationsReady().then((ready) => {
       answer = ready
@@ -314,7 +314,7 @@ describe('whenConversationsReady (crm#1393)', () => {
   })
 
   it('still answers true when Support is up, however long ago the SDK loaded', async () => {
-    sdkLoadedAt = Date.now() - 60_000
+    sdkLoadedAt = performance.now() - 60_000
     await expect(whenConversationsReady()).resolves.toBe(true)
   })
 

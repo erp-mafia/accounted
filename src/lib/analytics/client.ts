@@ -150,7 +150,8 @@ let stopped = false
 let ready: Promise<PostHog | null> | null = null
 // The same SDK once ready has settled with it, for the synchronous readers.
 let loaded: PostHog | null = null
-// When `loaded` was set (Date.now()): Support counts its wait from then.
+// When `loaded` was set (performance.now(), a monotonic clock that a
+// system clock change cannot move): Support counts its wait from then.
 let loadedAt: number | null = null
 // The SDK could not load or start: analytics stays silent for this page
 // load, and Support stops waiting for it (lib/support/conversations.ts).
@@ -223,7 +224,7 @@ export function initAnalytics(): boolean {
         // takes the identify and the events queued behind it.
       }
       // Set last: a synchronous reader sees the SDK only once it has started.
-      loadedAt = Date.now()
+      loadedAt = performance.now()
       loaded = posthog
       return posthog
     },
@@ -247,7 +248,7 @@ export function loadedAnalytics(): PostHog | null {
 }
 
 /**
- * When the SDK finished loading and starting in this page load (Date.now()),
+ * When the SDK finished loading and starting in this page load (performance.now()),
  * or null whenever loadedAnalytics() is null. Support's wait for its own
  * remote config counts from here (lib/support/conversations.ts).
  */
