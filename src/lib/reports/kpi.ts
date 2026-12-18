@@ -4,6 +4,12 @@ import { VAT_INPUT_ACCOUNTS, VAT_OUTPUT_ACCOUNTS } from '@/lib/reports/vat-decla
 import { resolveSekAmount } from '@/lib/bookkeeping/currency-utils'
 import { dbError } from '@/lib/errors/db-error'
 import { todayIsoStockholm } from '@/lib/dates/iso'
+import { roundOre } from '@/lib/money'
+import {
+  isReverseChargeBasisAccount,
+  isReverseChargeBasisLeg,
+  RC_BASIS_OFFSET_ACCOUNT,
+} from '@/lib/bookkeeping/vat-entries'
 
 /**
  * Calculate gross margin from income statement.
@@ -99,6 +105,59 @@ export function calculateExpenseRatio(incomeStatement: IncomeStatementReport): n
   const { total_revenue, total_expenses } = incomeStatement
   if (total_revenue === 0) return null
   return Math.round((total_expenses / total_revenue) * 10000) / 100
+}
+
+/** One cost account (BAS class 4-7) and what it cost in the period. */
+export interface KpiExpenseAccount {
+  account_number: string
+  account_name: string
+  account_class: number
+  amount: number
+}
+
+/**
+ * What each cost account (BAS class 4-7) cost in the period, the input of
+ * the KPI page's class composition and its "Största kostnaderna" list.
+ * Expense accounts are debit-normal, so the cost is closing_debit -
+ * closing_credit.
+ *
+ * A reverse-charge purchase books a VAT basis pair beside its own cost line:
+ * a 44xx/45xx basis account debited for momsdeklaration ruta 20-24 and 4598
+ * credited with the same amount (basisPairLines in
+ * lib/bookkeeping/vat-entries.ts). The pair nets to zero and is no cost, but
+ * read one account at a time its debit leg looks like one and its credit leg
+ * drops out. So 4598 is never a cost here, and the basis accounts keep only
+ * the part of their balance that 4598 does not offset: a cost booked
+ * directly on a basis account, without the pair. When the basis accounts
+ * hold both kinds, that part is spread over them by their balances, so the
+ * legs together show what they add to the income statement.
+ */
+export function kpiExpenseAccounts(rows: TrialBalanceRow[]): KpiExpenseAccount[] {
+  const costRows = rows.filter((r) => r.account_class >= 4 && r.account_class <= 7)
+  const net = (r: TrialBalanceRow) => r.closing_debit - r.closing_credit
+
+  let legsNet = 0
+  let basisDebit = 0
+  for (const r of costRows) {
+    if (!isReverseChargeBasisLeg(r.account_number)) continue
+    legsNet += net(r)
+    if (r.account_number !== RC_BASIS_OFFSET_ACCOUNT && net(r) > 0) basisDebit += net(r)
+  }
+  legsNet = roundOre(legsNet)
+  basisDebit = roundOre(basisDebit)
+  // The share of the basis accounts' debit balance that is a real cost.
+  const unoffsetShare = basisDebit > 0 ? Math.min(1, Math.max(0, legsNet) / basisDebit) : 0
+
+  return costRows
+    .filter((r) => r.account_number !== RC_BASIS_OFFSET_ACCOUNT)
+    .map((r) => ({
+      account_number: r.account_number,
+      account_name: r.account_name,
+      account_class: r.account_class,
+      amount: roundOre(
+        isReverseChargeBasisAccount(r.account_number) && net(r) > 0 ? net(r) * unoffsetShare : net(r)
+      ),
+    }))
 }
 
 /** Supplier-invoice shape the KPI top-suppliers panel reads. */

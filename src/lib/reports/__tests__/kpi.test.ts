@@ -9,8 +9,10 @@ import {
   fetchTopSupplierInvoices,
   fetchPaymentDaysInRange,
   kpiReceivablesAsOf,
+  kpiExpenseAccounts,
 } from '../kpi'
 import { VAT_INPUT_ACCOUNTS, VAT_OUTPUT_ACCOUNTS } from '../vat-declaration'
+import { buildIncomeStatementFromRows } from '../income-statement'
 import type { IncomeStatementReport, TrialBalanceRow } from '@/types'
 
 function makeIncomeStatement(
@@ -371,5 +373,76 @@ describe('averagePaymentDays', () => {
   it('returns null for fewer than 5 invoices', () => {
     expect(averagePaymentDays({ invoiceCount: 4, totalDays: 100 })).toBeNull()
     expect(averagePaymentDays({ invoiceCount: 0, totalDays: 0 })).toBeNull()
+  })
+})
+
+describe('kpiExpenseAccounts', () => {
+  // A cost account's row with a debit (cost) or credit closing balance.
+  const cost = (account_number: string, amount: number) =>
+    makeTrialBalanceRow({
+      account_number,
+      account_name: `Konto ${account_number}`,
+      account_class: Number(account_number[0]),
+      closing_debit: amount > 0 ? amount : 0,
+      closing_credit: amount < 0 ? -amount : 0,
+    })
+  const amounts = (rows: ReturnType<typeof kpiExpenseAccounts>) =>
+    Object.fromEntries(rows.filter((r) => r.amount !== 0).map((r) => [r.account_number, r.amount]))
+  const positiveTotal = (rows: ReturnType<typeof kpiExpenseAccounts>) =>
+    rows.filter((r) => r.amount > 0).reduce((sum, r) => sum + r.amount, 0)
+
+  it('reads only classes 4-7, debit-normal', () => {
+    const rows = kpiExpenseAccounts([cost('1930', 5000), cost('3001', -9000), cost('5010', 1200.5), cost('7010', 800)])
+    expect(amounts(rows)).toEqual({ '5010': 1200.5, '7010': 800 })
+  })
+
+  it('a reverse-charge basis pair beside its cost line is no cost: 45xx nets against its 4598 offset', () => {
+    // Two foreign services booked on their own cost accounts, each with the
+    // basis pair (4535 or 4531 debit, 4598 credit) for momsdeklaration ruta 21/22.
+    const tb = [
+      cost('6540', 30000),
+      cost('5420', 8000),
+      cost('6991', 250),
+      cost('4535', 30000),
+      cost('4531', 8000),
+      cost('4598', -38000),
+    ]
+    const rows = kpiExpenseAccounts(tb)
+    expect(amounts(rows)).toEqual({ '6540': 30000, '5420': 8000, '6991': 250 })
+    // The costs agree with the income statement built from the same rows,
+    // where the pair nets to zero.
+    expect(positiveTotal(rows)).toBe(buildIncomeStatementFromRows(tb).total_expenses)
+    expect(positiveTotal(rows)).toBe(38250)
+  })
+
+  it('a cost booked directly on a basis account, with no 4598 beside it, stays a cost', () => {
+    const rows = kpiExpenseAccounts([cost('4535', 12000), cost('6110', 500)])
+    expect(amounts(rows)).toEqual({ '4535': 12000, '6110': 500 })
+  })
+
+  it('keeps the part of a basis account that 4598 does not offset', () => {
+    // 4535 holds a 10 000 basis pair leg and a 5 000 cost booked directly on it.
+    const rows = kpiExpenseAccounts([cost('6540', 10000), cost('4535', 15000), cost('4598', -10000)])
+    expect(amounts(rows)).toEqual({ '6540': 10000, '4535': 5000 })
+  })
+
+  it('spreads the un-offset part over several basis accounts, the total equal to the income statement', () => {
+    // Legs net to 3 000 (4535 6 000 + 4531 3 000 - 4598 6 000): that is the
+    // cost booked directly on the basis accounts, split by their balances.
+    const tb = [cost('4535', 6000), cost('4531', 3000), cost('4598', -6000)]
+    const rows = kpiExpenseAccounts(tb)
+    expect(amounts(rows)).toEqual({ '4535': 2000, '4531': 1000 })
+    expect(positiveTotal(rows)).toBe(buildIncomeStatementFromRows(tb).total_expenses)
+  })
+
+  it('a credited pair (a reverse-charge credit note) never shows 4598 as a cost', () => {
+    const rows = kpiExpenseAccounts([cost('6540', 4000), cost('4535', -2000), cost('4598', 2000)])
+    expect(rows.filter((r) => r.amount > 0).map((r) => r.account_number)).toEqual(['6540'])
+  })
+
+  it('leaves no öre of a fully offset pair behind', () => {
+    // Amounts whose float sum is not exactly zero.
+    const rows = kpiExpenseAccounts([cost('4535', 0.1), cost('4531', 0.2), cost('4598', -0.3)])
+    expect(rows.filter((r) => r.amount > 0)).toEqual([])
   })
 })
