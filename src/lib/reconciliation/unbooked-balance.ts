@@ -2,6 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { roundOre } from '@/lib/money'
 import { addDaysIso, daysBetweenIso } from '@/lib/dates/iso'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
+import { readInSlices } from '@/lib/supabase/read-in-slices'
 import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
 import { findOpeningBalanceFloor } from '@/lib/bookkeeping/ledger-balance'
 import { isSkatteverketPayment } from '@/lib/bookkeeping/skatteverket-payment'
@@ -255,11 +256,11 @@ export async function readUnbookedMovements(
     // one means the books already hold that payment's money (the open-row read leaves them out).
     const interval = bookedDepositInterval(bankRows, today)
     if (interval) {
-      const booked = await fetchAllRows<OpenSkattekontoRowForBalance>(
+      const booked = await fetchAllRows<OpenSkattekontoRowForBalance & { journal_entry_id: string | null }>(
         ({ from, to }) =>
           supabase
             .from('skattekonto_transactions')
-            .select('id, transaktionsdatum, belopp_skatteverket')
+            .select('id, transaktionsdatum, belopp_skatteverket, journal_entry_id')
             .eq('company_id', companyId)
             .eq('status', 'booked')
             .not('journal_entry_id', 'is', null)
@@ -272,7 +273,19 @@ export async function readUnbookedMovements(
         { dedupeBy: (r) => r.id, maxRows: UNBOOKED_READ_MAX_ROWS + 1 },
       )
       if (booked.length > UNBOOKED_READ_MAX_ROWS) throw new Error(`more than ${UNBOOKED_READ_MAX_ROWS} booked skattekonto deposits`)
-      bookedSkattekontoRows.push(...booked)
+      // A linked verifikat is no proof on its own: a booking whose commit failed keeps its draft
+      // link. Only a posted entry has the deposit's money in booked_balance.
+      const entryIds = [...new Set(booked.map((r) => r.journal_entry_id).filter((id): id is string => id != null))]
+      const posted = await readInSlices<{ id: string }>(entryIds, (slice) =>
+        supabase.from('journal_entries').select('id').eq('company_id', companyId).eq('status', 'posted').in('id', slice),
+      )
+      if (posted.error) throw new Error(`posted journal entries: ${posted.error.message}`)
+      const postedIds = new Set(posted.data.map((e) => e.id))
+      bookedSkattekontoRows.push(
+        ...booked
+          .filter((r) => r.journal_entry_id != null && postedIds.has(r.journal_entry_id))
+          .map(({ id, transaktionsdatum, belopp_skatteverket }) => ({ id, transaktionsdatum, belopp_skatteverket })),
+      )
     }
   }
 

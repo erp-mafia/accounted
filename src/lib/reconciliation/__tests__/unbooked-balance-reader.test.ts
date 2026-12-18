@@ -42,7 +42,8 @@ describe('readUnbookedMovements', () => {
   it('reads booked deposits from skattekonto_transactions with a verifikat, over the payments\' window', async () => {
     const { supabase, findCall, findCalls, tables } = createTableMockSupabase({
       open_bank_rows: { data: [skvPayment(4_000, '2026-01-02')] },
-      skattekonto_transactions: { data: [{ id: 'skv-1', transaktionsdatum: '2025-12-31', belopp_skatteverket: 4_000 }] },
+      skattekonto_transactions: { data: [{ id: 'skv-1', transaktionsdatum: '2025-12-31', belopp_skatteverket: 4_000, journal_entry_id: 'je-1' }] },
+      journal_entries: { data: [{ id: 'je-1' }] },
     })
 
     const out = await readUnbookedMovements(supabase as never, COMPANY, targets, TODAY)
@@ -60,6 +61,52 @@ describe('readUnbookedMovements', () => {
     expect(findCall('skattekonto_transactions', 'order')).toEqual(['id', { ascending: true }])
     expect(findCall('skattekonto_transactions', 'range')).toBeDefined()
     expect(findCall('skattekonto_transactions', 'limit')).toBeUndefined()
+  })
+
+  it('only lets a deposit whose verifikat is posted cover a payment', async () => {
+    const { supabase, findCalls } = createTableMockSupabase({
+      open_bank_rows: { data: [skvPayment(4_000, '2026-01-02')] },
+      // A booking whose commit failed keeps its draft link: the books do not hold this deposit.
+      skattekonto_transactions: { data: [{ id: 'skv-1', transaktionsdatum: '2025-12-31', belopp_skatteverket: 4_000, journal_entry_id: 'je-draft' }] },
+      journal_entries: { data: [] },
+    })
+
+    const out = await readUnbookedMovements(supabase as never, COMPANY, targets, TODAY)
+
+    // The open payment is not suppressed: its 4 000 reaches the skattekonto.
+    expect(out.skattekonto).toBe(4_000)
+    expect(out.byCashAccount.get('ca-1')).toBe(-4_000)
+    expect(findCalls('journal_entries', 'eq')).toContainEqual(['status', 'posted'])
+    expect(findCalls('journal_entries', 'eq')).toContainEqual(['company_id', COMPANY])
+    expect(findCalls('journal_entries', 'in')).toEqual([['id', ['je-draft']]])
+  })
+
+  it('reads the linked verifikat in slices', async () => {
+    const deposits = Array.from({ length: 150 }, (_, i) => ({
+      id: `skv-${i}`,
+      transaktionsdatum: '2025-12-31',
+      belopp_skatteverket: 1 + i,
+      journal_entry_id: `je-${i}`,
+    }))
+    const { supabase, findCalls } = createTableMockSupabase({
+      open_bank_rows: { data: [skvPayment(4_000, '2026-01-02')] },
+      skattekonto_transactions: [{ data: deposits }, { data: [] }],
+      journal_entries: { data: [] },
+    })
+
+    await readUnbookedMovements(supabase as never, COMPANY, targets, TODAY)
+
+    const slices = findCalls('journal_entries', 'in').map((args) => (args[1] as string[]).length)
+    expect(slices).toEqual([100, 50])
+  })
+
+  it('throws when the posted-verifikat read fails, instead of guessing either way', async () => {
+    const { supabase } = createTableMockSupabase({
+      open_bank_rows: { data: [skvPayment(4_000, '2026-01-02')] },
+      skattekonto_transactions: { data: [{ id: 'skv-1', transaktionsdatum: '2025-12-31', belopp_skatteverket: 4_000, journal_entry_id: 'je-1' }] },
+      journal_entries: { data: null, error: { message: 'timeout', code: '57014' } },
+    })
+    await expect(readUnbookedMovements(supabase as never, COMPANY, targets, TODAY)).rejects.toThrow(/posted journal entries/)
   })
 
   it('throws when the booked-deposit read fails, instead of counting a booked payment again', async () => {

@@ -79,6 +79,12 @@ describe('dashboard reconciliation routes', () => {
     ignoreMock.mockResolvedValue({ external_id: ROW, is_ignored: true })
   })
 
+  // The listing's own limiter lets the request through; only the include_unbooked one answers `unbooked`.
+  const unbookedLimiter = (unbooked: () => Promise<unknown>) =>
+    rateLimitMock.mockImplementation((opts: { prefix: string }) =>
+      opts.prefix === 'reconciliation:unbooked' ? unbooked() : Promise.resolve({ ok: true }),
+    )
+
   it('401 when unauthenticated', async () => {
     requireAuthMock.mockResolvedValue({
       user: null,
@@ -113,6 +119,35 @@ describe('dashboard reconciliation routes', () => {
     const res = await listGET(createMockRequest('/api/reconciliation/accounts'), { params: Promise.resolve({}) })
     expect(res.status).toBe(429)
     expect(listAccountsMock).not.toHaveBeenCalled()
+  })
+
+  it('include_unbooked: asks the limiter per company and user, and adds the balance when allowed', async () => {
+    const res = await listGET(createMockRequest('/api/reconciliation/accounts?include_unbooked=true'), { params: Promise.resolve({}) })
+    expect(res.status).toBe(200)
+    expect(rateLimitMock).toHaveBeenCalledWith(expect.objectContaining({ prefix: 'reconciliation:unbooked', identifier: 'company-1:user-1' }))
+    expect(listAccountsMock).toHaveBeenCalledWith(supabase, 'company-1', expect.objectContaining({ includeUnbooked: true }))
+  })
+
+  it('include_unbooked: past the limit the list comes without the balance, never an error', async () => {
+    unbookedLimiter(async () => ({ ok: false, response: NextResponse.json({ error: 'För många' }, { status: 429 }) }))
+    const res = await listGET(createMockRequest('/api/reconciliation/accounts?include_unbooked=true'), { params: Promise.resolve({}) })
+    expect(res.status).toBe(200)
+    expect(listAccountsMock).toHaveBeenCalledWith(supabase, 'company-1', expect.objectContaining({ includeUnbooked: false }))
+  })
+
+  it('include_unbooked: a limiter store error fails open instead of failing the list', async () => {
+    unbookedLimiter(() => Promise.reject(new Error('redis unavailable')))
+    const res = await listGET(createMockRequest('/api/reconciliation/accounts?include_unbooked=true'), { params: Promise.resolve({}) })
+    expect(res.status).toBe(200)
+    const { body } = await parseJsonResponse<{ data: { accounts: unknown[] } }>(res)
+    expect(body.data.accounts).toHaveLength(1)
+    expect(listAccountsMock).toHaveBeenCalledWith(supabase, 'company-1', expect.objectContaining({ includeUnbooked: true }))
+  })
+
+  it('does not ask the include_unbooked limiter without include_unbooked', async () => {
+    await listGET(createMockRequest('/api/reconciliation/accounts'), { params: Promise.resolve({}) })
+    expect(rateLimitMock).not.toHaveBeenCalledWith(expect.objectContaining({ prefix: 'reconciliation:unbooked' }))
+    expect(rateLimitMock).toHaveBeenCalledTimes(1)
   })
 
   it('status: 404 on an invalid key, 404 when the service finds nothing, 200 otherwise', async () => {

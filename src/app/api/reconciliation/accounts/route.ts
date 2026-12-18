@@ -16,6 +16,7 @@ const RATE_LIMIT = { maxRequests: 60, windowMs: 60_000 }
  * The balance including unbooked rows pages every open bank and skattekonto row (capped in
  * lib/reconciliation/unbooked-balance.ts). Konton asks for it on load and on a change; a person
  * needs a handful a minute. Past the limit the list comes without it: two balances, never an error.
+ * A limiter that cannot answer (store error) fails open, as checkRateLimit does without Redis.
  */
 const RATE_LIMIT_UNBOOKED = { maxRequests: 30, windowMs: 60 * 1000 }
 
@@ -30,7 +31,7 @@ const RATE_LIMIT_UNBOOKED = { maxRequests: 30, windowMs: 60 * 1000 }
  */
 export const GET = withRouteContext(
   'reconciliation.accounts.list',
-  async (request, { supabase, companyId, user }) => {
+  async (request, { supabase, companyId, user, log }) => {
     const rl = await checkRateLimit({ prefix: 'reconciliation:accounts', identifier: `${companyId}:${user.id}`, ...RATE_LIMIT })
     if (!rl.ok) return rl.response!
     const { searchParams } = new URL(request.url)
@@ -39,9 +40,18 @@ export const GET = withRouteContext(
     if ((dateFrom && !DATE.test(dateFrom)) || (dateTo && !DATE.test(dateTo))) {
       return NextResponse.json({ error: 'Ogiltigt datum' }, { status: 400 })
     }
-    const includeUnbooked =
-      searchParams.get('include_unbooked') === 'true' &&
-      (await checkRateLimit({ prefix: 'reconciliation:unbooked', identifier: `${companyId}:${user.id}`, ...RATE_LIMIT_UNBOOKED })).ok
+    let includeUnbooked = searchParams.get('include_unbooked') === 'true'
+    if (includeUnbooked) {
+      try {
+        includeUnbooked = (
+          await checkRateLimit({ prefix: 'reconciliation:unbooked', identifier: `${companyId}:${user.id}`, ...RATE_LIMIT_UNBOOKED })
+        ).ok
+      } catch (err) {
+        log.warn('unbooked-balance rate limit check failed; allowing the request', {
+          error: err instanceof Error ? err.message : String(err),
+        })
+      }
+    }
     const accounts = await listReconciliationAccounts(supabase, companyId, {
       windowFrom: dateFrom,
       windowTo: dateTo,
