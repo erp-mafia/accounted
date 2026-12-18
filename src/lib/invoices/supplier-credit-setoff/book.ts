@@ -46,7 +46,7 @@ import {
 } from './plan'
 
 /** How many of the supplier's open invoices the dialog offers, oldest due first. */
-const OFFERED_INVOICES_MAX = 200
+export const OFFERED_INVOICES_MAX = 200
 
 type CreditSetoffRow = Pick<
   SupplierInvoice,

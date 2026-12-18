@@ -836,6 +836,23 @@ export default function SupplierInvoiceDetailPage() {
     setIsPayDialogOpen(true)
   }, [linkOnArrival, invoice, params.id, bookedPayment, canWrite, router])
 
+  // ?action=setoff (creditSetoffHref), right after a credit note is registered
+  // on its own or from a payment that saw it open: Kvitta mot fakturor opens
+  // once the credit is loaded, when it can still be set off, and the
+  // parameter is dropped so a reload does not open it again.
+  const setoffOnArrival = searchParams.get('action') === 'setoff'
+  const setoffOnArrivalHandled = useRef(false)
+  useEffect(() => {
+    if (!setoffOnArrival) {
+      setoffOnArrivalHandled.current = false
+      return
+    }
+    if (setoffOnArrivalHandled.current || !invoice || invoice.id !== params.id) return
+    setoffOnArrivalHandled.current = true
+    router.replace(`/supplier-invoices/${invoice.id}`, { scroll: false })
+    if (canWrite && isStandaloneSupplierCredit(invoice) && isMatchableSupplierInvoiceStatus(invoice.status)) setIsSetoffOpen(true)
+  }, [setoffOnArrival, invoice, params.id, canWrite, router])
+
   if (isLoading) {
     return <DetailPageSkeleton layout="document" />
   }

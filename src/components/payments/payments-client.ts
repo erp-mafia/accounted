@@ -16,6 +16,7 @@ import type { DocumentChecks, InvoiceDocumentFacts, InvoiceDocumentSource } from
 // A warning on a payment in to the skattekonto: the shape the route answers with, one definition.
 import type { SkattekontoPaymentWarning } from '@/lib/payments/orders/prepare-skattekonto'
 import type { PaymentPacksView, ScheduledPacks } from '@/lib/stripe/payment-packs'
+import type { OpenSupplierCredit } from '@/lib/supplier-invoices/open-credits'
 
 export type { PaymentOrderStatus, VerificationState, PaymentsReadiness, PaymentPacksView, ScheduledPacks, SkattekontoPaymentWarning }
 
@@ -220,6 +221,8 @@ export interface PreparedPreview {
   total_amount: number | null
   currency: string
   replaces_drafts: number
+  /** The paid suppliers' credits still open. Absent from servers before it. */
+  open_credits?: OpenSupplierCredit[]
 }
 
 export interface SigningChallenge {
