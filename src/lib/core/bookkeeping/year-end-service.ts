@@ -9,6 +9,7 @@ import { roundOre, ORE_TOLERANCE } from '@/lib/bokslut/rounding'
 import { createLogger } from '@/lib/logger'
 import { dbError } from '@/lib/errors/db-error'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
+import { userFacing } from '@/lib/errors/user-facing'
 
 const log = createLogger('year-end-service')
 import { generateTrialBalance, type TrialBalance } from '@/lib/reports/trial-balance'
@@ -1091,7 +1092,14 @@ export async function executeYearEndClosing(
   if (!validation.ready) {
     // Not a year of this company: a 404 at every door, not a close that failed.
     if (validation.blockers.some((blocker) => blocker.code === 'PERIOD_NOT_FOUND')) throw fiscalPeriodNotFound()
-    throw new Error(`Bokslutet kan inte verkställas: ${validation.errors.join('; ')}`)
+    // A refusal the readiness check wrote for the reader: a 4xx with its own
+    // sentence at every door, never an internal error (a second close of a
+    // closed year answered 500).
+    const closed = validation.blockers.some((blocker) => blocker.code === 'PERIOD_ALREADY_CLOSED')
+    throw userFacing(
+      new Error(`Bokslutet kan inte verkställas: ${validation.errors.join('; ')}`),
+      closed ? 'PERIOD_ALREADY_CLOSED' : 'YEAR_END_FAILED',
+    )
   }
 
   // Fetch the period for dates
