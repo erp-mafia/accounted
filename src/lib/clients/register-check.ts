@@ -17,10 +17,15 @@ import { fetchRegisterFacts, type RegisterFacts } from '@/lib/company-lookup/reg
 import type { RegistryUnavailableReason } from '@/lib/company-lookup/types'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { isLegalPersonOrgNumber, orgNumberKey } from '@/lib/invariants/org-number'
-import type { KycRegisterCheck } from './kyc-fields'
+import type { KycRegisterCheck, RegisterCheckAnswer } from './kyc-fields'
+import { reserveRegisterRead } from './register-allowance'
 
-/** How long a check is reused before the registers are read again for a new assessment. */
-export const REGISTER_CHECK_FRESH_DAYS = 7
+/**
+ * How long a check is reused before the registers can be read again for a new
+ * assessment. Inside the 30 days byra_client_kyc_guard links a check for, so
+ * one that is reused is also linked.
+ */
+export const REGISTER_CHECK_FRESH_DAYS = 28
 
 interface Scope {
   teamId: string
@@ -81,7 +86,7 @@ async function latestCheckRow(supabase: SupabaseClient, scope: Scope): Promise<C
   return ((data ?? []) as CheckRow[])[0] ?? null
 }
 
-/** The client's latest check, and whether a new assessment should read the registers again. */
+/** The client's latest check, and whether the registers can be read for a new assessment. */
 export async function loadRegisterCheck(
   supabase: SupabaseClient,
   service: Pick<SupabaseClient, 'from'>,
@@ -122,22 +127,17 @@ export async function loadLinkedRegisterChecks(supabase: SupabaseClient, scope: 
   return linked
 }
 
-export type RegisterCheckResult =
-  | { status: 'checked'; check: KycRegisterCheck }
-  /** The registers hold no company under the client's number. */
-  | { status: 'not_found' }
-  /** No number the registers know a company by (an enskild firma, or none entered). */
-  | { status: 'not_applicable' }
-  | { status: 'unavailable'; reason: RegistryUnavailableReason }
+export type RegisterCheckResult = RegisterCheckAnswer | { status: 'unavailable'; reason: RegistryUnavailableReason }
 
 /**
  * Read the registers about the client and keep the answer, or answer a check
- * still fresh without asking again. `supabase` is the caller's session, which
- * the route has cleared to write for the client; `service` writes the check.
+ * still fresh without asking again. A read is taken from the byrå's allowance
+ * first. `supabase` is the caller's session, which the route has cleared to
+ * write for the client; `service` counts the read and writes the check.
  */
 export async function runRegisterCheck(
   supabase: SupabaseClient,
-  service: Pick<SupabaseClient, 'from'>,
+  service: Pick<SupabaseClient, 'from' | 'rpc'>,
   scope: Scope,
   userId: string,
   now: Date = new Date(),
@@ -147,7 +147,9 @@ export async function runRegisterCheck(
   const latest = await latestCheckRow(supabase, scope)
   if (latest && isFresh(latest, orgNumber, now)) return { status: 'checked', check: toCheck(latest) }
 
-  const answer = await fetchRegisterFacts(orgNumber, { purpose: 'kyc', subject: scope.teamId })
+  const read = await reserveRegisterRead(service, scope.teamId, now)
+  if (!read.ok) return read.scope === 'team' ? { status: 'limit_reached', ...read.limit } : { status: 'unavailable', reason: 'rate_limited' }
+  const answer = await fetchRegisterFacts(orgNumber, { purpose: 'kyc' })
   if (answer.status !== 'found') return answer
   const { data, error } = await service
     .from('byra_client_register_checks')

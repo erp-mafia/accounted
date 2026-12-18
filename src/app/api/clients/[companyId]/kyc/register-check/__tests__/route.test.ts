@@ -58,11 +58,18 @@ describe('POST /api/clients/:companyId/kyc/register-check', () => {
     expect(mocks.run).toHaveBeenCalledWith(session.supabase, 'service', { teamId: 'team-1', companyId: CLIENT }, 'user-1')
   })
 
-  it('stops after five asks about one client in a day, counted for the team, and spends no read (429)', async () => {
+  it('answers that the byrå has used its reads, with when new ones come', async () => {
+    const limit = { status: 'limit_reached', allowance: 10, can_earn: true, frees_on: '2026-12-22' }
+    mocks.run.mockResolvedValue(limit)
+    const { status, body } = await parseJsonResponse<{ data: unknown }>(await post())
+    expect([status, body.data]).toEqual([200, limit])
+  })
+
+  it('stops after two asks about one client in a day, counted for the team, and spends no read (429)', async () => {
     mocks.limit.mockResolvedValue({ ok: false })
     const { status, body } = await parseJsonResponse<ErrorBody>(await post())
     expect([status, body.error.code]).toEqual([429, 'RATE_LIMITED'])
-    expect(mocks.limit).toHaveBeenCalledWith({ prefix: 'kyc:register-check', identifier: `team-1:${CLIENT}`, maxRequests: 5, windowMs: 86_400_000 })
+    expect(mocks.limit).toHaveBeenCalledWith({ prefix: 'kyc:register-check', identifier: `team-1:${CLIENT}`, maxRequests: 2, windowMs: 86_400_000 })
     expect(mocks.run).not.toHaveBeenCalled()
   })
 

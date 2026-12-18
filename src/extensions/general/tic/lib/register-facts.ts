@@ -106,12 +106,9 @@ export function mapRegisterFacts(
  */
 export async function fetchRegisterFactsOutcome(
   orgNumber: string,
-  charge: { purpose?: unknown; subject?: unknown } = {},
+  charge: { purpose?: unknown } = {},
 ): Promise<RegisterFactsOutcome> {
-  const ctx = {
-    purpose: toTicCallPurpose(charge.purpose),
-    subject: typeof charge.subject === 'string' ? charge.subject : null,
-  }
+  const ctx = { purpose: toTicCallPurpose(charge.purpose) }
   try {
     const doc = await searchCompanyByOrgNumber(orgNumber, ctx)
     if (!doc) return { status: 'not_found' }

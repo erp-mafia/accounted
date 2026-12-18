@@ -631,7 +631,7 @@ export const ticExtension: Extension = {
     [OWNERSHIP_TREE_SERVICE]: (request: OwnershipTreeRequest, charge?: { purpose?: unknown; subject?: unknown }) =>
       fetchOwnershipTreeOutcome(request, charge),
     // A byrå's register check of a client for its kundkännedom (lib/clients/register-check.ts).
-    [REGISTER_FACTS_SERVICE]: (orgNumber: string, charge?: { purpose?: unknown; subject?: unknown }) =>
+    [REGISTER_FACTS_SERVICE]: (orgNumber: string, charge?: { purpose?: unknown }) =>
       fetchRegisterFactsOutcome(orgNumber, charge),
     ...bankIdSigningServices,
     // A BankID identification without an account, with the person's register

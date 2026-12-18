@@ -11,9 +11,9 @@ import { createServiceClient } from '@/lib/supabase/server'
 
 const log = createLogger('api/clients/kyc/register-check')
 
-// A read that gives no answer keeps nothing, so asking again costs a new one:
-// five tries a day per client, shared by the team.
-const READS_PER_CLIENT = { maxRequests: 5, windowMs: 24 * 60 * 60_000 }
+// A read that gives no answer is counted too (lib/clients/register-allowance):
+// two tries a day per client, so one that fails does not use up the byrå's reads.
+const READS_PER_CLIENT = { maxRequests: 2, windowMs: 24 * 60 * 60_000 }
 
 const UNAVAILABLE = {
   messageSv: 'Bolagsverkets register gick inte att läsa just nu.',
@@ -24,13 +24,14 @@ const UNAVAILABLE = {
  * POST /api/clients/:companyId/kyc/register-check: read Bolagsverket's
  * registers about one client company for its kundkännedom and keep what they
  * said (lib/clients/register-check). No body: the number is the client's own,
- * and what is kept is what the register answered. A check under a week old is
- * answered again without a new read.
+ * and what is kept is what the register answered. A check under four weeks old
+ * is answered again without a new read.
  *
  * Answers `{ data: { status: 'checked', check } }`, or the status `not_found`
- * (no company under the number) or `not_applicable` (an enskild firma, or no
- * number). 503 when the register does not answer: the assessment can still be
- * made without it. 429 after five asks about one client in a day.
+ * (no company under the number), `not_applicable` (an enskild firma, or no
+ * number) or `limit_reached` (the byrå's reads for the cycle are used, with
+ * when new ones come). 503 when the register does not answer: the assessment
+ * can still be made without it. 429 after two asks about one client in a day.
  *
  * As the kundkännedom route beside it: requireAuth() directly (the sanctioned
  * withRouteContext opt-out of the byrå routes, MFA still enforced), a member

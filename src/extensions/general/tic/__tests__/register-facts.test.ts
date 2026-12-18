@@ -126,7 +126,7 @@ describe('fetchRegisterFactsOutcome', () => {
   it('charges every call to the kyc budget', async () => {
     const out = await fetchRegisterFactsOutcome('5560360793', { purpose: 'kyc' })
     expect(out.status).toBe('found')
-    const ctx = { purpose: 'kyc', subject: null }
+    const ctx = { purpose: 'kyc' }
     expect(client.searchCompanyByOrgNumber).toHaveBeenCalledWith('5560360793', ctx)
     for (const call of [client.getBeneficialOwners, client.getRepresentatives, client.getCompanyStatus]) expect(call).toHaveBeenCalledWith(7, ctx)
   })

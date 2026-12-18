@@ -48,6 +48,25 @@ export interface KycRegisterCheck {
   checked_on: string
 }
 
+/** A byrå's reads of the registers when they are used up (lib/clients/register-allowance.ts). */
+export interface RegisterLimit {
+  /** The reads the byrå had this cycle. */
+  allowance: number
+  /** Whether one more client whose firmatecknare identifies gives one more read. */
+  can_earn: boolean
+  /** The day new reads come (YYYY-MM-DD). */
+  frees_on: string
+}
+
+/** What asking the registers about one client answers. */
+export type RegisterCheckAnswer =
+  | { status: 'checked'; check: KycRegisterCheck }
+  /** The registers hold no company under the client's number. */
+  | { status: 'not_found' }
+  /** No number the registers know a company by (an enskild firma, or none entered). */
+  | { status: 'not_applicable' }
+  | ({ status: 'limit_reached' } & RegisterLimit)
+
 /** One kundkännedom record, as the drawer shows it. */
 export interface KycRecord {
   id: string
@@ -77,10 +96,10 @@ export interface ClientKycView {
   /** The byrå's latest register check of the client, which a new record links to while it is recent; null when there is none and for a former client. */
   register_check: KycRegisterCheck | null
   /**
-   * Whether a new record starts with reading the registers: the client is a
-   * legal person the registers know by its number, the caller may write, and
-   * the latest check is older than REGISTER_CHECK_FRESH_DAYS or of another
-   * number.
+   * Whether a new record offers to read the registers: the client is a legal
+   * person the registers know by its number, the caller may write, and there
+   * is no check, or the latest is older than REGISTER_CHECK_FRESH_DAYS or of
+   * another number.
    */
   register_check_due: boolean
   /** The caller may make a new record: a viewer of the client reads only. */

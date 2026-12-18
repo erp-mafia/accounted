@@ -45,7 +45,7 @@ export type TicCallPurpose = (typeof TIC_CALL_PURPOSES)[number]
 /** What a caller passes down to the Lens client. */
 export interface TicCallContext {
   purpose?: TicCallPurpose
-  /** Who spends, for a per-subject daily cap: an API key id for mcp_lookup, a byrå team id for kyc. The other purposes have none. */
+  /** Who spends, for the per-subject daily cap (an API key id for mcp_lookup). The other purposes have none. */
   subject?: string | null
 }
 
@@ -78,10 +78,13 @@ const DEFAULT_PURPOSE_CAPS: Record<Exclude<TicCallPurpose, 'onboarding_lookup'>,
   profile: 100,
   // The group map's ownership trees: one call per tree, kept 30 days (lib/commitments/ownership-tree.ts).
   group_tree: 400,
-  // A byrå's register check of a client for its kundkännedom: four calls per check (lib/clients/register-check.ts).
+  // A byrå's register check of a client for its kundkännedom, KYC_CALLS_PER_READ each; a byrå's own share of them is counted in reads (lib/clients/register-allowance.ts).
   kyc: 200,
   other: 100,
 }
+
+/** The Lens calls one register check for kundkännedom makes at most: search, beneficial owners, board, status. */
+export const KYC_CALLS_PER_READ = 4
 
 export interface TicBudgetCaps {
   total: number
@@ -89,7 +92,10 @@ export interface TicBudgetCaps {
   /** null = no purpose cap (bounded by the total only). */
   purpose: Record<TicCallPurpose, number | null>
   mcpLookupPerKeyDaily: number
-  kycPerTeamDaily: number
+  /** Register checks a byrå team may make in a cycle before any client has identified on its connect link. */
+  kycReadsPerTeam: number
+  /** The most it may make, however many have. */
+  kycReadsPerTeamMax: number
   cycleResetDay: number
 }
 
@@ -107,8 +113,8 @@ export function ticBudgetCaps(): TicBudgetCaps {
     onboardingReserve: Math.min(intFromEnv('TIC_BUDGET_ONBOARDING_RESERVE', 500), total),
     purpose,
     mcpLookupPerKeyDaily: intFromEnv('TIC_MCP_LOOKUP_DAILY_PER_KEY', 20),
-    // Four calls per client: 25 clients a day, so one byrå cannot spend the others' share.
-    kycPerTeamDaily: intFromEnv('TIC_KYC_DAILY_PER_TEAM', 100),
+    kycReadsPerTeam: intFromEnv('TIC_KYC_READS_PER_TEAM', 10),
+    kycReadsPerTeamMax: intFromEnv('TIC_KYC_READS_PER_TEAM_MAX', 25),
     // Day 29-31 does not exist in every month; clamp so every month has a reset.
     cycleResetDay: Math.min(Math.max(resetDay, 1), 28),
   }
@@ -145,13 +151,6 @@ export function ticTotalCapFor(purpose: TicCallPurpose, caps: TicBudgetCaps = ti
   return PRIORITY_PURPOSES.has(purpose) ? caps.total : caps.total - caps.onboardingReserve
 }
 
-/** The daily cap of the one who spends, for the purposes that have one; null for the rest. */
-function ticSubjectDailyCap(purpose: TicCallPurpose, caps: TicBudgetCaps): number | null {
-  if (purpose === 'mcp_lookup') return caps.mcpLookupPerKeyDaily
-  if (purpose === 'kyc') return caps.kycPerTeamDaily
-  return null
-}
-
 /** Which cap refused a call: the cycle total, the purpose's share, or the subject's day. */
 export type TicRefusalScope = 'total' | 'purpose' | 'subject'
 
@@ -177,7 +176,7 @@ export async function reserveTicCall(
   const purpose = toTicCallPurpose(ctx.purpose)
   const caps = ticBudgetCaps()
   const totalCap = ticTotalCapFor(purpose, caps)
-  const subjectCap = ctx.subject ? ticSubjectDailyCap(purpose, caps) : null
+  const subjectCap = purpose === 'mcp_lookup' && ctx.subject ? caps.mcpLookupPerKeyDaily : null
 
   try {
     const { data, error } = await client.rpc('reserve_external_call', {

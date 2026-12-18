@@ -139,18 +139,12 @@ describe('reserveTicCall', () => {
     expect(rpc).toHaveBeenCalledWith('reserve_external_call', expect.objectContaining({ p_purpose: 'other' }))
   })
 
-  it('adds a daily cap per key for the MCP lookup and per byrå team for kundkännedom, and for no other purpose', async () => {
+  it('adds a daily cap per key for the MCP lookup, and for no other purpose', async () => {
     const { client, rpc } = clientWith({ data: { ok: true } })
     await reserveTicCall({ purpose: 'mcp_lookup', subject: 'key-1' }, client, NOW)
     expect(rpc).toHaveBeenLastCalledWith(
       'reserve_external_call',
       expect.objectContaining({ p_purpose: 'mcp_lookup', p_subject: 'key-1', p_subject_day_cap: 20 }),
-    )
-
-    await reserveTicCall({ purpose: 'kyc', subject: 'team-1' }, client, NOW)
-    expect(rpc).toHaveBeenLastCalledWith(
-      'reserve_external_call',
-      expect.objectContaining({ p_purpose: 'kyc', p_purpose_cap: 200, p_subject: 'team-1', p_subject_day_cap: 100 }),
     )
 
     await reserveTicCall({ purpose: 'refresh', subject: 'key-1' }, client, NOW)

@@ -25,6 +25,8 @@ import {
   type KycRegisterCheck,
   type KycRiskLevel,
   type KycSummary,
+  type RegisterCheckAnswer,
+  type RegisterLimit,
 } from '@/lib/clients/kyc-fields'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { useFormat } from '@/lib/hooks/use-format'
@@ -143,17 +145,18 @@ interface ClientKycDrawerProps {
 
 type Load = { state: 'loading' } | { state: 'failed' } | { state: 'ready'; view: ClientKycView }
 
-/** The register read a new assessment starts with: running, answered, or no answer (the form works without it). */
-type RegisterRead = 'idle' | 'reading' | 'failed' | 'not_found'
+/** The register read of a new assessment: not asked for, running, no answer, or the byrå's reads are used (the form works without it). */
+type RegisterRead = 'idle' | 'reading' | 'failed' | 'not_found' | RegisterLimit
 
 /**
  * One client's kundkännedom in a right drawer over the client list: the
  * record in force (risk, PEP answer, purpose, identity check, the company's
  * beneficial owners as it assessed them, who and when), the earlier records
  * folded under it, and a new assessment, which supersedes the one in force.
- * A client without a record opens on the form. A new assessment starts by
- * reading Bolagsverket's registers when the byrå has no recent read, and shows
- * what they said above its own questions: the record links to it.
+ * A client without a record opens on the form. A new assessment offers to read
+ * Bolagsverket's registers when the byrå has no recent read, and shows what
+ * they said above its own questions: the record links to it. Only a press
+ * reads them, never opening the drawer: the byrå's reads are counted.
  * Tidigare klienter opens it on a former client, read only.
  */
 export function ClientKycDrawer({ target, onOpenChange, onSaved, readOnlyNote }: ClientKycDrawerProps) {
@@ -174,32 +177,32 @@ export function ClientKycDrawer({ target, onOpenChange, onSaved, readOnlyNote }:
     setRegisterRead('reading')
     try {
       const res = await fetch(`/api/clients/${id}/kyc/register-check`, { method: 'POST' })
-      const body = (await res.json().catch(() => ({}))) as { data?: { status: string; check?: KycRegisterCheck } }
+      const body = (await res.json().catch(() => ({}))) as { data?: RegisterCheckAnswer }
       if (shownFor.current !== id) return
       if (!res.ok || !body.data) throw new Error(`register read ${res.status}`)
-      const { status, check } = body.data
-      if (status === 'checked' && check) {
+      const answer = body.data
+      if (answer.status === 'limit_reached') {
+        setRegisterRead(answer)
+        return
+      }
+      if (answer.status === 'checked') {
         setLoad((current) =>
-          current.state === 'ready' ? { state: 'ready', view: { ...current.view, register_check: check, register_check_due: false } } : current,
+          current.state === 'ready' ? { state: 'ready', view: { ...current.view, register_check: answer.check, register_check_due: false } } : current,
         )
         setForm(withRegisterExtract)
       }
-      setRegisterRead(status === 'not_found' ? 'not_found' : 'idle')
+      setRegisterRead(answer.status === 'not_found' ? 'not_found' : 'idle')
     } catch {
       if (shownFor.current === id) setRegisterRead('failed')
     }
   }, [])
 
-  /** Open the form on what is known: the client's own answers, and the registers. */
-  const startAssessment = useCallback(
-    (id: string, from: ClientKycView) => {
-      const answered = prefilledForm(from.client_answer ?? null)
-      setForm(from.register_check && !from.register_check_due ? withRegisterExtract(answered) : answered)
-      setEditing(true)
-      if (from.register_check_due) void readRegister(id)
-    },
-    [readRegister],
-  )
+  /** Open the form on what is known: the client's own answers, and a recent read of the registers. */
+  const startAssessment = useCallback((from: ClientKycView) => {
+    const answered = prefilledForm(from.client_answer ?? null)
+    setForm(from.register_check && !from.register_check_due ? withRegisterExtract(answered) : answered)
+    setEditing(true)
+  }, [])
 
   const fetchView = useCallback(async (id: string) => {
     setLoad({ state: 'loading' })
@@ -209,7 +212,7 @@ export function ClientKycDrawer({ target, onOpenChange, onSaved, readOnlyNote }:
       if (shownFor.current !== id) return
       if (!res.ok || !body.data) throw new Error(`kyc read ${res.status}`)
       setLoad({ state: 'ready', view: body.data })
-      if (body.data.records.length === 0 && body.data.can_write) startAssessment(id, body.data)
+      if (body.data.records.length === 0 && body.data.can_write) startAssessment(body.data)
     } catch {
       if (shownFor.current === id) setLoad({ state: 'failed' })
     }
@@ -280,7 +283,7 @@ export function ClientKycDrawer({ target, onOpenChange, onSaved, readOnlyNote }:
           {view && !editing && !current && <EmptyState title={t('kyc_none')} description={t('kyc_read_only')} />}
           {view?.client_answer && <ClientAnswerLine answer={view.client_answer} />}
           {view && editing && companyId && (
-            <RegisterBlock check={view.register_check} read={registerRead} onRetry={() => void readRegister(companyId)} />
+            <RegisterBlock check={view.register_check} due={view.register_check_due} read={registerRead} onRead={() => void readRegister(companyId)} />
           )}
           {view && editing && (
             <KycFormFields form={form} onChange={setForm} owners={view.beneficial_owners} registerRead={view.register_check !== null || registerRead === 'reading'} disabled={saving} />
@@ -335,7 +338,7 @@ export function ClientKycDrawer({ target, onOpenChange, onSaved, readOnlyNote }:
               </>
             ) : view.can_write ? (
               <Button
-                onClick={() => companyId && startAssessment(companyId, view)}
+                onClick={() => startAssessment(view)}
               >
                 {t('kyc_new')}
               </Button>
@@ -429,11 +432,18 @@ function RegisterFactsView({ check }: { check: KycRegisterCheck }) {
   )
 }
 
-/** The registers above a new assessment: being read, what they said and when, or that they gave no answer. */
-function RegisterBlock({ check, read, onRetry }: { check: KycRegisterCheck | null; read: RegisterRead; onRetry: () => void }) {
+interface RegisterBlockProps {
+  check: KycRegisterCheck | null
+  due: boolean
+  read: RegisterRead
+  onRead: () => void
+}
+
+/** The registers above a new assessment: the offer to read them, being read, what they said and when, or why there is no answer. */
+function RegisterBlock({ check, due, read, onRead }: RegisterBlockProps) {
   const t = useTranslations('clients')
   const tCommon = useTranslations('common')
-  if (read === 'idle' && !check) return null
+  if (read === 'idle' && !check && !due) return null
   return (
     <section className="space-y-3 border-b-hairline pb-5" aria-busy={read === 'reading' || undefined}>
       <h3 className="text-[13px] font-medium text-strong">
@@ -445,12 +455,26 @@ function RegisterBlock({ check, read, onRetry }: { check: KycRegisterCheck | nul
         {read === 'failed' && (
           <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-muted-foreground">
             {t('kyc_register_failed')}
-            <Button variant="outline" onClick={onRetry}>
+            <Button variant="outline" onClick={onRead}>
               {tCommon('retry')}
             </Button>
           </p>
         )}
+        {typeof read === 'object' && (
+          <p className="text-[13px] text-muted-foreground">
+            {t('kyc_register_limit', { count: read.allowance, date: formatDate(read.frees_on) })}
+            {read.can_earn ? ` ${t('kyc_register_limit_earn')}` : ''}
+          </p>
+        )}
       </div>
+      {read === 'idle' && due && (
+        <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-muted-foreground">
+          {t('kyc_register_offer')}
+          <Button variant="outline" onClick={onRead}>
+            {t('kyc_register_read')}
+          </Button>
+        </p>
+      )}
       {read === 'reading' ? (
         <div className="space-y-3">
           {[1, 2, 3].map((i) => (

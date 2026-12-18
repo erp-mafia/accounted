@@ -58,7 +58,7 @@ export type RegisterFactsOutcome =
 /** Asks the provider for one company's facts. Never throws: no answer is `unavailable`. */
 export async function fetchRegisterFacts(
   orgNumber: string,
-  charge: { purpose: TicCallPurpose; subject: string | null },
+  charge: { purpose: TicCallPurpose },
 ): Promise<RegisterFactsOutcome> {
   // Loaded on use, as in registry-lookup.ts: a static registry import would
   // pull lib/init toward every importer of this module.
