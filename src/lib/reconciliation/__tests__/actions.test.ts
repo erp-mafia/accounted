@@ -277,6 +277,20 @@ describe('matchPairs', () => {
     expect(result?.applied).toHaveLength(1)
   })
 
+  it('links nothing against 1930 when the cash account cannot be read', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } })
+    manualLinkMock.mockResolvedValue({ success: true })
+
+    const result = await matchPairs(supabase as never, COMPANY, USER, `bank:${CASH}`, {
+      pairs: [{ external_ids: [R1], journal_entry_ids: [E1] }],
+    })
+
+    expect(manualLinkMock).not.toHaveBeenCalled()
+    expect(result?.applied).toEqual([])
+    expect(result?.skipped).toHaveLength(1)
+  })
+
   it("anchors the row's underlag on the named bank pairs only, never on proposals applied in bulk (crm#1101)", async () => {
     // Anchoring cannot be undone by Koppla bort, so a guessed pair the
     // person did not look at one by one leaves the receipt on the row.
@@ -1494,6 +1508,16 @@ describe('unmatchLink / setItemIgnored', () => {
     // No bank row was unlinked, so the bank engine and its event stay out of it.
     expect(unlinkReconciliationMock).not.toHaveBeenCalled()
     expect(emitMock).not.toHaveBeenCalled()
+  })
+
+  it('never undoes a settlement, nor unlinks, when the bank row cannot be read', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } })
+    undoSettlementMock.mockResolvedValue({ settlement_id: R1, journal_entry_ids: [E1] })
+
+    await expect(unmatchLink(supabase as never, COMPANY, USER, `bank:${CASH}`, R1)).rejects.toMatchObject({ code: '57014' })
+    expect(undoSettlementMock).not.toHaveBeenCalled()
+    expect(unlinkReconciliationMock).not.toHaveBeenCalled()
   })
 
   it('falls through to the bank engine when the id is neither a transaction nor a settlement, and never tries a settlement for a real bank row', async () => {

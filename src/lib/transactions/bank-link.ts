@@ -306,12 +306,15 @@ export async function prepareBankLink(
     // 1931 voucher even if the caller passes accountNumber=1931. Legacy rows
     // with no cash_account_id fall through (the UI list already gates them
     // by currency).
-    const { data: txCa } = await supabase
+    const { data: txCa, error: txCaError } = await supabase
       .from('cash_accounts')
       .select('ledger_account')
       .eq('id', cashAccountId)
       .eq('company_id', companyId)
       .maybeSingle()
+    if (txCaError) {
+      return refusal('WRITE_FAILED', 'Kunde inte läsa transaktionens bankkonto. Försök igen.')
+    }
     if (txCa?.ledger_account && txCa.ledger_account !== accountNumber) {
       return refusal('TRANSACTION_OTHER_ACCOUNT', `Transaktionen hör till ${txCa.ledger_account}, inte ${accountNumber}`)
     }
@@ -339,11 +342,15 @@ export async function prepareBankLink(
   // cross-account link that silently hides a real imbalance.
   // currency + amount_in_currency: the room check below measures the line in
   // the row's own currency (ledgerLineAmountIn).
-  const { data: lines } = await supabase
+  const { data: lines, error: linesError } = await supabase
     .from('journal_entry_lines')
     .select('debit_amount, credit_amount, account_number, currency, amount_in_currency')
     .eq('journal_entry_id', journalEntryId)
     .in('account_number', allowedLineAccounts)
+  // Unread lines are not missing ones: refused as a retry, not as NOT_SETTLED.
+  if (linesError) {
+    return refusal('WRITE_FAILED', 'Kunde inte läsa verifikationens rader. Försök igen.')
+  }
 
   if (!lines || lines.length === 0) {
     return refusal('NOT_SETTLED', `Verifikationen saknar rad på ${allowedLineAccounts.join(' eller ')}`)
@@ -421,12 +428,17 @@ export async function prepareBankLink(
   // the rows bound to that ledger's cash account hold it as well.
   let settlingCashAccountId = repointCashAccountId ?? cashAccountId
   if (settlingCashAccountId === null && holders.some((holder) => holder.cashAccountId !== null)) {
-    const { data: ledgerAccount } = await supabase
+    const { data: ledgerAccount, error: ledgerAccountError } = await supabase
       .from('cash_accounts')
       .select('id')
       .eq('company_id', companyId)
       .eq('ledger_account', settlingLedger)
       .maybeSingle()
+    // Unread, the rows bound to the ledger would not count as holding the
+    // verifikat, and the room would be too large.
+    if (ledgerAccountError) {
+      return refusal('WRITE_FAILED', 'Kunde inte läsa bankkontot. Försök igen.')
+    }
     settlingCashAccountId = (ledgerAccount as { id?: string } | null)?.id ?? null
   }
   const room = bankLegRoom(

@@ -9,6 +9,7 @@ import { roundOre } from '@/lib/money'
 import { isKronorCurrency } from '@/lib/bookkeeping/currency-utils'
 import { ISO_DATE_RE } from '@/lib/invariants'
 import { createLogger } from '@/lib/logger'
+import { dbError } from '@/lib/errors/db-error'
 import { matchPairs, unmatchLink, type AppliedLink, type SkippedPair } from './actions'
 import { parseAccountKey } from './schemas'
 import { todayIsoStockholm } from '@/lib/dates/iso'
@@ -187,12 +188,14 @@ export async function bookResidualAndLink(
     throw new ReconciliationResidualError('Ogiltigt datum. Ange ÅÅÅÅ-MM-DD.', 'RESIDUAL_INVALID_DATE')
   }
 
-  const { data: account } = await supabase
+  const { data: account, error: accountError } = await supabase
     .from('cash_accounts')
     .select('id, ledger_account, currency')
     .eq('company_id', companyId)
     .eq('id', parsed.cashAccountId)
     .maybeSingle<{ id: string; ledger_account: string; currency: string | null }>()
+  // An unread account is not a missing one: a retry, not a 404.
+  if (accountError) throw dbError(accountError, 'Kunde inte läsa kassakontot')
   if (!account) return null
   const ledgerAccount = account.ledger_account
   const currency = account.currency ?? 'SEK'

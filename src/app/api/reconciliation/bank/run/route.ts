@@ -8,6 +8,7 @@ import { runUnattendedReconciliationSweep } from '@/lib/reconciliation/unattende
 import { DEFAULT_SETTLEMENT_ACCOUNT } from '@/lib/reconciliation/cash-account-scope'
 import { validateBody } from '@/lib/api/validate'
 import { RunReconciliationSchema } from '@/lib/api/schemas'
+import { dbError } from '@/lib/errors/db-error'
 
 export const POST = withRouteContext(
   'reconciliation.bank.run',
@@ -77,12 +78,15 @@ export const POST = withRouteContext(
     // (cashAccountId undefined), so a company reconciling its primary SEK account
     // without a row behaves exactly as before this feature. Matches the status
     // endpoint, which is likewise lenient for '1930'.
-    const { data: cashAccount } = await supabase
+    const { data: cashAccount, error: cashAccountError } = await supabase
       .from('cash_accounts')
       .select('id, currency, is_primary')
       .eq('company_id', companyId)
       .eq('ledger_account', accountNumber)
       .maybeSingle()
+    // An unread account is not a missing one: on 1930 it would run unscoped
+    // and link rows of the company's other accounts.
+    if (cashAccountError) throw dbError(cashAccountError, 'cash account read')
 
     if (!cashAccount && accountNumber !== DEFAULT_SETTLEMENT_ACCOUNT) {
       return NextResponse.json(

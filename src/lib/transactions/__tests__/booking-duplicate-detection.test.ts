@@ -1836,3 +1836,65 @@ describe('bank balance: detectBookingDuplicate (orchestrator)', () => {
     expect(result?.transaction_id).toBe('sib-card')
   })
 })
+
+// ── A read that fails ────────────────────────────────────────────────────────
+// The guard fails open on a read error (no warning, never a blocked booking).
+// A failed read must not instead read as an answer that widens the scan: the
+// row's cash account unread made every bank account's vouchers this row's, and
+// an unread bank row behind a verifikat made that verifikat an orphan.
+
+describe('a read that fails: no ledger duplicate is made up', () => {
+  const timeout = { data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } }
+  const target = { id: 'self', date: '2026-03-26', amount: 98565, currency: 'SEK', cash_account_id: 'ca-1930' }
+  const onOtherAccount = () => jel({ account_number: '1931' })
+
+  /** The ledger books, with the row's cash account (the .maybeSingle read) failing. */
+  function withUnreadAccount(lines: Jel[]) {
+    const base = makeLedgerSupabase({ lines }) as unknown as { from: (t: string) => Record<string, unknown>; rpc: unknown }
+    return {
+      rpc: base.rpc,
+      from: (table: string) => {
+        const chain = base.from(table)
+        if (table === 'cash_accounts') chain.maybeSingle = () => Promise.resolve(timeout)
+        return chain
+      },
+    } as never
+  }
+
+  it("the row's cash account: a voucher on another bank account is not called its twin", async () => {
+    expect(await detectLedgerDuplicateVoucher(withUnreadAccount([onOtherAccount()]), COMPANY, target)).toBeNull()
+  })
+
+  it("the row's cash account, through the orchestrator", async () => {
+    expect(await detectBookingDuplicate(withUnreadAccount([onOtherAccount()]), COMPANY, target)).toBeNull()
+  })
+
+  it('the bank row a verifikat was booked from: the verifikat is not taken for an orphan', async () => {
+    const feeTarget = {
+      id: 'fee-b', date: '2026-08-09', amount: -2.79, currency: 'SEK', cash_account_id: 'ca-stripe',
+      external_id: 'stripe_acct_1_txn_B', import_source: 'stripe', bank_connection_id: null, provider_transaction_id: null,
+    }
+    const feeVoucher = jel({
+      account_number: '1930', debit_amount: 0, credit_amount: 2.79,
+      journal_entry: {
+        id: 'je-fee-a', entry_date: '2026-08-09', description: 'Stripe-avgift',
+        voucher_series: 'A', voucher_number: 349, status: 'posted', source_type: 'bank_transaction', source_id: 'fee-a',
+      },
+    })
+    const base = makeLedgerSupabase({ ledgerAccount: '1930', lines: [feeVoucher] }) as unknown as {
+      from: (t: string) => Record<string, unknown>
+      rpc: unknown
+    }
+    // The first read of transactions is the link lookup; the next, the rows the verifikat were booked from.
+    let transactionReads = 0
+    const supabase = {
+      rpc: base.rpc,
+      from: (table: string) => {
+        if (table === 'transactions' && ++transactionReads > 1) return ledgerChain(timeout)
+        return base.from(table)
+      },
+    } as never
+
+    expect(await detectLedgerDuplicateVoucher(supabase, COMPANY, feeTarget)).toBeNull()
+  })
+})

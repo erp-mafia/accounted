@@ -541,6 +541,20 @@ describe('bulkBookMatchedInboxItems: the reverse-charge box per item', () => {
     expect(kindsBooked()).toEqual(['non_eu_services'])
   })
 
+  it('skips an item whose supplier card cannot be read, and books nothing: a card unread is not one that says nothing', async () => {
+    const supabase = queuedSupabase([
+      item('i1', 'tx-1', { vatNumber: null }, { matched_supplier_id: 'sup-1' }),
+      { error: { code: '57014', message: 'canceling statement due to statement timeout' } },
+      ...bookedChain('tx-1'),
+    ])
+    const { booked, skipped } = await bulkBookMatchedInboxItems(supabase, 'u1', 'c1', {
+      item_ids: ['i1'], category: 'expense_software', vat_treatment: 'reverse_charge',
+    })
+    expect(booked).toEqual([])
+    expect(skipped).toEqual([{ item_id: 'i1', reason: 'error', detail: expect.stringMatching(/Leverantören kunde inte läsas/) }])
+    expect(mockCreateJE).not.toHaveBeenCalled()
+  })
+
   it('leaves out goods sold under a Swedish VAT number with an address abroad, whatever the supplier card says', async () => {
     const supabase = queuedSupabase([
       item('i1', 'tx-1', seAbroad, { matched_supplier_id: 'sup-1' }),

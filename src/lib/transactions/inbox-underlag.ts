@@ -344,12 +344,24 @@ async function anchorDocumentToJournalEntry(
   logContext: Record<string, unknown>,
   linkBasis: LinkBasisInput,
 ): Promise<boolean> {
-  const { data: doc } = await supabase
+  const { data: doc, error: docError } = await supabase
     .from('document_attachments')
     .select('journal_entry_id, is_current_version')
     .eq('id', documentId)
     .eq('company_id', companyId)
     .maybeSingle()
+  // Unread, a document on another verifikat or a superseded version would
+  // pass for a free current one: reported as a failed link, so the caller
+  // withholds the stamp and a re-run can finish it.
+  if (docError) {
+    log.error('Failed to read document before linking it to journal entry', {
+      ...logContext,
+      document_id: documentId,
+      journal_entry_id: journalEntryId,
+      error: docError.message,
+    })
+    return false
+  }
   const currentDocEntryId = (doc?.journal_entry_id as string | null) ?? null
   if (currentDocEntryId === journalEntryId) return true
   if (currentDocEntryId !== null) {
@@ -513,12 +525,21 @@ export async function propagateUnderlagForBookedTransaction(
     // snapshot) so an attach that lands concurrently with the booking is
     // still anchored. The bulk-book RPC already anchors pins atomically;
     // there this read finds the doc pointing at the same verifikat and no-ops.
-    const { data: tx } = await supabase
+    const { data: tx, error: txError } = await supabase
       .from('transactions')
       .select('document_id')
       .eq('id', txId)
       .eq('company_id', companyId)
       .maybeSingle()
+    // Unread, the pin is not anchored this time: said, so the verifikat
+    // without its underlag is found, never passed over as a row with no pin.
+    if (txError) {
+      log.error('Failed to read the transaction pin for underlag propagation', {
+        transaction_id: txId,
+        journal_entry_id: journalEntryId,
+        error: txError.message,
+      })
+    }
     const pinnedDocumentId = (tx?.document_id as string | null) ?? null
     if (pinnedDocumentId) {
       const anchored = await anchorDocumentToJournalEntry(supabase, companyId, pinnedDocumentId, journalEntryId, {
@@ -536,13 +557,21 @@ export async function propagateUnderlagForBookedTransaction(
       }
     }
 
-    const { data: matchedInboxItems } = await supabase
+    const { data: matchedInboxItems, error: matchedError } = await supabase
       .from('invoice_inbox_items')
       .select('id, status, source, document_id, resend_email_id, channel_context, kind_hint, extracted_data, routed_to_arkiv_at, matched_transaction_id, created_supplier_invoice_id, created_journal_entry_id')
       .eq('company_id', companyId)
       .eq('matched_transaction_id', txId)
       .is('created_journal_entry_id', null)
       .is('created_supplier_invoice_id', null)
+    if (matchedError) {
+      log.error('Failed to read the matched inbox items for underlag propagation', {
+        transaction_id: txId,
+        journal_entry_id: journalEntryId,
+        error: matchedError.message,
+      })
+      return
+    }
     const stamped: PairableRow[] = []
     for (const inbox of (matchedInboxItems ?? []) as unknown as PairableRow[]) {
       // Whether this item's underlag actually references a verifikat. The

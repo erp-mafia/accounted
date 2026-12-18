@@ -123,6 +123,14 @@ describe('matchTransactionBatch: registration first (defer_invoice_booking)', ()
     expect(db.findCall('transactions', 'select')).toEqual(['date'])
   })
 
+  it('throws when the transaction date cannot be read, so the planner refuses instead of skipping the date check', async () => {
+    await matchTransactionBatch(ctx(), TX_ID, input)
+
+    const { settlementDate } = mockPlanBatch.mock.calls[0][2] as { settlementDate: () => Promise<string | null> }
+    db.enqueue({ data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } })
+    await expect(settlementDate()).rejects.toMatchObject({ code: '57014' })
+  })
+
   it('books the registrations before the samlingsverifikation and names them', async () => {
     mockPlanBatch.mockResolvedValueOnce({ ok: true, plans: [planA] })
     mockBookBatch.mockResolvedValueOnce({
