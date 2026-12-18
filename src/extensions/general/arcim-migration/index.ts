@@ -1534,11 +1534,6 @@ export const arcimMigrationExtension: Extension = {
                 : fetchedYears.length === 1
                   ? String(fetchedYears[0])
                   : `${fetchedYears[0]}-${fetchedYears[fetchedYears.length - 1]}`
-            // Every export refused the token: the connection expired, which
-            // the year list does not say. Other failures keep NO_YEARS.
-            if (failedYears.length > 0 && failedYears.every((f) => f.code === 'PROVIDER_AUTH_EXPIRED')) {
-              return errorResponseFromCode('PROVIDER_AUTH_EXPIRED', moduleLog, { details: { failedYears } })
-            }
             // The default selection can be empty while the source has years
             // outside it: those must be picked, the source is not empty.
             const outsideDefault = !requestedYears && !range && fetched.sourceYears.length > 0
@@ -1553,7 +1548,6 @@ export const arcimMigrationExtension: Extension = {
                 : outsideDefault
                   ? 'No fiscal years are in the default selection. Pick the years to fetch in the list.'
                   : 'The provider has no fiscal years.',
-              ...(failedYears.length > 0 ? { details: { failedYears } } : {}),
             })
           }
 
