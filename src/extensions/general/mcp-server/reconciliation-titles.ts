@@ -47,6 +47,7 @@ export async function accountKeyLabel(supabase: SupabaseClient, companyId: strin
       return stagedTitle('skattekonto_account')`Skattekonto (${await resolveSkattekontoAccount(supabase, companyId)})`
     }
     if (parsed.kind === 'bank') {
+      // read-error-ignored: names the account in a staged title only; the title falls back to "bankkontot"
       const { data } = await supabase
         .from('cash_accounts')
         .select('name, ledger_account')
@@ -58,6 +59,7 @@ export async function accountKeyLabel(supabase: SupabaseClient, companyId: strin
       // The Avstämning list's own fallback for an account without a name.
       return name ? `${name} (${data.ledger_account})` : stagedTitle('bank_account_number')`Bankkonto ${data.ledger_account}`
     }
+    // read-error-ignored: names the account in a staged title only; the title falls back to the BAS number
     const { data } = await supabase
       .from('chart_of_accounts')
       .select('account_name')
@@ -91,6 +93,7 @@ export async function outsideRowLabel(
   if (!parsed || parsed.kind === 'manual' || !isUuid(rowId)) return null
   try {
     if (parsed.kind === 'bank') {
+      // read-error-ignored: names the row in a staged title only; the title then says "en rad"
       const { data } = await supabase
         .from('transactions')
         .select('date, description, merchant_name')
@@ -99,6 +102,7 @@ export async function outsideRowLabel(
         .maybeSingle<{ date: string | null; description: string | null; merchant_name: string | null }>()
       return data ? [data.date, data.description || data.merchant_name].filter(Boolean).join(' ') || null : null
     }
+    // read-error-ignored: names the row in a staged title only; the title then says "en rad"
     const { data } = await supabase
       .from('skattekonto_transactions')
       .select('transaktionsdatum, transaktionstext')

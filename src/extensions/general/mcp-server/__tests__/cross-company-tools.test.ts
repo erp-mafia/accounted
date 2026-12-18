@@ -110,7 +110,7 @@ function supabaseDouble(pendingRows: Array<Record<string, unknown>> = []) {
   Object.assign(invoiceChain, {
     select: vi.fn(() => invoiceChain),
     eq: vi.fn(() => invoiceChain),
-    single: vi.fn(async () => ({
+    maybeSingle: vi.fn(async () => ({
       data: { id: 'inv-1', invoice_number: null, status: 'draft', total: 100, currency: 'SEK', customer: { name: 'Kund AB' } },
       error: null,
     })),

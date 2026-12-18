@@ -193,6 +193,7 @@ export async function getSkvFilingReadiness(
 /** The member's preferred name (profiles.full_name); null when unknown. */
 async function memberName(supabase: SupabaseClient, memberId: string): Promise<string | null> {
   try {
+    // read-error-ignored: the member's name only labels the message; it then says "another member"
     const { data } = await supabase.from('profiles').select('full_name').eq('id', memberId).maybeSingle()
     const name = ((data as { full_name: string | null } | null)?.full_name ?? '').trim()
     return name || null

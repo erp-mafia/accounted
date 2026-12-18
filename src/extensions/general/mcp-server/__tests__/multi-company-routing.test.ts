@@ -276,6 +276,13 @@ describe('resolveOperationCompanyId', () => {
     )
   })
 
+  it('answers an operation read that answers an error as retryable, never as an unknown id', async () => {
+    const { client, operations, members } = routingClient({ company_id: OTHER_COMPANY_ID }, member('owner'))
+    operations.maybeSingle.mockResolvedValue({ data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } })
+    await expect(resolveOperationCompanyId(client as never, OPERATION_ID, caller)).rejects.toMatchObject({ code: 'TRANSIENT_ERROR' })
+    expect(members.maybeSingle).not.toHaveBeenCalled()
+  })
+
   it('returns null when the seat gate pauses the person in that company', async () => {
     vi.stubEnv('MULTI_USER_SEAT_GATE', 'true')
     vi.stubEnv('NEXT_PUBLIC_SELF_HOSTED', 'false')

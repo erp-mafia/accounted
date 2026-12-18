@@ -24,7 +24,7 @@ export const capabilitiesResource: McpResource = {
   read: async ({ supabase, companyId, scopes }) => {
     const today = todayIsoStockholm()
 
-    const { data: activePeriod } = await supabase
+    const { data: activePeriod, error: periodError } = await supabase
       .from('fiscal_periods')
       .select('id, is_closed, locked_at, opening_balances_set, period_end')
       .eq('company_id', companyId)
@@ -32,11 +32,17 @@ export const capabilitiesResource: McpResource = {
       .gte('period_end', today)
       .maybeSingle()
 
-    const { data: settings } = await supabase
+    const { data: settings, error: settingsError } = await supabase
       .from('company_settings')
       .select('bookkeeping_locked_through, vat_registered, pays_salaries, entity_type')
       .eq('company_id', companyId)
       .maybeSingle()
+
+    // A failed read would show a blocker that is not there ("no fiscal
+    // period") or hide one (the company lock), so the read fails instead, as
+    // Accounted://period/active does.
+    if (periodError) throw new Error(`Failed to read active period: ${periodError.message}`)
+    if (settingsError) throw new Error(`Failed to read company settings: ${settingsError.message}`)
 
     // Same resolution as the dashboard layout: company_settings first, the
     // canonical companies row when it is missing. A missing or unknown form
