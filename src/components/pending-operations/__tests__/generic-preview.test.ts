@@ -255,6 +255,59 @@ describe('the approval card of an update (crm#1300)', () => {
 })
 
 /**
+ * An inline rättelse of a posted verifikat's text or date stages the old and
+ * new values side by side (the dry run of correct_entry_metadata). The review
+ * showed only the voucher number: the approver could not see what the
+ * approval changes in a posted verifikat.
+ */
+describe('the approval card of an inline rättelse of text or date', () => {
+  const struck = (before: string, after: string) =>
+    `<del class="text-muted-foreground">${before}</del> → <ins class="no-underline">${after}</ins>`
+  // As previewMetadataCorrection stages it.
+  const staged = (changes: { description?: string; entry_date?: string }) => ({
+    journal_entry_id: '55555555-5555-4555-8555-555555555555',
+    voucher: 'A1',
+    changed: true,
+    old_description: 'Hyra februari',
+    new_description: changes.description ?? 'Hyra februari',
+    old_entry_date: '2026-02-06',
+    new_entry_date: changes.entry_date ?? '2026-02-06',
+    fiscal_period_id: '66666666-6666-4666-8666-666666666666',
+    will: 'correct the text/date inside the same verifikat and log the old and new values with who and when (BFL 5 kap 5 § and 9 §); no new verifikat, no voucher number',
+  })
+  const review = (data: Record<string, unknown>) =>
+    renderToStaticMarkup(createElement(OperationPreview, { op: { operation_type: 'correct_entry_metadata', preview_data: data }, detail: true, template: true }))
+
+  it('shows the old and the new date and text in the review', () => {
+    const html = review(staged({ description: 'Lokalhyra februari', entry_date: '2026-02-09' }))
+    expect(html).toContain('A1')
+    expect(html).toContain('Verifikatdatum')
+    expect(html).toContain(struck('2026-02-06', '2026-02-09'))
+    expect(html).toContain('Verifikationstext')
+    expect(html).toContain(struck('Hyra februari', 'Lokalhyra februari'))
+  })
+
+  it('lists only what changes', () => {
+    const html = review(staged({ entry_date: '2026-02-09' }))
+    expect(html).toContain(struck('2026-02-06', '2026-02-09'))
+    expect(html).not.toContain('Verifikationstext')
+  })
+
+  it('shows the change on the compact card too, never a staging field name', () => {
+    const html = render('correct_entry_metadata', staged({ description: 'Lokalhyra februari' }))
+    expect(html).toContain(struck('Hyra februari', 'Lokalhyra februari'))
+    for (const raw of ['old_description', 'new_entry_date', 'old description']) expect(html).not.toContain(raw)
+  })
+
+  it('shows a new text shaped like a uuid: it is the text, not a handle', () => {
+    const text = '77777777-7777-4777-8777-777777777777'
+    const html = review(staged({ description: text }))
+    expect(html).toContain('Verifikationstext')
+    expect(html).toContain(struck('Hyra februari', text))
+  })
+})
+
+/**
  * Reported (crm#1605): the card of a staged company-settings change listed the
  * company's city, email, phone, country, bankgiro, org number, VAT number,
  * postal code, name and address, none of which changed, and not the two
