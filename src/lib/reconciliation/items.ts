@@ -439,7 +439,12 @@ async function applyLedgerSettlements(
       live = await fetchLiveLedgerSettlements(supabase, companyId, ledgerAccount)
       if (live.length === 0) return
       read = await fetchOpen(window.from ?? undefined, window.to ?? undefined)
-    } catch {
+    } catch (err) {
+      log.warn('ledger settlements could not be read; the listing shows none', {
+        companyId,
+        ledgerAccount,
+        error: err instanceof Error ? err.message : String(err),
+      })
       return
     }
     const { lines, open } = read

@@ -2663,24 +2663,22 @@ export async function fetchGLLinesForMatching(
 ): Promise<GLLineForMatching[]> {
   // get_account_gl_lines_for_matching's rows (bank_account_candidate_entries,
   // then bank_account_candidate_lines), all of them in its chronological
-  // order, for the same reasons as fetchUnlinkedGLLines.
-  let data: GLLineForMatching[]
-  try {
-    data = await readCandidateLines<GLLineForMatching>(
-      supabase,
-      'bank_account_candidate_entries',
-      'bank_account_candidate_lines',
-      {
-        p_company_id: companyId,
-        p_account_number: accountNumber,
-        p_date_from: dateFrom || null,
-        p_date_to: dateTo || null,
-        p_include_matched: includeMatched,
-      },
-    )
-  } catch {
-    return []
-  }
+  // order, for the same reasons as fetchUnlinkedGLLines. A failed read throws:
+  // an empty list reads as "no verifikat to match", which invites booking the
+  // bank row a second time, and a settlement re-check that read nothing would
+  // call every cut settlement broken.
+  const data = await readCandidateLines<GLLineForMatching>(
+    supabase,
+    'bank_account_candidate_entries',
+    'bank_account_candidate_lines',
+    {
+      p_company_id: companyId,
+      p_account_number: accountNumber,
+      p_date_from: dateFrom || null,
+      p_date_to: dateTo || null,
+      p_include_matched: includeMatched,
+    },
+  )
   // count(*) can arrive as a bigint string over the wire: coerce defensively.
   return data.map((line) => ({
     ...line,

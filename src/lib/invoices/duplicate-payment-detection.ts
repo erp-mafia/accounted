@@ -32,6 +32,9 @@ import { detectLedgerDuplicateVoucher, resolveTransactionAmountSek } from '@/lib
 import { findExactCoveringSet } from '@/lib/reconciliation/covering-set'
 import { roundOre } from '@/lib/money'
 import { isMissingRpcSignature } from '@/lib/bookkeeping/actor-rpc'
+import { createLogger } from '@/lib/logger'
+
+const log = createLogger('invoices/duplicate-payment-detection')
 
 /** BAS "kassa och bank" range. 1910-1919 = kassa, 1920-1949 = bank/giro. */
 const BANK_ACCOUNT_LOW = 1910
@@ -720,7 +723,12 @@ export async function detectExplainingVoucherSets(
     } else {
       return result
     }
-  } catch {
+  } catch (err) {
+    // Fails open (see above): no row is proposed as explained, so nothing is settled on it.
+    log.warn('unexplained bank legs could not be read; no explaining set is proposed', {
+      companyId: args.companyId,
+      error: err instanceof Error ? err.message : String(err),
+    })
     return result
   }
   const legs: BankLegRow[] = legRows.map((r) => ({

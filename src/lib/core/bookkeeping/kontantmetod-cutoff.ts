@@ -2597,6 +2597,7 @@ function rotPartialManualInvoice(
     try {
       return roundOre(Math.abs(headerToSekOrThrow(Math.abs(amount), null, currency, rate)))
     } catch {
+      // No rate: null is the unknown answer, and buildKontantmetodManualCarryPlan refuses a carry whose open share cannot be stated in kronor.
       return null
     }
   }

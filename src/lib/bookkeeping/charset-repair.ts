@@ -70,6 +70,7 @@ export function reverseMojibake(s: string): string | null {
   try {
     return new TextDecoder('utf-8', { fatal: true }).decode(new Uint8Array(bytes))
   } catch {
+    // Not UTF-8 mojibake: null leaves the text as it is.
     return null
   }
 }

@@ -190,6 +190,7 @@ function isValidUtf8(buffer: ArrayBuffer): boolean {
     new TextDecoder('utf-8', { fatal: true }).decode(buffer)
     return true
   } catch {
+    // Not UTF-8: the caller tries the other encodings.
     return false
   }
 }

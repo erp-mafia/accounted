@@ -41,6 +41,9 @@ import { invoicesNamedByReference, invoicesNamedInTiers, distinctiveReferenceKey
 import type { Invoice, Transaction, Customer } from '@/types'
 import { excludeCreditNotes } from '@/lib/bookkeeping/credit-note-state'
 import { MATCHABLE_INVOICE_STATUSES } from '@/lib/bookkeeping/matchable-statuses'
+import { createLogger } from '@/lib/logger'
+
+const log = createLogger('invoices/invoice-matching')
 
 export interface InvoiceMatch {
   invoice: Invoice & { customer?: Customer }
@@ -376,7 +379,11 @@ export async function loadInvoiceMatchPool(
         .order('id', { ascending: true })
         .range(from, to),
     )
-  } catch {
+  } catch (err) {
+    log.warn('invoice match pool could not be read; no invoice is proposed', {
+      companyId,
+      error: err instanceof Error ? err.message : String(err),
+    })
     return { invoices: [] }
   }
 

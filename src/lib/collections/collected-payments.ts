@@ -575,7 +575,7 @@ export async function bookCollectedPayment(
     return await booked({ invoicePaymentId: paymentRow.id }, result.journalEntryId, false)
   } catch (error) {
     // Leave the row for the next attempt; the lease would block it otherwise.
-    await releaseLease().catch(() => undefined)
+    await releaseLease().catch(() => undefined) // the original error is rethrown below; a lease left behind runs out on its own
     throw error
   }
 }

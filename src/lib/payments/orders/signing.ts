@@ -538,8 +538,11 @@ async function beginCreate(writer: SupabaseClient, ctx: OperationContext, batchI
       .is('outcome_unknown_at', null)
       .is('create_started_at', null)
       .select('id')
+    if (error) ctx.log.warn('payment order create marker could not be written', { orderId: order.id, batchId, error: error.message })
     return !error && (data ?? []).length === 1
-  } catch {
+  } catch (err) {
+    // Nothing is sent for the order (see above), so a failed marker stops the create.
+    ctx.log.warn('payment order create marker could not be written', { orderId: order.id, batchId, error: err instanceof Error ? err.message : String(err) })
     return false
   }
 }

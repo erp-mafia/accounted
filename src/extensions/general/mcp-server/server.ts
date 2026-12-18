@@ -4903,6 +4903,7 @@ async function findCompaniesWithSieOrgNumber(
       .filter((company) => sameOrgNumber(fileOrgNumber, effectiveOrgNumber(settingsByCompany.get(company.company_id), companyById.get(company.company_id))))
       .slice(0, 3)
   } catch {
+    // A hint naming where the file may belong: a failed read names no company, and the import itself is unchanged.
     return []
   }
 }
@@ -4953,7 +4954,9 @@ async function oneSessionBankElsewhere(
       bank,
       companies: [...companies].map(([id, name]) => ({ company_id: id, name })),
     }))
-  } catch {
+  } catch (err) {
+    // Best effort (see above): the warning is left out, the connect link is not.
+    log.warn('one-session bank lookup failed', { companyId, error: toError(err).message })
     return []
   }
 }
@@ -5003,6 +5006,7 @@ async function newCompanyReach(
     if (error || !Array.isArray(data)) return 'explicit'
     return data.length === 0 ? 'default' : 'explicit'
   } catch {
+    // As a failed read above: 'explicit' asks the agent to name the company, right in every case.
     return 'explicit'
   }
 }
@@ -6542,6 +6546,13 @@ const UNEXPLAINED_HOW =
   'Differences that should be zero (reskontra vs ledger, bank and skattekonto vs the outside balance, declared moms not settled, overdue unbooked bank rows). ' +
   'gnubok_list_unexplained lists every result with its fix; pass a row\'s explain arguments to gnubok_explain_unexplained for the records behind it. cannot_check means not checked, never ok.'
 
+/** The briefing's skatteverket_connection when the status could not be read. */
+const SKV_CONNECTION_UNREAD = {
+  status: 'unknown',
+  message:
+    'The Skatteverket connection status could not be read just now. Do not ask the user to connect again on this answer: call gnubok_connect_skatteverket for the current status.',
+} as const
+
 type UnexplainedBlock =
   | (UnexplainedBriefing & { how: string })
   | { tool: 'gnubok_list_unexplained'; unavailable: 'timeout' | 'error'; how: string }
@@ -6561,7 +6572,8 @@ async function briefUnexplained(supabase: SupabaseClient, companyId: string): Pr
         summarizeUnexplained({ supabase, companyId }),
       )
       return { ...summary, how: UNEXPLAINED_HOW }
-    } catch {
+    } catch (err) {
+      log.warn('briefing: unexplained summary failed', { companyId, error: toError(err).message })
       return { tool: 'gnubok_list_unexplained', unavailable: 'error', how: UNEXPLAINED_HOW }
     }
   })()
@@ -9363,7 +9375,8 @@ export const tools: McpTool[] = [
       const safeLedgerDigest = (async () => {
         try {
           return buildLedgerDigest(await buildLedgerContext(supabase, companyId))
-        } catch {
+        } catch (err) {
+          log.warn('briefing: ledger digest failed; block omitted', { companyId, error: toError(err).message })
           return null
         }
       })()
@@ -9400,7 +9413,8 @@ export const tools: McpTool[] = [
                 ]
               : [],
           }
-        } catch {
+        } catch (err) {
+          log.warn('briefing: arkiv digest failed; block omitted', { companyId, error: toError(err).message })
           return null
         }
       })()
@@ -9417,7 +9431,8 @@ export const tools: McpTool[] = [
       const safeCapabilities = (async () => {
         try {
           return await loadCompanyCapabilities(supabase, companyId)
-        } catch {
+        } catch (err) {
+          log.warn('briefing: capabilities read failed; digest omitted', { companyId, error: toError(err).message })
           return null
         }
       })()
@@ -9446,11 +9461,16 @@ export const tools: McpTool[] = [
 
       // Skatteverket connection health, so the agent warns the user at
       // session start instead of discovering a dead session mid-task.
-      // Best-effort and emitted only when a connection (or verified system
-      // grant) exists: never-connected companies pay no payload for it.
+      // Emitted only when a connection (or verified system grant) exists:
+      // never-connected companies pay no payload for it. A failed lookup
+      // says the status is unknown instead of leaving the block out, which
+      // would read as never connected.
       // `filing` answers for THIS caller: filing runs on their own BankID
       // session, not on the company connection (crm#1263).
-      const safeSkvConnection = getSkvConnectionHealth(supabase, companyId, userId)
+      const safeSkvConnection = getSkvConnectionHealth(supabase, companyId, userId).catch((err: unknown) => {
+        log.warn('briefing: Skatteverket connection status could not be read', { companyId, error: toError(err).message })
+        return SKV_CONNECTION_UNREAD
+      })
 
       // The unexplained queue's count and top rows (briefUnexplained): started
       // with the other best-effort reads, bounded by its own time budget.
@@ -32483,6 +32503,7 @@ function decodeMcpHeaderValue(value: string | null): string | null {
   try {
     return Buffer.from(match[1], 'base64').toString('utf8')
   } catch {
+    // Not decodable: compared as sent, so a mismatch with the body is still refused.
     return value
   }
 }

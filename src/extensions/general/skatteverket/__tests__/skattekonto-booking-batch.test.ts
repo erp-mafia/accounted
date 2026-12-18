@@ -1357,13 +1357,12 @@ describe('an ended anstånd (2852 Anståndsbelopp)', () => {
     expect(vi.mocked(createDraftEntry)).not.toHaveBeenCalled()
   })
 
-  it("keeps today's refusal when the 2852 read fails", async () => {
+  it('refuses saying the 2852 balance could not be read when the read fails', async () => {
     vi.mocked(sumAccountBalance).mockResolvedValue(null)
 
     const refusal = bookOne(endedRow())
 
-    await expect(refusal).rejects.toMatchObject({ code: 'NO_COUNTER_ACCOUNT' })
-    await expect(refusal).rejects.toThrow(/Vi kunde inte gissa motkontot/)
+    await expect(refusal).rejects.toThrow(/Saldot på konto 2852 kunde inte läsas/)
     expect(vi.mocked(createDraftEntry)).not.toHaveBeenCalled()
   })
 
@@ -1470,6 +1469,31 @@ describe('VAT refund routing (1650 receivable)', () => {
       ['1630', 1242, 0],
       ['2650', 0, 1242],
     ])
+  })
+
+  it('stops instead of crediting 2650 when the 1650 balance cannot be read', async () => {
+    for (const fail of [
+      () => vi.mocked(sumAccountBalance).mockResolvedValueOnce(null),
+      () => vi.mocked(findOpeningBalanceFloor).mockRejectedValueOnce(new Error('statement timeout')),
+    ]) {
+      vi.mocked(createDraftEntry).mockClear()
+      const { supabase, enqueue } = makeSupabase()
+      const row = makeSkvRow({
+        transaktionstext: 'Moms juli 2026 - sept 2026',
+        transaktionsdatum: '2026-10-05',
+        belopp_skatteverket: 1240,
+      })
+      enqueue({ data: row })
+      enqueue({ data: [MOMS_RULE] })
+      enqueue({ data: { entity_type: 'aktiebolag' } })
+      enqueue({ data: [{ id: row.id }] })
+      fail()
+
+      await expect(
+        bokforSkattekontoTransaction(supabase as unknown as SupabaseClient, 'company-1', 'user-1', row.id),
+      ).rejects.toThrow()
+      expect(vi.mocked(createDraftEntry)).not.toHaveBeenCalled()
+    }
   })
 
   it('keeps D 2650 / K 1630 for a VAT charge', async () => {

@@ -358,7 +358,7 @@ export async function listReconciliationAccounts(
       const connectionSyncedAt = a.bank_connection_id ? (syncedAtByConnection.get(a.bank_connection_id) ?? null) : null
       // One read of the sync time serves both the status and the row.
       const syncedAtRead = latestBankSyncAt(supabase, companyId, a, connectionSyncedAt)
-      syncedAtRead.catch(() => undefined)
+      syncedAtRead.catch(() => undefined) // awaited below, where a failure is handled
       if (withStatus) {
         try {
           status = await bankStatus(supabase, companyId, a, window, today, connectionSyncedAt, syncedAtRead)

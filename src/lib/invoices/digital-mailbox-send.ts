@@ -140,6 +140,7 @@ export function invoiceMailboxRecipient(
     try {
       stored = revealStoredCustomerPersonalNumber(customer.personal_number)
     } catch {
+      // Undecryptable: no recipient, so the send refuses the invoice for want of one.
       return null
     }
     const pnr = personnummer12(stored)

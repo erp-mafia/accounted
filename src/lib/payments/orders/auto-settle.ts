@@ -39,7 +39,7 @@
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js'
-import type { Logger } from '@/lib/logger'
+import { createLogger, type Logger } from '@/lib/logger'
 import { roundOre } from '@/lib/money'
 import { dbError } from '@/lib/errors/db-error'
 import { createServiceClient } from '@/lib/supabase/server'
@@ -60,6 +60,8 @@ import {
 } from './debit-match'
 import { SIGNING_FINISHED_BATCH_STATUSES } from './status'
 import { logPaymentOrderEvents, type PaymentOrderBatchRow, type PaymentOrderRow } from './types'
+
+const log = createLogger('payments/orders/auto-settle')
 
 /** How far back an open order is still a candidate for a debit in a new batch. */
 export const OPEN_ORDER_LOOKBACK_DAYS = 60
@@ -115,7 +117,9 @@ export async function loadOpenPaymentOrders(
     if (error) return []
     const orders = await withFinishedSignings(supabase, Array.isArray(data) ? (data as PaymentOrderRow[]) : [])
     return orders.filter((order) => isDebitSettleableOrder(order) || isDebitLinkableOrder(order))
-  } catch {
+  } catch (err) {
+    // Never throws (see above): the batch's other heuristics run without the orders.
+    log.warn('open payment orders could not be read', { companyId, error: err instanceof Error ? err.message : String(err) })
     return []
   }
 }

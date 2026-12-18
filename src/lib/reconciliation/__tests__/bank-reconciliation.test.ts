@@ -1659,10 +1659,10 @@ describe('the candidate lists (fetchUnlinkedGLLines, fetchGLLinesForMatching)', 
     expect(read.map((l) => l.linked_transaction_count)).toEqual(rpcOrder(lines).map((l) => Number(l.linked_transaction_count)))
   })
 
-  it('keeps the matching read lenient: a failed read is no candidates, as before', async () => {
+  it('a failed matching read throws instead of reading as no verifikat to match', async () => {
     const { supabase } = candidateDb(oneLineEach(3), { narrowing: { message: 'boom', code: 'XX000' } })
 
-    expect(await fetchGLLinesForMatching(supabase, 'company-1')).toEqual([])
+    await expect(fetchGLLinesForMatching(supabase, 'company-1')).rejects.toMatchObject({ code: 'XX000' })
   })
 })
 

@@ -163,6 +163,7 @@ function httpsLinkOrUndefined(raw: string | null | undefined): string | undefine
   try {
     return new URL(link).protocol === 'https:' ? link : undefined
   } catch {
+    // Not a URL: dropped, as any non-https link.
     return undefined
   }
 }

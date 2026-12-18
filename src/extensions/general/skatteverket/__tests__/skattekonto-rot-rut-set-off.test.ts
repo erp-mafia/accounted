@@ -48,7 +48,7 @@ vi.mock('@/lib/reconciliation/skattekonto-reconciliation', async (importOriginal
 // The payout's own reads, each covered by its own tests.
 const loadOpenRequests = vi.fn()
 vi.mock('@/lib/invoices/rot-rut-payout-candidates', () => ({
-  loadOpenRotRutPayoutRequests: (...args: unknown[]) => loadOpenRequests(...args),
+  readOpenRotRutPayoutRequests: (...args: unknown[]) => loadOpenRequests(...args),
 }))
 const getRecognition = vi.fn()
 vi.mock('@/lib/invoices/rot-rut-payout-recognition', () => ({
@@ -212,6 +212,39 @@ describe('a rot/rut set-off under kontantmetoden is its begäran\'s payout', () 
     enqueue({ data: { accounting_method: 'cash' } })
     getRecognition.mockResolvedValueOnce({ ok: false, code: 'ROT_RUT_SETTLE_DEDUCTION_SPLIT_UNKNOWN', details: {} })
     expect(await guess(supabase)).toBeNull()
+  })
+
+  it('offers no account, never the rule\'s 1513, when the method, the begäran or the payout cannot be read', async () => {
+    const methodUnread = createQueuedMockSupabase()
+    methodUnread.enqueue({ data: RULES })
+    methodUnread.enqueue({ data: null, error: { message: 'statement timeout', code: '57014' } })
+    expect(await guess(methodUnread.supabase)).toBeNull()
+    expect(loadOpenRequests).not.toHaveBeenCalled()
+
+    const poolUnread = createQueuedMockSupabase()
+    poolUnread.enqueue({ data: RULES })
+    poolUnread.enqueue({ data: { accounting_method: 'cash' } })
+    loadOpenRequests.mockRejectedValueOnce(new Error('rot/rut payout requests could not be read: statement timeout'))
+    expect(await guess(poolUnread.supabase)).toBeNull()
+
+    const payoutUnread = createQueuedMockSupabase()
+    payoutUnread.enqueue({ data: RULES })
+    payoutUnread.enqueue({ data: { accounting_method: 'cash' } })
+    getRecognition.mockRejectedValueOnce(new Error('statement timeout'))
+    expect(await guess(payoutUnread.supabase)).toBeNull()
+  })
+
+  it('booking refuses the row when the begäran cannot be read, instead of crediting 1513', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: row })
+    enqueue({ data: RULES })
+    enqueue({ data: { entity_type: 'aktiebolag' } })
+    enqueue({ data: { accounting_method: 'cash' } })
+    loadOpenRequests.mockRejectedValueOnce(new Error('rot/rut payout requests could not be read: statement timeout'))
+    await expect(
+      bokforSkattekontoTransaction(supabase as unknown as SupabaseClient, 'company-1', 'user-1', 'row-1'),
+    ).rejects.toMatchObject({ code: 'NO_COUNTER_ACCOUNT' })
+    expect(createDraftEntry).not.toHaveBeenCalled()
   })
 
   it('the list suggestion carries the leg, so the approval preview shows the executor\'s lines', async () => {

@@ -47,6 +47,7 @@ export function readBeslutFile(text: string): RotRutBeslutFile | null {
   try {
     json = JSON.parse(text)
   } catch {
+    // Not JSON: not a beslutsfil.
     return null
   }
   const parsed = RotRutBeslutFileSchema.safeParse(json)

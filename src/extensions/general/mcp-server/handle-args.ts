@@ -73,6 +73,7 @@ function admits(pattern: string, value: string): boolean {
   try {
     return new RegExp(pattern, 'u').test(value)
   } catch {
+    // A pattern this engine cannot compile is left to the dispatcher's own exact shape check.
     return true
   }
 }

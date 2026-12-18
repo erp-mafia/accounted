@@ -50,6 +50,7 @@ export function parseCachedAgiSubmission(cached: unknown): AgiSubmissionState | 
     const parsed = JSON.parse(cached) as unknown
     return parsed && typeof parsed === 'object' ? (parsed as AgiSubmissionState) : null
   } catch {
+    // A corrupt cache reads as no record; the receipt still comes from agi_declarations (below).
     return null
   }
 }

@@ -115,6 +115,7 @@ async function bodyExcerpt(response: Response): Promise<string | null> {
     if (!text) return null
     return text.length > MAX_AUDIT_ERROR_LEN ? text.slice(0, MAX_AUDIT_ERROR_LEN) + '…' : text
   } catch {
+    // Only the audit excerpt is lost; the status still records the failure.
     return null
   }
 }
@@ -140,6 +141,7 @@ async function outcomeOfResponse(response: Response, audit: SkvAudit): Promise<C
   try {
     body = await response.clone().json()
   } catch {
+    // Answered as a Skatteverket error, not as ok.
     return {
       outcome: 'skv_error',
       responseStatus: response.status,
@@ -589,6 +591,7 @@ function apiHintFromUrl(url: string): string {
     const parts = new URL(url).pathname.split('/').filter(Boolean)
     return parts.length >= 1 ? parts.slice(0, 3).join('/') : url
   } catch {
+    // Only names the service in a message: the whole URL names it too.
     return url
   }
 }
@@ -634,6 +637,7 @@ function connectorHost(connectBaseUrl: string): string {
   try {
     return new URL(connectBaseUrl).host
   } catch {
+    // Only names the operator in a message: the configured value names it too.
     return connectBaseUrl
   }
 }

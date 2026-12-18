@@ -253,6 +253,12 @@ describe('getSkvConnectionHealth with the caller', () => {
     expect(health).toMatchObject({ status: 'active', source: 'system', filing: { ready: false, own_session: 'none' } })
   })
 
+  it('throws when the ombud lookup fails, instead of answering null (no connection)', async () => {
+    hasOmbudReadAccess.mockRejectedValue(new Error('fetch failed'))
+    const { supabase } = client([])
+    await expect(getSkvConnectionHealth(supabase as never, COMPANY, CALLER)).rejects.toThrow('fetch failed')
+  })
+
   it('without a caller, no filing block (the shape every other consumer had)', async () => {
     findCompanyTokenUser.mockResolvedValue({ userId: MEMBER, needsReconsent: false, createdAt: null })
     const { supabase } = client([tokenRow(MEMBER, { expiresInMin: 57 })])

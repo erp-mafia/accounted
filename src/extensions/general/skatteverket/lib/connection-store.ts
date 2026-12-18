@@ -511,6 +511,7 @@ async function findLiveClaimants(): Promise<Map<string, string[]>> {
     try {
       redovisare = toRedovisare12(row.org_number, parseEntityType(row.entity_type))
     } catch {
+      // An org number that is no redovisare cannot claim a grant: Skatteverket names none like it.
       continue
     }
     const ids = claimants.get(redovisare)

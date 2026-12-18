@@ -306,6 +306,8 @@ describe('createJournalEntry orphan draft cleanup', () => {
         entry_date: '2025-06-15',
         description: 'Payment',
         source_type: 'invoice_paid',
+        // Explicit, so the series is not read from company_settings.
+        voucher_series: 'A',
         lines: [
           { account_number: '1930', debit_amount: 1000, credit_amount: 0 },
           { account_number: '1510', debit_amount: 0, credit_amount: 1000 },
@@ -400,6 +402,8 @@ describe('createJournalEntry orphan draft cleanup', () => {
         entry_date: '2025-06-15',
         description: 'Payment',
         source_type: 'invoice_paid',
+        // Explicit, so the series is not read from company_settings.
+        voucher_series: 'A',
         lines: [
           { account_number: '1930', debit_amount: 1000, credit_amount: 0 },
           { account_number: '1510', debit_amount: 0, credit_amount: 1000 },

@@ -7,6 +7,9 @@ import {
   resolveInvoiceVatRules,
   type InvoiceVatTreatmentOverride,
 } from '@/lib/invoices/vat-rules'
+import { createLogger } from '@/lib/logger'
+
+const log = createLogger('invoices/sync-draft-vat-headers')
 
 interface DraftRow {
   id: string
@@ -167,7 +170,12 @@ export async function syncDraftVatHeadersForCustomer(
       if (!error) updated++
     }
     return updated
-  } catch {
+  } catch (err) {
+    log.warn('draft VAT headers could not be synced after a customer change', {
+      companyId,
+      customerId,
+      error: err instanceof Error ? err.message : String(err),
+    })
     return 0
   }
 }

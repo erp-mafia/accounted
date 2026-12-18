@@ -1371,6 +1371,27 @@ describe('skatteverket_connection health block', () => {
     expect('skatteverket_connection' in result).toBe(false)
   })
 
+  it('says the status is unknown when the lookup fails, instead of leaving the block out (never connected)', async () => {
+    const base = withServiceReads(mockSupabase({ profile: null, skvTokenRows: [] }))
+    const baseFrom = base.from
+    const supabase = {
+      ...base,
+      from: vi.fn((table: string) => {
+        if (table === 'skatteverket_tokens') throw new Error('fetch failed')
+        return baseFrom(table)
+      }),
+    }
+    const result = (await tool().execute(
+      {},
+      'company-1',
+      'user-1',
+      supabase as never,
+      { type: 'api_key' }
+    )) as { skatteverket_connection?: { status: string; message: string } }
+    expect(result.skatteverket_connection).toMatchObject({ status: 'unknown' })
+    expect(result.skatteverket_connection?.message).toContain('gnubok_connect_skatteverket')
+  })
+
   it('omits the block when the skatteverket extension is disabled, even with a token row', async () => {
     process.env.SKATTEVERKET_ENABLED = 'false'
     const supabase = withServiceReads(mockSupabase({

@@ -95,6 +95,7 @@ export async function activateBasAccounts(
     const body = (await res.json().catch(() => null)) as { data?: { account_number?: string }[] } | null
     return (body?.data ?? []).map((a) => a.account_number).filter((n): n is string => typeof n === 'string')
   } catch {
+    // Nothing activated: the booking's own refusal then names the inactive account (see above).
     return []
   }
 }

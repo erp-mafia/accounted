@@ -179,7 +179,7 @@ export async function buildForenklatArsbokslut(
   const chart = fetchTrialBalanceChart(supabase, companyId)
   // Read alongside the period; a failure surfaces where the balances await it,
   // not as an unhandled rejection when the period turns out to be foreign.
-  chart.catch(() => undefined)
+  chart.catch(() => undefined) // surfaced where awaited below
   const [periodResult, settingsResult, inputs] = await Promise.all([
     supabase
       .from('fiscal_periods')

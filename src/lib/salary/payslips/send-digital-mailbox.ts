@@ -48,11 +48,16 @@ export interface MailboxPayslipResult {
   error: string | null
 }
 
-function employeePersonnummer(stored: string | null | undefined): string | null {
+function employeePersonnummer(stored: string | null | undefined, log: Logger, employeeId: string): string | null {
   if (!stored) return null
   try {
     return personnummer12(decryptPersonnummer(stored))
-  } catch {
+  } catch (err) {
+    // Left out of the mailbox, as an employee without a personnummer: the email link takes over.
+    log.warn('payslip mailbox: personnummer could not be read', {
+      employeeId,
+      reason: err instanceof Error ? err.message : String(err),
+    })
     return null
   }
 }
@@ -182,7 +187,7 @@ export async function deliverPayslipsToMailbox(
 
   for (const row of args.employees) {
     const emp = row.employee
-    const pnr = employeePersonnummer(emp?.personnummer)
+    const pnr = employeePersonnummer(emp?.personnummer, log, row.employee_id)
     if (!emp || !pnr) continue
 
     try {
