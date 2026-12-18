@@ -13,9 +13,16 @@ vi.mock('@/lib/auth/require-auth', () => ({ requireAuth: vi.fn() }))
 vi.mock('@/lib/company/context', () => ({ getActiveCompanyId: vi.fn(async () => COMPANY) }))
 vi.mock('@/lib/auth/require-write', () => ({ requireWritePermission: vi.fn(async () => ({ ok: true })) }))
 vi.mock('@/lib/bolaget/gate', () => ({ bolagetGate: vi.fn(async () => null) }))
-vi.mock('@/lib/bolaget/capital/deadlines', () => ({ syncKu31Deadline: vi.fn(), upsertCapitalDeadline: vi.fn() }))
+vi.mock('@/lib/bolaget/capital/deadlines', () => ({
+  syncKu31Deadline: vi.fn(),
+  upsertCapitalDeadline: vi.fn(),
+  completeCapitalDeadlines: vi.fn(),
+  dropEmptyKu31Deadline: vi.fn(),
+  ku31DeadlineKey: (year: number) => `bolaget:ku31:${year}`,
+}))
 
 import { requireAuth } from '@/lib/auth/require-auth'
+import { completeCapitalDeadlines, dropEmptyKu31Deadline, syncKu31Deadline } from '@/lib/bolaget/capital/deadlines'
 import { POST } from '../route'
 
 const PAYOUT = '11111111-1111-4111-8111-111111111111'
@@ -41,6 +48,7 @@ function post(over: Record<string, unknown> = {}, query = '') {
 }
 
 beforeEach(() => {
+  vi.clearAllMocks()
   writes = []
   const verifikat = (id: string, company_id: string, entry_date: string) => ({ id, company_id, entry_date, status: 'posted', source_type: 'manual' })
   const { supabase } = createRowsMockSupabase(
@@ -100,6 +108,28 @@ describe('POST /api/bolaget/capital/dividends/ledger', () => {
       company_id: COMPANY,
       payout_entry_id: PAYOUT,
       decision_entry_id: DECISION,
+    })
+  })
+
+  describe('a dividend decided in 2024 and paid out in 2026', () => {
+    const in2024 = { decided_on: '2024-05-20', paid_on: '2024-05-20' }
+
+    it('is recorded for 2024, with a reminder of its KU31', async () => {
+      expect((await post(in2024)).status).toBe(201)
+      expect(writes.find((w) => w.table === 'dividends' && w.method === 'insert')?.row).toMatchObject({ payment_date: '2024-05-20', payout_entry_id: PAYOUT })
+      expect(vi.mocked(syncKu31Deadline).mock.calls.map((c) => c[1])).toEqual([2024])
+      expect(vi.mocked(dropEmptyKu31Deadline).mock.calls.map((c) => c[1])).toEqual([2026])
+      expect(completeCapitalDeadlines).not.toHaveBeenCalled()
+    })
+
+    it('has that reminder marked done when its KU31 was filed already', async () => {
+      expect((await post({ ...in2024, ku31_already_filed: true })).status).toBe(201)
+      expect(vi.mocked(completeCapitalDeadlines).mock.calls.map((c) => c[1])).toEqual(['bolaget:ku31:2024'])
+    })
+
+    it('returns 400 for anything but yes or no to that', async () => {
+      expect((await post({ ...in2024, ku31_already_filed: 'ja' })).status).toBe(400)
+      expect(writes).toEqual([])
     })
   })
 

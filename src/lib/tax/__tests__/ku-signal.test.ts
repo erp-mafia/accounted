@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { isOwnerLoanInterestAccount, kuSignalTriggers, type KuSignalLine } from '../ku-signal'
+import { isOwnerLoanInterestAccount, kuSignalTriggers, type EarlierYearDividend, type KuSignalLine } from '../ku-signal'
 
 function line(id: string, account: string, debit: number, credit: number, date = '2026-06-30'): KuSignalLine {
   return { journal_entry_id: id, account_number: account, debit_amount: debit, credit_amount: credit, entry_date: date }
@@ -66,7 +66,7 @@ describe('kuSignalTriggers', () => {
   it('skips excluded verifikat (the bokslutsverifikat)', () => {
     expect(kuSignalTriggers(
       [line('closing', '8410', 0, 900), line('closing', '2393', 900, 0)],
-      new Set(['closing']),
+      { excludedEntryIds: new Set(['closing']) },
     )).toEqual([])
   })
 
@@ -74,14 +74,56 @@ describe('kuSignalTriggers', () => {
     expect(kuSignalTriggers([line('d', '2898', 0, 80000), line('p', '2898', 80000, 0)])).toEqual([
       { kind: 'dividend', account_number: '2898', amount: 80000, has_register: false },
     ])
-    expect(kuSignalTriggers([line('d', '2898', 0, 80000)], new Set(), true)).toEqual([
+    expect(kuSignalTriggers([line('d', '2898', 0, 80000)], { hasRegister: true })).toEqual([
       { kind: 'dividend', account_number: '2898', amount: 80000, has_register: true },
     ])
   })
 
-  it('counts only the dividend of the window when an earlier one was paid out late (crm#3042)', () => {
+  describe('a dividend of an earlier year paid out late (crm#3042)', () => {
+    /** One the register has before these lines, naming the verifikat given. */
+    const earlier = (total_amount: number, payout_entry_id: string | null, decision_entry_id: string | null = null): EarlierYearDividend => ({ total_amount, payout_entry_id, decision_entry_id })
     const late = line('late', '2898', 100000, 0, '2026-03-10')
-    expect(kuSignalTriggers([late], new Set(['late']))).toEqual([])
-    expect(kuSignalTriggers([late, line('own', '2898', 30000, 0)], new Set(['late']))).toMatchObject([{ kind: 'dividend', amount: 30000 }])
+
+    it('is no trigger on the verifikat it names, and leaves the other dividends of the window', () => {
+      expect(kuSignalTriggers([late], { earlierYearDividends: [earlier(100000, 'late')] })).toEqual([])
+      expect(kuSignalTriggers([late, line('own', '2898', 30000, 0)], { earlierYearDividends: [earlier(100000, 'late')] })).toMatchObject([{ kind: 'dividend', amount: 30000 }])
+    })
+
+    it('accounts for its own amount only: one transfer can pay this year\'s dividend too', () => {
+      expect(kuSignalTriggers([line('both', '2898', 150000, 0)], { earlierYearDividends: [earlier(100000, 'both')] })).toMatchObject([{ kind: 'dividend', amount: 50000 }])
+    })
+
+    it('still triggers for a payout of the same amount that it does not name', () => {
+      expect(kuSignalTriggers([late], { earlierYearDividends: [earlier(100000, null, 'decision-2024')] })).toMatchObject([{ kind: 'dividend', amount: 100000 }])
+    })
+
+    it('accounts for its decision when that was booked late as well', () => {
+      const lines = [line('d', '2898', 0, 100000, '2025-01-05'), line('p', '2898', 100000, 0, '2025-02-01')]
+      expect(kuSignalTriggers(lines, { earlierYearDividends: [earlier(100000, 'p', 'd')] })).toEqual([])
+      expect(kuSignalTriggers(lines.slice(0, 1), { earlierYearDividends: [earlier(100000, null, 'd')] })).toEqual([])
+    })
+
+    it('keeps the interest on an owner loan booked in the same verifikat', () => {
+      const lines = [line('late', '2898', 100000, 0), line('late', '2893', 5000, 0), line('late', '8410', 250, 0)]
+      expect(kuSignalTriggers(lines, { earlierYearDividends: [earlier(100000, 'late')] })).toEqual([
+        { kind: 'owner_loan_interest', year: 2026, amount: 250, interest_accounts: ['8410'], loan_accounts: ['2893'] },
+      ])
+    })
+  })
+
+  describe('the opening balance the books start with: a dividend decided before them, in a year they do not say', () => {
+    const opening = (amount: number): KuSignalLine => ({ ...line('ib', '2898', 0, amount, '2026-01-01'), is_opening_balance: true })
+
+    it('triggers while the debt is unpaid, and once when it is paid out', () => {
+      expect(kuSignalTriggers([opening(100000)])).toMatchObject([{ kind: 'dividend', amount: 100000 }])
+      expect(kuSignalTriggers([opening(100000), line('p', '2898', 100000, 0)])).toMatchObject([{ kind: 'dividend', amount: 100000 }])
+      expect(kuSignalTriggers([opening(100000), line('d', '2898', 0, 30000)])).toMatchObject([{ kind: 'dividend', amount: 130000 }])
+    })
+
+    it('is accounted for by a dividend of an earlier year paid out of it, up to its amount', () => {
+      const paid = { total_amount: 100000, payout_entry_id: 'p', decision_entry_id: null }
+      expect(kuSignalTriggers([opening(100000), line('p', '2898', 100000, 0)], { earlierYearDividends: [paid] })).toEqual([])
+      expect(kuSignalTriggers([opening(140000), line('p', '2898', 100000, 0)], { earlierYearDividends: [paid] })).toMatchObject([{ kind: 'dividend', amount: 40000 }])
+    })
   })
 })

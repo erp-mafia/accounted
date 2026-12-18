@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 
 vi.mock('../../owner-tax/k10-parameters', () => ({ supportedK10Years: vi.fn() }))
 
-import { incomeYearToFile, ku31IncomeYear, ledgerPaymentDay, ownerTaxOpeningYear } from '../filing-year'
+import { incomeYearToFile, ku31IncomeYear, ku31YearAlreadyDue, ledgerPaymentDay, ownerTaxOpeningYear } from '../filing-year'
 import { supportedK10Years } from '../../owner-tax/k10-parameters'
 
 const supported = vi.mocked(supportedK10Years)
@@ -52,6 +52,28 @@ describe('ownerTaxOpeningYear', () => {
 describe('ku31IncomeYear: the year a dividend could be drawn, whenever the money left', () => {
   it('is the year of the payment day', () => {
     expect(ku31IncomeYear('2024-05-20')).toBe(2024)
+  })
+})
+
+describe('ku31YearAlreadyDue: the KU31 a person may have filed before they record the dividend', () => {
+  it('is the year of a payment day before the year to file', () => {
+    expect(ku31YearAlreadyDue('2024-05-20', '2026-12-19')).toBe(2024)
+    expect(ku31YearAlreadyDue('2025-12-31', '2026-12-19')).toBe(2025)
+  })
+
+  it('is none for the year to file or a later one', () => {
+    expect(ku31YearAlreadyDue('2026-01-01', '2026-12-19')).toBeNull()
+    expect(ku31YearAlreadyDue('2027-01-10', '2027-01-15')).toBeNull()
+  })
+
+  it('counts last year as due from February: through January it is the year to file', () => {
+    expect(ku31YearAlreadyDue('2026-05-20', '2027-01-31')).toBeNull()
+    expect(ku31YearAlreadyDue('2026-05-20', '2027-02-01')).toBe(2026)
+  })
+
+  it('is none for no day, or one still being typed into a date field', () => {
+    expect(ku31YearAlreadyDue('', '2026-12-19')).toBeNull()
+    expect(ku31YearAlreadyDue('0202-05-20', '2026-12-19')).toBeNull()
   })
 })
 

@@ -37,6 +37,17 @@ export function ku31IncomeYear(paymentDate: string): number {
 }
 
 /**
+ * The inkomstår of a payment day when its KU31 was due already: a year before
+ * the one to file (incomeYearToFile). Null for any other day, and for one
+ * still being typed.
+ */
+export function ku31YearAlreadyDue(paymentDate: string, today: string): number | null {
+  if (paymentDate < '2000-01-01') return null
+  const year = ku31IncomeYear(paymentDate)
+  return year < incomeYearToFile(today) ? year : null
+}
+
+/**
  * The payment day of a dividend already paid out in the ledger when none is
  * given: the stämma's decision day (Skatteverket, KU31: "För kupongbolag är
  * utdelningen disponibel på bolagsstämmodagen om inget annat har

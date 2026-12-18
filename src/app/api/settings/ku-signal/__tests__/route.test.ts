@@ -6,7 +6,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { NextResponse } from 'next/server'
 import { todayIsoStockholm } from '@/lib/dates/iso'
-import { createMockRequest, parseJsonResponse } from '@/tests/helpers'
+import { createMockRequest, createRowsMockSupabase, parseJsonResponse } from '@/tests/helpers'
 
 const requireAuthMock = vi.fn()
 vi.mock('@/lib/auth/require-auth', () => ({
@@ -21,11 +21,6 @@ vi.mock('@/lib/company/context', () => ({
 const fetchEntryLinesMock = vi.fn()
 vi.mock('@/lib/bookkeeping/entry-lines', () => ({
   fetchEntryLines: (...args: unknown[]) => fetchEntryLinesMock(...args),
-}))
-
-const earlierYearMock = vi.fn()
-vi.mock('@/lib/bolaget/capital/dividends', () => ({
-  earlierYearDividendEntries: (...args: unknown[]) => earlierYearMock(...args),
 }))
 
 import { GET } from '../route'
@@ -56,7 +51,6 @@ type SignalBody = { data: { has_ku_signal: boolean; triggers: Array<Record<strin
 beforeEach(() => {
   vi.clearAllMocks()
   vi.stubEnv('BOLAGET_COMPANY_IDS', '*')
-  earlierYearMock.mockResolvedValue(new Set())
 })
 
 describe('GET /api/settings/ku-signal', () => {
@@ -82,8 +76,6 @@ describe('GET /api/settings/ku-signal', () => {
     )
     expect(body.data.has_ku_signal).toBe(true)
     expect(body.data.triggers).toEqual([{ kind: 'dividend', account_number: '2898', amount: 50000, has_register: false }])
-    // No aktiebok, so no dividend register to ask.
-    expect(earlierYearMock).not.toHaveBeenCalled()
   })
 
   it('names the interest and the loan account when an ägarlån carries interest', async () => {
@@ -115,10 +107,6 @@ describe('GET /api/settings/ku-signal', () => {
     expect(calls).toContainEqual(['eq', ['company_id', 'company-1']])
     expect(calls).toContainEqual(['eq', ['status', 'posted']])
     expect(calls).toContainEqual(['neq', ['source_type', 'storno']])
-    // An opening balance only carries an earlier year's dividend debt forward.
-    expect(calls).toContainEqual(['neq', ['source_type', 'opening_balance']])
-    // Nothing on 2898: the dividend register is not read.
-    expect(earlierYearMock).not.toHaveBeenCalled()
   })
 
   it('reports no signal for an interest-free ägarlån (crm#1171)', async () => {
@@ -153,34 +141,132 @@ describe('GET /api/settings/ku-signal', () => {
     expect(body.data.has_ku_signal).toBe(false)
   })
 
-  describe('a dividend paid out in a later year than it could be drawn (crm#3042)', () => {
+  describe('the year of a dividend on 2898, over the rows of one company', () => {
+    const thisYear = Number(todayIsoStockholm().slice(0, 4))
+    const twoYearsAgo = thisYear - 2
+    type Row = Record<string, unknown>
+    let tables: Record<string, Row[]>
+    let mock: ReturnType<typeof createRowsMockSupabase>
+
+    /** A posted verifikat with one line on 2898. */
+    function on2898(id: string, entry_date: string, debit_amount: number, credit_amount: number, source_type = 'manual') {
+      tables.journal_entries!.push({ id, company_id: 'company-1', entry_date, status: 'posted', source_type })
+      tables.journal_entry_lines!.push({ id: `${id}-1`, journal_entry_id: id, account_number: '2898', debit_amount, credit_amount })
+    }
+    const opening = (year: number, amount = 100000) => on2898(`ib-${year}`, `${year}-01-01`, 0, amount, 'opening_balance')
+    /** Who received the payout `late`, recorded on a dividend decided two years ago. */
+    const recorded = (over: Row = {}) =>
+      tables.dividends!.push({ id: 'd-1', company_id: 'company-1', origin: 'ledger', status: 'paid', decided_on: `${twoYearsAgo}-05-20`, payment_date: `${twoYearsAgo}-05-20`, total_amount: '100000.00', decision_entry_id: null, payout_entry_id: 'late', ...over })
     const get = async () =>
       (await parseJsonResponse<SignalBody>(await GET(createMockRequest('/api/settings/ku-signal'), { params: Promise.resolve({}) }))).body.data
-    beforeEach(() => {
-      requireAuthMock.mockResolvedValue({ user: { id: 'user-1' }, supabase: supabaseWithEntityType('aktiebolag'), error: null })
-      fetchEntryLinesMock.mockResolvedValue([line('je-late', '2898', 100000, 0)])
+    const none = { has_ku_signal: false, triggers: [] }
+    const dividend = (amount: number, has_register = true) => ({ has_ku_signal: true, triggers: [{ kind: 'dividend', account_number: '2898', amount, has_register }] })
+
+    beforeEach(async () => {
+      const real = await vi.importActual<typeof import('@/lib/bookkeeping/entry-lines')>('@/lib/bookkeeping/entry-lines')
+      fetchEntryLinesMock.mockImplementation(real.fetchEntryLines as never)
+      tables = {
+        company_settings: [{ company_id: 'company-1', entity_type: 'aktiebolag' }],
+        fiscal_periods: [],
+        journal_entries: [],
+        journal_entry_lines: [],
+        dividends: [],
+      }
+      mock = createRowsMockSupabase(tables)
+      requireAuthMock.mockResolvedValue({ user: { id: 'user-1' }, supabase: mock.supabase, error: null })
     })
 
-    it('is no signal once the register has it in an earlier year', async () => {
-      earlierYearMock.mockResolvedValue(new Set(['je-late']))
-      expect(await get()).toEqual({ has_ku_signal: false, triggers: [] })
-      const thisYear = Number(todayIsoStockholm().slice(0, 4))
-      expect(earlierYearMock.mock.calls[0]!.slice(1)).toEqual(['company-1', `${thisYear - 1}-01-01`, `${thisYear}-12-31`])
+    describe('decided two years ago, in these books, and paid out this year (crm#3042)', () => {
+      beforeEach(() => {
+        on2898('decision', `${twoYearsAgo}-05-20`, 0, 100000)
+        opening(thisYear - 1)
+        opening(thisYear)
+        on2898('late', `${thisYear}-03-10`, 100000, 0)
+      })
+
+      it('signals until the register has it in its own year, and says the company can enter the decision day', async () => {
+        expect(await get()).toEqual(dividend(100000))
+        recorded()
+        expect(await get()).toEqual(none)
+      })
+
+      it("leaves what the same transfer paid of this year's dividend", async () => {
+        tables.journal_entry_lines!.find((l) => l.journal_entry_id === 'late')!.debit_amount = 150000
+        recorded()
+        expect(await get()).toEqual(dividend(50000))
+      })
+
+      it('still signals when the record was withdrawn, names no payout, or is of last year', async () => {
+        recorded({ status: 'cancelled' })
+        expect(await get()).toEqual(dividend(100000))
+        tables.dividends!.length = 0
+        recorded({ payout_entry_id: null, decision_entry_id: 'decision', status: 'booked' })
+        expect(await get()).toEqual(dividend(100000))
+        tables.dividends!.length = 0
+        recorded({ payment_date: `${thisYear - 1}-01-01` })
+        expect(await get()).toEqual(dividend(100000))
+      })
+
+      it('still signals when the register cannot be read', async () => {
+        recorded()
+        mock.setTable('dividends', { data: null, error: { message: 'timeout' } })
+        expect(await get()).toEqual(dividend(100000))
+      })
+
+      it('signals without the pointer, and leaves the register unread, outside the Bolaget rollout', async () => {
+        vi.stubEnv('BOLAGET_COMPANY_IDS', '')
+        recorded()
+        expect(await get()).toEqual(dividend(100000, false))
+        expect(mock.tables()).not.toContain('dividends')
+      })
     })
 
-    it('is one until then, and says the company can give the decision day', async () => {
-      expect((await get()).triggers).toEqual([{ kind: 'dividend', account_number: '2898', amount: 100000, has_register: true }])
-    })
+    describe('the debt carried forward by an opening balance', () => {
+      it('is no dividend of the year when the books go further back: the decision is in them', async () => {
+        on2898('decision', `${twoYearsAgo}-05-20`, 0, 100000)
+        opening(thisYear - 1)
+        opening(thisYear)
+        expect(await get()).toEqual(none)
+      })
 
-    it('is one, without that pointer, for a company outside the Bolaget rollout', async () => {
-      vi.stubEnv('BOLAGET_COMPANY_IDS', '')
-      expect((await get()).triggers).toMatchObject([{ kind: 'dividend', has_register: false }])
-      expect(earlierYearMock).not.toHaveBeenCalled()
-    })
+      it('signals when the books start with it this year: the dividend may be of last year, whose KU31 is still to be filed', async () => {
+        opening(thisYear)
+        expect(await get()).toEqual(dividend(100000))
+      })
 
-    it('still signals when the register cannot be read', async () => {
-      earlierYearMock.mockRejectedValue(new Error('timeout'))
-      expect((await get()).has_ku_signal).toBe(true)
+      it('is accounted for once it is paid out and recorded in an earlier year', async () => {
+        opening(thisYear)
+        on2898('late', `${thisYear}-03-10`, 100000, 0)
+        expect(await get()).toEqual(dividend(100000))
+        recorded()
+        expect(await get()).toEqual(none)
+      })
+
+      it('is of a year before these two when the books start with it on the first of them', async () => {
+        opening(thisYear - 1)
+        opening(thisYear)
+        expect(await get()).toEqual(none)
+      })
+
+      it("is taken for the books' own start when the first verifikat cannot be read", async () => {
+        on2898('decision', `${twoYearsAgo}-05-20`, 0, 100000)
+        opening(thisYear)
+        const rows = createRowsMockSupabase(tables).supabase as unknown as { from: (table: string) => unknown }
+        let entryReads = 0
+        requireAuthMock.mockResolvedValue({
+          user: { id: 'user-1' },
+          supabase: {
+            from: (table: string) => {
+              if (table !== 'journal_entries' || ++entryReads === 1) return rows.from(table)
+              const failed: Record<string, unknown> = { maybeSingle: async () => ({ data: null, error: { code: '57014' } }) }
+              for (const m of ['select', 'eq', 'order', 'limit']) failed[m] = () => failed
+              return failed
+            },
+          },
+          error: null,
+        })
+        expect(await get()).toEqual(dividend(100000))
+      })
     })
   })
 

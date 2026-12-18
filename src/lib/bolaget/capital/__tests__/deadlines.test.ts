@@ -13,7 +13,10 @@ import { createTableMockSupabase } from '@/tests/helpers'
 import type { OperationContext } from '@/lib/operations/types'
 
 vi.mock('@/lib/supabase/server', () => ({ createServiceClient: vi.fn() }))
-vi.mock('../../system-deadlines', () => ({ writeSystemDeadline: vi.fn() }))
+vi.mock('../../system-deadlines', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../system-deadlines')>()),
+  writeSystemDeadline: vi.fn(),
+}))
 vi.mock('../dividends', () => ({ ku31YearHasDividend: vi.fn() }))
 
 const { createServiceClient } = await import('@/lib/supabase/server')
@@ -64,6 +67,8 @@ beforeEach(() => {
     },
     company_settings: { data: [{ company_id: OWN_KU, kontrolluppgifter_enabled: true }, { company_id: PAID, kontrolluppgifter_enabled: false }] },
     deadlines: openAndExisting([STORED_REMINDER]),
+    // The companies with a dividend in the register: only their year is looked into.
+    dividends: { data: [{ company_id: PAID }, { company_id: REMINDED }, { company_id: REMINDED }] },
   })
 })
 
@@ -111,6 +116,23 @@ describe('raiseLedgerKu31Deadlines', () => {
     expect(await raiseLedgerKu31Deadlines(mock.supabase as never, '2026-12-02')).toEqual({ year: 2026, raised: 0, moved: 1, removed: 0, failed: 0 })
     expect(vi.mocked(writeSystemDeadline).mock.calls.filter((c) => c[3] === null)).toEqual([])
     expect(vi.mocked(ku31YearHasDividend).mock.calls.map((c) => [c[1], c[2]])).toEqual([[REMINDED, 2026], [PAID, 2026]])
+  })
+
+  it('leaves a company without a dividend in the register as the ledger has it: nothing else can say a payout is of another year', async () => {
+    vi.mocked(ku31YearHasDividend).mockResolvedValue(false)
+    mock.setTable('dividends', { data: [] })
+    expect(await raiseLedgerKu31Deadlines(mock.supabase as never, '2026-12-02')).toEqual({ year: 2026, raised: 1, moved: 1, removed: 0, failed: 0 })
+    expect(ku31YearHasDividend).not.toHaveBeenCalled()
+    expect(mock.findCalls('deadlines', 'delete')).toEqual([])
+    // One read for the open reminders' companies, one for the paying ones; each paged.
+    expect(mock.findCalls('dividends', 'in')).toEqual([['company_id', [REMINDED]], ['company_id', [PAID, REMINDED, OWN_KU, EF, ARCHIVED]]])
+    expect(mock.findCalls('dividends', 'range')).toHaveLength(2)
+  })
+
+  it('throws when the register cannot be read, so the run reports it', async () => {
+    mock.setTable('dividends', { error: { message: 'statement timeout' } })
+    await expect(raiseLedgerKu31Deadlines(mock.supabase as never, '2026-12-02')).rejects.toThrow(/statement timeout/)
+    expect(mock.findCalls('deadlines', 'delete')).toEqual([])
   })
 
   it('counts a company whose year cannot be read as failed and goes on', async () => {
@@ -211,6 +233,8 @@ describe('dropEmptyKu31Deadline: the payout year\'s reminder once its payout is 
     expect(mock.findCalls('deadlines', 'delete')).toHaveLength(1)
     expect(mock.findCalls('deadlines', 'eq')).toEqual([['company_id', PAID], ['source_key', 'bolaget:ku31:2026'], ['is_completed', false]])
     expect(mock.findCalls('deadlines', 'is')).toEqual([['dismissed_at', null]])
+    // Nor one a person set to in progress or submitted.
+    expect(mock.findCalls('deadlines', 'in')).toEqual([['status', ['upcoming', 'action_needed', 'overdue']]])
     expect(mock.payloads('deadlines', 'update')).toEqual([])
     expect(warn).not.toHaveBeenCalled()
   })

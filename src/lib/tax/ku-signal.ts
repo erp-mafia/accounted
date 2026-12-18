@@ -18,21 +18,21 @@
  *     K 1930), or accrued beside a loan movement. Interest paid in a
  *     verifikat of its own (D 84xx / K 1930) cannot be told from interest to
  *     a bank and is not counted.
- *   - Utdelning, any posting on 2898 Outtagen vinstutdelning (KU31), but
- *     for the year it could be drawn, not the year it was paid out (IL 42
- *     kap. 12 §; ku31IncomeYear). Two kinds of posting are therefore no
- *     event: an opening balance, which only carries the debt of an earlier
- *     decision forward, and the late payout of a dividend the register has
- *     in an earlier year (earlierYearDividendEntries). The caller leaves
- *     both out. A payout nobody has given a decision day still triggers:
+ *   - Utdelning on 2898 Outtagen vinstutdelning (KU31): what was paid out, or
+ *     only decided so far. KU31 belongs to the year the dividend could be
+ *     drawn, not the year it was paid out (IL 42 kap. 12 §; ku31IncomeYear),
+ *     so what a dividend the register has in a year before these lines moves
+ *     here is taken out (dividendsOfEarlierYears): on the verifikat it names,
+ *     up to its own amount. A payout nobody has given a decision day counts:
  *     the ledger does not say which year it belongs to.
  *
  * Interest is summed per calendar year (the inkomstår a kontrolluppgift
- * covers). The caller passes posted verifikat only, without stornos and
- * opening balances: a reversed verifikat and its storno are no event. A year whose interest nets
- * to nothing (booked, then corrected away) is no trigger.
+ * covers). The caller passes posted verifikat only, without stornos: a
+ * reversed verifikat and its storno are no event. An opening balance is
+ * passed only where the books start with it (is_opening_balance). A year
+ * whose interest nets to nothing (booked, then corrected away) is no trigger.
  */
-import { roundOre } from '@/lib/money'
+import { roundOre, sumOre } from '@/lib/money'
 
 /** Lån från närstående personer: långfristig and kortfristig del. */
 export const OWNER_LOAN_ACCOUNTS = ['2393', '2893'] as const
@@ -52,6 +52,15 @@ export interface KuSignalLine {
   credit_amount: number
   /** entry_date of the verifikat, YYYY-MM-DD. */
   entry_date: string
+  /** The opening balance the books start with: on 2898 the debt of a dividend decided before them, in a year they do not say. */
+  is_opening_balance?: boolean
+}
+
+/** A dividend the register has in an inkomstår before these lines, and the verifikat it names (a DividendRow). */
+export interface EarlierYearDividend {
+  total_amount: number
+  decision_entry_id: string | null
+  payout_entry_id: string | null
 }
 
 export type KuSignalTrigger =
@@ -66,20 +75,55 @@ export type KuSignalTrigger =
       kind: 'dividend'
       account_number: typeof DIVIDEND_ACCOUNT
       amount: number
-      /** Whether the company has the dividend register (Bolaget, Kapital), where an earlier decision day is given. */
+      /** Whether the company has the dividend register (/bolaget/kapital), where an earlier decision day is given. */
       has_register: boolean
     }
 
 /**
+ * The utdelning these lines paid out, or decided when they paid none, less
+ * what the dividends of earlier years account for: each on the verifikat it
+ * names, up to its own amount, since one transfer can pay this year's
+ * dividend too. One paid here but not decided here came in with the opening
+ * balance, so it is taken off that debt as well.
+ */
+function dividendAmount(lines: readonly KuSignalLine[], earlier: readonly EarlierYearDividend[]): number {
+  const paid = new Map<string, number>()
+  const decided = new Map<string, number>()
+  let carriedIn = 0
+  for (const line of lines) {
+    if (line.account_number !== DIVIDEND_ACCOUNT) continue
+    if (line.is_opening_balance) {
+      carriedIn += line.credit_amount - line.debit_amount
+      continue
+    }
+    paid.set(line.journal_entry_id, (paid.get(line.journal_entry_id) ?? 0) + line.debit_amount)
+    decided.set(line.journal_entry_id, (decided.get(line.journal_entry_id) ?? 0) + line.credit_amount)
+  }
+  for (const dividend of earlier) {
+    const named = [...new Set([dividend.decision_entry_id, dividend.payout_entry_id])].filter((id): id is string => id !== null && paid.has(id))
+    if (named.length > 0 && !named.some((id) => decided.get(id)! > 0)) carriedIn -= dividend.total_amount
+    for (const id of named) {
+      paid.set(id, Math.max(0, paid.get(id)! - dividend.total_amount))
+      decided.set(id, Math.max(0, decided.get(id)! - dividend.total_amount))
+    }
+  }
+  const paidOut = sumOre([...paid.values()])
+  return paidOut > 0 ? paidOut : sumOre([...decided.values(), Math.max(0, carriedIn)])
+}
+
+/**
  * The triggers in these lines, interest years with the most recent first.
  * `excludedEntryIds` are verifikat that are no business event (the
- * bokslutsverifikat that moves the year's result, the verifikat of a dividend
- * of an earlier year). `hasRegister` is passed on to the dividend trigger.
+ * bokslutsverifikat that moves the year's result). `hasRegister` is passed on
+ * to the dividend trigger.
  */
 export function kuSignalTriggers(
   lines: KuSignalLine[],
-  excludedEntryIds: ReadonlySet<string> = new Set(),
-  hasRegister = false,
+  { excludedEntryIds = new Set(), earlierYearDividends = [], hasRegister = false }: {
+    excludedEntryIds?: ReadonlySet<string>
+    earlierYearDividends?: readonly EarlierYearDividend[]
+    hasRegister?: boolean
+  } = {},
 ): KuSignalTrigger[] {
   const byEntry = new Map<string, KuSignalLine[]>()
   for (const line of lines) {
@@ -90,14 +134,7 @@ export function kuSignalTriggers(
   }
 
   const interestByYear = new Map<number, { amount: number; interest: Set<string>; loans: Set<string> }>()
-  let dividendDebit = 0
-  let dividendCredit = 0
   for (const group of byEntry.values()) {
-    for (const line of group) {
-      if (line.account_number !== DIVIDEND_ACCOUNT) continue
-      dividendDebit += line.debit_amount
-      dividendCredit += line.credit_amount
-    }
     const loans = group.filter((l) => (OWNER_LOAN_ACCOUNTS as readonly string[]).includes(l.account_number))
     if (loans.length === 0) continue
     const interest = group.filter((l) => isOwnerLoanInterestAccount(l.account_number))
@@ -124,8 +161,7 @@ export function kuSignalTriggers(
       loan_accounts: [...bucket.loans].sort(),
     })
   }
-  // The utdelning paid out (debit), or one only decided so far (credit).
-  const dividend = roundOre(dividendDebit > 0 ? dividendDebit : dividendCredit)
+  const dividend = dividendAmount([...byEntry.values()].flat(), earlierYearDividends)
   if (dividend > 0) triggers.push({ kind: 'dividend', account_number: DIVIDEND_ACCOUNT, amount: dividend, has_register: hasRegister })
   return triggers
 }

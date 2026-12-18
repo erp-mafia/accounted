@@ -51,7 +51,7 @@ import { splitDividend, type DistributionRow } from './dividend-math'
 import { checkFreeEquity, type FreeEquityCheck } from './free-equity'
 import { isForeignHolder, kupongskattMessageSv } from './foreign-holders'
 import { dividendDecisionLines, dividendPayoutLines, isAlreadyReversed, postCapitalEntry, reverseCapitalEntry } from './postings'
-import { dropEmptyKu31Deadline, syncKu31Deadline, upsertCapitalDeadline } from './deadlines'
+import { completeCapitalDeadlines, dropEmptyKu31Deadline, ku31DeadlineKey, syncKu31Deadline, upsertCapitalDeadline } from './deadlines'
 import { ku31IncomeYear, ledgerPaymentDay } from './filing-year'
 import {
   DIVIDEND_LIABILITY_ACCOUNT,
@@ -1097,6 +1097,8 @@ export async function cancelDividend(ctx: OperationContext, input: CancelDividen
         )]
       : []
     if (dryRun) return { ok: true, dryRun: true, preview: { dividend_id: dividend.id, status: dividend.status, reversals: [], warnings: warnings.map((w) => w.message_sv) } }
+    // Withdrawn, the payout waits for its recipients again, in its own year. Read before the claim: a failed read withdraws nothing.
+    const payout = dividend.status !== 'decided' && dividend.payout_entry_id ? await ledgerPayoutEntry(ctx.supabase, ctx.companyId, dividend.payout_entry_id) : null
     const result = await ctx.supabase
       .from('dividends')
       .update({ status: 'cancelled' })
@@ -1105,7 +1107,11 @@ export async function cancelDividend(ctx: OperationContext, input: CancelDividen
       .eq('status', dividend.status)
       .select('id')
     if (!claimed(result)) return { ok: false, code: 'DIVIDEND_STATUS_INVALID' }
-    if (dividend.status !== 'decided') await syncKu31Deadline(ctx, year)
+    if (dividend.status !== 'decided') {
+      const payoutYear = payout ? ku31IncomeYear(payout.entry_date) : year
+      await syncKu31Deadline(ctx, payoutYear)
+      if (payoutYear !== year) await dropEmptyKu31Deadline(ctx, year)
+    }
     return { ok: true, data: cancelled, ...(warnings.length > 0 ? { warnings } : {}) }
   }
 
@@ -1285,31 +1291,15 @@ export async function payoutsAwaitingRecipients(
   supabase: SupabaseClient,
   companyId: string,
   year: number,
-  dividends: ReadonlyArray<MatchableDividend>,
+  dividends: ReadonlyArray<Pick<DividendRow, 'origin' | 'status' | 'decided_on' | 'total_amount' | 'payout_entry_id'>>,
 ): Promise<LedgerPayout[]> {
-  return (await matchLedgerPayouts(supabase, companyId, `${year}-01-01`, `${year}-12-31`, dividends)).awaiting
-}
-
-type MatchableDividend = Pick<DividendRow, 'origin' | 'status' | 'decided_on' | 'total_amount' | 'payout_entry_id'>
-
-/**
- * The unlinked payouts between two days, told apart: the ones still awaiting
- * their recipients, and the ones a dividend in the register pays without
- * naming them, by verifikat (the rule is payoutsAwaitingRecipients').
- */
-async function matchLedgerPayouts<D extends MatchableDividend>(
-  supabase: SupabaseClient,
-  companyId: string,
-  from: string,
-  to: string,
-  dividends: ReadonlyArray<D>,
-): Promise<{ awaiting: LedgerPayout[]; paying: Map<string, D> }> {
-  const matched = new Map<string, D>()
+  const from = `${year}-01-01`
+  const to = `${year}-12-31`
   // A record from the ledger names its own payout and no other.
   const register = dividends.filter((d) => d.status !== 'cancelled' && d.origin !== 'ledger' && d.decided_on <= to)
   const since = register.reduce((earliest, d) => (d.decided_on < earliest ? d.decided_on : earliest), from)
   const [payouts, fromEquity] = await Promise.all([unlinkedPayouts(supabase, companyId, since, to), unlinkedEquityPayouts(supabase, companyId, since, to)])
-  if (![...payouts, ...fromEquity].some((p) => p.entry_date >= from)) return { awaiting: [], paying: matched }
+  if (![...payouts, ...fromEquity].some((p) => p.entry_date >= from)) return []
   const undone = await equityOnlyEntries(supabase, companyId, payouts.map((p) => p.journal_entry_id))
   let left = [...payouts.filter((p) => !undone.has(p.journal_entry_id)), ...fromEquity].sort((a, b) => a.entry_date.localeCompare(b.entry_date))
   for (const d of register) {
@@ -1319,42 +1309,46 @@ async function matchLedgerPayouts<D extends MatchableDividend>(
     const unpaid = roundOre(Number(d.total_amount) - (own?.debit ?? 0))
     if (unpaid <= 0) continue
     const paying = payoutsPaying(candidates, unpaid)
-    for (const id of paying) matched.set(id, d)
     left = left.filter((p) => !paying.has(p.journal_entry_id))
   }
-  return { awaiting: left.filter((p) => p.entry_date >= from), paying: matched }
+  return left.filter((p) => p.entry_date >= from)
 }
 
 /**
- * The verifikat between two days that belong to a dividend whose KU31
- * inkomstår (ku31IncomeYear) is before the first of them: its late payout,
- * linked or matched by amount, and its decision when that was booked late.
- * The money moves in these years, the kontrolluppgift does not.
+ * The dividends in the register, not cancelled, whose KU31 inkomstår
+ * (ku31IncomeYear) is before `year`. What the verifikat one of them names
+ * moves on 2898 from `year` on is no dividend of these years, up to its own
+ * amount: the money left late, the kontrolluppgift did not move with it.
+ * Only the verifikat it names: one that merely has the same amount can be the
+ * next year's dividend, and a reminder too many is better than a KU31 that is
+ * never filed.
  */
-export async function earlierYearDividendEntries(supabase: SupabaseClient, companyId: string, from: string, to: string): Promise<Set<string>> {
-  const dividends = await loadDividends(supabase, companyId)
-  const isEarlier = (d: DividendRow) => d.status !== 'cancelled' && ku31IncomeYear(d.payment_date) < ku31IncomeYear(from)
-  const earlier = dividends.filter(isEarlier)
-  if (earlier.length === 0) return new Set()
-  const { paying } = await matchLedgerPayouts(supabase, companyId, from, to, dividends)
-  return new Set([
-    ...earlier.flatMap((d) => [d.decision_entry_id, d.payout_entry_id]).filter((id): id is string => Boolean(id)),
-    ...[...paying].filter(([, d]) => isEarlier(d)).map(([id]) => id),
-  ])
+export function dividendsOfEarlierYears<D extends Pick<DividendRow, 'status' | 'payment_date'>>(dividends: readonly D[], year: number): D[] {
+  return dividends.filter((d) => d.status !== 'cancelled' && ku31IncomeYear(d.payment_date) < year)
 }
 
 /**
- * Whether an inkomstår's KU31 has a dividend in it, as loadKu31Status reads
- * the year: a dividend in the register, not cancelled, whose payment_date
- * (the day it could be disposed of) lies in the year, or a payout in the
- * ledger that year still awaiting its recipients. A payout of a dividend the
- * register reports in an earlier year (decided then, paid out late) is
- * neither: the money leaving does not move the dividend to that year's KU31.
+ * Whether an inkomstår may have a dividend to report on KU31, which is what
+ * its reminder stands on: a dividend in the register, not cancelled, with its
+ * payment_date (the day it could be disposed of) in the year, or a payout in
+ * the ledger that year that the dividends of earlier years do not account for
+ * (dividendsOfEarlierYears). Stricter than payoutsAwaitingRecipients, which
+ * also gives a dividend the payouts that add up to it: a late payout nobody
+ * has linked to its dividend keeps the reminder until it is.
  */
 export async function ku31YearHasDividend(supabase: SupabaseClient, companyId: string, year: number): Promise<boolean> {
-  const dividends = await loadDividends(supabase, companyId)
-  if (dividends.some((d) => d.status !== 'cancelled' && ku31IncomeYear(d.payment_date) === year)) return true
-  return (await payoutsAwaitingRecipients(supabase, companyId, year, dividends)).length > 0
+  const dividends = (await loadDividends(supabase, companyId)).filter((d) => d.status !== 'cancelled')
+  if (dividends.some((d) => ku31IncomeYear(d.payment_date) === year)) return true
+  // Given no dividend to match, it answers every payout in the year that none names.
+  if ((await payoutsAwaitingRecipients(supabase, companyId, year, [])).length > 0) return true
+  // A dividend names each payout left. One transfer can pay an earlier year's dividend and this year's, so the earlier one accounts for its own amount only.
+  const named = new Set(dividends.flatMap((d) => [d.decision_entry_id, d.payout_entry_id]))
+  const accountedFor = new Map(dividendsOfEarlierYears(dividends, year).map((d) => [d.payout_entry_id, d.total_amount]))
+  const paidOut = new Map<string, number>()
+  for (const line of await payoutLines(supabase, companyId, { from: `${year}-01-01`, to: `${year}-12-31` })) {
+    if (named.has(line.journal_entry_id)) paidOut.set(line.journal_entry_id, roundOre((paidOut.get(line.journal_entry_id) ?? 0) + Number(line.debit_amount)))
+  }
+  return [...paidOut].some(([entryId, debit]) => debit > roundOre(accountedFor.get(entryId) ?? 0))
 }
 
 /** Who received a payout, as the aktiebok splits it: where "who received" starts. */
@@ -1410,6 +1404,8 @@ export interface LedgerDividendInput {
   decision_entry_id?: string | null
   recipients: Array<PartyRef & { amount: number; share_count?: number | null }>
   note?: string | null
+  /** KU31 for the dividend's inkomstår was filed already, as when it was decided and reported before the books moved here: no reminder of it. */
+  ku31_already_filed?: boolean | null
 }
 
 /**
@@ -1526,7 +1522,9 @@ export async function recordLedgerDividend(
   if (paidError) throw new Error(`dividends update failed: ${paidError.message}`)
   const year = ku31IncomeYear(input.paid_on)
   await syncKu31Deadline(ctx, year)
-  // A payout paid out a later year than the dividend could be drawn: the payout year's reminder, raised while the payout waited for its recipients, may now remind of nothing.
+  // Kept as done, not left out: a completed reminder is never raised again (writeSystemDeadline).
+  if (input.ku31_already_filed) await completeCapitalDeadlines(ctx, ku31DeadlineKey(year))
+  // Paid out a later year than it could be drawn: the payout year's reminder, raised while the payout waited for its recipients, may now remind of nothing.
   const payoutYear = ku31IncomeYear(payout.entry_date)
   if (payoutYear !== year) await dropEmptyKu31Deadline(ctx, payoutYear)
   return {
