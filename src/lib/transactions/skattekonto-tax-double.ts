@@ -49,6 +49,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { fetchEntryLines, type EntryLinesQuery } from '@/lib/bookkeeping/entry-lines'
 import { roundOre } from '@/lib/money'
 import { createLogger } from '@/lib/logger'
+import { dbError } from '@/lib/errors/db-error'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { daysBetweenIso } from '@/lib/dates/iso'
 import { PAYMENT_DOUBLE_WINDOW_DAYS, detectSkattekontoPaymentDouble } from '@/lib/transactions/skattekonto-payment-double'
@@ -303,12 +304,13 @@ export async function isSkattekontoTaxCandidateFor(
   try {
     const month = calendarMonthOf(bookingDate)
     if (!month) return false
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from('journal_entries')
       .select('id, entry_date, status, reverses_id, source_type, journal_entry_lines(account_number)')
       .eq('company_id', companyId)
       .eq('id', journalEntryId)
       .maybeSingle()
+    if (error) throw dbError(error, 'skattekonto candidate read')
     const entry = data as {
       entry_date?: string
       status?: string

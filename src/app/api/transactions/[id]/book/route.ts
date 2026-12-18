@@ -83,11 +83,14 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
           details: { field: 'clearing_ref', message: 'clearing_ref names no clearing booking, or the row is not money in.' },
         })
       }
-      const { data: settings } = await supabase
+      const { data: settings, error: settingsError } = await supabase
         .from('company_settings')
         .select('vat_registered')
         .eq('company_id', companyId)
         .maybeSingle()
+      // Unread settings are not unknown ones: the registration decides the
+      // clearing lines' VAT.
+      if (settingsError) return errorResponse(settingsError, log, { requestId })
       const fits = await proposed.lines(
         supabase,
         companyId,

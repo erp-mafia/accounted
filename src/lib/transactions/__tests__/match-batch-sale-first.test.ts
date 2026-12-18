@@ -129,6 +129,15 @@ describe('matchTransactionBatch: sale first (defer_invoice_booking)', () => {
     await expect((options as { settlementDate: () => Promise<string | null> }).settlementDate()).resolves.toBe('2026-05-10')
   })
 
+  it('throws when the transaction date cannot be read, so the planner refuses instead of skipping the date check', async () => {
+    const { ctx, enqueue } = setup()
+    await matchTransactionBatch(ctx, TX_ID, INPUT)
+
+    const [, , options] = mockPlanSales.mock.calls[0]!
+    enqueue({ data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } })
+    await expect((options as { settlementDate: () => Promise<string | null> }).settlementDate()).rejects.toMatchObject({ code: '57014' })
+  })
+
   it('books the sales before the samlingsverifikation and names them', async () => {
     const { ctx } = setup()
     const plan = { ok: true, required: true, invoiceId: INV_A, entry: SALE_ENTRY_A }

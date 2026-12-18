@@ -519,6 +519,7 @@ async function attachDocument(
     // What the document says (the hints the pairing was chosen on), and who
     // else already holds it: one document backs one purchase.
     const replacesPin = previousDocumentId != null && previousDocumentId !== documentId && besidePinOn == null
+    // read-error-ignored: the inbox item only fills the dry-run preview's document hints (seller, amount, date); unread, they are left empty
     const [{ data: inbox }, claims, previousStays] = await Promise.all([
       supabase
         .from('invoice_inbox_items')

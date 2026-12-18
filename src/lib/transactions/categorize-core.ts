@@ -2517,7 +2517,12 @@ export async function bulkBookMatchedInboxItems(
         skipped.push({ item_id: itemId, reason: 'error', detail: 'Bankradens underlag kunde inte läsas, så momsrutan kan inte avgöras. Försök igen.' })
         continue
       }
-      const box = reverseChargeBoxFor(await inboxItemSellerRegion(supabase, companyId, item), category, [inboxItemReading(item), ...rowSellers])
+      const region = await inboxItemSellerRegion(supabase, companyId, item)
+      if (region === 'unread') {
+        skipped.push({ item_id: itemId, reason: 'error', detail: 'Leverantören kunde inte läsas, så momsrutan kan inte avgöras. Försök igen.' })
+        continue
+      }
+      const box = reverseChargeBoxFor(region, category, [inboxItemReading(item), ...rowSellers])
       if (!box.ok) {
         skipped.push({ item_id: itemId, reason: 'reverse_charge_box_unknown', detail: box.messageSv })
         continue
@@ -2740,6 +2745,8 @@ async function representationReceiptFromUnderlag(
     const region = one.supplierId !== undefined
       ? await inboxItemSellerRegion(supabase, companyId, { extracted_data: one.reading, matched_supplier_id: one.supplierId })
       : purchaseSellerRegion(one.reading.supplier ?? null)
+    // An unread supplier card could make the bill one from abroad.
+    if (region === 'unread') return { ok: false, readError: new Error('supplier card unreadable for the representation receipt') }
     const origin = readingOrigin(one.reading, region)
     if (origin === 'foreign') return representationNotApplicable('foreign_vat')
     if (origin === 'unread') continue
@@ -2888,7 +2895,9 @@ async function inboxItemSellerById(
   if (error) return 'unread'
   if (!data) return null
   const item = data as { extracted_data?: unknown; matched_supplier_id?: string | null }
-  return { seller: inboxItemReading(item), region: await inboxItemSellerRegion(supabase, companyId, item) }
+  const region = await inboxItemSellerRegion(supabase, companyId, item)
+  if (region === 'unread') return 'unread'
+  return { seller: inboxItemReading(item), region }
 }
 
 /** What an inbox item's reading says about its seller. */
@@ -2899,21 +2908,24 @@ function inboxItemReading(item: { extracted_data?: unknown }): SellerIdentity | 
 /**
  * Where an inbox item's seller is: its reading, then a matched supplier
  * card's type (read only when the reading says nothing). The one reading
- * both the bulk booking and the single agent/API door use.
+ * both the bulk booking and the single agent/API door use. 'unread' when the
+ * supplier card could not be read: a card unread is not one that says
+ * nothing, and the region decides the reverse-charge box.
  */
 async function inboxItemSellerRegion(
   supabase: SupabaseClient,
   companyId: string,
   item: { extracted_data?: unknown; matched_supplier_id?: string | null },
-): Promise<SellerRegion | null> {
+): Promise<SellerRegion | null | 'unread'> {
   const reading = inboxItemReading(item)
   const fromReading = purchaseSellerRegion(reading)
   if (fromReading || !item.matched_supplier_id) return fromReading
-  const { data: supplier } = await supabase
+  const { data: supplier, error } = await supabase
     .from('suppliers')
     .select('supplier_type')
     .eq('id', item.matched_supplier_id)
     .eq('company_id', companyId)
     .maybeSingle()
+  if (error) return 'unread'
   return purchaseSellerRegion(reading, (supplier as { supplier_type?: string | null } | null)?.supplier_type)
 }

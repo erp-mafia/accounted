@@ -63,12 +63,17 @@ export const GET = withRouteContext('transaction.list', async (request, { supaba
   // pooling the primary's unassigned rows. See scopeTransactionsToAccount.
   let includeUnassigned = true
   if (accountNumberParam) {
-    const { data: cashAccount } = await supabase
+    const { data: cashAccount, error: cashAccountError } = await supabase
       .from('cash_accounts')
       .select('id, currency, is_primary')
       .eq('company_id', companyId)
       .eq('ledger_account', accountNumberParam)
       .maybeSingle()
+    // An unread account is not an unknown one: the list would show every
+    // account's rows as this account's.
+    if (cashAccountError) {
+      return NextResponse.json({ error: getUserErrorMessage(cashAccountError) }, { status: 500 })
+    }
     if (cashAccount) {
       cashAccountId = cashAccount.id as string
       includeUnassigned = Boolean(cashAccount.is_primary)

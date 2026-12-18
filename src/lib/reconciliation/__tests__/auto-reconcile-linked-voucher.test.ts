@@ -114,6 +114,26 @@ describe('autoReconcileTransactionForLinkedVoucher', () => {
     expect(result).toEqual({ linkedTransactionId: 'tx-1' })
   })
 
+  it('links nothing when the cash accounts cannot be read, instead of scoping the voucher to 1930', async () => {
+    const { supabase, enqueue, chains } = createQueueMockSupabase()
+    enqueue({ data: [] }, { data: [] })
+    enqueue({ data: POSTED_VOUCHER })
+    enqueue({ data: [
+      { account_number: '1930', debit_amount: 1000, credit_amount: 0 },
+      { account_number: '1510', debit_amount: 0, credit_amount: 1000 },
+    ] })
+    enqueue({ error: { code: '57014', message: 'canceling statement due to statement timeout' } }) // cash accounts
+    enqueue({ data: [{ id: 'tx-1', amount: 1000 }] })
+    enqueueManualLinkSuccess(enqueue, 1000)
+
+    const result = await autoReconcileTransactionForLinkedVoucher(
+      supabase as never, 'company-1', 'user-1', 'je-1', { invoiceId: 'inv-1' },
+    )
+
+    expect(result).toBeNull()
+    expect(transactionUpdates(chains)).toEqual([])
+  })
+
   it('skips a row booked through a bank_line link: it has no pointer, and one written here would anchor it to a second verifikat', async () => {
     const { supabase, enqueue } = createQueueMockSupabase()
     enqueue({ data: [] }, { data: [] }) // nobody holds the voucher

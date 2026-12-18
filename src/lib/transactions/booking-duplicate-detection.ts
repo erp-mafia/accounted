@@ -692,6 +692,7 @@ export async function detectBookedDuplicateTransaction(
   // still yields a usable candidate the UI can render by date/amount).
   let voucherLabel = ''
   let entryDate = best.date
+  // read-error-ignored: only the warning's voucher label and date; unread, the candidate shows by the row's date
   const { data: je } = await supabase
     .from('journal_entries')
     .select('voucher_series, voucher_number, entry_date')
@@ -857,12 +858,17 @@ export async function detectLedgerDuplicateVoucher(
   let settlementAccount: string | null =
     target.settlement_account !== undefined ? target.settlement_account?.trim() || null : null
   if (target.settlement_account === undefined && target.cash_account_id) {
-    const { data: ca } = await supabase
+    const { data: ca, error: caError } = await supabase
       .from('cash_accounts')
       .select('ledger_account')
       .eq('company_id', companyId)
       .eq('id', target.cash_account_id)
       .maybeSingle()
+    // Unread, every bank account's vouchers would count as this row's.
+    if (caError) {
+      log.warn('settlement account unreadable: no ledger duplicate warning shown', caError)
+      return null
+    }
     settlementAccount = ((ca as { ledger_account?: string } | null)?.ledger_account) ?? null
   }
 
@@ -1066,11 +1072,15 @@ export async function detectLedgerDuplicateVoucher(
   const bulkLinkedIds = [...new Set(bulkLinks.map((l) => l.transaction_id))]
   const bulkLinkedRows = new Map<string, LinkedTxRow>()
   for (const ids of chunk(bulkLinkedIds, 100)) {
-    const { data: rows } = await supabase
+    const { data: rows, error: rowsError } = await supabase
       .from('transactions')
       .select('id, date, amount, currency, cash_account_id, journal_entry_id, external_id, import_source, bank_connection_id, provider_transaction_id, bank_file_import_id, balance_after')
       .eq('company_id', companyId)
       .in('id', ids)
+    if (rowsError) {
+      log.warn('bulk-linked rows unreadable: no duplicate warning shown', rowsError)
+      return null
+    }
     for (const r of (rows ?? []) as LinkedTxRow[]) bulkLinkedRows.set(r.id, r)
   }
   // The bank row a bank_transaction verifikat was booked FROM (its source_id)
@@ -1092,11 +1102,17 @@ export async function detectLedgerDuplicateVoucher(
   ]
   const sourceRows = new Map<string, LinkedTxRow>()
   for (const ids of chunk(sourceRowIds, 100)) {
-    const { data: rows } = await supabase
+    const { data: rows, error: rowsError } = await supabase
       .from('transactions')
       .select('id, date, amount, currency, cash_account_id, journal_entry_id, external_id, import_source, bank_connection_id, provider_transaction_id, bank_file_import_id, balance_after')
       .eq('company_id', companyId)
       .in('id', ids)
+    // Unread, a verifikat booked from another row reads as a ledger-only
+    // orphan, and every same-amount row is called its duplicate (above).
+    if (rowsError) {
+      log.warn('booked-from rows unreadable: no duplicate warning shown', rowsError)
+      return null
+    }
     for (const r of (rows ?? []) as LinkedTxRow[]) sourceRows.set(r.id, r)
   }
 
@@ -1221,21 +1237,28 @@ export async function detectLedgerDuplicateVoucher(
  * The row's settlement ledger account, looked up once from its cash account
  * when the caller did not resolve it. Null when the row has no cash account
  * or the lookup finds none: the ledger scan then covers the bank range, and
- * the covering check has no account to judge and stays silent.
+ * the covering check has no account to judge and stays silent. The whole
+ * answer is null when the lookup fails: the ledger halves then warn of
+ * nothing, as on their own read errors, instead of scanning every bank
+ * account as this row's.
  */
 async function withSettlementAccount(
   supabase: SupabaseClient,
   companyId: string,
   target: BookingTarget,
-): Promise<BookingTarget> {
+): Promise<BookingTarget | null> {
   if (target.settlement_account !== undefined) return target
   if (!target.cash_account_id) return { ...target, settlement_account: null }
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from('cash_accounts')
     .select('ledger_account')
     .eq('company_id', companyId)
     .eq('id', target.cash_account_id)
     .maybeSingle()
+  if (error) {
+    log.warn('settlement account unreadable: no ledger duplicate warning shown', error)
+    return null
+  }
   return { ...target, settlement_account: (data as { ledger_account?: string | null } | null)?.ledger_account ?? null }
 }
 
@@ -1533,6 +1556,7 @@ export async function detectCoveringVoucher(
     const amountSek = roundOre(Number(target.amount))
     if (!Number.isFinite(amountSek) || amountSek === 0) return null
     const resolved = await withSettlementAccount(supabase, companyId, target)
+    if (!resolved) return null
     const account = resolved.settlement_account?.trim() || null
     if (!account || !isAccountNumber(account)) return null
     const windowEnd = coveringVoucherWindowEnd(target.date, account)
@@ -1635,7 +1659,7 @@ export async function detectBookingDuplicate(
   const sibling = startedAhead(detectBookedDuplicateTransaction(supabase, companyId, target, opts))
   // Both ledger halves judge the row on its settlement account: read it once.
   const resolved = startedAhead(withSettlementAccount(supabase, companyId, target))
-  const twin = startedAhead(resolved.then((row) => detectLedgerDuplicateVoucher(supabase, companyId, row, opts)))
-  const covering = startedAhead(resolved.then((row) => detectCoveringVoucher(supabase, companyId, row, opts)))
+  const twin = startedAhead(resolved.then((row) => (row ? detectLedgerDuplicateVoucher(supabase, companyId, row, opts) : null)))
+  const covering = startedAhead(resolved.then((row) => (row ? detectCoveringVoucher(supabase, companyId, row, opts) : null)))
   return (await sibling) ?? (await twin) ?? (await covering)
 }

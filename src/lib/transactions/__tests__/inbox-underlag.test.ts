@@ -107,6 +107,32 @@ describe('propagateUnderlagForBookedTransaction', () => {
     expect(stamps).toContainEqual([{ created_journal_entry_id: JE1 }])
   })
 
+  it('neither links nor stamps a document it could not read: it may be on another verifikat', async () => {
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    enqueue({ data: { document_id: null } }) // tx pin lookup: nothing pinned
+    enqueue({ data: [{ id: 'i1', document_id: 'doc-1' }] }) // matched items
+    enqueue({ data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } }) // the document
+    enqueue({ data: null }) // stamp update, were it made
+
+    await propagateUnderlagForBookedTransaction(supabase as unknown as SupabaseClient, COMPANY, TX1, JE1)
+
+    expect(linkToJournalEntry).not.toHaveBeenCalled()
+    expect(findCalls('invoice_inbox_items', 'update')).toEqual([])
+  })
+
+  it('anchors no pin it could not read, and goes on with the matched items', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } }) // tx pin lookup
+    enqueue({ data: [{ id: 'i1', document_id: 'doc-1' }] }) // matched items
+    enqueue({ data: { journal_entry_id: null } })
+    enqueue({ data: null })
+
+    await propagateUnderlagForBookedTransaction(supabase as unknown as SupabaseClient, COMPANY, TX1, JE1)
+
+    expect(linkToJournalEntry).toHaveBeenCalledTimes(1)
+    expect(linkToJournalEntry).toHaveBeenCalledWith(expect.anything(), COMPANY, 'doc-1', JE1, expect.anything())
+  })
+
   it('skips the document write when it already points at the verifikat', async () => {
     const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
     enqueue({ data: { document_id: null } }) // tx pin lookup: nothing pinned

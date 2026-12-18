@@ -678,12 +678,17 @@ export async function linkTransactionToJournalEntry(
     // it is re-read on this transition only. Same-currency only (guarded
     // above), so the applied amount is in the invoice currency.
     if (newStatus === 'paid') {
-      const { data: committedInvoice } = await supabase
+      const { data: committedInvoice, error: committedError } = await supabase
         .from('invoices')
         .select('*')
         .eq('id', invoiceId)
         .eq('company_id', companyId)
         .maybeSingle()
+      // The link has committed, so invoice.paid still goes out, on the narrow
+      // row; said, since a subscriber may miss a column it needs.
+      if (committedError) {
+        log.warn('committed invoice re-read failed; invoice.paid carries the narrow row', { invoiceId, error: committedError.message })
+      }
       await emitInvoicePaidIfSettled({
         newStatus,
         invoice: (committedInvoice as Invoice | null) ?? settledInvoice,

@@ -354,6 +354,7 @@ async function attachEntries(
   if (ids.length === 0) return
   const byId = new Map<string, NonNullable<ReconciliationItem['linked_entry']>>()
   for (let i = 0; i < ids.length; i += 200) {
+    // read-error-ignored: only the label, text and date of a linked or proposed verifikat; unread, the item keeps its fallback
     const { data } = await supabase
       .from('journal_entries')
       .select('id, entry_date, voucher_series, voucher_number, description')
@@ -483,6 +484,7 @@ async function applyLedgerSettlements(
   }
   const unlabelled = [...new Set([...resolved.groups.values()].flat().map((m) => m.journal_entry_id))].filter((id) => !labels.has(id))
   for (let i = 0; i < unlabelled.length; i += 200) {
+    // read-error-ignored: only the label and date of a settlement's other verifikat; unread, the counterpart shows without them
     const { data } = await supabase
       .from('journal_entries')
       .select('id, entry_date, voucher_series, voucher_number')
