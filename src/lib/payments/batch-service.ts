@@ -425,7 +425,7 @@ export async function previewSupplierPaymentBatch(
   // execution date the bank rejects as passed.
   const today = todayIsoStockholm()
 
-  const [{ data: invoices }, activeBatchIdByInvoice, debtorResolution, inBankPayment, attestBlocked, atProvider] = await Promise.all([
+  const [{ data: invoices, error: invoicesError }, activeBatchIdByInvoice, debtorResolution, inBankPayment, attestBlocked, atProvider] = await Promise.all([
     supabase
       .from('supplier_invoices')
       .select(INVOICE_SELECT)
@@ -437,6 +437,8 @@ export async function previewSupplierPaymentBatch(
     PAYMENT_ATTEST_GATE.blockedInvoiceIds(supabase, companyId, input.ids),
     loadOpenProviderHandoffs(supabase, companyId, input.ids),
   ])
+  // Unread, every invoice would show as not found.
+  if (invoicesError) throw dbError(invoicesError)
 
   const rows = (invoices ?? []) as unknown as InvoiceRow[]
   const byId = new Map(rows.map((row) => [row.id, row]))
@@ -619,7 +621,7 @@ export async function planSupplierPaymentBatch(
   }
   const { debtor, format } = debtorResolution
 
-  const [{ data: invoices }, activeBatchIdByInvoice, inBankPayment, attestBlocked, atProvider] = await Promise.all([
+  const [{ data: invoices, error: invoicesError }, activeBatchIdByInvoice, inBankPayment, attestBlocked, atProvider] = await Promise.all([
     supabase
       .from('supplier_invoices')
       .select(INVOICE_SELECT)
@@ -630,6 +632,7 @@ export async function planSupplierPaymentBatch(
     PAYMENT_ATTEST_GATE.blockedInvoiceIds(supabase, companyId, ids),
     loadOpenProviderHandoffs(supabase, companyId, ids),
   ])
+  if (invoicesError) throw dbError(invoicesError)
   const rows = (invoices ?? []) as unknown as InvoiceRow[]
   const byId = new Map(rows.map((row) => [row.id, row]))
   const [payeeHolds, companyAttests] = await Promise.all([

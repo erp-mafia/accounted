@@ -78,6 +78,18 @@ beforeEach(() => {
   mockCheckPeriodLock.mockResolvedValue({ locked: false, fiscal_period_id: 'fp-1' })
 })
 
+describe('the Bokför step stops on a failed read of the invoice', () => {
+  it('answers SI_BOOK_FAILED, not "not found", and posts nothing', async () => {
+    db.enqueue({ data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } })
+
+    const outcome = await bookSupplierInvoice(ctx(), SI)
+
+    expect(outcome).toMatchObject({ ok: false, code: 'SI_BOOK_FAILED', error: { code: '57014' } })
+    expect(vi.mocked(createJournalEntry)).not.toHaveBeenCalled()
+    expect(db.calls.filter((c) => WRITES.has(c.method))).toEqual([])
+  })
+})
+
 describe('the Bokför step refuses a supplier invoice without rows', () => {
   it('refuses the booking with SI_BOOK_NO_ROWS and never reaches the engine', async () => {
     bookStepReads([])

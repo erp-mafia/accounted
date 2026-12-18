@@ -131,6 +131,7 @@ export interface AttestLinkPageData {
 
 /** What the page under /attest/<token> shows: the invoice, who registered it, where the attest stands. */
 export async function describeAttestLink(service: SupabaseClient, link: AttestLinkRow, log: Logger): Promise<AttestLinkPageData> {
+  // read-error-ignored: the company's name on the page only; unread, a neutral name stands in
   const [{ data: invoiceRow, error: invoiceError }, { data: companyRow }] = await Promise.all([
     service
       .from('supplier_invoices')
@@ -215,15 +216,17 @@ export async function attestInvoiceDocumentResponse(
   log: Logger,
   requestId: string,
 ): Promise<Response> {
-  const { data: invoice } = await service.from('supplier_invoices').select('document_id').eq('company_id', companyId).eq('id', invoiceId).maybeSingle()
+  const { data: invoice, error: invoiceError } = await service.from('supplier_invoices').select('document_id').eq('company_id', companyId).eq('id', invoiceId).maybeSingle()
+  if (invoiceError) return errorResponseFromCode('INTERNAL_ERROR', log, { requestId, reason: 'attest link invoice not readable' })
   const documentId = (invoice as { document_id: string | null } | null)?.document_id
   if (!documentId) return errorResponseFromCode('NOT_FOUND', log, { requestId, reason: 'attest link invoice without a document' })
-  const { data: doc } = await service
+  const { data: doc, error: docError } = await service
     .from('document_attachments')
     .select('id, file_name, mime_type, storage_path')
     .eq('company_id', companyId)
     .eq('id', documentId)
     .maybeSingle()
+  if (docError) return errorResponseFromCode('INTERNAL_ERROR', log, { requestId, reason: 'attest link document not readable' })
   const row = doc as { file_name: string; mime_type: string | null; storage_path: string } | null
   if (!row) return errorResponseFromCode('NOT_FOUND', log, { requestId, reason: 'attest link document missing' })
   // Only a key inside the invoice's company is read (storage-key.ts).

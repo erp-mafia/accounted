@@ -1795,3 +1795,31 @@ describe('renderSupplierPaymentBatchFile', () => {
     expect(after.content).toContain('<Cd>CUST</Cd>')
   })
 })
+
+describe('a failed read of the invoices', () => {
+  const TIMEOUT = { message: 'canceling statement due to statement timeout', code: '57014' }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    eventBus.clear()
+  })
+
+  it('throws from the preview instead of showing every invoice as not found', async () => {
+    const mock = createQueuedMockSupabase()
+    mock.enqueueMany([{ data: null, error: TIMEOUT }, { data: [] }, { data: companyRow }, { data: settingsRow }])
+
+    await expect(
+      previewSupplierPaymentBatch(mock.supabase as unknown as SupabaseClient, COMPANY_ID, { ids: ['inv-1'] }),
+    ).rejects.toMatchObject({ code: '57014' })
+  })
+
+  it('throws from the create before the RPC instead of refusing the invoices as not found', async () => {
+    const mock = createQueuedMockSupabase()
+    mock.enqueueMany([{ data: companyRow }, { data: settingsRow }, { data: null, error: TIMEOUT }, { data: [] }, { data: [] }])
+
+    await expect(
+      createSupplierPaymentBatch(mock.supabase as unknown as SupabaseClient, COMPANY_ID, USER_ID, { items: [{ supplier_invoice_id: 'inv-1' }] }),
+    ).rejects.toMatchObject({ code: '57014' })
+    expect(mock.supabase.rpc).not.toHaveBeenCalled()
+  })
+})

@@ -338,7 +338,7 @@ export async function cancelForClosedInvoice(
 ): Promise<'cancelled' | 'released' | 'held' | 'retry' | 'moved'> {
   const paymentId = order.provider_payment_id
   if (!paymentId || order.status !== 'submitted') return 'moved'
-  const { data: current } = await writer
+  const { data: current, error: currentError } = await writer
     .from('payment_orders')
     .select('id')
     .eq('id', order.id)
@@ -346,6 +346,8 @@ export async function cancelForClosedInvoice(
     .eq('status', 'submitted')
     .eq('provider_payment_id', paymentId)
     .maybeSingle()
+  // Unread is not "moved": nothing was asked of the bank, so the next run asks again.
+  if (currentError) return 'retry'
   if (!current) return 'moved'
   const { answer, error } = await askBankToCancel(provider, party, order, actor.log)
   if (!answer && providerWriteOutcome(error) === 'not_sent') return 'retry'

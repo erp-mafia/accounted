@@ -201,6 +201,34 @@ describe('createSupplierInvoice dry run', () => {
     expectNothingWritten()
   })
 
+  describe('a failed read on the privately paid path stops before an ankomstnummer is drawn', () => {
+    const timeout = { message: 'canceling statement due to statement timeout', code: '57014' }
+
+    it('the entity type (it picks the owner account) unread is SI_CREATE_FAILED with the error', async () => {
+      setTable('company_settings', { data: { accounting_method: 'accrual' } })
+      setTable('companies', { data: null, error: timeout })
+
+      const result = await createSupplierInvoice(ctx(), body({ paid_with_private_funds: true }))
+
+      expect(result).toMatchObject({ ok: false, code: 'SI_CREATE_FAILED', error: { code: '57014' }, details: { step: 'entity_type' } })
+      expectNothingWritten()
+    })
+
+    it('the employee unread is SI_CREATE_FAILED, never EMPLOYEE_NOT_FOUND', async () => {
+      setTable('company_settings', { data: { accounting_method: 'accrual' } })
+      setTable('companies', { data: { entity_type: 'aktiebolag' } })
+      setTable('employees', { data: null, error: timeout })
+
+      const result = await createSupplierInvoice(
+        ctx(),
+        body({ paid_with_private_funds: true, employee_id: '660e8400-e29b-41d4-a716-446655440000' } as Partial<CreateSupplierInvoiceInput>),
+      )
+
+      expect(result).toMatchObject({ ok: false, code: 'SI_CREATE_FAILED', error: { code: '57014' }, details: { step: 'employee' } })
+      expectNothingWritten()
+    })
+  })
+
   // #73: ML 2023:200 7 kap. 26 och 40 §§ put an EU goods acquisition's
   // reverse-charge moms in the invoice's period whatever the method.
   describe('an EU goods acquisition under kontantmetoden', () => {

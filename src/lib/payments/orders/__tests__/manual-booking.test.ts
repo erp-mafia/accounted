@@ -106,3 +106,19 @@ describe('manualPaymentBookingNote', () => {
     expect(manualPaymentBookingNote({ payee_name: 'Utdelning Bo', reference: 'Utdelning 2026' })).toBe('Betalning till Utdelning Bo: Utdelning 2026')
   })
 })
+
+describe('bookManualOrderDebit: a failed read', () => {
+  const TIMEOUT = { message: 'canceling statement due to statement timeout', code: '57014' }
+
+  it('books nothing when the order cannot be read, and says the booking failed, not that the order is not manual', async () => {
+    db.setTable('payment_orders', { data: null, error: TIMEOUT })
+    expect(await book()).toEqual({ ok: false, reason: 'booking_failed' })
+    expect(categorize).not.toHaveBeenCalled()
+  })
+
+  it('books nothing when the debit cannot be read, and says the booking failed, not that the row is not open', async () => {
+    db.setTable('transactions', { data: null, error: TIMEOUT })
+    expect(await book()).toEqual({ ok: false, reason: 'booking_failed' })
+    expect(categorize).not.toHaveBeenCalled()
+  })
+})
