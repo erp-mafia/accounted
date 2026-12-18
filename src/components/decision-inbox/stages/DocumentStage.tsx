@@ -7,30 +7,30 @@ import { Button } from '@/components/ui/button'
 import { FocusStage, type FinePrintOpen } from '@/components/inkorg/FocusStage'
 import { companionOf } from '@/lib/inkorg/items'
 import { inboxItemHref } from '@/lib/inkorg/flag'
-import type { PaneContext } from '../pane-context'
-import { PaneActions } from '../pane-parts'
+import type { StageContext } from '../stage-context'
 
 /**
- * A document, opened as Inkommande opens it (FocusStage): the one question
- * with its evidence, "Det här vet vi", where it will be booked, the answers
- * and the document under them, its answers through the focus view's own
- * doors (useFocusActions: one click held for Ångra, the voucher guard, Jag
- * betalar i banken). Where Inkommande is still the Underlag workspace for the
- * company, the row leads there.
+ * A document, opened exactly as Inkommande opens it (FocusStage): the
+ * document on the left, the one question with its evidence, "Det här vet
+ * vi", where it will be booked and the answers on the right, through the
+ * focus view's own doors (useFocusActions: one click held for Ångra, the
+ * voucher guard, Jag betalar i banken). Where Inkommande is still the
+ * Underlag workspace for the company, the row leads there.
  */
-export default function DocumentPane({ inboxItemId, ctx }: { inboxItemId: string; ctx: PaneContext }) {
+export default function DocumentStage({ inboxItemId, ctx }: { inboxItemId: string; ctx: StageContext }) {
   const t = useTranslations('decision_inbox')
   const [finePrint, setFinePrint] = useState<FinePrintOpen>({ booking: false, fields: false })
   const item = ctx.items.get(inboxItemId)
   const focus = ctx.focusActions
 
-  if (!ctx.documentsInPane || !item) {
+  if (!ctx.documentsOnDesk || !item) {
     return (
-      <PaneActions note={item ? null : <p className="text-[13px] text-muted-foreground">{t('row_gone')}</p>}>
+      <div className="space-y-3">
+        {!item && <p className="text-[13px] text-muted-foreground">{t('row_gone')}</p>}
         <Button asChild>
-          <Link href={inboxItemHref(inboxItemId, ctx.documentsInPane)}>{t('open_in_incoming')}</Link>
+          <Link href={inboxItemHref(inboxItemId, ctx.documentsOnDesk)}>{t('open_in_incoming')}</Link>
         </Button>
-      </PaneActions>
+      </div>
     )
   }
 
@@ -50,7 +50,6 @@ export default function DocumentPane({ inboxItemId, ctx }: { inboxItemId: string
       onBook={(body, registersOnly) => focus.bookInOneClick(item, body, registersOnly)}
       canWrite={ctx.canWrite}
       openEditor={focus.editorRequest?.itemId === item.id ? focus.editorRequest.nonce : null}
-      stacked
     />
   )
 }

@@ -93,14 +93,14 @@ describe('with the decision inbox switched on', () => {
   it('/att-gora shows the inbox, with documents in its pane where Inkommande is the new page', async () => {
     const shown = await answer(DecisionInboxRoute)
     expect('shown' in shown && shown.shown).toBe(DecisionInbox)
-    expect('props' in shown && shown.props).toMatchObject({ documentsInPane: true, startable: { supplierInvoices: true }, ownerAccount: null })
+    expect('props' in shown && shown.props).toMatchObject({ documentsOnDesk: true, startable: { supplierInvoices: true }, ownerAccount: null })
     expect(reads.readInkorgFocusCompany).toHaveBeenCalledTimes(1)
   })
 
   it('/att-gora leads a document to the old inbox where Inkommande is still the workspace, and reads no focus facts', async () => {
     reads.whyNotNewInbox.mockResolvedValue('outside_rollout')
     const shown = await answer(DecisionInboxRoute)
-    expect('props' in shown && shown.props).toMatchObject({ documentsInPane: false })
+    expect('props' in shown && shown.props).toMatchObject({ documentsOnDesk: false })
     expect(reads.readInkorgFocusCompany).not.toHaveBeenCalled()
   })
 

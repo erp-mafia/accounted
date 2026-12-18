@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { ToBookRow } from '@/lib/bookkeeping/to-book'
 import type { FocusKeyInput } from '@/lib/inkorg/focus'
-import { inboxKeyAction, paneOf, rowInboxItemId, rowKeyOfItem, rowKeys, rowsByKey, withoutItems } from '../decision-inbox'
+import { inboxKeyAction, stageOf, rowInboxItemId, rowKeyOfItem, rowKeys, rowsByKey, withoutItems } from '../decision-inbox'
 import type { NextStepList, NextStepPlace, NextStepRow, NextStepSubject } from '../next-step-list'
 
 function toBookRow(overrides: Partial<ToBookRow> = {}): ToBookRow {
@@ -40,59 +40,59 @@ function row(key: string, place: NextStepPlace, subject: NextStepSubject, overri
 
 const KEYS: Omit<FocusKeyInput, 'key'> = { targetIsEditable: false, overlayOpen: false }
 
-describe('the pane a row opens in', () => {
+describe('the stage a row opens on', () => {
   it("opens a document as Inkommande opens it, and one still being read too", () => {
     const doc = toBookRow({ key: 'doc:i-1', kind: 'document', transactionId: null, inboxItemId: 'i-1', underlag: 'document' })
-    expect(paneOf(row('doc:i-1', 'bokfor', { kind: 'to_book', row: doc }))).toEqual({ kind: 'document', inboxItemId: 'i-1' })
-    expect(paneOf(row('reading:i-2', 'pa_vag', { kind: 'reading', inboxItemId: 'i-2' }))).toEqual({ kind: 'document', inboxItemId: 'i-2' })
+    expect(stageOf(row('doc:i-1', 'bokfor', { kind: 'to_book', row: doc }))).toEqual({ kind: 'document', inboxItemId: 'i-1' })
+    expect(stageOf(row('reading:i-2', 'pa_vag', { kind: 'reading', inboxItemId: 'i-2' }))).toEqual({ kind: 'document', inboxItemId: 'i-2' })
   })
 
   it('opens a bank row whose found document is decided in Inkommande (a supplier invoice) on that document', () => {
     const bank = toBookRow({ underlag: 'found', foundKind: 'supplier_invoice', inboxItemId: 'i-9' })
-    expect(paneOf(row('tx:t-1', 'koppla', { kind: 'to_book', row: bank }))).toEqual({ kind: 'document', inboxItemId: 'i-9' })
+    expect(stageOf(row('tx:t-1', 'koppla', { kind: 'to_book', row: bank }))).toEqual({ kind: 'document', inboxItemId: 'i-9' })
   })
 
   it('opens a bank row on its door: the booking screen, the existing-verifikat matcher, Bankrader, the salary run', () => {
     const plain = toBookRow({ underlag: 'attached' })
-    expect(paneOf(row('tx:t-1', 'bokfor', { kind: 'to_book', row: plain }))).toEqual({ kind: 'bank', row: plain, door: 'screen' })
+    expect(stageOf(row('tx:t-1', 'bokfor', { kind: 'to_book', row: plain }))).toEqual({ kind: 'bank', row: plain, door: 'screen' })
     const voucher = toBookRow({ suggestion: { kind: 'voucher', journalEntryId: 'je-1', voucher: 'A12' } })
-    expect(paneOf(row('tx:t-1', 'koppla', { kind: 'to_book', row: voucher }))).toMatchObject({ kind: 'bank', door: 'match_voucher' })
+    expect(stageOf(row('tx:t-1', 'koppla', { kind: 'to_book', row: voucher }))).toMatchObject({ kind: 'bank', door: 'match_voucher' })
     const invoice = toBookRow({ suggestion: { kind: 'invoice', number: '1042' } })
-    expect(paneOf(row('tx:t-1', 'koppla', { kind: 'to_book', row: invoice }))).toMatchObject({ kind: 'bank', door: 'bank_rows' })
+    expect(stageOf(row('tx:t-1', 'koppla', { kind: 'to_book', row: invoice }))).toMatchObject({ kind: 'bank', door: 'bank_rows' })
     const salary = toBookRow({ suggestion: { kind: 'salary_to_book', href: '/salary/run-1', period: '2026-11' } })
-    expect(paneOf(row('tx:t-1', 'bokfor', { kind: 'to_book', row: salary }))).toMatchObject({ kind: 'bank', door: 'salary_run' })
+    expect(stageOf(row('tx:t-1', 'bokfor', { kind: 'to_book', row: salary }))).toMatchObject({ kind: 'bank', door: 'salary_run' })
   })
 
   it("opens a purchase under Hitta as Saknar underlag opens it, and the same bank row under Bokför on the booking screen", () => {
     const missing = toBookRow({ underlag: 'missing' })
-    expect(paneOf(row('tx:t-1', 'hitta', { kind: 'to_book', row: missing }))).toEqual({ kind: 'missing', transactionId: 't-1' })
-    expect(paneOf(row('tx:t-1', 'bokfor', { kind: 'to_book', row: missing }))).toMatchObject({ kind: 'bank', door: 'screen' })
+    expect(stageOf(row('tx:t-1', 'hitta', { kind: 'to_book', row: missing }))).toEqual({ kind: 'missing', transactionId: 't-1' })
+    expect(stageOf(row('tx:t-1', 'bokfor', { kind: 'to_book', row: missing }))).toMatchObject({ kind: 'bank', door: 'screen' })
   })
 
   it('opens a skattekonto event in its own booking, and nothing for one without its id', () => {
     const skv = toBookRow({ key: 'skv:s-1', kind: 'skattekonto', transactionId: null, skattekontoId: 's-1', underlag: 'skatteverket' })
-    expect(paneOf(row('skv:s-1', 'bokfor', { kind: 'to_book', row: skv }))).toEqual({ kind: 'skattekonto', skattekontoId: 's-1' })
-    expect(paneOf(row('skv:s-2', 'bokfor', { kind: 'to_book', row: { ...skv, skattekontoId: null } }))).toBeNull()
+    expect(stageOf(row('skv:s-1', 'bokfor', { kind: 'to_book', row: skv }))).toEqual({ kind: 'skattekonto', skattekontoId: 's-1' })
+    expect(stageOf(row('skv:s-2', 'bokfor', { kind: 'to_book', row: { ...skv, skattekontoId: null } }))).toBeNull()
   })
 
   it('opens a supplier invoice to pay, or on the verifikat that already books its payment', () => {
-    expect(paneOf(row('si:s-1', 'betala', { kind: 'supplier_invoice', supplierInvoiceId: 's-1' }))).toEqual({
+    expect(stageOf(row('si:s-1', 'betala', { kind: 'supplier_invoice', supplierInvoiceId: 's-1' }))).toEqual({
       kind: 'supplier_invoice',
       supplierInvoiceId: 's-1',
       bookedVerifikat: null,
     })
     const booked = { journalEntryId: 'je-1', voucher: 'A123' }
-    expect(paneOf(row('si:s-1', 'koppla', { kind: 'supplier_invoice', supplierInvoiceId: 's-1', bookedVerifikat: booked }))).toEqual({
+    expect(stageOf(row('si:s-1', 'koppla', { kind: 'supplier_invoice', supplierInvoiceId: 's-1', bookedVerifikat: booked }))).toEqual({
       kind: 'supplier_invoice',
       supplierInvoiceId: 's-1',
       bookedVerifikat: booked,
     })
   })
 
-  it('opens a question, a proposal and a letter to handle in their own panes', () => {
-    expect(paneOf(row('q:q-1', 'svara', { kind: 'question', questionId: 'q-1' }))).toEqual({ kind: 'question', questionId: 'q-1' })
-    expect(paneOf(row('op:o-1', 'godkann', { kind: 'proposal', operationId: 'o-1' }))).toEqual({ kind: 'proposal', operationId: 'o-1' })
-    expect(paneOf(row('task:i-3', 'hantera', { kind: 'task', inboxItemId: 'i-3', documentId: 'd-3' }))).toEqual({
+  it('opens a question, a proposal and a letter to handle on their own stages', () => {
+    expect(stageOf(row('q:q-1', 'svara', { kind: 'question', questionId: 'q-1' }))).toEqual({ kind: 'question', questionId: 'q-1' })
+    expect(stageOf(row('op:o-1', 'godkann', { kind: 'proposal', operationId: 'o-1' }))).toEqual({ kind: 'proposal', operationId: 'o-1' })
+    expect(stageOf(row('task:i-3', 'hantera', { kind: 'task', inboxItemId: 'i-3', documentId: 'd-3' }))).toEqual({
       kind: 'task',
       inboxItemId: 'i-3',
       documentId: 'd-3',
@@ -119,22 +119,22 @@ describe('the order the keys step through', () => {
   })
 })
 
-describe('the keys', () => {
-  it('J and the down arrow step on, K and the up arrow back, Esc closes', () => {
+describe("the list's keys", () => {
+  it('J and the down arrow move to the next row, K and the up arrow to the one before', () => {
     expect(inboxKeyAction({ ...KEYS, key: 'j' })).toBe('next')
     expect(inboxKeyAction({ ...KEYS, key: 'ArrowDown' })).toBe('next')
     expect(inboxKeyAction({ ...KEYS, key: 'k' })).toBe('previous')
     expect(inboxKeyAction({ ...KEYS, key: 'ArrowUp' })).toBe('previous')
-    expect(inboxKeyAction({ ...KEYS, key: 'Escape' })).toBe('close')
   })
 
-  it('leaves Enter to the row in focus and the left and right arrows to the pane', () => {
+  it("leave Enter to the row in focus, and Esc and the left and right arrows to an open row", () => {
     expect(inboxKeyAction({ ...KEYS, key: 'Enter' })).toBeNull()
+    expect(inboxKeyAction({ ...KEYS, key: 'Escape' })).toBeNull()
     expect(inboxKeyAction({ ...KEYS, key: 'ArrowLeft' })).toBeNull()
     expect(inboxKeyAction({ ...KEYS, key: 'ArrowRight' })).toBeNull()
   })
 
-  it('does nothing while typing, under a dialog or with a modifier held', () => {
+  it('do nothing while typing, under a dialog or with a modifier held', () => {
     expect(inboxKeyAction({ key: 'j', targetIsEditable: true, overlayOpen: false })).toBeNull()
     expect(inboxKeyAction({ key: 'j', targetIsEditable: false, overlayOpen: true })).toBeNull()
     expect(inboxKeyAction({ ...KEYS, key: 'k', metaKey: true })).toBeNull()

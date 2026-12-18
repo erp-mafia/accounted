@@ -12,6 +12,7 @@ import { PageHeader } from '@/components/ui/page-header'
 import { TableSkeleton } from '@/components/ui/table-skeleton'
 import { useNavClickTo } from '@/components/dashboard/nav-click'
 import { PROPOSALS_READ, useNextStepRows } from '@/components/bookkeeping/use-next-step-rows'
+import type { FocusMotion } from '@/components/inkorg/InkorgFocus'
 import { useFocusActions } from '@/components/inkorg/use-focus-actions'
 import { usePreviousSystemRowsNotice } from '@/components/transactions/PreviousSystemRowsNotice'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
@@ -19,53 +20,25 @@ import { isEditableTarget, isOverlayBlocking } from '@/lib/hooks/detail-pager-gu
 import { refreshWorklistBadges } from '@/lib/hooks/use-worklist-badges'
 import type { InkorgStartable } from '@/lib/inkorg/decision'
 import { INKORG_HREF, LEGACY_INBOX_HREF } from '@/lib/inkorg/flag'
-import { focusAfterChange, focusPosition, neighbour } from '@/lib/inkorg/focus'
+import { focusAfterChange, focusKeyAction, neighbour } from '@/lib/inkorg/focus'
 import type { InkorgPaymentAccount } from '@/lib/inkorg/payment-accounts'
 import { IGNORED_ROWS_HREF } from '@/lib/transactions/history-filter'
 import type { ReadyMatch } from '@/lib/transactions/ready-matches'
-import {
-  inboxKeyAction,
-  paneOf,
-  rowKeyOfItem,
-  rowKeys,
-  rowsByKey,
-  withoutItems,
-  type DecisionPane as Pane,
-} from '@/lib/worklist/decision-inbox'
+import { inboxKeyAction, rowKeyOfItem, rowKeys, rowsByKey, withoutItems, type DecisionStage } from '@/lib/worklist/decision-inbox'
 import { DECISION_INBOX_PATH, DECISION_INBOX_ROW_PARAM, decisionInboxHref, parseRowKey, proposalReviewHref } from '@/lib/worklist/decision-inbox-address'
-import { exactTransactionIds } from '@/lib/worklist/next-step-list'
-import { cn } from '@/lib/utils'
+import { exactTransactionIds, type NextStepRow } from '@/lib/worklist/next-step-list'
 import { DecisionList, rowElementId } from './DecisionList'
-import type { PaneContext } from './pane-context'
+import type { StageContext } from './stage-context'
 import { useRowActions } from './use-row-actions'
 
-// The pane and what it opens load once a row is opened: the list is the first view.
-const DecisionPane = dynamic(() => import('./DecisionPane').then((mod) => mod.DecisionPane), { ssr: false })
+// The focus view and what it opens load once a row is opened: the list is the first view.
+const DecisionFocus = dynamic(() => import('./DecisionFocus'), { ssr: false })
 const ReadyMatchesDialog = dynamic(() => import('@/components/bookkeeping/ReadyMatchesDialog').then((mod) => mod.ReadyMatchesDialog))
-
-/** From this width of the page itself (never the window's) the open row sits beside the list. */
-const BESIDE_MIN_PX = 768
 
 /** Back to the top of the content: the panel scrolls on desktop, the window on a phone. */
 function scrollContentTop() {
   document.getElementById('main-content')?.scrollTo({ top: 0 })
   window.scrollTo({ top: 0 })
-}
-
-/** Whether the page is wide enough for the pane beside the list, kept in step with its width. */
-function useBeside(): [(el: HTMLDivElement | null) => void, boolean] {
-  const [el, setEl] = useState<HTMLDivElement | null>(null)
-  const [beside, setBeside] = useState(false)
-  useEffect(() => {
-    if (!el) return
-    const update = () => setBeside(el.getBoundingClientRect().width >= BESIDE_MIN_PX)
-    update()
-    if (typeof ResizeObserver === 'undefined') return
-    const observer = new ResizeObserver(update)
-    observer.observe(el)
-    return () => observer.disconnect()
-  }, [el])
-  return [setEl, beside]
 }
 
 /** The row whose button has the focus, by its key. */
@@ -74,13 +47,16 @@ function focusedRowKey(): string | null {
   return active instanceof HTMLElement ? (active.dataset.inboxRow ?? null) : null
 }
 
+/** The row's button takes the focus, scrolled into view. */
 function focusRow(key: string) {
-  document.getElementById(rowElementId(key))?.focus({ preventScroll: false })
+  const button = document.getElementById(rowElementId(key))
+  button?.focus({ preventScroll: true })
+  button?.scrollIntoView({ block: 'nearest' })
 }
 
 interface DecisionInboxProps {
-  /** Inkommande is the new page for the company: a document opens in the pane as it opens there. */
-  documentsInPane: boolean
+  /** Inkommande is the new page for the company: a document opens here as it opens there. */
+  documentsOnDesk: boolean
   /** The question list is switched on: its open questions are rows under Svara. */
   questionsEnabled: boolean
   startable?: InkorgStartable
@@ -91,12 +67,13 @@ interface DecisionInboxProps {
 /**
  * Inkorg, the decision inbox (lib/worklist/decision-inbox.ts): every
  * decision that waits for the person, from every source, one row per affär
- * under the verb of its next step, worked down like a mail inbox. A row opens
- * beside the list (on a phone in its place, with the way back), in the pane
- * of its kind, which decides it through the doors its own page uses; a row
- * that is decided leaves the list and the next one opens. Wide, the first row
- * opens by itself. J and K (or the arrows) step, Esc closes the row, Enter
- * opens the row in focus.
+ * under the verb of its next step, worked down like a mail inbox. Opening a
+ * row puts it in focus in place of the list, as Inkommande opens an item
+ * (InkorgFocus on the desk, FocusDesk): the thing itself on the left, the
+ * decision on the right, made through the doors its own page uses. A row that
+ * is decided leaves the list and the next one opens; back (or Esc) returns to
+ * the list at the row. In the list J and K (or the arrows) move between rows
+ * and Enter opens one; in focus J and K step, Esc goes back.
  *
  * The open row is in the address (?rad=), so a link to one proposal opens it
  * here (/pending/[id] leads here); a proposal or question the list no longer
@@ -111,7 +88,7 @@ export function DecisionInbox(props: DecisionInboxProps) {
   )
 }
 
-function DecisionInboxInner({ documentsInPane, questionsEnabled, startable, ownerAccount = null, paymentAccounts }: DecisionInboxProps) {
+function DecisionInboxInner({ documentsOnDesk, questionsEnabled, startable, ownerAccount = null, paymentAccounts }: DecisionInboxProps) {
   const t = useTranslations('decision_inbox')
   const tGroups = useTranslations('att_gora_list')
   const router = useRouter()
@@ -119,13 +96,12 @@ function DecisionInboxInner({ documentsInPane, questionsEnabled, startable, owne
   const { canWrite } = useCanWrite()
   const read = useNextStepRows({ questionsEnabled })
   const { toBook, proposalCount, loading, failed, retry } = read
-  const inboxBase = documentsInPane ? INKORG_HREF : LEGACY_INBOX_HREF
+  const inboxBase = documentsOnDesk ? INKORG_HREF : LEGACY_INBOX_HREF
   const items = useMemo(() => new Map(toBook.inboxItems.map((item) => [item.id, item])), [toBook.inboxItems])
-  const [rootRef, beside] = useBeside()
 
   // What a decision touches is read again, by the kind of row decided; the menu's counts follow.
-  const refreshFor = async (kind: Pane['kind']) => {
-    const reads: Record<Pane['kind'], Array<() => Promise<unknown>>> = {
+  const refreshFor = async (kind: DecisionStage['kind']) => {
+    const reads: Record<DecisionStage['kind'], Array<() => Promise<unknown>>> = {
       document: [toBook.refreshDocuments, toBook.refreshBankRows, read.refreshSupplierInvoices, read.refreshProposals],
       missing: [toBook.refreshBankRows, toBook.refreshDocuments, read.refreshPurchases],
       bank: [toBook.refreshBankRows, toBook.refreshDocuments, read.refreshPurchases],
@@ -138,14 +114,15 @@ function DecisionInboxInner({ documentsInPane, questionsEnabled, startable, owne
     await Promise.all(reads[kind].map((readAgain) => readAgain()))
     refreshWorklistBadges()
   }
-  // The panes hold on to `handled` across renders (a timer, a dialog): one function that calls the newest reads.
+  // The stages hold on to `handled` across renders (a timer, a dialog): one function that calls the newest reads.
   const refreshRef = useRef(refreshFor)
   useEffect(() => {
     refreshRef.current = refreshFor
   })
-  const handled = useCallback((kind: Pane['kind']) => refreshRef.current(kind), [])
+  const handled = useCallback((kind: DecisionStage['kind']) => refreshRef.current(kind), [])
 
   const [openKey, setOpenKey] = useState<string | null>(() => parseRowKey(searchParams.get(DECISION_INBOX_ROW_PARAM)))
+  const [motion, setMotion] = useState<FocusMotion>({ direction: 0, completed: false })
   const [onTheWayOpen, setOnTheWayOpen] = useState(false)
 
   // An opened document's answers: Inkommande's own (one click held for Ångra, the voucher guard, Jag betalar i banken).
@@ -153,15 +130,18 @@ function DecisionInboxInner({ documentsInPane, questionsEnabled, startable, owne
   useEffect(() => {
     listRef.current = read.list
   }, [read.list])
-  const bringBack = useCallback((itemId: string) => {
+  const bringBack = useCallback((itemId: string, scroll: boolean) => {
     const key = rowKeyOfItem(listRef.current, itemId)
-    if (key) setOpenKey(key)
+    if (!key) return
+    setMotion({ direction: -1, completed: false })
+    setOpenKey(key)
+    if (scroll) scrollContentTop()
   }, [])
   const refreshDocuments = useCallback(() => refreshRef.current('document'), [])
   const onRemovalUndone = useCallback(
     async (ids: string[]) => {
       await refreshRef.current('document')
-      if (ids.length === 1) bringBack(ids[0])
+      if (ids.length === 1) bringBack(ids[0], true)
     },
     [bringBack],
   )
@@ -174,7 +154,6 @@ function DecisionInboxInner({ documentsInPane, questionsEnabled, startable, owne
   const keys = useMemo(() => rowKeys(list, onTheWayOpen), [list, onTheWayOpen])
   const byKey = useMemo(() => rowsByKey(list), [list])
   const openRow = openKey ? (byKey.get(openKey) ?? null) : null
-  const pane = openRow ? paneOf(openRow) : null
   const empty = list.groups.length === 0 && list.onTheWay.length === 0
 
   // The address names the open row, so a reload or a shared link opens it; no navigation, no server render.
@@ -185,91 +164,101 @@ function DecisionInboxInner({ documentsInPane, questionsEnabled, startable, owne
     if (url.href !== window.location.href) window.history.replaceState(null, '', url)
   }, [openKey])
 
-  // Once the list has loaded: the row the address asked for, or, where it waits no more, the
-  // proposal's or the question's own page; with nothing asked, the first row on a wide page.
+  // Once the list has loaded, the row the address asked for; where it waits no more, the
+  // proposal's or the question's own page, else the list.
   const settled = useRef(false)
   useEffect(() => {
     if (loading || failed || settled.current) return
     settled.current = true
     const asked = openKey
-    if (asked && byKey.has(asked)) {
+    if (!asked) return
+    if (byKey.has(asked)) {
       if (list.onTheWay.some((row) => row.key === asked)) setOnTheWayOpen(true)
       return
     }
-    if (asked?.startsWith('op:')) {
+    if (asked.startsWith('op:')) {
       router.replace(proposalReviewHref(asked.slice(3)))
       return
     }
-    if (asked?.startsWith('q:') && questionsEnabled) {
+    if (asked.startsWith('q:') && questionsEnabled) {
       router.replace('/questions')
       return
     }
-    setOpenKey(beside ? (keys[0] ?? null) : null)
-  }, [loading, failed, openKey, byKey, list.onTheWay, keys, beside, router, questionsEnabled])
+    setOpenKey(null)
+  }, [loading, failed, openKey, byKey, list.onTheWay, router, questionsEnabled])
 
-  // A decided row leaves the list: the next one opens by itself (the one after it, else the one before).
+  // A decided row leaves the list: the next one opens by itself (the one after it, else the
+  // one before), arriving as a finished one leaves; with none left, back to the list.
   const previousKeys = useRef<string[]>(keys)
   useEffect(() => {
     const previous = previousKeys.current
     previousKeys.current = keys
     if (!settled.current || !openKey || byKey.has(openKey) || previous.length === 0) return
+    setMotion({ direction: 1, completed: true })
     setOpenKey(focusAfterChange(previous, keys, openKey))
     // Only the list drives this; the open row it reads is the one the list changed under.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [keys])
 
-  const open = useCallback(
-    (key: string) => {
-      setOpenKey(key)
-      if (!beside) scrollContentTop()
-    },
-    [beside],
-  )
-  const close = useCallback(() => {
+  const open = useCallback((key: string) => {
+    setMotion({ direction: 0, completed: false })
+    setOpenKey(key)
+    scrollContentTop()
+  }, [])
+  // Back to the list, at the row it was opened from.
+  const back = useCallback(() => {
     const was = openKey
     setOpenKey(null)
-    // Back on the list (a phone), at the row it was opened from.
     if (was) window.requestAnimationFrame(() => focusRow(was))
   }, [openKey])
   const step = useCallback(
     (direction: 1 | -1) => {
-      const from = openKey ?? focusedRowKey()
-      const to = from ? neighbour(keys, from, direction) : (keys[0] ?? null)
+      if (!openKey) return
+      const to = neighbour(keys, openKey, direction)
       if (!to) return
-      focusRow(to)
-      if (beside || openKey) open(to)
+      setMotion({ direction, completed: false })
+      setOpenKey(to)
+      scrollContentTop()
     },
-    [beside, keys, open, openKey],
+    [keys, openKey],
   )
 
-  // The keys: J and K (the arrows) step, Esc closes; Enter is the focused row's own button.
+  // The keys. In focus, Inkommande's own (J or the right arrow on, K or the left arrow back,
+  // Esc to the list); in the list, J and K (or the arrows) move between the rows, whose
+  // buttons Enter opens.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      const action = inboxKeyAction({
+      const input = {
         key: event.key,
         metaKey: event.metaKey,
         ctrlKey: event.ctrlKey,
         altKey: event.altKey,
         targetIsEditable: isEditableTarget(event.target),
         overlayOpen: isOverlayBlocking(document),
-      })
-      if (!action) return
-      if (action === 'close') {
-        if (!openKey) return
+      }
+      if (openKey) {
+        const action = focusKeyAction(input)
+        if (!action) return
         event.preventDefault()
-        close()
+        if (action === 'back') back()
+        else step(action === 'next' ? 1 : -1)
         return
       }
+      const action = inboxKeyAction(input)
+      if (action !== 'next' && action !== 'previous') return
+      const from = focusedRowKey()
+      const to = from ? neighbour(keys, from, action === 'next' ? 1 : -1) : (keys[0] ?? null)
+      if (!to) return
       event.preventDefault()
-      step(action === 'next' ? 1 : -1)
+      focusRow(to)
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [close, openKey, step])
+  }, [back, keys, openKey, step])
 
-  // The menu's Inkorg row while the page is showing: the list as arriving shows it.
+  // The menu's Inkorg row while the page is showing: the list, as arriving shows it.
   useNavClickTo(DECISION_INBOX_PATH, () => {
-    setOpenKey(beside ? (keys[0] ?? null) : null)
+    setOpenKey(null)
     scrollContentTop()
   })
 
@@ -290,31 +279,24 @@ function DecisionInboxInner({ documentsInPane, questionsEnabled, startable, owne
     onShowIgnored: () => router.push(IGNORED_ROWS_HREF),
   })
 
-  const ctx: PaneContext | null = openRow
-    ? {
-        row: openRow,
-        read,
-        items,
-        documentsInPane,
-        inboxBase,
-        startable,
-        ownerAccount,
-        paymentAccounts,
-        canWrite,
-        rowActions,
-        focusActions,
-        backHref: decisionInboxHref(openRow.key),
-        handled,
-        close,
-      }
-    : null
-  const shownPane =
-    ctx && pane ? (
-      <DecisionPane pane={pane} ctx={ctx} position={focusPosition(keys, openRow?.key ?? null)} beside={beside} onStep={step} />
-    ) : null
+  const contextOf = (row: NextStepRow): StageContext => ({
+    row,
+    read,
+    items,
+    documentsOnDesk,
+    startable,
+    ownerAccount,
+    paymentAccounts,
+    canWrite,
+    rowActions,
+    focusActions,
+    backHref: decisionInboxHref(row.key),
+    handled,
+    close: back,
+  })
 
   return (
-    <div ref={rootRef} className="space-y-4">
+    <div className="space-y-4">
       <PageHeader
         title={t('title')}
         help={<HelpPopover>{t('help')}</HelpPopover>}
@@ -326,41 +308,35 @@ function DecisionInboxInner({ documentsInPane, questionsEnabled, startable, owne
         }
       />
 
-      {!loading && !failed && previousSystemNotice}
+      {!loading && !failed && !openRow && previousSystemNotice}
 
       {failed ? (
         <LoadError title={tGroups('load_error')} onRetry={() => void retry()} />
       ) : loading ? (
         <TableSkeleton rows={6} />
+      ) : openRow && openKey ? (
+        <DecisionFocus
+          keys={keys}
+          openKey={openKey}
+          motion={motion}
+          rowOf={(key) => byKey.get(key) ?? null}
+          contextOf={contextOf}
+          onStep={step}
+          onBack={back}
+        />
       ) : empty ? (
         <EmptyState tone="done" title={tGroups('empty_title')} description={tGroups('empty_description')} />
       ) : (
-        <div className={cn(beside && 'grid grid-cols-[minmax(16rem,22rem)_minmax(0,1fr)] items-start gap-6')}>
-          {(beside || !shownPane) && (
-            <DecisionList
-              list={list}
-              openKey={openRow?.key ?? null}
-              compact={beside}
-              onOpen={open}
-              proposalCount={proposalCount}
-              proposalsRead={PROPOSALS_READ}
-              exactCount={canWrite ? exact.length : 0}
-              onPressExact={pressExact}
-              onTheWayOpen={onTheWayOpen}
-              onToggleOnTheWay={() => setOnTheWayOpen((was) => !was)}
-            />
-          )}
-          {beside ? (
-            <section
-              aria-label={t('pane_label')}
-              className="sticky top-14 max-h-[calc(100dvh-5.5rem)] min-w-0 overflow-y-auto border-l-hairline pb-6 pl-6"
-            >
-              {shownPane ?? <p className="pt-16 text-center text-[13px] text-muted-foreground">{t('pick_row')}</p>}
-            </section>
-          ) : (
-            shownPane
-          )}
-        </div>
+        <DecisionList
+          list={list}
+          onOpen={open}
+          proposalCount={proposalCount}
+          proposalsRead={PROPOSALS_READ}
+          exactCount={canWrite ? exact.length : 0}
+          onPressExact={pressExact}
+          onTheWayOpen={onTheWayOpen}
+          onToggleOnTheWay={() => setOnTheWayOpen((was) => !was)}
+        />
       )}
 
       {reviewing && (

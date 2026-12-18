@@ -110,7 +110,12 @@ function OperationRows({ lines, t }: { lines: OperationLine[]; t: T }) {
   )
 }
 
-/** One question as a block: what it rests on, why it is asked, its answers; once answered or closed, what was saved, with Ångra. */
+/**
+ * One question as a block: what it rests on, why it is asked, its answers;
+ * once answered or closed, what was saved, with Ångra. `focus`: the one
+ * question on a desk (the decision inbox), asked large as Inkommande asks
+ * about a document, its records shown beside it rather than in the block.
+ */
 export function QuestionBlock({
   item,
   canWrite,
@@ -118,6 +123,7 @@ export function QuestionBlock({
   onAnswer,
   onClose,
   onUndo,
+  focus = false,
 }: {
   item: QuestionItem
   canWrite: boolean
@@ -125,6 +131,7 @@ export function QuestionBlock({
   onAnswer: (item: QuestionItem, body: { option_id: string } | { text: string }) => void
   onClose: (item: QuestionItem, reason: AppCloseChoice) => void
   onUndo: (item: QuestionItem) => void
+  focus?: boolean
 }) {
   const [ownOpen, setOwnOpen] = useState(false)
   const [ownText, setOwnText] = useState('')
@@ -174,9 +181,12 @@ export function QuestionBlock({
     )
   }
 
+  // On a desk the block is the question's own section; in the list it is a row.
+  const Item = focus ? 'section' : 'li'
+
   if (ended) {
     return (
-      <li className="border-b-hairline px-2 py-3">
+      <Item className={focus ? 'space-y-1' : 'border-b-hairline px-2 py-3'}>
         <div className="flex min-h-7 flex-wrap items-center gap-x-2 gap-y-1 text-[13px]">
           <StatusGlyph tone="ok" />
           <span className="min-w-0 flex-1 basis-64" data-ph-mask="">
@@ -191,23 +201,36 @@ export function QuestionBlock({
             {error}
           </p>
         )}
-      </li>
+      </Item>
     )
   }
 
   return (
-    <li className="space-y-3 border-b-hairline px-2 py-4">
-      <h2 className="text-[13px] font-medium text-strong" data-ph-mask="">
-        {question.question}
-      </h2>
-      {question.evidence.length > 0 && (
+    <Item className={focus ? 'space-y-6' : 'space-y-3 border-b-hairline px-2 py-4'}>
+      {focus ? (
+        <div className="space-y-3">
+          <h3 className="text-2xl leading-8 tracking-[-0.02em]" data-ph-mask="">
+            {question.question}
+          </h3>
+          {question.why && (
+            <p className="text-[13px] text-muted-foreground" data-ph-mask="">
+              {question.why}
+            </p>
+          )}
+        </div>
+      ) : (
+        <h2 className="text-[13px] font-medium text-strong" data-ph-mask="">
+          {question.question}
+        </h2>
+      )}
+      {!focus && question.evidence.length > 0 && (
         <ul aria-label={t('evidence_label')} className="-mx-2 border-t-hairline">
           {question.evidence.map((line) => (
             <EvidenceRow key={`${line.kind}:${line.id}`} line={line} t={t} />
           ))}
         </ul>
       )}
-      {question.why && (
+      {!focus && question.why && (
         <p className="text-xs text-muted-foreground" data-ph-mask="">
           {question.why}
         </p>
@@ -277,7 +300,7 @@ export function QuestionBlock({
           {error}
         </p>
       )}
-    </li>
+    </Item>
   )
 }
 

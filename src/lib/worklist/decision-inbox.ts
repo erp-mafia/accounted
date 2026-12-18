@@ -2,11 +2,11 @@
  * Inkorg, the decision inbox of the Att göra area (behind
  * ATT_GORA_LIST_COMPANY_IDS, lib/env/att-gora-list-switch.ts): the one list
  * of what needs the person (lib/worklist/next-step-list.ts), worked down like
- * a mail inbox. A row opens beside the list, in the pane of its kind, where it
- * is decided through the doors its own page uses; a row that is handled
- * leaves the list and the next one opens.
+ * a mail inbox. A row opens in focus in place of the list, as Inkommande
+ * opens an item, where it is decided through the doors its own page uses; a
+ * row that is handled leaves the list and the next one opens.
  *
- * This file holds which pane a row opens in, the order the keys step
+ * This file holds which stage a row opens on, the order the keys step
  * through and what a key does; the address is decision-inbox-address.ts.
  * Pure: no client, no I/O, no React.
  */
@@ -15,7 +15,7 @@ import { focusKeyAction, type FocusKeyInput } from '@/lib/inkorg/focus'
 import type { NextStepList, NextStepRow } from './next-step-list'
 
 /**
- * The pane a row opens in, with what the pane reads. Each is the decision the
+ * The stage a row opens on, with what the stage reads. Each is the decision the
  * row's own page makes, so nothing is decided here:
  *   - document: Inkommande's opened item (FocusStage), for a document and for
  *     a bank row whose document found for it is decided in Inkommande;
@@ -31,7 +31,7 @@ import type { NextStepList, NextStepRow } from './next-step-list'
  *   - proposal: Att godkänna's review of one proposal;
  *   - task: a letter the inflow sorter made a task, until Klar.
  */
-export type DecisionPane =
+export type DecisionStage =
   | { kind: 'document'; inboxItemId: string }
   | { kind: 'missing'; transactionId: string }
   | { kind: 'bank'; row: ToBookRow; door: Exclude<ToBookDoor, 'inbox' | 'skattekonto'> }
@@ -41,8 +41,8 @@ export type DecisionPane =
   | { kind: 'proposal'; operationId: string }
   | { kind: 'task'; inboxItemId: string; documentId: string | null }
 
-/** The pane a row opens in; null for a row with nothing to open (never one the list makes). */
-export function paneOf(row: NextStepRow): DecisionPane | null {
+/** The stage a row opens on; null for a row with nothing to open (never one the list makes). */
+export function stageOf(row: NextStepRow): DecisionStage | null {
   const subject = row.subject
   switch (subject.kind) {
     case 'reading':
@@ -60,7 +60,7 @@ export function paneOf(row: NextStepRow): DecisionPane | null {
   }
 }
 
-function toBookPane(row: ToBookRow, missing: boolean): DecisionPane | null {
+function toBookPane(row: ToBookRow, missing: boolean): DecisionStage | null {
   const door = toBookRowDoor(row)
   if (door === 'skattekonto') return row.skattekontoId ? { kind: 'skattekonto', skattekontoId: row.skattekontoId } : null
   if (door === 'inbox') return row.inboxItemId ? { kind: 'document', inboxItemId: row.inboxItemId } : null
@@ -81,24 +81,25 @@ export function rowsByKey(list: NextStepList): ReadonlyMap<string, NextStepRow> 
   return new Map([...list.groups.flatMap((entry) => entry.rows), ...list.onTheWay].map((row) => [row.key, row]))
 }
 
-export type InboxKeyAction = 'next' | 'previous' | 'close'
+export type InboxKeyAction = 'next' | 'previous'
 
 /**
- * The inbox's keys, the Inkorg focus view's own (lib/inkorg/focus.ts) for a
- * list that runs down the page: J or the down arrow for the next row, K or
- * the up arrow for the one before, Esc to close the open row. Enter is the
- * row's own: each row is a button. Nothing while typing, while a dialog or
- * menu is open, or with a modifier held (Cmd+K is the command palette).
+ * The list's keys, the Inkorg focus view's own (lib/inkorg/focus.ts) for a
+ * list that runs down the page: J or the down arrow to the next row, K or the
+ * up arrow to the one before. Enter is the row's own (each row is a button);
+ * an open row takes Inkommande's focus keys (focusKeyAction). Nothing while
+ * typing, while a dialog or menu is open, or with a modifier held (Cmd+K is
+ * the command palette).
  */
 export function inboxKeyAction(input: FocusKeyInput): InboxKeyAction | null {
   if (input.targetIsEditable || input.overlayOpen) return null
   if (input.metaKey || input.ctrlKey || input.altKey) return null
   if (input.key === 'ArrowDown') return 'next'
   if (input.key === 'ArrowUp') return 'previous'
-  // The left and right arrows are the panes' own (a document's pages, a field's caret).
+  // The left and right arrows and Esc belong to an open row, not to the list.
   if (input.key === 'ArrowLeft' || input.key === 'ArrowRight') return null
   const action = focusKeyAction(input)
-  return action === 'back' ? 'close' : action
+  return action === 'back' ? null : action
 }
 
 /** The inbox item a row stands for, when it stands for one: a document, a letter, a bank row with its document found. */

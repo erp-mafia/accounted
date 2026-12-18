@@ -31,12 +31,12 @@ export default async function DecisionInboxRoute() {
       ? loadCompanyCapabilities(supabase, companyId, { obligations: false }).catch(() => null) // a failed read counts every package on, as /inkorg does
       : null,
   ])
-  const documentsInPane = why === null
-  const focus = documentsInPane ? await readInkorgFocusCompany(supabase, companyId, (await getDashboardSettings()).data, capabilities) : null
+  const documentsOnDesk = why === null
+  const focus = documentsOnDesk ? await readInkorgFocusCompany(supabase, companyId, (await getDashboardSettings()).data, capabilities) : null
 
   return (
     <DecisionInbox
-      documentsInPane={documentsInPane}
+      documentsOnDesk={documentsOnDesk}
       questionsEnabled={isCompanyQuestionsEnabled(companyId)}
       startable={focus?.startable}
       ownerAccount={focus?.ownerAccount ?? null}

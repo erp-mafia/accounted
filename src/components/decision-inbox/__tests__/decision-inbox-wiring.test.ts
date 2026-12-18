@@ -5,78 +5,117 @@ import path from 'node:path'
 const read = (rel: string) => fs.readFileSync(path.resolve(__dirname, rel), 'utf8')
 const PAGE = read('../DecisionInbox.tsx')
 const LIST = read('../DecisionList.tsx')
-const PANE = read('../DecisionPane.tsx')
+const FOCUS = read('../DecisionFocus.tsx')
 const ACTIONS = read('../use-row-actions.tsx')
-const PANES = {
-  document: read('../panes/DocumentPane.tsx'),
-  missing: read('../panes/MissingPane.tsx'),
-  bank: read('../panes/BankPane.tsx'),
-  skattekonto: read('../panes/SkattekontoPane.tsx'),
-  supplierInvoice: read('../panes/SupplierInvoicePane.tsx'),
-  question: read('../panes/QuestionPane.tsx'),
-  proposal: read('../panes/ProposalPane.tsx'),
-  task: read('../panes/TaskPane.tsx'),
+const STAGES = {
+  document: read('../stages/DocumentStage.tsx'),
+  missing: read('../stages/MissingStage.tsx'),
+  bank: read('../stages/BankStage.tsx'),
+  skattekonto: read('../stages/SkattekontoStage.tsx'),
+  supplierInvoice: read('../stages/SupplierInvoiceStage.tsx'),
+  question: read('../stages/QuestionStage.tsx'),
+  proposal: read('../stages/ProposalStage.tsx'),
+  task: read('../stages/TaskStage.tsx'),
 }
+const INKORG_STAGE = read('../../inkorg/FocusStage.tsx')
+const INKORG_MISSING = read('../../inkorg/MissingFocusStage.tsx')
 const HOOK = read('../../bookkeeping/use-next-step-rows.ts')
 
 /**
  * Inkorg, the decision inbox. The repo does not render components in tests,
- * so the source shape is pinned: each pane decides through the UI its own
- * page uses, and the inbox writes nothing of its own.
+ * so the source shape is pinned: a row opens in Inkommande's own focus view
+ * and desk, each stage decides through the UI its own page uses, and the
+ * inbox writes nothing of its own.
  */
-describe('each pane reuses the decision UI of its own page', () => {
-  it('a document opens as Inkommande opens it, stacked beside the list, with its answers', () => {
-    expect(PANES.document).toContain("import { FocusStage, type FinePrintOpen } from '@/components/inkorg/FocusStage'")
-    expect(PANES.document).toContain('onBook={(body, registersOnly) => focus.bookInOneClick(item, body, registersOnly)}')
-    expect(PANES.document).toContain('stacked')
+describe("a row opens as Inkommande opens an item", () => {
+  it('in place of the list, in the focus view Inkommande uses, back to Inkorg', () => {
+    expect(FOCUS).toContain("import { InkorgFocus, type FocusMotion } from '@/components/inkorg/InkorgFocus'")
+    expect(FOCUS).toContain("viewLabel={t('title')}")
+    expect(PAGE).toContain(') : openRow && openKey ? (')
+    expect(PAGE).toContain("const DecisionFocus = dynamic(() => import('./DecisionFocus'), { ssr: false })")
+  })
+
+  it("on Inkommande's desk: one definition of the layout, the thing on the left and the decision on the right", () => {
+    expect(INKORG_STAGE).toContain('<FocusDesk')
+    expect(INKORG_MISSING).toContain('<FocusDesk')
+    for (const stage of [STAGES.bank, STAGES.skattekonto, STAGES.supplierInvoice, STAGES.question, STAGES.proposal, STAGES.task]) {
+      expect(stage).toContain('<FocusDesk')
+    }
+    // The desk is not drawn a second time anywhere in the inbox.
+    for (const source of [PAGE, LIST, FOCUS, ...Object.values(STAGES)]) {
+      expect(source).not.toContain('lg:grid-cols-[auto_minmax(0,1fr)] lg:items-start')
+    }
+  })
+
+  it("steps with Inkommande's keys in focus, and with J and K between the rows in the list", () => {
+    expect(PAGE).toContain('const action = focusKeyAction(input)')
+    expect(PAGE).toContain('const action = inboxKeyAction(input)')
+  })
+
+  it('never opens a row by itself on arrival', () => {
+    expect(PAGE).not.toContain('keys[0] ?? null) : null')
+    expect(PAGE).not.toContain('useBeside')
+  })
+})
+
+describe('each stage decides through the UI of its own page', () => {
+  it('a document opens exactly as in Inkommande, with its answers', () => {
+    expect(STAGES.document).toContain("import { FocusStage, type FinePrintOpen } from '@/components/inkorg/FocusStage'")
+    expect(STAGES.document).toContain('onBook={(body, registersOnly) => focus.bookInOneClick(item, body, registersOnly)}')
     expect(PAGE).toContain('const focusActions = useFocusActions({ refresh: refreshDocuments, bringBack, onRemovalUndone })')
   })
 
-  it('a purchase without underlag opens as Saknar underlag opens it, attached through the Inkorg', () => {
-    expect(PANES.missing).toContain('<MissingFocusStage')
-    expect(PANES.missing).toContain('useAttachUnderlag({ onAttached: done, onReleased: done, onFiled: done })')
+  it('a purchase without underlag opens exactly as in Saknar underlag, attached through the Inkorg', () => {
+    expect(STAGES.missing).toContain('<MissingFocusStage')
+    expect(STAGES.missing).toContain('useAttachUnderlag({ onAttached: done, onReleased: done, onFiled: done })')
   })
 
-  it("a bank row takes Att bokföra's door: the booking screen returning to the row, the matchers, the ready-made review", () => {
-    expect(PANES.bank).toContain('bookingScreenHref(toBookScreenSubject(row), ctx.backHref)')
-    expect(PANES.bank).toContain('<MatchVoucherDialog')
-    expect(PANES.bank).toContain('<Link href={bankRowMatchHref(transactionId)}>')
-    expect(PANES.bank).toContain('matches={[readyMatch]}')
-    expect(PANES.bank).toContain("useAffarContext('transaction_id', transactionId, true)")
+  it("a bank row shows its underlag or the place to drop it, and takes Att bokföra's door", () => {
+    expect(STAGES.bank).toContain('<DocumentSheet documentId={documentId} />')
+    expect(STAGES.bank).toContain('<UnderlagDropSheet')
+    expect(STAGES.bank).toContain('bookingScreenHref(toBookScreenSubject(row), ctx.backHref)')
+    expect(STAGES.bank).toContain('<MatchVoucherDialog')
+    expect(STAGES.bank).toContain('<Link href={bankRowMatchHref(transactionId)}>')
+    expect(STAGES.bank).toContain('matches={[readyMatch]}')
   })
 
   it('a skattekonto event opens its own booking dialog', () => {
-    expect(PANES.skattekonto).toContain('<SkattekontoBookDialog')
-    expect(PANES.skattekonto).toContain('<SkattekontoMatchDialog')
+    expect(STAGES.skattekonto).toContain('<SkattekontoBookDialog')
+    expect(STAGES.skattekonto).toContain('<SkattekontoMatchDialog')
   })
 
-  it("a supplier invoice is paid, or linked to the verifikat that books its payment, in the invoice's own dialog", () => {
-    expect(PANES.supplierInvoice).toContain('<SupplierPaymentDialog')
-    expect(PANES.supplierInvoice).toContain('linkTo={bookedVerifikat ? { journalEntryId: bookedVerifikat.journalEntryId, label: bookedVerifikat.voucher } : null}')
+  it("a supplier invoice shows its file and is paid, or linked to the verifikat that books its payment, in its own dialog", () => {
+    expect(STAGES.supplierInvoice).toContain('<DocumentSheet documentId={invoice.document_id} />')
+    expect(STAGES.supplierInvoice).toContain('<SupplierPaymentDialog')
+    expect(STAGES.supplierInvoice).toContain(
+      'linkTo={bookedVerifikat ? { journalEntryId: bookedVerifikat.journalEntryId, label: bookedVerifikat.voucher } : null}',
+    )
   })
 
-  it("a question is answered on Frågor's own block, through its routes", () => {
-    expect(PANES.question).toContain("import { QuestionBlock, useQuestionWrites } from '@/components/questions/QuestionList'")
+  it("a question is answered on Frågor's own block, asked large, its record beside it", () => {
+    expect(STAGES.question).toContain("import { QuestionBlock, useQuestionWrites } from '@/components/questions/QuestionList'")
+    expect(STAGES.question).toContain('focus\n')
   })
 
-  it("a proposal is reviewed on Att godkänna's template, one that cannot be undone on the second press", () => {
-    expect(PANES.proposal).toContain('<ProposalReviewDrawerBody')
-    expect(PANES.proposal).toContain('const gated = useIrreversiblePrimary(op, primary)')
-    expect(PANES.proposal).toContain('<ReviewRejectChips')
+  it("a proposal is made of Att godkänna's review parts, its underlag or verifikat on the left", () => {
+    expect(STAGES.proposal).toContain('<ReviewUnderlag op={op} viewerClassName={FOCUS_SHEET_CLASS} slot />')
+    expect(STAGES.proposal).toContain('<ReviewProposal op={op} />')
+    expect(STAGES.proposal).toContain('const gated = useIrreversiblePrimary(op, primary)')
+    expect(STAGES.proposal).toContain('<ReviewRejectChips')
     // A refusal the person answers in a dialog is decided on Att godkänna's own review.
-    expect(PANES.proposal).toContain('<Link href={proposalReviewHref(op.id)}')
+    expect(STAGES.proposal).toContain('<Link href={proposalReviewHref(op.id)}')
   })
 
-  it('a letter to handle is read, then Klar or back in Inkommande, through the sorter\'s doors', () => {
-    expect(PANES.task).toContain('ctx.rowActions.markHandled(inboxItemId, row.name)')
-    expect(PANES.task).toContain('ctx.rowActions.returnToInbox(inboxItemId, row.name)')
+  it("a letter to handle is read on the left, then Klar or back in Inkommande, through the sorter's doors", () => {
+    expect(STAGES.task).toContain('<DocumentSheet documentId={documentId} />')
+    expect(STAGES.task).toContain('ctx.rowActions.markHandled(inboxItemId, row.name)')
+    expect(STAGES.task).toContain('ctx.rowActions.returnToInbox(inboxItemId, row.name)')
   })
 
-  it("loads each kind's pane only when a row of that kind is opened", () => {
-    for (const name of ['DocumentPane', 'MissingPane', 'BankPane', 'SkattekontoPane', 'SupplierInvoicePane', 'QuestionPane', 'ProposalPane', 'TaskPane']) {
-      expect(PANE).toContain(`const ${name} = dynamic(() => import('./panes/${name}'), { loading })`)
+  it("loads each kind's stage only when a row of that kind is opened", () => {
+    for (const name of ['DocumentStage', 'MissingStage', 'BankStage', 'SkattekontoStage', 'SupplierInvoiceStage', 'QuestionStage', 'ProposalStage', 'TaskStage']) {
+      expect(FOCUS).toContain(`const ${name} = dynamic(() => import('./stages/${name}'), { loading })`)
     }
-    expect(PAGE).toContain("const DecisionPane = dynamic(() => import('./DecisionPane').then((mod) => mod.DecisionPane), { ssr: false })")
   })
 })
 
@@ -91,13 +130,13 @@ describe('the writes', () => {
     expect(ACTIONS).toContain('action: removed && putBack ? undoRemoval([inboxItemId]) : undefined,')
   })
 
-  it('the proposal pane commits and rejects through the queue\'s routes and nothing else', () => {
-    expect(PANES.proposal).toContain("fetch(`/api/pending-operations/${op.id}/commit`, { method: 'POST', keepalive: true })")
-    expect(PANES.proposal).toContain('fetch(`/api/pending-operations/${op.id}/reject`, {')
+  it("the proposal stage commits and rejects through the queue's routes and nothing else", () => {
+    expect(STAGES.proposal).toContain("fetch(`/api/pending-operations/${op.id}/commit`, { method: 'POST', keepalive: true })")
+    expect(STAGES.proposal).toContain('fetch(`/api/pending-operations/${op.id}/reject`, {')
   })
 
-  it('the page, the list, the pane frame and the reads write nothing of their own', () => {
-    for (const source of [PAGE, LIST, PANE, HOOK, PANES.document, PANES.missing, PANES.bank, PANES.skattekonto, PANES.supplierInvoice, PANES.question, PANES.task]) {
+  it('the page, the list, the focus view, the reads and the other stages write nothing of their own', () => {
+    for (const source of [PAGE, LIST, FOCUS, HOOK, STAGES.document, STAGES.missing, STAGES.bank, STAGES.skattekonto, STAGES.supplierInvoice, STAGES.question, STAGES.task]) {
       expect(source).not.toMatch(/method: '(POST|DELETE|PATCH|PUT)'/)
     }
   })
@@ -109,10 +148,9 @@ describe('the writes', () => {
   })
 })
 
-describe('the look', () => {
-  it("draws Hem's group heading and one line per row, the open row on the selected wash", () => {
+describe('the list', () => {
+  it("draws Hem's group heading and one line per row", () => {
     expect(LIST).toContain("const BAND_CLASS = 'flex min-h-11 items-end gap-2 border-b-hairline px-2 pb-1.5 pt-4 text-xs font-medium text-muted-foreground'")
-    expect(LIST).toContain("open ? 'bg-secondary' : 'hover:bg-secondary/35'")
     expect(LIST).not.toMatch(/<Card\b/)
   })
 
@@ -124,10 +162,5 @@ describe('the look', () => {
   it('folds På väg at the foot, closed until opened', () => {
     expect(PAGE).toContain('const [onTheWayOpen, setOnTheWayOpen] = useState(false)')
     expect(LIST).toContain('{onTheWayOpen && <ul>{list.onTheWay.map((row) => renderRow(row, true))}</ul>}')
-  })
-
-  it('sets the pane beside the list by the page\'s own width, never the window\'s', () => {
-    expect(PAGE).toContain('setBeside(el.getBoundingClientRect().width >= BESIDE_MIN_PX)')
-    expect(PAGE).not.toContain('useMediaQuery')
   })
 })

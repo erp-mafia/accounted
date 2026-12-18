@@ -7,20 +7,28 @@ import { useTranslations } from 'next-intl'
 import { ToastAction } from '@/components/ui/toast'
 import { useToast } from '@/components/ui/use-toast'
 import { QUIET_LINK_CLASS } from '@/components/ui/dry-table'
+import { FOCUS_SHEET_CLASS, FocusDesk } from '@/components/inkorg/FocusDesk'
 import {
-  ProposalReviewDrawerBody,
   ReviewActionButtons,
+  ReviewAmount,
+  ReviewAttention,
+  ReviewFinalChip,
+  ReviewHistory,
+  ReviewProposal,
   ReviewRejectChips,
+  ReviewUnderlag,
+  drawerSetsUnderlagBeside,
   useIrreversiblePrimary,
   useReviewGate,
   type RejectFeedback,
   type ReviewPrimary,
 } from '@/components/pending-operations/ProposalReview'
 import { originLabel } from '@/components/pending-operations/origin-label'
-import { periodStatusOf } from '@/components/pending-operations/review-model'
+import { useProposalTitle } from '@/components/pending-operations/proposal-title'
+import { headlineAmount, periodStatusOf } from '@/components/pending-operations/review-model'
 import { signingUrlOf } from '@/components/pending-operations/SigningStep'
 import { operationLabel, singleActionWarning } from '@/components/pending-operations/vocabulary'
-import { useProposalTitle } from '@/components/pending-operations/proposal-title'
+import { cannotBeUndone } from '@/lib/pending-operations/risk-tiers'
 import { useAttribution } from '@/lib/attribution/use-attribution'
 import { BATCH_REVIEW_QUERY } from '@/lib/collections/batch-dialog'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
@@ -28,20 +36,23 @@ import { readApprovalRefusal } from '@/lib/pending-operations/approval-refusal'
 import { dailyBatchTypeOf } from '@/lib/pending-operations/daily-batches'
 import { proposalReviewHref } from '@/lib/worklist/decision-inbox-address'
 import { cn } from '@/lib/utils'
-import type { PaneContext } from '../pane-context'
+import type { StageContext } from '../stage-context'
+import { ObjectSheet, StageQuestion } from '../stage-parts'
 
 /**
- * A proposal, on Att godkänna's review template (ProposalReviewDrawerBody)
- * under the drawer's head (what kind, who staged it, the title): the amount, the one attention line, the proposal as typed fields with the
- * verifikat it posts, the underlag and the history, then the consequence
- * sentence, Avvisa and Godkänn. Godkänn asks the commit route as Att
- * godkänna does (one that cannot be undone on the second press of the same
- * button); Avvisa opens the reasons in place. A refusal the person answers in
- * a dialog (a possible duplicate, the voucher guard, a filing's terms) is
- * said here with the way to Att godkänna's own review, where those dialogs
- * are; a daily batch is reviewed there too.
+ * A proposal on the desk, made of Att godkänna's review parts
+ * (ProposalReview): on the left the underlag it rests on, or, with none, the
+ * verifikat it posts; on the right what kind and who staged it, its title
+ * and amount, then the question with its reason line and consequence
+ * sentence, Godkänn and Avvisa, the proposal (when the underlag holds the
+ * left) and the history. Godkänn asks the commit route as Att godkänna does
+ * (one that cannot be undone on the second press of the same button); Avvisa
+ * opens the reasons in place. A refusal the person answers in a dialog (a
+ * possible duplicate, the voucher guard, a filing's terms) is said here with
+ * the way to Att godkänna's own review, where those dialogs are; a daily
+ * batch is reviewed there too.
  */
-export default function ProposalPane({ operationId, ctx }: { operationId: string; ctx: PaneContext }) {
+export default function ProposalStage({ operationId, ctx }: { operationId: string; ctx: StageContext }) {
   const t = useTranslations('pending')
   const tInbox = useTranslations('decision_inbox')
   const router = useRouter()
@@ -144,25 +155,39 @@ export default function ProposalPane({ operationId, ctx }: { operationId: string
   }
 
   const origin = op.actor_type && op.actor_type !== 'user' ? (originLabel(op, t, attribute) ?? op.actor_label ?? null) : null
+  const withUnderlag = drawerSetsUnderlagBeside(op)
+  const sheet = withUnderlag ? (
+    <ReviewUnderlag op={op} viewerClassName={FOCUS_SHEET_CLASS} slot />
+  ) : (
+    <ObjectSheet label={tInbox('record_verifikat')}>
+      <ReviewProposal op={op} />
+    </ObjectSheet>
+  )
 
   return (
-    <div className="space-y-6">
-      {/* The drawer's head, in the pane: what kind of proposal and who staged it, then its title. */}
-      <header className="space-y-1">
+    <FocusDesk sheet={sheet}>
+      {/* The review's head: what kind of proposal and who staged it, then its title and the amount. */}
+      <header className="space-y-2 border-b-hairline pb-6">
         <p className="text-xs text-muted-foreground">{[operationLabel(op.operation_type, t, op.params), origin].filter(Boolean).join(' · ')}</p>
-        <h2 data-ph-mask="" className="text-[15px] font-medium leading-[22px] text-strong [overflow-wrap:anywhere]">
+        <h2 data-ph-mask="" className="text-2xl leading-8 tracking-[-0.02em] [overflow-wrap:anywhere]">
           {titleOf(op)}
         </h2>
+        {(headlineAmount(op) || cannotBeUndone(op.operation_type, op.risk_level)) && (
+          <div className="flex items-center gap-3">
+            <ReviewAmount op={op} className="min-w-0 flex-1" />
+            <ReviewFinalChip op={op} />
+          </div>
+        )}
       </header>
-      <ProposalReviewDrawerBody key={op.id} op={op} origin={origin} retrieved={null} />
-      {/* The review's footer, in the pane's flow: the outcome on the left, Avvisa and the one primary. */}
-      <div className="flex flex-wrap items-center justify-end gap-2 border-t-hairline pt-4">
-        {rejecting ? (
-          <ReviewRejectChips key={op.id} preset={null} busy={busy} onReject={(feedback) => void reject(feedback)} onCancel={() => setRejecting(false)} />
-        ) : (
+      {/* The one question, as Inkommande asks about a document: the reason line and the outcome under it, then the answers. */}
+      <StageQuestion
+        id={op.id}
+        question={tInbox('q_approve')}
+        evidence={
           <>
+            <ReviewAttention op={op} />
             {refused ? (
-              <p className="mr-auto min-w-0 flex-1 basis-full break-words text-xs text-attn sm:basis-48" data-ph-mask="">
+              <p className="break-words text-[13px] text-attn" data-ph-mask="">
                 {refused}{' '}
                 <Link href={proposalReviewHref(op.id)} className="underline underline-offset-2">
                   {tInbox('open_in_review')}
@@ -170,17 +195,20 @@ export default function ProposalPane({ operationId, ctx }: { operationId: string
               </p>
             ) : (
               (locked || gate.note || gated.armed) && (
-                <p
-                  className={cn(
-                    'mr-auto min-w-0 flex-1 basis-full text-xs sm:basis-48',
-                    locked || gate.blocked || gated.armed ? 'text-attn' : 'text-muted-foreground',
-                  )}
-                >
+                <p className={cn('text-[13px]', locked || gate.blocked || gated.armed ? 'text-attn' : 'text-muted-foreground')}>
                   {locked ? t('period_locked_short') : [gate.note, gated.armed ? t('approve_irreversible_again') : null].filter(Boolean).join(' ')}
                 </p>
               )
             )}
-            {gated.primary && (
+          </>
+        }
+      >
+        {rejecting ? (
+          <ReviewRejectChips key={op.id} preset={null} busy={busy} onReject={(feedback) => void reject(feedback)} onCancel={() => setRejecting(false)} />
+        ) : (
+          gated.primary && (
+            // Godkänn first, Avvisa quiet after it, as the answers stand in Inkommande.
+            <div className="flex flex-row-reverse justify-end gap-2">
               <ReviewActionButtons
                 primary={gated.primary}
                 blocked={gate.blocked}
@@ -188,10 +216,12 @@ export default function ProposalPane({ operationId, ctx }: { operationId: string
                 rejectDisabled={busy}
                 armed={gated.armed}
               />
-            )}
-          </>
+            </div>
+          )
         )}
-      </div>
-    </div>
+      </StageQuestion>
+      {withUnderlag && <ReviewProposal op={op} />}
+      <ReviewHistory op={op} origin={origin} retrieved={null} />
+    </FocusDesk>
   )
 }

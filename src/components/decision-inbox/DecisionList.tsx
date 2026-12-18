@@ -50,17 +50,13 @@ export function useGroupLabel(): (place: NextStepPlace) => string {
 /**
  * The decision inbox's list: one row per affär under the verb of its next
  * step, most urgent group first, with På väg folded at the foot. A row is one
- * line: its name and, where it is late, the red Förfallen; its date when the
- * list has the room (`compact` beside the pane drops it, and a phone's width);
- * its amount. The
- * open row is on the selected wash. A row is a button (the keys move the
- * focus between them, Enter opens one); pressing it opens the row
+ * line: its name and, where it is late, the red Förfallen; its date where the
+ * list has the room (not on a phone); its amount. A row is a button (the keys
+ * move the focus between them, Enter opens one); pressing it opens the row
  * (`onOpen`). Nothing is decided here.
  */
 export function DecisionList({
   list,
-  openKey,
-  compact,
   onOpen,
   proposalCount,
   proposalsRead,
@@ -70,9 +66,6 @@ export function DecisionList({
   onToggleOnTheWay,
 }: {
   list: NextStepList
-  openKey: string | null
-  /** Beside the pane: the date column waits for a wider list. */
-  compact: boolean
   onOpen: (key: string) => void
   /** How many proposals wait in all, beyond the ones read. */
   proposalCount: number
@@ -90,22 +83,20 @@ export function DecisionList({
   const groupLabel = useGroupLabel()
 
   const renderRow = (row: NextStepRow, quiet = false) => {
-    const open = row.key === openKey
     const name = nameOf(row)
     return (
       <li
         key={row.key}
-        className={cn('group relative flex h-11 items-center gap-3 border-b-hairline px-2 text-sm', open ? 'bg-secondary' : 'hover:bg-secondary/35')}
+        className="group relative flex h-11 items-center gap-3 border-b-hairline px-2 text-sm hover:bg-secondary/35"
       >
         <button
           type="button"
           id={rowElementId(row.key)}
           data-inbox-row={row.key}
-          aria-current={open ? 'true' : undefined}
           onClick={() => onOpen(row.key)}
           className={cn(
             'min-w-0 flex-1 truncate text-left after:absolute after:inset-0 focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-ring/70',
-            quiet ? 'text-muted-foreground' : open ? 'font-medium text-strong' : 'text-strong',
+            quiet ? 'text-muted-foreground' : 'text-strong',
           )}
           data-ph-mask=""
         >
@@ -117,17 +108,15 @@ export function DecisionList({
             {t('overdue')}
           </Badge>
         )}
-        {/* The date where the list has the room: never beside the pane, never on a phone. */}
-        {!compact && (
-          <span
-            className={cn(
-              'date-figures hidden w-24 shrink-0 whitespace-nowrap text-right text-xs @xl:inline',
-              row.overdue ? 'text-destructive' : 'text-muted-foreground',
-            )}
-          >
-            {row.date ? formatDate(row.date) : ''}
-          </span>
-        )}
+        {/* The date where the list has the room: not on a phone. */}
+        <span
+          className={cn(
+            'date-figures hidden w-24 shrink-0 whitespace-nowrap text-right text-xs @xl:inline',
+            row.overdue ? 'text-destructive' : 'text-muted-foreground',
+          )}
+        >
+          {row.date ? formatDate(row.date) : ''}
+        </span>
         <span
           className={cn(
             'min-w-16 shrink-0 whitespace-nowrap text-right tabular-nums',
