@@ -42,11 +42,11 @@ const teamTemplate = {
   team_id: 'team-1',
 }
 
-function run(supabase: unknown) {
+function run(supabase: unknown, dryRun = true) {
   return bulkBookTransactions(
     { supabase: supabase as never, companyId: 'company-1', userId: 'user-1', log: createLogger('test') },
     { tx_ids: [TX], template_id: TEMPLATE, mode: 'create_new', entry_description: 'Bankavgifter' } as unknown as BulkBookInput,
-    { dryRun: true },
+    { dryRun },
   )
 }
 
@@ -100,5 +100,16 @@ describe('bulkBookTransactions: a failed read is not "not found"', () => {
     })
 
     expect(await run(supabase)).toMatchObject({ ok: false, code: 'UNKNOWN_ERROR', error: timeout })
+  })
+
+  it('at approval, a failed read of the template keeps the proposal pending and books nothing', async () => {
+    const { supabase, calls } = createTableMockSupabase({
+      transactions: { data: [row] },
+      booking_template_library: { data: null, error: timeout },
+    })
+
+    expect(await run(supabase, false)).toMatchObject({ ok: false, code: 'UNKNOWN_ERROR', returnToPending: true })
+    expect(calls.filter((c) => ['insert', 'update', 'upsert', 'delete'].includes(c.method))).toEqual([])
+    expect(supabase.rpc).not.toHaveBeenCalled()
   })
 })

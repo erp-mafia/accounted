@@ -995,7 +995,7 @@ async function previewRedate(
     .eq('id', entryId)
     .eq('company_id', companyId)
     .maybeSingle()
-  if (error) {
+  if (error && error.code !== '22P02') {
     ctx.log.error('failed to load journal entry for redate preview', new Error(error.message), { entryId })
     // Not bookkeepingFailure: dbError carries the SQLSTATE as its code.
     return { ok: false, code: 'BOOKKEEPING_DATABASE_ERROR', error: dbError(error, 'Failed to load the journal entry for the redate preview') }

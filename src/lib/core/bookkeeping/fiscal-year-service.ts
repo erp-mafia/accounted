@@ -543,7 +543,7 @@ export async function updateFiscalPeriod(
     .eq('id', fiscalPeriodId)
     .eq('company_id', companyId)
     .maybeSingle()
-  if (fetchError) {
+  if (fetchError && fetchError.code !== '22P02') {
     log.error('fiscal period read before update failed', fetchError)
     return { ok: false, code: 'FISCAL_PERIOD_UPDATE_FAILED', details: { reason: fetchError.message || undefined } }
   }

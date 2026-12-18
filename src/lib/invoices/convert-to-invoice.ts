@@ -108,7 +108,7 @@ export async function convertToInvoice(params: {
     .eq('company_id', companyId)
     .maybeSingle()
 
-  if (sourceError) return { ok: false, code: 'INVOICE_CONVERT_FAILED', cause: sourceError }
+  if (sourceError && sourceError.code !== '22P02') return { ok: false, code: 'INVOICE_CONVERT_FAILED', cause: sourceError }
   if (!sourceRaw) {
     return { ok: false, code: 'INVOICE_NOT_FOUND' }
   }

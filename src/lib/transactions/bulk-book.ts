@@ -344,9 +344,14 @@ export async function bulkBookTransactions(
       .eq('id', body.template_id)
       .maybeSingle()
 
-    // Read before anything is booked: the read's own error, as the team
-    // membership read below answers it, never "template not found".
-    if (templateError) return { ok: false, code: 'UNKNOWN_ERROR', error: templateError }
+    // Read before anything is booked: the read's own error, never "template
+    // not found". The dry run answers it; at approval the proposal goes back
+    // to pending, as for the verifikat read of a bulk link below.
+    if (templateError && templateError.code !== '22P02') {
+      if (options.dryRun) return { ok: false, code: 'UNKNOWN_ERROR', error: templateError }
+      opLog.error('bulk book: the booking template could not be read', templateError)
+      return { ok: false, code: 'UNKNOWN_ERROR', error: templateError, returnToPending: true }
+    }
     if (!template) return { ok: false, code: 'BULK_BOOK_TEMPLATE_NOT_FOUND' }
     const tpl = template as {
       lines: BookingTemplateLibraryLine[] | null

@@ -413,7 +413,7 @@ export async function validateVoucherForInvoiceLink(
     .eq('company_id', companyId)
     .maybeSingle()
 
-  if (voucherError) return { ok: false, code: 'LINK_VOUCHER_DB_ERROR', details: { reason: voucherError.message } }
+  if (voucherError && voucherError.code !== '22P02') return { ok: false, code: 'LINK_VOUCHER_DB_ERROR', details: { reason: voucherError.message } }
   if (!voucher) {
     return { ok: false, code: 'LINK_VOUCHER_VOUCHER_NOT_FOUND' }
   }

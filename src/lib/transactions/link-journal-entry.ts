@@ -311,7 +311,7 @@ export async function linkTransactionToJournalEntry(
       .eq('company_id', companyId)
       .maybeSingle()
 
-    if (fetchInvError) {
+    if (fetchInvError && fetchInvError.code !== '22P02') {
       // Read before anything is written: retried, not answered as a missing invoice.
       log.error('link: invoice read failed', dbError(fetchInvError, 'invoice read'), { invoiceId })
       return { ok: false, code: 'TRANSIENT_ERROR' }

@@ -379,7 +379,7 @@ export async function runSalaryCalculation(
     .eq('company_id', companyId)
     .maybeSingle()
 
-  if (runError) return { ok: false, code: 'DATABASE_ERROR', details: runError }
+  if (runError && runError.code !== '22P02') return { ok: false, code: 'DATABASE_ERROR', details: runError }
   if (!run) {
     return { ok: false, code: 'SALARY_RUN_NOT_FOUND' }
   }

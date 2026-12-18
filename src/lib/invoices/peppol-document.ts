@@ -58,7 +58,7 @@ export async function fetchPeppolRecordRows(
     .eq('company_id', companyId)
     .maybeSingle()
 
-  if (invoiceError) throw dbError(invoiceError, 'Failed to read the invoice for its Peppol document')
+  if (invoiceError && invoiceError.code !== '22P02') throw dbError(invoiceError, 'Failed to read the invoice for its Peppol document')
   if (!invoice) return { ok: false, code: 'INVOICE_NOT_FOUND' }
 
   const { data: company, error: companyError } = await supabase

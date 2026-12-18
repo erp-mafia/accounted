@@ -319,7 +319,7 @@ export async function buildAgiUnderlag(
     .maybeSingle()
 
   // A failed read is the read's error, never "Lönekörning hittades inte".
-  if (runError) throw dbError(runError, 'salary_runs read failed')
+  if (runError && runError.code !== '22P02') throw dbError(runError, 'salary_runs read failed')
   if (!run) {
     throw new Error('Lönekörning hittades inte')
   }

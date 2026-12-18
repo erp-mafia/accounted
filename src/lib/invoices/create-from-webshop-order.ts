@@ -110,7 +110,7 @@ export async function createInvoiceFromWebshopOrder(
     .eq('company_id', companyId)
     .maybeSingle<WebshopOrder>()
 
-  if (fetchError) return { ok: false, code: 'UNKNOWN_ERROR', error: fetchError }
+  if (fetchError && fetchError.code !== '22P02') return { ok: false, code: 'UNKNOWN_ERROR', error: fetchError }
   if (!order) return { ok: false, code: 'WEBSHOP_ORDER_NOT_FOUND' }
   if (order.invoice_id) {
     return { ok: false, code: 'WEBSHOP_ORDER_ALREADY_INVOICED', details: { invoice_id: order.invoice_id } }

@@ -112,6 +112,30 @@ describe('POST /api/invoices/[id]/convert', () => {
     expect(status).toBe(404)
   })
 
+  it('returns 404, not 500, for an id that is no uuid (Postgres 22P02)', async () => {
+    enqueue({ data: null, error: { code: '22P02', message: 'invalid input syntax for type uuid: "not-a-uuid"' } })
+
+    const response = await POST(
+      createMockRequest('/api/invoices/not-a-uuid/convert', { method: 'POST' }),
+      createMockRouteParams({ id: 'not-a-uuid' })
+    )
+    const { status } = await parseJsonResponse(response)
+
+    expect(status).toBe(404)
+  })
+
+  it('returns 500, not 404, when the read itself fails', async () => {
+    enqueue({ data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } })
+
+    const response = await POST(
+      createMockRequest('/api/invoices/pf-1/convert', { method: 'POST' }),
+      createMockRouteParams({ id: 'pf-1' })
+    )
+    const { status } = await parseJsonResponse(response)
+
+    expect(status).not.toBe(404)
+  })
+
   it('returns 400 when invoice is not a proforma', async () => {
     enqueue({ data: { ...baseProforma, document_type: 'invoice' }, error: null })
 

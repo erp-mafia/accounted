@@ -796,7 +796,7 @@ export async function matchExpensePayout(
       .maybeSingle()
     // A failed read is no answer about the row: nothing is booked and a retry
     // is the way on (an approval stays pending), never "not found".
-    if (fetchTxError) {
+    if (fetchTxError && fetchTxError.code !== '22P02') {
       txLog.error('expense payout: the bank row could not be read', fetchTxError as unknown as Error)
       return { ok: false, code: 'BANK_ROW_READ_FAILED' }
     }

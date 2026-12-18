@@ -95,7 +95,7 @@ export async function resendInvoiceEmail(args: {
     .eq('company_id', companyId)
     .maybeSingle()
 
-  if (invoiceError) throw dbError(invoiceError, 'Failed to read the invoice to send again')
+  if (invoiceError && invoiceError.code !== '22P02') throw dbError(invoiceError, 'Failed to read the invoice to send again')
   if (!invoice) return fail('INVOICE_NOT_FOUND')
 
   if (!isInvoiceResendEligible(invoice as Invoice)) {

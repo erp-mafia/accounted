@@ -54,23 +54,23 @@ describe('gnubok_remember_fact', () => {
   })
 
   it('saves the update and retires the fact it replaces, without the duplicate check', async () => {
-    enqueue({ data: { id: 'fact-old', content: 'Hyran är 12 000 kr.' } }) // the fact to replace: active, this company
+    enqueue({ data: { id: '0f0f0f0f-0000-4000-8000-000000000001', content: 'Hyran är 12 000 kr.' } }) // the fact to replace: active, this company
     enqueue({ data: { agent_memory_requires_approval: false } }) // the company saves at once
     enqueue({ data: saved('fact-new', 'Hyran höjs till 14 000 kr från januari 2027.') })
     enqueue({ data: null }) // retire
     const result = await tool.execute(
-      { content: 'Hyran höjs till 14 000 kr från januari 2027.', replaces: 'fact-old' },
+      { content: 'Hyran höjs till 14 000 kr från januari 2027.', replaces: '0f0f0f0f-0000-4000-8000-000000000001' },
       'company-a', 'user-1', supabase as never, actor,
     )
 
-    expect(result).toMatchObject({ fact_id: 'fact-new', replaced_fact_id: 'fact-old' })
+    expect(result).toMatchObject({ fact_id: 'fact-new', replaced_fact_id: '0f0f0f0f-0000-4000-8000-000000000001' })
     // The lookup is scoped to the company and to active facts.
-    expect(findCalls('agent_memory', 'eq').slice(0, 3)).toEqual([['id', 'fact-old'], ['company_id', 'company-a'], ['is_active', true]])
+    expect(findCalls('agent_memory', 'eq').slice(0, 3)).toEqual([['id', '0f0f0f0f-0000-4000-8000-000000000001'], ['company_id', 'company-a'], ['is_active', true]])
     // One read (the target), no dedup scan over the company's facts.
     expect(findCalls('agent_memory', 'limit')).toEqual([])
     const update = findCalls('agent_memory', 'update')[0][0] as Record<string, unknown>
     expect(update).toMatchObject({ is_active: false, superseded_by: 'fact-new' })
-    expect(findCalls('agent_memory', 'eq').slice(-2)).toEqual([['id', 'fact-old'], ['company_id', 'company-a']])
+    expect(findCalls('agent_memory', 'eq').slice(-2)).toEqual([['id', '0f0f0f0f-0000-4000-8000-000000000001'], ['company_id', 'company-a']])
   })
 
   it('refuses to replace a fact that is not an active fact of this company, and writes nothing', async () => {
@@ -132,14 +132,14 @@ describe('gnubok_remember_fact where the company reviews what agents learn', () 
 
   it('retires nothing before the approval, and shows the approver the fact it would replace', async () => {
     const db = reviewing([
-      { data: { id: 'fact-old', content: 'Hyran är 12 000 kr.' } },
+      { data: { id: '0f0f0f0f-0000-4000-8000-000000000001', content: 'Hyran är 12 000 kr.' } },
       { data: saved('fact-6', 'Hyran är 14 000 kr från januari 2027.') },
     ])
-    await tool.execute({ content: 'Hyran är 14 000 kr från januari 2027.', replaces: 'fact-old' }, 'company-a', 'user-1', db.supabase as never, actor)
+    await tool.execute({ content: 'Hyran är 14 000 kr från januari 2027.', replaces: '0f0f0f0f-0000-4000-8000-000000000001' }, 'company-a', 'user-1', db.supabase as never, actor)
 
     expect(db.findCalls('agent_memory', 'update')).toEqual([])
     const pending = db.findCalls('pending_operations', 'insert')[0]![0] as Record<string, unknown>
-    expect(pending).toMatchObject({ params: { fact_id: 'fact-6', replaces: 'fact-old' } })
+    expect(pending).toMatchObject({ params: { fact_id: 'fact-6', replaces: '0f0f0f0f-0000-4000-8000-000000000001' } })
     expect(pending.preview_data).toMatchObject({ memory: 'Hyran är 14 000 kr från januari 2027.', replaces_memory: 'Hyran är 12 000 kr.' })
   })
 

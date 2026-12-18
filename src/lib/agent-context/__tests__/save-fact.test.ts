@@ -44,6 +44,14 @@ describe('readReplacedFact', () => {
     await expect(readReplacedFact(none.supabase as never, COMPANY, OLD)).resolves.toBeNull()
   })
 
+  it('answers a replaces that is no uuid as no such fact, without asking the database', async () => {
+    // The database would refuse it as 22P02, which now throws: the caller's
+    // answer is the guidance to read the fact_ids from the briefing instead.
+    const db = createTableMockSupabase({ agent_memory: { data: null, error: { code: '22P02', message: 'invalid input syntax for type uuid' } as never } })
+    await expect(readReplacedFact(db.supabase as never, COMPANY, 'fact-1')).resolves.toBeNull()
+    expect(db.findCalls('agent_memory', 'select')).toEqual([])
+  })
+
   it('throws a failed read instead of answering "no such fact", which sends the agent to save it as new', async () => {
     const db = createTableMockSupabase({ agent_memory: { data: null, error: { code: '57014', message: 'statement timeout' } as never } })
     await expect(readReplacedFact(db.supabase as never, COMPANY, OLD)).rejects.toMatchObject({ code: '57014' })

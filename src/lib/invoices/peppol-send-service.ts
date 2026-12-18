@@ -1124,7 +1124,7 @@ export async function listInvoicePeppolDeliveries(
     .eq('id', invoiceId)
     .eq('company_id', companyId)
     .maybeSingle()
-  if (invoiceError) throw dbError(invoiceError, 'Failed to read the invoice for its Peppol deliveries')
+  if (invoiceError && invoiceError.code !== '22P02') throw dbError(invoiceError, 'Failed to read the invoice for its Peppol deliveries')
   if (!invoice) return { ok: false, code: 'INVOICE_NOT_FOUND' }
 
   try {

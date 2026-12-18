@@ -877,7 +877,7 @@ export async function dissolveScheduleNow(
     .maybeSingle()
 
   // A failed read is not "no such schedule": the database error, retried.
-  if (scheduleError) throw dbError(scheduleError, 'Failed to load the accrual schedule')
+  if (scheduleError && scheduleError.code !== '22P02') throw dbError(scheduleError, 'Failed to load the accrual schedule')
   if (!scheduleData) {
     throw new AccrualScheduleNotFoundError()
   }

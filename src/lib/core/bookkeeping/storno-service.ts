@@ -434,7 +434,7 @@ export async function correctEntry(
       .maybeSingle()
 
     // A failed read is not "no such verifikat": the database error, retried.
-    if (fetchError) throw new BookkeepingDatabaseError('fetch_committed_entry', fetchError.message, fetchError.code)
+    if (fetchError && fetchError.code !== '22P02') throw new BookkeepingDatabaseError('fetch_committed_entry', fetchError.message, fetchError.code)
     if (!data) {
       throw new JournalEntryNotFoundError()
     }
@@ -562,7 +562,7 @@ export async function correctEntry(
       .eq('id', correctedPeriodId)
       .eq('company_id', companyId)
       .maybeSingle()
-    if (targetErr) throw new BookkeepingDatabaseError('load_open_periods', targetErr.message, targetErr.code)
+    if (targetErr && targetErr.code !== '22P02') throw new BookkeepingDatabaseError('load_open_periods', targetErr.message, targetErr.code)
     if (!targetPeriod) {
       throw new FiscalPeriodNotFoundError()
     }
@@ -1025,7 +1025,7 @@ export async function recordateEntry(
     .eq('company_id', companyId)
     .maybeSingle()
 
-  if (fetchError) throw new BookkeepingDatabaseError('fetch_committed_entry', fetchError.message, fetchError.code)
+  if (fetchError && fetchError.code !== '22P02') throw new BookkeepingDatabaseError('fetch_committed_entry', fetchError.message, fetchError.code)
   if (!found) {
     throw new JournalEntryNotFoundError()
   }

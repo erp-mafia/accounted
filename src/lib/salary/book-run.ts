@@ -835,7 +835,7 @@ export async function advanceAndBookSalaryRun(
     .eq('company_id', companyId)
     .maybeSingle()
 
-  if (runError) return { ok: false, code: 'SALARY_RUN_BOOK_FAILED', dbError: runError }
+  if (runError && runError.code !== '22P02') return { ok: false, code: 'SALARY_RUN_BOOK_FAILED', dbError: runError }
   if (!run) {
     return { ok: false, code: 'SALARY_RUN_NOT_FOUND' }
   }

@@ -81,7 +81,7 @@ export async function sendInvoicePaymentConfirmation(
     .eq('company_id', companyId)
     .maybeSingle()
 
-  if (invoiceError) throw dbError(invoiceError, 'Failed to read the invoice for the payment confirmation')
+  if (invoiceError && invoiceError.code !== '22P02') throw dbError(invoiceError, 'Failed to read the invoice for the payment confirmation')
   if (!invoice) return { ok: false, code: 'INVOICE_PAID_NOT_FOUND' }
 
   if (!isPaymentConfirmationEligible(invoice as Invoice)) {

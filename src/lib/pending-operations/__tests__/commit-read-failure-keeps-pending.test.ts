@@ -97,6 +97,11 @@ const cases: Array<{ name: string; op: PendingOperation; before: Array<{ data: u
     before: [],
   },
   {
+    name: 'update_invoice: the invoice read',
+    op: makePendingOp('update_invoice', { invoice_id: INVOICE_ID, changes: { notes: 'x' } }),
+    before: [],
+  },
+  {
     name: 'update_invoice: the customer read',
     op: makePendingOp('update_invoice', { invoice_id: INVOICE_ID, changes: { notes: 'x' } }),
     before: [{ data: draft() }],

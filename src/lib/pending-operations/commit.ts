@@ -1238,8 +1238,9 @@ async function commitIgnoreTransaction(
       return { data: { skattekonto_transaction_id: result.external_id, is_ignored: result.is_ignored } }
     } catch (err) {
       if (!(err instanceof SkattekontoLinkError)) {
-        // A read or the one update failing for a moment changed nothing:
-        // the proposal stays pending instead of being used up.
+        // A failed read of the row changed nothing: the proposal stays
+        // pending instead of being used up. (A failed update is
+        // SkattekontoLinkError LINK_RACE, rethrown below.)
         if (isTransientFailure(err, err instanceof Error ? err.message : String(err))) {
           return readFailureKeepsPending(err, companyId, 'skattekonto_transactions')
         }
@@ -2227,7 +2228,7 @@ async function commitCreateInvoice(
   const { data: customer, error: customerError } = await supabase
     .from('customers').select('*').eq('id', customerId).eq('company_id', companyId).maybeSingle()
 
-  if (customerError) return readFailureKeepsPending(customerError, companyId, 'customers')
+  if (customerError && customerError.code !== '22P02') return readFailureKeepsPending(customerError, companyId, 'customers')
   if (!customer) {
     return { error: 'Customer not found: they may have been deleted.', status: 404 }
   }
@@ -2508,7 +2509,7 @@ async function commitUpdateInvoice(
     .eq('company_id', companyId)
     .maybeSingle()
 
-  if (fetchError) return { error: fetchError.message, status: 500 }
+  if (fetchError && fetchError.code !== '22P02') return readFailureKeepsPending(fetchError, companyId, 'invoices')
   if (!existing) return { error: 'Invoice not found: it may have been deleted.', status: 404 }
 
   if (!isEditableInvoiceDraft(existing)) {
@@ -2527,7 +2528,7 @@ async function commitUpdateInvoice(
     .eq('company_id', companyId)
     .maybeSingle()
 
-  if (customerError) return readFailureKeepsPending(customerError, companyId, 'customers')
+  if (customerError && customerError.code !== '22P02') return readFailureKeepsPending(customerError, companyId, 'customers')
   if (!customer) {
     return { error: 'Customer not found: they may have been deleted.', status: 404 }
   }
@@ -2704,7 +2705,7 @@ async function commitMarkInvoicePaid(
     .eq('company_id', companyId)
     .maybeSingle()
 
-  if (invoiceError) return readFailureKeepsPending(invoiceError, companyId, 'invoices')
+  if (invoiceError && invoiceError.code !== '22P02') return readFailureKeepsPending(invoiceError, companyId, 'invoices')
   if (!invoice) return { error: 'Invoice not found', status: 404 }
   // A kreditfaktura: the refund paid back to the customer (Dr 1510 / Cr bank).
   if (invoice.credited_invoice_id) {
@@ -3220,7 +3221,7 @@ async function commitSendInvoice(
     .eq('company_id', companyId)
     .maybeSingle()
 
-  if (invoiceError) return readFailureKeepsPending(invoiceError, companyId, 'invoices')
+  if (invoiceError && invoiceError.code !== '22P02') return readFailureKeepsPending(invoiceError, companyId, 'invoices')
   if (!invoice) return { error: 'Invoice not found', status: 404 }
   // Priced at dispatch for a key's ceiling: the invoice goes out at that SEK
   // amount or less. One edited since, or whose amount in kronor is no longer
@@ -3728,7 +3729,7 @@ async function commitMarkInvoiceSent(
     .eq('company_id', companyId)
     .maybeSingle()
 
-  if (invoiceError) return readFailureKeepsPending(invoiceError, companyId, 'invoices')
+  if (invoiceError && invoiceError.code !== '22P02') return readFailureKeepsPending(invoiceError, companyId, 'invoices')
   if (!invoice) return { error: 'Invoice not found', status: 404 }
   if (isCreditNoteDocument(invoice)) return creditNoteSendRefusal(invoice)
   if (invoice.status !== 'draft') return { error: 'Only draft invoices can be marked as sent', status: 409 }
@@ -5471,7 +5472,7 @@ async function commitCreateVoucher(
       .eq('id', fiscalPeriodId)
       .eq('company_id', companyId)
       .maybeSingle()
-    if (periodErr) return readFailureKeepsPending(periodErr, companyId, 'fiscal_periods')
+    if (periodErr && periodErr.code !== '22P02') return readFailureKeepsPending(periodErr, companyId, 'fiscal_periods')
     if (!period) {
       return { error: 'Räkenskapsperioden hittades inte.', status: 404 }
     }
@@ -5812,7 +5813,7 @@ async function commitCorrectEntry(
     lines: Array<{ account_number: string; debit_amount: number | string; credit_amount: number | string }> | null
   } | null
 
-  if (origErr) return readFailureKeepsPending(origErr, companyId, 'journal_entries')
+  if (origErr && origErr.code !== '22P02') return readFailureKeepsPending(origErr, companyId, 'journal_entries')
   if (!original) {
     return { error: 'Verifikationen hittades inte.', status: 404 }
   }
@@ -5928,7 +5929,7 @@ async function commitReverseEntry(
     .eq('company_id', companyId)
     .maybeSingle()
 
-  if (origErr) return readFailureKeepsPending(origErr, companyId, 'journal_entries')
+  if (origErr && origErr.code !== '22P02') return readFailureKeepsPending(origErr, companyId, 'journal_entries')
   if (!original) {
     return { error: 'Verifikationen hittades inte.', status: 404 }
   }

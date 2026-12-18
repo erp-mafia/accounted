@@ -414,7 +414,7 @@ export async function unapproveSalaryRun(
     .eq('company_id', companyId)
     .maybeSingle()
 
-  if (runError) {
+  if (runError && runError.code !== '22P02') {
     log.error('salary run unapprove: run read failed', dbError(runError, 'Salary run'))
     return { ok: false, code: 'SALARY_RUN_UNAPPROVE_FAILED' }
   }

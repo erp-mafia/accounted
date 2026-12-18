@@ -1146,7 +1146,7 @@ export async function categorizeTransaction(
     .maybeSingle()
   // A failed read is no answer about the row: a retry (an approval stays
   // pending), never "not found", which consumed the approval.
-  if (fetchError) return refuse('TRANSIENT_ERROR', undefined, { cause: fetchError })
+  if (fetchError && fetchError.code !== '22P02') return refuse('TRANSIENT_ERROR', undefined, { cause: fetchError })
   if (!row) return refuse('TX_CATEGORIZE_TX_NOT_FOUND')
   const { transaction_voucher_links: junctionLinks, ...txRow } = row as Record<string, unknown>
   const transaction = txRow as unknown as Transaction

@@ -1174,7 +1174,7 @@ export async function generateAgiDeclaration(
     .eq('company_id', companyId)
     .maybeSingle()
 
-  if (runError) throw dbError(runError, 'AGI salary run')
+  if (runError && runError.code !== '22P02') throw dbError(runError, 'AGI salary run')
   if (!run) {
     return { ok: false, code: 'SALARY_RUN_NOT_FOUND' }
   }

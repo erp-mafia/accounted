@@ -86,7 +86,7 @@ export async function deleteDraftInvoice(
     .eq('company_id', companyId)
     .maybeSingle()
 
-  if (fetchError) {
+  if (fetchError && fetchError.code !== '22P02') {
     log?.error('invoice draft read before delete failed', fetchError)
     return { ok: false, code: 'INVOICE_DELETE_FAILED', cause: { message: fetchError.message, code: fetchError.code } }
   }

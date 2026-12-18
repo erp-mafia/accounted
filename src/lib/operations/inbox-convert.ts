@@ -521,7 +521,7 @@ export async function convertInboxItemToSupplierInvoice(
     .eq('company_id', companyId)
     .maybeSingle()
   // A failed read is not "no such supplier": told that, an agent creates the supplier a second time.
-  if (supplierError) return failed(supplierError)
+  if (supplierError && supplierError.code !== '22P02') return failed(supplierError)
   if (!supplier) return { ok: false, code: 'SUPPLIER_NOT_FOUND' }
   // No förfallodatum given: the invoice date plus the supplier's terms.
   const dueDate = resolveSupplierInvoiceDueDate(body.due_date, body.invoice_date, supplier.default_payment_terms)

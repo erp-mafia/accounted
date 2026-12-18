@@ -133,7 +133,7 @@ export async function resolveSelfBilledSaleDraft(
     .eq('company_id', companyId)
     .maybeSingle()
 
-  if (customerError) throw dbError(customerError, 'Failed to read the customer of the self-billed sale')
+  if (customerError && customerError.code !== '22P02') throw dbError(customerError, 'Failed to read the customer of the self-billed sale')
   if (!customer) {
     return { ok: false, failure: { code: 'customer_not_found', customerId: input.customer_id } }
   }
