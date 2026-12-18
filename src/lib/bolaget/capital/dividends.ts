@@ -50,7 +50,7 @@ import { splitDividend, type DistributionRow } from './dividend-math'
 import { checkFreeEquity, type FreeEquityCheck } from './free-equity'
 import { isForeignHolder, kupongskattMessageSv } from './foreign-holders'
 import { dividendDecisionLines, dividendPayoutLines, isAlreadyReversed, postCapitalEntry, reverseCapitalEntry } from './postings'
-import { completeEmptyKu31Deadline, syncKu31Deadline, upsertCapitalDeadline } from './deadlines'
+import { dropEmptyKu31Deadline, syncKu31Deadline, upsertCapitalDeadline } from './deadlines'
 import { ku31IncomeYear, ledgerPaymentDay } from './filing-year'
 import {
   DIVIDEND_LIABILITY_ACCOUNT,
@@ -656,7 +656,7 @@ export async function bookDividend(ctx: OperationContext, input: BookDividendInp
     ctx.log.error('[bolaget] dividend booked but not marked', new Error(error.message), { companyId: ctx.companyId, dividendId: dividend.id })
     return { ok: false, code: 'DIVIDEND_UPDATE_FAILED', partialPostedIds: { decision_entry_id: entry.id } }
   }
-  await syncKu31Deadline(ctx, Number(dividend.payment_date.slice(0, 4)))
+  await syncKu31Deadline(ctx, ku31IncomeYear(dividend.payment_date))
   return {
     ok: true,
     data: { dividend_id: dividend.id, status: 'booked', decision_entry_id: entry.id, source_account: source, total_amount: total },
@@ -835,7 +835,7 @@ export async function payDividend(ctx: OperationContext, input: PayDividendInput
       .select('id')
     if (isEntryTakenError(link.error)) return { ok: false, code: 'DIVIDEND_ENTRY_TAKEN' }
     if (!claimed(link)) return { ok: false, code: 'DIVIDEND_STATUS_INVALID' }
-    await syncKu31Deadline(ctx, Number(dividend.payment_date.slice(0, 4)))
+    await syncKu31Deadline(ctx, ku31IncomeYear(dividend.payment_date))
     return { ok: true, data: { dividend_id: dividend.id, status: 'paid', payout_entry_id: input.journal_entry_id, paid_on: paidOn, linked: true }, ...(warnings.length ? { warnings } : {}) }
   }
 
@@ -917,7 +917,7 @@ export async function payDividend(ctx: OperationContext, input: PayDividendInput
     ctx.log.error('[bolaget] dividend payout booked but not marked', new Error(error.message), { companyId: ctx.companyId, dividendId: dividend.id })
     return { ok: false, code: 'DIVIDEND_UPDATE_FAILED', partialPostedIds: { payout_entry_id: entry.id } }
   }
-  await syncKu31Deadline(ctx, Number(dividend.payment_date.slice(0, 4)))
+  await syncKu31Deadline(ctx, ku31IncomeYear(dividend.payment_date))
   return { ok: true, data: { dividend_id: dividend.id, status: 'paid', payout_entry_id: entry.id, paid_on: paidOn, linked: false } }
 }
 
@@ -989,7 +989,7 @@ export async function cancelDividend(ctx: OperationContext, input: CancelDividen
   const dividend = await loadDividend(ctx.supabase, ctx.companyId, input.dividend_id)
   if (!dividend) return { ok: false, code: 'DIVIDEND_NOT_FOUND' }
   if (dividend.status === 'cancelled') return { ok: false, code: 'DIVIDEND_STATUS_INVALID', details: { status: dividend.status } }
-  const year = Number(dividend.payment_date.slice(0, 4))
+  const year = ku31IncomeYear(dividend.payment_date)
   const cancelled: DividendCancelled = { dividend_id: dividend.id, status: 'cancelled', decision_reversal_entry_id: null, payout_reversal_entry_id: null }
 
   if (dividend.status === 'decided' || dividend.origin === 'ledger') {
@@ -1374,7 +1374,7 @@ export async function recordLedgerDividend(
   await syncKu31Deadline(ctx, year)
   // A payout paid out a later year than the dividend could be drawn: the payout year's reminder, raised while the payout waited for its recipients, may now remind of nothing.
   const payoutYear = ku31IncomeYear(payout.entry_date)
-  if (payoutYear !== year) await completeEmptyKu31Deadline(ctx, payoutYear)
+  if (payoutYear !== year) await dropEmptyKu31Deadline(ctx, payoutYear)
   return {
     ok: true,
     data: {

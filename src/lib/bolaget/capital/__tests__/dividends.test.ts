@@ -31,7 +31,7 @@ vi.mock('@/lib/bolaget/people', async (importOriginal) => ({
   },
 }))
 vi.mock('../free-equity', () => ({ checkFreeEquity: vi.fn() }))
-vi.mock('../deadlines', () => ({ syncKu31Deadline: vi.fn(), upsertCapitalDeadline: vi.fn(), completeCapitalDeadlines: vi.fn(), completeEmptyKu31Deadline: vi.fn() }))
+vi.mock('../deadlines', () => ({ syncKu31Deadline: vi.fn(), upsertCapitalDeadline: vi.fn(), completeCapitalDeadlines: vi.fn(), dropEmptyKu31Deadline: vi.fn() }))
 vi.mock('@/lib/dates/iso', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/dates/iso')>()),
   todayIsoStockholm: () => '2026-10-29',
@@ -44,7 +44,7 @@ const { fetchEntryLines } = await import('@/lib/bookkeeping/entry-lines')
 const { loadShareRegisterData } = await import('@/lib/bolaget/share-register')
 const { loadRegisterParties, loadRegisterPeople, ensureRegisterParty } = await import('@/lib/bolaget/people')
 const { checkFreeEquity } = await import('../free-equity')
-const { syncKu31Deadline, upsertCapitalDeadline, completeEmptyKu31Deadline } = await import('../deadlines')
+const { syncKu31Deadline, upsertCapitalDeadline, dropEmptyKu31Deadline } = await import('../deadlines')
 const { createDividend, bookDividend, payDividend, cancelDividend, recordLedgerDividend, recordLedgerPayout, listLedgerDividendPayouts, listPayoutsAwaitingRecipients, ku31YearHasDividend } = await import('../dividends')
 const { linesBalance } = await import('../postings')
 
@@ -671,7 +671,7 @@ describe('recordLedgerDividend (who received)', () => {
     expect(mock.payloads('dividends', 'update')[0]).toEqual({ status: 'paid', paid_on: '2026-04-30' })
     expect(postingPort.postJournalEntry).not.toHaveBeenCalled()
     expect(syncKu31Deadline).toHaveBeenCalledWith(ctx, 2026)
-    expect(completeEmptyKu31Deadline).not.toHaveBeenCalled()
+    expect(dropEmptyKu31Deadline).not.toHaveBeenCalled()
   })
 
   it('refuses recipients that do not add up to the payout', async () => {
@@ -708,7 +708,7 @@ describe('recordLedgerDividend (who received)', () => {
     expect(syncKu31Deadline).toHaveBeenCalledWith(ctx, 2024)
     expect(syncKu31Deadline).not.toHaveBeenCalledWith(ctx, 2026)
     // The 2026 reminder the payout raised while it waited for its recipients is completed if 2026 has nothing left.
-    expect(completeEmptyKu31Deadline).toHaveBeenCalledWith(ctx, 2026)
+    expect(dropEmptyKu31Deadline).toHaveBeenCalledWith(ctx, 2026)
   })
 
   it('refuses a payment day in a year after the payout verifikat, which would move the dividend to a later KU31', async () => {

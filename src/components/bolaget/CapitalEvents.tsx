@@ -1364,7 +1364,7 @@ export function CapitalEvents() {
                   </div>
                   <div className="space-y-1">
                     <Label htmlFor="cap-ledger-decided_on">{t('field_decided_on')}</Label>
-                    <Input id="cap-ledger-decided_on" type="date" className="tabular-nums" value={ledger.form.decided_on} onChange={(e) => setLedger({ ...ledger, form: { ...ledger.form, decided_on: e.target.value } })} />
+                    <Input id="cap-ledger-decided_on" type="date" className="tabular-nums" value={ledger.form.decided_on} onChange={(e) => { setPreview(null); setLedger({ ...ledger, form: { ...ledger.form, decided_on: e.target.value } }) }} />
                   </div>
                   <div className="space-y-1">
                     <Label htmlFor="cap-ledger-paid_on">{t('field_payment_date')}</Label>
