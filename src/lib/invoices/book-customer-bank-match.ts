@@ -41,6 +41,7 @@
  * momsdeklaration already filed, the sale's or the payment's, is left for a
  * person (MATCH_INVOICE_UNATTENDED_FILED_VAT_PERIOD).
  */
+import { dbError } from '@/lib/errors/db-error'
 import { bankBookingContext } from '@/lib/bookkeeping/bank-booking-context'
 import { findUnresolvableAccounts } from '@/lib/bookkeeping/account-validation'
 import { cashPartialBlockReason } from '@/lib/bookkeeping/booking-mode'
@@ -774,7 +775,7 @@ export async function bookCustomerBankMatch(
   const invoiceJournalEntryId = invoice.journal_entry_id ?? sale.journalEntryId
   if (invoiceJournalEntryId) {
     try {
-      const { data: invoiceDoc } = await supabase
+      const { data: invoiceDoc, error: invoiceDocError } = await supabase
         .from('document_attachments')
         .select('storage_path, file_name, file_size_bytes, mime_type, sha256_hash')
         .eq('journal_entry_id', invoiceJournalEntryId)
@@ -782,6 +783,7 @@ export async function bookCustomerBankMatch(
         .eq('is_current_version', true)
         .limit(1)
         .maybeSingle()
+      if (invoiceDocError) throw dbError(invoiceDocError, "the invoice's document")
       if (invoiceDoc) {
         const { error: attachError } = await supabase.from('document_attachments').insert({
           user_id: userId,

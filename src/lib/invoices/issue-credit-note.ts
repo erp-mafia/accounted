@@ -1,3 +1,4 @@
+import { dbError } from '@/lib/errors/db-error'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { releaseDoubtfulReserveAfterChange } from '@/lib/customer-loss/doubtful'
@@ -250,12 +251,14 @@ async function bookOriginalBeforeCredit(input: {
     }
     if (outcome.code === 'INVOICE_BOOK_ALREADY_BOOKED') {
       // Booked by a concurrent Bokför since the original was read: reverse that verifikat.
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from('invoices')
         .select('journal_entry_id')
         .eq('id', originalInvoiceId)
         .eq('company_id', companyId)
         .maybeSingle()
+      // Unread, the verifikat to reverse is unknown: the refusal below.
+      if (error) throw dbError(error, "the original invoice's verifikat")
       return { ok: true, journalEntryId: (data?.journal_entry_id as string | null | undefined) ?? null }
     }
     log.warn('original invoice could not be booked before its credit note', {

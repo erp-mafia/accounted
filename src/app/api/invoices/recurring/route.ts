@@ -71,13 +71,14 @@ export const POST = withRouteContext(
 
     // Verify the customer belongs to this company (defense in depth + clearer
     // 404 than the FK violation we'd otherwise get).
-    const { data: customer } = await supabase
+    const { data: customer, error: customerError } = await supabase
       .from('customers')
       .select('id, email')
       .eq('id', input.customer_id)
       .eq('company_id', companyId)
       .maybeSingle()
 
+    if (customerError) return errorResponse(customerError, log, { requestId })
     if (!customer) {
       return NextResponse.json(
         { error: 'Customer not found', type: 'not_found' },
@@ -177,6 +178,7 @@ export const POST = withRouteContext(
       return errorResponse(itemsError, log, { requestId })
     }
 
+    // read-error-ignored: the schedule and its lines are saved by now; the body only echoes them, and the dialog reloads the list instead
     const { data: complete } = await supabase
       .from('recurring_invoice_schedules')
       .select('*, customer:customers(id,name,email), items:recurring_invoice_schedule_items(*)')

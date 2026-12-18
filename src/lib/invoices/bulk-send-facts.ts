@@ -71,11 +71,14 @@ export async function loadBulkSendCompanyFacts(args: {
   // mailbox send; a role outside them sends drafts only.
   const sendsIssued = reaches(COPY_SEND_ROUTE)
   const isSandbox = await isSandboxCompany(supabase, companyId)
-  const { data: settings } = await supabase
+  const { data: settings, error: settingsError } = await supabase
     .from('company_settings')
     .select('invoice_send_order')
     .eq('company_id', companyId)
     .maybeSingle()
+  // As the editor without a saved order: its default order. Each send route
+  // checks its own way again.
+  if (settingsError) log.warn('send plan: the saved send order could not be read', { reason: settingsError.message })
   const sendOrder = (settings as { invoice_send_order?: unknown } | null)?.invoice_send_order ?? null
   // The sandbox sends nothing out: no email, no e-faktura, no mailbox.
   if (isSandbox) return { canEmail: false, isSandbox, peppol: null, mailboxProviders: [], sendOrder, sendsIssued }

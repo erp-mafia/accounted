@@ -78,6 +78,25 @@ beforeEach(() => {
 })
 
 describe('bookCreditSetoff', () => {
+  it("posts nothing when the supplier's name cannot be read: it would be missing from the verifikat for good", async () => {
+    enqueueMany([
+      { data: [credit(), row()] },
+      accrual,
+      noCarry,
+      { data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } },
+    ])
+
+    const outcome = await bookCreditSetoff(ctx, {
+      creditId: 'cre-1',
+      allocations: [{ supplierInvoiceId: 'inv-1', amount: 400 }],
+      setoffDate: '2026-05-20',
+    })
+
+    expect(outcome).toMatchObject({ ok: false, code: 'UNKNOWN_ERROR' })
+    expect(mocks.post).not.toHaveBeenCalled()
+    expect(mocks.link).not.toHaveBeenCalled()
+  })
+
   it('posts one balanced verifikat on 2440 and links the credit and each invoice to it with its share', async () => {
     enqueueMany([
       { data: [credit({ default_dimensions: { '6': 'P1' } }), row(), row({ id: 'inv-2', supplier_invoice_number: null, arrival_number: 9, total: 80, remaining_amount: 80 })] },

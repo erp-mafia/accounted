@@ -5,6 +5,7 @@
  * configured (for the probe script, for a preview) without being switched on.
  */
 
+import { dbError } from '@/lib/errors/db-error'
 import { createServiceClientNoCookies } from '@/lib/auth/api-keys'
 import { peppolConnectorMode } from '@/lib/connect/instance/upstreams'
 import {
@@ -21,18 +22,20 @@ import { createConnectorPeppolTransport } from '@/lib/invoices/transports/connec
  * the instance looks the company up in its own tables before each call.
  */
 async function connectorCompanyForSubmission(providerSubmissionId: string): Promise<string | null> {
-  const { data } = await createServiceClientNoCookies()
+  const { data, error } = await createServiceClientNoCookies()
     .from('peppol_deliveries')
     .select('company_id')
     .eq('provider', CONNECTOR_PEPPOL_PROVIDER)
     .eq('provider_submission_id', providerSubmissionId)
     .limit(1)
     .maybeSingle()
+  // Unread, the call would go out bound to no company.
+  if (error) throw dbError(error, 'the company of the Peppol submission')
   return (data as { company_id: string } | null)?.company_id ?? null
 }
 
 async function connectorCompanyForParticipant(participant: PeppolParticipant): Promise<string | null> {
-  const { data } = await createServiceClientNoCookies()
+  const { data, error } = await createServiceClientNoCookies()
     .from('peppol_registrations')
     .select('company_id')
     .eq('provider', CONNECTOR_PEPPOL_PROVIDER)
@@ -41,6 +44,7 @@ async function connectorCompanyForParticipant(participant: PeppolParticipant): P
     .in('status', ['pending', 'registered'])
     .limit(1)
     .maybeSingle()
+  if (error) throw dbError(error, 'the company of the Peppol registration')
   return (data as { company_id: string } | null)?.company_id ?? null
 }
 import {

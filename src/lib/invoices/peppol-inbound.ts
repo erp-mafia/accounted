@@ -509,12 +509,19 @@ export async function archiveInboundPeppolMessage(args: {
   if (error || !data) {
     // A concurrent run may have archived it first: re-read instead of failing.
     if (error && /duplicate|unique/i.test(error.message)) {
-      const { data: raced } = await service
+      const { data: raced, error: racedError } = await service
         .from('peppol_inbound_documents')
         .select('*')
         .eq('provider', message.provider)
         .eq('provider_document_id', message.providerDocumentId)
         .maybeSingle()
+      if (racedError) {
+        throw new PeppolInboundArchiveError(
+          `Inbound Peppol document already archived, and the archived row could not be read: ${racedError.message}`,
+          // No code: a failed read is never the payload's fault, so never terminal.
+          { cause: racedError },
+        )
+      }
       if (raced) {
         const row = raced as PeppolInboundRow
         return { row, document: parseUblJsonDocument(row.ubl_json), created: false }

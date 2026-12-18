@@ -249,6 +249,28 @@ describe('validateVoucherForSupplierInvoiceLink: a verifikat that pays several d
     expect(result).toEqual({ ok: false, code: 'LINK_SI_VOUCHER_ALREADY_LINKED' })
   })
 
+  it("refuses when the verifikat's payment rows cannot be read: another invoice's share is not free", async () => {
+    const timeout = { code: '57014', message: 'canceling statement due to statement timeout' }
+    const { result } = await validate(sekInvoice(1250), [
+      { data: voucher() },
+      { data: payableLines(1250) },
+      { data: null, error: timeout },
+      { data: [] },
+    ])
+    expect(result).toMatchObject({ ok: false, code: 'LINK_SI_VOUCHER_DB_ERROR' })
+  })
+
+  it('refuses when the already-linked lookup cannot be read', async () => {
+    const timeout = { code: '57014', message: 'canceling statement due to statement timeout' }
+    const { result } = await validate(sekInvoice(1250), [
+      { data: voucher() },
+      { data: payableLines(1250) },
+      { data: [] },
+      { data: null, error: timeout },
+    ])
+    expect(result).toMatchObject({ ok: false, code: 'LINK_SI_VOUCHER_DB_ERROR' })
+  })
+
   it('refuses rows in another currency on the verifikat: the used part cannot be read', async () => {
     const { result } = await validate(
       sekInvoice(1250),

@@ -7,7 +7,7 @@ import { isPaymentConfirmationEligible } from '@/lib/invoices/payment-confirmati
 import { contentDisposition } from '@/lib/api/content-disposition'
 import type { Invoice, InvoiceItem, Customer, CompanySettings } from '@/types'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
-import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
+import { errorResponse, errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import { invoiceLacksCustomer } from '@/lib/invoices/invoice-customer'
 import {
   hasRequiredInvoicePaymentAccount,
@@ -118,13 +118,16 @@ export const GET = withRouteContext<{ params: Promise<{ id: string }> }>(
   // If this is a credit note, fetch the original invoice number
   let originalInvoiceNumber: string | undefined
   if (invoice.credited_invoice_id) {
-    const { data: originalInvoice } = await supabase
+    const { data: originalInvoice, error: originalError } = await supabase
       .from('invoices')
       .select('invoice_number')
       .eq('id', invoice.credited_invoice_id)
       .eq('company_id', companyId)
-      .single()
+      .maybeSingle()
 
+    // A failed read would print the credit note without its reference to the
+    // original (ML 17 kap 22 §): refuse instead of rendering that document.
+    if (originalError) return privateNoStore(errorResponse(originalError, log, { requestId }))
     if (originalInvoice) {
       originalInvoiceNumber = originalInvoice.invoice_number
     }

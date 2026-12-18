@@ -298,7 +298,7 @@ export async function createCreditNoteDraft(
   if (creditNoteError) {
     if (creditNoteError.code === '23505') {
       // A concurrent credit of the same original won: return its note.
-      const { data: raced } = await supabase
+      const { data: raced, error: racedError } = await supabase
         .from('invoices')
         .select(CREDIT_ROW_SELECT)
         .eq('credited_invoice_id', original.id)
@@ -306,6 +306,10 @@ export async function createCreditNoteDraft(
         .eq('invoice_number', creditNoteNumber(originalRef))
         .eq('creation_complete', true)
         .maybeSingle()
+      if (racedError) {
+        log.error('credit note insert raced, and the winning note could not be read', racedError)
+        return { ok: false, code: 'DB_ERROR', dbError: racedError }
+      }
       if (raced?.credit_undone_at) return { ok: false, code: 'INVOICE_CREDIT_UNDONE_BEFORE' }
       if (raced) return { ok: true, creditNote: raced as CreditRow, outcome: 'existing' }
     }
@@ -395,6 +399,7 @@ export type IssueCreditNoteDraftResult =
   | {
       ok: false
       code:
+        | 'UNKNOWN_ERROR'
         | 'INVOICE_CREDIT_ORIGINAL_NOT_FOUND'
         | 'INVOICE_CREDIT_ALREADY_ISSUED'
         | 'INVOICE_MARK_SENT_STATUS_FAILED'
@@ -427,13 +432,17 @@ export async function issueCreditNoteDraft(
   const accountingMethod = (settings.accounting_method || 'accrual') as AccountingMethod
   const entityType = await resolveCompanyEntityType(supabase, companyId, settings.entity_type)
 
-  const { data: original } = await supabase
+  const { data: original, error: originalError } = await supabase
     .from('invoices')
     .select('id, invoice_number, external_invoice_number, status, journal_entry_id, paid_at, paid_amount, total')
     .eq('id', creditNote.credited_invoice_id)
     .eq('company_id', companyId)
-    .single()
+    .maybeSingle()
 
+  if (originalError) {
+    log.error('credit note issue: the original invoice could not be read', originalError, { creditNoteId: creditNote.id })
+    return { ok: false, code: 'UNKNOWN_ERROR' }
+  }
   if (!original) {
     return { ok: false, code: 'INVOICE_CREDIT_ORIGINAL_NOT_FOUND' }
   }

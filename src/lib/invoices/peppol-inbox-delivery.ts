@@ -165,6 +165,7 @@ export async function recordPeppolArrival(
   type ArchivedXml = { storage_path: string | null; sha256_hash: string | null; mime_type: string | null; file_size_bytes: number | null }
   let xml: ArchivedXml | null = null
   if (args.xmlDocumentId) {
+    // read-error-ignored: best effort, as above; unread, the arrival still names the XML document in source_meta and as an output, only the second pointer to its bytes is left out
     const { data } = await service
       .from('document_attachments')
       .select('storage_path, sha256_hash, mime_type, file_size_bytes')
@@ -338,7 +339,7 @@ export async function resolvePeppolInboxOwner(args: {
   companyId: string
   provider: string
 }): Promise<string | null> {
-  const { data: registration } = await args.service
+  const { data: registration, error: registrationError } = await args.service
     .from('peppol_registrations')
     .select('user_id')
     .eq('company_id', args.companyId)
@@ -346,10 +347,12 @@ export async function resolvePeppolInboxOwner(args: {
     .eq('status', 'registered')
     .limit(1)
     .maybeSingle()
+  // Thrown, so the delivery is tried again: unread, the item would go to another owner.
+  if (registrationError) throw new Error(`Reading who registered for Peppol failed: ${registrationError.message}`)
   const registrant = (registration as { user_id: string | null } | null)?.user_id
   if (registrant) return registrant
 
-  const { data: owner } = await args.service
+  const { data: owner, error: ownerError } = await args.service
     .from('company_members')
     .select('user_id')
     .eq('company_id', args.companyId)
@@ -357,6 +360,7 @@ export async function resolvePeppolInboxOwner(args: {
     .order('created_at', { ascending: true })
     .limit(1)
     .maybeSingle()
+  if (ownerError) throw new Error(`Reading the company's owner failed: ${ownerError.message}`)
   return (owner as { user_id: string } | null)?.user_id ?? null
 }
 
@@ -371,13 +375,15 @@ export async function deliverPeppolDocumentToInbox(
 ): Promise<{ inboxItemId: string | null; xmlDocumentId: string | null; holdReason?: string }> {
   const { row, companyId, document, xml } = delivery
 
-  const { data: existingItem } = await service
+  const { data: existingItem, error: existingError } = await service
     .from('invoice_inbox_items')
     .select('id, document_id, channel_context')
     .eq('company_id', companyId)
     .eq('source', 'peppol')
     .eq('channel_context->>peppol_document_id', row.provider_document_id)
     .maybeSingle()
+  // Unread, a replay would archive and file the document a second time.
+  if (existingError) throw new Error(`Reading the earlier inbox item failed: ${existingError.message}`)
   if (existingItem) {
     const context = (existingItem as { channel_context?: InboxChannelContext | null }).channel_context
     return {
@@ -488,13 +494,14 @@ export async function deliverPeppolDocumentToInbox(
   if (error) {
     // The per-channel unique index did its job under a concurrent run.
     if (error.code === '23505') {
-      const { data: raced } = await service
+      const { data: raced, error: racedError } = await service
         .from('invoice_inbox_items')
         .select('id')
         .eq('company_id', companyId)
         .eq('source', 'peppol')
         .eq('channel_context->>peppol_document_id', row.provider_document_id)
         .maybeSingle()
+      if (racedError) throw new Error(`Reading the inbox item a concurrent run created failed: ${racedError.message}`)
       if (raced) return { inboxItemId: (raced as { id: string }).id, xmlDocumentId }
     }
     throw new Error(`Failed to create inbox item for inbound Peppol document: ${error.message}`)

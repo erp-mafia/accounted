@@ -321,6 +321,35 @@ describe('deliverPeppolDocumentToInbox', () => {
     expect(calls.some((c) => c.method === 'insert')).toBe(false)
   })
 
+  describe('throws on a read that fails, so the delivery is tried again', () => {
+    const timeout = { code: '57014', message: 'canceling statement due to statement timeout' }
+
+    it('when the earlier inbox item cannot be read: nothing archived or filed a second time', async () => {
+      enqueue({ data: null, error: timeout })                          // existing inbox item
+      enqueue({ data: { user_id: 'user-reg' }, error: null })
+      enqueue({ data: { id: 'inbox-1' }, error: null })
+      await expect(deliverPeppolDocumentToInbox(service, { row: row(), companyId: 'company-1', document, xml: XML })).rejects.toThrow(/statement timeout/)
+      expect(uploadDocumentMock).not.toHaveBeenCalled()
+      expect(calls.some((c) => c.method === 'insert')).toBe(false)
+    })
+
+    it('when who registered cannot be read: the item goes to no other owner', async () => {
+      enqueue({ data: null, error: null })                             // no existing inbox item
+      enqueue({ data: null, error: timeout })                          // registration owner
+      enqueue({ data: { user_id: 'user-owner' }, error: null })        // company owner
+      enqueue({ data: { id: 'inbox-1' }, error: null })
+      await expect(deliverPeppolDocumentToInbox(service, { row: row(), companyId: 'company-1', document, xml: XML })).rejects.toThrow(/statement timeout/)
+      expect(calls.some((c) => c.method === 'insert')).toBe(false)
+    })
+
+    it("when the company's owner cannot be read: no hold that says there is none", async () => {
+      enqueue({ data: null, error: null })                             // no existing inbox item
+      enqueue({ data: null, error: null })                             // no registration user
+      enqueue({ data: null, error: timeout })                          // company owner
+      await expect(deliverPeppolDocumentToInbox(service, { row: row(), companyId: 'company-1', document, xml: XML })).rejects.toThrow(/statement timeout/)
+    })
+  })
+
   it('files a document whose XML was archived on an earlier attempt without re-archiving it', async () => {
     enqueue({ data: null, error: null })                               // no existing inbox item
     enqueue({ data: { user_id: 'user-reg' }, error: null })            // registration owner

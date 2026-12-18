@@ -4282,6 +4282,15 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
     message_sv: 'Fakturanumret tilldelades men fakturan kunde inte läsas tillbaka. Ladda om sidan och kontrollera fakturan.',
     message_en: 'The invoice number was assigned but the invoice could not be re-read. Reload the page and verify the invoice.',
   },
+  // A 409 and not a 500: the invoice exists, and a client that tries again
+  // would save a second one.
+  INVOICE_SAVED_UNREAD: {
+    httpStatus: 409,
+    message_sv:
+      'Fakturan sparades, men den gick inte att läsa tillbaka. Spara den inte en gång till: ladda om sidan och öppna den under Fakturor.',
+    message_en:
+      'The invoice was saved, but it could not be read back. Do not save it again: reload the page and open it under Invoices.',
+  },
   INVOICE_RECURRING_UPDATE_PARTIAL: {
     httpStatus: 500,
     message_sv:

@@ -58,6 +58,8 @@ export type ConvertToInvoiceFailureCode =
   | 'INVOICE_QUOTE_ALREADY_ORDERED'
   | 'INVOICE_QUOTE_PART_OUT_OF_RANGE'
   | 'INVOICE_CONVERT_PART_QUOTE_ONLY'
+  /** Converted and numbered, but the invoice could not be read back. */
+  | 'INVOICE_SAVED_UNREAD'
 
 export type ConvertToInvoiceResult =
   | { ok: true; invoice: Invoice }
@@ -444,20 +446,24 @@ export async function convertToInvoice(params: {
     }
   }
 
-  const { data: completeInvoice } = await supabase
+  const { data: completeInvoice, error: refetchError } = await supabase
     .from('invoices')
     .select('*, customer:customers(*), items:invoice_items(*)')
     .eq('id', invoice.id)
     .single()
 
-  const result = (completeInvoice ?? invoice) as Invoice
-
-  if (completeInvoice) {
-    await eventBus.emit({
-      type: 'invoice.created',
-      payload: { invoice: result, companyId, userId },
-    })
+  // The invoice is numbered, but without the row read back invoice.created
+  // (audit log, webhooks) cannot be emitted: say so instead of answering a
+  // success that dropped it, so the person reloads rather than converts again.
+  if (refetchError || !completeInvoice) {
+    return { ok: false, code: 'INVOICE_SAVED_UNREAD', details: { invoice_id: invoice.id } }
   }
+
+  const result = completeInvoice as Invoice
+  await eventBus.emit({
+    type: 'invoice.created',
+    payload: { invoice: result, companyId, userId },
+  })
 
   return { ok: true, invoice: result }
 }

@@ -82,13 +82,14 @@ export async function syncDraftVatHeadersForCustomer(
   customerId: string,
 ): Promise<number> {
   try {
-    const { data: customer } = await supabase
+    const { data: customer, error: customerError } = await supabase
       .from('customers')
       .select(`id, ${DRAFT_VAT_CUSTOMER_FIELDS.join(', ')}`)
       .eq('id', customerId)
       .eq('company_id', companyId)
       .maybeSingle()
-    if (!customer) return 0
+    // A failed read leaves every draft as it is (best effort, as above).
+    if (customerError || !customer) return 0
 
     const { data: drafts } = await followingDrafts(
       supabase,

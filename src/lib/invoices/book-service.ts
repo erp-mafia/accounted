@@ -137,13 +137,18 @@ export async function bookInvoice(
 ): Promise<OperationOutcome<BookInvoiceResult>> {
   const { supabase, companyId, userId, log } = ctx
 
-  const { data: invoice } = await supabase
+  const { data: invoice, error: invoiceError } = await supabase
     .from('invoices')
     .select('*, customer:customers(name), items:invoice_items(*)')
     .eq('id', invoiceId)
     .eq('company_id', companyId)
-    .single()
+    .maybeSingle()
 
+  // A failed read is no answer on whether the invoice is booked: fail closed.
+  if (invoiceError) {
+    log.error('failed to load the invoice to book', invoiceError, { invoiceId })
+    return { ok: false, code: 'INVOICE_BOOK_FAILED' }
+  }
   if (!invoice) return { ok: false, code: 'INVOICE_NOT_FOUND' }
   if (invoice.journal_entry_id) return { ok: false, code: 'INVOICE_BOOK_ALREADY_BOOKED' }
   if (!isRealInvoice(invoice) || isCreditNoteDocument(invoice)) {

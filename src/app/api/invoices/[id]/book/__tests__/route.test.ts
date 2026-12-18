@@ -88,11 +88,20 @@ describe('POST /api/invoices/[id]/book', () => {
   })
 
   it('returns 404 when the invoice does not exist', async () => {
-    enqueue({ data: null, error: { message: 'Not found' } })
+    enqueue({ data: null, error: null })
 
     const { status, body } = await parseJsonResponse<{ error: { code: string } }>(await bookRequest())
     expect(status).toBe(404)
     expect(body.error.code).toBe('INVOICE_NOT_FOUND')
+  })
+
+  it('fails, booking nothing, when the invoice cannot be read: no 404 for a read that failed', async () => {
+    enqueue({ data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } })
+
+    const { status, body } = await parseJsonResponse<{ error: { code: string } }>(await bookRequest())
+    expect(status).toBe(500)
+    expect(body.error.code).toBe('INVOICE_BOOK_FAILED')
+    expect(mockCreateInvoiceJournalEntry).not.toHaveBeenCalled()
   })
 
   it('rejects an already booked invoice', async () => {
