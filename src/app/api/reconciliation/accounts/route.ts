@@ -1,8 +1,8 @@
 import { NextResponse } from 'next/server'
 import { withRouteContext } from '@/lib/api/with-route-context'
+import { checkRateLimit } from '@/lib/auth/rate-limit-http'
 import { listReconciliationAccounts } from '@/lib/reconciliation/service'
 import { ISO_DATE_RE } from '@/lib/invariants'
-import { checkRateLimit } from '@/lib/auth/rate-limit-http'
 
 const DATE = ISO_DATE_RE
 
@@ -11,6 +11,13 @@ const DATE = ISO_DATE_RE
  * signed-in user and company, ample for the pages' own refreshes, not for a loop.
  */
 const RATE_LIMIT = { maxRequests: 60, windowMs: 60_000 }
+
+/**
+ * The balance including unbooked rows pages every open bank and skattekonto row (capped in
+ * lib/reconciliation/unbooked-balance.ts). Konton asks for it on load and on a change; a person
+ * needs a handful a minute. Past the limit the list comes without it: two balances, never an error.
+ */
+const RATE_LIMIT_UNBOOKED = { maxRequests: 30, windowMs: 60 * 1000 }
 
 /**
  * GET /api/reconciliation/accounts
@@ -32,13 +39,16 @@ export const GET = withRouteContext(
     if ((dateFrom && !DATE.test(dateFrom)) || (dateTo && !DATE.test(dateTo))) {
       return NextResponse.json({ error: 'Ogiltigt datum' }, { status: 400 })
     }
+    const includeUnbooked =
+      searchParams.get('include_unbooked') === 'true' &&
+      (await checkRateLimit({ prefix: 'reconciliation:unbooked', identifier: `${companyId}:${user.id}`, ...RATE_LIMIT_UNBOOKED })).ok
     const accounts = await listReconciliationAccounts(supabase, companyId, {
       windowFrom: dateFrom,
       windowTo: dateTo,
       withStatus: searchParams.get('with_status') !== 'false',
       includeManual: searchParams.get('include_manual') !== 'false',
       includeArchived: searchParams.get('include_archived') === 'true',
-      includeUnbooked: searchParams.get('include_unbooked') === 'true',
+      includeUnbooked,
     })
     return NextResponse.json({ data: { accounts } })
   },

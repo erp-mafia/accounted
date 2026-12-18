@@ -2740,6 +2740,8 @@ export default function TransactionsPage() {
         })
         return
       }
+      // An ignored row leaves the balance including unbooked rows.
+      refreshListedBalances()
       setExitingIds((prev) => new Set(prev).add(tx.id))
       setTimeout(() => {
         setTransactions((prev) =>
@@ -2776,6 +2778,8 @@ export default function TransactionsPage() {
       setTransactions((prev) =>
         prev.map((t) => (t.id === transactionId ? { ...t, is_ignored: false } : t))
       )
+      // A restored row counts in the balance including unbooked rows again.
+      refreshListedBalances()
       // The matcher proposed a verifikat for the restored row: read the rows again to show it.
       if (result.proposed_journal_entry_id) void fetchTransactions(false, false, true)
     } catch {
@@ -3769,6 +3773,8 @@ export default function TransactionsPage() {
       setSkvRows((prev) =>
         prev.map((r) => (r.id === id ? { ...r, is_ignored: false } : r)),
       )
+      // The skattekonto's balance including unbooked rows counts the row again.
+      refreshListedBalances()
     } catch {
       toast({ title: t('skv_ignore_undo_failed'), variant: 'destructive' })
     }
@@ -3814,6 +3820,8 @@ export default function TransactionsPage() {
       },
     )
     if (!ok) return
+    // An ignored row leaves the balance including unbooked rows (the realtime feed watches bank rows only).
+    refreshListedBalances()
 
     skvSelection.deselect([row.id])
     setExitingIds((prev) => new Set(prev).add(row.id))
@@ -3900,6 +3908,7 @@ export default function TransactionsPage() {
   function handleSkvMatched() {
     // After a successful match, drop the row from the inbox: it's now
     // linked to a verifikat. Trigger an exit animation first.
+    refreshListedBalances()
     if (skvMatchTarget) {
       const id = skvMatchTarget.id
       setExitingIds(prev => new Set(prev).add(id))
@@ -4217,6 +4226,8 @@ export default function TransactionsPage() {
     const failed = total - successes
 
     if (successes > 0) {
+      // Ignored rows leave the balances including unbooked rows.
+      refreshListedBalances()
       setExitingIds((prev) => {
         const next = new Set(prev)
         for (const id of ignoredBank) next.add(id)

@@ -535,7 +535,8 @@ export async function listReconciliationAccounts(
   const booked = (a: ReconciliationAccount): ReconciliationAccount =>
     books && isLedgerCurrency(a.currency) ? { ...a, booked_balance: books.rows.get(a.account_number)?.closing_balance ?? 0 } : a
   const listed = [...bankAccounts.map(booked), ...(skattekonto ? [booked(skattekonto)] : []), ...archived.map(booked)]
-  const withUnbooked = options.includeUnbooked && books ? await addUnbooked(supabase, companyId, listed, today) : listed
+  const primaryCashAccountId = cashAccounts.find((a) => a.is_primary)?.id ?? null
+  const withUnbooked = options.includeUnbooked && books ? await addUnbooked(supabase, companyId, listed, today, primaryCashAccountId) : listed
   // The manual accounts sit between the skattekonto and the archived accounts.
   const live = bankAccounts.length + (skattekonto ? 1 : 0)
   return [...withUnbooked.slice(0, live), ...manualAccounts, ...withUnbooked.slice(live)]
@@ -551,12 +552,16 @@ async function addUnbooked(
   companyId: string,
   accounts: ReconciliationAccount[],
   today: string,
+  /** The primary cash account: its reconciliation holds the unassigned bank rows, so its balance does too. */
+  primaryCashAccountId: string | null = null,
 ): Promise<ReconciliationAccount[]> {
   const targets = accounts.flatMap((a): UnbookedBalanceTarget[] => {
     if (a.booked_balance == null) return []
     if (a.account_key === SKATTEKONTO_ACCOUNT_KEY) return [{ cashAccountId: null, ledgerAccount: a.account_number, currency: a.currency }]
     const key = parseAccountKey(a.account_key)
-    return key?.kind === 'bank' ? [{ cashAccountId: key.cashAccountId, ledgerAccount: a.account_number, currency: a.currency }] : []
+    return key?.kind === 'bank'
+      ? [{ cashAccountId: key.cashAccountId, ledgerAccount: a.account_number, currency: a.currency, ...(key.cashAccountId === primaryCashAccountId ? { isPrimary: true } : {}) }]
+      : []
   })
   if (targets.length === 0) return accounts
   try {

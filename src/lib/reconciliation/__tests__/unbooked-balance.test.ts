@@ -5,6 +5,7 @@ let n = 0
 const bankRow = (over: Partial<OpenBankRowForBalance>): OpenBankRowForBalance => ({
   id: `row-${++n}`,
   cash_account_id: 'ca-1',
+  ledger_account: null,
   date: '2026-03-10',
   amount: -100,
   amount_sek: null,
@@ -128,6 +129,43 @@ describe('unbookedMovements', () => {
     })
     expect(out.byCashAccount.get('ca-1')).toBe(100)
     expect(out.byCashAccount.get('ledger:1930')).toBe(-50)
+  })
+
+  it('counts unassigned rows on the primary account, as its reconciliation lists them', () => {
+    const out = unbookedMovements({
+      ...base,
+      primaryCashAccountId: 'ca-1',
+      bankRows: [
+        bankRow({ cash_account_id: null, ledger_account: null, amount: -50 }),
+        bankRow({ cash_account_id: 'ca-1', amount: 100 }),
+        { ...skvPayment(2_000), cash_account_id: null },
+      ],
+      skattekontoRows: [],
+    })
+    expect(out.byCashAccount.get('ca-1')).toBe(-1_950)
+    expect(out.byCashAccount.has('ledger:1930')).toBe(false)
+    // An unassigned payment to Skatteverket moves the skattekonto as well.
+    expect(out.skattekonto).toBe(2_000)
+  })
+
+  it('never adds a booked deposit to the movement: it only takes a payment\'s place', () => {
+    const out = unbookedMovements({
+      ...base,
+      bankRows: [],
+      skattekontoRows: [],
+      bookedSkattekontoRows: [skvRow(12_000, '2026-03-12')],
+    })
+    expect(out.skattekonto).toBe(0)
+  })
+
+  it('pairs a payment with a booked deposit dated before it in the bank\'s lag (across new year)', () => {
+    const out = unbookedMovements({
+      ...base,
+      bankRows: [skvPayment(4_000, '2026-01-02')],
+      skattekontoRows: [],
+      bookedSkattekontoRows: [skvRow(4_000, '2025-12-31')],
+    })
+    expect(out.skattekonto).toBe(0)
   })
 
   it('uses SEK-converted amounts for non-ledger currencies when target is SEK', () => {

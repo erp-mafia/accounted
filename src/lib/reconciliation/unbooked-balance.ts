@@ -1,6 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { roundOre } from '@/lib/money'
-import { daysBetweenIso } from '@/lib/dates/iso'
+import { addDaysIso, daysBetweenIso } from '@/lib/dates/iso'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
 import { findOpeningBalanceFloor } from '@/lib/bookkeeping/ledger-balance'
@@ -48,6 +48,12 @@ export function drawnUpcomingCharges(
 const DEPOSIT_PAIR_DAYS_AFTER = 14
 /** A bank can date its row after the day Skatteverket credits the money (weekends, booking day). */
 const DEPOSIT_PAIR_DAYS_BEFORE = 5
+/**
+ * The most rows one read of the third balance takes. A company past it gets no third balance
+ * (the read throws and Konton shows two), never one that silently left rows out, and a viewer
+ * cannot make the route scan without end.
+ */
+export const UNBOOKED_READ_MAX_ROWS = 20_000
 
 export interface OpenBankRowForBalance {
   id: string
@@ -75,6 +81,37 @@ export interface UnbookedBalanceTarget {
   cashAccountId: string | null
   ledgerAccount: string
   currency: string
+  /** The primary cash account: its reconciliation holds the unassigned bank rows (cash_account_id null). */
+  isPrimary?: boolean
+}
+
+/** Whether an open bank row pays Skatteverket: money that went to the skattekonto (SFL 62 kap.). */
+export function isSkatteverketBankPayment(row: OpenBankRowForBalance): boolean {
+  return isSkatteverketPayment({
+    amount: Number(row.amount),
+    merchant_name: row.merchant_name,
+    original_description: row.original_description,
+    description: row.description ?? '',
+    counterparty_account: row.counterparty_account,
+  })
+}
+
+/**
+ * The interval a booked skattekonto deposit must lie in to pair with one of these open payments:
+ * from the earliest payment less the days a bank may date after the crediting, to the latest
+ * payment plus the days Skatteverket may take (never past `today`). Null without such a payment.
+ */
+export function bookedDepositInterval(bankRows: OpenBankRowForBalance[], today: string): { from: string; to: string } | null {
+  let first: string | null = null
+  let last: string | null = null
+  for (const row of bankRows) {
+    if (!(Number(row.amount) < 0) || !isSkatteverketBankPayment(row)) continue
+    if (first == null || row.date < first) first = row.date
+    if (last == null || row.date > last) last = row.date
+  }
+  if (first == null || last == null) return null
+  const to = addDaysIso(last, DEPOSIT_PAIR_DAYS_AFTER)
+  return { from: addDaysIso(first, -DEPOSIT_PAIR_DAYS_BEFORE), to: to < today ? to : today }
 }
 
 /** The row's amount in the target currency, or its SEK equivalent. */
@@ -101,19 +138,27 @@ const beforeFloor = (date: string, floor: string | null | undefined) => !!floor 
 export function unbookedMovements(input: {
   bankRows: OpenBankRowForBalance[]
   skattekontoRows: OpenSkattekontoRowForBalance[]
-  /** Recent booked skattekonto rows to avoid double-counting unbooked bank payments. */
+  /**
+   * Skattekonto deposits a verifikat already holds. Evidence only: one that pairs with an open bank
+   * payment means the books already hold that money, so the payment adds nothing. They never add
+   * to the movement themselves.
+   */
   bookedSkattekontoRows: OpenSkattekontoRowForBalance[]
   ledgerOf: Map<string, string>
   currencies: Map<string, string>
   skattekontoAccount: string | null
   floors: Map<string, string | null>
+  /** The primary cash account, which holds the unassigned rows as its reconciliation does; null: none. */
+  primaryCashAccountId?: string | null
 }): { byCashAccount: Map<string, number>; skattekonto: number } {
   const byCashAccount = new Map<string, number>()
   const skattekontoFloor = input.skattekontoAccount ? input.floors.get(input.skattekontoAccount) : null
+  const primary = input.primaryCashAccountId && input.ledgerOf.has(input.primaryCashAccountId) ? input.primaryCashAccountId : null
   const payments: Array<{ date: string; amount: number }> = []
   for (const row of input.bankRows) {
-    const cashAccountId = row.cash_account_id
-    // When unassigned, the move counts on the ledger account it is on.
+    // An unassigned row counts on the primary account, whose reconciliation lists it; without
+    // one, on the ledger account it is on.
+    const cashAccountId = row.cash_account_id ?? primary
     const ledger = cashAccountId ? input.ledgerOf.get(cashAccountId) : row.ledger_account
     const currency = (cashAccountId ? input.currencies.get(cashAccountId) : null) ?? 'SEK'
     if (ledger && !beforeFloor(row.date, input.floors.get(ledger))) {
@@ -124,15 +169,9 @@ export function unbookedMovements(input: {
       }
     }
 
-    if (!input.skattekontoAccount || !cashAccountId || beforeFloor(row.date, skattekontoFloor)) continue
-    const payment = {
-      amount: Number(row.amount),
-      merchant_name: row.merchant_name,
-      original_description: row.original_description,
-      description: row.description ?? '',
-      counterparty_account: row.counterparty_account,
-    }
-    if (!isSkatteverketPayment(payment)) continue
+    // A payment from a bank account (assigned or not) moves the skattekonto too.
+    if (!input.skattekontoAccount || !(cashAccountId || ledger) || beforeFloor(row.date, skattekontoFloor)) continue
+    if (!isSkatteverketBankPayment(row)) continue
     // Payments to Skatteverket are always compared in SEK on the skattekonto.
     const amount = ledgerAmount(row, 'SEK')
     if (amount != null) payments.push({ date: row.date, amount: -amount })
@@ -147,9 +186,10 @@ export function unbookedMovements(input: {
     skattekonto = roundOre(skattekonto + amount)
     if (amount > 0) deposits.push({ date: row.transaktionsdatum, amount, used: false, isBooked: false })
   }
+  // Booked deposits only take a payment's place: their amount is in booked_balance already.
   for (const row of input.bookedSkattekontoRows) {
     const amount = Number(row.belopp_skatteverket)
-    if (amount > 0) deposits.push({ date: row.transaktionsdatum, amount, used: false, isBooked: true })
+    if (Number.isFinite(amount) && amount > 0) deposits.push({ date: row.transaktionsdatum, amount, used: false, isBooked: true })
   }
 
   // Match payments against deposits chronologically to avoid double-counting.
@@ -181,10 +221,12 @@ export async function readUnbookedMovements(
 ): Promise<{ byCashAccount: Map<string, number>; skattekonto: number }> {
   const ledgerOf = new Map<string, string>()
   const currencies = new Map<string, string>()
+  let primaryCashAccountId: string | null = null
   for (const t of targets) {
     if (t.cashAccountId) {
       ledgerOf.set(t.cashAccountId, t.ledgerAccount)
       currencies.set(t.cashAccountId, t.currency)
+      if (t.isPrimary) primaryCashAccountId = t.cashAccountId
     }
   }
   const skattekontoAccount = targets.find((t) => t.cashAccountId == null)?.ledgerAccount ?? null
@@ -200,34 +242,45 @@ export async function readUnbookedMovements(
         .lte('date', today)
         .order('id', { ascending: true })
         .range(from, to),
-    { dedupeBy: (r) => r.id },
+    { dedupeBy: (r) => r.id, maxRows: UNBOOKED_READ_MAX_ROWS + 1 },
   )
+  if (bankRows.length > UNBOOKED_READ_MAX_ROWS) throw new Error(`more than ${UNBOOKED_READ_MAX_ROWS} open bank rows`)
   const skattekontoRows: OpenSkattekontoRowForBalance[] = []
   const bookedSkattekontoRows: OpenSkattekontoRowForBalance[] = []
   if (skattekontoAccount) {
     const read = await readUnbookedSkattekontoRows(supabase, companyId, today)
     skattekontoRows.push(...read.open, ...drawnUpcomingCharges(read.upcoming, today))
 
-    // Read recent booked deposits to avoid double-counting bank payments
-    // already credited by Skatteverket. 30 days is enough to cover any
-    // realistic matching window.
-    const { data: booked } = await supabase
-      .from('skattekonto_rows')
-      .select('id, transaktionsdatum, belopp_skatteverket')
-      .eq('company_id', companyId)
-      .is('open_row_id', null)
-      .gt('belopp_skatteverket', 0)
-      .gte('transaktionsdatum', today.slice(0, 4) + '-01-01') // Start of year is safe
-      .lte('transaktionsdatum', today)
-      .order('transaktionsdatum', { ascending: false })
-      .limit(100)
-    if (booked) bookedSkattekontoRows.push(...(booked as OpenSkattekontoRowForBalance[]))
+    // The deposits a verifikat holds that an open payment to Skatteverket can pair with: each
+    // one means the books already hold that payment's money (the open-row read leaves them out).
+    const interval = bookedDepositInterval(bankRows, today)
+    if (interval) {
+      const booked = await fetchAllRows<OpenSkattekontoRowForBalance>(
+        ({ from, to }) =>
+          supabase
+            .from('skattekonto_transactions')
+            .select('id, transaktionsdatum, belopp_skatteverket')
+            .eq('company_id', companyId)
+            .eq('status', 'booked')
+            .not('journal_entry_id', 'is', null)
+            .eq('is_ignored', false)
+            .gt('belopp_skatteverket', 0)
+            .gte('transaktionsdatum', interval.from)
+            .lte('transaktionsdatum', interval.to)
+            .order('id', { ascending: true })
+            .range(from, to),
+        { dedupeBy: (r) => r.id, maxRows: UNBOOKED_READ_MAX_ROWS + 1 },
+      )
+      if (booked.length > UNBOOKED_READ_MAX_ROWS) throw new Error(`more than ${UNBOOKED_READ_MAX_ROWS} booked skattekonto deposits`)
+      bookedSkattekontoRows.push(...booked)
+    }
   }
 
   // The IB floor only for the ledger accounts that have something open.
   const touched = new Set<string>()
   for (const row of bankRows) {
-    const ledger = row.cash_account_id ? ledgerOf.get(row.cash_account_id) : row.ledger_account
+    const cashAccountId = row.cash_account_id ?? primaryCashAccountId
+    const ledger = cashAccountId ? ledgerOf.get(cashAccountId) : row.ledger_account
     if (ledger) touched.add(ledger)
   }
   if (skattekontoAccount && (skattekontoRows.length > 0 || bankRows.some((r) => Number(r.amount) < 0))) {
@@ -247,5 +300,6 @@ export async function readUnbookedMovements(
     currencies,
     skattekontoAccount,
     floors,
+    primaryCashAccountId,
   })
 }

@@ -339,9 +339,10 @@ describe('listReconciliationAccounts', () => {
     unbookedMock.mockResolvedValueOnce({ byCashAccount: new Map([[ID_A, -100]]), skattekonto: 100 })
     const accounts = await listReconciliationAccounts(setup() as never, COMPANY, { ...options, includeUnbooked: true })
     const byKey = Object.fromEntries(accounts.map((a) => [a.account_key, a]))
-    // Only the accounts with a booked balance: the EUR account has none.
+    // Only the accounts with a booked balance: the EUR account has none. The primary account
+    // is marked: its reconciliation, and so its balance, holds the unassigned rows.
     expect(unbookedMock).toHaveBeenCalledWith(expect.anything(), COMPANY, [
-      { cashAccountId: ID_A, ledgerAccount: '1930', currency: 'SEK' },
+      { cashAccountId: ID_A, ledgerAccount: '1930', currency: 'SEK', isPrimary: true },
       { cashAccountId: null, ledgerAccount: '1630', currency: 'SEK' },
     ], '2026-10-04')
     expect(byKey[bankAccountKey(ID_A)]).toMatchObject({ booked_balance: 1000, balance_with_unbooked: 900 })
