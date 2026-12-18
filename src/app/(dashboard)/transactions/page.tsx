@@ -1326,9 +1326,12 @@ export default function TransactionsPage() {
   }, [])
 
   // Rows were linked from the skattekonto cover answer or the line above.
+  // A link books the row against an existing verifikat and moves no public.transactions
+  // row: the listed balances (including unbooked rows) must be read again here.
   const handleSkvLinked = useCallback(() => {
     void loadSkvRows()
     refreshSkvLedgerProposals()
+    refreshListedBalances()
   }, [loadSkvRows, refreshSkvLedgerProposals])
 
   const fetchTransactions = useCallback(async (

@@ -84,6 +84,11 @@ describe('dashboard reconciliation routes', () => {
     rateLimitMock.mockImplementation((opts: { prefix: string }) =>
       opts.prefix === 'reconciliation:unbooked' ? unbooked() : Promise.resolve({ ok: true }),
     )
+  // The listing-wide limiter answers `accounts`; any other one (include_unbooked) lets the request through.
+  const accountsLimiter = (accounts: () => Promise<unknown>) =>
+    rateLimitMock.mockImplementation((opts: { prefix: string }) =>
+      opts.prefix === 'reconciliation:accounts' ? accounts() : Promise.resolve({ ok: true }),
+    )
 
   it('401 when unauthenticated', async () => {
     requireAuthMock.mockResolvedValue({
@@ -117,6 +122,30 @@ describe('dashboard reconciliation routes', () => {
   it('list: answers the limiter\'s 429 without reading the accounts', async () => {
     rateLimitMock.mockResolvedValueOnce({ ok: false, response: NextResponse.json({ error: 'slow down' }, { status: 429 }) })
     const res = await listGET(createMockRequest('/api/reconciliation/accounts'), { params: Promise.resolve({}) })
+    expect(res.status).toBe(429)
+    expect(listAccountsMock).not.toHaveBeenCalled()
+  })
+
+  it('list: a store error in the listing limiter fails open and answers the list, not 500', async () => {
+    accountsLimiter(() => Promise.reject(new Error('redis unavailable')))
+    const res = await listGET(createMockRequest('/api/reconciliation/accounts'), { params: Promise.resolve({}) })
+    expect(res.status).toBe(200)
+    const { body } = await parseJsonResponse<{ data: { accounts: unknown[] } }>(res)
+    expect(body.data.accounts).toHaveLength(1)
+    expect(rateLimitMock).toHaveBeenCalledWith(expect.objectContaining({ prefix: 'reconciliation:accounts', identifier: 'company-1:user-1' }))
+    expect(listAccountsMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('list: a listing limiter store error still serves include_unbooked when its own limiter allows it', async () => {
+    accountsLimiter(() => Promise.reject(new Error('redis unavailable')))
+    const res = await listGET(createMockRequest('/api/reconciliation/accounts?include_unbooked=true'), { params: Promise.resolve({}) })
+    expect(res.status).toBe(200)
+    expect(listAccountsMock).toHaveBeenCalledWith(supabase, 'company-1', expect.objectContaining({ includeUnbooked: true }))
+  })
+
+  it('list: an explicit denial from the listing limiter still answers 429', async () => {
+    accountsLimiter(async () => ({ ok: false, response: NextResponse.json({ error: 'slow down' }, { status: 429 }) }))
+    const res = await listGET(createMockRequest('/api/reconciliation/accounts?include_unbooked=true'), { params: Promise.resolve({}) })
     expect(res.status).toBe(429)
     expect(listAccountsMock).not.toHaveBeenCalled()
   })

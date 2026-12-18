@@ -32,8 +32,16 @@ const RATE_LIMIT_UNBOOKED = { maxRequests: 30, windowMs: 60 * 1000 }
 export const GET = withRouteContext(
   'reconciliation.accounts.list',
   async (request, { supabase, companyId, user, log }) => {
-    const rl = await checkRateLimit({ prefix: 'reconciliation:accounts', identifier: `${companyId}:${user.id}`, ...RATE_LIMIT })
-    if (!rl.ok) return rl.response!
+    // An explicit denial answers 429; a limiter that cannot answer (store error) fails open, as
+    // checkRateLimit does without Redis, rather than failing the whole list.
+    try {
+      const rl = await checkRateLimit({ prefix: 'reconciliation:accounts', identifier: `${companyId}:${user.id}`, ...RATE_LIMIT })
+      if (!rl.ok) return rl.response!
+    } catch (err) {
+      log.warn('reconciliation accounts rate limit check failed; allowing the request', {
+        error: err instanceof Error ? err.message : String(err),
+      })
+    }
     const { searchParams } = new URL(request.url)
     const dateFrom = searchParams.get('date_from') || undefined
     const dateTo = searchParams.get('date_to') || undefined
