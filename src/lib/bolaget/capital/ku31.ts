@@ -20,6 +20,13 @@
  * dividend in the register names (payoutsAwaitingRecipients): a dividend
  * paid before the aktiebok existed, until who received it is recorded.
  *
+ * A payout straight from eget kapital (D 2091 or 2098 / K an asset) that no
+ * dividend names is warned about, not blocked on: the company reports every
+ * dividend it paid to a natural person, however it was booked (SFL 19 kap.
+ * 1-3 §§), but such a verifikat can also be another value transfer or a
+ * correction against eget kapital (ABL 17 kap. 1 §), and only the person
+ * knows. Recorded as who received it, it is in the file like any other.
+ *
  * Amounts: field 574 is whole kronor with the öre dropped
  * (truncateToWholeKronor, SFF 2011:1261 22:1, as every Skatteverket-bound
  * amount here), summed per recipient over the year's dividends first.
@@ -44,6 +51,7 @@ import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import { loadFullPersonnummer, loadRegisterParties } from '../people'
 import { loadShareRegisterData } from '../share-register'
 import type { RegisterParty } from '../types'
+import { DIVIDEND_LIABILITY_ACCOUNT } from './types'
 import { loadDistributions, loadDividends, payoutsAwaitingRecipients, type DividendRow, type LedgerPayout } from './dividends'
 import { deriveFamansforetag, type FamansDerivation } from './famans'
 import { isForeignHolder } from './foreign-holders'
@@ -95,6 +103,8 @@ export interface Ku31Status {
   unbooked_dividends: number
   /** Payouts in the ledger in the year without recipients in the register: they block the file (KU31_LEDGER_PAYOUT) until who received them is recorded. */
   ledger_payouts: LedgerPayout[]
+  /** Payouts in the year straight from eget kapital (2091, 2098) without recipients in the register: warned about (KU31_EQUITY_PAYOUT), recorded the same way when they are dividends. */
+  equity_payouts: LedgerPayout[]
   recipients: Ku31RecipientView[]
   /** Kontrolluppgifter an earlier downloaded file carried that the next file withdraws (borttag), unless said never filed. */
   withdrawals: KuWithdrawal[]
@@ -115,6 +125,18 @@ export interface Ku31Status {
 
 function yearOf(d: DividendRow): number {
   return Number(d.payment_date.slice(0, 4))
+}
+
+/** KU31_EQUITY_PAYOUT: the year's payouts straight from eget kapital that no dividend names, each by its verifikat. */
+function equityPayoutWarning(year: number, payouts: readonly LedgerPayout[]): Ku31Blocker {
+  const one = payouts.length === 1
+  const list = payouts
+    .map((p) => `${p.voucher} ${p.entry_date} (${new Intl.NumberFormat('sv-SE', { maximumFractionDigits: 2 }).format(p.amount).replace(/ /g, ' ')} kr från ${p.account})`)
+    .join(', ')
+  return {
+    code: 'KU31_EQUITY_PAYOUT',
+    message_sv: `${one ? 'Ett verifikat' : `${payouts.length} verifikat`} under ${year} minskar eget kapital mot en tillgång utan att någon mottagare finns i utdelningsregistret: ${list}. Är det en utdelning som inte redan finns i registret, ange vem som fick den under Bolaget, Kapital, så kommer den med i filen.`,
+  }
 }
 
 export async function loadKu31Settings(ctx: OperationContext, year: number): Promise<Ku31Settings | null> {
@@ -163,10 +185,12 @@ export async function loadKu31Status(ctx: OperationContext, year: number): Promi
   const ofYear = all.filter((d) => yearOf(d) === year)
   const reportable = ofYear.filter((d) => d.status === 'booked' || d.status === 'paid')
   const unbooked = ofYear.filter((d) => d.status === 'decided').length
-  const [{ totals, parties }, ledgerPayouts] = await Promise.all([
+  const [{ totals, parties }, awaiting] = await Promise.all([
     yearRecipients(ctx, reportable),
     payoutsAwaitingRecipients(ctx.supabase, ctx.companyId, year, all),
   ])
+  const ledgerPayouts = awaiting.filter((p) => p.account === DIVIDEND_LIABILITY_ACCOUNT)
+  const equityPayouts = awaiting.filter((p) => p.account !== DIVIDEND_LIABILITY_ACCOUNT)
 
   const recipients: Ku31RecipientView[] = [...totals.entries()]
     .map(([partyId, amount]) => {
@@ -246,6 +270,7 @@ export async function loadKu31Status(ctx: OperationContext, year: number): Promi
     })),
     unbooked_dividends: unbooked,
     ledger_payouts: ledgerPayouts,
+    equity_payouts: equityPayouts,
     recipients,
     withdrawals,
     famansforetag: settings?.famansforetag ?? null,
@@ -253,7 +278,10 @@ export async function loadKu31Status(ctx: OperationContext, year: number): Promi
     contact: { name: settings?.contact_name ?? null, phone: settings?.contact_phone ?? null, email: settings?.contact_email ?? null },
     last_generated_at: settings?.last_generated_at ?? null,
     blockers,
-    warnings: repayments.map((r) => ({ code: 'KU31_REPAYMENT_NOT_INCLUDED', message_sv: registeredRepaymentSv(r) })),
+    warnings: [
+      ...(equityPayouts.length > 0 ? [equityPayoutWarning(year, equityPayouts)] : []),
+      ...repayments.map((r) => ({ code: 'KU31_REPAYMENT_NOT_INCLUDED', message_sv: registeredRepaymentSv(r) })),
+    ],
     ready: blockers.length === 0,
   }
 }
