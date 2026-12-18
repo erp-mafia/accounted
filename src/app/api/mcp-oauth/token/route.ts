@@ -24,6 +24,7 @@ import { getActiveCompanyId } from '@/lib/company/context'
 import { isUuid } from '@/lib/invariants/uuid'
 import { createLogger } from '@/lib/logger'
 import { getByraMembership } from '@/lib/clients/fetch-client-overview'
+import { CREDENTIAL_NO_STORE_HEADERS } from '@/lib/api/v1/security-headers'
 
 const ACCESS_TOKEN_TTL_SECONDS = 3600
 
@@ -58,6 +59,16 @@ const AGENT_PAUSED_DESCRIPTION =
  * no credentials.
  */
 export async function POST(request: Request) {
+  const response = await exchange(request)
+  // RFC 6749 section 5.1: no response of the token endpoint is cached, the
+  // ones carrying an access and refresh token above all.
+  for (const [name, value] of Object.entries(CREDENTIAL_NO_STORE_HEADERS)) {
+    response.headers.set(name, value)
+  }
+  return response
+}
+
+async function exchange(request: Request): Promise<Response> {
   let params: URLSearchParams
 
   const contentType = request.headers.get('content-type') || ''
