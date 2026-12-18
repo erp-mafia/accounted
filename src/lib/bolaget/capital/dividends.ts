@@ -676,8 +676,8 @@ export interface PayDividendInput {
   /** A payout verifikat already booked (D 2898 / K bank): linked, nothing new is booked. */
   journal_entry_id?: string | null
   /**
-   * Book a new payout although a posted verifikat not linked to any dividend
-   * already debits 2898 with the dividend's amount (dividendPayoutCandidates).
+   * Book a new payout although posted verifikat not linked to any dividend
+   * already debit 2898 with the dividend's amount (dividendPayoutCandidates).
    * Without it such a payout is refused: the bank feed booked it already.
    */
   book_new?: boolean | null
@@ -881,14 +881,20 @@ async function ledgerPayoutEntry(supabase: SupabaseClient, companyId: string, en
 
 /**
  * The payout verifikat already in the ledger for a booked dividend: posted
- * from the decision day on, debiting 2898 with exactly the dividend's
- * amount, named by no dividend yet. What the bank feed's "Utbetald
- * utdelning" books; the payout step offers to link it instead of booking a
- * second payout.
+ * from the decision day on, debiting 2898, named by no dividend yet: each
+ * one of the dividend's whole amount, else the transfers that add up to it
+ * to the öre, as a transfer to each holder does (payoutsPaying). What
+ * the bank feed's "Utbetald utdelning" books; the payout step offers to link
+ * one instead of booking a second payout, and the others of a set pay the
+ * rest (payoutsAwaitingRecipients).
  */
 export async function dividendPayoutCandidates(supabase: SupabaseClient, companyId: string, dividend: Pick<DividendRow, 'decided_on' | 'total_amount'>): Promise<LedgerPayout[]> {
   const payouts = await unlinkedPayouts(supabase, companyId, dividend.decided_on, todayIsoStockholm())
-  return payouts.filter((p) => p.amount === roundOre(dividend.total_amount))
+  const amount = roundOre(dividend.total_amount)
+  const whole = payouts.filter((p) => p.amount === amount)
+  if (whole.length > 0) return whole
+  const paying = payoutsPaying(payouts, amount)
+  return payouts.filter((p) => paying.has(p.journal_entry_id))
 }
 
 export async function payDividend(ctx: OperationContext, input: PayDividendInput, { dryRun }: { dryRun: boolean }): Promise<OperationOutcome<DividendPaid>> {

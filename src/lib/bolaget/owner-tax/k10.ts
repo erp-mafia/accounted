@@ -50,10 +50,11 @@
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import { roundOre } from '@/lib/money'
 import { loadContributions } from '../capital/contributions'
-import { listLedgerDividendPayouts, loadDistributions, loadDividends, type LedgerPayout } from '../capital/dividends'
+import { loadDistributions, loadDividends, payoutsAwaitingRecipients, type LedgerPayout } from '../capital/dividends'
 import { deriveFamansforetag } from '../capital/famans'
 import { loadKu31Settings } from '../capital/ku31'
 import { loadRegisteredRepayments, registeredRepaymentSv } from '../capital/repayment-reporting'
+import { DIVIDEND_LIABILITY_ACCOUNT } from '../capital/types'
 import { loadRegisterParties } from '../people'
 import { loadShareRegisterData } from '../share-register'
 import { COST_BASIS_GAP_TEXT_SV, costBasisFromRegister, type CostBasisResult } from './cost-basis'
@@ -150,7 +151,7 @@ export interface K10YearView {
    */
   payroll_ledger: { salary_cost: number | null; group_shares: number | null }
   owners: K10OwnerView[]
-  /** Payouts on 2898 in the year with no dividend in the register: their recipients count 0 kr until they are linked. */
+  /** Payouts on 2898 in the year that KU31 also lacks the recipients of (payoutsAwaitingRecipients): their recipients count 0 kr until they are recorded. */
   unlinked_dividend_payouts: LedgerPayout[]
   /** Company holders at the start of the year: no K10 for them. */
   company_holders: Array<{ party_id: string; name: string; shares: number }>
@@ -235,15 +236,22 @@ function payrollDetail(payroll: PayrollYear): string {
 export async function loadK10Year(ctx: OperationContext, year: number): Promise<K10YearView> {
   const params = k10Parameters(year)
   const startDate = `${year - 1}-12-31`
+  const dividendsRead = loadDividends(ctx.supabase, ctx.companyId)
   const [register, dividends, inputs, payroll, contributions, ku31, unlinkedPayouts, repayments] = await Promise.all([
     // Who owned the shares at the start of the year, by the day each event happened (IL 57:11).
     loadShareRegisterData(ctx, startDate, { days: 'event' }),
-    loadDividends(ctx.supabase, ctx.companyId),
+    dividendsRead,
     loadK10Inputs(ctx, year),
     loadPayrollCashPay(ctx.supabase, ctx.companyId, year - 1),
     loadContributions(ctx),
     loadKu31Settings(ctx, year),
-    listLedgerDividendPayouts(ctx.supabase, ctx.companyId, year),
+    // The 2898 payouts KU31 waits on: a dividend paid with a transfer to each holder is no unlinked
+    // money. Only a dividend K10 counts as received (booked or paid) may pay them: one still only
+    // decided counts 0 kr here, so its payouts hold the PDF back as before (KU31 blocks on it itself).
+    dividendsRead.then(async (all) =>
+      (await payoutsAwaitingRecipients(ctx.supabase, ctx.companyId, year, all.filter((d) => d.status === 'booked' || d.status === 'paid')))
+        .filter((p) => p.account === DIVIDEND_LIABILITY_ACCOUNT),
+    ),
     // A minskning för återbetalning registered in the year: not in the underlag yet (OWNER-08).
     loadRegisteredRepayments(ctx, year),
   ])

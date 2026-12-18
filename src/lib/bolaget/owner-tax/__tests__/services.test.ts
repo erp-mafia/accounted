@@ -9,7 +9,7 @@ import { createTableMockSupabase } from '@/tests/helpers'
 import type { OperationContext } from '@/lib/operations/types'
 
 vi.mock('@/lib/bolaget/share-register', () => ({ loadShareRegisterData: vi.fn() }))
-vi.mock('@/lib/bolaget/capital/dividends', () => ({ loadDividends: vi.fn(), loadDistributions: vi.fn(), listLedgerDividendPayouts: vi.fn() }))
+vi.mock('@/lib/bolaget/capital/dividends', () => ({ loadDividends: vi.fn(), loadDistributions: vi.fn(), payoutsAwaitingRecipients: vi.fn() }))
 vi.mock('@/lib/bolaget/capital/contributions', () => ({ loadContributions: vi.fn() }))
 vi.mock('@/lib/bolaget/capital/ku31', () => ({
   loadKu31Settings: vi.fn(),
@@ -46,7 +46,7 @@ vi.mock('@/lib/dates/iso', async (importOriginal) => ({
 }))
 
 const { loadShareRegisterData } = await import('@/lib/bolaget/share-register')
-const { loadDividends, loadDistributions, listLedgerDividendPayouts } = await import('@/lib/bolaget/capital/dividends')
+const { loadDividends, loadDistributions, payoutsAwaitingRecipients } = await import('@/lib/bolaget/capital/dividends')
 const { loadContributions } = await import('@/lib/bolaget/capital/contributions')
 const { loadKu31Settings, famansDerivationFor, companyIdentity } = await import('@/lib/bolaget/capital/ku31')
 const { loadRegisterParties, ensureRegisterParty } = await import('@/lib/bolaget/people')
@@ -123,7 +123,7 @@ beforeEach(() => {
   ] as never)
   vi.mocked(loadDistributions).mockResolvedValue(new Map([['div-1', [{ party_id: ANNA, share_count: 600, amount: 60_000, by_class: [] }, { party_id: HOLDING, share_count: 400, amount: 40_000, by_class: [] }]]]))
   vi.mocked(loadContributions).mockResolvedValue([])
-  vi.mocked(listLedgerDividendPayouts).mockResolvedValue([])
+  vi.mocked(payoutsAwaitingRecipients).mockResolvedValue([])
   vi.mocked(accountRangeMovement).mockResolvedValue(0)
   vi.mocked(accountRangeBalance).mockResolvedValue(0)
   vi.mocked(loadKu31Settings).mockResolvedValue({ famansforetag: true } as never)
@@ -382,12 +382,19 @@ describe('loadK10Year', () => {
   })
 
   it('names the year\'s payouts on 2898 without recipients: they count 0 kr and the PDF waits', async () => {
-    vi.mocked(listLedgerDividendPayouts).mockResolvedValue([{ journal_entry_id: 'je-1', voucher: 'A12', entry_date: '2026-05-20', description: 'Utdelning', amount: 100_000, account: '2898' }])
+    vi.mocked(payoutsAwaitingRecipients).mockResolvedValue([
+      { journal_entry_id: 'je-1', voucher: 'A12', entry_date: '2026-05-20', description: 'Utdelning', amount: 100_000, account: '2898' },
+      // Paid straight from eget kapital: KU31 warns about it, it holds no K10 back.
+      { journal_entry_id: 'je-2', voucher: 'A13', entry_date: '2026-06-20', description: 'Utdelning', amount: 5_000, account: '2091' },
+    ])
     const view = await loadK10Year(ctx, 2026)
-    expect(vi.mocked(listLedgerDividendPayouts).mock.calls[0]!.slice(1)).toEqual([COMPANY, 2026])
-    expect(view.unlinked_dividend_payouts).toHaveLength(1)
+    // The payouts KU31 waits on, matched against the dividends K10 counts: booked or paid, never one only decided.
+    const [, company, year, matchedAgainst] = vi.mocked(payoutsAwaitingRecipients).mock.calls[0]!
+    expect([company, year]).toEqual([COMPANY, 2026])
+    expect((matchedAgainst as ReadonlyArray<{ id: string; status: string }>).map((d) => [d.id, d.status])).toEqual([['div-1', 'paid'], ['div-3', 'paid']])
+    expect(view.unlinked_dividend_payouts.map((p) => p.journal_entry_id)).toEqual(['je-1'])
     expect(k10PdfBlockedReason(view)).toContain('A12 2026-05-20 (100 000 kr)')
-    vi.mocked(listLedgerDividendPayouts).mockResolvedValue([])
+    vi.mocked(payoutsAwaitingRecipients).mockResolvedValue([])
     expect(k10PdfBlockedReason(await loadK10Year(ctx, 2026))).toBeNull()
   })
 
