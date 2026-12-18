@@ -206,3 +206,52 @@ describe('neRutaForAccount', () => {
     expect(neRutaForAccount('30011', CREDIT)).toBeNull()
   })
 })
+
+describe('neRutaForAccount: the account\'s momskod splits R1 and R2', () => {
+  // Skatteverket, "Deklarera enskild näringsverksamhet": R1 takes the income
+  // of the momspliktig verksamhet, even without utgående moms on it; R2 the
+  // income of momsfri verksamhet.
+  it('sends a momsfri account to R2 whatever its number', () => {
+    // An imported chart's own momsfri sales account, outside BAS's 3004.
+    expect(neRutaForAccount('3054', CREDIT, 'exempt')).toBe('R2')
+    expect(neRutaForAccount('3054', DEBIT, 'exempt')).toBe('R2')
+    expect(neRutaForAccount('3690', CREDIT, 'exempt')).toBe('R2')
+  })
+
+  it('sends a momspliktig account to R1 whatever its number', () => {
+    expect(neRutaForAccount('3990', CREDIT, 'standard_25')).toBe('R1')
+    expect(neRutaForAccount('3100', CREDIT, 'export_goods')).toBe('R1')
+    expect(neRutaForAccount('3004', CREDIT, 'reduced_12')).toBe('R1')
+    // "hyresinkomster vid frivillig skattskyldighet" are named on R1.
+    expect(neRutaForAccount('3911', CREDIT, 'rental_voluntary')).toBe('R1')
+  })
+
+  // Every revenue momskod but momsfri is momspliktig verksamhet, with or
+  // without utgående moms on the sale: R1, also on a number BAS sends to R2.
+  it.each([
+    'standard_25', 'reduced_12', 'reduced_6', 'reverse_charge_domestic',
+    'reverse_charge_eu_goods', 'reverse_charge_eu_services', 'export_goods',
+    'export_services', 'vmb', 'rental_voluntary', 'oss', 'triangulation_eu_goods',
+    'own_use',
+  ])('sends %s to R1', (treatment) => {
+    expect(neRutaForAccount('3990', CREDIT, treatment)).toBe('R1')
+    expect(neRutaForAccount('3054', CREDIT, treatment)).toBe('R1')
+  })
+
+  it('keeps the number\'s ruta without a momskod', () => {
+    expect(neRutaForAccount('3054', CREDIT)).toBe('R1')
+    expect(neRutaForAccount('3054', CREDIT, null)).toBe('R1')
+    expect(neRutaForAccount('3004', CREDIT, null)).toBe('R2')
+  })
+
+  it('leaves every ruta but R1 and R2 to the number', () => {
+    // 38xx is R4 and class 4-8 are costs: a momskod there names no NE ruta.
+    expect(neRutaForAccount('3800', CREDIT, 'exempt')).toBe('R4')
+    expect(neRutaForAccount('4010', DEBIT, 'reverse_charge_eu_goods')).toBe('R5')
+    expect(neRutaForAccount('6110', DEBIT, 'exempt')).toBe('R6')
+  })
+
+  it('ignores a momskod that is not a revenue one', () => {
+    expect(neRutaForAccount('3990', CREDIT, 'import_goods')).toBe('R2')
+  })
+})

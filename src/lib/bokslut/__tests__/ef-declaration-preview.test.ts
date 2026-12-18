@@ -70,7 +70,9 @@ function makeSupabase(
   const from = vi.fn((table: string) => {
     reads.push(table)
     const chain: Record<string, unknown> = {}
-    for (const name of ['select', 'eq']) chain[name] = () => chain
+    for (const name of ['select', 'eq', 'not', 'order']) chain[name] = () => chain
+    // The NE engine's paged read of the class 3 momskoder: none here.
+    chain.range = async () => ({ data: [], error: null })
     chain.maybeSingle = async () => ({ data: rows[table] ?? null, error: null })
     chain.single = async () => ({ data: rows[table] ?? null, error: null })
     return chain

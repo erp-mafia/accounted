@@ -40,7 +40,7 @@ function makeSupabase(isClosed = true, entityType = 'aktiebolag') {
   }
   function chain(result: unknown): Record<string, unknown> {
     const c: Record<string, unknown> = {}
-    for (const m of ['select', 'eq', 'in', 'gte', 'lte', 'lt', 'neq', 'or', 'order', 'limit', 'contains']) {
+    for (const m of ['select', 'eq', 'in', 'gte', 'lte', 'lt', 'neq', 'or', 'order', 'limit', 'contains', 'not']) {
       c[m] = () => c
     }
     c.single = async () => result
@@ -209,7 +209,7 @@ describe('reconcileStatements: ekonomisk förening', () => {
       from: (table: string) => {
         function chain(result: unknown): Record<string, unknown> {
           const c: Record<string, unknown> = {}
-          for (const m of ['select', 'eq', 'in', 'gte', 'lte', 'lt', 'neq', 'or', 'order', 'limit', 'contains']) {
+          for (const m of ['select', 'eq', 'in', 'gte', 'lte', 'lt', 'neq', 'or', 'order', 'limit', 'contains', 'not']) {
             c[m] = () => c
           }
           c.single = async () => result
@@ -352,7 +352,7 @@ describe('reconcileStatements: entity-type resolution must not fail silently', (
     // bug the surrounding refactor exists to close, one level down.
     const chain = (result: unknown): Record<string, unknown> => {
       const c: Record<string, unknown> = {}
-      for (const m of ['select', 'eq', 'in', 'gte', 'lte', 'lt', 'neq', 'or', 'order', 'limit', 'contains']) {
+      for (const m of ['select', 'eq', 'in', 'gte', 'lte', 'lt', 'neq', 'or', 'order', 'limit', 'contains', 'not']) {
         c[m] = () => c
       }
       c.single = async () => result
@@ -379,7 +379,7 @@ describe('reconcileStatements: entity-type resolution must not fail silently', (
     // so that specific failure must fall through to companies, not throw.
     const chain = (result: unknown): Record<string, unknown> => {
       const c: Record<string, unknown> = {}
-      for (const m of ['select', 'eq', 'in', 'gte', 'lte', 'lt', 'neq', 'or', 'order', 'limit', 'contains']) {
+      for (const m of ['select', 'eq', 'in', 'gte', 'lte', 'lt', 'neq', 'or', 'order', 'limit', 'contains', 'not']) {
         c[m] = () => c
       }
       c.single = async () => result
