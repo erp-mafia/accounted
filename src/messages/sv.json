@@ -15242,6 +15242,7 @@
     "date_range_to": "Till",
     "date_range_apply": "Använd",
     "date_range_custom_summary": "{from} till {to}",
+    "date_range_outside_year": "Datumen ligger utanför räkenskapsåret {from} till {to}. Byt år vid bolagsnamnet i menyn.",
     "col_report": "Rapport",
     "col_description": "Beskrivning",
     "col_last_opened": "Senast öppnad",

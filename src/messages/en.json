@@ -15242,6 +15242,7 @@
     "date_range_to": "To",
     "date_range_apply": "Apply",
     "date_range_custom_summary": "{from} to {to}",
+    "date_range_outside_year": "These dates are outside the fiscal year {from} to {to}. Change the year next to the company name in the menu.",
     "col_report": "Report",
     "col_description": "Description",
     "col_last_opened": "Last opened",
