@@ -1577,6 +1577,38 @@ describe('generateINK2Declaration: the booked tax against the declared överskot
     expect(result.warnings.some((w) => w.includes(TAX_WARNING))).toBe(false)
   })
 
+  it('reads the tax booked on an underkonto of 8910 as the year\'s tax', async () => {
+    const onUnderkonto = (rows: TrialBalanceRow[]) =>
+      rows.map((r) => {
+        if (r.account_number === '8910' && r.closing_debit > 0) return row('8911', r.account_name, 104_236)
+        if (r.account_number === '2512') return row('2512', r.account_name, -104_236)
+        if (r.account_number === '2099' && r.closing_credit > 0) return row('2099', r.account_name, -397_764)
+        return r
+      })
+    stubTrialBalances(onUnderkonto(CLOSED_ROWS), onUnderkonto(PRE_CLOSING_ROWS))
+
+    const result = await generateINK2Declaration(anySupabase(makeSupabase()), COMPANY_ID, PERIOD_ID)
+
+    expect(result.ink2r['7528']).toBe(104_236)
+    expect(result.warnings.some((w) => w.includes(TAX_WARNING))).toBe(false)
+  })
+
+  it('does not read an earlier year\'s tax on 8920 as the year\'s tax', async () => {
+    const consistent = (rows: TrialBalanceRow[]) =>
+      rows.map((r) => {
+        if (r.account_number === '8910' && r.closing_debit > 0) return row('8910', r.account_name, 104_236)
+        if (r.account_number === '2512') return row('2512', r.account_name, -104_236)
+        return r
+      })
+    const earlierYearTax = [row('8920', 'Skatt på grund av ändrad beskattning', 5_000), row('2510', 'Skatteskulder', -5_000)]
+    stubTrialBalances(consistent(CLOSED_ROWS), [...consistent(PRE_CLOSING_ROWS), ...earlierYearTax])
+
+    const result = await generateINK2Declaration(anySupabase(makeSupabase()), COMPANY_ID, PERIOD_ID)
+
+    expect(result.ink2r['7528']).toBe(109_236)
+    expect(result.warnings.some((w) => w.includes(TAX_WARNING))).toBe(false)
+  })
+
   it('stays silent in an open year whose tax is not booked yet', async () => {
     const untaxed = (rows: TrialBalanceRow[]) => rows.filter((r) => r.account_number !== '8910' && r.account_number !== '2512')
     stubTrialBalances(untaxed(PRE_CLOSING_ROWS), untaxed(PRE_CLOSING_ROWS))

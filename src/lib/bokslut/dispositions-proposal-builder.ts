@@ -62,7 +62,7 @@ export interface DispositionState {
   /** The year's result as the declaration reads it, posted dispositions in it. */
   result: YearResult
   taxAdjustments: TaxAdjustmentSnapshot
-  /** Bolagsskatt already on 8910 (this flow's and any manual posting). */
+  /** Bolagsskatt already on 8910 or an underkonto of it (this flow's and any manual posting). */
   bookedTax: number
   existingFonder: ExistingFond[]
   /** INK2S 4.9: book depreciation on fast egendom against its tax plan. */

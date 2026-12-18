@@ -5,9 +5,10 @@ import {
   loadTaxAdjustmentSnapshot,
   MEMBERSHIP_FEE_ACCOUNT,
 } from '@/lib/bokslut/tax-provision/tax-adjustment-service'
+import { isYearTaxAccount } from '@/lib/bokslut/tax-provision/income-tax-accounts'
 import { generateTrialBalance } from '@/lib/reports/trial-balance'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
-import { roundOre, truncateToWholeKronor } from '@/lib/money'
+import { roundOre, sumOre, truncateToWholeKronor } from '@/lib/money'
 import { checkBalanceWarning, checkResultWarning, resultLeftWarning, ROUNDING_TOLERANCE_KR } from '@/lib/reports/declaration-tie'
 import { resultInEquity } from '@/lib/reports/result-in-equity'
 import {
@@ -679,10 +680,12 @@ export async function generateINK2Declaration(
   // this form declares, computed the way the bokslut books it. Apart, the
   // årsredovisning and 2512 carry a tax worked out on another base (a
   // run_year_end over a stale 8910, an adjustment saved after the tax was
-  // booked), so one of the two is wrong. 8910 alone: 7528 also holds earlier
-  // years' tax (8920) and deferred tax. Quiet in an open year whose tax is
-  // not booked yet.
-  const bookedYearTax = truncateToWholeKronor(incomeBalances.get('8910') ?? 0)
+  // booked), so one of the two is wrong. 8910 and its underkonton only
+  // (isYearTaxAccount): 7528 also holds earlier years' tax (8920) and
+  // deferred tax. Quiet in an open year whose tax is not booked yet.
+  const bookedYearTax = truncateToWholeKronor(
+    sumOre([...incomeBalances].filter(([account]) => isYearTaxAccount(account)).map(([, balance]) => balance)),
+  )
   if (bookedYearTax !== 0 || (period as FiscalPeriod).is_closed) {
     const taxOnDeclared = bolagsskattOn(taxableResult)
     if (Math.abs(bookedYearTax - taxOnDeclared) > BOOKED_TAX_TOLERANCE_KR) {
