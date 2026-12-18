@@ -261,7 +261,11 @@ async function coverForRows(
 ): Promise<SkattekontoLedgerCoverInfo | null> {
   try {
     return ledgerHoldOfRows(await findSkattekontoLedgerHolding(supabase, companyId), ids)
-  } catch {
+  } catch (err) {
+    log.warn('skattekonto candidates: ledger cover could not be read; no link is pointed at', {
+      companyId,
+      error: err instanceof Error ? err.message : String(err),
+    })
     return null
   }
 }
@@ -1637,7 +1641,7 @@ export const skatteverketExtension: Extension = {
         // only matters for signing, so the reconnect prompts stand down
         // (skvStatusNeedsReconnect). `connected` keeps meaning "this user
         // has a BankID connection", which the submit panels still need.
-        const ombud = await hasOmbudReadAccess(ctx.companyId).catch(() => false)
+        const ombud = await hasOmbudReadAccess(ctx.companyId).catch(() => false) // unknown shows the BankID prompts, as before ombud existed
 
         if (!tokens) {
           return NextResponse.json({ connected: false, ombud, environment, disabled })
@@ -3233,6 +3237,7 @@ export const skatteverketExtension: Extension = {
         try {
           parsedBody = await request.json()
         } catch {
+          // A body that is not JSON is answered as a 400.
           return NextResponse.json({ error: 'Ogiltig JSON i förfrågan.' }, { status: 400 })
         }
 
@@ -3300,6 +3305,7 @@ export const skatteverketExtension: Extension = {
           try {
             body = JSON.parse(rawBody)
           } catch {
+            // A body that is not JSON is answered as a 400.
             return NextResponse.json({ error: 'Ogiltig JSON i förfrågan.' }, { status: 400 })
           }
           const fields = (body ?? {}) as { allow_duplicate?: unknown; duplicate_reason?: unknown; voucher_series?: unknown }
@@ -3360,6 +3366,7 @@ export const skatteverketExtension: Extension = {
               : err.code === 'LEDGER_DIRECT_EXISTS' ? 409
               : err.code === 'PERIOD_LOCKED' ? 423
               : err.code === 'NO_COUNTER_ACCOUNT' ? 422
+              : err.code === 'SKATTEKONTO_LEDGER_READ_FAILED' ? 503
               : 400
             return NextResponse.json(
               {
@@ -3423,6 +3430,7 @@ export const skatteverketExtension: Extension = {
         try {
           body = await request.json()
         } catch {
+          // A body that is not JSON is answered as a 400.
           return NextResponse.json({ error: 'Ogiltig JSON i förfrågan.' }, { status: 400 })
         }
         const parsed = SkattekontoGroupMatchSchema.safeParse(body)
@@ -3474,6 +3482,7 @@ export const skatteverketExtension: Extension = {
         try {
           body = (await request.json()) as { journal_entry_id?: string; also_transaction_ids?: unknown }
         } catch {
+          // A body that is not JSON is answered as a 400.
           return NextResponse.json({ error: 'Ogiltig request body' }, { status: 400 })
         }
         if (!body.journal_entry_id || typeof body.journal_entry_id !== 'string') {
@@ -3540,6 +3549,7 @@ export const skatteverketExtension: Extension = {
         try {
           body = (await request.json()) as { is_ignored?: unknown }
         } catch {
+          // A body that is not JSON is answered as a 400.
           return NextResponse.json({ error: 'Ogiltig request body' }, { status: 400 })
         }
         if (typeof body.is_ignored !== 'boolean') {

@@ -1371,6 +1371,33 @@ describe('skatteverket_connection health block', () => {
     expect('skatteverket_connection' in result).toBe(false)
   })
 
+  it.each([
+    ['answers an error', () => {
+      const answer = { data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } }
+      const chain: Record<string, unknown> = {}
+      for (const m of ['select', 'eq', 'order']) chain[m] = () => chain
+      chain.then = (resolve: (v: unknown) => void) => resolve(answer)
+      return chain
+    }],
+    ['throws', () => { throw new Error('fetch failed') }],
+  ])('says the status is unknown when the token read %s, instead of leaving the block out (never connected)', async (_case, tokens) => {
+    const base = withServiceReads(mockSupabase({ profile: null, skvTokenRows: [] }))
+    const baseFrom = base.from
+    const supabase = {
+      ...base,
+      from: vi.fn((table: string) => (table === 'skatteverket_tokens' ? tokens() : baseFrom(table))),
+    }
+    const result = (await tool().execute(
+      {},
+      'company-1',
+      'user-1',
+      supabase as never,
+      { type: 'api_key' }
+    )) as { skatteverket_connection?: { status: string; message: string } }
+    expect(result.skatteverket_connection).toMatchObject({ status: 'unknown' })
+    expect(result.skatteverket_connection?.message).toContain('gnubok_connect_skatteverket')
+  })
+
   it('omits the block when the skatteverket extension is disabled, even with a token row', async () => {
     process.env.SKATTEVERKET_ENABLED = 'false'
     const supabase = withServiceReads(mockSupabase({

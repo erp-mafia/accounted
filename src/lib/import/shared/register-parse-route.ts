@@ -119,6 +119,7 @@ export function registerParseRoute<TColumns, TRow, TAnnotated>(
       try {
         raw = JSON.parse(columnOverridesRaw)
       } catch {
+        // Not JSON: answered as invalid column overrides.
         return errorResponseFromCode('REG_IMPORT_INVALID_COLUMN_OVERRIDES', opLog, { requestId })
       }
       if (config.validateOverrides) {

@@ -166,7 +166,9 @@ async function startPeriodChecks(
         unmatched_gl_line_count: status.unmatched_gl_line_count,
         difference: status.difference,
       }
-    } catch {
+    } catch (err) {
+      // No snapshot means no bank reminder: logged, so it is not mistaken for a reconciled bank.
+      log.warn('bank reconciliation snapshot failed; reminder omitted', { companyId, error: err instanceof Error ? err.message : String(err) })
       return null
     }
   })()
@@ -226,7 +228,10 @@ async function startPeriodChecks(
   // readiness on it.
   const efPreviewRead =
     filesIncomeReturn(entityType) === 'NE'
-      ? (async () => computeEfDeclarationPreview(supabase, companyId, fiscalPeriodId, { entityType }))().catch(() => null)
+      ? (async () => computeEfDeclarationPreview(supabase, companyId, fiscalPeriodId, { entityType }))().catch((err: unknown) => {
+          log.warn('EF declaration preview failed; kapitalunderlag reminder omitted', { companyId, error: err instanceof Error ? err.message : String(err) })
+          return null
+        })
       : null
 
   const gapWarningsRead = fiscalYearGapWarnings(supabase, companyId)
@@ -439,7 +444,7 @@ export async function buildBokslutReadinessReport(
   // A failure surfaces where checksRead is awaited below, after the
   // validation's as before; this only keeps one that lands while the
   // validation still runs from counting as unhandled.
-  checksRead.catch(() => undefined)
+  checksRead.catch(() => undefined) // surfaced where awaited below
 
   const [periodResult, , validation, holdsImportedHistory] = await Promise.all([
     periodRead,

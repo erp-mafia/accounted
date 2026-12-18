@@ -382,6 +382,22 @@ export async function listVerifiedCompanies(
 export async function keepRowsOnCurrentOrgNumber<T extends { company_id: string; org_number: string }>(
   rows: T[]
 ): Promise<T[]> {
+  try {
+    return await keepRowsOnCurrentOrgNumberOrThrow(rows)
+  } catch (err) {
+    log.warn('org-number binding check failed; no row kept', { error: err instanceof Error ? err.message : String(err) })
+    return []
+  }
+}
+
+/**
+ * keepRowsOnCurrentOrgNumber that throws when the settings cannot be read,
+ * for a caller that must tell "could not check" from "no grant" (the agent's
+ * connection health). Authorisation keeps the fail-closed form above.
+ */
+export async function keepRowsOnCurrentOrgNumberOrThrow<T extends { company_id: string; org_number: string }>(
+  rows: T[]
+): Promise<T[]> {
   if (rows.length === 0) return []
   const current = new Map<string, string>()
   const ids = [...new Set(rows.map((row) => row.company_id))]
@@ -391,10 +407,7 @@ export async function keepRowsOnCurrentOrgNumber<T extends { company_id: string;
       .from('company_settings')
       .select('company_id, org_number, entity_type')
       .in('company_id', ids.slice(i, i + 200))
-    if (error) {
-      log.warn('org-number binding check failed; no row kept', { error: error.message })
-      return []
-    }
+    if (error) throw new Error(`company_settings read failed: ${error.message}`)
     for (const settings of (data ?? []) as Array<{ company_id: string; org_number: string | null; entity_type: string | null }>) {
       if (!settings.org_number) continue
       try {
@@ -511,6 +524,7 @@ async function findLiveClaimants(): Promise<Map<string, string[]>> {
     try {
       redovisare = toRedovisare12(row.org_number, parseEntityType(row.entity_type))
     } catch {
+      // An org number that is no redovisare cannot claim a grant: Skatteverket names none like it.
       continue
     }
     const ids = claimants.get(redovisare)

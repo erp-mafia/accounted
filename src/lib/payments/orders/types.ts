@@ -190,6 +190,7 @@ export async function recordPaymentOrderEvents(writer: SupabaseClient, events: P
     const { error } = await writer.from('payment_order_events').insert(eventRows(events))
     return !error
   } catch {
+    // Answered as not written (false): the caller that depends on the event checks it.
     return false
   }
 }

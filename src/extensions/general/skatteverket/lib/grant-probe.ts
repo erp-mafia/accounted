@@ -99,6 +99,7 @@ async function probeLasombud(orgNumber: string, actor: SkvAuditActor): Promise<P
       }
       return { status: 'error', detail: `HTTP ${response.status}, felkod ${body?.felkod ?? 'okänd'}` }
     } catch {
+      // A body that is not JSON: answered as an error with the HTTP status.
       return { status: 'error', detail: `HTTP ${response.status}` }
     }
   } catch (err) {

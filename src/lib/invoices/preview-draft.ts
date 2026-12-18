@@ -172,6 +172,7 @@ function previewPaymentLink(value: string | null | undefined): string | null {
   try {
     return new URL(trimmed).protocol === 'https:' ? trimmed : null
   } catch {
+    // Not a URL: no link, as the write path stores none.
     return null
   }
 }

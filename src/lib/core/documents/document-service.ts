@@ -304,6 +304,7 @@ function looksLikeJson(bytes: Uint8Array): boolean {
     const parsed = JSON.parse(Buffer.from(bytes.slice(offset)).toString('utf8'))
     return typeof parsed === 'object' && parsed !== null
   } catch {
+    // Not JSON: the declared type is refused.
     return false
   }
 }

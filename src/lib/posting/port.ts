@@ -282,6 +282,7 @@ function linesPassEngineChecks(lines: CreateJournalEntryLineInput[]): boolean {
   try {
     assertLinesWellFormed(lines)
   } catch {
+    // The engine throws the same refusal itself, before any write; this only skips the event.
     return false
   }
   return validateBalance(lines).valid

@@ -249,6 +249,7 @@ export function describeQvaliaErrorBody(body: unknown): string | null {
     try {
       return JSON.stringify(details).slice(0, 500)
     } catch {
+      // Only the reason text: the caller falls back to the raw body.
       return null
     }
   }
@@ -261,6 +262,7 @@ async function readBody(response: Response): Promise<{ text: string; json: unkno
   try {
     return { text, json: JSON.parse(text) as unknown }
   } catch {
+    // Not JSON: the raw text is kept and the status decides.
     return { text, json: null }
   }
 }

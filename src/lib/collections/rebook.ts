@@ -204,7 +204,7 @@ export async function rebookCollectedPayment(
       if (releaseError) throw new Error(`collections_rebook_release failed: ${releaseError.message}`)
     }
   } catch (error) {
-    await releaseLease().catch(() => undefined)
+    await releaseLease().catch(() => undefined) // the original error is rethrown below; a lease left behind runs out on its own
     throw error
   }
   logger.info('collected payment released for rebooking', { collectedPaymentId: row.id, reversedEntryId: entryId, stornoEntryId })

@@ -81,6 +81,7 @@ export function documentKeyFromProxyPath(objectPath: string): string | null {
   try {
     return decodeURIComponent(objectPath.slice(prefix.length))
   } catch {
+    // A malformed escape names no stored key.
     return null
   }
 }
@@ -148,6 +149,7 @@ function hasOnlyPlainSegments(objectPath: string): boolean {
     try {
       decoded = decodeURIComponent(segment)
     } catch {
+      // A malformed escape is no plain segment: refused.
       return false
     }
     if (decoded === '.' || decoded === '..') return false
@@ -166,6 +168,7 @@ function upstreamStorageOrigin(): string | null {
   try {
     return new URL(raw).origin
   } catch {
+    // No usable Supabase URL: nothing is rewritten.
     return null
   }
 }
@@ -191,6 +194,7 @@ export function toSameOriginStorageRequest(
   try {
     url = new URL(signedUrl)
   } catch {
+    // Not a URL: returned unchanged, as any URL this proxy does not serve.
     return unchanged
   }
   if (url.origin !== upstream) return unchanged

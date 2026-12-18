@@ -160,8 +160,7 @@ export function isOperationScopedTool(toolName: string): boolean {
  * ownership on: actor_id is the credential that staged it, user_id the
  * person it acts for.
  *
- * A read of the operation that throws still routes nothing (the tool then
- * answers for the default company). One that answers an error, and a failed
+ * A read of the operation that throws or answers an error, and a failed
  * read of the membership in its company, are thrown as a retryable
  * TRANSIENT_ERROR: answering "not found" would be wrong about an operation
  * that exists, and invites staging it again.
@@ -182,8 +181,9 @@ export async function resolveOperationCompanyId(
       .maybeSingle()
     row = data as typeof row
     readError = error
-  } catch {
-    return null
+  } catch (err) {
+    row = null
+    readError = toError(err)
   }
   if (readError) {
     log.error('operation routing: the operation could not be read', toError(readError), { operationId })
@@ -282,7 +282,10 @@ export async function getReachableCompanyCount(
     if (reachableCountCache.size >= REACHABLE_COUNT_CACHE_MAX) reachableCountCache.clear()
     reachableCountCache.set(key, { count, expiresAt: now() + REACHABLE_COUNT_TTL_MS })
     return count
-  } catch {
+  } catch (err) {
+    // null is the unknown answer: the connection keeps the multi-company face
+    // (isSimpleCompanyMode), which names the company on every call.
+    log.warn('reachable company count could not be read', { userId, error: toError(err).message })
     return null
   }
 }

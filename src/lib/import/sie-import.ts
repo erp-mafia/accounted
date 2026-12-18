@@ -847,7 +847,11 @@ export async function resolveAccumulatingDimensions(
 ): Promise<ReadonlySet<string>> {
   try {
     return await fetchAccumulatingDimensions(supabase, companyId)
-  } catch {
+  } catch (err) {
+    log.warn('accumulating dimensions could not be read; the IB split uses the SIE convention', {
+      companyId,
+      error: err instanceof Error ? err.message : String(err),
+    })
     return SIE_DEFAULT_ACCUMULATING_DIMENSIONS
   }
 }

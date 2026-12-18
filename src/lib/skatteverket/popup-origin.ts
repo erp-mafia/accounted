@@ -19,6 +19,7 @@ export function isAllowedSkvPopupOrigin(eventOrigin: string, windowOrigin: strin
   try {
     return eventOrigin === new URL(base).origin
   } catch {
+    // A base that is no URL allows no other origin.
     return false
   }
 }

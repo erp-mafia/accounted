@@ -298,8 +298,12 @@ async function resolveAccountIds(
 /**
  * Resolve the default voucher_series for a given source_type from
  * company_settings.default_voucher_series_per_source_type. Falls back to 'A'
- * silently when the column isn't present (e.g. older DB snapshot in a test),
- * the lookup fails, or the configured value is invalid.
+ * when the company has no settings row or the configured value is invalid
+ * (resolveDefaultSeriesForSource).
+ *
+ * A failed read throws: the series is part of the verifikat's number once it
+ * is committed, so guessing 'A' for a company that books this source in
+ * another series would number it in the wrong series for good.
  *
  * Only called when the caller of createDraftEntry omitted voucher_series.
  * Explicit voucher_series in the input always wins.
@@ -309,21 +313,17 @@ async function resolveSeriesFromSettings(
   companyId: string,
   sourceType: JournalEntrySourceType,
 ): Promise<string> {
-  try {
-    const { data, error } = await supabase
-      .from('company_settings')
-      .select('default_voucher_series_per_source_type')
-      .eq('company_id', companyId)
-      .maybeSingle()
+  const { data, error } = await supabase
+    .from('company_settings')
+    .select('default_voucher_series_per_source_type')
+    .eq('company_id', companyId)
+    .maybeSingle()
 
-    if (error) return 'A'
-    return resolveDefaultSeriesForSource(
-      data as { default_voucher_series_per_source_type?: Record<string, string> | null } | null,
-      sourceType,
-    )
-  } catch {
-    return 'A'
-  }
+  if (error) throw new BookkeepingDatabaseError('resolve_voucher_series', error.message, error.code)
+  return resolveDefaultSeriesForSource(
+    data as { default_voucher_series_per_source_type?: Record<string, string> | null } | null,
+    sourceType,
+  )
 }
 
 /**
