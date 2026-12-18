@@ -16,10 +16,13 @@ import { formatCurrency } from '@/lib/utils'
 export function OpenSupplierCreditNotice({
   credits,
   onLeave,
+  disabled = false,
 }: {
   credits: readonly OpenSupplierCredit[] | null | undefined
   /** Closes the payment dialog before the credit's page opens. */
   onLeave: () => void
+  /** While the payment is being made: the line stays, its way out does not. */
+  disabled?: boolean
 }) {
   const t = useTranslations('supplier_invoice_detail')
   const router = useRouter()
@@ -32,13 +35,17 @@ export function OpenSupplierCreditNotice({
   }
   return (
     <AttnLine
-      action={{
-        label: t('open_credit_action'),
-        onClick: () => {
-          onLeave()
-          router.push(creditSetoffHref(first.supplier_invoice_id))
-        },
-      }}
+      action={
+        disabled
+          ? undefined
+          : {
+              label: t('open_credit_action'),
+              onClick: () => {
+                onLeave()
+                router.push(creditSetoffHref(first.supplier_invoice_id))
+              },
+            }
+      }
     >
       {credits.length === 1 ? t('open_credit_notice', values) : t('open_credit_notice_many', values)}
     </AttnLine>

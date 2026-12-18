@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { FULLY_PAID_EPSILON } from '@/lib/bookkeeping/supplier-invoice-rest-status'
 import { createQueuedMockSupabase } from '@/tests/helpers'
 import { openSupplierCreditsBeside, openSupplierCreditsOrNone } from '../open-credits'
 
-const { supabase, enqueueMany, reset } = createQueuedMockSupabase()
+const { supabase, enqueueMany, reset, findCalls } = createQueuedMockSupabase()
 
 const credit = (over: Record<string, unknown> = {}) => ({
   id: 'cre-1',
@@ -36,6 +37,13 @@ describe('openSupplierCreditsBeside', () => {
       { supplier_invoice_id: 'cre-1', supplier_id: 'sup-1', supplier_name: 'Leverantör AB', number: 'K-1', arrival_number: 8, currency: 'SEK', remaining_amount: 500 },
       { supplier_invoice_id: 'cre-2', supplier_id: 'sup-2', supplier_name: 'Annan AB', number: 'K-1', arrival_number: 8, currency: 'SEK', remaining_amount: 120.5 },
     ])
+  })
+
+  it('asks for kronor and more than öre-dust before the limit, so a qualifying credit is never crowded out', async () => {
+    enqueueMany([{ data: [{ supplier_id: 'sup-1' }] }, { data: [credit()] }])
+    await openSupplierCreditsBeside(supabase as never, 'co-1', ['inv-1'])
+    expect(findCalls('supplier_invoices', 'eq')).toContainEqual(['currency', 'SEK'])
+    expect(findCalls('supplier_invoices', 'lt')).toContainEqual(['remaining_amount', -FULLY_PAID_EPSILON])
   })
 
   it('leaves out a credit with only öre-dust left', async () => {

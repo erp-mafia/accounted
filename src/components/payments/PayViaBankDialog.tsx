@@ -369,7 +369,7 @@ export default function PayViaBankDialog({ open, onOpenChange, invoiceIds, invoi
               </div>
 
               {preview && lines.length > 0 && (
-                <OpenSupplierCreditNotice credits={preview.open_credits} onLeave={() => close(false)} />
+                <OpenSupplierCreditNotice credits={preview.open_credits} onLeave={() => close(false)} disabled={busy} />
               )}
 
               {previewing && !preview ? (

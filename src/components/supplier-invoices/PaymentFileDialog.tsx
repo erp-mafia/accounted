@@ -256,7 +256,7 @@ export default function PaymentFileDialog({
             )}
 
             {preview.eligible.length > 0 && (
-              <OpenSupplierCreditNotice credits={preview.open_credits} onLeave={() => onOpenChange(false)} />
+              <OpenSupplierCreditNotice credits={preview.open_credits} onLeave={() => onOpenChange(false)} disabled={creating} />
             )}
 
             {preview.eligible.length > 0 && (

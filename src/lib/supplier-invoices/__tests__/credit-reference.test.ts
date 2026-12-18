@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createQueuedMockSupabase } from '@/tests/helpers'
 import { readCreditReferencedNumber, referencedInvoiceId } from '../credit-reference'
 
-const { supabase, enqueueMany, reset } = createQueuedMockSupabase()
+const { supabase, enqueueMany, reset, findCall } = createQueuedMockSupabase()
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -37,6 +37,27 @@ describe('readCreditReferencedNumber', () => {
     enqueueMany([{ data: { extracted_data: { invoice: { creditedInvoiceNumber: ' F-100 ', invoiceNumber: 'K-7' } } } }])
     expect(await readCreditReferencedNumber(supabase as never, 'co-1', 'cre-1')).toBe('F-100')
     expect(supabase.from).toHaveBeenCalledWith('invoice_inbox_items')
+  })
+
+  it("reads the document's reading when the inbox item has none of its own, as the inbox shows it", async () => {
+    enqueueMany([
+      { data: { extracted_data: null, document_id: 'doc-1' } },
+      { data: { extracted_data: { invoice: { creditedInvoiceNumber: 'F-200' } } } },
+    ])
+    expect(await readCreditReferencedNumber(supabase as never, 'co-1', 'cre-1')).toBe('F-200')
+    expect(findCall('document_attachments', 'eq')).toEqual(['id', 'doc-1'])
+    expect(findCall('document_attachments', 'select')).toEqual(['extracted_data'])
+  })
+
+  it("keeps the inbox item's own reading, a person's correction included, over the document's", async () => {
+    enqueueMany([{ data: { extracted_data: { invoice: { creditedInvoiceNumber: 'F-300' } }, document_id: 'doc-1' } }])
+    expect(await readCreditReferencedNumber(supabase as never, 'co-1', 'cre-1')).toBe('F-300')
+    expect(supabase.from).toHaveBeenCalledTimes(1)
+  })
+
+  it("throws when the document's reading cannot be read", async () => {
+    enqueueMany([{ data: { extracted_data: null, document_id: 'doc-1' } }, { data: null, error: { message: 'doc down' } }])
+    await expect(readCreditReferencedNumber(supabase as never, 'co-1', 'cre-1')).rejects.toMatchObject({ message: 'doc down' })
   })
 
   it('reads none for a credit registered by hand', async () => {

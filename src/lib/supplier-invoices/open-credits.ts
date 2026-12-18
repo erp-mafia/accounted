@@ -65,8 +65,10 @@ export async function openSupplierCreditsBeside(
   const supplierIds = [...new Set(paid.data.map((row) => row.supplier_id).filter((id): id is string => !!id))]
   if (supplierIds.length === 0) return []
 
-  // A standalone credit (isStandaloneSupplierCredit) with something left, in
-  // a status that still takes a settlement.
+  // A standalone credit (isStandaloneSupplierCredit) with more than öre-dust
+  // left, in kronor (set-off takes kronor only), in a status that still takes
+  // a settlement. Filtered before the limit, so the oldest that qualify are
+  // the ones read.
   const credits = await readInSlices<CreditRow>(supplierIds, (slice) =>
     supabase
       .from('supplier_invoices')
@@ -75,8 +77,9 @@ export async function openSupplierCreditsBeside(
       .in('supplier_id', slice)
       .in('status', [...MATCHABLE_SUPPLIER_INVOICE_STATUSES])
       .eq('is_credit_note', false)
+      .eq('currency', 'SEK')
       .lt('total', 0)
-      .lt('remaining_amount', 0)
+      .lt('remaining_amount', -FULLY_PAID_EPSILON)
       .order('invoice_date', { ascending: true })
       .limit(OPEN_CREDITS_MAX),
   )

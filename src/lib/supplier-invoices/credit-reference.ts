@@ -32,7 +32,8 @@ export function referencedInvoiceId(
 /**
  * The invoice number the credit note refers to, as the inbox read it (or a
  * person corrected it) when the credit was registered from there. Null for a
- * credit registered by hand. Throws when the read fails.
+ * credit registered by hand. An item with no reading of its own reads its
+ * document's, as the inbox shows it (getInboxItem). Throws when a read fails.
  */
 export async function readCreditReferencedNumber(
   supabase: SupabaseClient,
@@ -41,12 +42,23 @@ export async function readCreditReferencedNumber(
 ): Promise<string | null> {
   const { data, error } = await supabase
     .from('invoice_inbox_items')
-    .select('extracted_data')
+    .select('extracted_data, document_id')
     .eq('company_id', companyId)
     .eq('created_supplier_invoice_id', creditId)
     .limit(1)
     .maybeSingle()
   if (error) throw error
-  return creditNoteFromReading((data as { extracted_data?: Record<string, unknown> | null } | null)?.extracted_data)
-    .referencedNumber
+  const item = data as { extracted_data?: Record<string, unknown> | null; document_id?: string | null } | null
+  let reading = item?.extracted_data ?? null
+  if (reading == null && item?.document_id) {
+    const { data: doc, error: docError } = await supabase
+      .from('document_attachments')
+      .select('extracted_data')
+      .eq('id', item.document_id)
+      .eq('company_id', companyId)
+      .maybeSingle()
+    if (docError) throw docError
+    reading = (doc as { extracted_data?: Record<string, unknown> | null } | null)?.extracted_data ?? null
+  }
+  return creditNoteFromReading(reading).referencedNumber
 }
