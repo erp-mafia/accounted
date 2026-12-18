@@ -6,6 +6,7 @@ import DashboardContent from '@/components/dashboard/DashboardContent'
 import { ChecklistSkeleton, PanesSkeleton } from '@/components/dashboard/HemSkeletons'
 import { HemDone } from '@/components/dashboard/HemDone'
 import { HemGjortLazy } from '@/components/dashboard/HemGjortLazy'
+import { HemPhoneUpload } from '@/components/dashboard/HemPhoneUpload'
 import { HEM_ACTION_SLOT_ID } from '@/components/dashboard/hem-slot'
 import { parseHemView } from '@/components/dashboard/need-model'
 import { RefreshWhenRestored } from '@/components/system/RefreshWhenRestored'
@@ -216,7 +217,17 @@ export default async function DashboardPage({
         ) : undefined
       }
       reserveMeta={vy === 'hem'}
-      action={vy === 'gjort' ? undefined : <div id={HEM_ACTION_SLOT_ID} className="flex items-center justify-end" />}
+      action={
+        vy === 'gjort' ? undefined : (
+          <>
+            {/* On a phone the bar holds the upload, the start page's most common job there (HemPhoneUpload). */}
+            {vy === 'hem' && <HemPhoneUpload />}
+            {/* The view's primary is drawn here from md up only (on a phone it is a button in the
+                page), so on a phone the slot takes no room beside the upload. */}
+            <div id={HEM_ACTION_SLOT_ID} className="hidden items-center justify-end md:flex" />
+          </>
+        )
+      }
     />
   )
 
