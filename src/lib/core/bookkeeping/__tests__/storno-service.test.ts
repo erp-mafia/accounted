@@ -717,6 +717,17 @@ describe('correctEntry', () => {
     expect(result.corrected.correction_of_id).toBe('orig-1')
   })
 
+  it('answers the posted entries when the final read back fails, never null after the correction stands', async () => {
+    setupResults()
+    const timeout = { data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } }
+    results[results.length - 2] = timeout
+    results[results.length - 1] = timeout
+    const supabase = makeClient()
+    const result = await correctEntry(supabase as never, 'company-1', 'user-1', 'orig-1', correctedLines)
+    expect(result.reversal.id).toBe('reversal-1')
+    expect(result.corrected.id).toBe('corrected-1')
+  })
+
   it('validates balance of corrected lines (rejects unbalanced)', async () => {
     vi.mocked(validateBalance).mockReturnValueOnce({
       valid: false,

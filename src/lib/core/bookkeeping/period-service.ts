@@ -877,26 +877,16 @@ export async function findNextPeriod(
   companyId: string,
   currentPeriodId: string
 ): Promise<FiscalPeriod | null> {
+  // A failed read is not "no current period": readiness would then skip the
+  // next year's checks, and the close reuse a year it never checked.
   const { data: current, error: fetchError } = await supabase
     .from('fiscal_periods')
     .select('*')
     .eq('id', currentPeriodId)
     .eq('company_id', companyId)
-    .single()
-
-  if (fetchError || !current) {
-    return null
-  }
-
-  // A failed read is not "no next period": the callers create one, or book
-  // opening balances, on that answer.
-  const { data: chained, error: chainedError } = await supabase
-    .from('fiscal_periods')
-    .select('*')
-    .eq('company_id', companyId)
-    .eq('previous_period_id', currentPeriodId)
     .maybeSingle()
-  if (chainedError) throw dbError(chainedError, 'next fiscal period: by chain')
+  if (fetchError) throw dbError(fetchError, 'next fiscal period: the current one')
+  if (!current) return null
 
   // UTC-only arithmetic: anchor the date string at UTC midnight, then
   // advance via setUTCDate. Using Date(string) + setDate/getDate causes an
@@ -905,26 +895,25 @@ export async function findNextPeriod(
   // and toISOString() converts back through the shifted offset.
   const expectedStartStr = addDaysIso(current.period_end, 1)
 
-  // The chain is only trusted when it is date-adjacent. SIE import used to
-  // point previous_period_id at the NEAREST later period regardless of the
-  // gap (40 such rows in production as of 2026-08-24), and year-end then seeded a
+  // The chain is only trusted when it is date-adjacent, so the link is read
+  // with the day the next period must start. SIE import used to point
+  // previous_period_id at the NEAREST later period regardless of the gap (40
+  // such rows in production as of 2026-08-24), and year-end then seeded a
   // whole missing year's opening balances into a period two years out
   // because this returned the chained row unchecked (feedback seq 249297).
-  // A non-adjacent link means the true next period is missing or unlinked:
-  // fall through to the date lookup and let the caller create it.
-  if (chained) {
-    const chainedPeriod = chained as FiscalPeriod
-    if (chainedPeriod.period_start === expectedStartStr) {
-      return chainedPeriod
-    }
-    log.warn('fiscal period chain is not date-adjacent: ignoring previous_period_id link', {
-      companyId,
-      currentPeriodId,
-      chainedPeriodId: chainedPeriod.id,
-      expectedStart: expectedStartStr,
-      chainedStart: chainedPeriod.period_start,
-    })
-  }
+  // Filling such a gap leaves two rows linked to one year; the start day
+  // picks at most one of them (fiscal periods do not overlap), so .maybeSingle()
+  // never meets two rows. A failed read is not "no next period": the callers
+  // create one, or book opening balances, on that answer.
+  const { data: chained, error: chainedError } = await supabase
+    .from('fiscal_periods')
+    .select('*')
+    .eq('company_id', companyId)
+    .eq('previous_period_id', currentPeriodId)
+    .eq('period_start', expectedStartStr)
+    .maybeSingle()
+  if (chainedError) throw dbError(chainedError, 'next fiscal period: by chain')
+  if (chained) return chained as FiscalPeriod
 
   const { data: byDate, error: byDateError } = await supabase
     .from('fiscal_periods')

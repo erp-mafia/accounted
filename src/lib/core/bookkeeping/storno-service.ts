@@ -932,14 +932,14 @@ export async function correctEntry(
   // ===== Step 3: Fetch complete entries =====
   // Both verifikat are posted by now: a stop on a failed read here would
   // answer a correction that stands as failed and invite a second one.
-  // read-error-ignored: the correction is already posted; an error here would invite a retry that corrects twice
+  // read-error-ignored: the correction is already posted; an error would invite a retry, so the storno as reverseEntry answered it stands in
   const { data: finalReversal } = await supabase
     .from('journal_entries')
     .select('*, lines:journal_entry_lines(*)')
     .eq('id', reversalEntry.id)
     .single()
 
-  // read-error-ignored: the correction is already posted; an error here would invite a retry that corrects twice
+  // read-error-ignored: the correction is already posted; an error would invite a retry, so the correction as it was posted stands in
   const { data: finalCorrected } = await supabase
     .from('journal_entries')
     .select('*, lines:journal_entry_lines(*)')
@@ -947,8 +947,8 @@ export async function correctEntry(
     .single()
 
   const result = {
-    reversal: finalReversal as JournalEntry,
-    corrected: finalCorrected as JournalEntry,
+    reversal: (finalReversal ?? reversalEntry) as JournalEntry,
+    corrected: (finalCorrected ?? correctedEntry) as JournalEntry,
     ...(transactionRelinkError ? { transactionRelinkError } : {}),
     ...(documentRelinkError ? { documentRelinkError } : {}),
     ...(recordRelinkError ? { recordRelinkError } : {}),
