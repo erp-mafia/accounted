@@ -101,9 +101,10 @@ export async function sendInvoicePaymentConfirmation(
     .from('company_settings')
     .select('*')
     .eq('company_id', companyId)
-    .single()
+    .maybeSingle()
 
-  if (companyError || !company) return { ok: false, code: 'INVOICE_SEND_COMPANY_SETTINGS_MISSING' }
+  if (companyError) throw dbError(companyError, 'Failed to read the company settings for the payment confirmation')
+  if (!company) return { ok: false, code: 'INVOICE_SEND_COMPANY_SETTINGS_MISSING' }
 
   // The paid copy still prints the payment block, so it needs the same
   // account data the invoice render does.

@@ -147,8 +147,9 @@ export async function resendInvoiceEmail(args: {
     .from('company_settings')
     .select('*')
     .eq('company_id', companyId)
-    .single()
-  if (companyError || !company) return fail('INVOICE_SEND_COMPANY_SETTINGS_MISSING')
+    .maybeSingle()
+  if (companyError) throw dbError(companyError, 'Failed to read the company settings to send the invoice again')
+  if (!company) return fail('INVOICE_SEND_COMPANY_SETTINGS_MISSING')
 
   const recipients = resolveInvoiceEmailRecipients({
     to: customer.email,

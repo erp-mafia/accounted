@@ -99,6 +99,54 @@ describe('a record the company does not have is a not-found refusal', () => {
   })
 })
 
+describe('a failed read is not a not-found refusal', () => {
+  const TIMEOUT = { code: '57014', message: 'canceling statement due to statement timeout' }
+  const INVOICE_ID = '5a1a0000-0000-4000-8000-000000000007'
+  const cases: Array<{ name: string; args: Record<string, unknown>; before?: Array<{ data: unknown }> }> = [
+    { name: 'gnubok_mark_invoice_as_paid', args: { invoice_id: INVOICE_ID, payment_date: '2026-06-10' } },
+    { name: 'gnubok_send_invoice', args: { invoice_id: INVOICE_ID, channel: 'kivra' } },
+    { name: 'gnubok_mark_invoice_as_sent', args: { invoice_id: INVOICE_ID } },
+    { name: 'gnubok_match_transaction_to_invoice', args: { transaction_id: TX_ID, invoice_id: INVOICE_ID } },
+    {
+      name: 'gnubok_match_transaction_to_invoice',
+      args: { transaction_id: TX_ID, invoice_id: INVOICE_ID },
+      before: [{ data: { id: TX_ID, amount: 1250, currency: 'SEK', date: '2026-06-10', journal_entry_id: null, is_ignored: false } }],
+    },
+    { name: 'gnubok_find_voucher_candidates_for_invoice', args: { invoice_id: INVOICE_ID } },
+    { name: 'gnubok_close_period', args: { fiscal_period_id: PERIOD_ID } },
+    { name: 'gnubok_lock_period', args: { fiscal_period_id: PERIOD_ID } },
+    { name: 'gnubok_uncategorize_transaction', args: { transaction_id: TX_ID } },
+    { name: 'gnubok_settle_rot_rut_payout', args: { transaction_id: TX_ID, request_ids: [OP_ID] } },
+    {
+      name: 'gnubok_update_invoice',
+      args: { invoice_id: INVOICE_ID, items: [{ description: 'Konsult', quantity: 1, unit: 'tim', unit_price: 1000, vat_rate: 25 }] },
+      before: [{ data: { id: INVOICE_ID, status: 'draft', invoice_number: null, customer_id: 'cust-1', document_type: 'invoice', currency: 'SEK', creation_complete: true } }],
+    },
+    {
+      name: 'gnubok_create_voucher',
+      args: {
+        fiscal_period_id: PERIOD_ID,
+        entry_date: '2026-06-15',
+        description: 'Kontorsmaterial',
+        lines: [
+          { account_number: '6110', debit_amount: 100, credit_amount: 0 },
+          { account_number: '1930', debit_amount: 0, credit_amount: 100 },
+        ],
+      },
+    },
+  ]
+
+  it.each(cases)('$name answers the read as a transient failure, not as not found', async ({ name, args, before }) => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    for (const row of before ?? []) enqueue(row)
+    enqueue({ data: null, error: TIMEOUT })
+    const error = await refusal(name, args, supabase)
+
+    expect(error.code).not.toMatch(/NOT_FOUND/)
+    expect(error).toMatchObject({ code: 'TRANSIENT_ERROR', retryable: true })
+  })
+})
+
 describe('reject_pending_operation names a category outside the list', () => {
   it('is VALIDATION_ERROR on category, before any write', async () => {
     const from = vi.fn()

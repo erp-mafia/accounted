@@ -4848,7 +4848,9 @@ interface SieTargetCompany {
  */
 async function readSieTargetCompany(supabase: SupabaseClient, companyId: string): Promise<SieTargetCompany> {
   const { readCompanyOrgNumber } = await import('@/lib/company/org-number')
-  // read-error-ignored: the two names only label the drop card; the org number the import is checked on is read by readCompanyOrgNumber
+  // One marker per read (company, settings):
+  // read-error-ignored: companies.name only labels the drop card; the org number the import is checked on is read by readCompanyOrgNumber
+  // read-error-ignored: company_settings.company_name only labels the drop card, as companies.name does
   const [orgNumber, company, settings] = await Promise.all([
     readCompanyOrgNumber(supabase, companyId),
     supabase.from('companies').select('name').eq('id', companyId).maybeSingle(),
@@ -4886,7 +4888,9 @@ async function findCompaniesWithSieOrgNumber(
       .filter((company) => company.company_id !== currentCompanyId)
     if (reachable.length === 0) return []
     const ids = reachable.map((company) => company.company_id)
+    // One marker per read (companies, settings):
     // read-error-ignored: a hint naming where the file may belong; a failed read names nothing, as a thrown one does
+    // read-error-ignored: the settings org numbers feed the same hint; a failed read names nothing
     const [companies, settings] = await Promise.all([
       supabase.from('companies').select('id, org_number').in('id', ids),
       supabase.from('company_settings').select('company_id, org_number').in('company_id', ids),
@@ -5419,7 +5423,8 @@ async function fetchInvoiceWithCustomer(supabase: SupabaseClient, companyId: str
     .eq('company_id', companyId)
     .single()
 
-  if (invoiceError || !invoice) throw codedRefusal('NOT_FOUND', 'Invoice not found')
+  if (!isLookupMiss(invoiceError)) throw dbError(invoiceError)
+  if (!invoice) throw codedRefusal('NOT_FOUND', 'Invoice not found')
   return invoice
 }
 
@@ -9515,7 +9520,10 @@ export const tools: McpTool[] = [
         ? readRecentRefusals(supabase, companyId)
         : Promise.resolve([])
 
-      // read-error-ignored: the name, identity and settings fields read null when unread (vat_registered null, not false), never a wrong value; the tools read the settings again before any write
+      // One marker per read (profiles, companies, company_settings):
+      // read-error-ignored: the user's first name only addresses them; unread, it is null
+      // read-error-ignored: the company's name, org number and form read null when unread, never a wrong value; the id is always known
+      // read-error-ignored: the settings fields read null when unread (vat_registered null, not false), never a wrong value; the tools read the settings again before any write
       const [profile, remembered, userRes, companyRes, settingsRes, dimensionsRes, bankSyncRes] = await Promise.all([
         // The profile's items with the company-form items its records call
         // for (Fåmansbolag from the aktiebok). Throws when a read fails.
@@ -17467,7 +17475,8 @@ export const tools: McpTool[] = [
         .eq('company_id', companyId)
         .single()
 
-      if (txError || !transaction) throw codedRefusal('NOT_FOUND', 'Transaction not found')
+      if (!isLookupMiss(txError)) throw dbError(txError)
+      if (!transaction) throw codedRefusal('NOT_FOUND', 'Transaction not found')
       // crm#1510: an outgoing row is a supplier payment; say where that goes
       // instead of leaving the agent to stage a categorization beside it.
       if (transaction.amount <= 0) {
@@ -17486,7 +17495,8 @@ export const tools: McpTool[] = [
         .eq('company_id', companyId)
         .single()
 
-      if (invError || !invoice) throw codedRefusal('NOT_FOUND', 'Invoice not found')
+      if (!isLookupMiss(invError)) throw dbError(invError)
+      if (!invoice) throw codedRefusal('NOT_FOUND', 'Invoice not found')
       // Every refusal the approval makes on the row and the invoice alone:
       // a booked or ignored row, a document with no receivable to settle, a
       // credit note against it, a paid invoice, a leaked status.
@@ -17825,7 +17835,8 @@ export const tools: McpTool[] = [
         .eq('id', invoiceId)
         .eq('company_id', companyId)
         .single()
-      if (error || !invoice) throw codedRefusal('NOT_FOUND', 'Invoice not found')
+      if (!isLookupMiss(error)) throw dbError(error)
+      if (!invoice) throw codedRefusal('NOT_FOUND', 'Invoice not found')
       // Same gate as gnubok_link_invoice_to_voucher: proformas, delivery
       // notes and quotes carry no receivable, so there is nothing to match.
       if (invoice.document_type && invoice.document_type !== 'invoice') {
@@ -25686,7 +25697,8 @@ export const tools: McpTool[] = [
         .eq('company_id', companyId)
         .single()
 
-      if (fetchError || !period) throw periodNotFound()
+      if (!isLookupMiss(fetchError)) throw dbError(fetchError)
+      if (!period) throw periodNotFound()
       if (period.is_closed) throw codedRefusal('PERIOD_ALREADY_CLOSED', 'Period is already closed')
       if (!period.locked_at) throw codedRefusal('PERIOD_NOT_LOCKED', 'Period must be locked before closing: call gnubok_lock_period first')
       if (!period.closing_entry_id) throw codedRefusal('YEAR_END_NOT_RUN', 'Year-end closing entry must exist before the period can be closed')
@@ -25744,7 +25756,8 @@ export const tools: McpTool[] = [
         .eq('company_id', companyId)
         .single()
 
-      if (fetchError || !period) throw periodNotFound()
+      if (!isLookupMiss(fetchError)) throw dbError(fetchError)
+      if (!period) throw periodNotFound()
       if (period.is_closed) throw codedRefusal('PERIOD_ALREADY_CLOSED', 'Period is already closed')
       if (period.locked_at) throw codedRefusal('PERIOD_LOCK_ALREADY_LOCKED', 'Period is already locked')
       // Same refusal lockPeriod applies at commit: refuse here, not at approval.
@@ -25843,7 +25856,8 @@ export const tools: McpTool[] = [
         .eq('company_id', companyId)
         .single()
 
-      if (txError || !tx) throw codedRefusal('NOT_FOUND', 'Transaction not found')
+      if (!isLookupMiss(txError)) throw dbError(txError)
+      if (!tx) throw codedRefusal('NOT_FOUND', 'Transaction not found')
       if (!tx.journal_entry_id) throw new Error('Transaction has no journal entry to reverse')
 
       const { data: entry, error: entryError } = await supabase
@@ -26566,7 +26580,8 @@ export const tools: McpTool[] = [
         .eq('id', transactionId)
         .eq('company_id', companyId)
         .single()
-      if (txError || !transaction) throw registryError('TX_CATEGORIZE_TX_NOT_FOUND')
+      if (!isLookupMiss(txError)) throw dbError(txError)
+      if (!transaction) throw registryError('TX_CATEGORIZE_TX_NOT_FOUND')
       if (!(transaction.amount > 0)) throw registryError('ROT_RUT_MATCH_NOT_INCOME')
       if ((transaction.currency || 'SEK').toUpperCase() !== 'SEK') throw registryError('ROT_RUT_MATCH_CURRENCY')
       // The gate the commit writer asks: a posted pointer or bank_line link, or an ignored row.
@@ -28457,7 +28472,8 @@ export const tools: McpTool[] = [
           .eq('id', invoice.customer_id)
           .eq('company_id', companyId)
           .single()
-        if (custError || !customer) {
+        if (!isLookupMiss(custError)) throw dbError(custError)
+        if (!customer) {
           throw codedRefusal(
             'INVOICE_CUSTOMER_NOT_FOUND',
             'Customer not found: they may have been deleted. The draft cannot be edited without its customer.',
@@ -29651,7 +29667,8 @@ export const tools: McpTool[] = [
           .eq('id', fiscalPeriodId)
           .eq('company_id', companyId)
           .maybeSingle()
-        if (periodErr || !period) {
+        if (!isLookupMiss(periodErr)) throw dbError(periodErr)
+        if (!period) {
           throw codedRefusal('FISCAL_PERIOD_NOT_FOUND', `Fiscal period ${fiscalPeriodId} not found for this company.`, {
             description: 'Leave fiscal_period_id out: it is resolved from entry_date.',
           })

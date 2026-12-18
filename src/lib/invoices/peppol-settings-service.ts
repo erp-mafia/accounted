@@ -248,8 +248,9 @@ export async function registerPeppolParticipant(
     .from('company_settings')
     .select('org_number, company_name, vat_number, city, country, entity_type')
     .eq('company_id', companyId)
-    .single()
-  if (settingsError || !settings) return { ok: false, code: 'INVOICE_SEND_COMPANY_SETTINGS_MISSING' }
+    .maybeSingle()
+  if (settingsError) return { ok: false, code: 'INTERNAL_ERROR', error: settingsError }
+  if (!settings) return { ok: false, code: 'INVOICE_SEND_COMPANY_SETTINGS_MISSING' }
   const participantSettings = settings as unknown as ParticipantSettings
 
   try {

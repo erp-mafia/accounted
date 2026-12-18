@@ -379,7 +379,14 @@ export const POST = withRouteContext(
       const { order: resolvedOrder, lines } = derived
 
       const entryDate = resolvedOrder.paid_date ?? resolvedOrder.order_date
-      const fiscalPeriodId = await findFiscalPeriod(supabase, companyId, entryDate)
+      // A failed period read fails this order, not the batch.
+      let fiscalPeriodId: string | null
+      try {
+        fiscalPeriodId = await findFiscalPeriod(supabase, companyId, entryDate)
+      } catch (error) {
+        results.push({ order_id: id, order_number: order.order_number, success: false, error: failureFromError(error) })
+        continue
+      }
       if (!fiscalPeriodId) {
         results.push({
           order_id: id,

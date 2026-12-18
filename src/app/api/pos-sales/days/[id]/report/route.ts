@@ -20,8 +20,12 @@ export const GET = withRouteContext<{ params: Promise<{ id: string }> }>(
   async (_request, ctx, { params }) => {
     const { supabase, companyId, log, requestId } = ctx
     const { id } = await params
+    const readFailed = (error: unknown) => {
+      log.error('pos day report read failed', error)
+      return errorResponseFromCode('POS_READ_FAILED', log, { requestId })
+    }
 
-    const { data } = await supabase
+    const { data, error: dayError } = await supabase
       .from('pos_sales_days')
       .select(
         'id, company_id, connection_id, business_date, currency, status, review_reasons, gross, net, vat, tips, receipt_count, tenders, vat_groups, raw_sha256, fetched_at, fetch_count, changed_after_booking, latest_raw_sha256, latest_fetched_at, journal_entry_id, booked_at, booked_by, created_at, updated_at, day',
@@ -29,27 +33,32 @@ export const GET = withRouteContext<{ params: Promise<{ id: string }> }>(
       .eq('id', id)
       .eq('company_id', companyId!)
       .maybeSingle()
+    // A day id that is not a uuid (22P02) is a miss, not a failed read.
+    if (dayError && dayError.code !== '22P02') return readFailed(dayError)
     if (!data) return errorResponseFromCode('POS_DAY_NOT_FOUND', log, { requestId })
     const day = normalizeDaySummary(data as unknown as PosSalesDayRow)
 
-    const { data: connection } = await supabase
+    const { data: connection, error: connectionError } = await supabase
       .from('pos_connections')
       .select('venue_name, provider_name, settings')
       .eq('id', day.connection_id)
       .eq('company_id', companyId!)
       .maybeSingle()
+    if (connectionError) return readFailed(connectionError)
     if (!connection) return errorResponseFromCode('POS_DAY_NOT_FOUND', log, { requestId })
     const conn = connection as { venue_name: string; provider_name: string; settings: unknown }
 
     let lines: CreateJournalEntryLineInput[] | null = null
     let voucherLabel: string | null = null
     if (day.journal_entry_id) {
-      const { data: entry } = await supabase
+      const { data: entry, error: entryError } = await supabase
         .from('journal_entries')
         .select('voucher_series, voucher_number, journal_entry_lines(account_number, debit_amount, credit_amount, line_description, sort_order)')
         .eq('id', day.journal_entry_id)
         .eq('company_id', companyId!)
         .maybeSingle()
+      // A booked day without its voucher lines would render as unbooked.
+      if (entryError) return readFailed(entryError)
       const booked = entry as {
         voucher_series: string | null
         voucher_number: number | null
@@ -71,11 +80,12 @@ export const GET = withRouteContext<{ params: Promise<{ id: string }> }>(
       lines = proposal.problems.length === 0 ? proposal.lines : null
     }
 
-    const { data: settings } = await supabase
+    const { data: settings, error: settingsError } = await supabase
       .from('company_settings')
       .select('company_name, org_number')
       .eq('company_id', companyId!)
       .maybeSingle()
+    if (settingsError) return readFailed(settingsError)
     const company = (settings ?? {}) as { company_name?: string | null; org_number?: string | null }
 
     const pdf = await renderPosDayReport({

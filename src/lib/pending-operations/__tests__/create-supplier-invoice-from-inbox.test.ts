@@ -423,6 +423,31 @@ describe('commitPendingOperation: create_supplier_invoice_from_inbox', () => {
     expect(result.code).toBe('SUPPLIER_NOT_FOUND')
   })
 
+  it('keeps the proposal pending when the supplier read fails, and registers nothing', async () => {
+    const { supabase, enqueue, calls } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'op-1' }, error: null })
+    enqueue({
+      data: { id: 'inbox-1', created_supplier_invoice_id: null, status: 'ready' },
+      error: null,
+    })
+    enqueue({ data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } }) // supplier fetch fails
+    enqueue({ data: null, error: null }) // dispatcher: back to pending
+
+    const result = await commitPendingOperation(
+      supabase as never,
+      'user-1',
+      'company-1',
+      makePendingOp(),
+    )
+
+    expect(result).toMatchObject({ status: 'failed', code: 'TRANSIENT_ERROR', operation_status: 'pending' })
+    expect(calls.filter((c) => c.table === 'supplier_invoices')).toEqual([])
+    const statuses = calls
+      .filter((c) => c.table === 'pending_operations' && c.method === 'update')
+      .map((c) => (c.args[0] as { status?: string }).status)
+    expect(statuses.at(-1)).toBe('pending')
+  })
+
   it('returns 409 with Swedish message on duplicate invoice number (PG 23505)', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: { id: 'op-1' }, error: null })

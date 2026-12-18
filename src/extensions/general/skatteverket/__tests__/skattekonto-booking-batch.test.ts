@@ -722,6 +722,30 @@ describe('bokforSkattekontoTransactionsBatch', () => {
     expect(vi.mocked(commitEntry)).not.toHaveBeenCalled()
   })
 
+  it('throws a failed read of the row, not TRANSACTION_NOT_FOUND, and drafts nothing', async () => {
+    const single = makeSupabase()
+    single.enqueue({ data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } })
+    const err = await bokforSkattekontoTransaction(
+      single.supabase as unknown as SupabaseClient,
+      'company-1',
+      'user-1',
+      'row-1',
+    ).catch((e: unknown) => e)
+    expect(err).not.toBeInstanceOf(SkattekontoBookingError)
+    expect(err).toMatchObject({ code: '57014' })
+    expect(vi.mocked(createDraftEntry)).not.toHaveBeenCalled()
+  })
+
+  it('stops the batch on a failed read of the rules instead of reading every row as matching none', async () => {
+    const { supabase, enqueue } = makeSupabase()
+    enqueue({ data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } })
+    enqueue({ data: { entity_type: 'aktiebolag' } })
+    await expect(
+      bokforSkattekontoTransactionsBatch(supabase as unknown as SupabaseClient, 'company-1', 'user-1', ['row-1']),
+    ).rejects.toMatchObject({ code: '57014' })
+    expect(vi.mocked(createDraftEntry)).not.toHaveBeenCalled()
+  })
+
   it('reports ALREADY_BOOKED and never commits when the backlink claim affects 0 rows', async () => {
     const { supabase, enqueue } = makeSupabase()
     const row = makeSkvRow({ transaktionstext: 'Intäktsränta' })

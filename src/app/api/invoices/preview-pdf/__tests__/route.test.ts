@@ -128,7 +128,7 @@ describe('POST /api/invoices/preview-pdf', () => {
 
   it('returns 404 when the customer does not exist', async () => {
     enqueue({ data: company, error: null })
-    enqueue({ data: null, error: { message: 'not found' } })
+    enqueue({ data: null, error: null })
 
     const response = await previewRequest(validBody)
     const body = await response.json()
@@ -136,6 +136,29 @@ describe('POST /api/invoices/preview-pdf', () => {
     expect(response.status).toBe(404)
     expect(body.error.code).toBe('INVOICE_CUSTOMER_NOT_FOUND')
     expect(response.headers.get('Cache-Control')).toBe('private, no-store')
+    expect(renderToBufferMock).not.toHaveBeenCalled()
+  })
+
+  it('answers a failed customer read as a failure, not 404', async () => {
+    enqueue({ data: company, error: null })
+    enqueue({ data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } })
+
+    const response = await previewRequest(validBody)
+    const body = await response.json()
+
+    expect(response.status).toBe(500)
+    expect(body.error.code).not.toBe('INVOICE_CUSTOMER_NOT_FOUND')
+    expect(renderToBufferMock).not.toHaveBeenCalled()
+  })
+
+  it('answers a failed company settings read as a failure, not as settings missing', async () => {
+    enqueue({ data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } })
+
+    const response = await previewRequest(validBody)
+    const body = await response.json()
+
+    expect(response.status).toBe(500)
+    expect(body.error.code).not.toBe('INVOICE_SEND_COMPANY_SETTINGS_MISSING')
     expect(renderToBufferMock).not.toHaveBeenCalled()
   })
 
@@ -631,13 +654,25 @@ describe('POST /api/invoices/preview-pdf', () => {
 
     it('returns 404 when the invoice to credit is not the company\'s', async () => {
       enqueue({ data: company, error: null })
-      enqueue({ data: null, error: { message: 'not found' } })
+      enqueue({ data: null, error: null })
 
       const response = await previewRequest({ credited_invoice_id: ORIGINAL_ID })
       const body = await response.json()
 
       expect(response.status).toBe(404)
       expect(body.error.code).toBe('INVOICE_CREDIT_ORIGINAL_NOT_FOUND')
+      expect(renderToBufferMock).not.toHaveBeenCalled()
+    })
+
+    it('answers a failed read of the invoice to credit as a failure, not 404', async () => {
+      enqueue({ data: company, error: null })
+      enqueue({ data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } })
+
+      const response = await previewRequest({ credited_invoice_id: ORIGINAL_ID })
+      const body = await response.json()
+
+      expect(response.status).toBe(500)
+      expect(body.error.code).not.toBe('INVOICE_CREDIT_ORIGINAL_NOT_FOUND')
       expect(renderToBufferMock).not.toHaveBeenCalled()
     })
 

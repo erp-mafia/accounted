@@ -717,8 +717,9 @@ async function fetchSkattekontoRules(
     .order('priority', { ascending: true })
     .order('id', { ascending: true })
 
-  if (error || !rules) return []
-  return rules as SkattekontoRuleRow[]
+  // A failed read is not "no rules": every row would read as matching none.
+  if (error) throw dbError(error, 'skattekonto_rules read failed')
+  return (rules ?? []) as SkattekontoRuleRow[]
 }
 
 export async function guessCounterAccount(
@@ -1612,9 +1613,11 @@ export async function bokforSkattekontoTransaction(
     .select('*')
     .eq('id', transactionId)
     .eq('company_id', companyId)
-    .single()
+    .maybeSingle()
 
-  if (txError || !tx) {
+  // A failed read is not a missing row; an id that is no uuid (22P02) is.
+  if (txError && txError.code !== '22P02') throw dbError(txError, 'skattekonto_transactions read failed')
+  if (!tx) {
     throw new SkattekontoBookingError(
       'Skattekonto-transaktionen hittades inte.',
       'TRANSACTION_NOT_FOUND',

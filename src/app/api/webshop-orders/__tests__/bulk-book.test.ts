@@ -704,6 +704,29 @@ describe('POST /api/webshop-orders/bulk-book', () => {
     expect(mockCommitEntry).toHaveBeenCalledTimes(1)
   })
 
+  it('fails one order, not the batch, when its fiscal period cannot be read', async () => {
+    enqueue({
+      data: [
+        makeOrderRow(),
+        makeOrderRow({ id: ORDER_2, order_number: '1002', external_id: 'x2' }),
+      ],
+    })
+    enqueue({ data: [] }) // store settings
+    enqueue({ data: [{ id: ORDER_2 }] }) // claim order 2
+    mockFindFiscalPeriod
+      .mockRejectedValueOnce(Object.assign(new Error('Database operation "find_fiscal_period" failed'), { code: 'BOOKKEEPING_DATABASE_ERROR' }))
+      .mockResolvedValueOnce(PERIOD_UUID)
+    const { status, body } = await parseJsonResponse<BulkResponse>(await postBulk())
+    expect(status).toBe(200)
+    expect(body.data.booked_count).toBe(1)
+    expect(body.data.failed_count).toBe(1)
+    const failed = body.data.results.find((r) => r.order_id === ORDER_1)
+    expect(failed?.success).toBe(false)
+    expect(failed?.error?.code).toBe('BOOKKEEPING_DATABASE_ERROR')
+    expect(body.data.results.find((r) => r.order_id === ORDER_2)?.success).toBe(true)
+    expect(mockCommitEntry).toHaveBeenCalledTimes(1)
+  })
+
   it("refuses per order a row whose order the Kustom report already booked (#3810), and books the rest", async () => {
     enqueue({
       data: [makeOrderRow(), makeOrderRow({ id: ORDER_2, order_number: '1002', external_id: 'x2' })],

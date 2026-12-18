@@ -46,7 +46,7 @@ export type StoredInvoicePdfRefusal =
 export type StoredInvoicePdfResult =
   | { ok: true; buffer: Buffer; filename: string; invoice: Invoice }
   | { ok: false; code: StoredInvoicePdfRefusal; details?: Record<string, unknown> }
-  /** The invoice read itself failed: the caller maps the database error. */
+  /** The invoice or company settings read failed: the caller maps the database error. */
   | { ok: false; code: 'DB_ERROR'; error: unknown }
 
 export async function renderStoredInvoicePdf(
@@ -87,7 +87,8 @@ export async function renderStoredInvoicePdf(
     .eq('company_id', companyId)
     .maybeSingle()
 
-  if (companyErr || !company) {
+  if (companyErr) return { ok: false, code: 'DB_ERROR', error: companyErr }
+  if (!company) {
     log.warn('invoice pdf: company settings missing', { invoiceId, companyId })
     return { ok: false, code: 'INVOICE_SEND_COMPANY_SETTINGS_MISSING' }
   }

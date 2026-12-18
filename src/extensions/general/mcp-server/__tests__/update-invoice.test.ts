@@ -473,7 +473,7 @@ describe('gnubok_update_invoice: validation and staging', () => {
   it('fails when the draft customer is gone (VAT rules cannot be resolved)', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: draftInvoice() })
-    enqueue({ data: null, error: { message: 'no rows' } })
+    enqueue({ data: null, error: { code: 'PGRST116', message: 'no rows' } })
 
     await expect(
       tool().execute(

@@ -1497,6 +1497,22 @@ describe('createNewVersion', () => {
     )
   })
 
+  it('throws a failed read of the original as the read, not as "not found", and uploads nothing', async () => {
+    results = [{ data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } }]
+
+    const upload = vi.fn().mockResolvedValue({ data: {}, error: null })
+    const supabase = makeClient({ upload })
+
+    const err = await createNewVersion(supabase as never, 'user-1', 'doc-1', {
+      name: 'test-v2.pdf',
+      buffer: pdfBuffer('new content'),
+      type: 'application/pdf',
+    }).catch((e: unknown) => e)
+    expect(err).toMatchObject({ code: '57014' })
+    expect((err as Error).message).not.toMatch(/not found/)
+    expect(upload).not.toHaveBeenCalled()
+  })
+
   it('refuses to upload when the original document cannot be resolved', async () => {
     results = [{ data: null, error: null }]
 

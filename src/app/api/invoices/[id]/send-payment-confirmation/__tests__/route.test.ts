@@ -187,7 +187,7 @@ describe('POST /api/invoices/[id]/send-payment-confirmation', () => {
 
   it('returns 404 when company settings are missing', async () => {
     enqueue({ data: paidInvoice, error: null })
-    enqueue({ data: null, error: { message: 'missing' } })
+    enqueue({ data: null, error: null })
 
     const { status, body } = await parseJsonResponse(await post())
 

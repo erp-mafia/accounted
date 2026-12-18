@@ -293,6 +293,23 @@ describe('get_task: an own item runs in the company that owns it', () => {
     expect(task).toMatchObject({ company_id: 'company-b', goal: 'Build Kassalikviditet for Bolag B AB now; ask only if data is missing.' })
   })
 
+  it('throws a failed read of the own item, not NOT_FOUND', async () => {
+    vi.mocked(loadAgentBundle).mockResolvedValue(null)
+    const supabase = db()
+    supabase.from = (table: string) => {
+      const chain: Record<string, unknown> = {}
+      for (const method of ['select', 'eq']) chain[method] = () => chain
+      chain.maybeSingle = async () =>
+        table === 'company_skills'
+          ? { data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } }
+          : { data: null, error: null }
+      return chain
+    }
+    const run = getAccountingTask({ kind: `agent:own/${OWN}` }, 'company-a', supabase as never, { userId: 'user-1' })
+    await expect(run).rejects.toMatchObject({ code: '57014' })
+    expect(resolveMcpCompanyContext).not.toHaveBeenCalled()
+  })
+
   it('stays not found, with a hint, when the user is not a member of the owning company', async () => {
     vi.mocked(loadAgentBundle).mockResolvedValue(null)
     vi.mocked(resolveMcpCompanyContext).mockRejectedValue(codedError('NOT_FOUND', 'Company not found'))
