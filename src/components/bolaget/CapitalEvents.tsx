@@ -28,7 +28,7 @@ import type { CapitalView } from '@/lib/bolaget/capital/view'
 import type { Ku31Status } from '@/lib/bolaget/capital/ku31'
 import type { LedgerPayout, LedgerPayoutAwaiting } from '@/lib/bolaget/capital/dividends'
 import { todayIsoStockholm } from '@/lib/dates/iso'
-import { incomeYearToFile } from '@/lib/bolaget/capital/filing-year'
+import { incomeYearToFile, ledgerPaymentDay } from '@/lib/bolaget/capital/filing-year'
 import { filingGapList, filingGaps, KU31_GAP_KEYS } from './filing-gaps'
 import { KuWithdrawals } from './KuWithdrawals'
 import { ArrowDownTrayIcon, PlusIcon } from '@/components/icons'
@@ -60,6 +60,11 @@ function amountField(amount: number): string {
 export function suggestedLedgerRows(payouts: readonly LedgerPayoutAwaiting[], payoutId: string): FormState[] {
   const rows = payouts.find((p) => p.journal_entry_id === payoutId)?.suggestion.rows ?? []
   return rows.length > 0 ? rows.map((r) => ({ party: r.party_id, name: '', amount: amountField(r.amount) })) : [{ party: '', name: '', amount: '' }]
+}
+
+/** The ledger step's payment day: the one the person gave, else the decision day, else the chosen payout's own day (ledgerPaymentDay). */
+export function ledgerFormPaymentDay(form: FormState, payouts: readonly LedgerPayoutAwaiting[]): string {
+  return form.paid_on || ledgerPaymentDay(form.decided_on, payouts.find((p) => p.journal_entry_id === form.payout)?.entry_date ?? '')
 }
 
 function intOrNull(value: string): number | null {
@@ -370,16 +375,17 @@ export function CapitalEvents() {
     setPreview(null)
     const payouts = body.data.payouts as LedgerPayoutAwaiting[]
     const chosen = payoutId ?? (payouts.length === 1 ? payouts[0]!.journal_entry_id : '')
-    setLedger({ payouts, form: { year: String(year), payout: chosen, decided_on: '', decided_by: 'arsstamma' }, rows: suggestedLedgerRows(payouts, chosen) })
+    setLedger({ payouts, form: { year: String(year), payout: chosen, decided_on: '', paid_on: '', decided_by: 'arsstamma' }, rows: suggestedLedgerRows(payouts, chosen) })
   }
 
   async function submitLedger(dryRun: boolean) {
     if (!ledger) return
-    const payout = ledger.payouts.find((p) => p.journal_entry_id === ledger.form.payout)
+    // The payment day (when the dividend could be disposed of) decides the KU31 year.
+    const paidOn = ledgerFormPaymentDay(ledger.form, ledger.payouts) || undefined
     const body = {
-      decided_on: ledger.form.decided_on || payout?.entry_date,
+      decided_on: ledger.form.decided_on || paidOn,
       decided_by: ledger.form.decided_by,
-      paid_on: payout?.entry_date,
+      paid_on: paidOn,
       payout_entry_id: ledger.form.payout,
       recipients: ledger.rows.map((r) => ({ ...partyFields(r, ''), amount: parseAmountInput(r.amount) })),
     }
@@ -1360,6 +1366,20 @@ export function CapitalEvents() {
                     <Label htmlFor="cap-ledger-decided_on">{t('field_decided_on')}</Label>
                     <Input id="cap-ledger-decided_on" type="date" className="tabular-nums" value={ledger.form.decided_on} onChange={(e) => setLedger({ ...ledger, form: { ...ledger.form, decided_on: e.target.value } })} />
                   </div>
+                  <div className="space-y-1">
+                    <Label htmlFor="cap-ledger-paid_on">{t('field_payment_date')}</Label>
+                    <Input
+                      id="cap-ledger-paid_on"
+                      type="date"
+                      className="tabular-nums"
+                      value={ledgerFormPaymentDay(ledger.form, ledger.payouts)}
+                      onChange={(e) => {
+                        setPreview(null)
+                        setLedger({ ...ledger, form: { ...ledger.form, paid_on: e.target.value } })
+                      }}
+                    />
+                  </div>
+                  <p className="text-xs text-muted-foreground sm:col-span-2">{t('ledger_payment_date_hint')}</p>
                   {ledgerSplitNote(ledger)}
                   {ledger.rows.map((row, i) => (
                     <div key={i} className="grid gap-2 sm:col-span-2 sm:grid-cols-2">

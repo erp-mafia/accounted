@@ -25424,6 +25424,7 @@
     "blocker_ledger_payout": "{count, plural, one {en utbetalning på 2898 saknar mottagare} other {# utbetalningar på 2898 saknar mottagare}}",
     "dividends_empty_ledger_body": "{count, plural, one {En utbetalning av utdelning under {year} finns i bokföringen men inte här} other {# utbetalningar av utdelning under {year} finns i bokföringen men inte här}}. Ange mottagare under Kontrolluppgift KU31.",
     "ledger_split_note": "Fördelat enligt aktieboken den {date}. Ändra om utdelningen gick till någon annan.",
+    "ledger_payment_date_hint": "Betalningsdagen är dagen utdelningen kunde lyftas: stämmans dag, om stämman inte beslutade en senare dag. Dess år avgör vilken KU31 utdelningen hör till, även när pengarna betalades ut ett senare år.",
     "ledger_remove_recipient": "Ta bort",
     "ledger_confirm": "Spara mottagarna",
     "ledger_saved": "Mottagarna är sparade",

@@ -46,6 +46,7 @@ import { loadShareRegisterData } from '../share-register'
 import type { RegisterParty } from '../types'
 import { loadDistributions, loadDividends, payoutsAwaitingRecipients, type DividendRow, type LedgerPayout } from './dividends'
 import { deriveFamansforetag, type FamansDerivation } from './famans'
+import { ku31IncomeYear } from './filing-year'
 import { isForeignHolder } from './foreign-holders'
 import { ku31Statements, type KuStatementsPdfData } from './ku-statements'
 import { loadKuBorttag, loadKuWithdrawals, recordKuFile, type KuCarried, type KuWithdrawal } from './ku-file-identifiers'
@@ -114,7 +115,7 @@ export interface Ku31Status {
 }
 
 function yearOf(d: DividendRow): number {
-  return Number(d.payment_date.slice(0, 4))
+  return ku31IncomeYear(d.payment_date)
 }
 
 export async function loadKu31Settings(ctx: OperationContext, year: number): Promise<Ku31Settings | null> {

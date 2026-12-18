@@ -25424,6 +25424,7 @@
     "blocker_ledger_payout": "{count, plural, one {one payout on 2898 has no recipients} other {# payouts on 2898 have no recipients}}",
     "dividends_empty_ledger_body": "{count, plural, one {One dividend payout in {year} is in the books but not here} other {# dividend payouts in {year} are in the books but not here}}. Add the recipients under KU31 statement.",
     "ledger_split_note": "Split as the share register stood on {date}. Change it if the dividend went to someone else.",
+    "ledger_payment_date_hint": "The payment day is the day the dividend could be drawn: the day of the stämma, unless the stämma decided a later day. Its year decides which KU31 the dividend belongs to, even when the money was paid out in a later year.",
     "ledger_remove_recipient": "Remove",
     "ledger_confirm": "Save the recipients",
     "ledger_saved": "The recipients are saved",

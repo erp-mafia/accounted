@@ -50,7 +50,8 @@ import { splitDividend, type DistributionRow } from './dividend-math'
 import { checkFreeEquity, type FreeEquityCheck } from './free-equity'
 import { isForeignHolder, kupongskattMessageSv } from './foreign-holders'
 import { dividendDecisionLines, dividendPayoutLines, isAlreadyReversed, postCapitalEntry, reverseCapitalEntry } from './postings'
-import { syncKu31Deadline, upsertCapitalDeadline } from './deadlines'
+import { completeEmptyKu31Deadline, syncKu31Deadline, upsertCapitalDeadline } from './deadlines'
+import { ku31IncomeYear, ledgerPaymentDay } from './filing-year'
 import {
   DIVIDEND_LIABILITY_ACCOUNT,
   type DividendDecidedBy,
@@ -1204,6 +1205,20 @@ export async function payoutsAwaitingRecipients(
   return left.filter((p) => p.entry_date >= from)
 }
 
+/**
+ * Whether an inkomstår's KU31 has a dividend in it, as loadKu31Status reads
+ * the year: a dividend in the register, not cancelled, whose payment_date
+ * (the day it could be disposed of) lies in the year, or a payout in the
+ * ledger that year still awaiting its recipients. A payout of a dividend the
+ * register reports in an earlier year (decided then, paid out late) is
+ * neither: the money leaving does not move the dividend to that year's KU31.
+ */
+export async function ku31YearHasDividend(supabase: SupabaseClient, companyId: string, year: number): Promise<boolean> {
+  const dividends = await loadDividends(supabase, companyId)
+  if (dividends.some((d) => d.status !== 'cancelled' && ku31IncomeYear(d.payment_date) === year)) return true
+  return (await payoutsAwaitingRecipients(supabase, companyId, year, dividends)).length > 0
+}
+
 /** Who received a payout, as the aktiebok splits it: where "who received" starts. */
 export interface LedgerRecipientSuggestion {
   /** The aktiebok day the split rests on: the payout's day, or today when the aktiebok has no holders on it. */
@@ -1245,7 +1260,11 @@ export async function listPayoutsAwaitingRecipients(ctx: OperationContext, year:
 export interface LedgerDividendInput {
   decided_on: string
   decided_by: DividendDecidedBy
-  /** The day the dividend was paid; the KU31 inkomstår follows it. */
+  /**
+   * The day the dividend could be disposed of (the stämma day unless the
+   * stämma decided a later betalningsdag), whose year is the KU31 inkomstår.
+   * Never in a year after the payout verifikat.
+   */
   paid_on: string
   /** The payout verifikat in the ledger (D 2898). */
   payout_entry_id: string
@@ -1266,11 +1285,20 @@ export async function recordLedgerDividend(
   input: LedgerDividendInput,
   { dryRun }: { dryRun: boolean },
 ): Promise<OperationOutcome<DividendCreated>> {
-  if (input.paid_on < input.decided_on) return { ok: false, code: 'BOLAGET_DATES_INVALID', messageSv: 'Utbetalningen kan inte ligga före beslutet.' }
-  if (input.paid_on > todayIsoStockholm()) return { ok: false, code: 'BOLAGET_DATES_INVALID', messageSv: 'Utbetalningsdagen kan inte ligga i framtiden.' }
+  if (input.paid_on < input.decided_on) return { ok: false, code: 'BOLAGET_DATES_INVALID', messageSv: 'Betalningsdagen kan inte ligga före beslutet.' }
+  if (input.paid_on > todayIsoStockholm()) return { ok: false, code: 'BOLAGET_DATES_INVALID', messageSv: 'Betalningsdagen kan inte ligga i framtiden.' }
   if (input.recipients.length === 0) return { ok: false, code: 'DIVIDEND_NO_HOLDERS' }
   const payout = await payoutEntry(ctx.supabase, ctx.companyId, input.payout_entry_id)
   if (payout === null || payout.debit <= 0) return { ok: false, code: 'DIVIDEND_PAYOUT_ENTRY_INVALID' }
+  if (input.paid_on.slice(0, 4) > payout.entry_date.slice(0, 4)) {
+    return {
+      ok: false,
+      code: 'BOLAGET_DATES_INVALID',
+      details: { paid_on: input.paid_on, payout_entry_date: payout.entry_date },
+      messageSv: `Betalningsdagen kan inte ligga ett senare år än utbetalningens verifikat (${payout.entry_date}): utdelningen kunde disponeras senast när den betalades ut, och det året avgör vilken KU31 den redovisas i.`,
+      messageEn: `The payment day cannot be in a later year than the payout's verifikat (${payout.entry_date}): the dividend could be disposed of when it was paid out at the latest, and that year decides which KU31 reports it.`,
+    }
+  }
   // The decision's verifikat is this company's too.
   if (input.decision_entry_id && (await entryStates(ctx.supabase, ctx.companyId, [input.decision_entry_id])).size === 0) {
     return { ok: false, code: 'JOURNAL_ENTRY_NOT_FOUND' }
@@ -1342,7 +1370,11 @@ export async function recordLedgerDividend(
     .eq('company_id', ctx.companyId)
     .eq('id', dividendId)
   if (paidError) throw new Error(`dividends update failed: ${paidError.message}`)
-  await syncKu31Deadline(ctx, Number(input.paid_on.slice(0, 4)))
+  const year = ku31IncomeYear(input.paid_on)
+  await syncKu31Deadline(ctx, year)
+  // A payout paid out a later year than the dividend could be drawn: the payout year's reminder, raised while the payout waited for its recipients, may now remind of nothing.
+  const payoutYear = ku31IncomeYear(payout.entry_date)
+  if (payoutYear !== year) await completeEmptyKu31Deadline(ctx, payoutYear)
   return {
     ok: true,
     data: {
@@ -1366,8 +1398,9 @@ export interface LedgerPayoutRecordInput {
   /**
    * The day the dividend could be disposed of, whose year is the KU31
    * inkomstår: the stämma day unless the stämma decided a later
-   * betalningsdag. Never in a year after the payout verifikat; the payout's
-   * day when omitted.
+   * betalningsdag. Never in a year after the payout verifikat; the decision
+   * day when omitted, or the payout's day when that is omitted too
+   * (ledgerPaymentDay).
    */
   paid_on?: string | null
   /** The aktiebok's split on the payout's day when omitted (listPayoutsAwaitingRecipients). */
@@ -1442,17 +1475,8 @@ export async function recordLedgerPayout(
   }
   const named = recipients.map((r) => ({ ...r, name: (r.party_id ? known.get(r.party_id)?.name : null) ?? r.name ?? null }))
 
-  // A day before the decision is refused by recordLedgerDividend.
-  const paidOn = input.paid_on ?? payout.entry_date
-  if (paidOn.slice(0, 4) > payout.entry_date.slice(0, 4)) {
-    return {
-      ok: false,
-      code: 'BOLAGET_DATES_INVALID',
-      details: { paid_on: paidOn, payout_entry_date: payout.entry_date },
-      messageSv: `Utbetalningsdagen kan inte ligga ett senare år än utbetalningens verifikat (${payout.entry_date}): utdelningen kunde disponeras senast när den betalades ut, och det året avgör vilken KU31 den redovisas i.`,
-      messageEn: `The payment day cannot be in a later year than the payout's verifikat (${payout.entry_date}): the dividend could be disposed of when it was paid out at the latest, and that year decides which KU31 reports it.`,
-    }
-  }
+  // A day before the decision, or in a year after the payout, is refused by recordLedgerDividend.
+  const paidOn = input.paid_on ?? ledgerPaymentDay(input.decided_on, payout.entry_date)
 
   const ledgerInput: LedgerDividendInput = {
     decided_on: input.decided_on ?? payout.entry_date,

@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 
 vi.mock('../../owner-tax/k10-parameters', () => ({ supportedK10Years: vi.fn() }))
 
-import { incomeYearToFile, ownerTaxOpeningYear } from '../filing-year'
+import { incomeYearToFile, ku31IncomeYear, ledgerPaymentDay, ownerTaxOpeningYear } from '../filing-year'
 import { supportedK10Years } from '../../owner-tax/k10-parameters'
 
 const supported = vi.mocked(supportedK10Years)
@@ -46,5 +46,22 @@ describe('ownerTaxOpeningYear', () => {
 
   it('stays on the year to file when no earlier year has underlag', () => {
     expect(ownerTaxOpeningYear('2026-01-20')).toBe(2025)
+  })
+})
+
+describe('ku31IncomeYear: the year a dividend could be drawn, whenever the money left', () => {
+  it('is the year of the payment day', () => {
+    expect(ku31IncomeYear('2024-05-20')).toBe(2024)
+  })
+})
+
+describe('ledgerPaymentDay: the stämma day unless a later day was decided', () => {
+  it('a dividend decided at the 2024 stämma and paid out in 2026 could be drawn on the stämma day', () => {
+    expect(ledgerPaymentDay('2024-05-20', '2026-03-10')).toBe('2024-05-20')
+  })
+
+  it("the payout's own day when no decision day is known", () => {
+    expect(ledgerPaymentDay(null, '2026-03-10')).toBe('2026-03-10')
+    expect(ledgerPaymentDay('', '2026-03-10')).toBe('2026-03-10')
   })
 })

@@ -37,6 +37,7 @@ import type { OperationContext } from '@/lib/operations/types'
 import { readInSlices } from '@/lib/supabase/read-in-slices'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { writeSystemDeadline, type SystemDeadlineDraft, type SystemDeadlineRow } from '../system-deadlines'
+import { ku31YearHasDividend } from './dividends'
 import { incomeYearToFile } from './filing-year'
 
 export type CapitalDeadlineDraft = SystemDeadlineDraft
@@ -85,7 +86,7 @@ export function ku31DeadlineKey(year: number): string {
 }
 
 /**
- * The KU31 reminder for an inkomstår in which a dividend is paid: 31 January
+ * The KU31 reminder for an inkomstår in which a dividend could be drawn (its payment_date): 31 January
  * the year after (SFL 24:1), moved to the next banking day like the
  * kontrolluppgifter row (getKontrolluppgifterLastDay).
  */
@@ -98,7 +99,7 @@ export function ku31DeadlineDraft(year: number): CapitalDeadlineDraft {
     dueOn,
     priority: 'important',
     notes:
-      `Utdelning har betalats ut under ${year}. Kontrolluppgift KU31 för varje fysisk person och dödsbo som fått utdelning ` +
+      `En utdelning har betalningsdag under ${year}, det år den kunde lyftas. Kontrolluppgift KU31 för varje fysisk person och dödsbo som fått utdelning ` +
       `ska lämnas till Skatteverket senast den ${dueDay} ${swedishMonthName(dueMonth)} ${dueYear} (24 kap. 1 § skatteförfarandelagen` +
       (dueDay === 31 ? '). ' : '; den 31 januari infaller på en helg, så sista dagen är nästa vardag enligt lagen (1930:173) om beräkning av lagstadgad tid). ') +
       'Filen skapas under Bolaget, Kapital, och lämnas i Skatteverkets e-tjänst Lämna kontrolluppgifter.',
@@ -117,6 +118,35 @@ export async function syncKu31Deadline(ctx: OperationContext, year: number): Pro
     .maybeSingle()
   if ((data as { kontrolluppgifter_enabled: boolean | null } | null)?.kontrolluppgifter_enabled) return
   await upsertCapitalDeadline(ctx, ku31DeadlineDraft(year))
+}
+
+/**
+ * Complete an inkomstår's open KU31 reminder when its KU31 has no dividend
+ * left (ku31YearHasDividend): the payout that raised it turned out to pay a
+ * dividend that could be drawn an earlier year. Left open when a KU31 file
+ * was ever made for the year, since the next file may owe Skatteverket a
+ * borttag of what it carried (ku-file-identifiers.ts).
+ */
+export async function completeEmptyKu31Deadline(ctx: OperationContext, year: number): Promise<void> {
+  try {
+    if (await ku31YearHasDividend(ctx.supabase, ctx.companyId, year)) return
+    const { data, error } = await ctx.supabase
+      .from('ku31_filings')
+      .select('last_generated_at')
+      .eq('company_id', ctx.companyId)
+      .eq('income_year', year)
+      .maybeSingle()
+    if (error) throw new Error(`ku31_filings read failed: ${error.message}`)
+    if ((data as { last_generated_at: string | null } | null)?.last_generated_at) return
+  } catch (error) {
+    ctx.log.warn('[bolaget] empty KU31 reminder check failed', {
+      companyId: ctx.companyId,
+      year,
+      error: error instanceof Error ? error.message : String(error),
+    })
+    return
+  }
+  await completeCapitalDeadlines(ctx, ku31DeadlineKey(year))
 }
 
 /** The rows whose `column` is one of the ids (and `eq` holds), read slice by slice. */
@@ -142,8 +172,10 @@ async function readIn<T>(
  * that is not a storno (companies_with_dividend_payouts), in the register or
  * not yet. The daily deadline run calls it, so a dividend paid before the
  * aktiebok existed gets the reminder too. Inserted where the company has
- * none for the year; one that exists, open, completed or dismissed, is not
- * inserted again. Left out: a company with the kontrolluppgifter deadline
+ * none for the year and the year's KU31 has a dividend in it
+ * (ku31YearHasDividend): a late payout of a dividend the register reports
+ * in an earlier year raises none. One that exists, open, completed or
+ * dismissed, is not inserted again. Left out: a company with the kontrolluppgifter deadline
  * turned on (as in syncKu31Deadline), an archived one, and one outside the
  * Bolaget rollout or of a legal form without an aktiebok.
  *
@@ -205,6 +237,7 @@ export async function raiseLedgerKu31Deadlines(
   for (const companyId of paying) {
     if (!keepsRegister.has(companyId) || ownKuDeadline.has(companyId) || reminded.has(companyId)) continue
     try {
+      if (!(await ku31YearHasDividend(service, companyId, year))) continue
       await writeSystemDeadline(service, companyId, draft, null, today, now)
       raised += 1
     } catch {
