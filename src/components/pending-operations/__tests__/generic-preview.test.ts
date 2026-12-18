@@ -298,6 +298,13 @@ describe('the approval card of an inline rättelse of text or date', () => {
     expect(html).toContain(struck('Hyra februari', 'Lokalhyra februari'))
     for (const raw of ['old_description', 'new_entry_date', 'old description']) expect(html).not.toContain(raw)
   })
+
+  it('shows a new text shaped like a uuid: it is the text, not a handle', () => {
+    const text = '77777777-7777-4777-8777-777777777777'
+    const html = review(staged({ description: text }))
+    expect(html).toContain('Verifikationstext')
+    expect(html).toContain(struck('Hyra februari', text))
+  })
 })
 
 /**
