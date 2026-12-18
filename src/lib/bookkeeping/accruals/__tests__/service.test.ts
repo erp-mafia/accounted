@@ -516,6 +516,41 @@ describe('postDueInstallments', () => {
     expect(mockCreateDraftEntry).not.toHaveBeenCalled()
   })
 
+  it('names the failed read, not a missing year, when the next open period cannot be read', async () => {
+    mockFindFiscalPeriod.mockResolvedValueOnce(null)
+    const { supabase, enqueueMany } = createQueuedMockSupabase()
+    enqueueMany([
+      { data: [makeInstallment()] },
+      { data: { bookkeeping_locked_through: null } },
+      { data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } },
+      { data: null }, // last_error update
+    ])
+
+    const result = await postDueInstallments(supabase as unknown as SupabaseClient, COMPANY, {
+      userId: USER,
+      today: '2026-01-20',
+    })
+
+    expect(result).toMatchObject({ posted: 0, failed: 1 })
+    expect(result.errors[0].message).toMatch(/statement timeout/)
+    expect(result.errors[0].message).not.toMatch(/skapa nästa räkenskapsår/)
+    expect(mockCreateDraftEntry).not.toHaveBeenCalled()
+  })
+
+  it('posts no month when the lock date cannot be read', async () => {
+    const { supabase, enqueueMany } = createQueuedMockSupabase()
+    enqueueMany([
+      { data: [makeInstallment()] },
+      { data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } },
+    ])
+
+    await expect(
+      postDueInstallments(supabase as unknown as SupabaseClient, COMPANY, { userId: USER, today: '2026-01-20' }),
+    ).rejects.toThrow(/lock date/)
+    expect(mockCreateDraftEntry).not.toHaveBeenCalled()
+    expect(mockCommitAccrualInstallment).not.toHaveBeenCalled()
+  })
+
   it('records last_error and continues when posting fails', async () => {
     mockCreateDraftEntry.mockRejectedValueOnce(new Error('Bokföringen är låst'))
     const { supabase, enqueueMany } = createQueuedMockSupabase()
@@ -587,6 +622,27 @@ describe('createAccrualSchedule', () => {
       USER,
       spec,
       { originJournalEntryId: 'je-origin', postingFloorDate: '2026-01-15', postCatchUp: false },
+    )
+
+    expect(schedule.id).toBe('sched-1')
+    expect(mockCreateDraftEntry).not.toHaveBeenCalled()
+  })
+
+  it('answers the created schedule when the catch-up cannot read the lock date, so a retry makes no second one', async () => {
+    const { supabase, enqueueMany } = createQueuedMockSupabase()
+    enqueueMany([
+      { data: makeSchedule() }, // schedule insert
+      { data: null }, // installments insert
+      { data: [makeInstallment()] }, // catch-up: due installments
+      { data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } }, // lock date
+    ])
+
+    const schedule = await createAccrualSchedule(
+      supabase as unknown as SupabaseClient,
+      COMPANY,
+      USER,
+      spec,
+      { originJournalEntryId: 'je-origin', postingFloorDate: '2026-01-15', today: '2026-01-20' },
     )
 
     expect(schedule.id).toBe('sched-1')

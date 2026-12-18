@@ -56,7 +56,8 @@ export async function notifyAttestersOfInvoice(
   const policy = await loadAttestPolicy(service, companyId)
   if (!policy.enabled) return result
 
-  const [{ data: invoiceRow, error: invoiceError }, { data: settingsRow }, { data: companyRow }] = await Promise.all([
+  // read-error-ignored: the company's name in the mail only; unread, a neutral name stands in
+  const [{ data: invoiceRow, error: invoiceError }, { data: settingsRow, error: settingsError }, { data: companyRow }] = await Promise.all([
     service
       .from('supplier_invoices')
       .select('id, user_id, supplier_id, status, approved_at, is_credit_note, currency, total, total_sek, exchange_rate, supplier_invoice_number, arrival_number, due_date, supplier:suppliers(name)')
@@ -67,6 +68,8 @@ export async function notifyAttestersOfInvoice(
     service.from('companies').select('name').eq('id', companyId).maybeSingle(),
   ])
   if (invoiceError) throw invoiceError
+  // The accounting method decides whether the invoice has an attest step at all: unread, nobody is mailed.
+  if (settingsError) throw settingsError
   const invoice = invoiceRow as unknown as {
     id: string
     user_id: string
@@ -97,10 +100,12 @@ export async function notifyAttestersOfInvoice(
   const recipients = attestAskees(attestProgress(policy, accountingMethod, facts, [], members, limits))
   if (recipients.length === 0) return result
 
-  const [people, { data: prefs }] = await Promise.all([
+  const [people, { data: prefs, error: prefsError }] = await Promise.all([
     loadAttestPeople(service, companyId, [...recipients, invoice.user_id]),
     service.from('notification_settings').select('user_id, attest_request_email_enabled').in('user_id', recipients),
   ])
+  // Unread, a person who switched the mail off would get it.
+  if (prefsError) throw prefsError
   const optedOut = new Set(
     ((prefs ?? []) as Array<{ user_id: string; attest_request_email_enabled: boolean | null }>)
       .filter((p) => p.attest_request_email_enabled === false)

@@ -223,6 +223,36 @@ describe('POST /api/v1/companies/:companyId/invoices/bulk-create', () => {
     expect(body.data.summary.succeeded).toBe(0)
   })
 
+  it('answers a failed customer read as a database failure, not as a missing customer', async () => {
+    mockServiceClient.mockReturnValue(
+      makeFlexibleSupabase({
+        company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
+        customers: { data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } },
+      }),
+    )
+
+    const res = await bulkCreate(
+      makeRequest(`https://x.test/api/v1/companies/${COMPANY_ID}/invoices/bulk-create`, {
+        invoices: [
+          {
+            customer_id: CUSTOMER_ID,
+            invoice_date: '2026-05-12',
+            due_date: '2026-06-11',
+            currency: 'SEK',
+            items: [SAMPLE_ITEM('A')],
+          },
+        ],
+      }),
+      companyParams(COMPANY_ID),
+    )
+
+    expect(res.status).toBe(200)
+    const body = await res.json()
+    expect(body.data.results[0].ok).toBe(false)
+    expect(body.data.results[0].error.code).not.toBe('INVOICE_CUSTOMER_NOT_FOUND')
+    expect(body.data.summary.failed).toBe(1)
+  })
+
   // A quote needs its own OF-number, valid_until and quote_status, none of
   // which the bulk path assigns, so the item is refused before any DB access
   // and the sibling invoice in the same batch still succeeds.

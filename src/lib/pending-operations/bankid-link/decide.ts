@@ -420,7 +420,8 @@ export async function pollBankIdLinkDecision(scope: BankIdLinkScope, now: number
 
 /** How the proposal ended when deciding it threw: read from its status, never assumed. */
 async function outcomeAfterFailure(service: SupabaseClient, link: BankIdLinkRow, decision: BankIdLinkDecision): Promise<Decided> {
-  const { data } = await service.from('pending_operations').select('status').eq('id', link.pending_operation_id).maybeSingle()
+  const { data, error } = await service.from('pending_operations').select('status').eq('id', link.pending_operation_id).maybeSingle()
+  if (error) return { outcome: 'refused', code: 'INTERNAL_ERROR' }
   const status = (data as { status?: string } | null)?.status
   if (decision === 'approve' && status === 'committed') return { outcome: 'committed', code: null }
   if (decision === 'reject' && status === 'rejected') return { outcome: 'rejected', code: null }

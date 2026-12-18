@@ -64,7 +64,7 @@ async function supplierInvoiceReview(
   if (typeof params.supplier_id !== 'string') return null
   const rules = await loadActiveBookingReviewRules(supabase, companyId)
   if (rules.length === 0) return null
-  const [{ data: supplierRow }, { data: settingsRow }] = await Promise.all([
+  const [{ data: supplierRow, error: supplierError }, { data: settingsRow, error: settingsError }] = await Promise.all([
     supabase.from('suppliers').select('name, supplier_type').eq('id', params.supplier_id).eq('company_id', companyId).maybeSingle(),
     supabase.from('company_settings').select('vat_registered').eq('company_id', companyId).maybeSingle(),
   ])
@@ -77,6 +77,17 @@ async function supplierInvoiceReview(
   const total = Number(params.total) || 0
   const exchangeRate = typeof params.exchange_rate === 'number' ? params.exchange_rate : null
   const amountSek = exchangeRate === null ? Math.abs(total) : sekOfForeign(Math.abs(total), exchangeRate)
+  // The supplier decides the reverse charge and the rule's counterparty, the
+  // VAT registration whether the seller's moms is cost: unread, what it would
+  // book is not known, so it waits for a person.
+  const readError = supplierError ?? settingsError
+  if (readError) {
+    log.warn('a staged supplier invoice could not be judged before approval; it waits for a person', {
+      companyId,
+      error: readError.message,
+    })
+    return { matched: [], amountSek }
+  }
   const header = {
     currency: typeof params.currency === 'string' ? params.currency : 'SEK',
     exchange_rate: exchangeRate,

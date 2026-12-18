@@ -115,6 +115,7 @@ export const POST = withRouteContext(
       const resolveCurrency = async (code: string | null | undefined): Promise<string | null> => {
         if (!code) return null
         if (validCurrencies === undefined) {
+          // read-error-ignored: a failed reference read lets codes through, and the articles.currency foreign key refuses an unknown one
           const { data: currencyRows } = await supabase.from('currencies').select('code')
           validCurrencies = currencyRows
             ? new Set((currencyRows as { code: string }[]).map((c) => c.code))

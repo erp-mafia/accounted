@@ -110,12 +110,16 @@ export function ku31DeadlineDraft(year: number): CapitalDeadlineDraft {
  * kontrolluppgifter deadline when the company has turned it on.
  */
 export async function syncKu31Deadline(ctx: OperationContext, year: number): Promise<void> {
-  const { data } = await ctx.supabase
+  const { data, error } = await ctx.supabase
     .from('company_settings')
     .select('kontrolluppgifter_enabled')
     .eq('company_id', ctx.companyId)
     .maybeSingle()
-  if ((data as { kontrolluppgifter_enabled: boolean | null } | null)?.kontrolluppgifter_enabled) return
+  // Called after the dividend is written, so a failed read does not stop it:
+  // the reminder is written, as when the setting is off (a second reminder
+  // beside the kontrolluppgifter one is better than none).
+  if (error) ctx.log.warn('KU31 reminder: kontrolluppgifter setting unread, the reminder is written', { message: error.message })
+  if (!error && (data as { kontrolluppgifter_enabled: boolean | null } | null)?.kontrolluppgifter_enabled) return
   await upsertCapitalDeadline(ctx, ku31DeadlineDraft(year))
 }
 

@@ -65,7 +65,7 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
         returnTo,
         returnOrigin: returnTo ? await returnOriginFor(request) : null,
         signer: signerFromRequest(request, validation.data.personal_number),
-        keepAlive: (work) => after(() => work.catch(() => {})),
+        keepAlive: (work) => after(() => work.catch((err) => log.error('initial bank import failed after the answer', err as Error, { connectionId: id }))),
       },
     )
     if (!outcome.ok) return sessionFailureResponse(outcome, log, requestId)

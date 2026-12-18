@@ -3,6 +3,7 @@ import { resolveCompanyEntityType, resultClosingAccounts } from '@/lib/company/e
 import { roundOre, ORE_TOLERANCE } from '@/lib/bokslut/rounding'
 import { addDaysIso } from '@/lib/dates/iso'
 import { createLogger } from '@/lib/logger'
+import { dbError } from '@/lib/errors/db-error'
 import type {
   CreateJournalEntryLineInput,
   EntityType,
@@ -88,6 +89,7 @@ export async function planResultAppropriation(
 ): Promise<ResultAppropriationPlan | null> {
   // Aktiebolag only. Same resolution as previewYearEndClosing's closing-account
   // decision, so the omföring runs exactly when the result was posted to 2099.
+  // read-error-ignored: without a hint resolveCompanyEntityType reads the form off the company itself and throws when that fails
   const { data: settings } = await supabase
     .from('company_settings')
     .select('entity_type')
@@ -198,7 +200,7 @@ async function hasLiveAppropriation(
   companyId: string,
   periodId: string,
 ): Promise<boolean> {
-  const { data: existing } = await supabase
+  const { data: existing, error } = await supabase
     .from('journal_entries')
     .select('id')
     .eq('company_id', companyId)
@@ -207,6 +209,8 @@ async function hasLiveAppropriation(
     .eq('status', 'posted')
     .limit(1)
     .maybeSingle()
+  // A failed read is not "no omföring yet": that would book a second one.
+  if (error) throw dbError(error, 'result appropriation: existing omföring')
   return Boolean(existing)
 }
 

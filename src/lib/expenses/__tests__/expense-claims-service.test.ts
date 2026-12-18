@@ -313,6 +313,43 @@ describe('registerExpenseClaim', () => {
     expect(result).toEqual({ ok: false, code: 'EMPLOYEE_NOT_FOUND' })
   })
 
+  // A failed read is not a missing company or employee: it throws, as the
+  // account read does, and nothing is booked.
+  it('throws, and books nothing, when the company cannot be read', async () => {
+    enqueue({ data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } })
+
+    await expect(
+      registerExpenseClaim(sb, COMPANY, USER, {
+        description: 'x',
+        expense_date: '2026-09-01',
+        amount: 100,
+        vat_amount: 0,
+        currency: 'SEK',
+        expense_account: '5410',
+        claimant_name: 'Anna',
+      }),
+    ).rejects.toThrow(/statement timeout/)
+    expect(createJournalEntryMock).not.toHaveBeenCalled()
+  })
+
+  it('throws, and books nothing, when the employee cannot be read', async () => {
+    enqueue({ data: { entity_type: 'aktiebolag' } }) // companies entity_type
+    enqueue({ data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } })
+
+    await expect(
+      registerExpenseClaim(sb, COMPANY, USER, {
+        description: 'x',
+        expense_date: '2026-09-01',
+        amount: 100,
+        vat_amount: 0,
+        currency: 'SEK',
+        expense_account: '5410',
+        employee_id: 'emp-1',
+      }),
+    ).rejects.toThrow(/statement timeout/)
+    expect(createJournalEntryMock).not.toHaveBeenCalled()
+  })
+
   it('links an unanchored receipt document to the new verifikat', async () => {
     enqueue({ data: { entity_type: 'aktiebolag' } }) // companies entity_type
     enqueue({ data: { created_journal_entry_id: null, created_supplier_invoice_id: null } }) // inbox item read
@@ -1197,6 +1234,16 @@ describe('deleteExpenseClaim', () => {
 
     const result = await deleteExpenseClaim(sb, COMPANY, USER, 'c1')
     expect(result).toEqual({ ok: false, code: 'DELETE_FAILED', detail: 'permission denied' })
+    expect(reverseEntryMock).not.toHaveBeenCalled()
+    expect(findCall('expense_claims', 'delete')).toBeUndefined()
+  })
+
+  it('stops before any storno when the verifikat cannot be read', async () => {
+    enqueue({ data: { id: 'c1', status: 'registered', journal_entry_id: 'je-1' } })
+    enqueue({ data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } }) // entry status
+
+    const result = await deleteExpenseClaim(sb, COMPANY, USER, 'c1')
+    expect(result).toEqual({ ok: false, code: 'DELETE_FAILED', detail: 'canceling statement due to statement timeout' })
     expect(reverseEntryMock).not.toHaveBeenCalled()
     expect(findCall('expense_claims', 'delete')).toBeUndefined()
   })

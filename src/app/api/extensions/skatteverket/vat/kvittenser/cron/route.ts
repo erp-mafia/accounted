@@ -116,7 +116,13 @@ export const GET = withCronContext('cron.skatteverket_vat_kvittenser', async () 
         return []
       }
       return [{ id: row.id, companyId: row.company_id as string, key: row.key as string, state, readAt: row.updated_at ?? null }]
-    } catch {
+    } catch (parseError) {
+      // One unreadable state skips that row, not the run.
+      log.error('Unreadable submission state skipped', {
+        id: row.id,
+        companyId: row.company_id,
+        message: parseError instanceof Error ? parseError.message : String(parseError),
+      })
       return []
     }
   })

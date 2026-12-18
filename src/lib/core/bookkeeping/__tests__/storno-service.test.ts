@@ -717,6 +717,17 @@ describe('correctEntry', () => {
     expect(result.corrected.correction_of_id).toBe('orig-1')
   })
 
+  it('answers the posted entries when the final read back fails, never null after the correction stands', async () => {
+    setupResults()
+    const timeout = { data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } }
+    results[results.length - 2] = timeout
+    results[results.length - 1] = timeout
+    const supabase = makeClient()
+    const result = await correctEntry(supabase as never, 'company-1', 'user-1', 'orig-1', correctedLines)
+    expect(result.reversal.id).toBe('reversal-1')
+    expect(result.corrected.id).toBe('corrected-1')
+  })
+
   it('validates balance of corrected lines (rejects unbalanced)', async () => {
     vi.mocked(validateBalance).mockReturnValueOnce({
       valid: false,
@@ -1268,6 +1279,23 @@ describe('correctEntry', () => {
     // Nothing was written to the journal and no voucher number was fetched.
     expect(inserts.filter((i) => i.table === 'journal_entries')).toHaveLength(0)
     expect(inserts.filter((i) => i.table === 'journal_entry_lines')).toHaveLength(0)
+    expect(commitStornoOrCorrectionDraft).not.toHaveBeenCalled()
+  })
+
+  it('stops on a failed chart read: no account is seeded and no storno is written', async () => {
+    results = [
+      { data: originalEntry, error: null }, // 0: fetch original
+      { data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } }, // 1: accounts
+    ]
+    mockBackfill.mockResolvedValue([])
+
+    const supabase = makeClient()
+    await expect(
+      correctEntry(supabase as never, 'company-1', 'user-1', 'orig-1', correctedLines)
+    ).rejects.toBeInstanceOf(BookkeepingDatabaseError)
+
+    expect(mockBackfill).not.toHaveBeenCalled()
+    expect(inserts.filter((i) => i.table === 'journal_entries')).toHaveLength(0)
     expect(commitStornoOrCorrectionDraft).not.toHaveBeenCalled()
   })
 

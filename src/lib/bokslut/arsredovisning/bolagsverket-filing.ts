@@ -231,6 +231,7 @@ function approverAnswers(ctx: Pick<OperationContext, 'pendingOperationId' | 'ack
 const slimUtfall = (utfall: FilingKontrollUtfall[]) => utfall.map(({ kod, text, typ }) => ({ kod, text, typ }))
 
 async function submissionEnvironment(supabase: SupabaseClient, companyId: string, submissionId: string): Promise<string | null> {
+  // read-error-ignored: read after the filing is made, only to label the answer, which falls back to the preview's environment; a failure here must not read as a failed filing and invite a second one
   const { data } = await supabase
     .from('arsredovisning_submissions')
     .select('environment')

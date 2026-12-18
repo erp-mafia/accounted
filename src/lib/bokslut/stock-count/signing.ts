@@ -3,6 +3,7 @@ import { setChecklistItem } from '@/lib/bokslut/checklist'
 import { uploadDocument, validateDocumentFile } from '@/lib/core/documents/document-service'
 import { stockholmWallTimeToUtc, todayIsoStockholm } from '@/lib/dates/iso'
 import { createLogger } from '@/lib/logger'
+import { dbError } from '@/lib/errors/db-error'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import { createSigningRequest, signingStartRefusal, type CreatedSigningRequest } from '@/lib/signing/requests'
 import { createServiceClient } from '@/lib/supabase/server'
@@ -38,6 +39,8 @@ export async function stockCountPdfInput(
     loadFiscalPeriod(supabase, companyId, view.fiscal_period_id),
     supabase.from('company_settings').select('company_name, org_number').eq('company_id', companyId).maybeSingle(),
   ])
+  // The list is archived and signed with this name and number on it: an unread row stops.
+  if (settings.error) throw dbError(settings.error, 'company_settings read failed')
   const company = (settings.data ?? {}) as { company_name?: string | null; org_number?: string | null }
   return {
     companyName: company.company_name ?? null,
@@ -239,7 +242,7 @@ export async function syncStockCountSigning(
   let patch: SigningSyncPatch | null = null
   if (request?.status === 'completed') {
     if (record.status === 'draft') {
-      const { data: signer } = await supabase
+      const { data: signer, error: signerError } = await supabase
         .from('signing_request_signers')
         .select('name, bankid_given_name, bankid_surname, signed_at')
         .eq('company_id', companyId)
@@ -247,6 +250,12 @@ export async function syncStockCountSigning(
         .order('position', { ascending: true })
         .limit(1)
         .maybeSingle()
+      // Unread, the count would be signed for good under a stand-in name and
+      // date; left as it is, the next sync signs it with the BankID ones.
+      if (signerError) {
+        log.warn('signer unreadable for the count', { countId: record.id, message: signerError.message })
+        return record
+      }
       const s = (signer ?? {}) as { name?: string; bankid_given_name?: string | null; bankid_surname?: string | null; signed_at?: string | null }
       const bankIdName = [s.bankid_given_name, s.bankid_surname].filter(Boolean).join(' ').trim()
       patch = {

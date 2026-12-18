@@ -140,6 +140,34 @@ describe('POST /api/import/opening-balance/correct-inline', () => {
     expect(body.error?.code).toBe('OB_CORRECT_YEAR_END_EXISTS')
   })
 
+  it('stops when the company lock date cannot be read, without calling the RPC', async () => {
+    enqueue({ data: openPeriod() }) // period
+    enqueue({ data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } }) // lock date
+    enqueue({ count: 0 }) // year-end check
+    enqueue({ data: { log_id: 'log-1' } }) // RPC
+
+    const res = await POST(makeRequest({ ...BODY, cascade: undefined }), ROUTE_PARAMS)
+    const { status, body } = await parseJsonResponse<InlineResponse>(res)
+
+    expect(status).toBe(503)
+    expect(body.error?.code).toBe('TRANSIENT_ERROR')
+    expect(mockSupabase.rpc).not.toHaveBeenCalled()
+  })
+
+  it('stops when the bokslut count cannot be read, without calling the RPC', async () => {
+    enqueue({ data: openPeriod() }) // period
+    enqueue({ data: { bookkeeping_locked_through: null } }) // lock date
+    enqueue({ count: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } }) // year-end check
+    enqueue({ data: { log_id: 'log-1' } }) // RPC
+
+    const res = await POST(makeRequest({ ...BODY, cascade: undefined }), ROUTE_PARAMS)
+    const { status, body } = await parseJsonResponse<InlineResponse>(res)
+
+    expect(status).toBe(503)
+    expect(body.error?.code).toBe('TRANSIENT_ERROR')
+    expect(mockSupabase.rpc).not.toHaveBeenCalled()
+  })
+
   it('edits in place via the RPC and cascades inline with the delta from the rättelse log', async () => {
     enqueue({ data: openPeriod() }) // period
     enqueue({ data: { bookkeeping_locked_through: null } }) // lock date

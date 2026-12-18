@@ -381,6 +381,22 @@ describe('correctSalaryRun live', () => {
     expect(calls.filter((c) => c.method === 'insert')).toHaveLength(1)
   })
 
+  it('stops on a failed correction-run read instead of inserting a second correction draft', async () => {
+    const { supabase, enqueueMany, calls } = trackedSupabase()
+    const timeout = { message: 'canceling statement due to statement timeout', code: '57014' }
+    enqueueMany([
+      { data: makeBookedRun({ status: 'corrected', vacation_entry_id: null }) },
+      { data: null, error: timeout }, // the correction-run lookup fails
+      { data: CORRECTION_ROW },
+      { data: [] },
+    ])
+
+    const result = await correctSalaryRun(supabase as never, ARGS)
+
+    expect(result).toMatchObject({ ok: false, code: 'DB_ERROR', stage: 'load_run' })
+    expect(calls.filter((c) => c.method === 'update' || c.method === 'insert')).toEqual([])
+  })
+
   it('keeps given pay lines on the correction run, in the preview and the insert', async () => {
     const preview = trackedSupabase()
     preview.enqueueMany([

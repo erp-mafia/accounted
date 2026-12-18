@@ -285,12 +285,13 @@
  *      unless TEST_IDENTITIES lists it as a published test identity.
  *      Implementation in identity-in-tests.mjs; per-file counts in
  *      IDENTITY_IN_TESTS_ALLOWED, may only shrink.
- *   37. dropped-read-error: on the money paths, a Supabase read that takes
- *      `data` and lets `error` go (`const { data } = await
- *      supabase.from(...).select(...)`), so a read that failed for a moment
- *      passes for "there is nothing". Per-file count ratchet. Implementation,
- *      paths and the marker for a site where that is right in
- *      dropped-read-error.mjs.
+ *   37. dropped-read-error: on the paths that decide money, bookings and
+ *      filings, a Supabase read that takes `data` and lets `error` go
+ *      (`const { data } = await supabase.from(...).select(...)`, or a kept
+ *      `const read = await ...` whose `read.error` is never read), so a read
+ *      that failed for a moment passes for "there is nothing". Per-file count
+ *      ratchet. Implementation, paths and the marker for a site where that is
+ *      right in dropped-read-error.mjs.
  *
  * Usage:
  *   node scripts/checks/no-new-antipatterns.mjs            # check (CI)
@@ -2528,7 +2529,7 @@ if (baseline.errorMasking && errorMaskingRatchet.grown.length) {
 const droppedReadErrorRatchet = compareFileCounts(baseline.droppedReadError?.files ?? {}, droppedReadErrorCounts)
 if (baseline.droppedReadError && droppedReadErrorRatchet.grown.length) {
   failed = true
-  console.error(`\n✗ dropped-read-error: ${droppedReadErrorRatchet.grown.length} file(s) on a money path drop the error of more reads than before:`)
+  console.error(`\n✗ dropped-read-error: ${droppedReadErrorRatchet.grown.length} file(s) on a money, booking or filing path drop the error of more reads than before:`)
   for (const g of droppedReadErrorRatchet.grown) {
     console.error(`    ${g.file}: ${g.current} (baseline ${g.baseline})`)
     const inFile = current.droppedReadErrors.filter((s) => s.file === g.file)

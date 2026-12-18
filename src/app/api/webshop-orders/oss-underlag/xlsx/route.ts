@@ -38,6 +38,7 @@ export const GET = withRouteContext('webshop_orders.oss_underlag.xlsx', async (r
   if (!outcome.ok) return sessionFailureResponse(outcome, log, requestId)
   const underlag = outcome.data
 
+  // read-error-ignored: the company name only goes into the file name
   const { data: company } = await supabase
     .from('company_settings')
     .select('company_name')

@@ -5,6 +5,7 @@ import { CREATE_FISCAL_YEAR_SV, EXTEND_FIRST_FISCAL_YEAR_SV } from '@/lib/errors
 import { getEarliestFiscalPeriodStart } from '@/lib/core/bookkeeping/period-service'
 import { getBASReference } from '@/lib/bookkeeping/bas-reference'
 import { roundOre } from '@/lib/money'
+import { dbError } from '@/lib/errors/db-error'
 import {
   SKATTEKONTO_ACCOUNT_DEFAULT,
   resolveSkattekontoAccount,
@@ -788,9 +789,12 @@ export async function loadRuleContext(
       .from('company_settings')
       .select('entity_type, employer_registered, pays_salaries')
       .eq('company_id', companyId)
-      .single(),
+      .maybeSingle(),
     known?.account ?? resolveSkattekontoAccount(supabase, companyId),
   ])
+  // An unread row is not "no employer": the requires_employer rules would
+  // stop matching and an avgift event would book on another counter-account.
+  if (settingsResult.error) throw dbError(settingsResult.error, 'company_settings read failed')
 
   let primary: string | null = null
   return {

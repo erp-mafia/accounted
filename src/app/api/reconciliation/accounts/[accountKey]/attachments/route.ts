@@ -49,6 +49,7 @@ export const POST = withRouteContext<{ params: Promise<{ accountKey: string }> }
     try {
       form = await request.formData()
     } catch {
+      // A body that cannot be read as form data is the caller's error: answered as a 400.
       return NextResponse.json({ error: 'Ogiltig uppladdning: förväntade multipart/form-data' }, { status: 400 })
     }
     const file = form.get('file')

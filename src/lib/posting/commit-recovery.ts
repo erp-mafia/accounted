@@ -12,6 +12,7 @@ import type { JournalEntry } from '@/types'
  * back before it undoes its draft, and keeps the posted one when there is one.
  */
 export async function postedDespiteCommitError(admin: SupabaseClient, entryId: string): Promise<JournalEntry | null> {
+  // read-error-ignored: an unread verifikat is undone as unposted, which is safe either way: the callers' cancel touches only a draft and the freeze triggers refuse unlinking a source row from a posted one
   const { data } = await admin
     .from('journal_entries')
     .select('id, status, voucher_series, voucher_number')

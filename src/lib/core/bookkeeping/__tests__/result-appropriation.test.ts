@@ -195,6 +195,17 @@ describe('generateResultAppropriation', () => {
     expect(getOpeningBalances).not.toHaveBeenCalled()
   })
 
+  it('throws, posting nothing, when the existing omföring cannot be read', async () => {
+    results = [AB, { data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } }, PERIOD]
+    vi.mocked(createJournalEntry).mockResolvedValue(FAKE_ENTRY as never)
+    mockOpeningBalance([{ account_number: '2099', debit: 0, credit: 50000 }])
+
+    await expect(generateResultAppropriation(makeClient() as never, 'company-1', 'user-1', 'fp-1')).rejects.toMatchObject({
+      code: '57014',
+    })
+    expect(createJournalEntry).not.toHaveBeenCalled()
+  })
+
   it('idempotency filter is posted-only: a reversed omföring must not block re-planning', async () => {
     // After an administrative year-end undo, the period's omföring is
     // status='reversed' (storno-cancelled, net zero on 2099). The re-run has

@@ -143,6 +143,17 @@ describe('revertSalaryRunToDraft and the AGI generated in review', () => {
     expect(db.rows('agi_declarations')).toHaveLength(1)
   })
 
+  it('a failed run read refuses with the database error, not as a run that does not exist', async () => {
+    const db = createPayrollFakeDb(
+      { salary_runs: [run(OCTOBER_RUN)], agi_declarations: [declaration('agi-november', OCTOBER_RUN)] },
+      { failOn: ({ table, op }) => table === 'salary_runs' && op === 'select' },
+    )
+
+    expect(await revertSalaryRunToDraft(context(db), OCTOBER_RUN)).toMatchObject({ ok: false, code: 'UNKNOWN_ERROR' })
+    expect(db.rows('salary_runs')[0]).toMatchObject({ status: 'review' })
+    expect(db.rows('agi_declarations')).toHaveLength(1)
+  })
+
   it('a dry run names the declaration it would delete and writes nothing', async () => {
     const db = createPayrollFakeDb({
       salary_runs: [run(OCTOBER_RUN)],
@@ -386,6 +397,19 @@ describe('unapproveSalaryRun and a declaration that is not only generated', () =
     })
     expect(db.rows('salary_runs')[0]).toMatchObject({ status: 'approved' })
     expect(db.rows('agi_declarations')).toHaveLength(1)
+  })
+
+  it('a dry run refuses when the payslips already sent cannot be counted, instead of warning of none', async () => {
+    const db = createPayrollFakeDb(
+      { salary_runs: [approved()], agi_declarations: [declaration('agi-november', OCTOBER_RUN)] },
+      { failOn: ({ table }) => table === 'salary_payslip_deliveries' },
+    )
+
+    expect(await unapproveSalaryRun(context(db), OCTOBER_RUN, { dryRun: true })).toMatchObject({
+      ok: false,
+      code: 'SALARY_RUN_UNAPPROVE_FAILED',
+    })
+    expect(db.rows('salary_runs')[0]).toMatchObject({ status: 'approved' })
   })
 
   it('refuses an exported declaration like a filed one and writes nothing', async () => {

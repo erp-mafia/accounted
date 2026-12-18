@@ -19,6 +19,8 @@ async function readOptionalBody(request: Request): Promise<z.infer<typeof PollSc
     const parsed = PollSchema.safeParse(JSON.parse(text))
     return parsed.success ? parsed.data : {}
   } catch {
+    // A body that is not JSON reads as no body: the typed personnummer is
+    // then missing and the route refuses with signerRequired (400).
     return {}
   }
 }

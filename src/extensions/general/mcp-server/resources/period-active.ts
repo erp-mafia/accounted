@@ -23,11 +23,16 @@ export const periodActiveResource: McpResource = {
       throw new Error(`Failed to read active period: ${activeError.message}`)
     }
 
-    const { data: settings } = await supabase
+    const { data: settings, error: settingsError } = await supabase
       .from('company_settings')
       .select('bookkeeping_locked_through, auto_lock_period_days')
       .eq('company_id', companyId)
       .maybeSingle()
+
+    // An unread lock date would read as "no company lock" beside can_post_entries.
+    if (settingsError) {
+      throw new Error(`Failed to read company lock: ${settingsError.message}`)
+    }
 
     const periodLockedAt = active?.locked_at ?? null
     const isClosed = active?.is_closed ?? null

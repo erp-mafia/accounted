@@ -32,6 +32,7 @@ export const KU31_GAP_KEYS: Readonly<Record<string, string>> = {
   KU31_CONTACT_MISSING: 'blocker_contact_missing',
   KU31_PAYER_ORG_NUMBER: 'blocker_payer_org_number',
   KU31_REPAYMENT_NOT_INCLUDED: 'warning_repayment_not_included',
+  KU31_EQUITY_PAYOUT: 'warning_equity_payout',
 }
 
 /** KU20 blocker and warning codes (lib/bolaget/owner-tax/ku20.ts) and their list items in bolaget_owner_tax. */
@@ -68,7 +69,7 @@ export const KU20_PARTICULARS_CODES: ReadonlySet<string> = new Set([
 /**
  * The issues as list items. `counts` replaces a code's row count where the
  * server counts in one row (KU31_UNBOOKED_DIVIDEND names how many dividends,
- * KU31_LEDGER_PAYOUT how many payouts).
+ * KU31_LEDGER_PAYOUT and KU31_EQUITY_PAYOUT how many payouts).
  */
 export function filingGaps(
   issues: readonly FilingIssue[],

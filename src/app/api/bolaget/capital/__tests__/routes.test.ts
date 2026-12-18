@@ -203,7 +203,7 @@ describe('POST /api/bolaget/capital/dividends/{id}/cancel', () => {
 
 describe('GET /api/bolaget/capital/dividends/{id}/payouts', () => {
   const url = `/api/bolaget/capital/dividends/${DIVIDEND}/payouts`
-  const payout = { journal_entry_id: ENTRY, voucher: 'B12', entry_date: '2026-05-15', description: 'Utbetald utdelning', amount: 100000 }
+  const payout = { journal_entry_id: ENTRY, voucher: 'B12', entry_date: '2026-05-15', description: 'Utbetald utdelning', amount: 100000, account: '2898' }
 
   it('returns 401 when not authenticated', async () => {
     unauthenticated()
@@ -269,6 +269,7 @@ describe('/api/bolaget/capital/dividends/ledger', () => {
       entry_date: '2026-04-30',
       description: 'Utdelning',
       amount: 100,
+      account: '2898',
       suggestion: { as_of: '2026-04-30', rows: [{ party_id: 'p1', name: 'Anna Ek', share_count: 100, amount: 100 }] },
     }
     vi.mocked(listPayoutsAwaitingRecipients).mockResolvedValueOnce([payout])

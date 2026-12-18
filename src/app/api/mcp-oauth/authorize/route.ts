@@ -120,6 +120,7 @@ function verifyScopeBinding(scopeParam: string, signature: string): boolean {
   try {
     presentedBuf = Buffer.from(signature, 'base64url')
   } catch {
+    // A signature that does not decode cannot match: refused, never accepted.
     return false
   }
   if (expectedBuf.length !== presentedBuf.length) return false
@@ -1248,7 +1249,8 @@ export async function POST(request: Request) {
     let memberships: PickerCompany[]
     try {
       memberships = await listUserCompaniesForPicker(supabase, user.id, { activeCompanyId })
-    } catch {
+    } catch (err) {
+      log.error('consent companies read failed', toError(err))
       return errorRedirect(
         request,
         redirectUri,

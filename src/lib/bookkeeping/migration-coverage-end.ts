@@ -2,6 +2,7 @@ import type { SupabaseDataClient } from '@/lib/supabase/data-client'
 import { whereMigrationImportInPlace } from '@/lib/bookkeeping/sie-import-in-place'
 import { IMPORTED_VOUCHER_SCAN, importedVoucherDatedAhead } from '@/lib/bookkeeping/imported-voucher-dated-ahead'
 import { previousSystemEntries } from '@/lib/bookkeeping/imported-entries'
+import { dbError } from '@/lib/errors/db-error'
 
 /**
  * End of the company's SIE-migration data coverage: the latest entry_date
@@ -23,6 +24,11 @@ import { previousSystemEntries } from '@/lib/bookkeeping/imported-entries'
  * several costs), and stopping at the first page would leave no end at all.
  * None qualifying in the whole ledger means no end, the earlier reading.
  *
+ * Throws when the import or the first page cannot be read: the end guards the
+ * booking of feed rows on days the previous system already booked
+ * (ledgerCoverage), and an unread end read as "no end" would let such a row
+ * be booked twice.
+ *
  * At most MIGRATION_COVERAGE_PAGES pages, since every booking of a feed row
  * reads this: past them, or when a later page cannot be read, the end is the
  * last voucher read. The real end is no
@@ -35,7 +41,7 @@ export async function fetchMigrationCoverageEnd(
   supabase: SupabaseDataClient,
   companyId: string,
 ): Promise<string | null> {
-  const { data: completedImport } = await whereMigrationImportInPlace(
+  const { data: completedImport, error: importError } = await whereMigrationImportInPlace(
     supabase
       .from('sie_imports')
       .select('id')
@@ -43,6 +49,7 @@ export async function fetchMigrationCoverageEnd(
   )
     .limit(1)
     .maybeSingle()
+  if (importError) throw dbError(importError, 'migration import read failed')
   if (!completedImport) return null
 
   type ImportedVoucher = { id: string; entry_date: string; created_at: string | null }
@@ -60,9 +67,12 @@ export async function fetchMigrationCoverageEnd(
       // A total order, so no voucher sharing a date falls between two pages.
       .order('id', { ascending: true })
       .limit(IMPORTED_VOUCHER_SCAN)
-    // A failed first read is no end, as before. A failed later read keeps
-    // what the pages before it proved: the last voucher read bounds the end.
-    if (error) return after ? after.entry_date : null
+    // A failed first read throws (see above). A failed later read keeps what
+    // the pages before it proved: the last voucher read bounds the end.
+    if (error) {
+      if (!after) throw dbError(error, 'migrated vouchers read failed')
+      return after.entry_date
+    }
     const entries = (Array.isArray(data) ? data : []) as ImportedVoucher[]
     const covered = entries.find((entry) => !importedVoucherDatedAhead(entry))
     if (covered) return covered.entry_date

@@ -149,7 +149,9 @@ function makePendingOp(params: Record<string, unknown> = {}): PendingOperation {
   } as unknown as PendingOperation
 }
 
-function makeSupabase(options: { period?: unknown; settings?: unknown } = {}) {
+const TIMEOUT = { message: 'canceling statement due to statement timeout', code: '57014' }
+
+function makeSupabase(options: { period?: unknown; settings?: unknown; failRead?: 'company_settings' | 'fiscal_periods' } = {}) {
   const period = Object.prototype.hasOwnProperty.call(options, 'period')
     ? options.period
     : {
@@ -167,6 +169,7 @@ function makeSupabase(options: { period?: unknown; settings?: unknown } = {}) {
     }
     const response = () => {
       if (table === 'pending_operations') return { data: { id: 'op-1' }, error: null }
+      if (table === options.failRead) return { data: null, error: TIMEOUT }
       if (table === 'company_settings') return { data: settings, error: null }
       if (table === 'fiscal_periods') return { data: period, error: null }
       return { data: null, error: null }
@@ -250,6 +253,17 @@ describe('commitPendingOperation: post_kontantmetod_cutoff', () => {
     // Both write dates were checked: the carries' and the correction's.
     expect(vi.mocked(checkPeriodLock).mock.calls.map((c) => c[2])).toEqual(['2026-12-31', '2027-01-14'])
   })
+
+  it.each(['company_settings', 'fiscal_periods'] as const)(
+    'stops with 500 when the %s read fails, never reading it as changed or missing',
+    async (failRead) => {
+      const result = await commit(makePendingOp(), makeSupabase({ failRead }))
+
+      expect(result).toMatchObject({ status: 'failed', http_status: 500 })
+      expect(assessKontantmetodCutoff).not.toHaveBeenCalled()
+      expect(postKontantmetodCutoff).not.toHaveBeenCalled()
+    },
+  )
 
   it('answers 400 for malformed staged parameters', async () => {
     await expect(commit(makePendingOp({ preview_fingerprint: undefined })))

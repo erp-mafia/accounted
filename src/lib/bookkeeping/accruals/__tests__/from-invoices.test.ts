@@ -106,6 +106,24 @@ describe('createSchedulesForSupplierInvoice', () => {
     )
   })
 
+  it('creates nothing and counts the lines failed when the existing schedules cannot be read', async () => {
+    const { supabase, enqueueMany } = createQueuedMockSupabase()
+    enqueueMany([{ data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } }])
+
+    const result = await createSchedulesForSupplierInvoice(
+      supabase as unknown as SupabaseClient,
+      COMPANY,
+      USER,
+      makeSupplierInvoice({ id: 'si-1' }),
+      [makeSupplierItem()],
+      'je-origin',
+    )
+
+    expect(result).toEqual({ created: 0, failed: 1, releasesFailed: 0 })
+    expect(mockCreateAccrualSchedule).not.toHaveBeenCalled()
+    expect(mockPostDueInstallments).not.toHaveBeenCalled()
+  })
+
   it('passes undefined dimensions when neither invoice nor item is tagged', async () => {
     const { supabase, enqueueMany } = createQueuedMockSupabase()
     enqueueMany([{ data: [] }])
@@ -249,6 +267,24 @@ describe('createSchedulesForCustomerInvoice', () => {
       }),
       expect.anything(),
     )
+  })
+
+  it('creates nothing and counts the lines failed when the existing schedules cannot be read', async () => {
+    const { supabase, enqueueMany } = createQueuedMockSupabase()
+    enqueueMany([{ data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } }])
+
+    const result = await createSchedulesForCustomerInvoice(
+      supabase as unknown as SupabaseClient,
+      COMPANY,
+      USER,
+      makeInvoice({ id: 'inv-1', status: 'sent' }),
+      [makeInvoiceItem()],
+      'je-origin',
+    )
+
+    expect(result).toEqual({ created: 0, failed: 1, releasesFailed: 0 })
+    expect(mockCreateAccrualSchedule).not.toHaveBeenCalled()
+    expect(mockPostDueInstallments).not.toHaveBeenCalled()
   })
 
   // Upplupen intäkt (17xx, #62): September consulting on an October invoice.

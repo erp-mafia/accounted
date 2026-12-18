@@ -1036,6 +1036,7 @@ export async function convertInboxItemToSupplierInvoice(
   }
   if (!claimed || (claimed as unknown[]).length === 0) {
     await removeInvoice()
+    // read-error-ignored: only names the invoice that took the item in the refusal; the refusal stands either way
     const { data: holder } = await supabase
       .from('invoice_inbox_items')
       .select('created_supplier_invoice_id')

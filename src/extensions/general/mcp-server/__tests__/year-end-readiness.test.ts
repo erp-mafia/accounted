@@ -221,6 +221,7 @@ function makeMockSupabase(period: Record<string, unknown> | null) {
 function makeMockSupabaseWithDrafts(
   period: Record<string, unknown> | null,
   drafts: Array<Record<string, unknown>>,
+  draftsError: { message: string; code: string } | null = null,
 ) {
   const draftFilters: Array<[string, unknown]> = []
   let draftLimit: number | undefined
@@ -234,7 +235,7 @@ function makeMockSupabaseWithDrafts(
     chain.order = vi.fn(() => chain)
     chain.limit = vi.fn((n: number) => {
       draftLimit = n
-      return Promise.resolve({ data: drafts, error: null })
+      return Promise.resolve(draftsError ? { data: null, error: draftsError } : { data: drafts, error: null })
     })
     chain.single = vi.fn().mockResolvedValue({ data: period, error: null })
     return chain
@@ -590,6 +591,32 @@ describe('gnubok_year_end_readiness: execute', () => {
       ]),
     )
     expect(mock.draftLimit()).toBe(20)
+  })
+
+  it('answers a failed draft read as the failure, never as an empty draft list beside draft_count', async () => {
+    vi.mocked(validateYearEndReadiness).mockResolvedValue({
+      ready: false,
+      blockers: [{ code: 'DRAFT_ENTRIES', message: '2 utkast måste bokföras eller raderas innan bokslut' }],
+      errors: ['2 utkast måste bokföras eller raderas innan bokslut'],
+      warnings: [],
+      draftCount: 2,
+      voucherGaps: [],
+      unexplainedGaps: [],
+      sequenceMismatches: [],
+      trialBalanceBalanced: true,
+    })
+    const mock = makeMockSupabaseWithDrafts(
+      {
+        id: 'period-1', name: '2026',
+        period_start: '2026-01-01', period_end: '2026-12-31',
+        is_closed: false, locked_at: null, closing_entry_id: null, continuity_verified: true,
+      },
+      [],
+      { message: 'canceling statement due to statement timeout', code: '57014' },
+    )
+
+    const tool = tools.find((t) => t.name === 'gnubok_year_end_readiness')!
+    await expect(tool.execute({ fiscal_period_id: 'period-1' }, 'company-1', 'user-1', mock.supabase)).rejects.toMatchObject({ code: '57014' })
   })
 
   it('skips the draft read and answers an empty list when there are no drafts', async () => {

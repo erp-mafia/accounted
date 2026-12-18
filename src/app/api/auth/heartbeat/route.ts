@@ -2,6 +2,7 @@ import { cookies } from 'next/headers'
 import { NextResponse } from 'next/server'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { requireAuth } from '@/lib/auth/require-auth'
+import { createLogger } from '@/lib/logger'
 import {
   createSessionTimeoutState,
   evaluateSessionTimeout,
@@ -23,6 +24,8 @@ import {
 
 export const dynamic = 'force-dynamic'
 
+const log = createLogger('auth/heartbeat')
+
 async function getSessionId(supabase: SupabaseClient): Promise<string | null> {
   if (typeof supabase.auth.getClaims !== 'function') return null
 
@@ -31,7 +34,10 @@ async function getSessionId(supabase: SupabaseClient): Promise<string | null> {
     return typeof data?.claims?.session_id === 'string'
       ? data.claims.session_id
       : null
-  } catch {
+  } catch (err) {
+    // Unknown, not a wildcard: sessionStateMatchesUser reads null as a
+    // mismatch and a fresh state is minted, as the middleware does.
+    log.warn('could not resolve Supabase session id', { err })
     return null
   }
 }

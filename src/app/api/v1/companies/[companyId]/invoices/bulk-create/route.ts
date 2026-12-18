@@ -242,12 +242,18 @@ async function createOneInvoice(
   // `input.customer_id` blindly: the .eq() pair already enforces company
   // scoping, and the builder's customer type makes every column it reads a
   // required key, so a column dropped from this literal no longer compiles.
-  const { data: customer } = await supabase
+  const { data: customer, error: customerErr } = await supabase
     .from('customers')
     .select('id, customer_type, vat_number, vat_number_validated, country, personal_number, services_supplied_abroad, invoice_reference, invoice_marking')
     .eq('company_id', companyId)
     .eq('id', input.customer_id)
     .maybeSingle()
+  // A failed read is not "no such customer".
+  if (customerErr) {
+    log.error('bulk-create: customer read failed', customerErr, { request_index: index, companyId, pgCode: customerErr.code })
+    const structured = getStructuredError(customerErr)
+    return { ok: false, request_index: index, error: { code: structured.code, message: structured.message_en } }
+  }
   if (!customer) {
     return {
       ok: false,

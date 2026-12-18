@@ -67,6 +67,7 @@ export async function readSieDeleteBlock(
 
   let reversed = original
   if (reversed === undefined) {
+    // read-error-ignored: the retain_sie_* triggers refuse the delete themselves; a failed read only loses the early typed 409
     const { data } = await supabase
       .from('journal_entries')
       .select('import_batch_id, status')
@@ -78,6 +79,7 @@ export async function readSieDeleteBlock(
   // The trigger fires only on the flip from 'reversed' back to 'posted'.
   if (!reversed?.import_batch_id || reversed.status !== 'reversed') return null
 
+  // read-error-ignored: the retain_sie_undo_reversal trigger refuses the delete itself; a failed read only loses the early typed 409
   const { data: sieImport } = await supabase
     .from('sie_imports')
     .select('job_state, status')

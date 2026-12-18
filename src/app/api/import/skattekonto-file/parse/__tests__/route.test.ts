@@ -68,6 +68,13 @@ describe('POST /api/import/skattekonto-file/parse', () => {
     expect(response.status).toBe(401)
   })
 
+  it('stops when the earlier import of the file cannot be read, instead of offering it as new', async () => {
+    enqueue({ data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } })
+    const { status, body } = await jsonOf(await POST(makeFileRequest(MODERN_CSV), emptyParams))
+    expect(status).toBe(503)
+    expect(body.error.code).toBe('TRANSIENT_ERROR')
+  })
+
   it('returns 400 when no file is attached', async () => {
     const { status, body } = await jsonOf(await POST(makeFileRequest(null), emptyParams))
     expect(status).toBe(400)

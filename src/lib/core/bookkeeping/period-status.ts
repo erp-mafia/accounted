@@ -218,6 +218,7 @@ export async function resolvePeriodLockForDate(
     // here is deliberately non-fatal: the verdict is already `locked` on the
     // company lock date alone, so a failed refinement can only cost the
     // period_id, never flip the answer to open.
+    // read-error-ignored: the verdict is already locked on the company lock date; a failed read only drops the period_id
     const { data: period } = await supabase
       .from('fiscal_periods')
       .select('id')

@@ -364,6 +364,7 @@ async function archiveDaySummary(
 ): Promise<string | null> {
   try {
     const { buildDayUnderlagModel, renderWebshopDayUnderlagPdf } = await import('./day-underlag')
+    // read-error-ignored: the company name and org number only head the day summary, which is valid without them (as the order underlag's header)
     const { data: settings } = await ctx.supabase
       .from('company_settings')
       .select('company_name, org_number')
@@ -716,6 +717,7 @@ export async function bookWebshopDay(
   } catch (err) {
     // A commit whose answer was lost may still have posted: a posted voucher
     // keeps its links (the freeze trigger refuses the unlink anyway).
+    // read-error-ignored: an unread verifikat is undone as unposted, which is safe either way: the cancel touches only a draft and the freeze trigger refuses releasing an order from a posted one
     const { data: landed } = await supabase
       .from('journal_entries')
       .select('id, status, voucher_series, voucher_number')

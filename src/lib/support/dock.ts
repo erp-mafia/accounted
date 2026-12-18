@@ -20,6 +20,13 @@ import { useSyncExternalStore } from 'react'
  */
 export interface SupportDockState {
   open: boolean
+  /**
+   * Folded into the floating button: still open, with its conversation, but
+   * not drawn, so the page under it can be used. The panel covers the
+   * buttons at the right of a page, and closing it to reach them started the
+   * next visit on the assistant and not in the conversation.
+   */
+  minimized?: boolean
   /** The subject of the door that opened it, for a message sent to the staff. */
   subject?: string
 }
@@ -54,12 +61,19 @@ export function mountSupportDock(): () => void {
 /**
  * Opens the dock. False when there is none on this page or the screen is too
  * narrow for one: the caller then opens its own dialog. A dock that is
- * already open stays as it is, with the conversation and the subject it has.
+ * already open stays as it is, with the conversation and the subject it has,
+ * and is drawn again if it was minimized.
  */
 export function openSupportDock(request: { subject?: string } = {}, hasRoom: boolean = screenHasRoom()): boolean {
   if (mounted === 0 || !hasRoom) return false
   if (!state.open) set({ open: true, subject: request.subject })
+  else if (state.minimized) set({ open: true, subject: state.subject })
   return true
+}
+
+/** Folds an open dock into the floating button; `openSupportDock` unfolds it. */
+export function minimizeSupportDock(): void {
+  if (state.open && !state.minimized) set({ ...state, minimized: true })
 }
 
 export function closeSupportDock(): void {

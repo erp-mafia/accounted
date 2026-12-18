@@ -24,6 +24,7 @@
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { dbError } from '@/lib/errors/db-error'
 import type { Logger } from '@/lib/logger'
 import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
 import { roundOre } from '@/lib/money'
@@ -63,24 +64,27 @@ export function manualPaymentBookingNote(order: Pick<PaymentOrderRow, 'payee_nam
 export async function bookManualOrderDebit(supabase: SupabaseClient, args: BookManualDebitArgs): Promise<ManualDebitBookingResult> {
   const companyId = args.order.company_id
   try {
-    const { data: orderData } = await supabase
+    // A failed read throws to the catch below: booking_failed, never "not manual".
+    const { data: orderData, error: orderReadError } = await supabase
       .from('payment_orders')
       .select('*')
       .eq('id', args.order.id)
       .eq('company_id', companyId)
       .maybeSingle()
+    if (orderReadError) throw dbError(orderReadError)
     const order = (orderData ?? null) as PaymentOrderRow | null
     // Only a manual order linked to exactly this debit.
     if (!order || order.purpose !== 'manual' || !order.counter_account || order.matched_transaction_id !== args.transaction.id) {
       return { ok: false, reason: 'order_not_manual' }
     }
 
-    const { data: txData } = await supabase
+    const { data: txData, error: txError } = await supabase
       .from('transactions')
       .select('id, amount, currency, journal_entry_id, is_ignored')
       .eq('id', args.transaction.id)
       .eq('company_id', companyId)
       .maybeSingle()
+    if (txError) throw dbError(txError)
     const transaction = (txData ?? null) as Pick<Transaction, 'id' | 'amount' | 'currency' | 'journal_entry_id' | 'is_ignored'> | null
     if (!transaction || transaction.journal_entry_id || transaction.is_ignored || !(transaction.amount < 0)) {
       return { ok: false, reason: 'transaction_not_open' }

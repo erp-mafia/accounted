@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { withRouteContext } from '@/lib/api/with-route-context'
-import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
+import { errorResponse, errorResponseFromCode } from '@/lib/errors/get-structured-error'
+import { dbError } from '@/lib/errors/db-error'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
 import { decodeFileContent } from '@/lib/import/shared/encoding'
 import { checkSourceOrgNumber } from '@/lib/company/org-number'
@@ -48,12 +49,14 @@ export const POST = withRouteContext(
       const content = decodeFileContent(arrayBuffer)
       const fileHash = generateFileHash(content)
 
-      const { data: existingImport } = await supabase
+      const { data: existingImport, error: existingError } = await supabase
         .from('skattekonto_file_imports')
         .select('id, status, imported_count, created_at')
         .eq('company_id', companyId)
         .eq('file_hash', fileHash)
         .maybeSingle()
+      // An unread earlier import is not "never imported": the duplicate refusal would not be given.
+      if (existingError) return errorResponse(dbError(existingError, 'skattekonto_file_imports read failed'), opLog, { requestId })
 
       if (existingImport && existingImport.status === 'completed') {
         return errorResponseFromCode('SKATTEKONTO_FILE_DUPLICATE', opLog, {

@@ -166,7 +166,7 @@ const TIMEOUT_MESSAGE_SV = 'En tjänst som behövs för det här svarade inte i 
 const TIMEOUT_MESSAGE_EN =
   'A service this request depends on did not answer in time. Retry after a short wait; if the request changes something, first check whether it already went through.'
 
-function isTransientFailure(error: unknown, message: string): boolean {
+export function isTransientFailure(error: unknown, message: string): boolean {
   if (typeof error === 'object' && error !== null) {
     const obj = error as Record<string, unknown>
     // A deadline that ran out, by the name the platform gives it (a

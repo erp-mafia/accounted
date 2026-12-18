@@ -82,10 +82,8 @@ export interface LedgerCoverage {
  * refusal built on it names the day and its source, so nobody has to probe
  * day by day for the boundary (crm#1901).
  *
- * Throws when the hand-entered or mailed vouchers cannot be read: the caller
- * must not guess the floor. The migration end reads a failure before any
- * voucher is read as "no migration" (fetchMigrationCoverageEnd), which leaves
- * the backfill as it was before.
+ * Throws when the migration end, the hand-entered or the mailed vouchers
+ * cannot be read: the caller must not guess the floor.
  */
 export async function ledgerCoverage(
   supabase: SupabaseClient,

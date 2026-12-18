@@ -319,6 +319,18 @@ describe('bookRegistrationBeforeSettlement', () => {
     })
   })
 
+  it('a concurrent Bokför whose verifikat cannot be read again is a failure, never "already booked"', async () => {
+    mockBook.mockResolvedValueOnce({ ok: false, code: 'SI_BOOK_ALREADY_BOOKED' })
+    db.enqueue({ data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } })
+
+    await expect(bookRegistrationBeforeSettlement(ctx(), plan)).resolves.toMatchObject({
+      ok: false,
+      code: 'SI_BOOK_FAILED',
+      details: { registration_first: true, supplier_invoice_id: 'si-1' },
+      error: { code: '57014' },
+    })
+  })
+
   it('a refusal at commit is the Bokför code, with details.registration_first', async () => {
     mockBook.mockResolvedValueOnce({ ok: false, code: 'SI_BOOK_CONFLICT' })
     await expect(bookRegistrationBeforeSettlement(ctx(), plan)).resolves.toEqual({

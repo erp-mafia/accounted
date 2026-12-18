@@ -504,6 +504,28 @@ describe('GET /api/salary/runs/[id] — additive detail fields', () => {
     expect(body.data.payslip_deliveries_summary).toMatchObject({ sent: 0, failed: 0, skipped: 0 })
   })
 
+  it('fails when the payslip deliveries cannot be read, instead of showing none sent', async () => {
+    const { supabase, enqueueMany } = createQueuedMockSupabase()
+    authed(supabase)
+
+    enqueueMany([
+      { data: GET_RUN },
+      { data: [] },
+      { data: null }, // settings
+      { data: null }, // no previous booked run
+      { data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } }, // deliveries
+    ])
+
+    const response = await GET(
+      createMockRequest(`/api/salary/runs/${RUN_2}`),
+      createMockRouteParams({ id: RUN_2 }),
+    )
+    const { status, body } = await parseJsonResponse<{ error: { code: string } }>(response)
+
+    expect(status).toBe(503)
+    expect(body.error.code).toBe('TRANSIENT_ERROR')
+  })
+
   it('returns previous_run null on the first-ever run', async () => {
     const { supabase, enqueueMany } = createQueuedMockSupabase()
     authed(supabase)

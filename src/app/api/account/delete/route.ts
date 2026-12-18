@@ -162,7 +162,7 @@ export async function POST(request: Request) {
   })
 
   // Best-effort: clear the caller's session cookie too.
-  await supabase.auth.signOut().catch(() => {})
+  await supabase.auth.signOut().catch((err) => log.warn('sign-out after account deletion failed', { userId: user.id, err }))
 
   return NextResponse.json({ success: true })
 }

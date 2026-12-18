@@ -45,6 +45,7 @@ import { AREA_SIDEBAR_ID, AreaSidebar, type AreaRow, type AreaRowGroup } from '.
 import { ShellRail, type RailEntry } from './ShellRail'
 import { useInboxCount, useNeedCount } from './need-count'
 import { useInboxUpload } from '@/components/inkorg/UploadButton'
+import { ShellUploadContext, type ShellUpload } from './HemPhoneUpload'
 import { NAV_LINK_BUSY_CLASS, NAV_ROW_ICON_CLASS } from './nav-row-class'
 import type { NavGateFlags } from './nav-v2'
 import { NAV_V3_AREAS, areaCreate, areaCreatePage, areaItems, createOpenForRole, gateAreas, hrefPath, resolveNavPlace, type NavAreaId, type NavV3Area, type NavV3Item } from './nav-v3'
@@ -466,6 +467,13 @@ export default function DashboardNav({ navGate, isSandbox = false, extensionNavI
     return isItemEnabled(create.href) ? { ...base, href: create.href } : undefined
   }
   const shownCreate = createFor(shownArea)
+  // The Att göra area's upload, for Hem's top bar on a phone (HemPhoneUpload),
+  // where no sidebar holds it: offered exactly where the sidebar offers it.
+  const todoArea = visibleAreas.find((area) => area.id === 'todo')
+  const todoUpload = todoArea && areaCreate(todoArea)?.action === 'upload-inbox' ? createFor(todoArea) : undefined
+  const shellUpload: ShellUpload | null = todoUpload?.onClick
+    ? { label: todoUpload.label, pick: todoUpload.onClick, busy: inboxUpload.progress !== null }
+    : null
 
   // The area's settings pages, behind its one Inställningar row. Company settings need a
   // company, and the invoicing-only role opens only its own pages.
@@ -570,7 +578,9 @@ export default function DashboardNav({ navGate, isSandbox = false, extensionNavI
           >
             {shownArea?.id === 'settings' ? <SettingsRail display="rail" /> : undefined}
           </AreaSidebar>
-          <NavSideHiddenContext value={sideMenu.hidden}>{children}</NavSideHiddenContext>
+          <ShellUploadContext value={shellUpload}>
+            <NavSideHiddenContext value={sideMenu.hidden}>{children}</NavSideHiddenContext>
+          </ShellUploadContext>
         </div>
       </div>
       {inboxUpload.input}

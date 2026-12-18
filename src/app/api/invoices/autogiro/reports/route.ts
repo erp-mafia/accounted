@@ -51,6 +51,7 @@ export const POST = withRouteContext(
       try {
         json = JSON.parse(rawDecisions)
       } catch {
+        // A decisions field that is not JSON is the caller's error: answered as a 400.
         return errorResponseFromCode('VALIDATION_ERROR', log, { requestId, details: { field: 'decisions' } })
       }
       const parsed = DecisionsSchema.safeParse(json)

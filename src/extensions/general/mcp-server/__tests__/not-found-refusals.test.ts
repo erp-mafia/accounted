@@ -91,7 +91,8 @@ describe('a record the company does not have is a not-found refusal', () => {
 
   it('approve_supplier_invoice: an unknown invoice is SI_NOT_FOUND', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
-    enqueue({ data: null, error: NO_ROW })
+    // Read with .maybeSingle(): no row is null, not PGRST116.
+    enqueue({ data: null, error: null })
     const error = await refusal('gnubok_approve_supplier_invoice', { supplier_invoice_id: SI_ID }, supabase)
 
     expect(error).toMatchObject({ code: 'SI_NOT_FOUND', retryable: false })

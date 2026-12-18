@@ -59,6 +59,7 @@ import {
   TooltipTrigger,
 } from '@/components/ui/info-tooltip'
 import { cn } from '@/lib/utils'
+import { isNotVatRegistered, type VatRegistration } from '@/lib/bookkeeping/vat-registration'
 
 interface AccountMappingStepProps {
   mappings: AccountMapping[]
@@ -80,6 +81,12 @@ interface AccountMappingStepProps {
   onSourceChartSelected?: (file: File) => void
   /** What the last accepted file did, for the line above the table. */
   sourceChart?: { summary: SourceChartSummary; notices: ImportNotice[] } | null
+  /**
+   * The company's VAT registration as the rows were read with it
+   * (vatReviewForRegistration). Only an explicit false adds the sentence that
+   * says why the plain rates are not asked about.
+   */
+  vatRegistered?: VatRegistration
   onContinue: () => void
   onBack: () => void
 }
@@ -198,6 +205,7 @@ export default function AccountMappingStep({
   onConfirmAllVatTreatments,
   onSourceChartSelected,
   sourceChart,
+  vatRegistered,
   onContinue,
   onBack,
 }: AccountMappingStepProps) {
@@ -325,6 +333,9 @@ export default function AccountMappingStep({
           <CardDescription>
             {tStep('intro')}{' '}
             {t('mapping_new_accounts_note')}
+            {isNotVatRegistered(vatRegistered) && stats.vatReview > 0 && (
+              <>{' '}{t('vat_review_unregistered_note')}</>
+            )}
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">

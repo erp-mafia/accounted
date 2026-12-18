@@ -77,12 +77,13 @@ async function previewDraftUpdate(
   input: CreateJournalEntryInput,
 ): Promise<OperationOutcome<JournalEntry>> {
   const { supabase, companyId } = ctx
-  const { data: existing } = await supabase
+  const { data: existing, error: existingError } = await supabase
     .from('journal_entries')
     .select('id, status, voucher_series')
     .eq('id', entryId)
     .eq('company_id', companyId)
     .maybeSingle()
+  if (existingError) return { ok: false, code: 'BOOKKEEPING_DATABASE_ERROR', error: existingError }
   if (!existing) return typedFailure(new JournalEntryNotFoundError())
   if (existing.status !== 'draft') return typedFailure(new CannotEditNonDraftError(existing.status as string))
 
@@ -96,12 +97,13 @@ async function previewDraftUpdate(
     return typedFailure(new JournalEntryNotBalancedError(balance.totalDebit, balance.totalCredit, 'draft'))
   }
 
-  const { data: period } = await supabase
+  const { data: period, error: periodError } = await supabase
     .from('fiscal_periods')
     .select('name, period_start, period_end')
     .eq('id', input.fiscal_period_id)
     .eq('company_id', companyId)
     .maybeSingle()
+  if (periodError) return { ok: false, code: 'BOOKKEEPING_DATABASE_ERROR', error: periodError }
   if (!period) return typedFailure(new FiscalPeriodNotFoundError())
   if (input.entry_date < period.period_start || input.entry_date > period.period_end) {
     return typedFailure(
@@ -280,6 +282,7 @@ export async function cancelDraftJournalEntry(
     const cancelled = await cancelDraftEntry(supabase, companyId, ctx.userId, entryId)
     // Refetch the header columns so the answer has GET's shape rather than
     // every column the engine selected.
+    // read-error-ignored: the draft is already cancelled; a failed refetch answers with the engine's own row instead
     const { data } = await supabase
       .from('journal_entries')
       .select(CANCEL_DRAFT_HEADER_COLUMNS)

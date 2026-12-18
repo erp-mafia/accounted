@@ -147,6 +147,13 @@ describe('stagedBookingReview: a staged supplier invoice from the Inkorg', () =>
     expect(await stagedBookingReview(mock.supabase as never, 'c-1', noRate as never)).toEqual({ matched: [], amountSek: 1250 })
   })
 
+  it.each(['suppliers', 'company_settings'])('makes it wait for a person when the %s read fails, never judging it on an empty answer', async (table) => {
+    // A rule the invoice would not match: unread is not "no rule matches".
+    mock.setTable('booking_review_rules', { data: [{ ...RULE, accounts: ['5410'] }] })
+    mock.setTable(table, { data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } })
+    expect(await stagedBookingReview(mock.supabase as never, 'c-1', STAGED as never)).toEqual({ matched: [], amountSek: 1250 })
+  })
+
   it('is null when it books nothing now, for another supplier, or without rules', async () => {
     expect(await stagedBookingReview(mock.supabase as never, 'c-1', { ...STAGED, preview_data: { will_post_journal_entry: false } } as never)).toBeNull()
     expect(await stagedBookingReview(mock.supabase as never, 'c-1', { ...STAGED, params: { ...STAGED.params, mode: 'register_booked' } } as never)).toBeNull()

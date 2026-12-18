@@ -50,6 +50,14 @@ function failureReason(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
 }
 
+/**
+ * A category whose read failed: it is left out of `categories`, or shown
+ * without its samples, and named in the answer's `could_not_read` so an agent
+ * never takes the gap for "nothing to do".
+ */
+const COULD_NOT_READ_NOTE =
+  'These categories could not be read just now, so they are missing or incomplete above. Their absence does not mean nothing is outstanding: read Accounted://attention again before telling the user all is done.'
+
 function daysBetween(fromIso: string, toIso: string): number {
   const ms = new Date(toIso).getTime() - new Date(fromIso).getTime()
   return Math.round(ms / 86_400_000)
@@ -59,7 +67,7 @@ export const attentionResource: McpResource = {
   uri: 'Accounted://attention',
   name: 'What Needs Attention',
   description:
-    'One-shot summary of outstanding work for the active company: unbooked transactions, overdue invoices, pending approvals, documents linked to no verifikat, voucher gaps, upcoming deadlines, bank consent expiry, and period-lock alerts. Each category includes a count, up to 5 sample rows, and a suggested next tool call. Use this at session start to orient before chaining read tools.',
+    'One-shot summary of outstanding work for the active company: unbooked transactions, overdue invoices, pending approvals, documents linked to no verifikat, voucher gaps, upcoming deadlines, bank consent expiry, and period-lock alerts. Each category includes a count, up to 5 sample rows, and a suggested next tool call. A category that could not be read is named in could_not_read: it is not zero. Use this at session start to orient before chaining read tools.',
   mimeType: 'application/json',
   tools: [
     // unbooked bank rows, receipts and bank consents
@@ -124,9 +132,9 @@ export const attentionResource: McpResource = {
       // The Att göra group's rows (lib/worklist listOverdueInvoiceRows): the
       // Förfallna view's invoices, oldest first, every one of them counted.
       // A failed read skips the category rather than claiming zero.
-      listOverdueInvoiceRows(supabase, companyId, today).catch((err: unknown) => {
+      listOverdueInvoiceRows(supabase, companyId, today).catch((err: unknown): OverdueInvoiceRow[] | null => {
         log.warn('attention overdue invoices unavailable', { companyId, reason: failureReason(err) })
-        return [] as OverdueInvoiceRow[]
+        return null
       }),
       // The Att göra counts (lib/worklist/categories.ts): the same number the
       // dashboard badge shows, so the agent and the user see one queue.
@@ -205,8 +213,16 @@ export const attentionResource: McpResource = {
     ])
 
     const categories: AttentionCategory[] = []
+    const couldNotRead = new Set<string>()
+    const readFailed = (key: string, error: { message?: string } | null): void => {
+      if (!error) return
+      log.warn('attention read failed', { companyId, category: key, reason: error.message })
+      couldNotRead.add(key)
+    }
 
     // ── Unbooked business transactions ──────────────────────────────
+    if (unbooked === null) couldNotRead.add('unbooked_transactions')
+    readFailed('unbooked_transactions', unbookedSamples.error)
     const unbookedCount = unbooked?.total ?? 0
     const samples = unbookedSamples.data ?? []
     if (unbookedCount > 0) {
@@ -231,8 +247,9 @@ export const attentionResource: McpResource = {
     // (lib/worklist OverdueInvoicesDue): one category with the true count and
     // the amount still owed, never one entry per invoice. A fact to follow
     // up, not an alarm: severity stays at warning however old the oldest is.
-    const overdueGroup = summarizeOverdueInvoices(overdueRows, today)
-    if (overdueGroup) {
+    if (overdueRows === null) couldNotRead.add('overdue_invoices')
+    const overdueGroup = overdueRows ? summarizeOverdueInvoices(overdueRows, today) : null
+    if (overdueRows && overdueGroup) {
       categories.push({
         key: 'overdue_invoices',
         label_sv: 'Förfallna kundfakturor',
@@ -268,6 +285,7 @@ export const attentionResource: McpResource = {
     }
 
     // ── Pending supplier invoices (status='registered') ─────────────
+    readFailed('pending_supplier_invoices', pendingSupplierSamples.error)
     if (pendingSupplierCount > 0) {
       const oldestRegistered = pendingSupplierSamples.data?.[0]
       categories.push({
@@ -285,6 +303,7 @@ export const attentionResource: McpResource = {
     }
 
     // ── Pending operations awaiting approval ────────────────────────
+    readFailed('pending_operations', pendingOpsSamples.error)
     if (pendingOpsCount > 0) {
       const ops = pendingOpsSamples.data ?? []
       // Critical only when a waiting proposal cannot be taken back once
@@ -311,6 +330,8 @@ export const attentionResource: McpResource = {
     }
 
     // ── Unmatched receipts ──────────────────────────────────────────
+    readFailed('unmatched_receipts', unmatchedReceiptsHead.error)
+    readFailed('unmatched_receipts', unmatchedReceiptsSamples.error)
     const unmatchedReceiptsCount = unmatchedReceiptsHead.count ?? 0
     if (unmatchedReceiptsCount > 0) {
       const samples = unmatchedReceiptsSamples.data ?? []
@@ -365,6 +386,7 @@ export const attentionResource: McpResource = {
     // per (year, series). A series whose check fails is skipped and logged,
     // as the unbooked count is: this summary is advisory, and the year-end
     // gate itself blocks on a failed check (VOUCHER_GAP_CHECK_FAILED).
+    readFailed('voucher_gaps_unexplained', voucherSeriesRows.error)
     const seriesRows = (voucherSeriesRows.data ?? []) as Array<{ voucher_series: string; fiscal_period_id: string }>
     const unexplained: Array<{ series: string; gap_start: number; gap_end: number; fiscal_period_id: string }> = []
     for (const row of seriesRows) {
@@ -376,6 +398,7 @@ export const attentionResource: McpResource = {
           }
         }
       } catch (err) {
+        couldNotRead.add('voucher_gaps_unexplained')
         log.warn('attention voucher gap check unavailable', {
           companyId,
           fiscalPeriodId: row.fiscal_period_id,
@@ -408,6 +431,7 @@ export const attentionResource: McpResource = {
     }
 
     // ── Deadlines upcoming (within 14 days) ─────────────────────────
+    readFailed('deadlines_upcoming', deadlineRows.error)
     const deadlines = deadlineRows.data ?? []
     if (deadlines.length > 0) {
       const anyOverdue = deadlines.some((d) => d.due_date && isPastDue(d.due_date, today))
@@ -424,6 +448,7 @@ export const attentionResource: McpResource = {
     }
 
     // ── Bank consent expiring ───────────────────────────────────────
+    readFailed('bank_consent_expiring', bankConnRows.error)
     const bankConns = bankConnRows.data ?? []
     const expiring = bankConns
       .map((c) => {
@@ -495,6 +520,8 @@ export const attentionResource: McpResource = {
     }
 
     // ── Period lock approaching ─────────────────────────────────────
+    readFailed('period_lock_approaching', activePeriodRow.error)
+    readFailed('period_lock_approaching', companySettingsRow.error)
     const lockDate = companySettingsRow.data?.bookkeeping_locked_through ?? null
     if (lockDate && activePeriodRow.data) {
       const daysUntilLock = daysBetween(today, lockDate)
@@ -531,6 +558,7 @@ export const attentionResource: McpResource = {
       generated_at: now.toISOString(),
       summary,
       categories,
+      ...(couldNotRead.size > 0 ? { could_not_read: { categories: [...couldNotRead], note: COULD_NOT_READ_NOTE } } : {}),
     }
   },
 }

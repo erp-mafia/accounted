@@ -55,7 +55,7 @@ export const POST = withInviteToken<{ token: string; id: string }>('bank_feed.se
     returnOrigin: await returnOriginFor(request),
     returnToken: token,
     signer: signer(validation.data.personal_number),
-    keepAlive: (work) => after(() => work.catch(() => {})),
+    keepAlive: (work) => after(() => work.catch((err) => log.error('initial bank import failed after the answer', err as Error, { connectionId: id }))),
   })
   if (!outcome.ok) return sessionFailureResponse(outcome, log, requestId)
   if (outcome.dryRun) return NextResponse.json({ data: outcome.preview })

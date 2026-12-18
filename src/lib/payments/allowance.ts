@@ -329,6 +329,7 @@ async function openBankPaymentsCharge(
 }
 
 async function readCompanyLabel(service: SupabaseClient, companyId: string): Promise<{ name: string | null; org_number: string | null } | null> {
+  // read-error-ignored: the company's name and org number in the mail to support only; unread, the mail says they are missing
   const { data } = await service.from('companies').select('name, org_number').eq('id', companyId).maybeSingle()
   return (data ?? null) as { name: string | null; org_number: string | null } | null
 }

@@ -311,12 +311,16 @@ export async function bookRegistrationBeforeSettlement(
     }
     if (outcome.code === 'SI_BOOK_ALREADY_BOOKED') {
       // A concurrent Bokför (or another settlement) booked it: settle against that verifikat.
-      const { data } = await ctx.supabase
+      const { data, error: readError } = await ctx.supabase
         .from('supplier_invoices')
         .select('registration_journal_entry_id')
         .eq('id', invoiceId)
         .eq('company_id', ctx.companyId)
         .maybeSingle()
+      if (readError) {
+        ctx.log.error('registration-first: the booked registration could not be read', readError, { supplierInvoiceId: invoiceId })
+        return refusal(invoiceId, 'SI_BOOK_FAILED', undefined, readError)
+      }
       const existing = (data as { registration_journal_entry_id?: string | null } | null)?.registration_journal_entry_id
       if (existing) return { ok: true, journalEntryId: existing, bookedHere: false, warnings: [] }
     }

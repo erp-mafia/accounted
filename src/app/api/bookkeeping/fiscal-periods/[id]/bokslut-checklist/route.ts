@@ -41,6 +41,7 @@ export const PATCH = withRouteContext(
     try {
       body = await request.json()
     } catch {
+      // A body that cannot be read as JSON is the caller's error: answered as a 400.
       return NextResponse.json({ error: 'Ogiltig JSON' }, { status: 400 })
     }
     const parsed = PatchBodySchema.safeParse(body)

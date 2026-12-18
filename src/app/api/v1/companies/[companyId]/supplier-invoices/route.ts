@@ -631,6 +631,7 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string }> }>(
     }
 
     // Refetch with the response projection and the items, beside the verifikat the advice reads.
+    // read-error-ignored: the invoice is already registered and booked; a failed refetch answers with the row the route holds, and an error would invite a second registration
     const [{ data: complete }, posted] = await Promise.all([
       ctx.supabase
         .from('supplier_invoices')

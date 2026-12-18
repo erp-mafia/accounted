@@ -3,6 +3,7 @@ import { createServiceClientNoCookies } from '@/lib/auth/api-keys'
 import { isStandardBASAccount } from '@/lib/bookkeeping/bas-reference'
 import { companyOrgNumber } from '@/lib/company/org-number'
 import { todayIsoStockholm, addDaysIso } from '@/lib/dates/iso'
+import { dbError } from '@/lib/errors/db-error'
 import { isSaneDateString } from '@/lib/invariants'
 import type { OperationContext, OperationOutcome, OperationWarning } from '@/lib/operations/types'
 import { isSandboxCompany } from '@/lib/sandbox/guard'
@@ -136,7 +137,7 @@ export async function connectPosVenue(
     return { ok: false, code: 'POS_SYNC_FROM_INVALID', details: { sync_from: syncFrom } }
   }
 
-  const { data: existing } = await ctx.supabase
+  const { data: existing, error: existingError } = await ctx.supabase
     .from('pos_connections')
     .select('id')
     .eq('company_id', ctx.companyId)
@@ -144,6 +145,11 @@ export async function connectPosVenue(
     .eq('venue_ref', input.venue_ref)
     .neq('status', 'disconnected')
     .maybeSingle()
+  // Unread is not "not connected": the venue would be connected at Connect a second time.
+  if (existingError) {
+    ctx.log.error('pos connection read failed', existingError)
+    return { ok: false, code: 'POS_READ_FAILED' }
+  }
   if (existing) return { ok: false, code: 'POS_ALREADY_CONNECTED', details: { connection_id: (existing as { id: string }).id } }
 
   if (options.dryRun) {
@@ -207,12 +213,14 @@ export async function connectPosVenue(
 
 /** The handle Connect gave, read with the service role: members never read it. */
 async function connectionHandle(ctx: OperationContext, connectionId: string): Promise<string | null> {
-  const { data } = await admin()
+  const { data, error } = await admin()
     .from('pos_connections')
     .select('connection_handle')
     .eq('id', connectionId)
     .eq('company_id', ctx.companyId)
     .maybeSingle()
+  // Unread is not "no handle": the venue would be ended here and left connected at Connect.
+  if (error) throw dbError(error, 'pos connection handle read failed')
   return (data as unknown as PosConnectionServerRow | null)?.connection_handle ?? null
 }
 
@@ -223,12 +231,16 @@ export async function disconnectPosConnection(
 ): Promise<OperationOutcome<{ connection_id: string; status: 'disconnected' }>> {
   // Read through the caller's client: membership is proven by RLS, or by the
   // door for service-role callers.
-  const { data: row } = await ctx.supabase
+  const { data: row, error: rowError } = await ctx.supabase
     .from('pos_connections')
     .select('id, status, venue_name, provider_name')
     .eq('id', input.connection_id)
     .eq('company_id', ctx.companyId)
     .maybeSingle()
+  if (rowError) {
+    ctx.log.error('pos connection read failed', rowError)
+    return { ok: false, code: 'POS_READ_FAILED' }
+  }
   const connection = row as Pick<PosConnectionRow, 'id' | 'status' | 'venue_name' | 'provider_name'> | null
   if (!connection) return { ok: false, code: 'POS_CONNECTION_NOT_FOUND', details: { connection_id: input.connection_id } }
   if (connection.status === 'disconnected') {
@@ -241,7 +253,13 @@ export async function disconnectPosConnection(
   }
 
   const warnings: OperationWarning[] = []
-  const handle = await connectionHandle(ctx, connection.id)
+  let handle: string | null
+  try {
+    handle = await connectionHandle(ctx, connection.id)
+  } catch (err) {
+    ctx.log.error('pos connection handle read failed', err as Error, { connectionId: connection.id })
+    return { ok: false, code: 'POS_READ_FAILED' }
+  }
   if (handle) {
     try {
       await disconnectAtConnect(ctx.companyId, handle, connectDeps)
@@ -276,8 +294,8 @@ export async function disconnectPosConnection(
   return { ok: true, data: { connection_id: connection.id, status: 'disconnected' }, ...(warnings.length ? { warnings } : {}) }
 }
 
-/** Accounts the mapping names that are neither in the chart nor standard BAS (which the engine adds when used). */
-async function unknownAccounts(ctx: OperationContext, settings: PosSalesSettings): Promise<string[]> {
+/** The accounts the settings name that the chart does not hold; null when the chart could not be read. */
+async function unknownAccounts(ctx: OperationContext, settings: PosSalesSettings): Promise<string[] | null> {
   const named = [
     ...Object.values(settings.tender_accounts),
     ...Object.values(settings.revenue_accounts),
@@ -287,12 +305,16 @@ async function unknownAccounts(ctx: OperationContext, settings: PosSalesSettings
   ].filter((a): a is string => typeof a === 'string')
   const nonStandard = [...new Set(named)].filter((a) => !isStandardBASAccount(a))
   if (nonStandard.length === 0) return []
-  const { data } = await ctx.supabase
+  const { data, error } = await ctx.supabase
     .from('chart_of_accounts')
     .select('account_number')
     .eq('company_id', ctx.companyId)
     .eq('is_active', true)
     .in('account_number', nonStandard)
+  if (error) {
+    ctx.log.error('chart of accounts read failed', error)
+    return null
+  }
   const present = new Set(((data ?? []) as Array<{ account_number: string }>).map((r) => r.account_number))
   return nonStandard.filter((a) => !present.has(a))
 }
@@ -304,15 +326,20 @@ export async function updatePosSalesSettings(
 ): Promise<OperationOutcome<{ connection_id: string; settings: PosSalesSettings; reevaluated_days: number }>> {
   const patch = posSalesSettingsPatchSchema.safeParse(input.settings)
   if (!patch.success) return { ok: false, code: 'VALIDATION_ERROR', details: { issues: patch.error.issues.slice(0, 5) } }
-  const { data: row } = await ctx.supabase
+  const { data: row, error: rowError } = await ctx.supabase
     .from('pos_connections')
     .select('id, settings, status')
     .eq('id', input.connection_id)
     .eq('company_id', ctx.companyId)
     .maybeSingle()
+  if (rowError) {
+    ctx.log.error('pos connection read failed', rowError)
+    return { ok: false, code: 'POS_READ_FAILED' }
+  }
   if (!row) return { ok: false, code: 'POS_CONNECTION_NOT_FOUND', details: { connection_id: input.connection_id } }
   const next = applyPosSalesSettingsPatch(resolvePosSalesSettings((row as { settings: unknown }).settings), patch.data)
   const unknown = await unknownAccounts(ctx, next)
+  if (!unknown) return { ok: false, code: 'POS_READ_FAILED' }
   if (unknown.length > 0) return { ok: false, code: 'POS_SETTINGS_ACCOUNT_UNKNOWN', details: { accounts: unknown } }
   if (options.dryRun) return { ok: true, dryRun: true, preview: { connection_id: input.connection_id, settings: next } }
 
@@ -384,7 +411,7 @@ export interface PosDayDetail {
 }
 
 export async function getPosSalesDay(ctx: OperationContext, input: { day_id: string }): Promise<OperationOutcome<PosDayDetail>> {
-  const { data: day } = await ctx.supabase
+  const { data: day, error: dayError } = await ctx.supabase
     .from('pos_sales_days')
     .select(
       'id, company_id, connection_id, business_date, currency, status, review_reasons, gross, net, vat, tips, receipt_count, tenders, vat_groups, raw_sha256, fetched_at, fetch_count, changed_after_booking, latest_raw_sha256, latest_fetched_at, journal_entry_id, booked_at, booked_by, created_at, updated_at, day',
@@ -392,14 +419,22 @@ export async function getPosSalesDay(ctx: OperationContext, input: { day_id: str
     .eq('id', input.day_id)
     .eq('company_id', ctx.companyId)
     .maybeSingle()
+  if (dayError) {
+    ctx.log.error('pos day read failed', dayError)
+    return { ok: false, code: 'POS_READ_FAILED' }
+  }
   if (!day) return { ok: false, code: 'POS_DAY_NOT_FOUND', details: { day_id: input.day_id } }
   const row = normalizeDaySummary(day as unknown as PosSalesDayRow)
-  const { data: connection } = await ctx.supabase
+  const { data: connection, error: connectionError } = await ctx.supabase
     .from('pos_connections')
     .select('id, provider, provider_name, venue_ref, venue_name, status, settings')
     .eq('id', row.connection_id)
     .eq('company_id', ctx.companyId)
     .maybeSingle()
+  if (connectionError) {
+    ctx.log.error('pos connection read failed', connectionError)
+    return { ok: false, code: 'POS_READ_FAILED' }
+  }
   if (!connection) return { ok: false, code: 'POS_DAY_NOT_FOUND', details: { day_id: input.day_id } }
   const conn = connection as unknown as PosConnectionRow
   const settings = resolvePosSalesSettings(conn.settings)
@@ -441,7 +476,11 @@ export async function fetchPosSalesDays(
   if (badDates.length > 0) return { ok: false, code: 'VALIDATION_ERROR', details: { business_dates: badDates } }
   let query = ctx.supabase.from('pos_connections').select('id').eq('company_id', ctx.companyId).eq('status', 'active')
   if (input.connection_id) query = query.eq('id', input.connection_id)
-  const { data } = await query
+  const { data, error } = await query
+  if (error) {
+    ctx.log.error('pos connections read failed', error)
+    return { ok: false, code: 'POS_READ_FAILED' }
+  }
   const ids = ((data ?? []) as Array<{ id: string }>).map((r) => r.id)
   if (ids.length === 0) return { ok: false, code: 'POS_CONNECTION_NOT_FOUND', details: { connection_id: input.connection_id ?? null } }
   if (options.dryRun) return { ok: true, dryRun: true, preview: { connection_ids: ids, business_dates: input.business_dates ?? null } }

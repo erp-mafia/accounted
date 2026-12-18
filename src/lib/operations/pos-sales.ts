@@ -331,7 +331,7 @@ export const posSalesConnect = defineOperation({
     sync_from: isoDate.optional().describe('First business day to fetch; defaults to yesterday.'),
   }),
   output: z.object({ connection_id: z.string().uuid(), venue_name: z.string(), provider_name: z.string(), sync_from: z.string() }),
-  errorCodes: ['POS_SANDBOX_BLOCKED', 'POS_ORG_NUMBER_MISSING', 'POS_SYNC_FROM_INVALID', 'POS_ALREADY_CONNECTED', 'POS_CONNECT_UNCONFIGURED', 'POS_CONNECT_FAILED'],
+  errorCodes: ['POS_SANDBOX_BLOCKED', 'POS_ORG_NUMBER_MISSING', 'POS_SYNC_FROM_INVALID', 'POS_ALREADY_CONNECTED', 'POS_CONNECT_UNCONFIGURED', 'POS_CONNECT_FAILED', 'POS_READ_FAILED'],
   http: { method: 'POST', path: '/api/v1/companies/:companyId/pos-sales/connections' },
   mcp: {
     name: 'gnubok_connect_pos_venue',
@@ -373,7 +373,7 @@ export const posSalesDisconnect = defineOperation({
   },
   input: z.object({ connection_id: z.string().uuid().describe('The connection to end.') }),
   output: z.object({ connection_id: z.string().uuid(), status: z.literal('disconnected') }),
-  errorCodes: ['POS_CONNECTION_NOT_FOUND', 'POS_DISCONNECT_FAILED'],
+  errorCodes: ['POS_CONNECTION_NOT_FOUND', 'POS_DISCONNECT_FAILED', 'POS_READ_FAILED'],
   http: {
     method: 'POST',
     path: '/api/v1/companies/:companyId/pos-sales/connections/:connectionId/disconnect',
@@ -419,7 +419,7 @@ export const posSalesUpdateSettings = defineOperation({
     settings: posSalesSettingsPatchSchema.describe('The fields to change (see description).'),
   }),
   output: z.object({ connection_id: z.string().uuid(), settings: SettingsShape, reevaluated_days: z.number() }),
-  errorCodes: ['VALIDATION_ERROR', 'POS_CONNECTION_NOT_FOUND', 'POS_SETTINGS_ACCOUNT_UNKNOWN', 'POS_SETTINGS_FAILED'],
+  errorCodes: ['VALIDATION_ERROR', 'POS_CONNECTION_NOT_FOUND', 'POS_SETTINGS_ACCOUNT_UNKNOWN', 'POS_SETTINGS_FAILED', 'POS_READ_FAILED'],
   http: {
     method: 'PATCH',
     path: '/api/v1/companies/:companyId/pos-sales/connections/:connectionId/settings',
@@ -529,7 +529,7 @@ export const posSalesDayGet = defineOperation({
     acknowledgeable: z.boolean(),
     day: z.record(z.string(), z.unknown()),
   }),
-  errorCodes: ['POS_DAY_NOT_FOUND'],
+  errorCodes: ['POS_DAY_NOT_FOUND', 'POS_READ_FAILED'],
   http: { method: 'GET', path: '/api/v1/companies/:companyId/pos-sales/days/:dayId', pathParams: { dayId: 'day_id' } },
   mcp: {
     name: 'gnubok_get_pos_sales_day',
@@ -711,7 +711,7 @@ export const posSalesFetch = defineOperation({
     business_dates: z.array(isoDate).min(1).max(6).optional().describe('Closed business days to fetch now.'),
   }),
   output: z.object({ results: z.array(z.record(z.string(), z.unknown())) }),
-  errorCodes: ['POS_SANDBOX_BLOCKED', 'POS_CONNECTION_NOT_FOUND'],
+  errorCodes: ['POS_SANDBOX_BLOCKED', 'POS_CONNECTION_NOT_FOUND', 'POS_READ_FAILED'],
   http: { method: 'POST', path: '/api/v1/companies/:companyId/pos-sales/fetch' },
   run: async (ctx, input, { dryRun }) => {
     const outcome = await (await service()).fetchPosSalesDays(ctx, input, { dryRun })
