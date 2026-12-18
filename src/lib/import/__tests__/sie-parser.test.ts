@@ -7,6 +7,8 @@ import {
   getEffectiveOpeningBalances,
   hasOpeningBalanceVoucherCandidate,
 } from '../sie-parser'
+import { prepareSIEVouchers, resultClosingMovementsOf } from '../sie-import'
+import { checkPeriodDuration } from '@/lib/bookkeeping/validate-period-duration'
 
 // --- SIE content fixtures ---
 
@@ -1805,5 +1807,56 @@ describe('parseSIEFile: #RAR record validation', () => {
     expect(result.header.fiscalYears[0].start).toBe('2023-01-01')
     expect(result.header.fiscalYears[0].end).toBe('2024-12-31')
     expect(result.issues.some((i) => i.message.includes('högst 18 månader'))).toBe(true)
+  })
+
+  // A räkenskapsår ends on the last day of a month (BFL 3 kap. 1 §: twelve
+  // calendar months), so one that runs to February ends on the 29th in a leap
+  // year. Some source systems write 28 February every year, and a verifikat
+  // dated the 29th then fell outside the file's own year.
+  it('reads a #RAR end of 28 February in a leap year as 29 February, for every year index', () => {
+    const content = [...HEADER, '#RAR 0 20230301 20240228', '#RAR -1 20220301 20230228'].join('\n')
+
+    const result = parseSIEFile(content)
+    expect(result.header.fiscalYears).toEqual([
+      { yearIndex: 0, start: '2023-03-01', end: '2024-02-29', statedEnd: '2024-02-28' },
+      { yearIndex: -1, start: '2022-03-01', end: '2023-02-28' },
+    ])
+    expect(result.stats.fiscalYearEnd).toBe('2024-02-29')
+    expect(result.stats.fiscalYearStatedEnd).toBe('2024-02-28')
+    const notes = result.issues.filter((i) => i.tag === 'RAR')
+    expect(notes).toHaveLength(1)
+    expect(notes[0].severity).toBe('warning')
+    expect(notes[0].message).toContain('2024-02-29')
+    // The year the import creates from the file is now a lawful one.
+    expect(checkPeriodDuration('2023-03-01', '2024-02-28')?.rule).toBe('end_not_month_end')
+    expect(checkPeriodDuration(result.stats.fiscalYearStart!, result.stats.fiscalYearEnd!)).toBeNull()
+  })
+
+  it('reads a first year that starts mid-month the same way', () => {
+    const result = parseSIEFile([...HEADER, '#RAR 0 20230315 20240228'].join('\n'))
+    expect(result.header.fiscalYears[0].end).toBe('2024-02-29')
+  })
+
+  it('names the end the file wrote when the year ends before it starts', () => {
+    const result = parseSIEFile([...HEADER, '#RAR 0 20240301 20240228'].join('\n'))
+    expect(result.header.fiscalYears).toHaveLength(0)
+    const notes = result.issues.filter((i) => i.tag === 'RAR')
+    expect(notes.map((i) => i.message)).toEqual([
+      'Räkenskapsårets slutdatum (2024-02-28) ligger före startdatumet (2024-03-01) i #RAR 0',
+    ])
+  })
+
+  it('still finds a resultatavslut the file dated on the end it wrote', () => {
+    const result = parseSIEFile([...HEADER, '#RAR 0 20230301 20240228',
+      '#VER "A" 1 20240228 "Årets resultat"', '{', '#TRANS 3001 {} 1000', '#TRANS 2099 {} -1000', '}',
+    ].join('\n'))
+    const accountMap = new Map([['3001', '3001'], ['2099', '2099']])
+    const { preparedEntries } = prepareSIEVouchers(result, accountMap, 'A', 'import-1', {
+      startOrdinal: 0, accountIds: new Map([['3001', 'acc-3001'], ['2099', 'acc-2099']]),
+    })
+    const { fiscalYearEnd, fiscalYearStatedEnd } = result.stats
+    expect([...resultClosingMovementsOf(preparedEntries, fiscalYearEnd, '2099', fiscalYearStatedEnd)])
+      .toEqual([['3001', 1000], ['2099', -1000]])
+    expect(resultClosingMovementsOf(preparedEntries, fiscalYearEnd, '2099').size).toBe(0)
   })
 })

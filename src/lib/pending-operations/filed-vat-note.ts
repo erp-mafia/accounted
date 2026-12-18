@@ -1148,7 +1148,7 @@ async function sieImportWarnings(ctx: FiledVatNoteContext, params: Bag, preview:
       const effective = getEffectiveOpeningBalances(parsed).balances
       const balances = sie.sieBookedBalances(parsed, effective, effective.length > 0)
       const closingAccount = resultClosingAccounts(await resolveCompanyEntityType(ctx.supabase, ctx.companyId)).closing
-      const resultClosing = sie.resultClosingMovementsOf(prepared.preparedEntries, yearEnd, closingAccount)
+      const resultClosing = sie.resultClosingMovementsOf(prepared.preparedEntries, yearEnd, closingAccount, parsed.stats.fiscalYearStatedEnd)
       const adjustment = sie.buildSIEMigrationAdjustmentEntry('', balances, accountMap, movements, skipped, skipped.length, resultClosing)
       const lines = adjustment.input ? postedLinesOf(adjustment.input.lines) : null
       if (adjustment.input && lines) posted.push({ entry_date: adjustment.input.entry_date, lines })
