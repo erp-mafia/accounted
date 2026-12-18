@@ -104,6 +104,7 @@ export async function sendKvittensNotification(
 
     // Dedup fast path: cheap read that skips the work below on re-observed
     // kvittenser. NOT the enforcement: the claim insert further down is.
+    // read-error-ignored: a fast path only; on a failed read the claim insert below still refuses a second send
     const { data: already } = await supabase
       .from('notification_log')
       .select('id')

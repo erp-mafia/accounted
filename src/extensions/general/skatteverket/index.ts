@@ -76,6 +76,7 @@ import {
 } from './lib/connection-store'
 import { errorResponseFromCode, extractBookkeepingDetails } from '@/lib/errors/get-structured-error'
 import { toError } from '@/lib/errors/to-error'
+import { dbError } from '@/lib/errors/db-error'
 import { userFacingFailure } from '@/lib/errors/get-error-message'
 import { isBookkeepingError } from '@/lib/bookkeeping/errors'
 import { currentSkvEnvironment, hasOmbudReadAccess, resolveReadAuth, resolveUserReadAuth } from './lib/resolve-auth'
@@ -626,20 +627,24 @@ async function ombudGatesFor(
 ): Promise<{ ok: true; orgNumber: string } | { ok: false; code: OmbudLinkRefusalCode }> {
   const blocked = await requireCapability(service, companyId, CAPABILITY.skatteverket)
   if (blocked) return { ok: false, code: 'NOT_AVAILABLE' }
-  const { data: member } = await service
+  const { data: member, error: memberError } = await service
     .from('company_members')
     .select('role')
     .eq('company_id', companyId)
     .eq('user_id', userId)
     .maybeSingle()
+  // An unread membership is no refusal of the person: both callers answer it as unavailable.
+  if (memberError) throw dbError(memberError, 'company_members read failed')
   const role = (member as { role?: string } | null)?.role
   if (!role || !SKV_WRITE_ROLES.has(role)) return { ok: false, code: 'NOT_AVAILABLE' }
   if (getSystemAuthMode() === 'off' || !isSystemAuthConfigured()) return { ok: false, code: 'NOT_AVAILABLE' }
-  const { data: settings } = await service
+  const { data: settings, error: settingsError } = await service
     .from('company_settings')
     .select('org_number, entity_type')
     .eq('company_id', companyId)
     .maybeSingle()
+  // An unread row is not a missing org number.
+  if (settingsError) throw dbError(settingsError, 'company_settings read failed')
   const row = settings as { org_number?: string | null; entity_type?: string | null } | null
   if (!row?.org_number) return { ok: false, code: 'SKV_ORG_NUMBER_MISSING' }
   return { ok: true, orgNumber: formatRedovisare(row.org_number, parseEntityType(row.entity_type ?? null)) }
@@ -1325,12 +1330,18 @@ export const skatteverketExtension: Extension = {
         // a revoked initiator must not burn the one-shot provider code on
         // the way to being refused.
         const isCompanyMember = async (companyId: string, userId: string) => {
-          const { data: membership } = await db
+          const { data: membership, error: membershipError } = await db
             .from('company_members')
             .select('user_id')
             .eq('company_id', companyId)
             .eq('user_id', userId)
             .maybeSingle()
+          // An unread membership refuses, before the one-shot row is spent, so
+          // the initiator can try again; logged so it is not read as a revoked member.
+          if (membershipError) {
+            log.warn('company membership unreadable in the skatteverket callback', { message: membershipError.message, code: membershipError.code })
+            return false
+          }
           return Boolean(membership)
         }
         const bindInitiator = async (identity: { userId: string; companyId: string; origin: string }) => {
@@ -1781,11 +1792,13 @@ export const skatteverketExtension: Extension = {
           )
         }
 
-        const { data: settings } = await ctx.supabase
+        const { data: settings, error: settingsError } = await ctx.supabase
           .from('company_settings')
           .select('org_number, entity_type')
           .eq('company_id', ctx.companyId)
-          .single()
+          .maybeSingle()
+        // An unread row is not a missing number.
+        if (settingsError) return handleSkvError(dbError(settingsError, 'company_settings read failed'))
         // No number: the refusal every Skatteverket door gives for it, with
         // where it is filled in (SKV_ORG_NUMBER_MISSING).
         if (!settings?.org_number) return handleSkvError(orgNumberMissingRefusal())
@@ -1838,11 +1851,13 @@ export const skatteverketExtension: Extension = {
           )
         }
 
-        const { data: settings } = await ctx.supabase
+        const { data: settings, error: settingsError } = await ctx.supabase
           .from('company_settings')
           .select('org_number, entity_type')
           .eq('company_id', ctx.companyId)
-          .single()
+          .maybeSingle()
+        // An unread row is not a missing number.
+        if (settingsError) return handleSkvError(dbError(settingsError, 'company_settings read failed'))
         // No number: the refusal every Skatteverket door gives for it, with
         // where it is filled in (SKV_ORG_NUMBER_MISSING).
         if (!settings?.org_number) return handleSkvError(orgNumberMissingRefusal())
@@ -2584,6 +2599,11 @@ export const skatteverketExtension: Extension = {
                   .order('created_at', { ascending: false })
                   .limit(1)
                   .maybeSingle()
+            // An unread declaration is not "no declaration": that branch moves
+            // the period's state to signed and leaves the declaration unfiled.
+            // The receipts above are stored with ignoreDuplicates, so the
+            // panel's next check stores nothing twice.
+            if (latestRead.error) throw dbError(latestRead.error, 'agi_declarations read failed')
             const latest = latestRead.data as {
               id: string
               salary_run_id: string | null

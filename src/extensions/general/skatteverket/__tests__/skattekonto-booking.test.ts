@@ -1203,3 +1203,25 @@ describe('one counter-account resolver: guess and suggestion agree', () => {
     })
   }
 })
+
+describe('loadRuleContext: a failed company settings read stops instead of reading as no employer', () => {
+  it('attachBookingSuggestions throws when company_settings cannot be read', async () => {
+    const { supabase } = createTableMockSupabase({
+      skattekonto_rules: { data: SEED_RULES },
+      company_settings: { data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } },
+      'rpc:get_entries_with_account_lines': { data: [] },
+    })
+
+    await expect(
+      attachBookingSuggestions(supabase as unknown as SupabaseClient, 'company-1', [
+        {
+          transaktionstext: 'Arbetsgivaravgift sept 2026',
+          belopp_skatteverket: -22319,
+          journal_entry_id: null,
+          status: 'booked',
+          transaktionsdatum: '2026-10-12',
+        },
+      ]),
+    ).rejects.toMatchObject({ code: '57014' })
+  })
+})

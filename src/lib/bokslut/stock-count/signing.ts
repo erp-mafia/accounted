@@ -3,6 +3,7 @@ import { setChecklistItem } from '@/lib/bokslut/checklist'
 import { uploadDocument, validateDocumentFile } from '@/lib/core/documents/document-service'
 import { stockholmWallTimeToUtc, todayIsoStockholm } from '@/lib/dates/iso'
 import { createLogger } from '@/lib/logger'
+import { dbError } from '@/lib/errors/db-error'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import { createSigningRequest, signingStartRefusal, type CreatedSigningRequest } from '@/lib/signing/requests'
 import { createServiceClient } from '@/lib/supabase/server'
@@ -38,6 +39,8 @@ export async function stockCountPdfInput(
     loadFiscalPeriod(supabase, companyId, view.fiscal_period_id),
     supabase.from('company_settings').select('company_name, org_number').eq('company_id', companyId).maybeSingle(),
   ])
+  // The list is archived and signed with this name and number on it: an unread row stops.
+  if (settings.error) throw dbError(settings.error, 'company_settings read failed')
   const company = (settings.data ?? {}) as { company_name?: string | null; org_number?: string | null }
   return {
     companyName: company.company_name ?? null,

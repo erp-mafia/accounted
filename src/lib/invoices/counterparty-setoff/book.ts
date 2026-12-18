@@ -278,6 +278,9 @@ async function archiveSetoffNote(
       ctx.supabase.from('company_settings').select('company_name, org_number').eq('company_id', ctx.companyId).maybeSingle(),
       ctx.supabase.from('parties').select('display_name, legal_name, org_number').eq('company_id', ctx.companyId).eq('id', plan.partyId).maybeSingle(),
     ])
+    // The verifikat is committed: an unread name leaves it off the note, logged, rather than losing the note.
+    if (settingsRes.error) ctx.log.warn('set-off note: company settings unreadable, the note has no company name', { message: settingsRes.error.message })
+    if (partyRes.error) ctx.log.warn('set-off note: counterparty unreadable, the note names the invoices\' parties', { message: partyRes.error.message })
     const company = (settingsRes.data ?? {}) as { company_name?: string | null; org_number?: string | null }
     const party = (partyRes.data ?? {}) as { display_name?: string | null; legal_name?: string | null; org_number?: string | null }
     const voucherLabel = result.voucher_series && result.voucher_number ? formatVoucher(result) : null
@@ -350,6 +353,9 @@ async function afterSetoffBooked(ctx: OperationContext, args: { plan: SetoffPlan
       supabase.from('invoices').select('*').eq('company_id', companyId).eq('id', plan.invoice.id).maybeSingle(),
       supabase.from('supplier_invoices').select('*').eq('company_id', companyId).eq('id', plan.supplierInvoice.id).maybeSingle(),
     ])
+    // After the commit nothing may stop: an unread invoice only loses its paid event, logged.
+    if (invoiceRes.error) log.warn('counterparty set-off: invoice unreadable, invoice.paid not emitted', { setoffId: result.setoff_id, message: invoiceRes.error.message })
+    if (supplierRes.error) log.warn('counterparty set-off: supplier invoice unreadable, supplier_invoice.paid not emitted', { setoffId: result.setoff_id, message: supplierRes.error.message })
     if (invoiceRes.data) {
       await emitInvoicePaidIfSettled({
         newStatus: result.invoice.status,

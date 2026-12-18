@@ -8,7 +8,8 @@ import {
   computeAccountDeltas,
   type CascadeResult,
 } from '@/lib/import/opening-balance/cascade'
-import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
+import { errorResponse, errorResponseFromCode } from '@/lib/errors/get-structured-error'
+import { dbError } from '@/lib/errors/db-error'
 import { rpcWithActor } from '@/lib/bookkeeping/actor-rpc'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
 
@@ -65,11 +66,13 @@ export const POST = withRouteContext(
       return errorResponseFromCode('OB_PERIOD_LOCKED', opLog, { requestId })
     }
 
-    const { data: settings } = await supabase
+    const { data: settings, error: settingsError } = await supabase
       .from('company_settings')
       .select('bookkeeping_locked_through')
       .eq('company_id', companyId)
       .maybeSingle()
+    // An unread lock date is not "no lock date".
+    if (settingsError) return errorResponse(dbError(settingsError, 'company_settings read failed'), opLog, { requestId })
 
     const lockDate = settings?.bookkeeping_locked_through as string | null
     if (lockDate && period.period_start <= lockDate) {
@@ -83,13 +86,15 @@ export const POST = withRouteContext(
       return errorResponseFromCode('OB_CORRECT_NO_EXISTING', opLog, { requestId })
     }
 
-    const { count: yearEndCount } = await supabase
+    const { count: yearEndCount, error: yearEndError } = await supabase
       .from('journal_entries')
       .select('id', { count: 'exact', head: true })
       .eq('company_id', companyId)
       .eq('fiscal_period_id', fiscal_period_id)
       .eq('source_type', 'year_end')
       .eq('status', 'posted')
+    // An unread count is not "no bokslut": the rättelse would run beside a closing.
+    if (yearEndError) return errorResponse(dbError(yearEndError, 'journal_entries read failed'), opLog, { requestId })
 
     if ((yearEndCount ?? 0) > 0) {
       return errorResponseFromCode('OB_CORRECT_YEAR_END_EXISTS', opLog, { requestId })

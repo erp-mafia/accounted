@@ -110,6 +110,8 @@ function makeSupabaseStub(
     extensionRows?: Record<string, unknown>[]
     memberships?: Array<{ company_id: string; user_id: string }>
     membersError?: { message: string }
+    /** The per-company cooldown read fails. */
+    lastSyncError?: { message: string; code: string }
   } = {},
 ) {
   const memberships =
@@ -130,9 +132,11 @@ function makeSupabaseStub(
         chain[method] = vi.fn(() => chain)
       }
       // The per-company cooldown read (extension_data, maybeSingle).
-      const single = table === 'extension_data' && opts.lastSyncedAt
-        ? { data: { value: opts.lastSyncedAt }, error: null }
-        : resolved
+      const single = table === 'extension_data' && opts.lastSyncError
+        ? { data: null, error: opts.lastSyncError }
+        : table === 'extension_data' && opts.lastSyncedAt
+          ? { data: { value: opts.lastSyncedAt }, error: null }
+          : resolved
       chain.maybeSingle = vi.fn().mockResolvedValue(single)
       chain.then = (resolve: (value: unknown) => void) => resolve(resolved)
       return chain
@@ -307,6 +311,20 @@ describe('GET /api/extensions/skatteverket/skattekonto/sync/cron', () => {
     expect(body).toMatchObject({ processed: 1, expired: 1, errors: 0 })
     expect(markNeedsReconsent).toHaveBeenCalledWith(expect.anything(), 'u1', companyId, 'SESSION_EXPIRED', { rowId: 'row-1', refreshCount: 2 })
     expect(log.error).not.toHaveBeenCalled()
+  })
+
+  it('a cooldown that cannot be read makes that company an error, not a sync', async () => {
+    const companyId = '11111111-1111-4111-8111-111111111111'
+    const tokens = [{ user_id: 'u1', company_id: companyId, expires_at: '2099-01-01T00:00:00Z', refresh_count: 0 }]
+    mocks.createClient.mockReturnValue(
+      makeSupabaseStub(tokens, { lastSyncError: { message: 'canceling statement due to statement timeout', code: '57014' } }),
+    )
+    mocks.getCompanyIdsWithCapability.mockResolvedValue(new Set([companyId]))
+
+    const body = await (await GET(makeRequest())).json()
+
+    expect(mocks.syncSkattekonto).not.toHaveBeenCalled()
+    expect(body).toMatchObject({ processed: 1, errors: 1 })
   })
 
   it('a real failure is still an error', async () => {

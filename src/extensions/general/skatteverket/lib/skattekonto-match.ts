@@ -3,6 +3,7 @@ import type { StoredSkattekontoTransaction } from '../types'
 import { roundOre } from '@/lib/money'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { chunk } from '@/lib/utils'
+import { dbError } from '@/lib/errors/db-error'
 import { linkBasisColumns } from '@/lib/links/stamp'
 import { ID_READ_CHUNK } from '@/lib/supabase/read-in-slices'
 import { resolveSkattekontoAccount, type SkattekontoLedgerAccount } from '@/lib/skatteverket/skattekonto-account'
@@ -238,12 +239,14 @@ async function loadAgiEntryIndex(
   const years = Array.from(new Set(periods.map(p => p.year)))
   const months = Array.from(new Set(periods.map(p => p.month)))
 
-  const { data: agiRows } = await supabase
+  // A failed read throws: an AGI period read as empty would propose another verifikat for the row.
+  const { data: agiRows, error: agiError } = await supabase
     .from('agi_declarations')
     .select('period_year, period_month, salary_run_id')
     .eq('company_id', companyId)
     .in('period_year', years)
     .in('period_month', months)
+  if (agiError) throw dbError(agiError, 'agi_declarations read failed')
 
   const salaryRunIdsByPeriod = new Map<string, string[]>()
   for (const row of (agiRows ?? []) as Array<{
@@ -264,11 +267,12 @@ async function loadAgiEntryIndex(
   )
   if (allSalaryRunIds.length === 0) return index
 
-  const { data: salaryRows } = await supabase
+  const { data: salaryRows, error: salaryError } = await supabase
     .from('salary_runs')
     .select('id, salary_entry_id, avgifter_entry_id, vacation_entry_id')
     .eq('company_id', companyId)
     .in('id', allSalaryRunIds)
+  if (salaryError) throw dbError(salaryError, 'salary_runs read failed')
 
   const entryIdsByRun = new Map<string, string[]>()
   for (const row of (salaryRows ?? []) as Array<{
@@ -1317,9 +1321,14 @@ async function searchLedgerTwinWindow(
     periods.push(period)
     periodKeyByProbe.set(p.id, periodKey(period.year, period.month))
   }
-  const agiIndex = periods.length
-    ? await loadAgiEntryIndex(supabase, companyId, periods)
-    : new Map<string, AgiEntryLookup>()
+  let agiIndex = new Map<string, AgiEntryLookup>()
+  if (periods.length) {
+    try {
+      agiIndex = await loadAgiEntryIndex(supabase, companyId, periods)
+    } catch (err) {
+      throw searchFailed(err)
+    }
+  }
 
   // Open rows on the probes' dates and up to COMPANION_WINDOW_DAYS around
   // them: the pool a combined candidate draws from. Read as one range; which
