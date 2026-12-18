@@ -1,6 +1,6 @@
 'use client'
 
-import { Fragment, useEffect, useId, useState } from 'react'
+import { Fragment, useEffect, useId, useRef, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
@@ -34,12 +34,12 @@ import {
   mailboxOwnerInitials,
   readsAutomatically,
   reconnectReason,
-  requestMailConnect,
   setMailReader,
   summarizeMailboxes,
   type MailCallbackCode,
   type MailConnection,
 } from './mail-connections'
+import { useGmailConnect } from './use-gmail-connect'
 import { useMailConnections } from './use-mail-connections'
 import { useReceiptHunt } from './use-receipt-hunt'
 
@@ -53,8 +53,9 @@ import { useReceiptHunt } from './use-receipt-hunt'
  * search that runs only when pressed, and "Koppla en brevlåda till".
  *
  * While the company has the reader (its mail_reader switch), connecting a
- * new mailbox turns on automatic reading of it, and the line beside "Koppla
- * Gmail" says so before Google is opened. The person who connected a
+ * new mailbox turns on automatic reading of it: the one line beside "Koppla
+ * Gmail" says so, and the button opens a dialog that says what is read before
+ * Google is opened (use-gmail-connect.tsx). The person who connected a
  * mailbox gets one quiet line under it: "Läs nya kvitton och fakturor
  * automatiskt" with a switch, their consent (reader_consented_at), and when
  * it is on, when it last read or why it stands still. Nobody else sees or
@@ -74,11 +75,14 @@ import { useReceiptHunt } from './use-receipt-hunt'
 export function MailConnectionsPanel({
   notice,
   callbackConnectionId = null,
+  justConnected = false,
 }: {
   /** How the OAuth callback came back when it did not connect anything new. */
   notice: Exclude<MailCallbackCode, 'connected'> | null
   /** With `already_connected`: the mailbox Google answered with. */
   callbackConnectionId?: string | null
+  /** The OAuth callback came back with a new mailbox: say so once the list is read. */
+  justConnected?: boolean
 }) {
   const t = useTranslations('mail')
   const { toast } = useToast()
@@ -93,46 +97,31 @@ export function MailConnectionsPanel({
   // A build without the mail extension has no route to ask.
   const mailExtension = ENABLED_EXTENSION_IDS.has('mail')
   const mail = useMailConnections(mailExtension)
-  const [connecting, setConnecting] = useState(false)
-
-  // Back from Google's consent screen without finishing: a page restored
-  // from the back-forward cache still holds the busy connect button.
-  useEffect(() => {
-    const reset = (event: PageTransitionEvent) => {
-      if (event.persisted) setConnecting(false)
-    }
-    window.addEventListener('pageshow', reset)
-    return () => window.removeEventListener('pageshow', reset)
-  }, [])
   // A pass moves lastSearchedAt, so the list is read again after each one.
   const hunt = useReceiptHunt(() => void mail.reload())
 
   const view = mail.view
   const summary = summarizeMailboxes(view)
   const connections = view?.connections ?? []
+  const automatic = readsAutomatically(view)
+  // Same tab: Google's consent screen sends the browser back here, to Vägar in with ?mail=<code>.
+  const gmail = useGmailConnect({ automatic, onRefused: () => void mail.reload() })
 
-  async function connect() {
-    setConnecting(true)
-    const start = await requestMailConnect()
-    if (start.ok) {
-      // Same tab: Google's consent screen sends the browser back here, to
-      // Vägar in with ?mail=<code>. The button stays busy until it leaves.
-      window.location.assign(start.url)
-      return
-    }
-    setConnecting(false)
+  // Back with a new mailbox: the toast says what now happens, once the list
+  // says whether its reading came on (it does where the company has the
+  // reader, and the consent was recorded on the callback).
+  const connectedToast = useRef(false)
+  useEffect(() => {
+    if (!justConnected || connectedToast.current || mail.loading) return
+    connectedToast.current = true
+    const readsYours =
+      readsAutomatically(mail.view) &&
+      (mail.view?.connections ?? []).some((c) => c.ownedByYou && c.status === 'active' && c.reader?.consented)
     toast({
-      title:
-        start.reason === 'connect_disabled'
-          ? t('connect_closed')
-          : start.reason === 'not_configured'
-            ? t('not_configured')
-            : t('connect_failed'),
-      variant: 'destructive',
+      title: t('callback_connected_title'),
+      description: t(readsYours ? 'callback_connected_body_auto' : 'callback_connected_body'),
     })
-    // The route knows better than the page did: show what it says now.
-    if (start.reason !== 'failed') void mail.reload()
-  }
+  }, [justConnected, mail.loading, mail.view, t, toast])
 
   async function disconnect(connection: MailConnection) {
     await confirm(
@@ -200,17 +189,18 @@ export function MailConnectionsPanel({
     }
   }
 
-  const connectButton = (label: string, ariaLabel?: string) => (
+  // A new mailbox: the dialog first. A mailbox that stopped: straight back to Google (gmail.reconnect).
+  const connectButton = (label: string, onClick: () => void, ariaLabel?: string) => (
     <Button
       type="button"
       variant="outline"
-      loading={connecting}
+      loading={gmail.connecting}
       disabled={!canWrite}
       title={lockedTitle}
-      onClick={() => void connect()}
+      onClick={onClick}
       aria-label={ariaLabel}
     >
-      {!connecting && <GoogleMark className="mr-2 h-3.5 w-3.5" />}
+      {!gmail.connecting && <GoogleMark className="mr-2 h-3.5 w-3.5" />}
       {label}
     </Button>
   )
@@ -248,7 +238,8 @@ export function MailConnectionsPanel({
         <div role={notice === 'already_connected' ? 'status' : 'alert'} className="px-1 pt-6">
           <AttnLine
             tone={notice === 'already_connected' ? 'info' : 'warning'}
-            action={summary.canConnect ? { label: noticeAction, onClick: () => void connect() } : undefined}
+            // Each of these may connect a new mailbox (another account, or the first one again), so the dialog comes first.
+            action={summary.canConnect ? { label: noticeAction, onClick: gmail.ask } : undefined}
           >
             <span data-ph-mask="">{noticeText}</span>
           </AttnLine>
@@ -260,7 +251,7 @@ export function MailConnectionsPanel({
         help={
           <>
             <p>{t('group_mailboxes_help')}</p>
-            <MailAccessFacts className="mt-3" automatic={readsAutomatically(view)} />
+            <MailAccessFacts className="mt-3" automatic={automatic} />
           </>
         }
       >
@@ -279,8 +270,8 @@ export function MailConnectionsPanel({
           <SettingsRow label={t('none_label')} borderless>
             {summary.canConnect ? (
               <>
-                {readsAutomatically(view) ? <SettingsRowNote fill>{t('connect_reads_automatically')}</SettingsRowNote> : null}
-                <SettingsRowEnd>{connectButton(t('connect'))}</SettingsRowEnd>
+                {automatic ? <SettingsRowNote fill>{t('connect_line_auto')}</SettingsRowNote> : null}
+                <SettingsRowEnd>{connectButton(t('connect'), gmail.ask)}</SettingsRowEnd>
               </>
             ) : view.configured ? (
               <>
@@ -311,7 +302,7 @@ export function MailConnectionsPanel({
                     </SettingsRowNote>
                     <SettingsRowEnd>
                       {reason && summary.canConnect
-                        ? connectButton(t('reconnect'), t('reconnect_aria', { address: connection.emailAddress }))
+                        ? connectButton(t('reconnect'), gmail.reconnect, t('reconnect_aria', { address: connection.emailAddress }))
                         : null}
                       <Button
                         type="button"
@@ -338,7 +329,7 @@ export function MailConnectionsPanel({
                       ) : null}
                       <SettingsRowEnd>
                         {readerState?.reconnect && summary.canConnect
-                          ? connectButton(t('reconnect'), t('reconnect_aria', { address: connection.emailAddress }))
+                          ? connectButton(t('reconnect'), gmail.reconnect, t('reconnect_aria', { address: connection.emailAddress }))
                           : null}
                         <Switch
                           id={switchId}
@@ -380,8 +371,8 @@ export function MailConnectionsPanel({
             ) : null}
             {summary.canConnect ? (
               <SettingsRow label={t('connect_another')} borderless>
-                {readsAutomatically(view) ? <SettingsRowNote fill>{t('connect_reads_automatically')}</SettingsRowNote> : null}
-                <SettingsRowEnd>{connectButton(t('connect'))}</SettingsRowEnd>
+                {automatic ? <SettingsRowNote fill>{t('connect_line_auto')}</SettingsRowNote> : null}
+                <SettingsRowEnd>{connectButton(t('connect'), gmail.ask)}</SettingsRowEnd>
               </SettingsRow>
             ) : null}
           </>
@@ -389,6 +380,7 @@ export function MailConnectionsPanel({
       </SettingsGroup>
 
       <DestructiveConfirmDialog {...dialogProps} />
+      {gmail.dialog}
     </>
   )
 }

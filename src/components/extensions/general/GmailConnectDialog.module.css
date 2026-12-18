@@ -1,0 +1,133 @@
+/* The picture over the Gmail connect dialog (GmailConnectDialog.tsx): Gmail's
+   mark on the left, the app's mark on the right, and a receipt that leaves
+   Gmail, follows the dashed arc and lands in Inkommande, three times, after
+   which it rests half way along the arc. That resting frame is also the whole
+   picture under prefers-reduced-motion. Transform, opacity and the motion
+   path only; the app's named curves. */
+
+.stage {
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding-top: 8px;
+}
+
+/* One end of the trip: its mark, and its name under it. */
+.end {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  width: 72px;
+  flex: none;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.slot {
+  display: grid;
+  width: 48px;
+  height: 48px;
+  place-items: center;
+}
+
+/* Gmail's mark on a white plate, as large and as round as the app's own icon (a third-party mark is drawn for white). */
+.plate {
+  display: grid;
+  width: 40px;
+  height: 40px;
+  place-items: center;
+  overflow: hidden;
+  border-radius: 10px;
+  background: #fff;
+  box-shadow: var(--sh);
+}
+
+.plate svg {
+  width: 22px;
+  height: 22px;
+}
+
+/* A brand's own uploaded logo (a byrå host) on the same plate. */
+.plate img {
+  width: 32px;
+  height: 32px;
+  object-fit: contain;
+}
+
+.name {
+  font-size: 12px;
+  line-height: 16px;
+  color: hsl(var(--muted-foreground));
+  white-space: nowrap;
+}
+
+/* The way between the two marks: the dashed arc, and the receipt on it. */
+.track {
+  position: relative;
+  width: 128px;
+  height: 48px;
+  flex: none;
+  margin: 0 -12px;
+}
+
+.arc {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+
+.arc path {
+  fill: none;
+  stroke: hsl(var(--line-strong));
+  stroke-width: 1;
+  stroke-dasharray: 2 4;
+  stroke-linecap: round;
+}
+
+.receipt {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 18px;
+  height: 22px;
+  offset-path: path('M -8 30 Q 64 -6 136 30');
+  offset-rotate: 0deg;
+  offset-distance: 50%;
+  filter: drop-shadow(0 1px 1px rgb(28 24 18 / 0.14));
+  animation:
+    gc-travel 2.8s var(--ease-out) 450ms 3 backwards,
+    gc-settle 300ms var(--ease-out) 8.7s;
+}
+
+/* The app's mark gives a little as each receipt lands. */
+.landing {
+  animation: gc-land 2.8s var(--ease-out) 450ms 3;
+}
+
+@keyframes gc-travel {
+  0% { offset-distance: 0%; opacity: 0; transform: scale(0.8); }
+  14% { opacity: 1; transform: scale(1); }
+  76% { opacity: 1; transform: scale(1); }
+  86% { offset-distance: 100%; opacity: 0; transform: scale(0.8); }
+  100% { offset-distance: 100%; opacity: 0; transform: scale(0.8); }
+}
+
+/* gc-settle starts while the last receipt is already inside, so the resting one fades in on its own. No fill: before it starts it must not hide the trips. */
+@keyframes gc-settle {
+  from { offset-distance: 50%; opacity: 0; transform: scale(0.9); }
+  to { offset-distance: 50%; opacity: 1; transform: none; }
+}
+
+@keyframes gc-land {
+  0%, 82% { transform: none; }
+  88% { transform: translateY(-2px) scale(1.04); }
+  96%, 100% { transform: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .receipt,
+  .landing {
+    animation: none;
+  }
+}

@@ -6,7 +6,6 @@ import { useRouter, useSearchParams } from 'next/navigation'
 import { useTranslations } from 'next-intl'
 import { ArrowUpTrayIcon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
-import { useToast } from '@/components/ui/use-toast'
 import { useViewerLock } from '@/components/ui/viewer-lock'
 import { MailConnectionsPanel } from '@/components/extensions/general/MailConnectionsPanel'
 import { parseMailCallback, type MailCallbackCode } from '@/components/extensions/general/mail-connections'
@@ -50,25 +49,21 @@ export function WaysInSettingsContent() {
   const tNav = useTranslations('settings_nav')
   const tIntro = useTranslations('settings_intro')
   const t = useTranslations('ways_in')
-  const tMail = useTranslations('mail')
   const searchParams = useSearchParams()
   const router = useRouter()
-  const { toast } = useToast()
   const { isSandbox } = useCompany()
 
   // Read once, at mount: the parameters leave the URL right below, and a
-  // notice such as "tick the Gmail box" has to outlive that.
+  // notice such as "tick the Gmail box", or the toast for a new mailbox
+  // (MailConnectionsPanel, once it has read the mailboxes), has to outlive that.
   const [callback] = useState<MailCallbackCode | null>(() => parseMailCallback(searchParams.get('mail')))
   const [callbackConnectionId] = useState<string | null>(() => searchParams.get('connection'))
   const handled = useRef(false)
   useEffect(() => {
     if (handled.current || !searchParams.has('mail')) return
     handled.current = true
-    if (callback === 'connected') {
-      toast({ title: tMail('callback_connected_title'), description: tMail('callback_connected_body') })
-    }
     router.replace(WAYS_IN_HREF)
-  }, [callback, router, searchParams, tMail, toast])
+  }, [router, searchParams])
 
   // The same gates as the rows on Kopplingar: a demo company connects nothing.
   const hasMail = ENABLED_EXTENSION_IDS.has('mail') && !isSandbox
@@ -88,6 +83,7 @@ export function WaysInSettingsContent() {
         <MailConnectionsPanel
           notice={callback && callback !== 'connected' ? callback : null}
           callbackConnectionId={callbackConnectionId}
+          justConnected={callback === 'connected'}
         />
       ) : null}
 
