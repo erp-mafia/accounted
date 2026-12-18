@@ -85,7 +85,6 @@ describe('buildInvoiceCopyInitial', () => {
       document_type: 'invoice',
       our_reference: 'Seller contact',
       notes: 'Reusable terms',
-      ore_rounding: true,
       default_dimensions: { '1': 'KS01' },
     })
     expect(copy.items.map((item) => item.description)).toEqual(['First row', 'Consulting'])
@@ -110,6 +109,19 @@ describe('buildInvoiceCopyInitial', () => {
     expect(copy).not.toHaveProperty('journal_entry_id')
     expect(copy).not.toHaveProperty('status')
     expect(copy.domestic_reverse_charge).toBe(false)
+  })
+
+  it('leaves öresavrundning to the company setting of today, not the source\'s own day', () => {
+    // An issued invoice holds the setting it was issued under (frozen when it
+    // left draft). A copy is a new invoice: the editor starts it from the
+    // company setting, as it does every new invoice.
+    for (const oreRounding of [false, true]) {
+      const copy = buildInvoiceCopyInitial({
+        ...makeInvoice({ status: 'paid', ore_rounding: oreRounding }),
+        items: [makeItem()],
+      })
+      expect(copy).not.toHaveProperty('ore_rounding')
+    }
   })
 
   it('keeps how a row prints: a fixed-price row stays amount only', () => {

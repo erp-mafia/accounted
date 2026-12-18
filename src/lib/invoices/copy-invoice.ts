@@ -48,7 +48,6 @@ export interface InvoiceCopyInitial {
   document_type: InvoiceDocumentType
   our_reference: string
   notes: string
-  ore_rounding: boolean | null
   default_dimensions: Record<string, string>
   /** The bank account the source asked to be paid to; reusable commercial content. */
   payment_cash_account_id: string | null
@@ -84,6 +83,10 @@ export function canCopyInvoice(
  * The copied data is limited to reusable commercial content. Identity,
  * lifecycle, payment, bookkeeping, date, accrual, and recipient-specific
  * ROT/RUT fields are deliberately absent or cleared.
+ *
+ * Öresavrundning is not copied: an issued invoice holds the company setting
+ * of the day it was issued (invoices_freeze_ore_rounding), and a copy is a
+ * new invoice, so the editor starts it from the company setting of today.
  */
 export function buildInvoiceCopyInitial(source: InvoiceCopySource): InvoiceCopyInitial {
   return {
@@ -93,7 +96,6 @@ export function buildInvoiceCopyInitial(source: InvoiceCopySource): InvoiceCopyI
     document_type: 'invoice',
     our_reference: source.our_reference ?? '',
     notes: source.notes ?? '',
-    ore_rounding: source.ore_rounding,
     default_dimensions: source.default_dimensions ?? {},
     payment_cash_account_id: source.payment_cash_account_id ?? null,
     domestic_reverse_charge: source.vat_treatment_override === 'reverse_charge_domestic',
