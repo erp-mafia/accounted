@@ -5,8 +5,7 @@ import { resolveSekAmount } from '@/lib/bookkeeping/currency-utils'
 import { dbError } from '@/lib/errors/db-error'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { roundOre } from '@/lib/money'
-import { isReverseChargeBasisAccount } from '@/lib/bookkeeping/vat-entries'
-import { isBasisOffsetAccount } from '@/lib/vat/moms-box-mapping'
+import { isBasisOffsetAccount, isImportBasisAccount, isReverseChargeBasisAccount } from '@/lib/bookkeeping/vat-entries'
 
 /**
  * Calculate gross margin from income statement.
@@ -119,8 +118,8 @@ export interface KpiExpenseAccount {
  * closing_credit.
  *
  * A reverse-charge purchase books a VAT basis pair beside its own cost line:
- * a 44xx/45xx basis account debited for momsdeklaration ruta 20-24 and an
- * offset account (BAS 4598, or a chart's own 4599: isBasisOffsetAccount)
+ * a 44xx/45xx basis account debited for momsdeklaration ruta 20-24 (an
+ * import's on 4545-4547, ruta 50, the same way) and an offset account (BAS 4598, or a chart's own 4599: isBasisOffsetAccount)
  * credited with the same amount (basisPairLines in
  * lib/bookkeeping/vat-entries.ts). The pair nets to zero and is no cost, but
  * read one account at a time its debit leg looks like one and its credit leg
@@ -141,7 +140,9 @@ export function kpiExpenseAccounts(rows: TrialBalanceRow[]): KpiExpenseAccount[]
   const netOre = (r: TrialBalanceRow) => ore(r.closing_debit - r.closing_credit)
   const sum = (values: number[]) => values.reduce((total, v) => total + v, 0)
 
-  const basis = costRows.filter((r) => isReverseChargeBasisAccount(r.account_number))
+  const basis = costRows.filter(
+    (r) => isReverseChargeBasisAccount(r.account_number) || isImportBasisAccount(r.account_number)
+  )
   const offsets = costRows.filter((r) => isBasisOffsetAccount(r.account_number))
   const offsetOre = sum(offsets.map(netOre))
   const legsOre = Math.max(0, sum(basis.map(netOre)) + offsetOre)

@@ -1,6 +1,6 @@
 export default {
   rule: 'reverse-charge-basis-pair-cost',
-  says: 'Read per account from balances, the 44xx/45xx reverse-charge basis accounts and their offset (4598, or a chart\'s 4599) together cost what they net to, shown on the basis accounts by their own balances in whole öre; the offset shows only a debit no basis account can take back.',
+  says: 'Read per account from balances, the 44xx/45xx reverse-charge and import basis accounts and their offset (4598, or a chart\'s 4599) together cost what they net to, shown on the basis accounts by their own balances in whole öre; the offset shows only a debit no basis account can take back.',
   home: 'src/lib/reports/kpi.ts: kpiExpenseAccounts',
   why: 'The KPI page ranked each cost account on its own and dropped the credit 4598, so every reverse-charge purchase showed its basis amount as a top cost beside the real one.',
   match: [

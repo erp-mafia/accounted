@@ -13,6 +13,7 @@ import {
 } from '../kpi'
 import { VAT_INPUT_ACCOUNTS, VAT_OUTPUT_ACCOUNTS } from '../vat-declaration'
 import { buildIncomeStatementFromRows } from '../income-statement'
+import { roundOre } from '@/lib/money'
 import type { IncomeStatementReport, TrialBalanceRow } from '@/types'
 
 function makeIncomeStatement(
@@ -511,6 +512,25 @@ describe('kpiExpenseAccounts', () => {
     const tb = [cost('6110', 200), cost('4598', 500)]
     const rows = kpiExpenseAccounts(tb)
     expect(amounts(rows)).toEqual({ '6110': 200, '4598': 500 })
+    expect(positiveTotal(rows)).toBe(buildIncomeStatementFromRows(tb).total_expenses)
+  })
+
+  it("an import's basis pair (4545-4547 against 4598) is no cost either", () => {
+    const tb = [cost('4010', 50000), cost('4545', 50000), cost('4598', -50000)]
+    const rows = kpiExpenseAccounts(tb)
+    expect(amounts(rows)).toEqual({ '4010': 50000 })
+    expect(positiveTotal(rows)).toBe(buildIncomeStatementFromRows(tb).total_expenses)
+  })
+
+  it("an import pair's 4598 takes nothing from a direct cost on a reverse-charge basis account", () => {
+    // The 12 000 booked directly on 4535 stays a cost; which basis account
+    // shows it is split by balances, as rows cannot tell where a pair sits.
+    const tb = [cost('4010', 50000), cost('4545', 50000), cost('4598', -50000), cost('4535', 12000)]
+    const rows = kpiExpenseAccounts(tb)
+    const shown = amounts(rows)
+    expect(shown['4010']).toBe(50000)
+    expect(shown['4598']).toBeUndefined()
+    expect(roundOre((shown['4545'] ?? 0) + (shown['4535'] ?? 0))).toBe(12000)
     expect(positiveTotal(rows)).toBe(buildIncomeStatementFromRows(tb).total_expenses)
   })
 })
