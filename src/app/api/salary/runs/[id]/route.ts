@@ -3,7 +3,8 @@ import { withRouteContext } from '@/lib/api/with-route-context'
 import { companyRedovisare } from '@/lib/company/org-number'
 import { maskEmployeeForResponse } from '@/lib/salary/personnummer'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
-import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
+import { errorResponse, errorResponseFromCode } from '@/lib/errors/get-structured-error'
+import { foreignKeyRefusal } from '@/lib/errors/foreign-key-refusal'
 import { updateDraftSalaryRun, type SalaryRunHeaderPatch } from '@/lib/salary/update-run'
 import { deleteDraftSalaryRun } from '@/lib/salary/delete-run'
 
@@ -202,7 +203,7 @@ export const PATCH = withRouteContext<{ params: Promise<{ id: string }> }>(
 
 export const DELETE = withRouteContext<{ params: Promise<{ id: string }> }>(
   'salary.runs.delete',
-  async (_request, { supabase, companyId }, { params }) => {
+  async (_request, { supabase, companyId, log, requestId }, { params }) => {
     const { id } = await params
 
     // Only draft runs can be deleted: past draft the run carries compliance
@@ -216,6 +217,12 @@ export const DELETE = withRouteContext<{ params: Promise<{ id: string }> }>(
         case 'SALARY_RUN_NOT_FOUND':
           return NextResponse.json({ error: 'Lönekörning hittades inte' }, { status: 404 })
         case 'DB_ERROR':
+          // A delete the database refuses on purpose (late days carried to
+          // the run, a payment file kept for seven years): a 409 with the
+          // registry's code and sentence, as the v1 DELETE answers, not a 500.
+          if (foreignKeyRefusal(result.error)) {
+            return errorResponse(result.error, log, { requestId, details: { salary_run_id: id } })
+          }
           return NextResponse.json({ error: getUserErrorMessage(result.error) }, { status: 500 })
         default:
           // Not a draft, or it left draft (or got a verifikat) after the check.
