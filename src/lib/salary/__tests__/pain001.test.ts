@@ -431,4 +431,29 @@ describe('generatePain001 for a Nordea debtor with its Signer ID', () => {
     // Payday stays the requested date: only Swedbank's guide moves it.
     expect(xml).toContain('<ReqdExctnDt>2026-10-23</ReqdExctnDt>')
   })
+
+  // Nordea's MIG pain.001.001.03 v2.6, 2.79 Creditor: "Creditor Name and
+  // Country is required", and 9.1.1 PostalAddress: "Country is required". An
+  // upload without it is rejected for an invalid recipient country. Example
+  // 5.9 (Sweden, salary) writes the country alone, and Appendix Sweden 2.4.1
+  // uses no address for domestic payments, so the employee's town stays out.
+  it.each([
+    ['with its file ids', { nordeaSignerId: 'NB10000123456', nordeaAgreementId: 'NB123456' }],
+    ['without them', {}],
+  ])('%s gives every employee country SE and nothing more of an address', (_label, ids) => {
+    const twoEmployees = [
+      { ...employees[0], city: 'Arboga' },
+      { name: 'Bo Berg', clearingNumber: '3300', bankAccountNumber: '8001011234', netSalary: 30000 },
+    ]
+    const xml = generatePain001({ ...company, city: 'Stockholm', ...ids }, twoEmployees, options)
+    expect(blocks(xml, 'Cdtr').map((cdtr) => cdtr.replace(/\s+/g, ''))).toEqual([
+      '<Cdtr><Nm>AnnaAndersson</Nm><PstlAdr><Ctry>SE</Ctry></PstlAdr></Cdtr>',
+      '<Cdtr><Nm>BoBerg</Nm><PstlAdr><Ctry>SE</Ctry></PstlAdr></Cdtr>',
+    ])
+  })
+
+  it('leaves the employee without an address at Danske Bank, which reads the same account form', () => {
+    const xml = generatePain001({ ...company, bic: 'DABASESX' }, employees, options)
+    expect(blocks(xml, 'Cdtr').map((cdtr) => cdtr.replace(/\s+/g, ''))).toEqual(['<Cdtr><Nm>AnnaAndersson</Nm></Cdtr>'])
+  })
 })
