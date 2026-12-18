@@ -450,16 +450,27 @@ export async function createAccrualSchedule(
   }
 
   if (options.postCatchUp !== false) {
-    const result = await postDueInstallments(supabase, companyId, {
-      userId,
-      scheduleId: scheduleRow.id,
-      today: options.today,
-    })
-    if (result.failed > 0) {
-      log.warn('accrual catch-up posting failed for some installments', {
+    // The schedule stands from here: a catch-up that throws (a read it needs
+    // failed) must not answer the create as failed, or a retry would make a
+    // second schedule. The months stay pending for the cron and Bokför
+    // förfallna, as when one month fails.
+    try {
+      const result = await postDueInstallments(supabase, companyId, {
+        userId,
+        scheduleId: scheduleRow.id,
+        today: options.today,
+      })
+      if (result.failed > 0) {
+        log.warn('accrual catch-up posting failed for some installments', {
+          companyId,
+          scheduleId: scheduleRow.id,
+          failed: result.failed,
+        })
+      }
+    } catch (error) {
+      log.error('accrual catch-up posting failed after the schedule was created', error as Error, {
         companyId,
         scheduleId: scheduleRow.id,
-        failed: result.failed,
       })
     }
   }
@@ -1253,19 +1264,30 @@ export async function replanRemainingInstallments(
   })
   if (error) return replanRpcFailure(ctx, scheduleId, error)
 
-  const catchUp = await postDueInstallments(ctx.supabase, ctx.companyId, {
-    userId: ctx.userId,
-    scheduleId,
-    today: options.today,
-  })
-  if (catchUp.failed > 0) {
-    log.warn('accrual catch-up posting after re-plan failed for some installments', {
+  // The re-plan is written: a catch-up that throws must not answer it as
+  // failed. The months stay pending for the cron and Bokför förfallna.
+  let postedNow = 0
+  try {
+    const catchUp = await postDueInstallments(ctx.supabase, ctx.companyId, {
+      userId: ctx.userId,
+      scheduleId,
+      today: options.today,
+    })
+    postedNow = catchUp.posted
+    if (catchUp.failed > 0) {
+      log.warn('accrual catch-up posting after re-plan failed for some installments', {
+        companyId: ctx.companyId,
+        scheduleId,
+        failed: catchUp.failed,
+      })
+    }
+  } catch (error) {
+    log.error('accrual catch-up posting failed after the re-plan was written', error as Error, {
       companyId: ctx.companyId,
       scheduleId,
-      failed: catchUp.failed,
     })
   }
-  return { ok: true, data: { ...planned.result, posted_now: catchUp.posted } }
+  return { ok: true, data: { ...planned.result, posted_now: postedNow } }
 }
 
 /**

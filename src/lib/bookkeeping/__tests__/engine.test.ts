@@ -1287,7 +1287,10 @@ describe('reverseEntry: a posted storno that cannot be read back', () => {
       return b
     }
     const supabase = {
-      rpc: vi.fn().mockResolvedValue({ data: 4, error: null }),
+      // commit_journal_entry answers the number it drew, as RETURNS TABLE(voucher_number).
+      rpc: vi.fn().mockImplementation(async (name: string) =>
+        name === 'commit_journal_entry' ? { data: [{ voucher_number: 4 }], error: null } : { data: 4, error: null },
+      ),
       from: vi.fn().mockImplementation((table: string) => {
         if (table === 'journal_entries') return jeBuilder()
         if (table === 'chart_of_accounts') {
@@ -1307,7 +1310,8 @@ describe('reverseEntry: a posted storno that cannot be read back', () => {
 
     const storno = await reverseEntry(supabase as never, 'company-1', 'user-1', 'entry-1')
 
-    expect(storno).toMatchObject({ id: 'reversal-1', status: 'posted' })
+    // The number the commit drew, not the draft's 0.
+    expect(storno).toMatchObject({ id: 'reversal-1', status: 'posted', voucher_number: 4 })
     expect(storno.lines).toHaveLength(2)
     const committed = vi.mocked(eventBus.emit).mock.calls.find(([event]) => event.type === 'journal_entry.committed')
     expect(committed?.[0]).toMatchObject({ payload: { entry: { id: 'reversal-1' } } })

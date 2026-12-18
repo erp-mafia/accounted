@@ -262,6 +262,16 @@ describe('fetchMigrationCoverageEnd', () => {
     await expect(fetchMigrationCoverageEnd(client as unknown as SupabaseClient, 'company-1')).resolves.toBe('2026-09-30')
   })
 
+  it('throws, never answering no end, when the import or the first voucher page cannot be read', async () => {
+    // No end would let a feed row be booked on a day the previous system
+    // already booked (ledgerCoverage, the booking guard).
+    const timeout = { data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } }
+    const unreadImport = createRecordingSupabase([timeout])
+    await expect(fetchMigrationCoverageEnd(unreadImport.supabase, 'company-1')).rejects.toThrow(/migration import read failed/)
+    const unreadFirstPage = createRecordingSupabase([armed, timeout])
+    await expect(fetchMigrationCoverageEnd(unreadFirstPage.supabase, 'company-1')).rejects.toThrow(/migrated vouchers read failed/)
+  })
+
   it('a later page that cannot be read ends at the last voucher read, not at no end', async () => {
     // The first page proved imported books exist: a failed second read must
     // not switch the double-booking guard off by reading as no migration.
@@ -304,13 +314,6 @@ describe('fetchMigrationCoverageEnd', () => {
     await expect(fetchMigrationCoverageEnd(client as unknown as SupabaseClient, 'company-1')).resolves.toBeNull()
   })
 
-  it('a first page that cannot be read is no end, as before', async () => {
-    const { supabase: client } = createRecordingSupabase([
-      armed,
-      { data: null, error: { message: 'canceling statement due to statement timeout' } },
-    ])
-    await expect(fetchMigrationCoverageEnd(client, 'company-1')).resolves.toBeNull()
-  })
 })
 
 describe('preMigrationScanAccount', () => {

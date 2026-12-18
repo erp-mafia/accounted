@@ -1303,7 +1303,7 @@ export async function commitStornoOrCorrectionDraft(
   supabase: SupabaseClient,
   companyId: string,
   entryId: string,
-): Promise<{ error: { message: string; code?: string } | null }> {
+): Promise<{ error: { message: string; code?: string } | null; voucherNumber?: number }> {
   const actor = getActor()
   let overCeiling: UnattendedCommitLimitExceededError | null
   try {
@@ -1320,7 +1320,7 @@ export async function commitStornoOrCorrectionDraft(
     return { error }
   }
   if (overCeiling) return { error: overCeiling }
-  const { error } = await supabase.rpc('commit_journal_entry', {
+  const { data: committed, error } = await supabase.rpc('commit_journal_entry', {
     p_company_id: companyId,
     p_entry_id: entryId,
     p_commit_method: defaultCommitMethod(actor),
@@ -1338,7 +1338,10 @@ export async function commitStornoOrCorrectionDraft(
     })
     return { error }
   }
-  return { error: null }
+  // The number the RPC drew, for a stand-in when the posted entry cannot be
+  // read back (reloadCommittedSqlEntry).
+  const voucherNumber = (committed as { voucher_number: number }[] | null)?.[0]?.voucher_number
+  return { error: null, ...(voucherNumber ? { voucherNumber } : {}) }
 }
 
 /**
@@ -3878,9 +3881,10 @@ export async function reverseEntry(
   // user, key, OAuth client or cron job) in one transaction. The storno of
   // half of a month end's pair marks its half reversed in that transaction
   // too, so the compare-and-set below is its own.
-  const { error: postError } = monthEndHalf
+  const posted: { error: { message: string; code?: string } | null; voucherNumber?: number } = monthEndHalf
     ? await commitMonthEndHalfStorno(supabase, companyId, reversalEntry.id, options?.monthEndPairRepair === true)
     : await commitStornoOrCorrectionDraft(supabase, companyId, reversalEntry.id)
+  const postError = posted.error
 
   if (postError && monthEndHalf) {
     await cancelOrphanedEntry(supabase, companyId, userId, reversalEntry.id)
@@ -4059,7 +4063,12 @@ export async function reverseEntry(
     operation: 'reverse_entry',
     fetchOperation: 'fetch_committed_entry',
     what: 'storno',
-    standIn: { ...(reversalEntry as JournalEntry), status: 'posted', lines: lineInserts as unknown as JournalEntry['lines'] },
+    standIn: {
+      ...(reversalEntry as JournalEntry),
+      status: 'posted',
+      ...(posted.voucherNumber ? { voucher_number: posted.voucherNumber } : {}),
+      lines: lineInserts as unknown as JournalEntry['lines'],
+    },
   })
 
   await eventBus.emit({

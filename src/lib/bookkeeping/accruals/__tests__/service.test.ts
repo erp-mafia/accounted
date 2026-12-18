@@ -628,6 +628,27 @@ describe('createAccrualSchedule', () => {
     expect(mockCreateDraftEntry).not.toHaveBeenCalled()
   })
 
+  it('answers the created schedule when the catch-up cannot read the lock date, so a retry makes no second one', async () => {
+    const { supabase, enqueueMany } = createQueuedMockSupabase()
+    enqueueMany([
+      { data: makeSchedule() }, // schedule insert
+      { data: null }, // installments insert
+      { data: [makeInstallment()] }, // catch-up: due installments
+      { data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } }, // lock date
+    ])
+
+    const schedule = await createAccrualSchedule(
+      supabase as unknown as SupabaseClient,
+      COMPANY,
+      USER,
+      spec,
+      { originJournalEntryId: 'je-origin', postingFloorDate: '2026-01-15', today: '2026-01-20' },
+    )
+
+    expect(schedule.id).toBe('sched-1')
+    expect(mockCreateDraftEntry).not.toHaveBeenCalled()
+  })
+
   it('persists the spec dimensions bag on the schedule row', async () => {
     const { supabase, enqueueMany, findCall } = createQueuedMockSupabase()
     enqueueMany([
