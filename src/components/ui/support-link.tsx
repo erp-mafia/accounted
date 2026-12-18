@@ -9,6 +9,7 @@ import {
   ChevronRightIcon,
   DocumentTextIcon,
   EnvelopeIcon,
+  MinusIcon,
   PaperAirplaneIcon,
   PaperClipIcon,
   PlusIcon,
@@ -102,6 +103,14 @@ interface SupportLinkProps {
    */
   presentation?: 'dialog' | 'panel'
   /**
+   * The panel only: open but folded into the floating button
+   * (lib/support/dock.ts). It stays mounted, so the conversation and the view
+   * it was on are there when it unfolds, and is not drawn.
+   */
+  minimized?: boolean
+  /** The panel only: its minimize button. Without it the panel has none. */
+  onMinimize?: () => void
+  /**
    * The door opened the docked panel and no dialog of its own. For a door in
    * a menu, which stays open for a dialog mounted inside it and has no reason
    * to once the support is somewhere else.
@@ -153,6 +162,8 @@ export function SupportLink({
   onOpenChange,
   assistant = true,
   presentation = 'dialog',
+  minimized = false,
+  onMinimize,
   onDocked,
 }: SupportLinkProps) {
   const t = useTranslations('support_link')
@@ -285,13 +296,22 @@ export function SupportLink({
   }, [open, bootstrap])
 
   // Keep the open thread fresh while the dialog is up, so a reply that lands
-  // during the conversation shows without a reload.
+  // during the conversation shows without a reload. Not while the panel is
+  // minimized: a reply read then would be marked read with nobody seeing it.
+  // Unfolded, the thread is read again at once.
   const viewingId = thread?.ticketId ?? null
+  const wasMinimizedRef = useRef(minimized)
   useEffect(() => {
-    if (!open || view !== 'thread' || !viewingId) return
+    const unfolded = wasMinimizedRef.current && !minimized
+    wasMinimizedRef.current = minimized
+    if (!open || minimized || view !== 'thread' || !viewingId) return
+    const now = unfolded ? setTimeout(() => void showTicket(viewingId, true), 0) : undefined
     const id = setInterval(() => void showTicket(viewingId, true), POLL_MS)
-    return () => clearInterval(id)
-  }, [open, view, viewingId, showTicket])
+    return () => {
+      clearTimeout(now)
+      clearInterval(id)
+    }
+  }, [open, minimized, view, viewingId, showTicket])
 
   useEffect(() => {
     const el = listRef.current
@@ -938,11 +958,14 @@ export function SupportLink({
           // veil of a modal dialog (z-50) and lifted over a page's bottom bar
           // the way the button is. From md up: a narrower screen has no room
           // beside the page, and the doors open the dialog there (dock.ts).
-          'fixed bottom-4 right-4 z-[45] hidden max-h-[min(720px,calc(100dvh-6rem))] w-[420px] grid-cols-[minmax(0,1fr)] gap-5 overflow-y-auto scrollbar-visible rounded-xl bg-popover px-5 pb-5 pt-5 text-popover-foreground shadow-float md:grid md:[body:has([data-page-bottom-bar])_&]:bottom-20',
+          // Minimized: still mounted, never drawn.
+          'fixed bottom-4 right-4 z-[45] hidden max-h-[min(720px,calc(100dvh-6rem))] w-[420px] grid-cols-[minmax(0,1fr)] gap-5 overflow-y-auto scrollbar-visible rounded-xl bg-popover px-5 pb-5 pt-5 text-popover-foreground shadow-float md:[body:has([data-page-bottom-bar])_&]:bottom-20',
+          !minimized && 'md:grid',
           POPOVER_ENTER_UP_CLASS,
         )}
       >
-        <DialogHeader>
+        {/* pr-16 keeps the title clear of both corner buttons. */}
+        <DialogHeader className={onMinimize ? 'pr-16' : undefined}>
           <h2 id={titleId} data-ph-unmask="" className={DIALOG_TITLE_CLASS}>
             {t('dialog_title')}
           </h2>
@@ -951,17 +974,33 @@ export function SupportLink({
           </p>
         </DialogHeader>
         {views}
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          aria-label={tCommon('close')}
-          data-attr="support-panel-close"
-          className="absolute right-3 top-4 text-muted-foreground"
-          onClick={() => handleOpenChange(false)}
-        >
-          <XMarkIcon className="h-4 w-4" />
-        </Button>
+        <div className="absolute right-3 top-4 flex items-center gap-0.5">
+          {onMinimize && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              aria-label={t('minimize')}
+              title={t('minimize')}
+              data-attr="support-panel-minimize"
+              className="text-muted-foreground"
+              onClick={onMinimize}
+            >
+              <MinusIcon className="h-4 w-4" />
+            </Button>
+          )}
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            aria-label={tCommon('close')}
+            data-attr="support-panel-close"
+            className="text-muted-foreground"
+            onClick={() => handleOpenChange(false)}
+          >
+            <XMarkIcon className="h-4 w-4" />
+          </Button>
+        </div>
       </div>
     )
   }

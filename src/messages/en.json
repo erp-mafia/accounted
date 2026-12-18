@@ -10883,6 +10883,7 @@
     "ask_disclaimer": "Answers are written by AI and can be wrong. The AI assistant only reads and changes nothing in your books.",
     "ask_fab": "Ask support",
     "ask_fab_hide": "Hide the button",
+    "minimize": "Minimize",
     "ask_fab_hidden_title": "The button is hidden",
     "ask_fab_hidden_description": "You find support in the menu under your name. Turn the button back on under Settings, Your account.",
     "ask_good_answer": "Good answer",
