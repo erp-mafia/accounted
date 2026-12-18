@@ -1,4 +1,4 @@
-import { analyticsLoadFailed, analyticsReady, isAnalyticsActive, loadedAnalytics } from '@/lib/analytics/client'
+import { analyticsLoadFailed, analyticsLoadedAt, analyticsReady, isAnalyticsActive, loadedAnalytics } from '@/lib/analytics/client'
 import { isAnalyticsEnabled } from '@/lib/analytics/enabled'
 
 /**
@@ -171,6 +171,9 @@ const READY_POLL_MS = 100
  * READY_TIMEOUT_MS for Support counts from when it has loaded: a slow
  * download must not eat the time the remote config and the conversations
  * bundle need. A failed load answers false at once, as no PostHog does.
+ * Counted from the load and not from the call, a page where Support never
+ * came up answers false at once on every later call: each open of the
+ * dialog used to wait the whole timeout again before it showed anything.
  */
 export async function whenConversationsReady({
   timeoutMs = READY_TIMEOUT_MS,
@@ -180,20 +183,16 @@ export async function whenConversationsReady({
   if (conversationsAvailable()) return true
   if (!isAnalyticsEnabled()) return false
   const startedAt = Date.now()
-  // When the Support timeout starts: at the call, and again once the SDK has
-  // loaded, so its download does not count against Support.
-  let clockFrom = startedAt
-  let sdkLoaded = loadedAnalytics() !== null
+  // When the Support timeout starts: when the SDK loaded, or at the call
+  // while it has not, so its download does not count against Support.
+  const timedOut = (now: number) => now - (analyticsLoadedAt() ?? startedAt) >= timeoutMs
+  if (timedOut(startedAt)) return false
   for (;;) {
     await new Promise((resolve) => setTimeout(resolve, pollMs))
     if (conversationsAvailable()) return true
     if (analyticsLoadFailed()) return false
     const now = Date.now()
-    if (!sdkLoaded && loadedAnalytics() !== null) {
-      sdkLoaded = true
-      clockFrom = now
-    }
-    if (now - clockFrom >= timeoutMs) return false
+    if (timedOut(now)) return false
     if (!isAnalyticsActive() && now - startedAt >= startGraceMs) return false
   }
 }
