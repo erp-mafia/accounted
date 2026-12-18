@@ -52,12 +52,13 @@ import {
   planPartialCredit,
   quantityLeftToCredit,
   readEarlierCreditNotes,
+  sameQuantity,
   unfinishedPartialCredit,
   type EarlierCreditNote,
   type PartialCreditLine,
   type PartialCreditUnsupportedReason,
 } from '@/lib/invoices/partial-credit'
-import { isActiveCreditNote } from '@/lib/bookkeeping/invoice-open-amount'
+import { creditsCoverInvoice, isActiveCreditNote } from '@/lib/bookkeeping/invoice-open-amount'
 import { RowNumberInput } from '@/components/invoices/RowNumberInput'
 import { rowNumberText } from '@/lib/invoices/editor/row-number'
 import { creditBooksOriginalFirst, creditNoteNeedsJournalEntry } from '@/lib/bookkeeping/booking-mode'
@@ -279,8 +280,9 @@ export function CreditNoteEditor({ invoiceId }: { invoiceId: string }) {
     invoice && companySettings ? unfinishedPartialCredit(invoice, earlierCreditNotes, { journalEntryRequired: books }) : null
   const unfinishedLines = new Map((unfinished ? partialCreditNoteLines(unfinished) : []).map((line) => [line.line_id, line.quantity]))
   // Part of it credited already, and no more part can be: the create route
-  // refuses a full credit then too, so nothing can be credited here.
-  const partlyCredited = activeCreditNotes.some((note) => partialCreditNoteLines(note).length > 0)
+  // refuses a full credit then too (its rule: credit notes that do not cover
+  // the invoice, linked to rows or not), so nothing can be credited here.
+  const partlyCredited = !!invoice && activeCreditNotes.length > 0 && !creditsCoverInvoice(invoice, activeCreditNotes)
   const nothingMore = !unfinished && partlyCredited && !!partialBlock
   const productItems = (invoice?.items ?? []).filter((item) => item.line_type !== 'text')
   const quantityOf = (item: InvoiceItem): number =>
@@ -289,7 +291,7 @@ export function CreditNoteEditor({ invoiceId }: { invoiceId: string }) {
   // Every row whole and nothing credited before: the whole invoice, as the
   // page always credited it (KR-<number>, its öresavrundning mirrored).
   const wholeInvoice =
-    activeCreditNotes.length === 0 && productItems.every((item) => quantityOf(item) === Number(item.quantity))
+    activeCreditNotes.length === 0 && productItems.every((item) => sameQuantity(quantityOf(item), Number(item.quantity)))
   const partial = !!unfinished || (partialAllowed && !wholeInvoice)
   const chosenLines: PartialCreditLine[] = productItems
     .filter((item) => quantityOf(item) > 0)

@@ -124,13 +124,20 @@ export type PartialCreditPlan =
     }
   | ({ ok: false } & PartialCreditUnsupported)
 
-/** Quantities are numeric, not money: compared within a billionth. */
-const QUANTITY_EPSILON = 1e-9
-
 const num = (value: number | string | null | undefined): number => Number(value ?? 0) || 0
 const isTextRow = (row: { line_type?: string | null }): boolean => row.line_type === 'text'
 /** A quantity as an answer prints it: six decimals, no float noise. */
 const shownQuantity = (value: number): number => Math.round(value * 1e6) / 1e6 + 0
+
+/**
+ * Whether two quantities are the same quantity: quantities are numeric, not
+ * money, and two that print the same (shownQuantity) are one. A quantity the
+ * page or an answer printed is then the quantity it was read from, also on a
+ * row stored with more than six decimals.
+ */
+export function sameQuantity(a: number, b: number): boolean {
+  return shownQuantity(a) === shownQuantity(b)
+}
 
 const unsupported = (reason: PartialCreditUnsupportedReason): PartialCreditUnsupported => ({
   code: 'INVOICE_CREDIT_PARTIAL_NOT_SUPPORTED',
@@ -301,7 +308,7 @@ export function planPartialCredit(
 
     const credited = before.get(item.id) ?? { quantity: 0, net: 0, vat: 0 }
     const remaining = num(item.quantity) - credited.quantity
-    if (line.quantity > remaining + QUANTITY_EPSILON) {
+    if (!sameQuantity(line.quantity, remaining) && line.quantity > remaining) {
       return {
         ok: false,
         code: 'INVOICE_CREDIT_QUANTITY_EXCEEDS_REMAINING',
@@ -310,7 +317,7 @@ export function planPartialCredit(
     }
     // The whole quantity left takes what is left of the row; any other
     // quantity is a row of its own, net and VAT by the invoice row rules.
-    const whole = Math.abs(remaining - line.quantity) <= QUANTITY_EPSILON
+    const whole = sameQuantity(remaining, line.quantity)
     const net = whole
       ? roundOre(num(item.line_total) - credited.net)
       : computeLineNet(line.quantity, num(item.unit_price), item.discount_percent)
@@ -372,7 +379,7 @@ export function asksForSameCredit(note: EarlierCreditNote, lines: readonly Parti
   const byRow = new Map(credited.map((line) => [line.line_id, line.quantity]))
   return lines.every((line) => {
     const quantity = byRow.get(line.line_id)
-    return quantity !== undefined && Math.abs(quantity - line.quantity) <= QUANTITY_EPSILON
+    return quantity !== undefined && sameQuantity(quantity, line.quantity)
   })
 }
 

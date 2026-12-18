@@ -43,6 +43,7 @@ import {
   partialCreditOriginalRefusal,
   planPartialCredit,
   quantityLeftToCredit,
+  sameQuantity,
   type EarlierCreditNote,
 } from '../partial-credit'
 import type { Invoice, InvoiceItem } from '@/types'
@@ -780,6 +781,30 @@ describe('what each row has left to credit', () => {
     expect(quantityLeftToCredit(WORK, credited)).toBe(6.5)
     expect(quantityLeftToCredit(PARTS, credited)).toBe(0)
     expect(quantityLeftToCredit(WORK, creditedByRow([]))).toBe(10)
+  })
+
+  it('on a row stored with more than six decimals, the quantity left as shown is the whole row', () => {
+    // 1,2345678 h at 30 000: 37 037,03 + 9 259,26. The page shows 1,234568.
+    const long = row('item-long', { quantity: 1.2345678, unit_price: 30000, line_total: 37037.03, vat_amount: 9259.26 })
+    const original = { ...ORIGINAL, items: [WORK, long] }
+    const shown = quantityLeftToCredit(long, creditedByRow([]))
+    expect(shown).toBe(1.234568)
+    expect(sameQuantity(shown, 1.2345678)).toBe(true)
+    expect(sameQuantity(1.234567, 1.2345678)).toBe(false)
+    expect(planPartialCredit(original, [{ line_id: 'item-long', quantity: shown }], [])).toMatchObject({
+      ok: true,
+      subtotal: 37037.03,
+      vatAmount: 9259.26,
+    })
+    expect(
+      planPartialCredit(original, [{ line_id: 'item-work', quantity: 2 }, { line_id: 'item-long', quantity: shown }], []),
+    ).toMatchObject({ ok: true, subtotal: 39037.03, vatAmount: 9759.26 })
+    expect(planPartialCredit(original, [{ line_id: 'item-long', quantity: 1.234569 }], [])).toEqual({
+      ok: false,
+      code: 'INVOICE_CREDIT_QUANTITY_EXCEEDS_REMAINING',
+      details: { line_id: 'item-long', requested: 1.234569, remaining: 1.234568 },
+    })
+    expect(planPartialCredit(original, [{ line_id: 'item-long', quantity: 1.2 }], [])).toMatchObject({ ok: true, subtotal: 36000 })
   })
 
   it('a credit note without row links (a full credit) leaves nothing to credit by row', () => {
