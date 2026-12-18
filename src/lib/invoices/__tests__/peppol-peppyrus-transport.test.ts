@@ -96,7 +96,7 @@ describe('Peppyrus Transport', () => {
         'https://api.peppyrus.be/v1/messages',
         expect.objectContaining({
           method: 'POST',
-          body: expect.stringContaining('"document_type":"INVOICE"')
+          body: expect.stringContaining(`"documentType":"${PEPPOL_BIS_BILLING_INVOICE_DOCUMENT_TYPE_ID}"`)
         })
       )
       expect(mockFetch).toHaveBeenCalledWith(
@@ -159,7 +159,7 @@ describe('Peppyrus Transport', () => {
     it('fetches and decodes the document', async () => {
       const base64Xml = Buffer.from('<xml/>').toString('base64')
       const mockFetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({
-        document: base64Xml
+        fileContent: base64Xml
       }), { status: 200 }))
       vi.stubGlobal('fetch', mockFetch)
 

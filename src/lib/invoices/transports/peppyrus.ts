@@ -4,6 +4,8 @@ import {
   type PeppolInboundMessage,
   type PeppolParticipant,
   type PeppolRecipientLookup,
+  type PeppolRecipientRegistration,
+  type PeppolRecipientRegistrationInput,
   type PeppolSubmission,
   type PeppolSubmissionReceipt,
   type PeppolTransport,
@@ -51,7 +53,7 @@ export function createPeppyrusTransport(config: PeppyrusConfig): PeppolTransport
     const response = await fetch(url, {
       ...options,
       headers: {
-        'Authorization': apiKey,
+        'X-Api-Key': apiKey,
         'Content-Type': 'application/json',
         'Accept': 'application/json',
         ...options.headers,
@@ -80,17 +82,18 @@ export function createPeppyrusTransport(config: PeppyrusConfig): PeppolTransport
 
     async lookupRecipient(participant: PeppolParticipant): Promise<PeppolRecipientLookup> {
       try {
-        // GET /peppol/lookup/{scheme}/{id}
-        const data = await request(`/peppol/lookup/${participant.scheme}/${participant.identifier}`)
+        // GET /peppol/lookup/{participant_id}
+        // The participant_id is scheme:identifier, e.g. 0088:12345678
+        const participantId = encodeURIComponent(`${participant.scheme}:${participant.identifier}`)
+        const data = await request(`/peppol/lookup/${participantId}`)
         
-        // Based on common patterns and Java client hints. 
-        // reachable: true if the lookup succeeded.
         return {
           reachable: true,
           participant,
-          capabilities: (data.document_types || []).map((dt: any) => ({
-            documentTypeId: dt.document_type_id || dt.documentTypeId,
-            processId: dt.process_id || dt.processId,
+          capabilities: (data.services || []).map((s: any) => ({
+            // Remove the scheme prefix (e.g. "busdox-docid-qns::") if present
+            documentTypeId: (s.document_type || '').replace(/^[^:]+::/, ''),
+            processId: (s.process_id || '').replace(/^[^:]+::/, ''),
           })),
           checkedAt: new Date().toISOString(),
         }
@@ -108,15 +111,12 @@ export function createPeppyrusTransport(config: PeppyrusConfig): PeppolTransport
     },
 
     async submit(submission: PeppolSubmission): Promise<PeppolSubmissionReceipt> {
-      // Map Accounted document type ID to Peppyrus document_type
-      const isCreditNote = submission.documentTypeId.toLowerCase().includes('creditnote')
-      const documentType = isCreditNote ? 'CREDIT_NOTE' : 'INVOICE'
-      
       const body = {
         sender: `${submission.sender.scheme}:${submission.sender.identifier}`,
-        receiver: `${submission.recipient.scheme}:${submission.recipient.identifier}`,
-        document_type: documentType,
-        document: Buffer.from(submission.document).toString('base64'),
+        recipient: `${submission.recipient.scheme}:${submission.recipient.identifier}`,
+        documentType: submission.documentTypeId,
+        processType: submission.processId,
+        fileContent: Buffer.from(submission.document).toString('base64'),
       }
 
       const data = await request('/messages', {
@@ -124,12 +124,35 @@ export function createPeppyrusTransport(config: PeppyrusConfig): PeppolTransport
         body: JSON.stringify(body),
       })
 
+      // Confirm the message immediately if it's sent successfully
+      if (data.id) {
+        await request(`/messages/${data.id}/confirm`, { method: 'POST' }).catch(() => {})
+      }
+
       return {
         provider: PEPPYRUS_PROVIDER,
         providerSubmissionId: String(data.id),
         idempotencyKey: submission.idempotencyKey,
         tenantReference: submission.tenantReference,
         acceptedAt: new Date().toISOString(),
+      }
+    },
+
+    async registerRecipient(input: PeppolRecipientRegistrationInput): Promise<PeppolRecipientRegistration> {
+      const { participant } = input
+      await request('/organization/peppol/participants', {
+        method: 'POST',
+        body: JSON.stringify({
+          identifier_scheme: participant.scheme,
+          identifier: participant.identifier,
+        }),
+      })
+
+      return {
+        status: 'registered',
+        participant,
+        providerAccountReference: null,
+        raw: {},
       }
     },
 
@@ -151,19 +174,21 @@ export function createPeppyrusTransport(config: PeppyrusConfig): PeppolTransport
       const data = await request(`/messages?${params.toString()}`)
       
       // Mappers for inbound documents
-      return (data.data || []).map((msg: any) => ({
+      // We need to fetch each message detail to get the XML/UBL content for payload
+      const items = data.items || data.data || []
+      return items.map((msg: any) => ({
         provider: PEPPYRUS_PROVIDER,
         providerDocumentId: String(msg.id),
-        documentType: msg.document_type === 'CREDIT_NOTE' ? 'CreditNote' : 'Invoice',
-        payload: msg.payload || {}, 
-        receivedAt: msg.created_at || null,
+        documentType: (msg.document_type || '').toLowerCase().includes('creditnote') ? 'CreditNote' : 'Invoice',
+        payload: {}, // Payload mapping requires XML parsing, handled by the caller or later
+        receivedAt: msg.created_at || new Date().toISOString(),
       }))
     },
     
     async fetchInboundDocumentXml(providerDocumentId: string): Promise<string | null> {
       const data = await request(`/messages/${providerDocumentId}`)
-      if (data && data.document) {
-        return Buffer.from(data.document, 'base64').toString('utf-8')
+      if (data && data.fileContent) {
+        return Buffer.from(data.fileContent, 'base64').toString('utf-8')
       }
       return null
     }
