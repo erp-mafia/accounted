@@ -1271,6 +1271,23 @@ describe('correctEntry', () => {
     expect(commitStornoOrCorrectionDraft).not.toHaveBeenCalled()
   })
 
+  it('stops on a failed chart read: no account is seeded and no storno is written', async () => {
+    results = [
+      { data: originalEntry, error: null }, // 0: fetch original
+      { data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } }, // 1: accounts
+    ]
+    mockBackfill.mockResolvedValue([])
+
+    const supabase = makeClient()
+    await expect(
+      correctEntry(supabase as never, 'company-1', 'user-1', 'orig-1', correctedLines)
+    ).rejects.toBeInstanceOf(BookkeepingDatabaseError)
+
+    expect(mockBackfill).not.toHaveBeenCalled()
+    expect(inserts.filter((i) => i.table === 'journal_entries')).toHaveLength(0)
+    expect(commitStornoOrCorrectionDraft).not.toHaveBeenCalled()
+  })
+
   it('seeds a standard BAS account missing from the chart and proceeds', async () => {
     const reversalEntry = makeJournalEntry({ id: 'reversal-1', reverses_id: 'orig-1' })
     const correctedEntry = makeJournalEntry({ id: 'corrected-1', correction_of_id: 'orig-1' })

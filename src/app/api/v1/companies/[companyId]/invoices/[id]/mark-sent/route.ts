@@ -414,6 +414,7 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
     const journalEntryId = issued.journalEntryId
 
     // The response is the row as stored (number, status, frozen payee).
+    // read-error-ignored: the invoice is already issued and booked; a failed refetch answers with the row the route holds, and an error would invite a second issue
     const { data: stored } = await ctx.supabase
       .from('invoices')
       .select(INVOICE_MARK_SENT_RESPONSE_COLUMNS)

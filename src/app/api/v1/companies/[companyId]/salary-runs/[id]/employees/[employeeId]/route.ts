@@ -177,12 +177,15 @@ export const GET = withApiV1<{ params: Promise<{ companyId: string; id: string; 
     if (!data) {
       // Distinguish "run missing" from "employee not in run" so agents get an
       // actionable 404 body either way.
-      const { data: run } = await ctx.supabase
+      const { data: run, error: runError } = await ctx.supabase
         .from('salary_runs')
         .select('id')
         .eq('company_id', ctx.companyId!)
         .eq('id', runParse.data)
         .maybeSingle()
+      if (runError) {
+        return v1ErrorResponse(runError, ctx.log, { requestId: ctx.requestId })
+      }
       if (!run) {
         return v1ErrorResponseFromCode('SALARY_RUN_NOT_FOUND', ctx.log, { requestId: ctx.requestId })
       }

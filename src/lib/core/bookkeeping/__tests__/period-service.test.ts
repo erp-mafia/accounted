@@ -1104,6 +1104,17 @@ describe('findNextPeriod', () => {
     expect(result).toBeNull()
   })
 
+  it.each([
+    ['the chained lookup', [{ data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } }]],
+    ['the date lookup', [{ data: null, error: null }, { data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } }]],
+  ])('throws when %s fails, instead of answering that no next period exists', async (_name, failing) => {
+    const current = makeFiscalPeriod({ id: 'fp-2024', period_start: '2024-01-01', period_end: '2024-12-31' })
+    results = [{ data: current, error: null }, ...failing]
+
+    const supabase = makeClient()
+    await expect(findNextPeriod(supabase as never, 'company-1', 'fp-2024')).rejects.toMatchObject({ code: '57014' })
+  })
+
   it('returns null when current period not found', async () => {
     results = [{ data: null, error: { message: 'not found' } }]
 

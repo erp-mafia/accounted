@@ -591,12 +591,17 @@ export async function correctEntry(
   // deactivated accounts fail fast with nothing written.
   const accountNumbers = [...new Set(correctedLines.map((l) => l.account_number))]
   const resolveActiveAccountIds = async (): Promise<Map<string, string>> => {
-    const { data: accounts } = await supabase
+    const { data: accounts, error: accountsError } = await supabase
       .from('chart_of_accounts')
       .select('id, account_number')
       .eq('company_id', companyId)
       .eq('is_active', true)
       .in('account_number', accountNumbers)
+    // A failed read is not a chart without these accounts: that would seed
+    // accounts and refuse the correction for the wrong reason.
+    if (accountsError) {
+      throw new BookkeepingDatabaseError('resolve_account_ids', accountsError.message, accountsError.code)
+    }
     const map = new Map<string, string>()
     for (const account of accounts || []) {
       map.set(account.account_number, account.id)
@@ -864,6 +869,7 @@ export async function correctEntry(
       // what an ambiguous CAS error that did land looks like. Then the chain is
       // complete (original reversed, reversal and replacement posted) and this
       // is a successful correction.
+      // read-error-ignored: a failed read falls into the refusal below, which invites no retry; after these writes a retryable error could post a second correction
       const { data: originalNow } = await supabase
         .from('journal_entries')
         .select('status, reversed_by_id')
@@ -924,12 +930,16 @@ export async function correctEntry(
   }
 
   // ===== Step 3: Fetch complete entries =====
+  // Both verifikat are posted by now: a stop on a failed read here would
+  // answer a correction that stands as failed and invite a second one.
+  // read-error-ignored: the correction is already posted; an error here would invite a retry that corrects twice
   const { data: finalReversal } = await supabase
     .from('journal_entries')
     .select('*, lines:journal_entry_lines(*)')
     .eq('id', reversalEntry.id)
     .single()
 
+  // read-error-ignored: the correction is already posted; an error here would invite a retry that corrects twice
   const { data: finalCorrected } = await supabase
     .from('journal_entries')
     .select('*, lines:journal_entry_lines(*)')

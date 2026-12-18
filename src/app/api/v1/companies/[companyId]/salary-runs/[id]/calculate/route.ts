@@ -176,6 +176,7 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
     //
     // Also surface F-skatt 'not_verified' employees as additional warnings,
     // mirroring the dashboard's internal /review step.
+    // read-error-ignored: only adds F-skatt warnings to the answer; the figures are already saved and decided nothing here
     const { data: runEmployees } = await ctx.supabase
       .from('salary_run_employees')
       .select('employee:employees(first_name, last_name, f_skatt_status)')
@@ -214,6 +215,7 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
       // Another calculation's save began on the draft after this one saved:
       // the run's figures are that one's, so this one is answered as taken
       // over (calculate again), not as a run that left draft.
+      // read-error-ignored: only picks which of two 409 refusals answers; the run is not advanced either way
       const { data: now } = await ctx.supabase
         .from('salary_runs')
         .select('status, save_token')

@@ -24,14 +24,18 @@ export const POST = withRouteContext<{ params: Promise<{ period: string }> }>(
   const periodYear = parseInt(periodMatch[1], 10)
   const periodMonth = parseInt(periodMatch[2], 10)
 
-  const { data: agi } = await supabase
+  const { data: agi, error: agiError } = await supabase
     .from('agi_declarations')
     .select('id')
     .eq('company_id', companyId)
     .eq('period_year', periodYear)
     .eq('period_month', periodMonth)
-    .single()
+    .maybeSingle()
 
+  // A failed read is not "no AGI for the period".
+  if (agiError) {
+    return NextResponse.json({ error: getUserErrorMessage(agiError) }, { status: 500 })
+  }
   if (!agi) {
     return NextResponse.json(
       { error: `Ingen AGI för perioden ${period}.` },

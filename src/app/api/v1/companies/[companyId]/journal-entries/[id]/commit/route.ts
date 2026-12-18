@@ -270,6 +270,7 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
         )
       }
       // Refetch the projection-only columns to keep the response shape tight.
+      // read-error-ignored: the verifikat is already posted; a failed refetch answers with the committed row, and an error would invite a second commit
       const { data } = await ctx.supabase
         .from('journal_entries')
         .select(JE_RESPONSE_COLUMNS)

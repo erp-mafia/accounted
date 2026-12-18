@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { eventBus } from '@/lib/events'
 import { createLogger } from '@/lib/logger'
+import { dbError } from '@/lib/errors/db-error'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { validatePeriodDuration } from '@/lib/bookkeeping/validate-period-duration'
 import { previousSystemEntries } from '@/lib/bookkeeping/imported-entries'
@@ -835,6 +836,7 @@ export async function insertFiscalYearAfter(
   // cannot match: it does not start the day after itself. Best-effort: the
   // period is created either way, and findNextPeriod no longer trusts a
   // non-adjacent link.
+  // read-error-ignored: the period is already created; a failed read only skips healing the chain, which findNextPeriod does not trust anyway
   const { data: mischained } = await supabase
     .from('fiscal_periods')
     .select('id')
@@ -886,12 +888,15 @@ export async function findNextPeriod(
     return null
   }
 
-  const { data: chained } = await supabase
+  // A failed read is not "no next period": the callers create one, or book
+  // opening balances, on that answer.
+  const { data: chained, error: chainedError } = await supabase
     .from('fiscal_periods')
     .select('*')
     .eq('company_id', companyId)
     .eq('previous_period_id', currentPeriodId)
     .maybeSingle()
+  if (chainedError) throw dbError(chainedError, 'next fiscal period: by chain')
 
   // UTC-only arithmetic: anchor the date string at UTC midnight, then
   // advance via setUTCDate. Using Date(string) + setDate/getDate causes an
@@ -921,12 +926,13 @@ export async function findNextPeriod(
     })
   }
 
-  const { data: byDate } = await supabase
+  const { data: byDate, error: byDateError } = await supabase
     .from('fiscal_periods')
     .select('*')
     .eq('company_id', companyId)
     .eq('period_start', expectedStartStr)
     .maybeSingle()
+  if (byDateError) throw dbError(byDateError, 'next fiscal period: by date')
 
   return (byDate as FiscalPeriod | null) ?? null
 }
