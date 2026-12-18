@@ -349,13 +349,13 @@ export function buildSupplierInvoicePaymentLines(
   } else if (exchangeRateDifference && exchangeRateDifference !== 0) {
     // Foreign currency with exchange rate difference
     const originalSekAmount = roundOre(paymentAmount)
-    // Exchange rate difference: paid less than booked is a gain (Cr 3960),
-    // more a loss (Dr 7960).
-    const fxLine = fxDifferenceLine(exchangeRateDifference)
-    // The bank leg is the residual of the two rounded lines, so the entry
-    // balances whatever precision the difference arrives with: rounding the
-    // bank amount on its own put an exact half öre on both sides of it.
-    const actualSekPaid = roundOre(originalSekAmount - (fxLine.credit_amount - fxLine.debit_amount))
+    // The bank leg is the stated payment, as the mark-paid preview shows it.
+    const actualSekPaid = roundOre(paymentAmount - exchangeRateDifference)
+    // The exchange rate difference is the residual of the two rounded legs,
+    // so the entry balances whatever precision the difference arrives with:
+    // rounding it on its own put an exact half öre on both sides of the bank
+    // leg. Paid less than booked is a gain (Cr 3960), more a loss (Dr 7960).
+    const fxSek = roundOre(originalSekAmount - actualSekPaid)
 
     // Debit: Clear leverantörsskulder at original booked SEK amount
     lines.push({
@@ -373,7 +373,7 @@ export function buildSupplierInvoicePaymentLines(
       line_description: desc,
     })
 
-    lines.push(fxLine)
+    if (fxSek !== 0) lines.push(fxDifferenceLine(fxSek))
   } else {
     // Standard SEK payment
     lines.push({
