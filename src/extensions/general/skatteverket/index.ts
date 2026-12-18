@@ -74,7 +74,7 @@ import {
   markConnectionRevoked,
   recordProbeResult,
 } from './lib/connection-store'
-import { errorResponseFromCode, extractBookkeepingDetails } from '@/lib/errors/get-structured-error'
+import { errorResponseFromCode, extractBookkeepingDetails, isTransientFailure } from '@/lib/errors/get-structured-error'
 import { toError } from '@/lib/errors/to-error'
 import { dbError } from '@/lib/errors/db-error'
 import { userFacingFailure } from '@/lib/errors/get-error-message'
@@ -4065,6 +4065,18 @@ function mapServiceError(
   const held = sieImportHold(err)
   if (held) {
     return { ok: false, code: 'SIE_IMPORT_UNFINISHED', http_status: held.httpStatus, recoverable: true, error: held.message_sv }
+  }
+  // A read of our own database that failed for a moment (a statement
+  // timeout, a dropped connection): nothing is filed before the BankID
+  // signature, as for Skatteverket's own 503 above, so the operation is kept
+  // and approved again instead of consumed.
+  if (isTransientFailure(err, err instanceof Error ? err.message : String(err))) {
+    const transient = getErrorEntry('TRANSIENT_ERROR')!
+    log.warn(`a transient failure stopped the ${declaration} submit`, {
+      companyId,
+      error: err instanceof Error ? err.message : String(err),
+    })
+    return { ok: false, code: 'TRANSIENT_ERROR', http_status: transient.httpStatus, recoverable: true, error: transient.message_sv }
   }
   // The thrown text is for the log, and this is its only record: the approver
   // (a person in the app, or an agent) reads a sentence.
