@@ -60,7 +60,7 @@ const { loadRegisterParties } = await import('@/lib/bolaget/people')
 const { loadPayrollCashPay } = await import('@/lib/bolaget/owner-tax/payroll')
 const { loadK10Year, k10PdfBlockedReason } = await import('@/lib/bolaget/owner-tax/k10')
 const { generateK10SruFile } = await import('@/lib/bolaget/owner-tax/k10-sru')
-const { payoutsAwaitingRecipients, dividendPayoutCandidates, payDividend, loadDividend, loadDividends } = await import('@/lib/bolaget/capital/dividends')
+const { payoutsAwaitingRecipients, payoutsNotCountedAsReceived, dividendPayoutCandidates, payDividend, loadDividend, loadDividends } = await import('@/lib/bolaget/capital/dividends')
 const { GET: getK10Pdf } = await import('../k10/[year]/owners/[partyId]/pdf/route')
 
 const COMPANY = '00000000-0000-4000-8000-00000000c001'
@@ -259,6 +259,26 @@ describe('two dividends in the register paid from the same bank account', () => 
     expect((await payoutsAwaitingRecipients(ctx.supabase, COMPANY, 2026, await loadDividends(ctx.supabase, COMPANY))).map((p) => p.journal_entry_id)).toEqual(['je-a'])
     const view = await loadK10Year(ctx as never, 2026)
     expect(view.unlinked_dividend_payouts.map((p) => p.journal_entry_id)).toEqual(['je-a', 'je-c'])
+    expect((await pdf()).status).toBe(409)
+  })
+})
+
+describe('a dividend of an earlier year paid with two transfers', () => {
+  it('a payout of the whole amount in a later year, which the matching gives that dividend, still blocks that year\'s K10', async () => {
+    Object.assign(dividend, { decided_on: '2025-05-01', record_date: '2025-05-01', payment_date: '2025-05-15', created_at: '2025-05-01T10:00:00Z' })
+    ledger = [
+      entry('je-dec', 1, '2025-05-01', 'Utdelningsbeslut', [['2098', 20_000, 0], ['2898', 0, 20_000]]),
+      PAYOUT('je-p1', 2, '2025-05-20', 10_000),
+      PAYOUT('je-p2', 3, '2025-06-20', 10_000),
+      // A dividend booked by hand outside the register, and its payout.
+      entry('je-hand', 4, '2026-05-01', 'Utdelning', [['2098', 20_000, 0], ['2898', 0, 20_000]]),
+      PAYOUT('je-whole', 5, '2026-05-20', 20_000),
+    ]
+    const all = await loadDividends(ctx.supabase, COMPANY)
+    expect(await payoutsNotCountedAsReceived(ctx.supabase, COMPANY, 2025, all)).toEqual([])
+    const view = await loadK10Year(ctx as never, 2026)
+    expect(view.owners.map((o) => o.dividend_received)).toEqual([0, 0])
+    expect(view.unlinked_dividend_payouts.map((p) => p.journal_entry_id)).toEqual(['je-whole'])
     expect((await pdf()).status).toBe(409)
   })
 })

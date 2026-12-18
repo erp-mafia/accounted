@@ -50,7 +50,7 @@
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import { roundOre } from '@/lib/money'
 import { loadContributions } from '../capital/contributions'
-import { loadDistributions, loadDividends, payoutsNotCountedAsReceived, type LedgerPayout } from '../capital/dividends'
+import { countedAsReceivedIn, loadDistributions, loadDividends, payoutsNotCountedAsReceived, type LedgerPayout } from '../capital/dividends'
 import { deriveFamansforetag } from '../capital/famans'
 import { loadKu31Settings } from '../capital/ku31'
 import { loadRegisteredRepayments, registeredRepaymentSv } from '../capital/repayment-reporting'
@@ -244,14 +244,14 @@ export async function loadK10Year(ctx: OperationContext, year: number): Promise<
     loadPayrollCashPay(ctx.supabase, ctx.companyId, year - 1),
     loadContributions(ctx),
     loadKu31Settings(ctx, year),
-    // The 2898 payouts no booked dividend accounts for, matched as KU31 matches them: a dividend
-    // paid with a transfer to each holder is no unlinked money, one only decided is.
+    // The 2898 payouts no dividend counted this year accounts for, matched as KU31 matches them:
+    // a dividend paid with a transfer to each holder is no unlinked money, one only decided is.
     dividendsRead.then((all) => payoutsNotCountedAsReceived(ctx.supabase, ctx.companyId, year, all)),
     // A minskning för återbetalning registered in the year: not in the underlag yet (OWNER-08).
     loadRegisteredRepayments(ctx, year),
   ])
 
-  const ofYear = dividends.filter((d) => (d.status === 'booked' || d.status === 'paid') && Number(d.payment_date.slice(0, 4)) === year)
+  const ofYear = dividends.filter((d) => countedAsReceivedIn(d, year))
   const distributions = await loadDistributions(ctx.supabase, ctx.companyId, ofYear.map((d) => d.id))
   const received = new Map<string, number>()
   for (const list of distributions.values()) for (const row of list) received.set(row.party_id, roundOre((received.get(row.party_id) ?? 0) + row.amount))

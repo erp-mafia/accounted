@@ -1335,20 +1335,31 @@ async function matchLedgerPayouts<D extends MatchedDividend>(
 }
 
 /**
- * The 2898 payouts of a year whose recipients no booked dividend accounts
- * for: those KU31 waits on (payoutsAwaitingRecipients), and those the same
- * matching gives to a dividend only decided, never booked, which K10 and
- * KU31 count as 0 kr until it is. What holds the K10 underlag back.
+ * Whether K10 counts a dividend as received in an inkomstår: booked or paid,
+ * with its betalningsdag in the year. Any other dividend is 0 kr there.
+ */
+export function countedAsReceivedIn(dividend: Pick<DividendRow, 'status' | 'payment_date'>, year: number): boolean {
+  return (dividend.status === 'booked' || dividend.status === 'paid') && Number(dividend.payment_date.slice(0, 4)) === year
+}
+
+/**
+ * The 2898 payouts of a year whose recipients no dividend K10 counts that
+ * year accounts for: those KU31 waits on (payoutsAwaitingRecipients), and
+ * those the same matching gives to a dividend K10 does not count as received
+ * in the year (countedAsReceivedIn): one only decided, which is 0 kr until it
+ * is booked, or one whose betalningsdag is in another year, as when a payout
+ * of this year is matched to a dividend of an earlier one. What holds the
+ * K10 underlag back.
  */
 export async function payoutsNotCountedAsReceived(
   supabase: SupabaseClient,
   companyId: string,
   year: number,
-  dividends: ReadonlyArray<MatchedDividend>,
+  dividends: ReadonlyArray<MatchedDividend & Pick<DividendRow, 'payment_date'>>,
 ): Promise<LedgerPayout[]> {
   const from = `${year}-01-01`
   const { left, paying } = await matchLedgerPayouts(supabase, companyId, from, `${year}-12-31`, dividends)
-  const uncounted = paying.filter(({ dividend }) => dividend.status !== 'booked' && dividend.status !== 'paid').flatMap(({ payouts }) => payouts)
+  const uncounted = paying.filter(({ dividend }) => !countedAsReceivedIn(dividend, year)).flatMap(({ payouts }) => payouts)
   return [...left, ...uncounted]
     .filter((p) => p.entry_date >= from && p.account === DIVIDEND_LIABILITY_ACCOUNT)
     .sort((a, b) => a.entry_date.localeCompare(b.entry_date))
