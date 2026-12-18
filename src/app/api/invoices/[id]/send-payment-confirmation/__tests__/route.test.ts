@@ -316,7 +316,7 @@ describe('POST /api/invoices/[id]/send-payment-confirmation', () => {
     enqueue({ data: company, error: null })
     mockSendEmail.mockResolvedValue(result)
 
-    const { status, body } = await parseJsonResponse(await post())
+    const { status, body } = await parseJsonResponse<{ error: { code: string } }>(await post())
 
     expect(status).toBe(502)
     // "Could not be sent" would invite a second mail to a customer who may
@@ -331,7 +331,7 @@ describe('POST /api/invoices/[id]/send-payment-confirmation', () => {
     enqueue({ data: company, error: null })
     mockSendEmail.mockResolvedValue({ success: false, error: 'rejected', outcomeUnknown: false })
 
-    const { status, body } = await parseJsonResponse(await post())
+    const { status, body } = await parseJsonResponse<{ error: { code: string } }>(await post())
 
     expect(status).toBe(502)
     expect(body.error.code).toBe('INVOICE_SEND_PROVIDER_FAILED')
