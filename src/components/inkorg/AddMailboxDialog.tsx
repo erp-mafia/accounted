@@ -55,7 +55,9 @@ type AddressState =
   | { status: 'ready'; address: string; carriesName: boolean | null; previous: string[] }
   /** 404: no address provisioned yet, the one case where creating one retires nothing. */
   | { status: 'none' }
-  /** Any other answer: we do not know whether an address exists, so nothing may create one. */
+  /** The install receives no email (no inbound domain), so there is nothing to create. */
+  | { status: 'unconfigured' }
+  /** A failed or unexpected answer: we do not know whether an address exists, so nothing may create one. */
   | { status: 'failed' }
 
 /**
@@ -222,29 +224,30 @@ export function IntakeAddressRow({ Row = ListDoorRow, line }: { Row?: ComponentT
   const [renaming, setRenaming] = useState(false)
 
   const load = useCallback(async () => {
+    let next: AddressState = { status: 'failed' }
     try {
       const res = await fetch('/api/extensions/ext/invoice-inbox/inbox/address')
       if (res.ok) {
-        const json = (await res.json()) as {
-          data?: { address?: string; carries_company_name?: boolean | null; previous?: string[] | null }
+        const { data } = (await res.json()) as {
+          data?: { address?: string | null; configured?: boolean; carries_company_name?: boolean | null; previous?: string[] | null }
         }
-        const data = json.data
-        setState(
-          data?.address
-            ? {
-                status: 'ready',
-                address: data.address,
-                carriesName: data.carries_company_name ?? null,
-                previous: data.previous ?? [],
-              }
-            : { status: 'failed' },
-        )
-        return
+        if (data?.configured === false) {
+          next = { status: 'unconfigured' }
+        } else if (data?.address) {
+          next = {
+            status: 'ready',
+            address: data.address,
+            carriesName: data.carries_company_name ?? null,
+            previous: data.previous ?? [],
+          }
+        }
+      } else if (res.status === 404) {
+        next = { status: 'none' }
       }
-      setState(res.status === 404 ? { status: 'none' } : { status: 'failed' })
     } catch {
-      setState({ status: 'failed' })
+      next = { status: 'failed' }
     }
+    setState(next)
   }, [])
 
   useEffect(() => {
@@ -329,6 +332,9 @@ export function IntakeAddressRow({ Row = ListDoorRow, line }: { Row?: ComponentT
   }
   if (state.status === 'failed') {
     return <Row door="intake_email" status={<AttnLine>{t('address_load_failed')}</AttnLine>} />
+  }
+  if (state.status === 'unconfigured') {
+    return <Row door="intake_email" status={t('address_unconfigured')} />
   }
   if (state.status === 'none') {
     return (
