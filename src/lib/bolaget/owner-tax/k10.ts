@@ -50,11 +50,10 @@
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import { roundOre } from '@/lib/money'
 import { loadContributions } from '../capital/contributions'
-import { loadDistributions, loadDividends, payoutsAwaitingRecipients, type LedgerPayout } from '../capital/dividends'
+import { loadDistributions, loadDividends, payoutsNotCountedAsReceived, type LedgerPayout } from '../capital/dividends'
 import { deriveFamansforetag } from '../capital/famans'
 import { loadKu31Settings } from '../capital/ku31'
 import { loadRegisteredRepayments, registeredRepaymentSv } from '../capital/repayment-reporting'
-import { DIVIDEND_LIABILITY_ACCOUNT } from '../capital/types'
 import { loadRegisterParties } from '../people'
 import { loadShareRegisterData } from '../share-register'
 import { COST_BASIS_GAP_TEXT_SV, costBasisFromRegister, type CostBasisResult } from './cost-basis'
@@ -151,7 +150,7 @@ export interface K10YearView {
    */
   payroll_ledger: { salary_cost: number | null; group_shares: number | null }
   owners: K10OwnerView[]
-  /** Payouts on 2898 in the year that KU31 also lacks the recipients of (payoutsAwaitingRecipients): their recipients count 0 kr until they are recorded. */
+  /** Payouts on 2898 in the year that no booked dividend accounts for (payoutsNotCountedAsReceived): their recipients count 0 kr until they are recorded. */
   unlinked_dividend_payouts: LedgerPayout[]
   /** Company holders at the start of the year: no K10 for them. */
   company_holders: Array<{ party_id: string; name: string; shares: number }>
@@ -245,13 +244,9 @@ export async function loadK10Year(ctx: OperationContext, year: number): Promise<
     loadPayrollCashPay(ctx.supabase, ctx.companyId, year - 1),
     loadContributions(ctx),
     loadKu31Settings(ctx, year),
-    // The 2898 payouts KU31 waits on: a dividend paid with a transfer to each holder is no unlinked
-    // money. Only a dividend K10 counts as received (booked or paid) may pay them: one still only
-    // decided counts 0 kr here, so its payouts hold the PDF back as before (KU31 blocks on it itself).
-    dividendsRead.then(async (all) =>
-      (await payoutsAwaitingRecipients(ctx.supabase, ctx.companyId, year, all.filter((d) => d.status === 'booked' || d.status === 'paid')))
-        .filter((p) => p.account === DIVIDEND_LIABILITY_ACCOUNT),
-    ),
+    // The 2898 payouts no booked dividend accounts for, matched as KU31 matches them: a dividend
+    // paid with a transfer to each holder is no unlinked money, one only decided is.
+    dividendsRead.then((all) => payoutsNotCountedAsReceived(ctx.supabase, ctx.companyId, year, all)),
     // A minskning för återbetalning registered in the year: not in the underlag yet (OWNER-08).
     loadRegisteredRepayments(ctx, year),
   ])

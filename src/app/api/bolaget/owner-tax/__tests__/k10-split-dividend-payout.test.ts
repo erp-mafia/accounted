@@ -60,7 +60,7 @@ const { loadRegisterParties } = await import('@/lib/bolaget/people')
 const { loadPayrollCashPay } = await import('@/lib/bolaget/owner-tax/payroll')
 const { loadK10Year, k10PdfBlockedReason } = await import('@/lib/bolaget/owner-tax/k10')
 const { generateK10SruFile } = await import('@/lib/bolaget/owner-tax/k10-sru')
-const { payoutsAwaitingRecipients, dividendPayoutCandidates, payDividend, loadDividends } = await import('@/lib/bolaget/capital/dividends')
+const { payoutsAwaitingRecipients, dividendPayoutCandidates, payDividend, loadDividend, loadDividends } = await import('@/lib/bolaget/capital/dividends')
 const { GET: getK10Pdf } = await import('../k10/[year]/owners/[partyId]/pdf/route')
 
 const COMPANY = '00000000-0000-4000-8000-00000000c001'
@@ -120,22 +120,30 @@ function fakeFetchEntryLines(opts: { filterEntries: (q: unknown) => unknown; fil
 }
 
 let dividend: Record<string, unknown>
+/** Other dividends in the register beside the one under test. */
+let others: Array<Record<string, unknown>> = []
+/** The register as loadDividends reads it: the latest decision first. */
+const register = () => [dividend, ...others].sort((a, b) => String(b.decided_on).localeCompare(String(a.decided_on)))
 
 function dividendsTable(chain: Array<{ method: string; args: unknown[] }>) {
   if (chain.some((c) => c.method === 'update')) return { data: [{ id: DIV }] }
-  if (chain.some((c) => c.method === 'maybeSingle')) return { data: dividend }
+  if (chain.some((c) => c.method === 'maybeSingle')) {
+    const id = chain.find((c) => c.method === 'eq' && c.args[0] === 'id')?.args[1]
+    return { data: register().find((d) => d.id === id) ?? dividend }
+  }
   const or = chain.find((c) => c.method === 'or')?.args[0] as string | undefined
   if (or && or.includes('.eq.')) {
     const id = or.split(',')[0]!.split('.eq.')[1]
-    return { data: dividend.decision_entry_id === id || dividend.payout_entry_id === id ? [dividend] : [] }
+    return { data: register().filter((d) => d.decision_entry_id === id || d.payout_entry_id === id) }
   }
-  return { data: [dividend] }
+  return { data: register() }
 }
 
 let ctx: { supabase: never; companyId: string; userId: string; log: never }
 
 beforeEach(() => {
   vi.clearAllMocks()
+  others = []
   dividend = {
     id: DIV, company_id: COMPANY, decided_on: '2026-05-01', decided_by: 'arsstamma', decision_id: null, document_id: null, origin: 'register',
     share_class_ids: null, amount_per_share: 20, total_amount: '20000.00', record_date: '2026-05-01', record_date_basis: 'decision_date',
@@ -168,6 +176,15 @@ beforeEach(() => {
 const pdf = () => getK10Pdf(createMockRequest('/x', { method: 'GET' }), { params: Promise.resolve({ year: '2026', partyId: ANNA }) } as never)
 const DECISION = () => entry('je-dec', 1, '2026-05-01', 'Utdelningsbeslut', [['2098', 20_000, 0], ['2898', 0, 20_000]])
 const PAYOUT = (id: string, n: number, date: string, amount: number) => entry(id, n, date, 'Utbetald utdelning', [['2898', amount, 0], ['1930', 0, amount]])
+/** What the payout step offers to link for a dividend, read as the route reads it. */
+const candidatesOf = async (id: string) =>
+  (await dividendPayoutCandidates(ctx.supabase, COMPANY, (await loadDividend(ctx.supabase, COMPANY, id))!)).map((p) => p.journal_entry_id)
+const DIV2 = '00000000-0000-4000-8000-0000000d0002'
+/** A second dividend of 10 000 kr in the register, decided 2026-06-01. */
+const SECOND = (status: string) => ({
+  ...dividend, id: DIV2, decided_on: '2026-06-01', record_date: '2026-06-01', payment_date: '2026-06-10', total_amount: '10000.00', amount_per_share: 10,
+  status, decision_entry_id: status === 'decided' ? null : 'je-dec2', payout_entry_id: null, created_at: '2026-06-01T10:00:00Z',
+})
 
 describe('a 20 000 kr dividend paid with two 2898 payouts of 10 000 kr', () => {
   beforeEach(() => {
@@ -186,8 +203,7 @@ describe('a 20 000 kr dividend paid with two 2898 payouts of 10 000 kr', () => {
   })
 
   it('the payout step offers the two transfers and books no new payout of the whole dividend', async () => {
-    const candidates = await dividendPayoutCandidates(ctx.supabase, COMPANY, { decided_on: '2026-05-01', total_amount: 20_000 })
-    expect(candidates.map((p) => p.journal_entry_id)).toEqual(['je-p1', 'je-p2'])
+    expect(await candidatesOf(DIV)).toEqual(['je-p1', 'je-p2'])
     expect(await payDividend(ctx as never, { dividend_id: DIV, bank_account: '1930' } as never, { dryRun: true })).toMatchObject({
       ok: false,
       code: 'DIVIDEND_PAYOUT_ALREADY_BOOKED',
@@ -217,6 +233,34 @@ describe('a 20 000 kr dividend paid with two 2898 payouts of 10 000 kr', () => {
     expect(view.unlinked_dividend_payouts.map((p) => p.journal_entry_id)).toEqual(['je-p1', 'je-p2'])
     expect((await pdf()).status).toBe(409)
   })
+
+  it('a decision undone by hand on 2898 is never offered as the payout', async () => {
+    ledger = [
+      DECISION(),
+      entry('je-undo', 2, '2026-05-10', 'Rättelse av beslut', [['2898', 10_000, 0], ['2098', 0, 10_000]]),
+      PAYOUT('je-p1', 3, '2026-05-20', 10_000),
+    ]
+    expect(await candidatesOf(DIV)).toEqual([])
+  })
+})
+
+describe('two dividends in the register paid from the same bank account', () => {
+  it('the payout step offers each dividend only the transfers the matching gives it', async () => {
+    others = [SECOND('booked')]
+    ledger = [DECISION(), PAYOUT('je-p1', 2, '2026-05-20', 10_000), PAYOUT('je-p2', 3, '2026-06-10', 10_000), PAYOUT('je-p3', 4, '2026-06-20', 10_000)]
+    expect(await candidatesOf(DIV2)).toEqual(['je-p2'])
+    expect(await candidatesOf(DIV)).toEqual(['je-p1', 'je-p3'])
+  })
+
+  it('a transfer paying a dividend only decided is not counted toward a booked one: K10 waits as KU31 does', async () => {
+    others = [SECOND('decided')]
+    ledger = [DECISION(), PAYOUT('je-a', 2, '2026-05-20', 10_000), PAYOUT('je-c', 3, '2026-06-10', 10_000)]
+    // KU31 still lacks the recipients of the half paid on the booked dividend.
+    expect((await payoutsAwaitingRecipients(ctx.supabase, COMPANY, 2026, await loadDividends(ctx.supabase, COMPANY))).map((p) => p.journal_entry_id)).toEqual(['je-a'])
+    const view = await loadK10Year(ctx as never, 2026)
+    expect(view.unlinked_dividend_payouts.map((p) => p.journal_entry_id)).toEqual(['je-a', 'je-c'])
+    expect((await pdf()).status).toBe(409)
+  })
 })
 
 describe('one 2898 payout of the whole 20 000 kr', () => {
@@ -225,15 +269,15 @@ describe('one 2898 payout of the whole 20 000 kr', () => {
   })
 
   it('the payout step offers it, and K10 is produced before and after it is linked', async () => {
-    expect((await dividendPayoutCandidates(ctx.supabase, COMPANY, { decided_on: '2026-05-01', total_amount: 20_000 })).map((p) => p.journal_entry_id)).toEqual(['je-whole'])
+    expect(await candidatesOf(DIV)).toEqual(['je-whole'])
     expect((await pdf()).status).toBe(200)
     Object.assign(dividend, { status: 'paid', paid_on: '2026-05-20', payout_entry_id: 'je-whole' })
     expect((await pdf()).status).toBe(200)
   })
 
-  it('offers every payout of the whole amount to choose from', async () => {
+  it('offers the payout the matching gives it; a second one of the same amount waits for its recipients', async () => {
     ledger.push(PAYOUT('je-whole-2', 3, '2026-07-01', 20_000))
-    const candidates = await dividendPayoutCandidates(ctx.supabase, COMPANY, { decided_on: '2026-05-01', total_amount: 20_000 })
-    expect(candidates.map((p) => p.journal_entry_id)).toEqual(['je-whole', 'je-whole-2'])
+    expect(await candidatesOf(DIV)).toEqual(['je-whole'])
+    expect((await payoutsAwaitingRecipients(ctx.supabase, COMPANY, 2026, await loadDividends(ctx.supabase, COMPANY))).map((p) => p.journal_entry_id)).toEqual(['je-whole-2'])
   })
 })

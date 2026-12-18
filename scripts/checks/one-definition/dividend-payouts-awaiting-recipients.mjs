@@ -1,8 +1,8 @@
 export default {
   rule: 'dividend-payouts-awaiting-recipients',
-  says: 'A posted 2898 payout of a year still lacks its recipients unless a dividend in the register names it or pays it together with other transfers that add up to its amount: KU31 and K10 both get that answer from one reader.',
-  home: 'src/lib/bolaget/capital/dividends.ts: payoutsAwaitingRecipients',
-  why: 'K10 read the raw list of unlinked 2898 payouts while KU31 matched transfers that add up to a dividend, so a dividend paid with a transfer to each holder held back the K10 PDF and SRU file, and nothing let the payouts be linked.',
+  says: 'Which dividend in the register a posted 2898 payout pays, alone or with other transfers adding up to its amount, and so which payouts still lack recipients, is one matching: KU31, K10 and the payout step all read it.',
+  home: 'src/lib/bolaget/capital/dividends.ts: matchLedgerPayouts, read through payoutsAwaitingRecipients, payoutsNotCountedAsReceived and dividendPayoutCandidates',
+  why: 'K10 read the raw list of unlinked 2898 payouts and the payout step matched one payout of the whole amount, while KU31 matched transfers that add up to a dividend: a dividend paid with a transfer to each holder held back the K10 PDF and SRU file, and the payout step offered to pay it again.',
   match: [
     // The raw unlinked list read as "payouts without recipients".
     /\blistLedgerDividendPayouts\(/,
