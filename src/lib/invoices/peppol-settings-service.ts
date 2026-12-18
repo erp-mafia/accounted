@@ -26,8 +26,8 @@ import { getEmailService } from '@/lib/email/service'
 import {
   getPeppolAccess,
   getPeppolAccessSummary,
-  peppolIncludedInPlan,
   requestPeppolAccess,
+  summarizePeppolAccess,
   type PeppolAccessSummary,
 } from '@/lib/invoices/peppol-access'
 import { applyPeppolPlanRule, peppolAddonSatisfied, peppolCompanyPays } from '@/lib/invoices/peppol-plan-rule'
@@ -155,8 +155,8 @@ export function peppolAddonPrice(): PeppolAddonPrice {
 /** Whether a company without Peppol needs the add-on opened before it can have it. */
 async function addonRequired(service: SupabaseClient, companyId: string, access: PeppolAccessSummary): Promise<boolean> {
   if (access.status !== 'none' && access.status !== 'requested') return false
-  // A company with no row yet asks as a new company: Peppol is the add-on.
-  return !(await peppolAddonSatisfied(service, companyId, access.status === 'requested' && access.included_in_plan))
+  // A hosted company with no row yet asks as a new company: Peppol is the add-on.
+  return !(await peppolAddonSatisfied(service, companyId, access.included_in_plan))
 }
 
 /** Receiving status for the company: transport, access grant, eligibility and the registration row. */
@@ -437,7 +437,7 @@ export async function requestPeppolAccessForCompany(
       if (existing?.status === 'enabled') return { ok: false, code: 'PEPPOL_ACCESS_ALREADY_ENABLED' }
       if (existing?.status === 'disabled') return { ok: false, code: 'PEPPOL_ACCESS_DISABLED' }
       const pays = await peppolCompanyPays(service, companyId)
-      const addonOk = await peppolAddonSatisfied(service, companyId, existing?.status === 'requested' && peppolIncludedInPlan(existing))
+      const addonOk = await peppolAddonSatisfied(service, companyId, summarizePeppolAccess(existing, 0).included_in_plan)
       return {
         ok: true,
         dryRun: true,
