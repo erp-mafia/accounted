@@ -968,6 +968,18 @@ function readUpdate(data: Record<string, unknown>) {
   return { fields: Object.keys(changes), before, after }
 }
 
+// An inline rättelse of a posted verifikat's text or date stages the old and
+// new values side by side (correct_entry_metadata's dry run). They read as an
+// update's { from, to } pairs, so the approver sees what the approval
+// changes; a value it leaves alone is not listed.
+function metadataCorrectionAsChanges(data: Record<string, unknown>): Record<string, unknown> {
+  const { old_description, new_description, old_entry_date, new_entry_date, ...rest } = data
+  const changes: Record<string, { from: unknown; to: unknown }> = {}
+  if (new_entry_date !== old_entry_date) changes.voucher_date = { from: old_entry_date, to: new_entry_date }
+  if (new_description !== old_description) changes.voucher_description = { from: old_description, to: new_description }
+  return { ...rest, changes }
+}
+
 // Keys a staging tool adds about the change itself, beside the record it
 // stages (update_supplier's payment_details_changed): stated even when the
 // record's own fields are not.
@@ -1508,6 +1520,8 @@ export function OperationPreview({
         return <BulkBookPreview data={op.preview_data} />
       case 'correct_entry':
         return <CorrectEntryPreview data={op.preview_data} />
+      case 'correct_entry_metadata':
+        return <GenericPreview data={metadataCorrectionAsChanges(op.preview_data)} detail={detail} />
       case 'update_recurring_schedule':
         return <RecurringSchedulePreview data={op.preview_data} detail={detail} />
       case 'update_account':
