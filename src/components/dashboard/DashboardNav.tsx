@@ -398,17 +398,22 @@ export default function DashboardNav({ navGate, isSandbox = false, extensionNavI
 
   // Design convention 18: counts sit only where waiting work is the page's
   // point: Hem (the things it lists), Rutin (the agent's proposals) and
-  // Inkommande (the inbox). Every other page shows its own.
-  const badgeFor = (href: string): number | null =>
-    cockpitMode
+  // Inkommande (the inbox). Every other page shows its own. Where the
+  // decision inbox is switched on, Hem's number is on Inkorg, the list of it
+  // (its row is the one that needs the switch).
+  const needCountOn = (item: NavGateFlags): boolean => (navGate.decisionInboxEnabled ? !!item.requiresDecisionInbox : item.href === '/')
+  const badgeFor = (item: NavGateFlags): number | null => {
+    const href = item.href
+    return cockpitMode
       ? null
-      : href === '/' && needCount !== null && needCount > 0
+      : needCountOn(item) && needCount !== null && needCount > 0
         ? needCount
         : href === '/pending' && pendingOpsCount > 0
           ? pendingOpsCount
           : href === '/inkorg' && inboxCount > 0
             ? inboxCount
             : null
+  }
 
   /** A menu row can be opened here: its page is not gated off and is not still coming. */
   const rowOpens = (item: NavV3Item) => isItemEnabled(item.href) && !item.comingSoon
@@ -419,7 +424,7 @@ export default function DashboardNav({ navGate, isSandbox = false, extensionNavI
     icon: renderNavIcon(item, cn(NAV_ROW_ICON_CLASS, isActive(item.href) && 'text-strong')),
     active: isActive(item.href),
     enabled: rowOpens(item),
-    count: badgeFor(item.href),
+    count: badgeFor(item),
     tag: rowTag(item),
   })
   const rowGroups: AreaRowGroup[] = (shownArea?.groups ?? []).map((group, index) => ({
@@ -737,7 +742,7 @@ export default function DashboardNav({ navGate, isSandbox = false, extensionNavI
                         >
                           {renderNavIcon(item, cn('h-[18px] w-[18px] flex-shrink-0', active ? 'text-strong' : 'text-muted-foreground'))}
                           <span className="text-sm flex-1">{tNav(item.labelKey as never)}</span>
-                          <SheetRowEnd tag={rowTag(item)} badge={badgeFor(item.href)} />
+                          <SheetRowEnd tag={rowTag(item)} badge={badgeFor(item)} />
                         </PhoneNavRow>
                       )
                     })}
@@ -790,7 +795,7 @@ export default function DashboardNav({ navGate, isSandbox = false, extensionNavI
                                   className={sheetRowClass(enabled, active)}
                                 >
                                   <span className="text-sm flex-1">{tNav(item.labelKey as never)}</span>
-                                  <SheetRowEnd tag={rowTag(item)} badge={badgeFor(item.href)} />
+                                  <SheetRowEnd tag={rowTag(item)} badge={badgeFor(item)} />
                                 </PhoneNavRow>
                               )
                             })}

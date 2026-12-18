@@ -110,7 +110,8 @@ function OperationRows({ lines, t }: { lines: OperationLine[]; t: T }) {
   )
 }
 
-function QuestionBlock({
+/** One question as a block: what it rests on, why it is asked, its answers; once answered or closed, what was saved, with Ångra. */
+export function QuestionBlock({
   item,
   canWrite,
   t,
@@ -281,44 +282,14 @@ function QuestionBlock({
 }
 
 /**
- * The question list: each open question as a block with the records it rests
- * on, why it is asked and its answers. One press answers; the block then
- * shows what was saved, with Ångra. When no question waits, one line at the
- * top says so. The questions that had ended before the page was read follow
- * under one small label: a question that was answered as a quiet row with
- * its text, the answer as the person gave it, and one line per staged
- * operation linked to it; a question that was closed as settled as its text,
- * the line saying so, the note of its close, the records the close named and
- * the same operation lines. `initial` is null when the server could not read
- * the list.
+ * The writes on a question (answer, close as not known or not relevant,
+ * reopen), each through the question's own route: `patch` gets how its block
+ * looks afterwards, or why the write did not go through. The question list
+ * and the decision inbox's pane write through it.
  */
-export function QuestionList({ initial }: { initial: AppQuestion[] | null }) {
+export function useQuestionWrites(patch: (id: string, change: Partial<QuestionItem>) => void) {
   const t = useTranslations('questions')
   const locale = useLocale() === 'en' ? 'en' : 'sv'
-  const { canWrite } = useViewerLock()
-  const [items, setItems] = useState<QuestionItem[] | null>(() => (initial ? listItems(initial) : null))
-  const [loading, setLoading] = useState(false)
-
-  const patch = useCallback((id: string, change: Partial<QuestionItem>) => {
-    setItems((current) => current?.map((item) => (item.question.question_id === id ? { ...item, ...change } : item)) ?? null)
-  }, [])
-
-  const reload = useCallback(async () => {
-    setLoading(true)
-    try {
-      const res = await fetch('/api/questions')
-      if (!res.ok) {
-        notifySessionExpired(res)
-        return
-      }
-      const body = (await res.json()) as { data?: AppQuestion[] }
-      setItems(listItems(body.data ?? []))
-    } catch {
-      // The page keeps offering to read the list again.
-    } finally {
-      setLoading(false)
-    }
-  }, [])
 
   /** One write for a question: `done` reads the answer and says how the block looks afterwards. */
   const send = useCallback(
@@ -359,6 +330,49 @@ export function QuestionList({ initial }: { initial: AppQuestion[] | null }) {
     (item: QuestionItem) => void send(item, 'reopen', {}, t('undo_failed'), () => ({ ended: null })),
     [send, t],
   )
+  return { onAnswer, onClose, onUndo }
+}
+
+/**
+ * The question list: each open question as a block with the records it rests
+ * on, why it is asked and its answers. One press answers; the block then
+ * shows what was saved, with Ångra. When no question waits, one line at the
+ * top says so. The questions that had ended before the page was read follow
+ * under one small label: a question that was answered as a quiet row with
+ * its text, the answer as the person gave it, and one line per staged
+ * operation linked to it; a question that was closed as settled as its text,
+ * the line saying so, the note of its close, the records the close named and
+ * the same operation lines. `initial` is null when the server could not read
+ * the list.
+ */
+export function QuestionList({ initial }: { initial: AppQuestion[] | null }) {
+  const t = useTranslations('questions')
+  const { canWrite } = useViewerLock()
+  const [items, setItems] = useState<QuestionItem[] | null>(() => (initial ? listItems(initial) : null))
+  const [loading, setLoading] = useState(false)
+
+  const patch = useCallback((id: string, change: Partial<QuestionItem>) => {
+    setItems((current) => current?.map((item) => (item.question.question_id === id ? { ...item, ...change } : item)) ?? null)
+  }, [])
+
+  const reload = useCallback(async () => {
+    setLoading(true)
+    try {
+      const res = await fetch('/api/questions')
+      if (!res.ok) {
+        notifySessionExpired(res)
+        return
+      }
+      const body = (await res.json()) as { data?: AppQuestion[] }
+      setItems(listItems(body.data ?? []))
+    } catch {
+      // The page keeps offering to read the list again.
+    } finally {
+      setLoading(false)
+    }
+  }, [])
+
+  const { onAnswer, onClose, onUndo } = useQuestionWrites(patch)
 
   const sections = items ? questionSections(items) : null
   const blocks = (list: QuestionItem[]) => (

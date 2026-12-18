@@ -61,6 +61,12 @@ export interface NavGateContext {
   bolagetMoneyEnabled?: boolean
   /** The question list is switched on for the company (lib/env/company-questions-switch.ts). Absent reads as off. */
   companyQuestionsEnabled?: boolean
+  /**
+   * The Att göra area is Hem, Inkorg and Gjort (lib/env/att-gora-list-switch.ts
+   * isDecisionInboxEnabled): the decision inbox's row shows, and the rows it
+   * gathers hide. Absent reads as off.
+   */
+  decisionInboxEnabled?: boolean
   /** The agent picture is switched on for the company (lib/env/agent-picture-switch.ts): the Agenter area is then the picture and the rules, with Chatt by its own switch. Absent reads as off. */
   agentPictureEnabled?: boolean
   /** The MCP server extension is built in (ENABLED_EXTENSION_IDS): the Koppla en agent row. Absent reads as off. */
@@ -148,6 +154,11 @@ export function passesNavGates(item: NavGateFlags, ctx: NavGateContext): boolean
   if (item.requiresCommitments && !ctx.commitmentsEnabled) return false
   // The question list rolls out per company; outside the rollout its page 404s.
   if (item.requiresCompanyQuestions && !ctx.companyQuestionsEnabled) return false
+  // Inkorg gathers what Att bokföra, Att godkänna and Frågor listed: one row
+  // where it is switched on, those three everywhere else. Their pages keep
+  // their addresses.
+  if (item.requiresDecisionInbox && !ctx.decisionInboxEnabled) return false
+  if (item.hiddenWithDecisionInbox && ctx.decisionInboxEnabled) return false
   if (item.requiresMcpExtension && !ctx.mcpExtensionEnabled) return false
   // The Agenter page is hidden in production while it is finished.
   if (item.requiresAgents && !ctx.agentsEnabled) return false

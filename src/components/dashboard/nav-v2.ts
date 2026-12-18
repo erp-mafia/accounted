@@ -70,6 +70,10 @@ export interface NavGateFlags {
   requiresAutogiro?: boolean
   /** The question list (/questions): shown only for companies in the COMPANY_QUESTIONS_COMPANY_IDS rollout (lib/env/company-questions-switch.ts). */
   requiresCompanyQuestions?: boolean
+  /** Inkorg, the decision inbox (/att-gora): shown only where it is switched on (lib/env/att-gora-list-switch.ts isDecisionInboxEnabled). */
+  requiresDecisionInbox?: boolean
+  /** What the decision inbox gathers (Att bokföra, Att godkänna, Frågor): hidden where it is switched on. */
+  hiddenWithDecisionInbox?: boolean
   requiredCapability?: CapabilityKey
   /** Show only for these legal forms (one or several). */
   entityOnly?: EntityType | readonly EntityType[]

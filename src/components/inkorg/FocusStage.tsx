@@ -157,6 +157,7 @@ export function FocusStage({
   onBook,
   openEditor = null,
   canWrite = true,
+  stacked = false,
 }: {
   item: InkorgItem
   /** The receipt the invoice came with as one purchase (its pairing): shown as its second document. */
@@ -185,6 +186,8 @@ export function FocusStage({
   openEditor?: number | null
   /** False for a read-only member: every answer and edit is locked. */
   canWrite?: boolean
+  /** In a pane beside a list (the decision inbox): the answers over the document at every width. */
+  stacked?: boolean
 }) {
   const t = useTranslations('inkorg')
   const tWork = useTranslations('inbox_workspace')
@@ -300,13 +303,14 @@ export function FocusStage({
   return (
     <div className="relative">
       {/* The sheet takes its width from its height (A4), so the document fills it; the answers take the rest. */}
-      <div className="flex flex-col gap-8 lg:grid lg:grid-cols-[auto_minmax(0,1fr)] lg:items-start lg:gap-10">
-        <div className="order-2 space-y-3 lg:order-1">
+      {/* Stacked (a pane beside a list): the answers first and the sheet under them, at every width. */}
+      <div className={stacked ? 'flex flex-col gap-8' : 'flex flex-col gap-8 lg:grid lg:grid-cols-[auto_minmax(0,1fr)] lg:items-start lg:gap-10'}>
+        <div className={stacked ? 'order-2 space-y-3' : 'order-2 space-y-3 lg:order-1'}>
           <FocusDocumentPreview
             meta={meta}
             state={docState}
             onRetry={() => setDocGeneration((g) => g + 1)}
-            className="aspect-[210/297] lg:h-[calc(100vh-12rem)] lg:w-auto lg:max-w-[40rem]"
+            className={stacked ? 'aspect-[210/297] w-full max-w-[28rem]' : 'aspect-[210/297] lg:h-[calc(100vh-12rem)] lg:w-auto lg:max-w-[40rem]'}
             paper
           />
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
@@ -324,7 +328,7 @@ export function FocusStage({
           </div>
         </div>
 
-        <div className="@container order-1 min-w-0 space-y-6 lg:order-2 lg:max-w-[36rem]">
+        <div className={stacked ? '@container order-1 min-w-0 space-y-6' : '@container order-1 min-w-0 space-y-6 lg:order-2 lg:max-w-[36rem]'}>
           <header className="flex items-start gap-3 border-b-hairline pb-6">
             {headline.name ? (
               <BrandMark name={headline.name} variant="mark" size={40} logoUrl={item.logo_url} />

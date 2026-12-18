@@ -22,8 +22,7 @@
  * proposal, the arrival, or anything booked.
  */
 import { companyFeatureOn } from '@/lib/company-features/rollout'
-import { isAttGoraListEnabled } from './att-gora-list-switch'
-import { isBookingScreenEnabled } from './booking-screen-switch'
+import { isDecisionInboxEnabled } from './att-gora-list-switch'
 
 type Env = Record<string, string | undefined>
 
@@ -32,5 +31,5 @@ type Env = Record<string, string | undefined>
  * company: its own key, and the screens a decision moves an item into.
  */
 export function isInflowSorterEnabled(companyId: string | null | undefined, env: Env = process.env): boolean {
-  return companyFeatureOn('inflow_sorter', companyId, env) && isAttGoraListEnabled(companyId, env) && isBookingScreenEnabled(companyId, env)
+  return companyFeatureOn('inflow_sorter', companyId, env) && isDecisionInboxEnabled(companyId, env)
 }

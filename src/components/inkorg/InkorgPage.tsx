@@ -33,7 +33,6 @@ import {
   queueFor,
   recentlyRoutedAway,
   viewKey,
-  type InkorgItem,
   type InkorgView,
 } from '@/lib/inkorg/items'
 import {
@@ -53,7 +52,6 @@ import { InkorgFocus, type FocusMotion } from './InkorgFocus'
 import { InkorgList } from './InkorgList'
 import { RemoveSeveralBar } from './RemoveSeveralBar'
 import { RemovedItemsLink } from './RemovedItems'
-import { useUndoRemoval } from './use-undo-removal'
 import { InkorgToolbar } from './InkorgToolbar'
 import { MissingFocusStage } from './MissingFocusStage'
 import { MissingUnderlagList } from './MissingUnderlagList'
@@ -62,41 +60,19 @@ import { addPortal, changePortal, removePortal } from './company-portals-client'
 import { FocusStage, type FinePrintOpen } from './FocusStage'
 import { FetchWithAiButton } from './FetchWithAiButton'
 import { GmailConnectLine } from './GmailConnectLine'
-import { followCompanion } from './follow-companion'
 import { WORK_AREA_CLASS } from './frame'
 import { UploadButton, useInboxUpload } from './UploadButton'
 import { UnsavedArrivalsLine } from './UnsavedArrivalsLine'
 import { useAttachUnderlag } from './use-attach-underlag'
-import { PayInBankDialog, type PayInBankTarget } from './PayInBankDialog'
+import { DONE_MARK_MS, useFocusActions } from './use-focus-actions'
 import { useInkorgData } from './use-inkorg-data'
 import { useBulkSelection } from '@/lib/hooks/use-bulk-selection'
 import { useMissingContext } from './use-missing-context'
 import { useExpectations } from './use-expectations'
 import { ViewHeading } from './row-parts'
-import { BOOK_URL, type OneClickBooking } from './use-booking-plan'
-import { oneClickDoneWords } from './one-click-words'
 import type { BankMatch } from '@/lib/documents/inbox-bank-match'
-import type { InkorgBooked } from '@/lib/operations/inkorg-book'
-import { ToastAction } from '@/components/ui/toast'
-import { getErrorMessage } from '@/lib/errors/get-error-message'
-import { notifySessionExpired } from '@/lib/auth/session-timeout-shared'
-import VoucherWarningsDialog from '@/components/bookkeeping/VoucherWarningsDialog'
-import { voucherWarningsOfRefusal } from '@/lib/bookkeeping/voucher-warnings-refusal'
-import type { VoucherWarning } from '@/lib/bookkeeping/voucher-plausibility'
 
 /** The mailbox dialog, loaded when it is first opened: the page's first view does not render it. */
-
-/** How long "Klart" stays on a finished item when it did not leave the queue after all. */
-const DONE_MARK_MS = 600
-
-/** How long a one-click booking waits in the browser for Ångra before it is sent. */
-const BOOK_UNDO_MS = 5000
-
-/**
- * A one-click booking refused for its date: the item comes back with its editor open (the date is
- * never moved), as it does when the books now say the editor is needed.
- */
-const PERIOD_REFUSALS: ReadonlySet<string> = new Set(['PERIOD_LOCKED', 'TARGET_PERIOD_LOCKED', 'NO_OPEN_PERIOD_FOR_DATE', 'TARGET_PERIOD_CLOSED'])
 
 /** A dialog, menu, listbox or alert is open over the page: its keys are its own. */
 function overlayOpen(): boolean {
@@ -180,12 +156,8 @@ function InkorgPageInner({
   const [view, setView] = useState<InkorgView>(() => parseViewKey(searchParams.get(INKORG_VIEW_QUERY)))
   const [focusId, setFocusId] = useState<string | null>(null)
   const [motionState, setMotionState] = useState<FocusMotion>({ direction: 0, completed: false })
-  const [revision, setRevision] = useState(0)
-  const [finishingId, setFinishingId] = useState<string | null>(null)
   const [lastOpenedId, setLastOpenedId] = useState<string | null>(null)
   const [finePrint, setFinePrint] = useState<FinePrintOpen>({ booking: false, fields: false })
-  // "Jag betalar i banken": what to type in the bank, open over whatever comes next.
-  const [payInBank, setPayInBank] = useState<PayInBankTarget | null>(null)
   // What the focus view read since about each item's bank row: newer than the list's own, so the row follows it.
   const [bankMatches, setBankMatches] = useState<ReadonlyMap<string, BankMatch | null>>(() => new Map())
   const onBankMatch = useCallback((itemId: string, match: BankMatch | null) => {
@@ -197,16 +169,34 @@ function InkorgPageInner({
     })
   }, [])
 
-  // Receipts on their way onto their invoice's booking: out of every queue meanwhile, so a
-  // read that lands before they arrive never opens one as the next item.
-  const [following, setFollowing] = useState<ReadonlySet<string>>(() => new Set())
-  // One-click bookings held for Ångra, or on their way: out of every queue until they are booked or come back.
-  const [booking, setBooking] = useState<ReadonlySet<string>>(() => new Set())
-  // A one-click booking refused for its date: that item opens its editor, prefilled.
-  const [editorRequest, setEditorRequest] = useState<{ itemId: string; nonce: number } | null>(null)
-  // A one-click booking the voucher guard questions: its warnings, and the booking to send again if the person confirms.
-  const [voucherConfirm, setVoucherConfirm] = useState<{ itemId: string; body: OneClickBooking; warnings: VoucherWarning[] } | null>(null)
-  const [confirmingVoucher, setConfirmingVoucher] = useState(false)
+  // Ångra on a removal's toast: the item is back in the queue, and back in focus, from the
+  // left, when the focus view is open (as a one-click booking's Ångra brings its item back).
+  const focusOpen = useRef(false)
+  useEffect(() => {
+    focusOpen.current = focusId !== null
+  }, [focusId])
+  const onRemovalUndone = useCallback(
+    async (ids: string[]) => {
+      await refresh()
+      if (!focusOpen.current || ids.length !== 1) return
+      setMotionState({ direction: -1, completed: false })
+      setFocusId(ids[0])
+      scrollContentTop()
+    },
+    [refresh],
+  )
+  // An item back in focus, from the left: a one-click booking refused, or undone with Ångra.
+  const bringBack = useCallback((id: string, scroll: boolean) => {
+    setMotionState({ direction: -1, completed: false })
+    setFocusId(id)
+    if (scroll) scrollContentTop()
+  }, [])
+  // What the focus view's answers do (one click held for Ångra, the voucher guard, Jag betalar i banken).
+  const { following, booking, revision, finishingId, setFinishingId, editorRequest, onDone, bookInOneClick, dialogs: focusDialogs } = useFocusActions({
+    refresh,
+    bringBack,
+    onRemovalUndone,
+  })
 
   // Ladda upp and a file dropped on the page: one upload, so the two share a queue and a button label.
   const inboxUpload = useInboxUpload(refresh)
@@ -492,226 +482,6 @@ function InkorgPageInner({
     scrollContentTop()
   })
 
-  // Ångra on a removal's toast: the item is back in the queue, and back in focus, from the
-  // left, when the focus view is open (as a one-click booking's Ångra brings its item back).
-  const focusOpen = useRef(false)
-  useEffect(() => {
-    focusOpen.current = focusId !== null
-  }, [focusId])
-  const onRemovalUndone = useCallback(
-    async (ids: string[]) => {
-      await refresh()
-      if (!focusOpen.current || ids.length !== 1) return
-      setMotionState({ direction: -1, completed: false })
-      setFocusId(ids[0])
-      scrollContentTop()
-    },
-    [refresh],
-  )
-  const undoRemoval = useUndoRemoval(onRemovalUndone)
-
-  const onDone = useCallback(
-    async (item: InkorgItem, outcome: { leaves: boolean; payInBank?: PayInBankTarget; dropped?: boolean; putBack?: boolean; filed?: boolean }) => {
-      const id = item.id
-      if (outcome.payInBank) setPayInBank(outcome.payInBank)
-      // Taken out of the Inkorg: said in a toast whose Ångra puts it back, when it can come back.
-      // One that cannot gets no toast: its confirm already said it cannot be undone.
-      // A Skatteverket letter kept in the archive says so (file_letter); Ångra puts it back the same way.
-      if (outcome.dropped && outcome.putBack) toast({ title: outcome.filed ? t('file_letter_done') : t('drop_done'), action: undoRemoval([id]) })
-      // "Klart" first, so the stage carries it as it leaves.
-      if (outcome.leaves) setFinishingId(id)
-      // The receipt it came with follows it onto its booking (lib/operations/inbox-companion.ts),
-      // before the list is read again: the purchase is booked once, and the receipt never asks again.
-      const receiptId = outcome.leaves && !outcome.dropped && item.pairing?.role === 'invoice' ? item.pairing.receipt_item_id : null
-      if (receiptId) {
-        setFollowing((current) => new Set(current).add(receiptId))
-        const answer = await followCompanion(id, receiptId, locale === 'en' ? 'en' : 'sv')
-        if (answer.status === 'waiting') {
-          // Unpaid: the receipt is not left in the inbox, it waits with the invoice for the payment.
-          const title = answer.reason === 'invoice_unpaid' ? t('companion_waiting_unpaid_title') : t('companion_waiting_title')
-          toast({ title, description: t(`companion_waiting_${answer.reason}`) })
-        } else if (answer.status === 'failed') {
-          toast({ title: t('companion_failed_title'), description: answer.message || undefined, variant: 'destructive' })
-        }
-      }
-      await refresh()
-      if (receiptId) {
-        setFollowing((current) => {
-          const next = new Set(current)
-          next.delete(receiptId)
-          return next
-        })
-      }
-      // An item that stays is read again (its new state); one that left needs nothing more.
-      if (!outcome.leaves) setRevision((r) => r + 1)
-      else window.setTimeout(() => setFinishingId((f) => (f === id ? null : f)), DONE_MARK_MS)
-    },
-    [refresh, locale, toast, t, undoRemoval],
-  )
-
-  // One click: the item leaves at once and the next one opens; the booking waits
-  // BOOK_UNDO_MS in the browser for Ångra, then goes (fetch keepalive, so a closed
-  // tab still sends it), and on the way out of the page whatever still waits is sent.
-  const heldBookings = useRef(new Map<string, { body: OneClickBooking; timer: number }>())
-  const release = useCallback((id: string) => {
-    setBooking((current) => {
-      if (!current.has(id)) return current
-      const next = new Set(current)
-      next.delete(id)
-      return next
-    })
-  }, [])
-
-  // Another item's answer never closes the dialog of the one being confirmed.
-  const closeVoucherConfirm = useCallback((id: string) => setVoucherConfirm((current) => (current?.itemId === id ? null : current)), [])
-
-  const postBooking = useCallback(
-    async (id: string, body: OneClickBooking & { acknowledged_warnings?: string[] }) => {
-      const errorLocale = locale === 'en' ? 'en' : 'sv'
-      try {
-        const res = await fetch(BOOK_URL(id), {
-          method: 'POST',
-          keepalive: true,
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify(body),
-        })
-        const json = (await res.json().catch(() => null)) as { data?: InkorgBooked; error?: { code?: string; details?: { ask?: string } } } | null
-        if (!res.ok || !json?.data) {
-          notifySessionExpired(res)
-          // Back in the queue, in focus; a date the books refuse opens its editor.
-          release(id)
-          setMotionState({ direction: -1, completed: false })
-          setFocusId(id)
-          // Lines the voucher guard questions: the warnings the refusal came
-          // with are shown at once, with "Bokför ändå" for the same plan and
-          // "Rätta raderna" for the editor. No toast: the dialog says it.
-          const warnings = voucherWarningsOfRefusal(json)
-          if (warnings) {
-            setVoucherConfirm({ itemId: id, body, warnings })
-            setRevision((r) => r + 1)
-            return
-          }
-          closeVoucherConfirm(id)
-          toast({ title: t('booking_failed'), description: getErrorMessage(json, { statusCode: res.status, locale: errorLocale }), variant: 'destructive' })
-          const code = json?.error?.code ?? ''
-          // A voucher refusal that names no warnings opens in the editor: the
-          // person sees the lines and confirms or corrects them there. So
-          // does a booking a block (Spärr) holds: a person books it there.
-          if (
-            PERIOD_REFUSALS.has(code) ||
-            code === 'VOUCHER_NEEDS_CONFIRMATION' ||
-            code === 'BOOKING_REVIEW_REQUIRED' ||
-            (code === 'INKORG_BOOKING_NEEDS_ANSWER' && json?.error?.details?.ask === 'editor')
-          ) {
-            setEditorRequest({ itemId: id, nonce: Date.now() })
-          }
-          setRevision((r) => r + 1)
-          return
-        }
-        closeVoucherConfirm(id)
-        const booked = json.data
-        if (booked.settled === false) {
-          toast({ title: t('booking_registered_not_settled'), description: getErrorMessage({ error: booked.settlement_error }, { locale: errorLocale }), variant: 'destructive' })
-        } else {
-          // What was written: a registration the company books in its own Bokför step has no verifikat.
-          const words = oneClickDoneWords(booked)
-          toast({ title: t(words.title, { voucher: words.voucher }), ...(words.description ? { description: t(words.description) } : {}) })
-        }
-        await refresh()
-        release(id)
-      } catch {
-        closeVoucherConfirm(id)
-        toast({ title: t('booking_failed'), variant: 'destructive' })
-        release(id)
-      }
-    },
-    [closeVoucherConfirm, locale, refresh, release, t, toast],
-  )
-
-  const sendBooking = useCallback(
-    async (id: string) => {
-      const held = heldBookings.current.get(id)
-      if (!held) return
-      heldBookings.current.delete(id)
-      window.clearTimeout(held.timer)
-      await postBooking(id, held.body)
-    },
-    [postBooking],
-  )
-
-  // "Bokför ändå": the same plan again, with the codes the dialog showed. The
-  // server checks again, so a new warning comes back to the same dialog.
-  const confirmVoucherWarnings = useCallback(async () => {
-    if (!voucherConfirm) return
-    setConfirmingVoucher(true)
-    try {
-      await postBooking(voucherConfirm.itemId, { ...voucherConfirm.body, acknowledged_warnings: voucherConfirm.warnings.map((w) => w.code) })
-    } finally {
-      setConfirmingVoucher(false)
-    }
-  }, [postBooking, voucherConfirm])
-
-  // "Rätta raderna": the item's editor, prefilled.
-  const correctVoucherLines = useCallback(() => {
-    // Not while "Bokför ändå" is on its way: its answer decides what opens.
-    if (!voucherConfirm || confirmingVoucher) return
-    setEditorRequest({ itemId: voucherConfirm.itemId, nonce: Date.now() })
-    setVoucherConfirm(null)
-  }, [voucherConfirm, confirmingVoucher])
-  // The held booking's timer and the page's exit read the newest sendBooking (a new refresh).
-  const sendBookingRef = useRef(sendBooking)
-  useEffect(() => {
-    sendBookingRef.current = sendBooking
-  }, [sendBooking])
-
-  // registersOnly: the click registers a supplier invoice the company books in its own Bokför step.
-  const bookInOneClick = useCallback(
-    (item: InkorgItem, body: OneClickBooking, registersOnly: boolean) => {
-      const id = item.id
-      if (heldBookings.current.has(id)) return
-      const timer = window.setTimeout(() => void sendBookingRef.current(id), BOOK_UNDO_MS)
-      heldBookings.current.set(id, { body, timer })
-      setBooking((current) => new Set(current).add(id))
-      toast({
-        title: registersOnly ? t('registration_pending') : t('booking_pending'),
-        duration: BOOK_UNDO_MS,
-        action: (
-          <ToastAction
-            altText={t('undo')}
-            onClick={() => {
-              const held = heldBookings.current.get(id)
-              if (!held) return
-              window.clearTimeout(held.timer)
-              heldBookings.current.delete(id)
-              // Nothing was sent: the item is back, in focus, from the left.
-              release(id)
-              setMotionState({ direction: -1, completed: false })
-              setFocusId(id)
-              scrollContentTop()
-            }}
-          >
-            {t('undo')}
-          </ToastAction>
-        ),
-      })
-    },
-    [release, t, toast],
-  )
-
-  // Leaving the page (a closed tab, another page) sends what still waits for Ångra,
-  // through the ref, so a new sendBooking never flushes them early.
-  useEffect(() => {
-    const held = heldBookings.current
-    const flush = () => {
-      for (const id of [...held.keys()]) void sendBookingRef.current(id)
-    }
-    window.addEventListener('pagehide', flush)
-    return () => {
-      window.removeEventListener('pagehide', flush)
-      flush()
-    }
-  }, [])
-
   // A purchase got its underlag: "Klart" while it leaves, then the list is read
   // again and the next one opens by itself (the queue effect above).
   const onPurchaseAttached = useCallback(
@@ -726,7 +496,7 @@ function InkorgPageInner({
       await refresh()
       window.setTimeout(() => setFinishingId((f) => (f === purchaseId ? null : f)), DONE_MARK_MS)
     },
-    [refresh],
+    [refresh, setFinishingId],
   )
 
   // Ångra released it: it is back in the list, and back in focus, from the left, when the
@@ -1059,13 +829,7 @@ function InkorgPageInner({
         </div>
       </div>
 
-      <PayInBankDialog target={payInBank} onClose={() => setPayInBank(null)} />
-      <VoucherWarningsDialog
-        warnings={voucherConfirm?.warnings ?? null}
-        processing={confirmingVoucher}
-        onCancel={correctVoucherLines}
-        onConfirm={() => void confirmVoucherWarnings()}
-      />
+      {focusDialogs}
     </div>
   )
 }

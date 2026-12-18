@@ -1,0 +1,176 @@
+import { describe, expect, it } from 'vitest'
+import type { ToBookRow } from '@/lib/bookkeeping/to-book'
+import type { FocusKeyInput } from '@/lib/inkorg/focus'
+import { inboxKeyAction, paneOf, rowInboxItemId, rowKeyOfItem, rowKeys, rowsByKey, withoutItems } from '../decision-inbox'
+import type { NextStepList, NextStepPlace, NextStepRow, NextStepSubject } from '../next-step-list'
+
+function toBookRow(overrides: Partial<ToBookRow> = {}): ToBookRow {
+  return {
+    key: 'tx:t-1',
+    kind: 'bank',
+    transactionId: 't-1',
+    skattekontoId: null,
+    inboxItemId: null,
+    date: '2026-12-10',
+    name: 'Kontorsbutiken',
+    amount: -250,
+    currency: 'SEK',
+    cashAccountId: 'ca-1',
+    underlag: 'missing',
+    foundKind: null,
+    suggestion: null,
+    ...overrides,
+  }
+}
+
+function row(key: string, place: NextStepPlace, subject: NextStepSubject, overrides: Partial<NextStepRow> = {}): NextStepRow {
+  return {
+    key,
+    place,
+    subject,
+    date: '2026-12-10',
+    name: key,
+    figure: { kind: 'document', amount: null, currency: null },
+    overdue: false,
+    exact: false,
+    takenIn: [],
+    ...overrides,
+  }
+}
+
+const KEYS: Omit<FocusKeyInput, 'key'> = { targetIsEditable: false, overlayOpen: false }
+
+describe('the pane a row opens in', () => {
+  it("opens a document as Inkommande opens it, and one still being read too", () => {
+    const doc = toBookRow({ key: 'doc:i-1', kind: 'document', transactionId: null, inboxItemId: 'i-1', underlag: 'document' })
+    expect(paneOf(row('doc:i-1', 'bokfor', { kind: 'to_book', row: doc }))).toEqual({ kind: 'document', inboxItemId: 'i-1' })
+    expect(paneOf(row('reading:i-2', 'pa_vag', { kind: 'reading', inboxItemId: 'i-2' }))).toEqual({ kind: 'document', inboxItemId: 'i-2' })
+  })
+
+  it('opens a bank row whose found document is decided in Inkommande (a supplier invoice) on that document', () => {
+    const bank = toBookRow({ underlag: 'found', foundKind: 'supplier_invoice', inboxItemId: 'i-9' })
+    expect(paneOf(row('tx:t-1', 'koppla', { kind: 'to_book', row: bank }))).toEqual({ kind: 'document', inboxItemId: 'i-9' })
+  })
+
+  it('opens a bank row on its door: the booking screen, the existing-verifikat matcher, Bankrader, the salary run', () => {
+    const plain = toBookRow({ underlag: 'attached' })
+    expect(paneOf(row('tx:t-1', 'bokfor', { kind: 'to_book', row: plain }))).toEqual({ kind: 'bank', row: plain, door: 'screen' })
+    const voucher = toBookRow({ suggestion: { kind: 'voucher', journalEntryId: 'je-1', voucher: 'A12' } })
+    expect(paneOf(row('tx:t-1', 'koppla', { kind: 'to_book', row: voucher }))).toMatchObject({ kind: 'bank', door: 'match_voucher' })
+    const invoice = toBookRow({ suggestion: { kind: 'invoice', number: '1042' } })
+    expect(paneOf(row('tx:t-1', 'koppla', { kind: 'to_book', row: invoice }))).toMatchObject({ kind: 'bank', door: 'bank_rows' })
+    const salary = toBookRow({ suggestion: { kind: 'salary_to_book', href: '/salary/run-1', period: '2026-11' } })
+    expect(paneOf(row('tx:t-1', 'bokfor', { kind: 'to_book', row: salary }))).toMatchObject({ kind: 'bank', door: 'salary_run' })
+  })
+
+  it("opens a purchase under Hitta as Saknar underlag opens it, and the same bank row under Bokför on the booking screen", () => {
+    const missing = toBookRow({ underlag: 'missing' })
+    expect(paneOf(row('tx:t-1', 'hitta', { kind: 'to_book', row: missing }))).toEqual({ kind: 'missing', transactionId: 't-1' })
+    expect(paneOf(row('tx:t-1', 'bokfor', { kind: 'to_book', row: missing }))).toMatchObject({ kind: 'bank', door: 'screen' })
+  })
+
+  it('opens a skattekonto event in its own booking, and nothing for one without its id', () => {
+    const skv = toBookRow({ key: 'skv:s-1', kind: 'skattekonto', transactionId: null, skattekontoId: 's-1', underlag: 'skatteverket' })
+    expect(paneOf(row('skv:s-1', 'bokfor', { kind: 'to_book', row: skv }))).toEqual({ kind: 'skattekonto', skattekontoId: 's-1' })
+    expect(paneOf(row('skv:s-2', 'bokfor', { kind: 'to_book', row: { ...skv, skattekontoId: null } }))).toBeNull()
+  })
+
+  it('opens a supplier invoice to pay, or on the verifikat that already books its payment', () => {
+    expect(paneOf(row('si:s-1', 'betala', { kind: 'supplier_invoice', supplierInvoiceId: 's-1' }))).toEqual({
+      kind: 'supplier_invoice',
+      supplierInvoiceId: 's-1',
+      bookedVerifikat: null,
+    })
+    const booked = { journalEntryId: 'je-1', voucher: 'A123' }
+    expect(paneOf(row('si:s-1', 'koppla', { kind: 'supplier_invoice', supplierInvoiceId: 's-1', bookedVerifikat: booked }))).toEqual({
+      kind: 'supplier_invoice',
+      supplierInvoiceId: 's-1',
+      bookedVerifikat: booked,
+    })
+  })
+
+  it('opens a question, a proposal and a letter to handle in their own panes', () => {
+    expect(paneOf(row('q:q-1', 'svara', { kind: 'question', questionId: 'q-1' }))).toEqual({ kind: 'question', questionId: 'q-1' })
+    expect(paneOf(row('op:o-1', 'godkann', { kind: 'proposal', operationId: 'o-1' }))).toEqual({ kind: 'proposal', operationId: 'o-1' })
+    expect(paneOf(row('task:i-3', 'hantera', { kind: 'task', inboxItemId: 'i-3', documentId: 'd-3' }))).toEqual({
+      kind: 'task',
+      inboxItemId: 'i-3',
+      documentId: 'd-3',
+    })
+  })
+})
+
+describe('the order the keys step through', () => {
+  const list: NextStepList = {
+    groups: [
+      { group: 'svara', rows: [row('q:1', 'svara', { kind: 'question', questionId: '1' })] },
+      { group: 'betala', rows: [row('si:2', 'betala', { kind: 'supplier_invoice', supplierInvoiceId: '2' })] },
+    ],
+    onTheWay: [row('reading:3', 'pa_vag', { kind: 'reading', inboxItemId: '3' })],
+  }
+
+  it('runs the groups in order, and På väg only while it is unfolded', () => {
+    expect(rowKeys(list, false)).toEqual(['q:1', 'si:2'])
+    expect(rowKeys(list, true)).toEqual(['q:1', 'si:2', 'reading:3'])
+  })
+
+  it('finds every row by its key, På väg included', () => {
+    expect([...rowsByKey(list).keys()]).toEqual(['q:1', 'si:2', 'reading:3'])
+  })
+})
+
+describe('the keys', () => {
+  it('J and the down arrow step on, K and the up arrow back, Esc closes', () => {
+    expect(inboxKeyAction({ ...KEYS, key: 'j' })).toBe('next')
+    expect(inboxKeyAction({ ...KEYS, key: 'ArrowDown' })).toBe('next')
+    expect(inboxKeyAction({ ...KEYS, key: 'k' })).toBe('previous')
+    expect(inboxKeyAction({ ...KEYS, key: 'ArrowUp' })).toBe('previous')
+    expect(inboxKeyAction({ ...KEYS, key: 'Escape' })).toBe('close')
+  })
+
+  it('leaves Enter to the row in focus and the left and right arrows to the pane', () => {
+    expect(inboxKeyAction({ ...KEYS, key: 'Enter' })).toBeNull()
+    expect(inboxKeyAction({ ...KEYS, key: 'ArrowLeft' })).toBeNull()
+    expect(inboxKeyAction({ ...KEYS, key: 'ArrowRight' })).toBeNull()
+  })
+
+  it('does nothing while typing, under a dialog or with a modifier held', () => {
+    expect(inboxKeyAction({ key: 'j', targetIsEditable: true, overlayOpen: false })).toBeNull()
+    expect(inboxKeyAction({ key: 'j', targetIsEditable: false, overlayOpen: true })).toBeNull()
+    expect(inboxKeyAction({ ...KEYS, key: 'k', metaKey: true })).toBeNull()
+    expect(inboxKeyAction({ ...KEYS, key: 'ArrowDown', ctrlKey: true })).toBeNull()
+  })
+})
+
+describe('the rows of an inbox item on its way', () => {
+  const doc = toBookRow({ key: 'doc:i-1', kind: 'document', transactionId: null, inboxItemId: 'i-1', underlag: 'document' })
+  const bankWithInvoice = toBookRow({ key: 'tx:t-2', transactionId: 't-2', underlag: 'found', foundKind: 'supplier_invoice', inboxItemId: 'i-2' })
+  const list: NextStepList = {
+    groups: [
+      {
+        group: 'bokfor',
+        rows: [row('doc:i-1', 'bokfor', { kind: 'to_book', row: doc }), row('tx:t-2', 'bokfor', { kind: 'to_book', row: bankWithInvoice })],
+      },
+      { group: 'svara', rows: [row('q:1', 'svara', { kind: 'question', questionId: '1' })] },
+    ],
+    onTheWay: [row('reading:i-3', 'pa_vag', { kind: 'reading', inboxItemId: 'i-3' })],
+  }
+
+  it('names the item each row stands for', () => {
+    expect(list.groups[0].rows.map(rowInboxItemId)).toEqual(['i-1', 'i-2'])
+    expect(rowInboxItemId(list.groups[1].rows[0])).toBeNull()
+  })
+
+  it('leave the list while a booking is held for Ångra, and an emptied group goes with them', () => {
+    const left = withoutItems(list, new Set(['i-1', 'i-2', 'i-3']))
+    expect(left.groups.map((g) => g.group)).toEqual(['svara'])
+    expect(left.onTheWay).toEqual([])
+    expect(withoutItems(list, new Set())).toBe(list)
+  })
+
+  it('come back to the row they stand in', () => {
+    expect(rowKeyOfItem(list, 'i-2')).toBe('tx:t-2')
+    expect(rowKeyOfItem(list, 'i-3')).toBe('reading:i-3')
+    expect(rowKeyOfItem(list, 'nope')).toBeNull()
+  })
+})

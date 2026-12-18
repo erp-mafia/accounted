@@ -237,7 +237,8 @@ describe('the tree', () => {
     expect(NAV_V3_AREAS.map((a) => nav[a.labelKey])).toEqual([
       'Att göra', 'Pengar', 'Försäljning', 'Inköp', 'Dokument', 'Bokföring', 'Skatt', 'Rapporter', 'Löner', 'Företaget', 'Agenter', 'Inställningar', 'Byrå',
     ])
-    expect(labels('todo')).toEqual(['Hem', 'Att bokföra', 'Att godkänna', 'Frågor', 'Gjort'])
+    // Inkorg shows where the decision inbox is switched on, in place of the three rows it gathers (nav-gates).
+    expect(labels('todo')).toEqual(['Hem', 'Inkorg', 'Att bokföra', 'Att godkänna', 'Frågor', 'Gjort'])
     expect(labels('money')).toEqual(['Bankrader', 'Konton och saldo'])
     expect(labels('tax')).toEqual(['Moms', 'Skattekonto', 'Frister'])
     // Nyckeltal first: Rapporter opens on the company's overview.

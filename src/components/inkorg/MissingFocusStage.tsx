@@ -49,6 +49,7 @@ export function MissingFocusStage({
   onFiles,
   onAddPortal,
   canWrite = true,
+  stacked = false,
 }: {
   purchase: MissingPurchase
   decision: MissingDecision
@@ -62,6 +63,8 @@ export function MissingFocusStage({
   onAddPortal?: (url: string) => Promise<boolean>
   /** False for a read-only member: no file can be chosen or dropped. */
   canWrite?: boolean
+  /** In a pane beside a list (the decision inbox): the answers over the drop area at every width. */
+  stacked?: boolean
 }) {
   const t = useTranslations('inkorg')
   const tCommon = useTranslations('common')
@@ -145,15 +148,17 @@ export function MissingFocusStage({
           e.target.value = ''
         }}
       />
-      <div className="flex flex-col gap-8 lg:grid lg:grid-cols-[auto_minmax(0,1fr)] lg:items-start lg:gap-10">
-        <div className="order-2 lg:order-1">
+      {/* Stacked (a pane beside a list): the answers first and the drop area under them, at every width. */}
+      <div className={stacked ? 'flex flex-col gap-8' : 'flex flex-col gap-8 lg:grid lg:grid-cols-[auto_minmax(0,1fr)] lg:items-start lg:gap-10'}>
+        <div className={stacked ? 'order-2' : 'order-2 lg:order-1'}>
           <button
             type="button"
             onClick={chooseFile}
             disabled={busy || !canWrite}
             title={lockedTitle}
             className={cn(
-              'flex h-48 w-full flex-col items-center justify-center gap-3 rounded-lg border border-dashed border-border px-6 text-center text-[13px] text-muted-foreground transition-colors duration-150 lg:aspect-[210/297] lg:h-[calc(100vh-12rem)] lg:w-auto lg:max-w-[40rem]',
+              'flex h-48 w-full flex-col items-center justify-center gap-3 rounded-lg border border-dashed border-border px-6 text-center text-[13px] text-muted-foreground transition-colors duration-150',
+              !stacked && 'lg:aspect-[210/297] lg:h-[calc(100vh-12rem)] lg:w-auto lg:max-w-[40rem]',
               'hover:bg-secondary/60 hover:text-foreground active:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50',
               dragging && 'border-foreground bg-secondary/60 text-foreground',
             )}
@@ -175,7 +180,7 @@ export function MissingFocusStage({
           </button>
         </div>
 
-        <div className="order-1 min-w-0 space-y-6 lg:order-2 lg:max-w-[36rem]">
+        <div className={stacked ? 'order-1 min-w-0 space-y-6' : 'order-1 min-w-0 space-y-6 lg:order-2 lg:max-w-[36rem]'}>
           <header className="flex items-start gap-3 border-b-hairline pb-6">
             <BrandMark name={name ?? '?'} vendor={vendor} variant="mark" size={40} logoUrl={purchase.logo_url} />
             <div className="min-w-0 flex-1">

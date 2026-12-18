@@ -60,6 +60,7 @@ import { openTask } from '@/lib/intake/sorted-place'
 import { focusDecision, rowStatus, type DecisionQuestion } from '@/lib/inkorg/decision'
 import { itemHeadline, stillInInbox, type InkorgItem } from '@/lib/inkorg/items'
 import { claimedTransactionIds } from '@/lib/pending-operations/claimed-rows'
+import { proposalRowKey, questionRowKey } from './decision-inbox-address'
 
 /** The groups, in the order the list runs them. */
 export const NEXT_STEP_GROUPS = ['svara', 'hantera', 'betala', 'koppla', 'bokfor', 'hitta', 'godkann'] as const
@@ -285,7 +286,7 @@ export function buildNextStepList(sources: NextStepSources): NextStepList {
     const takenIn = take(question.transactionIds.map((id) => byTransaction.get(id)))
     const one = takenInFigure(takenIn)
     rows.push({
-      key: `q:${question.id}`,
+      key: questionRowKey(question.id),
       place: 'svara',
       subject: { kind: 'question', questionId: question.id },
       date: one?.date ?? question.askedAt.slice(0, 10),
@@ -305,7 +306,7 @@ export function buildNextStepList(sources: NextStepSources): NextStepList {
     ])
     const one = takenInFigure(takenIn)
     rows.push({
-      key: `op:${proposal.id}`,
+      key: proposalRowKey(proposal.id),
       place: 'godkann',
       subject: { kind: 'proposal', operationId: proposal.id },
       date: one?.date ?? proposal.createdAt.slice(0, 10),

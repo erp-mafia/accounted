@@ -3,7 +3,6 @@
 import { Fragment, useState, useEffect, useCallback, useId, useRef, useSyncExternalStore, type ComponentProps, type ComponentType } from 'react'
 import { useCompanySettings } from '@/lib/reference-data/hooks'
 import { invalidateReferenceData } from '@/lib/reference-data/invalidate'
-import { isInboxMailProposal, isInboxProposal } from '@/lib/pending-operations/inbox-proposal-actor'
 import { useCompanyOptional } from '@/contexts/CompanyContext'
 import dynamic from 'next/dynamic'
 import Link from 'next/link'
@@ -106,7 +105,7 @@ import {
   type RejectFeedback,
   type ReviewPrimary,
 } from '@/components/pending-operations/ProposalReview'
-import { headlineAmount, isAutoExpired, missingFields, stepAfterLeaving, stepPosition } from '@/components/pending-operations/review-model'
+import { headlineAmount, isAutoExpired, missingFields, periodStatusOf, stepAfterLeaving, stepPosition, type PeriodStatusShape } from '@/components/pending-operations/review-model'
 import { ProposalNumber, proposalNumberLabel } from '@/components/pending-operations/ProposalNumber'
 import { factLabelText } from '@/components/pending-operations/preview-parts'
 import {
@@ -122,8 +121,8 @@ import {
   type ApprovalResults,
 } from '@/components/pending-operations/approval-results'
 import { describeRetrievedSkills } from '@/lib/agent-skills/retrieved-skills'
-import { useAttribution, type ActorRef } from '@/lib/attribution/use-attribution'
-import type { AttributionOptions } from '@/lib/attribution/format-actor'
+import { useAttribution } from '@/lib/attribution/use-attribution'
+import { originLabel } from '@/components/pending-operations/origin-label'
 import {
   chunkIds,
   sharedAcknowledgmentGroup,
@@ -131,6 +130,7 @@ import {
   type SharedAcknowledgmentGroup,
 } from '@/lib/pending-operations/shared-acknowledgment'
 import { oldestStagedFirst } from '@/lib/pending-operations/commit-order'
+import { proposalReviewHref } from '@/lib/worklist/decision-inbox-address'
 import { SECOND_PRESS_HELD, SECOND_PRESS_IDLE, pressSecond, type SecondPressState } from '@/lib/pending-operations/second-press'
 import { cannotBeUndone } from '@/lib/pending-operations/risk-tiers'
 import {
@@ -264,33 +264,6 @@ const DAILY_BATCH_DIALOG: Record<DailyBatchType, ComponentType<ComponentProps<ty
   reminder_daily_batch: ReminderBatchDialog,
 }
 
-// The lock that stops a waiting proposal's approval, attached to
-// preview_data by the list route when the date the approval posts on is
-// locked now (StagedPeriodLock, lib/pending-operations/period-lock.ts). Read
-// on every list load, never stored: unlocking makes the proposal approvable.
-interface PeriodStatusShape {
-  period_id: string | null
-  status: 'open' | 'locked' | 'closed'
-  /** The company lock date ("låst t.o.m."); null when the year's own lock or closing stops it. */
-  lock_date: string | null
-  /** The date the approval would post on. */
-  date: string | null
-}
-
-function getPeriodStatus(op: PendingOperation): PeriodStatusShape | null {
-  const raw = (op.preview_data as Record<string, unknown>)?.period_status
-  if (!raw || typeof raw !== 'object') return null
-  const obj = raw as Record<string, unknown>
-  const status = obj.status
-  if (status !== 'open' && status !== 'locked' && status !== 'closed') return null
-  return {
-    period_id: typeof obj.period_id === 'string' ? obj.period_id : null,
-    status,
-    lock_date: typeof obj.lock_date === 'string' ? obj.lock_date : null,
-    date: typeof obj.date === 'string' ? obj.date : null,
-  }
-}
-
 /** Why a proposal in a locked or closed period cannot be approved, as its row's one line. */
 function periodLockRowText(
   period: PeriodStatusShape,
@@ -312,7 +285,7 @@ function isBulkSelectable(op: PendingOperation): boolean {
   if (op.status !== 'pending') return false
   if (missingFields(op).length > 0) return false
   if (op.risk_level === 'high' && sharedAcknowledgmentGroup(op) == null) return false
-  const period = getPeriodStatus(op)
+  const period = periodStatusOf(op)
   return !(period && period.status !== 'open')
 }
 
@@ -353,41 +326,6 @@ const SHOW_PROPOSAL_EVENT = 'pending:show-proposal'
 // per request (PendingOperationsQuerySchema).
 const LIST_PAGE_SIZE = 50
 const PENDING_API_MAX_LIMIT = 100
-
-/**
- * Human origin line for a staged operation. Many reviewers never used the AI
- * chat themselves (a colleague or consultant did), so the raw actor_label is
- * not enough context: name the agent and the person it worked for ("Claude
- * åt Jonas Ek", lib/attribution), never the credential it came through.
- * A connector arrives as actor_type='mcp_oauth' (api_key on rows staged before
- * 2026-11-01) with its client's label; op.user_id is the person (a service
- * account's sponsor, whoever chatted).
- */
-function originLabel(
-  op: PendingOperation,
-  t: (key: string, values?: Record<string, string>) => string,
-  attribute: (actor: ActorRef, options?: AttributionOptions) => string,
-): string | null {
-  switch (op.actor_type) {
-    case 'agent_chat':
-    case 'mcp_oauth':
-    case 'api_key':
-    case 'service_account':
-      return t('origin_agent', {
-        who: attribute({ actorType: op.actor_type, actorLabel: op.actor_label, userId: op.user_id }, { inline: true }),
-      })
-    case 'cron':
-      return t('origin_cron')
-    // A suggestion a detector staged on its own (lib/suggestions), or the
-    // inbox's ready proposal from its reading of the document or from a mailed
-    // SIE file.
-    case 'system':
-      if (isInboxMailProposal(op)) return t('origin_inbox_mail')
-      return isInboxProposal(op) ? t('origin_inbox_reading') : t('origin_system')
-    default:
-      return null
-  }
-}
 
 /**
  * failed_partial rows (issue #842): the executor posted an irreversible
@@ -731,7 +669,7 @@ export default function PendingOperationsPage() {
         setReviewGone(false)
         setReviewId(id)
       } else {
-        router.push(`/pending/${id}`)
+        router.push(proposalReviewHref(id))
       }
     }
     window.addEventListener(SHOW_PROPOSAL_EVENT, onShow)
@@ -1315,7 +1253,7 @@ export default function PendingOperationsPage() {
       : waitingApart.length > 0
         ? {
             action: (
-              <ToastAction altText={t('review_one_by_one')} onClick={() => router.push(`/pending/${waitingApart[0]!.id}`)}>
+              <ToastAction altText={t('review_one_by_one')} onClick={() => router.push(proposalReviewHref(waitingApart[0]!.id))}>
                 {t('review_one_by_one')}
               </ToastAction>
             ),
@@ -1710,7 +1648,7 @@ export default function PendingOperationsPage() {
   const detailOp = detailOpId
     ? filteredOperations.find((op) => op.id === detailOpId) ?? null
     : null
-  const detailPeriod = detailOp ? getPeriodStatus(detailOp) : null
+  const detailPeriod = detailOp ? periodStatusOf(detailOp) : null
   const detailPeriodLocked = detailPeriod != null && detailPeriod.status !== 'open'
   const detailConversationId = detailOp?.agent_metadata?.conversation_id ?? null
   // The open daily batch's own review dialog (the same props for each).
@@ -1754,7 +1692,7 @@ export default function PendingOperationsPage() {
   }
   const reviewPrimaryOf = (op: PendingOperation): ReviewPrimary => {
     const batchType = dailyBatchTypeOf(op.operation_type)
-    const period = getPeriodStatus(op)
+    const period = periodStatusOf(op)
     const locked = period != null && period.status !== 'open'
     return {
       // After a request that got no answer, the same approval is a retry.
@@ -1787,7 +1725,7 @@ export default function PendingOperationsPage() {
   const reviewQueueKey = reviewMode ? filteredOperations.map((op) => op.id).join(',') : ''
   const reviewOp = reviewMode && reviewId ? filteredOperations.find((op) => op.id === reviewId) ?? null : null
   const reviewPosition = stepPosition(reviewQueueKey ? reviewQueueKey.split(',') : [], reviewOp?.id ?? null)
-  const reviewPeriod = reviewOp ? getPeriodStatus(reviewOp) : null
+  const reviewPeriod = reviewOp ? periodStatusOf(reviewOp) : null
   const reviewGate = useReviewGate(reviewOp, consequenceOf(reviewOp))
   // A locked or closed period stops the approval: the bar says so in place of
   // the consequence sentence, which would promise a booking that cannot happen.
@@ -1920,7 +1858,7 @@ export default function PendingOperationsPage() {
               <span className="flex items-center gap-2">
                 {/* The walk through the queue, one proposal on the review template at a time. */}
                 <Button size="toolbar" variant="outline" asChild>
-                  <Link href={`/pending/${filteredOperations[0].id}`}>{t('review_one_by_one')}</Link>
+                  <Link href={proposalReviewHref(filteredOperations[0].id)}>{t('review_one_by_one')}</Link>
                 </Button>
                 {bulkEligible.length > 0 &&
                   topApproveButton(t('approve_proposals', { count: bulkEligible.length }), () => {
@@ -1982,7 +1920,7 @@ export default function PendingOperationsPage() {
                         </Button>
                       ) : (
                         <Button variant="ghost" asChild>
-                          <Link href={`/pending/${op.id}`}>{tCommon('open')}</Link>
+                          <Link href={proposalReviewHref(op.id)}>{tCommon('open')}</Link>
                         </Button>
                       )}
                       <Button variant="ghost" disabled={!canWrite || isRejecting} title={lockedTitle} onClick={() => openReasons(op)}>
@@ -2220,7 +2158,7 @@ export default function PendingOperationsPage() {
         ) : (
           <div className="stagger-enter">
             {filteredOperations.map((op) => {
-              const period = getPeriodStatus(op)
+              const period = periodStatusOf(op)
               const periodLocked = period != null && period.status !== 'open'
               // The same stop as the review's Godkänn: a required field is missing.
               const rowMissing = missingFields(op).map((label) => factLabelText(label, t))
