@@ -2,8 +2,7 @@
 
 import { useMemo } from 'react'
 import useSWR from 'swr'
-import { itemHeadline, queueFor, type InkorgItem } from '@/lib/inkorg/items'
-import { resolveInboxKind } from '@/lib/documents/inbox-kind'
+import type { InkorgItem } from '@/lib/inkorg/items'
 import { isOpenSkattekontoRow, skattekontoRowsInBooks } from '@/lib/skatteverket/skattekonto-open-rows'
 import {
   isSkattekontoLedgerAccount,
@@ -16,7 +15,6 @@ import {
   readAllToBookBankRows,
   type ToBookBankPage,
   type ToBookBankRow,
-  type ToBookDocument,
   type ToBookRow,
   type ToBookSuggestionSources,
 } from '@/lib/bookkeeping/to-book'
@@ -43,15 +41,8 @@ import { DEFAULT_SETTLEMENT_ACCOUNT } from '@/lib/reconciliation/cash-account-sc
 import type { SettlementCashAccount } from '@/lib/reconciliation/suggestion-checks'
 import { readInSlices } from '@/lib/supabase/read-in-slices'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
-import { pairsOnBankRow } from '@/lib/documents/inbox-bank-match'
 import { TO_BOOK_CACHE_PREFIX } from './to-book-cache'
-
-/**
- * The inbox rows, as Inkommande reads them (components/inkorg/use-inkorg-data.ts):
- * scope=inbox reads every item and answers the ones still in the inbox, so an
- * old open document is never cut off behind newer booked ones.
- */
-const INBOX_ITEMS_URL = '/api/extensions/ext/invoice-inbox/items?scope=inbox'
+import { readInboxItems, toBookDocuments } from './to-book-documents'
 
 const BANK_ROWS_KEY = `${TO_BOOK_CACHE_PREFIX}bank-rows`
 const DOCUMENTS_KEY = `${TO_BOOK_CACHE_PREFIX}documents`
@@ -68,43 +59,6 @@ async function readBankRows(): Promise<ToBookBankRow[]> {
     if (!res.ok) throw new Error(`HTTP ${res.status}`)
     return (await res.json()) as ToBookBankPage
   })
-}
-
-/**
- * The inbox's items as Inkommande reads them. A company without the inbox
- * (no extension, no capability) has none: the list then holds the bank rows
- * only.
- */
-async function readInboxItems(): Promise<InkorgItem[]> {
-  const res = await fetch(INBOX_ITEMS_URL)
-  if (res.status === 402 || res.status === 403 || res.status === 404) return []
-  if (!res.ok) throw new Error(`HTTP ${res.status}`)
-  const json = (await res.json()) as { data?: { items?: InkorgItem[] } }
-  return json.data?.items ?? []
-}
-
-/** The documents Inkommande asks a person about, in its Behöver dig queue. */
-function toBookDocuments(items: readonly InkorgItem[]): ToBookDocument[] {
-  // Only items with a file: one that arrived without one (a failed intake)
-  // has nothing to book, and is removed or read again in Inkommande. The same
-  // documents Hem's Att bokföra row counts (countInboxDocuments).
-  return queueFor(items, { kind: 'need' })
-    .filter((item) => !item.matched_transaction_id && item.document_id !== null)
-    .map((item) => {
-      const head = itemHeadline(item)
-      return {
-        id: item.id,
-        name: head.name ?? item.email_from?.trim() ?? '',
-        date: head.documentDate ?? item.created_at.slice(0, 10),
-        amount: head.amount,
-        currency: head.amount == null ? null : head.currency,
-        // A proposal on the amount alone (mojlig) is never held on its bank
-        // row, where Bokför takes the document along: the document keeps a
-        // row of its own and is confirmed in Inkommande (pairsOnBankRow).
-        bankMatchTransactionId: item.bank_match && pairsOnBankRow(item.bank_match.evidence_level) ? item.bank_match.transaction_id : null,
-        kind: resolveInboxKind({ kind_hint: item.kind_hint ?? null, extracted_data: item.extracted_data }),
-      }
-    })
 }
 
 const SUGGESTIONS_KEY = `${TO_BOOK_CACHE_PREFIX}suggestions`

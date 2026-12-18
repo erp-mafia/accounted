@@ -29,7 +29,9 @@ import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-messag
 import { readSkattekontoOpeningDate, whereSkattekontoRowOpen } from '@/lib/skatteverket/skattekonto-open-rows'
 import { readSkattekontoInBooksOrDefault } from '@/lib/company/skattekonto-in-books'
 import { bookingScreenHref } from '@/lib/bookkeeping/booking-screen'
-import { TO_BOOK_RETURN_PARAM } from '@/lib/bookkeeping/to-book'
+import { buildToBookRows, toBookListHref, toBookScreenSubject, TO_BOOK_RETURN_PARAM, type ToBookBankRow } from '@/lib/bookkeeping/to-book'
+import { readInboxItems, toBookDocuments } from '@/components/bookkeeping/to-book-documents'
+import { readInSlices } from '@/lib/supabase/read-in-slices'
 
 /**
  * What stands behind a count row, inside its Börja step: the first few items
@@ -46,9 +48,13 @@ import { TO_BOOK_RETURN_PARAM } from '@/lib/bookkeeping/to-book'
  *   inbox               GET /api/extensions/ext/invoice-inbox/items?limit=200, the
  *                       read Inkommande makes, in its Behöver dig queue order
  *   bank_rows, matches  transactions not yet booked (and with a proposed match)
- *   to_book             the open bank rows Att bokföra lists (open_bank_rows),
- *                       each opening the booking screen (Att bokföra's row,
- *                       with the booking screen switched on)
+ *   to_book             what Att bokföra lists, the three its count adds up:
+ *                       the open bank rows (open_bank_rows), each opening the
+ *                       booking screen, the documents without a bank row
+ *                       (the list's own read), each opening in Inkommande,
+ *                       and the open skattekonto events, each opening the
+ *                       list under Skattekonto (Att bokföra's row, with the
+ *                       booking screen switched on)
  *   skattekonto         skattekonto_transactions booked at Skatteverket, no verifikat
  *   settlements, collected_payments, collection_decision, collection_attention
  *                       the collection tables, by the statuses the counts use
@@ -287,7 +293,7 @@ function stepBack(): string {
   return `${window.location.pathname}${window.location.search}`
 }
 
-async function loadFromTables(kind: StepItemsKind, companyId: string, href: string): Promise<StepItem[]> {
+export async function loadFromTables(kind: StepItemsKind, companyId: string, href: string): Promise<StepItem[]> {
   const supabase = createClient()
   const rows = async (query: PromiseLike<{ data: unknown; error: { message: string } | null }>): Promise<Row[]> => {
     const { data, error } = await query
@@ -296,26 +302,56 @@ async function loadFromTables(kind: StepItemsKind, companyId: string, href: stri
   }
   switch (kind) {
     case 'to_book': {
-      // Att bokföra's bank rows: the open_bank_rows view the list reads.
+      // What Att bokföra lists (lib/bookkeeping/to-book.ts buildToBookRows),
+      // oldest first: the open bank rows, the documents without a bank row
+      // and the open skattekonto events, the three the row's count adds up
+      // (need-rows.ts). A receipt found for an open bank row is that row, as
+      // on the list, however new the row is: those rows are read too.
       const back = stepBack()
-      return (
-        await rows(
+      const [oldest, documents, skattekonto] = await Promise.all([
+        rows(
           supabase
             .from('open_bank_rows')
-            .select('id, date, description, amount, currency')
+            .select('id, date, description, amount, currency, cash_account_id, document_id')
             .eq('company_id', companyId)
             .order('date', { ascending: true })
             .order('id', { ascending: true })
             .limit(STEP_ITEMS_CAP),
-        )
-      ).map((r) => ({
-        id: String(r.id),
-        name: text(r.description),
-        date: text(r.date) || null,
-        amount: num(r.amount),
-        currency: text(r.currency) || null,
-        href: bookingScreenHref({ kind: 'transaction', transactionId: String(r.id), account: null }, back),
-      }))
+        ),
+        readInboxItems().then(toBookDocuments),
+        loadFromTables('skattekonto', companyId, toBookListHref('skattekonto')),
+      ])
+      const read = new Set(oldest.map((r) => String(r.id)))
+      const paired = [...new Set(documents.map((d) => d.bankMatchTransactionId))].filter((id): id is string => !!id && !read.has(id))
+      const pairedRows = await readInSlices<Row>(paired, (slice) =>
+        supabase.from('open_bank_rows').select('id, date, description, amount, currency, cash_account_id, document_id').eq('company_id', companyId).in('id', slice),
+      )
+      if (pairedRows.error) throw new Error(pairedRows.error.message)
+      const bankRows = [...oldest, ...pairedRows.data].map(
+        (r): ToBookBankRow => ({
+          id: String(r.id),
+          date: text(r.date),
+          description: text(r.description),
+          amount: num(r.amount) ?? 0,
+          currency: text(r.currency) || null,
+          cash_account_id: text(r.cash_account_id) || null,
+          document_id: text(r.document_id) || null,
+        }),
+      )
+      const listed = buildToBookRows(bankRows, documents).map(
+        (row): StepItem => ({
+          id: row.transactionId ?? (row.inboxItemId as string),
+          name: row.name,
+          date: row.date,
+          amount: row.amount,
+          currency: row.currency,
+          href:
+            row.kind === 'bank'
+              ? bookingScreenHref(toBookScreenSubject(row), back)
+              : inboxFocusHref(INKORG_HREF, row.inboxItemId as string),
+        }),
+      )
+      return [...listed, ...skattekonto].sort(byDate).slice(0, STEP_ITEMS_CAP)
     }
     case 'bank_rows':
     case 'matches': {
