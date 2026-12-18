@@ -10883,6 +10883,7 @@
     "ask_disclaimer": "Svaren skrivs av AI och kan innehålla fel. AI-assistenten läser bara och ändrar ingenting i bokföringen.",
     "ask_fab": "Fråga supporten",
     "ask_fab_hide": "Dölj knappen",
+    "minimize": "Minimera",
     "ask_fab_hidden_title": "Knappen är dold",
     "ask_fab_hidden_description": "Supporten hittar du i menyn under ditt namn. Knappen slår du på igen under Inställningar, Ditt konto.",
     "ask_good_answer": "Bra svar",
