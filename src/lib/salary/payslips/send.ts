@@ -29,6 +29,7 @@
  * the digital mailbox channel reads it to address the mailbox, in
  * send-digital-mailbox.ts, and keeps it there.
  */
+import { dbError } from '@/lib/errors/db-error'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import { getEmailService } from '@/lib/email/service'
 import { getSenderForCompany, getBaseUrlForBrand } from '@/lib/email/brand-sender'
@@ -119,13 +120,14 @@ export async function sendPayslips(
     return { ok: false, code: 'SALARY_PAYSLIPS_SEND_SANDBOX' }
   }
 
-  const { data: run } = await supabase
+  const { data: run, error: runError } = await supabase
     .from('salary_runs')
     .select('id, status, period_year, period_month, payment_date, payslip_sections_issued_at, payslip_show_employer_cost, payslip_show_breakdown')
     .eq('id', salaryRunId)
     .eq('company_id', companyId)
-    .single()
+    .maybeSingle()
 
+  if (runError) return { ok: false, code: 'INTERNAL_ERROR', error: dbError(runError, 'Salary run') }
   if (!run) return { ok: false, code: 'SALARY_RUN_NOT_FOUND' }
   const runRow = run as IssuableRun & { period_year: number; period_month: number; payment_date: string }
   if (!(PAYSLIP_SENDABLE_STATUSES as readonly string[]).includes(runRow.status)) {
@@ -144,18 +146,19 @@ export async function sendPayslips(
     }
   }
 
-  const { data: company } = await supabase
+  const { data: company, error: companyError } = await supabase
     .from('companies')
     .select('name, org_number')
     .eq('id', companyId)
-    .single()
+    .maybeSingle()
+  if (companyError) return { ok: false, code: 'INTERNAL_ERROR', error: dbError(companyError, 'Company') }
   if (!company) return { ok: false, code: 'COMPANY_NOT_FOUND' }
 
   // Email employer name follows the current company name
   // (company_settings.company_name), not the frozen onboarding companies.name.
   const displayName = await getCompanyDisplayName(supabase, companyId)
 
-  const { data: runEmployeesData } = mailbox && !options.dryRun
+  const { data: runEmployeesData, error: rosterError } = mailbox && !options.dryRun
     ? await supabase
         .from('salary_run_employees')
         .select('employee_id, employee:employees(first_name, last_name, email, phone, personnummer)')
@@ -167,6 +170,9 @@ export async function sendPayslips(
         .eq('salary_run_id', salaryRunId)
         .eq('company_id', companyId)
 
+  // An unread roster is not an empty run: refuse with the database's error,
+  // not as a run without employees.
+  if (rosterError) return { ok: false, code: 'INTERNAL_ERROR', error: dbError(rosterError, 'Salary run roster') }
   const roster = (runEmployeesData ?? []) as unknown as RunEmployeeRow[]
   if (roster.length === 0) {
     return { ok: false, code: 'SALARY_PAYSLIPS_NO_EMPLOYEES' }

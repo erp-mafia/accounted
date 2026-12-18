@@ -70,11 +70,21 @@ export async function createSchedulesForSupplierInvoice(
   const result: ScheduleCreationResult = { created: 0, failed: 0, releasesFailed: 0 }
   if (accrualItems.length === 0) return result
 
-  const { data: existing } = await supabase
+  // Unread, every line would look unscheduled and a retried call would
+  // schedule (and post) the same periodisering twice: count them as failed.
+  const { data: existing, error: existingError } = await supabase
     .from('accrual_schedules')
     .select('supplier_invoice_item_id')
     .eq('company_id', companyId)
     .eq('supplier_invoice_id', invoice.id)
+  if (existingError) {
+    log.error('failed to read existing accrual schedules for supplier invoice', existingError, {
+      companyId,
+      entityId: invoice.id,
+    })
+    result.failed = accrualItems.length
+    return result
+  }
   const covered = new Set(
     ((existing ?? []) as Array<{ supplier_invoice_item_id: string | null }>).map(
       (row) => row.supplier_invoice_item_id,
@@ -165,11 +175,21 @@ export async function createSchedulesForCustomerInvoice(
   const result: ScheduleCreationResult = { created: 0, failed: 0, releasesFailed: 0 }
   if (plans.length === 0) return result
 
-  const { data: existing } = await supabase
+  // Unread, every line would look unscheduled and a retried call would
+  // schedule (and post) the same periodisering twice: count them as failed.
+  const { data: existing, error: existingError } = await supabase
     .from('accrual_schedules')
     .select('invoice_item_id')
     .eq('company_id', companyId)
     .eq('invoice_id', invoice.id)
+  if (existingError) {
+    log.error('failed to read existing accrual schedules for customer invoice', existingError, {
+      companyId,
+      entityId: invoice.id,
+    })
+    result.failed = plans.length
+    return result
+  }
   const covered = new Set(
     ((existing ?? []) as Array<{ invoice_item_id: string | null }>).map(
       (row) => row.invoice_item_id,

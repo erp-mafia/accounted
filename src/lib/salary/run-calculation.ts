@@ -931,6 +931,7 @@ export async function runSalaryCalculation(
     if (late.length > 0) strandedDates.set(employeeId, [...(strandedDates.get(employeeId) ?? []), ...late])
   }
   if (strandedDates.size > 0) {
+    // read-error-ignored: the run is refused either way; the names only label the refusal, which falls back to the employee id
     const { data: names } = await supabase
       .from('employees')
       .select('id, first_name, last_name')

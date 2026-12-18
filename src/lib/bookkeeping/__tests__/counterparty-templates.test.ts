@@ -16,6 +16,7 @@ import {
   upsertCounterpartyTemplate,
   resolveSource,
   insertOrUpdateTemplate,
+  loadCounterpartyTemplateMatch,
   populateTemplatesFromSieVouchers,
   patternDirection,
   patternReplayPlan,
@@ -1133,7 +1134,8 @@ describe('counterparty-templates', () => {
       const { supabase, enqueue } = createQueuedMockSupabase()
       const tx = makeTransaction({ merchant_name: 'New Company AB' })
 
-      enqueue({ data: null }) // No existing
+      enqueue({ data: null }) // No existing template by name
+      enqueue({ data: null }) // nor by alias
       enqueue({ error: { message: 'constraint violation' } })
 
       // Should not throw
@@ -1257,7 +1259,7 @@ describe('counterparty-templates', () => {
       })
 
       /** Answers the learner's reads from `rows`; captures its writes. */
-      function learnerMock(rows: CategorizationTemplate[]) {
+      function learnerMock(rows: CategorizationTemplate[], failsRead?: (filters: Record<string, unknown>) => boolean) {
         const updates: { id: unknown; payload: Record<string, unknown> }[] = []
         const inserts: Record<string, unknown>[] = []
         const reads: Record<string, unknown>[] = []
@@ -1277,6 +1279,9 @@ describe('counterparty-templates', () => {
             limit: () => chain,
             maybeSingle: async () => {
               reads.push({ ...filters })
+              if (failsRead?.(filters)) {
+                return { data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } }
+              }
               const hit = rows.find((t) =>
                 (filters.id === undefined || t.id === filters.id) &&
                 (filters.company_id === undefined || t.company_id === filters.company_id) &&
@@ -1404,6 +1409,41 @@ describe('counterparty-templates', () => {
         expect(updates).toEqual([])
         expect(inserts).toHaveLength(1)
         expect(inserts[0].counterparty_name).toBe('nh hosting')
+      })
+
+      // A failed read is not "no template": read as one, the row would start a
+      // second template under its own key.
+      it('learns nothing when the template named by the booking cannot be read', async () => {
+        const { supabase, updates, inserts } = learnerMock([hosting], (filters) => filters.id === hosting.id)
+
+        await expect(
+          upsertCounterpartyTemplate(
+            supabase as never, hosting.company_id, abbreviated(), mappingResult, 'user_approved',
+            { bookedOnTemplateId: hosting.id },
+          ),
+        ).rejects.toThrow(/statement timeout/)
+
+        expect(updates).toEqual([])
+        expect(inserts).toEqual([])
+      })
+
+      it('learns nothing when the row\'s own key cannot be read', async () => {
+        const { supabase, updates, inserts } = learnerMock([], (filters) => filters.counterparty_name !== undefined)
+
+        await expect(
+          upsertCounterpartyTemplate(supabase as never, hosting.company_id, abbreviated(), mappingResult, 'user_approved'),
+        ).rejects.toThrow(/statement timeout/)
+
+        expect(updates).toEqual([])
+        expect(inserts).toEqual([])
+      })
+
+      it('a template picked by id that cannot be read is a failure, not a missing template', async () => {
+        const { supabase } = learnerMock([hosting], () => true)
+
+        await expect(loadCounterpartyTemplateMatch(supabase as never, hosting.company_id, hosting.id)).rejects.toThrow(
+          /statement timeout/,
+        )
       })
 
       it('without a template named by the booking, nothing changes: a new template under the row\'s key', async () => {

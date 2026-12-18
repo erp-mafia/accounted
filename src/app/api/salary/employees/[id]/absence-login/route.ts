@@ -48,6 +48,7 @@ export const POST = withRouteContext<Params>(
     const invited = await inviteEmployeeLogin(service, { companyId, employeeId: id, invitedBy: user.id })
     if (!invited.ok) return errorResponseFromCode(invited.code, log, { requestId })
 
+    // read-error-ignored: the invite is already stored; the company name only fills the mail's greeting, which has a fallback
     const { data: company } = await service.from('companies').select('name').eq('id', companyId).maybeSingle()
     const mail = await sendEmployeeLoginInviteMail({
       companyId,

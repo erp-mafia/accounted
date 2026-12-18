@@ -319,12 +319,17 @@ export async function previewVacationYearClose(
   }
 
   // Replay guard for previews too: a closed year has a frozen report already.
-  const { data: existingClosure } = await supabase
+  // An unread closure is not a missing one: the preview would go on to
+  // resync the ledger of a year already closed.
+  const { data: existingClosure, error: closureErr } = await supabase
     .from('vacation_year_closures')
     .select('id')
     .eq('company_id', companyId)
     .eq('vacation_year_start', closingYearStart)
     .maybeSingle()
+  if (closureErr) {
+    return { ok: false, code: 'INTERNAL_ERROR', details: { message: closureErr.message } }
+  }
   if (existingClosure) {
     return {
       ok: false,

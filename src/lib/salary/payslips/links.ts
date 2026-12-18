@@ -116,6 +116,7 @@ export async function resolvePayslipToken(
     return { ok: false, reason: 'invalid_format' }
   }
 
+  // read-error-ignored: a failed read refuses the link like an unknown token: it fails closed, shows no payslip and writes nothing
   const { data: link } = await serviceClient
     .from('salary_payslip_links')
     .select('id, company_id, salary_run_id, employee_id, token_hash, expires_at, revoked_at, access_count')

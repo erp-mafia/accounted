@@ -621,6 +621,7 @@ async function forgetCalendarSum(
   salaryRunId: string,
   salaryRunEmployeeId: string,
 ): Promise<void> {
+  // read-error-ignored: best effort after the hours are written (a stop here would invite a second write); an unread run skips the cleanup and writes nothing, and the next calculation names the hours
   const { data: run } = await supabase
     .from('salary_runs')
     .select('calculation_params, updated_at')
