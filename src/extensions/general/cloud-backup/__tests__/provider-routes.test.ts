@@ -365,6 +365,26 @@ describe('OAuth callback with the storage box unticked (B12)', () => {
   })
 })
 
+describe('OAuth callback when the schedule cannot be read', () => {
+  it('stores no connection and exchanges no code, so connecting again starts clean', async () => {
+    const route = findRoute('GET', '/oauth/complete')
+    const { ctx, set } = makeContext()
+    ;(ctx.settings.get as ReturnType<typeof vi.fn>).mockRejectedValue(
+      new Error('extension_data get failed for cloud-backup/schedule: statement timeout')
+    )
+    const exchange = vi.spyOn(googleDriveProvider, 'exchangeCode')
+    const callbackUrl = new URL(`${BASE}/oauth/complete?provider=google_drive`)
+    callbackUrl.searchParams.set('code', 'provider-code')
+    callbackUrl.searchParams.set('state', createOAuthState(ctx.userId, ctx.companyId))
+
+    const res = await route.handler(new Request(callbackUrl), ctx)
+
+    expect(new URL(res.headers.get('location')!).searchParams.get('cloud_backup')).toBe('error')
+    expect(exchange).not.toHaveBeenCalled()
+    expect(set).not.toHaveBeenCalled()
+  })
+})
+
 describe('GET /status', () => {
   it('says why a connection needs reconnecting', async () => {
     const route = findRoute('GET', '/status')
