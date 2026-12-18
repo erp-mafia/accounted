@@ -252,6 +252,17 @@ describe('choosing a sale account', () => {
       .toEqual([['3922', 1000, 0], ['2631', 60, 0], ['1930', 0, 1060]])
   })
 
+  it('splits only against money or a claim, never against a result or moms account', () => {
+    // A kundfordran holds the gross as a bank row does.
+    expect(amounts(chooseAccount([line('1510', '1060'), line('', '', '1060')], 1, '3922')))
+      .toEqual([['1510', 1060, 0], ['3922', 0, 1000], ['2631', 0, 60]])
+    // A reclassification from another sales account, a cost or a moms account moves a net: no moms is made up.
+    for (const other of ['3001', '3004', '6570', '2611']) {
+      expect(amounts(chooseAccount([line(other, '1000'), line('3004', '', '1000')], 1, '3002')))
+        .toEqual([[other, 1000, 0], ['3002', 0, 1000]])
+    }
+  })
+
   it('takes the moms back when the sale moves to an account that declares it outside ruta 05', () => {
     const split = pick(PAID_IN, 1, 0.25)
     for (const account of ['3305', '3004', '3045']) {
@@ -274,5 +285,14 @@ describe('choosing a sale account', () => {
 
     const sale = pick(PAID_IN, 1, 0.25)
     expect(amounts(chooseAccount(sale, 1, '6200'))).toEqual([['1930', 1250, 0], ['6200', 0, 1250]])
+  })
+
+  it('takes a purchase\'s moms back on any sales account, also one declared outside ruta 05', () => {
+    // 2641 under an export sale would deduct ingående moms on a sale (ruta 48).
+    const purchase = pickDomesticVat([line('6200', '1250'), line('1930', '', '1250')], 0, 0.25, rowOf, blank)
+    expect(amounts(purchase)).toEqual([['6200', 1000, 0], ['2641', 250, 0], ['1930', 0, 1250]])
+    for (const account of ['3305', '3004', '3045', '3911', '3740']) {
+      expect(amounts(chooseAccount(purchase, 0, account))).toEqual([[account, 1250, 0], ['1930', 0, 1250]])
+    }
   })
 })

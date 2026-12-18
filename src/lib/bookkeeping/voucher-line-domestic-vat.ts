@@ -8,6 +8,7 @@ import {
 } from '@/lib/reports/vat-revenue-accounts'
 import { netVat, rateOfStatedVat, splitGrossVat, statedVatFitsRate, treatmentForRate } from './gross-split'
 import { getOutputVatAccount } from './invoice-accounts'
+import { isBalanceSheetAccount } from './result-account-ranges'
 import { generateInputVatLine, vatAccountNature } from './vat-entries'
 import {
   isVoucherLineVatRate,
@@ -323,7 +324,8 @@ export function pickDomesticVat<T extends DomesticVatLine>(
  * of it goes back into it when it no longer belongs to it.
  *
  *  - A purchase moved to an account that declares a purchase without svensk
- *    moms, or to a sales account: the 2641 moms is no sale's.
+ *    moms, or to any sales account (export, momsfri and OSS ones included):
+ *    the 2641 moms is no sale's.
  *  - A sale moved to any account whose sales are not in ruta 05 (export, EU,
  *    momsfri, OSS, a sales account the declaration cannot place, a customer
  *    payment on 1510, a cost): utgående moms there would be declared without
@@ -344,7 +346,7 @@ export function domesticVatBeforeAccountChange<T extends DomesticVatLine>(
   const from = domesticVatKind(lines[index].account_number, rowOf(lines[index].account_number))
   const to = domesticVatKind(account, rowOf(account))
   const back = () => pickDomesticVat(lines, index, null, rowOf, blank)
-  if (from === 'purchase') return to === 'sale' || declaresPurchaseWithoutDomesticVat(account, rowOf) ? back() : lines
+  if (from === 'purchase') return isSalesAccount(account) || declaresPurchaseWithoutDomesticVat(account, rowOf) ? back() : lines
   if (from !== 'sale') return lines
   if (to !== 'sale') return back()
   const state = domesticVatStates(lines, rowOf).get(index)
@@ -355,10 +357,12 @@ export function domesticVatBeforeAccountChange<T extends DomesticVatLine>(
 }
 
 /**
- * Whether the row at `index` is all of its side of a balanced verifikat: the
- * bank leg on one side, this row for the same amount on the other. Its amount
- * is then what was paid or received, moms included. A row beside others is
- * as likely a net typed before its moms row.
+ * Whether the row at `index` is all of its side of a balanced verifikat whose
+ * other side is money or a claim: the bank leg (or a kundfordran) on one side,
+ * this row for the same amount on the other. Its amount is then what was paid
+ * or received, moms included. A row beside others is as likely a net typed
+ * before its moms row, and one against a result account or a moms account
+ * moves an amount that is already net (3001 to 3002 in a reclassification).
  */
 function isWholeOfItsSide(lines: readonly DomesticVatLine[], index: number): boolean {
   const own = amountOf(lines[index])
@@ -367,10 +371,15 @@ function isWholeOfItsSide(lines: readonly DomesticVatLine[], index: number): boo
   for (const [i, line] of lines.entries()) {
     const amount = amountOf(line)
     if (i === index || !amount) continue
-    if (amount.side === own.side) return false
+    if (amount.side === own.side || !isMoneyOrClaim(line.account_number)) return false
     other += amount.amount
   }
   return roundOre(other) === own.amount
+}
+
+/** A balance-sheet account that is no moms account: what a sale's gross is received on or owed as. */
+function isMoneyOrClaim(account: string): boolean {
+  return isBalanceSheetAccount(account) && vatAccountNature(account) === null
 }
 
 /**
