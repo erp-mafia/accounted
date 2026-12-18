@@ -257,6 +257,15 @@ describe('resolveReadAuth: two members of the same company (#1673)', () => {
     expect(result).toMatchObject({ ok: true, tokenUserId: B })
   })
 
+  it('goes on to the next connection when Skatteverket has refused the newest one, and ends when all are refused', async () => {
+    const supabase = makeSupabase([
+      { user_id: B, status: 'active', created_at: NEWER },
+      { user_id: A, status: 'active', created_at: OLDER },
+    ])
+    expect(await resolveUserReadAuth(supabase, 'company-1', { exceptUserIds: [B] })).toMatchObject({ ok: true, tokenUserId: A })
+    expect(await resolveUserReadAuth(supabase, 'company-1', { exceptUserIds: [B, A] })).toEqual({ ok: false, reason: 'no_token' })
+  })
+
   it('a dead own row does not shadow another member\'s live token', async () => {
     const supabase = makeSupabase([
       { user_id: B, status: 'needs_reconsent', created_at: NEWER },

@@ -96,52 +96,79 @@ describe('recordIncomeTaxSubmission', () => {
 })
 
 describe('latestIncomeTaxSubmissions', () => {
-  function readingClient(answers: Array<{ data: unknown; error: unknown }>) {
+  const YEAR = { fiscalPeriodId: 'fp-1', raTom: '2025-12-31' }
+  const NONE = { latest: null, latestSaved: null, latestUnclear: null }
+  /** Attempts as the read answers them, newest first. */
+  const attempts = (...outcomes: string[]) =>
+    outcomes.map((outcome, index) => ({ id: `r${index}`, outcome, created_at: `2026-05-04T1${9 - index}:00:00.000Z` }))
+
+  function readingClient(answer: { data: unknown; error: unknown }) {
     const eq = vi.fn()
-    const from = vi.fn(() => {
-      const answer = answers.shift()
-      const chain: Record<string, unknown> = {}
-      for (const m of ['select', 'order', 'limit']) chain[m] = vi.fn(() => chain)
-      chain.eq = vi.fn((...args: unknown[]) => {
-        eq(...args)
+    const order = vi.fn()
+    const chain: Record<string, unknown> = {}
+    chain.select = vi.fn(() => chain)
+    for (const [name, spy] of Object.entries({ eq, order })) {
+      chain[name] = vi.fn((...args: unknown[]) => {
+        spy(...args)
         return chain
       })
-      chain.maybeSingle = vi.fn(async () => answer)
-      return chain
-    })
-    return { client: { from } as never, eq }
+    }
+    chain.limit = vi.fn(async () => answer)
+    return { client: { from: vi.fn(() => chain) } as never, eq, order }
   }
+  const read = (...outcomes: string[]) =>
+    latestIncomeTaxSubmissions(readingClient({ data: attempts(...outcomes), error: null }).client, 'company-1', YEAR)
+
+  it("reads the year as it ends now, newest first, without what was sent to Skatteverket's test service", async () => {
+    const { client, eq, order } = readingClient({ data: [], error: null })
+    await expect(latestIncomeTaxSubmissions(client, 'company-1', YEAR)).resolves.toEqual(NONE)
+    expect(eq.mock.calls).toEqual(
+      expect.arrayContaining([
+        ['company_id', 'company-1'],
+        ['fiscal_period_id', 'fp-1'],
+        ['ra_tom', '2025-12-31'],
+        ['environment', 'production'],
+      ]),
+    )
+    expect(order).toHaveBeenCalledWith('created_at', { ascending: false })
+  })
 
   it('answers the newest attempt and the newest saved one', async () => {
-    const latest = { id: 'r2', outcome: 'refused' }
-    const saved = { id: 'r1', outcome: 'saved' }
-    const { client, eq } = readingClient([
-      { data: latest, error: null },
-      { data: saved, error: null },
-    ])
+    const [refused, saved] = attempts('refused', 'saved')
+    await expect(read('refused', 'saved')).resolves.toEqual({
+      latest: { submission: refused, earlierAt: saved.created_at },
+      latestSaved: { submission: saved, earlierAt: null },
+      latestUnclear: null,
+    })
+    const { latest, latestSaved } = await read('saved')
+    expect(latest).toEqual(latestSaved)
+    await expect(read('refused')).resolves.toMatchObject({ latestSaved: null })
+  })
 
-    await expect(latestIncomeTaxSubmissions(client, 'company-1', 'fp-1')).resolves.toEqual({ latest, latestSaved: saved })
-    expect(eq).toHaveBeenCalledWith('company_id', 'company-1')
-    expect(eq).toHaveBeenCalledWith('fiscal_period_id', 'fp-1')
-    expect(eq).toHaveBeenCalledWith('outcome', 'saved')
-    // Both reads leave out what was sent to Skatteverket's test service.
-    expect(eq.mock.calls.filter(([column, value]) => column === 'environment' && value === 'production')).toHaveLength(2)
+  it('answers the newest one without an answer, until one saved after it takes its place', async () => {
+    const unclear = async (...outcomes: string[]) => (await read(...outcomes)).latestUnclear?.submission.id ?? null
+    expect(await unclear('unknown')).toBe('r0')
+    expect(await unclear('refused', 'skv_failing', 'unknown', 'saved')).toBe('r1')
+    expect(await unclear('refused', 'saved', 'unknown')).toBeNull()
+    expect(await unclear('refused', 'not_open')).toBeNull()
+  })
+
+  it('says when the newest one before it that may have been saved was sent: without an answer it may, refused it was not', async () => {
+    const earlierAt = async (...outcomes: string[]) => (await read(...outcomes)).latestSaved?.earlierAt
+    expect(await earlierAt('saved', 'saved', 'saved')).toBe('2026-05-04T18:00:00.000Z')
+    expect(await earlierAt('saved', 'unknown')).toBe('2026-05-04T18:00:00.000Z')
+    expect(await earlierAt('saved', 'skv_failing')).toBe('2026-05-04T18:00:00.000Z')
+    for (const kept of ['refused', 'not_found', 'not_open', 'request_refused']) {
+      expect(await earlierAt('saved', kept, 'saved'), kept).toBe('2026-05-04T17:00:00.000Z')
+      expect(await earlierAt('saved', kept), kept).toBeNull()
+    }
   })
 
   it('answers none before the table reaches the database, and throws on any other failure', async () => {
-    const missing = readingClient([
-      { data: null, error: { code: 'PGRST205', message: 'not in the schema cache' } },
-      { data: null, error: { code: 'PGRST205', message: 'not in the schema cache' } },
-    ])
-    await expect(latestIncomeTaxSubmissions(missing.client, 'company-1', 'fp-1')).resolves.toEqual({
-      latest: null,
-      latestSaved: null,
-    })
+    const missing = readingClient({ data: null, error: { code: 'PGRST205', message: 'not in the schema cache' } })
+    await expect(latestIncomeTaxSubmissions(missing.client, 'company-1', YEAR)).resolves.toEqual(NONE)
 
-    const failing = readingClient([
-      { data: null, error: { code: '57014', message: 'statement timeout' } },
-      { data: null, error: null },
-    ])
-    await expect(latestIncomeTaxSubmissions(failing.client, 'company-1', 'fp-1')).rejects.toThrow(/statement timeout/)
+    const failing = readingClient({ data: null, error: { code: '57014', message: 'statement timeout' } })
+    await expect(latestIncomeTaxSubmissions(failing.client, 'company-1', YEAR)).rejects.toThrow(/statement timeout/)
   })
 })

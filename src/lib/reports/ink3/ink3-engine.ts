@@ -42,6 +42,7 @@ import {
 } from './layout'
 import { loadInk3Inputs } from './inputs'
 import { computeInk3FirstPage } from './first-page'
+import { outsideUnderlagWarnings } from './outside-underlag'
 import type {
   Ink3AccountLine,
   Ink3ClassifiableAccount,
@@ -178,6 +179,8 @@ export interface Ink3EngineResult {
   sufApplicable: boolean
   blanketter: Ink3Blankett[]
   warnings: string[]
+  blockers: string[]
+  resultNotInEquity: number
 }
 
 /**
@@ -188,6 +191,8 @@ export function computeInk3Underlag(input: Ink3EngineInput): Ink3EngineResult {
   const { table, inputs } = input
   const layout = ink3Layout(table)
   const warnings: string[] = []
+  // Why INK3R, as it would be filed, does not tie to the books.
+  const ink3rBlockers: string[] = []
 
   const balanceSheetBalances = toSignedBalances(input.closedRows)
   const incomeBalances = toSignedBalances(input.preClosingRows)
@@ -513,17 +518,18 @@ export function computeInk3Underlag(input: Ink3EngineInput): Ink3EngineResult {
   // The result the books give, before any override, for the balance and
   // årets resultat checks: from the rows as they are filed, and from the same
   // rows with their öre, which is what the checks compare.
-  const booksResultOf = (amountOf: (code: string) => number): number =>
+  const resultOf = (amountOf: (code: string) => number): number =>
     layout.incomeStatement.reduce((sum, row) => sum + (row.sign === '+' ? amountOf(row.code) : -amountOf(row.code)), 0)
   const bookSum = (code: string): number => bookSums.get(code) ?? 0
-  const booksResult = booksResultOf((code) => truncateToWholeKronor(bookSum(code)))
-  const booksResultWithOre = booksResultOf(bookSum)
+  const booksResult = resultOf((code) => truncateToWholeKronor(bookSum(code)))
+  const booksResultWithOre = resultOf(bookSum)
   // A row as it is filed, with its öre: the books' amount and what a figure
   // the user entered changes it by. Entered in whole kronor, it changes no öre.
   const rowWithOre = (code: string): number => bookSum(code) + valueOf(code) - truncateToWholeKronor(bookSum(code))
   const { unclosedResult, resultTransferred } = resultInEquity(input.closedRows, input.preClosingRows, input.closingAccount)
   const resultClosedIntoEquity =
     Math.abs(unclosedResult) <= ROUNDING_TOLERANCE_KR && (resultTransferred || input.hasLinkedClosingEntry)
+  const resultNotInEquity = resultTransferred ? unclosedResult : booksResultWithOre
   const adjustedEquityLiabilities = resultTransferred
     ? totalEquityLiabilities + truncateToWholeKronor(unclosedResult)
     : totalEquityLiabilities + booksResult
@@ -540,14 +546,21 @@ export function computeInk3Underlag(input: Ink3EngineInput): Ink3EngineResult {
   }
   const balanceWarning = checkBalanceWarning(
     layout.assetCodes.reduce((sum, code) => sum + rowWithOre(code), 0),
-    layout.equityLiabilityCodes.reduce((sum, code) => sum + rowWithOre(code), 0)
-      + (resultTransferred ? unclosedResult : booksResultWithOre),
+    layout.equityLiabilityCodes.reduce((sum, code) => sum + rowWithOre(code), 0) + resultNotInEquity,
   )
-  if (balanceWarning) warnings.push(balanceWarning)
+  if (balanceWarning) {
+    warnings.push(balanceWarning)
+    ink3rBlockers.push(balanceWarning)
+  }
   if (resultClosedIntoEquity) {
     const booked = -(balanceSheetBalances.get(input.closingAccount) ?? 0)
-    const mismatch = checkResultWarning(booksResultWithOre, booked, input.closingAccount)
-    if (mismatch) warnings.push(mismatch)
+    // 6.20 as filed, the user's own figures included: they can put right
+    // what the accounts alone miss, or break what they give.
+    const resultWarning = checkResultWarning(resultOf(rowWithOre), booked, input.closingAccount)
+    if (resultWarning) {
+      warnings.push(resultWarning)
+      ink3rBlockers.push(resultWarning)
+    }
   }
 
   for (const field of fields.values()) {
@@ -617,14 +630,16 @@ export function computeInk3Underlag(input: Ink3EngineInput): Ink3EngineResult {
       : ['INK3R', 'INK3S']
   const filed = (field: Ink3Field) => blanketter.includes(field.blankett)
 
+  // What the förening has left to fill in.
+  const incomplete: string[] = []
   const waitingFields = [...fields.values()].filter((f) => f.needsInput && filed(f))
   if (waitingFields.length > 0) {
-    warnings.push(
+    incomplete.push(
       `${waitingFields.length} ${waitingFields.length === 1 ? 'ruta behöver' : 'rutor behöver'} din bedömning: konton som är delade eller inte klassade, eller ett belopp som inte kan räknas fram.`,
     )
   }
   if (inputs.allmannyttig === null) {
-    warnings.push('Ange om föreningen är allmännyttig. Bedömningen är föreningens egen; den avgör om INK3SUF ska lämnas.')
+    incomplete.push('Ange om föreningen är allmännyttig. Bedömningen är föreningens egen; den avgör om INK3SUF ska lämnas.')
   }
 
   // INK3SUF: "Här fyller du i föreningen eller trossamfundets ändamål enligt
@@ -633,7 +648,7 @@ export function computeInk3Underlag(input: Ink3EngineInput): Ink3EngineResult {
     (f) => f.blankett === 'INK3SUF' && f.datatyp === 'Str_X' && fields.get(f.code)?.value === true,
   )
   if (sufApplicable && !purposeStated) {
-    warnings.push('Kryssa i föreningens ändamål enligt stadgarna på särskild uppgift (INK3SUF).')
+    incomplete.push('Kryssa i föreningens ändamål enligt stadgarna på särskild uppgift (INK3SUF).')
   }
 
   const filing: Record<string, number | string> = {}
@@ -653,6 +668,10 @@ export function computeInk3Underlag(input: Ink3EngineInput): Ink3EngineResult {
     entered: inputs.firstPage ?? {},
   })
   warnings.push(...firstPage.warnings)
+  warnings.push(...outsideUnderlagWarnings(input.closedRows, input.preClosingRows, firstPage.fields))
+
+  // INK3SUF alone carries no balance sheet or result to hold to the books.
+  const blockers = [...(blanketter.includes('INK3R') ? ink3rBlockers : []), ...incomplete]
 
   return {
     fields: [...fields.values()],
@@ -666,10 +685,13 @@ export function computeInk3Underlag(input: Ink3EngineInput): Ink3EngineResult {
       taxableResult,
       taxableSurplus,
     },
-    complete: inputs.allmannyttig !== null && waitingFields.length === 0 && (!sufApplicable || purposeStated),
+    complete: incomplete.length === 0,
     sufApplicable,
     blanketter,
-    warnings,
+    // What stops the send comes first, as on the INK2.
+    warnings: [...blockers, ...warnings.filter((warning) => !blockers.includes(warning))],
+    blockers,
+    resultNotInEquity: sumOre([resultNotInEquity]),
   }
 }
 
@@ -755,6 +777,8 @@ export async function generateInk3Underlag(
     totals: result.totals,
     complete: result.complete,
     warnings: result.warnings,
+    blockers: result.blockers,
+    resultNotInEquity: result.resultNotInEquity,
   }
 }
 

@@ -275,6 +275,12 @@ describe('sendKvittensNotification: an income tax return', () => {
     expect(mail.text).toContain('Din inkomstdeklaration för räkenskapsåret 2025 har signerats och lämnats in hos Skatteverket.')
     expect(mail.text).toContain('Inlämnad: 4 maj 2026')
     expect(mail.text).not.toContain('Kvittens')
-    expect(mail.text).toContain('Ingen åtgärd behövs.')
+    // The status names a day and no underlag: one saved after the signature may still wait.
+    for (const body of [mail.text, mail.html]) {
+      expect(body).toContain(
+        'Har ett nytt underlag sparats hos Skatteverket efter underskriften väntar det på en egen underskrift på Mina sidor. Annars behövs ingen åtgärd.',
+      )
+      expect(body).not.toContain('Ingen åtgärd behövs')
+    }
   })
 })

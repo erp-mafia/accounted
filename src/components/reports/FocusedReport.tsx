@@ -132,11 +132,13 @@ function FocusedReportInner({
   initialPeriods,
   initialCompanyId,
   ownerTaxHref,
+  sendsReturn,
 }: {
   slug: string
   initialPeriods: FiscalPeriod[]
   initialCompanyId: string | null
   ownerTaxHref: string | null
+  sendsReturn: boolean
 }) {
   const router = useRouter()
   const searchParams = useSearchParams()
@@ -301,7 +303,7 @@ function FocusedReportInner({
           help={
             slug === 'ink2-declaration' && filesInk2 ? (
               <HelpPopover>
-                <Ink2FilingHelp />
+                <Ink2FilingHelp sendsReturn={sendsReturn} />
               </HelpPopover>
             ) : slug === 'ne-declaration' && isEnskildFirma ? (
               <HelpPopover>
@@ -375,6 +377,7 @@ function FocusedReportInner({
           filesInk3={filesInk3}
           drilldown={accountDrilldown}
           ownerTaxHref={ownerTaxHref}
+          sendsReturn={sendsReturn}
         />
       ) : (
         <EmptyNoFiscalYear />
@@ -397,6 +400,7 @@ function FocusedView({
   drilldown,
   resultView,
   ownerTaxHref,
+  sendsReturn,
 }: {
   slug: string
   reportName: string
@@ -412,6 +416,7 @@ function FocusedView({
   resultView: ResultatrapportViewChoice
   /** Where the owner's K10 underlag lives (Bolaget › Ägarskatt), when the company has it. */
   ownerTaxHref: string | null
+  sendsReturn: boolean
 }) {
   // A report over several dimension values has no drill-down: the huvudbok
   // shows one value's lines, which would not add up to the clicked sum.
@@ -443,9 +448,9 @@ function FocusedView({
     case 'ne-declaration':
       return isEnskildFirma ? <NEDeclarationView periodId={periodId} /> : <ReportNotApplicable />
     case 'ink2-declaration':
-      return filesInk2 ? <INK2DeclarationView periodId={periodId} ownerTaxHref={ownerTaxHref} /> : <ReportNotApplicable />
+      return filesInk2 ? <INK2DeclarationView key={periodId} periodId={periodId} ownerTaxHref={ownerTaxHref} sendsReturn={sendsReturn} /> : <ReportNotApplicable />
     case 'ink3-declaration':
-      return filesInk3 ? <INK3UnderlagView key={periodId} periodId={periodId} /> : <ReportNotApplicable />
+      return filesInk3 ? <INK3UnderlagView key={periodId} periodId={periodId} sendsReturn={sendsReturn} /> : <ReportNotApplicable />
     case 'huvudbok':
       return <GeneralLedgerView periodId={periodId} initialAccountFilter={accountFilter} dimensionFilter={dimensionFilter} dateRange={dateRange} />
     case 'grundbok':
@@ -474,12 +479,15 @@ export function FocusedReport({
   initialPeriods,
   initialCompanyId,
   ownerTaxHref = null,
+  sendsReturn = false,
 }: {
   slug: string
   initialPeriods: FiscalPeriod[]
   initialCompanyId: string | null
   /** The INK2 page's link to the owner's K10 underlag; null where the company has no Ägarskatt. */
   ownerTaxHref?: string | null
+  /** The INK2 and INK3 pages can send the return to Skatteverket (incomeTaxApiAvailable). */
+  sendsReturn?: boolean
 }) {
   return (
     <Suspense fallback={<div className="space-y-8" />}>
@@ -488,6 +496,7 @@ export function FocusedReport({
         initialPeriods={initialPeriods}
         initialCompanyId={initialCompanyId}
         ownerTaxHref={ownerTaxHref}
+        sendsReturn={sendsReturn}
       />
     </Suspense>
   )

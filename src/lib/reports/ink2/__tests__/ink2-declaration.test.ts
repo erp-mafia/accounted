@@ -1083,6 +1083,7 @@ describe('generateINK2Declaration: result moved into equity outside our year-end
     expect(result.warnings.some((w) => w.includes('inte i balans'))).toBe(false)
     // Not fully closed, so the declared-versus-2099 check does not apply.
     expect(result.warnings.some((w) => w.includes('konto 2099'))).toBe(false)
+    expect(result.resultNotInEquity).toBe(441_000)
   })
 
   it('warns when a closed year still has part of the result on the result accounts', async () => {
@@ -1697,6 +1698,7 @@ describe('generateINK2Declaration: the SRU file is refused when the form does no
       expect(result.ink2r['7450']).toBe(317_000)
       expect(result.totals).toMatchObject({ totalAssets: 416_991, totalEquityLiabilities: 416_995, aretsResultat: 317_000 })
       expect(result.resultWithOre).toBe(RESULT)
+      expect(result.resultNotInEquity).toBe(0)
     })
 
     it('files a year whose tax and result transfer are one verifikat, which both views hold', async () => {
@@ -1720,6 +1722,19 @@ describe('generateINK2Declaration: the SRU file is refused when the form does no
 
       expect(result.sruBlockers).toEqual([])
       expect(result.totals).toMatchObject({ totalAssets: 416_991, totalEquityLiabilities: 417_000 })
+      expect(result.resultNotInEquity).toBe(RESULT)
+    })
+
+    it('has nothing left to move when a koncernbidrag takes the whole result, though the rows add up to 5 kr', async () => {
+      // 8830 takes the profit, owed to the parent on 2860: no result, so no resultatavslut to find either.
+      const bidrag = { '2860': -RESULT, '8830': RESULT }
+      stubTrialBalances(closedBooks({ '2099': 0, '2860': -RESULT }), rowsOf({ ...PRE_CLOSING_ORE, ...bidrag }))
+
+      const result = await generateINK2Declaration(anySupabase(makeSupabase()), COMPANY_ID, PERIOD_ID)
+
+      expect(result.ink2r['7450']).toBe(5)
+      expect(result.sruBlockers).toEqual([])
+      expect(result.resultNotInEquity).toBe(0)
     })
 
     it.each([

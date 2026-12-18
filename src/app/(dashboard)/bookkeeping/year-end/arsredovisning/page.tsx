@@ -2,6 +2,7 @@ import { getDashboardCompanyId, getDashboardCompanyMemberships } from '../../../
 import { AnnualReportFlow } from '@/components/bokslut/flow/AnnualReportFlow'
 import { flowCoversForm } from '@/lib/bokslut/arsredovisning/flow/steps'
 import { isAnnualReportFlowEnabled } from '@/lib/env/annual-report-flow-switch'
+import { incomeTaxApiAvailable } from '@/lib/skatteverket/income-tax-api'
 import ClassicArsredovisningPage from './classic-page'
 
 /**
@@ -24,7 +25,9 @@ export default async function ArsredovisningPage({
       | { entity_type?: unknown }
       | null
       | undefined
-    if (flowCoversForm(company?.entity_type)) return <AnnualReportFlow />
+    if (flowCoversForm(company?.entity_type)) {
+      return <AnnualReportFlow sendsReturn={companyId !== null && incomeTaxApiAvailable(companyId)} />
+    }
   }
   return <ClassicArsredovisningPage />
 }

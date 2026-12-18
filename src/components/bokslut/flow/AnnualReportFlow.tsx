@@ -178,7 +178,7 @@ function FlowSkeleton() {
  * Each year is its own flow: picking another year starts afresh, with its
  * own load and nothing tried yet.
  */
-export function AnnualReportFlow() {
+export function AnnualReportFlow({ sendsReturn }: { sendsReturn: boolean }) {
   const t = useTranslations('annualReportFlow')
   const searchParams = useSearchParams()
   const periodId = searchParams.get('period')
@@ -198,7 +198,7 @@ export function AnnualReportFlow() {
     }
     return <FlowSkeleton />
   }
-  return <AnnualReportFlowYear key={periodId} periodId={periodId} />
+  return <AnnualReportFlowYear key={periodId} periodId={periodId} sendsReturn={sendsReturn} />
 }
 
 /**
@@ -207,7 +207,7 @@ export function AnnualReportFlow() {
  * from them (lib/bokslut/arsredovisning/flow/state.ts) and hands both to the
  * step on screen through AnnualReportFlowContext.
  */
-function AnnualReportFlowYear({ periodId }: { periodId: string }) {
+function AnnualReportFlowYear({ periodId, sendsReturn }: { periodId: string; sendsReturn: boolean }) {
   const t = useTranslations('annualReportFlow')
   const tStudio = useTranslations('annualReportStudio')
   const tCommon = useTranslations('common')
@@ -487,6 +487,7 @@ function AnnualReportFlowYear({ periodId }: { periodId: string }) {
       tried,
       canWrite,
       lockedTitle,
+      sendsReturn,
       goTo,
       nextStep,
       previousStep,
@@ -498,7 +499,7 @@ function AnnualReportFlowYear({ periodId }: { periodId: string }) {
       signingMethod,
       setSigningMethod,
     }
-  }, [ready, periodId, states, issues, fingerprints, lockingVersion, step, tried, canWrite, lockedTitle, goTo, nextStep, previousStep, approveAndContinue, markTried, reload, readFailed, signingMethod])
+  }, [ready, periodId, states, issues, fingerprints, lockingVersion, step, tried, canWrite, lockedTitle, sendsReturn, goTo, nextStep, previousStep, approveAndContinue, markTried, reload, readFailed, signingMethod])
 
   if (load?.status === 'failed') {
     // The one page reads the year without the steps' approvals, so it is a
