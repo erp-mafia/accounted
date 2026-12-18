@@ -3958,6 +3958,13 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
     message_sv: 'Betalningsbekräftelser kan inte skickas från sandlådan. Skapa ett konto för att skicka e-post.',
     message_en: 'Payment confirmations cannot be sent from the sandbox. Create an account to send email.',
   },
+  // The provider gave no clear answer (a lost reply, a timeout): the mail
+  // may have gone out. Only a refusal answers INVOICE_SEND_PROVIDER_FAILED.
+  INVOICE_PAYMENT_CONFIRMATION_UNCONFIRMED: {
+    httpStatus: 502,
+    message_sv: 'E-postleverantören gav inget säkert svar, så betalningsbekräftelsen kan ha kommit fram. Fråga kunden innan du skickar den igen.',
+    message_en: 'The email provider gave no clear answer, so the payment confirmation may have arrived. Ask the customer before you send it again.',
+  },
   INVOICE_PAYMENT_CONFIRMATION_CAPABILITY_BLOCKED: {
     httpStatus: 403,
     message_sv: 'Att skicka betalningsbekräftelser med e-post kräver en betald prenumeration.',

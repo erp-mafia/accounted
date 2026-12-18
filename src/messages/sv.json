@@ -9450,6 +9450,7 @@
     "payment_confirmation_sent_description": "Mejlet med den betalda kopian gick till {email}.",
     "payment_confirmation_send_failed_title": "Kunde inte skicka betalningsbekräftelsen",
     "payment_confirmation_send_failed_description": "Mejlet kunde inte skickas. Försök igen.",
+    "payment_confirmation_send_unclear_title": "Betalningsbekräftelsen kan ha skickats",
     "payment_confirmation_confirm_title": "Skicka betalningsbekräftelse?",
     "payment_confirmation_confirm_description": "Ett mejl med rubriken \"Betalningsbekräftelse för faktura {number}\" skickas till {email} med den betalda kopian (BETALD-stämpel, inget kvar att betala) som bilaga. Fakturans status och utskickshistorik påverkas inte.",
     "payment_confirmation_confirm_action": "Skicka",
