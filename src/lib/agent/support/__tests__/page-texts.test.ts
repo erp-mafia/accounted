@@ -169,15 +169,18 @@ const parts = [{ name: 'page', texts: [{ text: 'x'.repeat(40) }, { text: 'y'.rep
 })
 
 describe('the credit page', () => {
-  // Its table has columns (Antal, à-pris) and no fields. Without this sentence
-  // the assistant told users to change the rows to credit part of an invoice,
-  // on a page that credits all of it. Change it when the rows can be edited.
+  // The assistant answers "how do I credit part of an invoice" from this text.
+  // Each row's Antal is a field there, except on an invoice that can only be
+  // credited in full, where the page says why under the rows: the text says
+  // both, so the assistant never sends someone to a field that is not there.
   it.each([
-    ['sv', 'Hela fakturan krediteras, och raderna går inte att ändra här.'],
-    ['en', 'The whole invoice is credited, and the rows cannot be changed here.'],
-  ] as const)('says in %s that the whole invoice is credited', async (locale, sentence) => {
+    ['sv', 'Sänk antalet på en rad för att kreditera bara en del av fakturan', 'Vissa fakturor går bara att kreditera i sin helhet, och då står det varför under raderna.'],
+    ['en', 'Lower the quantity on a row to credit only part of the invoice', 'Some invoices can only be credited in full, and the reason is shown under the rows.'],
+  ] as const)('says in %s how to credit part of the invoice, and that some can only be credited in full', async (locale, how, exception) => {
     const messages = await loadMessageTree(locale)
-    expect((messages.invoice_credit as MessageTree).warning_description).toContain(sentence)
+    const help = (messages.invoice_credit as MessageTree).warning_description
+    expect(help).toContain(how)
+    expect(help).toContain(exception)
   })
 })
 

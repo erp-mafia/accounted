@@ -3,8 +3,8 @@
  *
  * One implementation behind every door. The dashboard creates the credit
  * note as a draft (POST /api/invoices with credited_invoice_id:
- * createCreditNoteDraft) and issues it when the user marks it sent
- * (issueCreditNoteDraft); the v1 route (POST /invoices/{id}/credit) and the
+ * createCreditNoteDraft, or draftPartialCredit with lines) and issues it when
+ * the user sends it or marks it sent (issueCreditNoteDraft); the v1 route (POST /invoices/{id}/credit) and the
  * MCP executor (gnubok_credit_invoice) do both in one call (creditInvoice).
  * Before this each of the three held its own copy and they had drifted: v1
  * and MCP copied the items without the ROT/RUT and periodisering fields (the
@@ -632,6 +632,55 @@ export async function creditInvoice(
   input: { reason?: string | null; lines?: readonly PartialCreditLine[] | null },
   options: { dryRun?: boolean } = {},
 ): Promise<CreditInvoiceResult> {
+  return creditInvoiceThen(ctx, invoiceId, input, options, (creditNote, credit) =>
+    issueCreated(ctx, credit.originalId, creditNote, credit.companySettings, credit.today, credit.journalEntryRequired),
+  )
+}
+
+/**
+ * The dashboard's partial credit (POST /api/invoices with credited_invoice_id
+ * and lines): every check and the draft of creditInvoice with lines, without
+ * the issue. The credit page then sends it or marks it sent, and that door
+ * issues it (issueCreditNoteDraft), as it does a full credit's draft. A retry
+ * of the same rows and quantities answers the partial credit note that
+ * stopped, for that door to finish; other rows meanwhile get
+ * INVOICE_CREDIT_PARTIAL_UNFINISHED. `lines` is not empty (the schema's min).
+ */
+export async function draftPartialCredit(
+  ctx: CreditInvoiceContext,
+  invoiceId: string,
+  input: { reason?: string | null; lines: readonly PartialCreditLine[] },
+): Promise<Extract<CreditInvoiceResult, { ok: false }> | { ok: true; dryRun?: false; creditNote: CreditRow }> {
+  if (input.lines.length === 0) return { ok: false, code: 'VALIDATION_ERROR' }
+  const result = await creditInvoiceThen(ctx, invoiceId, input, {}, async (creditNote) => ({
+    ok: true as const,
+    creditNote,
+  }))
+  // No dry run was asked for.
+  if (result.ok && 'preview' in result) return { ok: false, code: 'UNKNOWN_ERROR' }
+  return result
+}
+
+/** Where a credit stands once its credit note exists: what issuing it needs. */
+interface CreditFinishContext {
+  originalId: string
+  companySettings: CompanySettings
+  today: string
+  journalEntryRequired: boolean
+}
+
+/**
+ * creditInvoice up to the credit note it created or found (a full credit's
+ * draft, a partial credit's draft, or the partial credit note a retry
+ * finishes), then `finish` with it.
+ */
+async function creditInvoiceThen<T>(
+  ctx: CreditInvoiceContext,
+  invoiceId: string,
+  input: { reason?: string | null; lines?: readonly PartialCreditLine[] | null },
+  options: { dryRun?: boolean },
+  finish: (creditNote: CreditRow, credit: CreditFinishContext) => Promise<T>,
+): Promise<Extract<CreditInvoiceResult, { ok: false }> | Extract<CreditInvoiceResult, { dryRun: true }> | T> {
   const { supabase, companyId, userId, log } = ctx
   const partialLines = input.lines && input.lines.length > 0 ? input.lines : null
 
@@ -674,6 +723,7 @@ export async function creditInvoice(
   const booksOriginalFirst = creditBooksOriginalFirst(companySettings, originalRow)
 
   const today = todayIsoStockholm()
+  const credit: CreditFinishContext = { originalId: originalRow.id, companySettings, today, journalEntryRequired }
   let earlier: EarlierCreditNote[] = []
   if (partialLines) {
     try {
@@ -696,7 +746,7 @@ export async function creditInvoice(
           },
         }
       }
-      return finishPartialCredit(ctx, originalRow.id, unfinished, companySettings, today, journalEntryRequired, !!options.dryRun)
+      return finishPartialCredit(ctx, unfinished, credit, !!options.dryRun, finish)
     }
     if (refusal) return { ok: false, ...refusal }
   }
@@ -748,7 +798,7 @@ export async function creditInvoice(
       originalEntryPreview,
     })
     if (!partial.ok || partial.dryRun) return partial
-    return issueCreated(ctx, originalRow.id, partial.creditNote, companySettings, today, journalEntryRequired)
+    return finish(partial.creditNote, credit)
   }
   if (options.dryRun) {
     const {
@@ -787,7 +837,7 @@ export async function creditInvoice(
       ...(draft.dbError ? { details: { pg_code: draft.dbError.code }, error: draft.dbError } : {}),
     }
   }
-  return issueCreated(ctx, originalRow.id, draft.creditNote, companySettings, today, journalEntryRequired)
+  return finish(draft.creditNote, credit)
 }
 
 /**
@@ -882,15 +932,14 @@ async function creditPartOfInvoice(
  * one has its verifikat found and linked, then the original settled). A dry
  * run says which credit note it finishes.
  */
-async function finishPartialCredit(
+async function finishPartialCredit<T>(
   ctx: CreditInvoiceContext,
-  originalId: string,
   unfinished: EarlierCreditNote,
-  companySettings: CompanySettings,
-  today: string,
-  journalEntryRequired: boolean,
+  credit: CreditFinishContext,
   dryRun: boolean,
-): Promise<CreditInvoiceResult> {
+  finish: (creditNote: CreditRow, credit: CreditFinishContext) => Promise<T>,
+): Promise<Extract<CreditInvoiceResult, { ok: false }> | Extract<CreditInvoiceResult, { dryRun: true }> | T> {
+  const { journalEntryRequired } = credit
   const { data: creditNote, error } = await ctx.supabase
     .from('invoices')
     .select(CREDIT_ROW_SELECT)
@@ -914,7 +963,7 @@ async function finishPartialCredit(
       },
     }
   }
-  return issueCreated(ctx, originalId, row, companySettings, today, journalEntryRequired)
+  return finish(row, credit)
 }
 
 /** The issue of a credit note this call created or found, and the answer of creditInvoice. */

@@ -42,6 +42,25 @@ import { creditPreviewIssueOre } from '@/lib/bookkeeping/ledger-carried-sek'
 import { persistAndSend } from '@/lib/invoices/editor/send-sequence'
 import { creditedAmount, creditNoteNumber, creditNoteOriginalReference } from '@/lib/invoices/build-credit-note'
 import { buildCreditNoteItem } from '@/lib/invoices/build-credit-note-item'
+import {
+  creditedByRow,
+  hasUnlinkedCreditNote,
+  partialCreditLedgerRefusal,
+  partialCreditNoteLines,
+  partialCreditNoteNumber,
+  partialCreditOriginalRefusal,
+  planPartialCredit,
+  quantityLeftToCredit,
+  readEarlierCreditNotes,
+  sameQuantity,
+  unfinishedPartialCredit,
+  type EarlierCreditNote,
+  type PartialCreditLine,
+  type PartialCreditUnsupportedReason,
+} from '@/lib/invoices/partial-credit'
+import { creditsCoverInvoice, isActiveCreditNote } from '@/lib/bookkeeping/invoice-open-amount'
+import { RowNumberInput } from '@/components/invoices/RowNumberInput'
+import { rowNumberText } from '@/lib/invoices/editor/row-number'
 import { creditBooksOriginalFirst, creditNoteNeedsJournalEntry } from '@/lib/bookkeeping/booking-mode'
 import { isEntityType } from '@/lib/company/entity-type'
 import { EMAIL_PATTERN, parseInvoiceRecipientText } from '@/lib/invoices/email-recipients'
@@ -59,16 +78,35 @@ import { postalPlaceLine } from '@/lib/invoices/postal-address'
 
 type CreditIntent = { kind: 'send'; channel: EditorChannel } | { kind: 'create' }
 
+// A row's Antal to credit: the shape of the note field, as narrow as a quantity.
+const QUANTITY_INPUT_CLASS =
+  'w-16 rounded-md px-2 py-1 text-right text-[13px] tabular-nums transition-colors duration-150 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary/20 aria-[invalid=true]:ring-1 aria-[invalid=true]:ring-destructive disabled:opacity-60 bg-control shadow-raised'
+
 const NOTE_INPUT_CLASS =
   'w-full rounded-lg px-4 py-2 text-[13px] transition-colors duration-150 placeholder:text-muted-foreground/60 focus-visible:border-primary focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary/20 bg-control shadow-raised'
 
+/** Why a part of the invoice cannot be credited here, said under the rows. */
+const PARTIAL_BLOCK_KEYS = {
+  foreign_currency: 'partial_blocked_foreign_currency',
+  rot_rut: 'partial_blocked_rot_rut',
+  accrual: 'partial_blocked_accrual',
+  cash_method_unpaid: 'partial_blocked_cash_method_unpaid',
+  ore_rounding_booked: 'partial_blocked_ore_rounding_booked',
+  lines_not_header: 'partial_blocked_lines_not_header',
+  negative_rows: 'partial_blocked_negative_rows',
+  unlinked_credit_note: 'partial_blocked_unlinked_credit_note',
+} as const satisfies Record<PartialCreditUnsupportedReason, string>
+
 /**
  * /invoices/[id]/credit: the kreditfaktura of an issued invoice in the
- * editor's two-pane shell. The rows are the original's, negated and read
- * only (a full credit, as POST /api/invoices creates it); the reason prints
- * as the note; the live preview is the credit note itself. The top bar sends
- * it (or marks it sent) through the same small confirm as the editor, which
- * states the reversal it books, then lands on the credit note.
+ * editor's two-pane shell. The rows are the original's, negated. Each row's
+ * Antal can be lowered, to 0 to leave the row out: that credits part of the
+ * invoice (lib/invoices/partial-credit.ts, POST /api/invoices with lines),
+ * where the invoice allows it; with every row whole and nothing credited
+ * before, the whole invoice is credited as before. The reason prints as the
+ * note; the live preview is the credit note itself. The top bar sends it (or
+ * marks it sent) through the same small confirm as the editor, which states
+ * the reversal it books, then lands on the credit note.
  */
 /** The notice the editor shows for the begäran om utbetalning that carries the invoice. */
 const DEDUCTION_NOTICE_KEYS = {
@@ -83,8 +121,9 @@ export function CreditNoteEditor({ invoiceId }: { invoiceId: string }) {
   const { canWrite } = useCanWrite()
   const { company, role, isSandbox } = useCompany()
   const canEmail = useEmailSending()
-  const { settings: companySettings } = useCompanySettings()
+  const { settings: companySettings, error: settingsUnread } = useCompanySettings()
   const locale = useLocale() as ErrorLocale
+  const decimalMark = locale.startsWith('sv') ? ',' : '.'
   const t = useTranslations('invoice_credit')
   const tDetail = useTranslations('invoice_detail')
   const tCommon = useTranslations('common')
@@ -101,6 +140,10 @@ export function CreditNoteEditor({ invoiceId }: { invoiceId: string }) {
   const [notFound, setNotFound] = useState(false)
   const [reloadKey, setReloadKey] = useState(0)
   const [reason, setReason] = useState('')
+  // The credit notes the invoice already has, and the quantity to credit of
+  // each row (by row id; NaN while the field holds no number).
+  const [earlierCreditNotes, setEarlierCreditNotes] = useState<EarlierCreditNote[]>([])
+  const [quantities, setQuantities] = useState<Record<string, number>>({})
   const [channelChoice, setChannelChoice] = useState<EditorChannel | null>(null)
   const [emailOverride, setEmailOverride] = useState<EmailTextOverride | null>(null)
   const [extraCcText, setExtraCcText] = useState('')
@@ -152,6 +195,24 @@ export function CreditNoteEditor({ invoiceId }: { invoiceId: string }) {
         return
       }
       if (data.items) data.items.sort((a: InvoiceItem, b: InvoiceItem) => a.sort_order - b.sort_order)
+      // The credit notes it already has: what each row has left to credit.
+      let notes: EarlierCreditNote[]
+      try {
+        notes = await readEarlierCreditNotes(supabase, data.company_id, data.id)
+      } catch {
+        if (!cancelled) setLoadFailed(true)
+        return
+      }
+      if (cancelled) return
+      // Each row starts at what is left of it.
+      const credited = creditedByRow(notes.filter(isActiveCreditNote))
+      const start: Record<string, number> = {}
+      for (const item of (data.items ?? []) as InvoiceItem[]) {
+        if (item.line_type === 'text') continue
+        start[item.id] = quantityLeftToCredit(item, credited)
+      }
+      setEarlierCreditNotes(notes)
+      setQuantities(start)
       setInvoice(data as InvoiceWithRelations)
       setReason(t('reason_default', { number: creditNoteOriginalReference(data) ?? '' }))
     }
@@ -164,22 +225,8 @@ export function CreditNoteEditor({ invoiceId }: { invoiceId: string }) {
   }, [invoiceId, reloadKey])
 
   const originalNumber = invoice ? creditNoteOriginalReference(invoice) : null
-  const creditNumber = originalNumber ? creditNoteNumber(originalNumber) : null
   const customer = invoice?.customer ?? null
   const currency = invoice?.currency ?? 'SEK'
-
-  // The live previews: the credit note POST /api/invoices would create, with
-  // this reason as its note.
-  const previewBody = invoice ? JSON.stringify({ credited_invoice_id: invoice.id, notes: reason }) : null
-  const emailRequestBody = invoice
-    ? JSON.stringify({
-        credited_invoice_id: invoice.id,
-        notes: reason,
-        email_subject: emailOverride?.subject ?? null,
-        email_body: emailOverride?.body ?? null,
-      })
-    : null
-  const pdf = useInvoicePdfPreview(previewBody)
 
   const accountingMethod = companySettings?.accounting_method === 'cash' ? 'cash' : 'accrual'
   // A credit note reverses what was booked: under kontantmetoden an unpaid,
@@ -188,6 +235,125 @@ export function CreditNoteEditor({ invoiceId }: { invoiceId: string }) {
   // accounted#45: a deferred original that was never booked is booked first,
   // on its own date, then credited.
   const booksOriginalFirst = invoice ? creditBooksOriginalFirst(companySettings, invoice) : false
+
+  // ===== Part of the invoice ===============================================
+  // Whether a part can be credited: the refusals of partial-credit.ts, read
+  // off the invoice, its credit notes and (one read) its books. undefined
+  // while that is not known yet; the rows stay as they are meanwhile.
+  const pureRefusal =
+    invoice && companySettings ? (partialCreditOriginalRefusal(invoice, { journalEntryRequired: books })?.details.reason ?? null) : null
+  const [ledgerRefusal, setLedgerRefusal] = useState<{ invoiceId: string; reason: PartialCreditUnsupportedReason | null } | null>(null)
+  useEffect(() => {
+    if (!invoice || !company?.id || !companySettings || pureRefusal) return
+    let cancelled = false
+    const invoiceId = invoice.id
+    void partialCreditLedgerRefusal(supabase, company.id, invoice, { booksOriginalFirst }).then(
+      (refusal) => {
+        if (!cancelled) setLedgerRefusal({ invoiceId, reason: refusal?.details.reason ?? null })
+      },
+      // A failed read decides nothing here: the create route reads it again
+      // and refuses with the reason.
+      () => {
+        if (!cancelled) setLedgerRefusal({ invoiceId, reason: null })
+      },
+    )
+    return () => {
+      cancelled = true
+    }
+  }, [supabase, invoice, company?.id, companySettings, pureRefusal, booksOriginalFirst])
+  const activeCreditNotes = earlierCreditNotes.filter(isActiveCreditNote)
+  // Company settings that never come (a failed read) leave the whole
+  // invoice to credit, as before: kontantmetoden cannot be ruled out.
+  const partialBlock: PartialCreditUnsupportedReason | 'settings_unread' | null | undefined = !invoice
+    ? undefined
+    : !companySettings
+      ? settingsUnread ? 'settings_unread' : undefined
+      : (pureRefusal ??
+        (hasUnlinkedCreditNote(activeCreditNotes) ? 'unlinked_credit_note' : null) ??
+        (ledgerRefusal?.invoiceId === invoice.id ? ledgerRefusal.reason : undefined))
+  const partialAllowed = partialBlock === null
+  // A partial credit started and not finished (created and never sent, or
+  // stopped in its issue) is the one the create route finishes, for its own
+  // rows only (unfinishedPartialCredit): the rows show its quantities, fixed,
+  // the plan reads the credit notes without it, and it keeps its own number.
+  const unfinished =
+    invoice && companySettings ? unfinishedPartialCredit(invoice, earlierCreditNotes, { journalEntryRequired: books }) : null
+  const unfinishedLines = new Map((unfinished ? partialCreditNoteLines(unfinished) : []).map((line) => [line.line_id, line.quantity]))
+  // Part of it credited already, and no more part can be: the create route
+  // refuses a full credit then too (its rule: credit notes that do not cover
+  // the invoice, linked to rows or not), so nothing can be credited here.
+  const partlyCredited = !!invoice && activeCreditNotes.length > 0 && !creditsCoverInvoice(invoice, activeCreditNotes)
+  const nothingMore = !unfinished && partlyCredited && !!partialBlock
+  const productItems = (invoice?.items ?? []).filter((item) => item.line_type !== 'text')
+  const quantityOf = (item: InvoiceItem): number =>
+    unfinished ? (unfinishedLines.get(item.id) ?? 0) : (quantities[item.id] ?? NaN)
+  const quantitiesValid = productItems.every((item) => Number.isFinite(quantityOf(item)) && quantityOf(item) >= 0)
+  // Every row whole and nothing credited before: the whole invoice, as the
+  // page always credited it (KR-<number>, its öresavrundning mirrored).
+  const wholeInvoice =
+    activeCreditNotes.length === 0 && productItems.every((item) => sameQuantity(quantityOf(item), Number(item.quantity)))
+  const partial = !!unfinished || (partialAllowed && !wholeInvoice)
+  const chosenLines: PartialCreditLine[] = productItems
+    .filter((item) => quantityOf(item) > 0)
+    .map((item) => ({ line_id: item.id, quantity: quantityOf(item) }))
+  const plan =
+    invoice && partial && quantitiesValid
+      ? planPartialCredit(
+          invoice,
+          chosenLines,
+          earlierCreditNotes.filter((note) => note.id !== unfinished?.id),
+        )
+      : null
+  const okPlan = plan?.ok ? plan : null
+  // What stops this credit, said under the rows; null when it can go.
+  function describePartialProblem(): string | null {
+    if (!partial) return null
+    if (!quantitiesValid) return t('partial_quantity_invalid')
+    if (chosenLines.length === 0 || !plan) return t('partial_nothing_chosen')
+    if (plan.ok) return null
+    switch (plan.code) {
+      case 'INVOICE_CREDIT_QUANTITY_EXCEEDS_REMAINING': {
+        const lineId = plan.details.line_id
+        return t('partial_quantity_exceeds', {
+          row: productItems.find((item) => item.id === lineId)?.description ?? '',
+          remaining: rowNumberText(plan.details.remaining, decimalMark),
+        })
+      }
+      case 'INVOICE_CREDIT_PARTIAL_NOT_SUPPORTED':
+        return t(PARTIAL_BLOCK_KEYS[plan.details.reason])
+      default:
+        return t('partial_nothing_chosen')
+    }
+  }
+  const partialProblem = describePartialProblem()
+  // Until it is known whether a part can be credited, nothing is previewed or sent.
+  const creditReady = partialBlock !== undefined && partialProblem === null && !nothingMore
+  const creditNumber = originalNumber
+    ? partial
+      ? (unfinished?.invoice_number ?? partialCreditNoteNumber(originalNumber, earlierCreditNotes.length + 1))
+      : creditNoteNumber(originalNumber)
+    : null
+  // The rows POST /api/invoices credits: absent for the whole invoice.
+  const creditLines = partial ? chosenLines : undefined
+
+  // The live previews: the credit note POST /api/invoices would create, with
+  // this reason as its note. A part that cannot be credited keeps the last
+  // preview; the rows say why.
+  const previewBody =
+    invoice && creditReady
+      ? JSON.stringify({ credited_invoice_id: invoice.id, notes: reason, lines: creditLines })
+      : null
+  const emailRequestBody =
+    invoice && creditReady
+      ? JSON.stringify({
+          credited_invoice_id: invoice.id,
+          notes: reason,
+          lines: creditLines,
+          email_subject: emailOverride?.subject ?? null,
+          email_body: emailOverride?.body ?? null,
+        })
+      : null
+  const pdf = useInvoicePdfPreview(previewBody)
   // The full credit mirrors the öresavrundning the original's issue booked,
   // or will book when the credit books it first (creditPreviewIssueOre).
   // Preview only: the credit decides again when it books. null while the
@@ -249,7 +415,7 @@ export function CreditNoteEditor({ invoiceId }: { invoiceId: string }) {
   const extraCcError = invalidExtraCc ? tShell('email_copy_invalid', { address: invalidExtraCc }) : null
 
   function requestIntent(intent: CreditIntent) {
-    if (!invoice || !canWrite || isSubmitting) return
+    if (!invoice || !canWrite || isSubmitting || !creditReady) return
     if (intent.kind === 'send') setChannelChoice(intent.channel)
     setConfirmIntent(intent)
   }
@@ -279,7 +445,7 @@ export function CreditNoteEditor({ invoiceId }: { invoiceId: string }) {
       const response = await fetch('/api/invoices', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ credited_invoice_id: invoice.id, reason }),
+        body: JSON.stringify({ credited_invoice_id: invoice.id, reason, lines: creditLines }),
       })
       // Map the parsed body plus the status: the route answers with the
       // canonical { error: { code, message } } envelope.
@@ -315,7 +481,7 @@ export function CreditNoteEditor({ invoiceId }: { invoiceId: string }) {
       const result = await persistAndSend({
         mode: 'create',
         documentType: 'invoice',
-        payload: { credited_invoice_id: invoice.id, reason },
+        payload: { credited_invoice_id: invoice.id, reason, lines: creditLines },
         channel,
         attachmentDocumentIds: channel === 'email' ? stagedAttachments.map((file) => file.document_id) : undefined,
         email:
@@ -406,8 +572,25 @@ export function CreditNoteEditor({ invoiceId }: { invoiceId: string }) {
 
   const items = invoice.items ?? []
   // The credit note's own rows, as the create route writes them: a rabatt
-  // row of the original comes back positive (accounted#58).
-  const creditRows = items.map((item) => ({ id: item.id, ...buildCreditNoteItem(invoice.id, item) }))
+  // row of the original comes back positive (accounted#58). In a credit of
+  // part of the invoice a row credits what the plan takes of it, nothing for
+  // a row left at 0.
+  const planned = new Map((okPlan?.rows ?? []).map((row) => [row.item.id, row]))
+  const creditRows = items.map((item) => {
+    const row = { id: item.id, ...buildCreditNoteItem(invoice.id, item) }
+    if (!partial) return row
+    const part = planned.get(item.id)
+    return {
+      ...row,
+      line_total: part ? creditedAmount(part.net) : 0,
+      vat_amount: part ? creditedAmount(part.vat) : 0,
+    }
+  })
+  // What each row has left to credit, after the credit notes that count.
+  const creditedSoFar = creditedByRow(activeCreditNotes.filter((note) => note.id !== unfinished?.id))
+  const originalItems = new Map(items.map((item) => [item.id, item]))
+  const creditSubtotal = partial ? creditedAmount(okPlan?.subtotal ?? 0) : creditedAmount(invoice.subtotal)
+  const creditTotal = partial ? creditedAmount(okPlan?.total ?? 0) : creditedAmount(invoice.total)
   const productCount = items.filter((item) => item.line_type !== 'text').length
   const today = todayIsoStockholm()
   const vatByRate = new Map<number, { base: number; vat: number }>()
@@ -486,7 +669,7 @@ export function CreditNoteEditor({ invoiceId }: { invoiceId: string }) {
     confirmRows.push({ label: tShell('confirm_row_channel'), value: tShell('confirm_channel_manual') })
   }
   confirmRows.push({ label: tShell('confirm_row_number'), value: creditNumber ?? '' })
-  confirmRows.push({ label: t('to_credit'), value: formatCurrency(creditedAmount(invoice.total), currency) })
+  confirmRows.push({ label: t('to_credit'), value: formatCurrency(creditTotal, currency) })
   if (confirmChannel && booksOriginalFirst) {
     confirmRows.push({
       label: t('confirm_row_original'),
@@ -503,14 +686,22 @@ export function CreditNoteEditor({ invoiceId }: { invoiceId: string }) {
       // No legal form, no proposal: the accounts depend on it, and a guess
       // would show a reversal that is not the one booked.
       const entityType = companySettings?.entity_type ?? company?.entity_type
-      const lines = isEntityType(entityType) && resolvedIssueOre !== null
+      // A credit of part of the invoice reverses its exact amounts: no
+      // öresavrundning to wait for.
+      const oreKnown = partial || resolvedIssueOre !== null
+      const lines = isEntityType(entityType) && oreKnown
         ? proposeCreditNoteSendLines(
             { ...invoice, customer: invoice.customer ?? undefined },
-            { entityType, today, issueOre: resolvedIssueOre },
+            {
+              entityType,
+              today,
+              issueOre: resolvedIssueOre ?? 0,
+              ...(partial && okPlan && creditNumber ? { partial: { plan: okPlan, invoiceNumber: creditNumber } } : {}),
+            },
           )
         : []
       confirmVoucher =
-        isEntityType(entityType) && resolvedIssueOre === null
+        isEntityType(entityType) && !oreKnown
           ? { kind: 'note', text: tShell('preview_loading') }
           : lines.length > 0
             ? {
@@ -564,7 +755,7 @@ export function CreditNoteEditor({ invoiceId }: { invoiceId: string }) {
             primary={{
               label: primaryLabel,
               onClick: () => requestIntent({ kind: 'send', channel }),
-              disabled: isSubmitting || !canWrite,
+              disabled: isSubmitting || !canWrite || !creditReady,
               loading: isSubmitting && confirmIntent === null,
               title: !canWrite ? t('viewer_disabled_tooltip') : undefined,
               locked: !canWrite,
@@ -596,7 +787,7 @@ export function CreditNoteEditor({ invoiceId }: { invoiceId: string }) {
             {/* What is credited: one muted line, the only place besides the
                 breadcrumb that names the original invoice. */}
             <p className="text-xs text-muted-foreground" data-ph-mask="">
-              {t('credits_line', {
+              {t(partial ? 'credits_line_partial' : 'credits_line', {
                 number: originalNumber ?? '',
                 date: formatDate(invoice.invoice_date),
                 amount: formatCurrency(Math.abs(invoice.total), currency),
@@ -654,7 +845,32 @@ export function CreditNoteEditor({ invoiceId }: { invoiceId: string }) {
                           )}
                         </td>
                         <td className="whitespace-nowrap px-2 py-2 text-right tabular-nums">
-                          {item.quantity} {item.unit}
+                          {partialAllowed || unfinished ? (
+                            <>
+                              <span className="inline-flex items-baseline justify-end gap-1">
+                                <RowNumberInput
+                                  value={unfinished ? (unfinishedLines.get(item.id) ?? 0) : quantities[item.id]}
+                                  onValueChange={(value) => setQuantities((current) => ({ ...current, [item.id]: value }))}
+                                  aria-label={t('quantity_to_credit_label', { row: item.description })}
+                                  disabled={!canWrite || isSubmitting || !!unfinished}
+                                  className={QUANTITY_INPUT_CLASS}
+                                />
+                                {item.unit && <span>{item.unit}</span>}
+                              </span>
+                              <span className="mt-1 block text-xs text-muted-foreground">
+                                {t('quantity_left', {
+                                  quantity: rowNumberText(
+                                    quantityLeftToCredit(originalItems.get(item.id) ?? { id: item.id, quantity: 0 }, creditedSoFar),
+                                    decimalMark,
+                                  ),
+                                })}
+                              </span>
+                            </>
+                          ) : (
+                            <>
+                              {item.quantity} {item.unit}
+                            </>
+                          )}
                         </td>
                         <td className="whitespace-nowrap px-2 py-2 text-right tabular-nums">
                           {formatRowAmount(item.unit_price, currency)}
@@ -670,7 +886,7 @@ export function CreditNoteEditor({ invoiceId }: { invoiceId: string }) {
 
               <dl className="ml-auto mt-6 grid w-full max-w-xs grid-cols-[minmax(0,1fr)_auto] gap-x-6 gap-y-1 text-[13px] tabular-nums">
                 <dt className="text-muted-foreground">{t('subtotal')}</dt>
-                <dd className="text-right">{formatCurrency(creditedAmount(invoice.subtotal), currency)}</dd>
+                <dd className="text-right">{formatCurrency(creditSubtotal, currency)}</dd>
                 {/* A rate with no VAT to reverse says nothing; a 0 % rate says why. */}
                 {summaryVatLines
                   .filter((line) => line.kind === 'vat' && line.rate !== null)
@@ -692,9 +908,25 @@ export function CreditNoteEditor({ invoiceId }: { invoiceId: string }) {
                 {/* One row spanning both columns: an unbroken rule above the total. */}
                 <div className="col-span-2 mt-2 flex items-baseline justify-between gap-6 border-t-hairline pt-2 font-display text-xl">
                   <dt>{t('to_credit')}</dt>
-                  <dd className="text-right">{formatCurrency(creditedAmount(invoice.total), currency)}</dd>
+                  <dd className="text-right">{formatCurrency(creditTotal, currency)}</dd>
                 </div>
               </dl>
+
+              {/* Why the rows cannot be lowered here, or what stops this part. */}
+              {unfinished ? (
+                <p className="mt-4 text-xs text-muted-foreground" role="note">
+                  {t('partial_unfinished', { number: unfinished.invoice_number ?? '' })}
+                </p>
+              ) : partialBlock && partialBlock !== 'settings_unread' ? (
+                <p className={cn('mt-4 text-xs', nothingMore ? 'text-destructive' : 'text-muted-foreground')} role="note">
+                  {t(nothingMore ? 'partial_blocked_after_partial' : 'partial_blocked', { why: t(PARTIAL_BLOCK_KEYS[partialBlock]) })}
+                </p>
+              ) : null}
+              {partialProblem && (
+                <p className="mt-4 text-xs text-destructive" role="alert">
+                  {partialProblem}
+                </p>
+              )}
             </EditorSection>
 
             <EditorSection label={t('reason_card_title')} aside={t('reason_card_description')}>
@@ -727,7 +959,7 @@ export function CreditNoteEditor({ invoiceId }: { invoiceId: string }) {
             : null
         }
         confirmLabel={confirmLabel}
-        confirmDisabled={!canWrite || (confirmChannel === 'email' && isCompanyAdmin && extraCcError !== null)}
+        confirmDisabled={!canWrite || !creditReady || (confirmChannel === 'email' && isCompanyAdmin && extraCcError !== null)}
         busy={isSubmitting}
         onConfirm={() => {
           if (confirmIntent?.kind === 'create') void createWithoutSending()

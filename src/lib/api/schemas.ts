@@ -1006,9 +1006,21 @@ export const UpdateInvoiceSchema = CreateInvoiceBaseSchema
   .superRefine(refineRotRutLineCompleteness)
   .superRefine(refineQuoteFields)
 
+/**
+ * The rows of the original a partial credit takes, each for a quantity in the
+ * row's own unit (lib/invoices/partial-credit.ts): the credit page's lines,
+ * as POST /api/v1/.../invoices/{id}/credit takes them.
+ */
+const CreditNoteLinesSchema = z
+  .array(z.object({ line_id: uuid, quantity: z.number().finite().positive() }))
+  .min(1)
+  .max(500)
+
 export const CreateCreditNoteSchema = z.object({
   credited_invoice_id: uuid,
   reason: z.string().optional(),
+  // Absent: the credit note mirrors the whole invoice.
+  lines: CreditNoteLinesSchema.optional(),
 })
 
 // A date field of a form being filled in: empty means "not set yet"; an
@@ -1063,11 +1075,13 @@ const PreviewInvoiceItemSchema = z.object({
  *
  * credited_invoice_id previews the kreditfaktura of that invoice: its rows
  * and amounts come from the original, as POST /api/invoices creates it, and
- * notes is the reason printed on it.
+ * notes is the reason printed on it. With lines, only those rows for
+ * those quantities (a partial credit).
  */
 export const InvoicePreviewSchema = z.object({
   customer_id: z.union([uuid, z.literal('')]).nullish().transform((v) => v || null),
   credited_invoice_id: uuid.nullish(),
+  lines: CreditNoteLinesSchema.nullish(),
   document_type: InvoiceDocumentTypeSchema.optional(),
   // The predicted number the editor shows ("får nummer N när den skickas").
   invoice_number: z.string().max(64).nullish(),
