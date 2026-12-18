@@ -226,12 +226,12 @@ export async function generateGeneralLedger(
       return a.voucher_number - b.voucher_number
     })
 
-    const opening = Math.round((effectiveOpening.get(accNum) || 0) * 100) / 100
+    const opening = roundOre(effectiveOpening.get(accNum) || 0)
     let runningBalance = opening
 
     for (const line of accLines) {
       runningBalance += line.debit - line.credit
-      line.balance = Math.round(runningBalance * 100) / 100
+      line.balance = roundOre(runningBalance)
     }
 
     const totalDebit = accLines.reduce((sum, l) => sum + l.debit, 0)
@@ -242,9 +242,9 @@ export async function generateGeneralLedger(
       account_name: accountNameMap.get(accNum) || `Konto ${accNum}`,
       opening_balance: opening,
       lines: accLines,
-      closing_balance: Math.round((opening + totalDebit - totalCredit) * 100) / 100,
-      total_debit: Math.round(totalDebit * 100) / 100,
-      total_credit: Math.round(totalCredit * 100) / 100,
+      closing_balance: roundOre(opening + totalDebit - totalCredit),
+      total_debit: roundOre(totalDebit),
+      total_credit: roundOre(totalCredit),
     })
   }
 

@@ -127,8 +127,8 @@ export async function generateJournalRegister(
     linesByEntry.get(entryId)!.push({
       account_number: line.account_number,
       account_name: accountNameMap.get(line.account_number) || `Konto ${line.account_number}`,
-      debit: Math.round((Number(line.debit_amount) || 0) * 100) / 100,
-      credit: Math.round((Number(line.credit_amount) || 0) * 100) / 100,
+      debit: roundOre(Number(line.debit_amount) || 0),
+      credit: roundOre(Number(line.credit_amount) || 0),
     })
   }
 
@@ -156,8 +156,8 @@ export async function generateJournalRegister(
       source_type: entry.source_type || '',
       status: entry.status,
       lines: entryLines,
-      total_debit: Math.round(totalDebit * 100) / 100,
-      total_credit: Math.round(totalCredit * 100) / 100,
+      total_debit: roundOre(totalDebit),
+      total_credit: roundOre(totalCredit),
     }
   })
 
@@ -167,8 +167,8 @@ export async function generateJournalRegister(
   return {
     entries: result,
     total_entries: result.length,
-    total_debit: Math.round(grandTotalDebit * 100) / 100,
-    total_credit: Math.round(grandTotalCredit * 100) / 100,
+    total_debit: roundOre(grandTotalDebit),
+    total_credit: roundOre(grandTotalCredit),
     period: { start: period.period_start, end: period.period_end },
   }
 }

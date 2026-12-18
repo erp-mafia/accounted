@@ -122,6 +122,11 @@ describe('calculateCashPosition', () => {
     const rows = [makeTrialBalanceRow({ account_number: '1930', closing_debit: 50000 })]
     expect(calculateCashPosition(rows, [])).toBe(50000)
   })
+
+  it('rounds an exact half öre up with roundOre (10,075 is 10,08, not 10,07)', () => {
+    const rows = [makeTrialBalanceRow({ account_number: '1930', closing_debit: 10.075 })]
+    expect(calculateCashPosition(rows)).toBe(10.08)
+  })
 })
 
 describe('kpiReceivablesAsOf', () => {
@@ -171,6 +176,11 @@ describe('fetchPaymentDaysInRange', () => {
 })
 
 describe('calculateVatLiability', () => {
+  it('rounds an exact half öre up with roundOre (8,575 is 8,58, not 8,57)', () => {
+    const rows = [makeTrialBalanceRow({ account_number: '2611', closing_credit: 8.575 })]
+    expect(calculateVatLiability(rows)).toBe(8.58)
+  })
+
   it('returns positive liability for standard output VAT', () => {
     const rows = [
       makeTrialBalanceRow({ account_number: '2611', closing_credit: 25000 }),

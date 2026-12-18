@@ -196,12 +196,12 @@ export function buildIncomeStatementFromRows(
 
   return {
     revenue_sections: revenueSections.filter((s) => s.rows.length > 0),
-    total_revenue: Math.round(totalRevenue * 100) / 100,
+    total_revenue: roundOre(totalRevenue),
     expense_sections: expenseSections.filter((s) => s.rows.length > 0),
-    total_expenses: Math.round(totalExpenses * 100) / 100,
+    total_expenses: roundOre(totalExpenses),
     financial_sections: financialSections.filter((s) => s.rows.length > 0),
-    total_financial: Math.round(totalFinancial * 100) / 100,
-    net_result: Math.round((totalRevenue - totalExpenses + totalFinancial) * 100) / 100,
+    total_financial: roundOre(totalFinancial),
+    net_result: roundOre(totalRevenue - totalExpenses + totalFinancial),
     nettoomsattning: sumRanges(NETTOOMSATTNING_RANGES),
     aktiverat_arbete: sumRanges(AKTIVERAT_ARBETE_RANGES),
     ovriga_rorelseintakter: sumRanges(OVRIGA_RORELSEINTAKTER_RANGES),
@@ -243,7 +243,7 @@ function buildSections(
       return {
         account_number: r.account_number,
         account_name: r.account_name,
-        amount: Math.round(amount * 100) / 100,
+        amount: roundOre(amount),
       }
     })
 
@@ -252,7 +252,7 @@ function buildSections(
     return {
       title,
       rows: sectionRows.filter((r) => Math.abs(r.amount) > 0.005),
-      subtotal: Math.round(subtotal * 100) / 100,
+      subtotal: roundOre(subtotal),
     }
   }
 
