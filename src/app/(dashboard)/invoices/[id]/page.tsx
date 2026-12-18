@@ -35,6 +35,7 @@ import { workTypeLabel } from '@/lib/bookkeeping/rot-rut-rules'
 import { buildDetailVatRows } from '@/lib/invoices/detail-vat-rows'
 import { emailDeliveryAttention } from '@/lib/invoices/email-delivery-attention'
 import { isEditableInvoiceDraft } from '@/lib/invoices/is-editable-draft'
+import { invoiceBookVoucherPreviewUrl } from '@/lib/invoices/book-voucher-preview'
 import { countTextRowsLeftOutOfPeppol } from '@/lib/invoices/peppol-lines'
 import { buyerPeppolRecipientLabel } from '@/lib/invoices/peppol-recipient-label'
 import { peppolDeliveryAttention } from '@/lib/invoices/peppol-attention'
@@ -962,12 +963,19 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
   // Confirm-before-posting (convention 10): booking an invoice writes an
   // immutable verifikat, so describe the outcome first. The predicted voucher
   // number is indicative; the toast afterwards reports what actually landed.
+  // The series and period are the booking's own (invoiceBookVoucherPreviewUrl).
+  // The answer depends on the invoice and the page stays mounted when the
+  // pager steps, so only the newest request may write the preview.
+  const bookPreviewSeqRef = useRef(0)
   function openBookConfirm() {
+    const seq = ++bookPreviewSeqRef.current
     setShowBookConfirm(true)
     setBookVoucherPreview(null)
-    fetch('/api/bookkeeping/voucher-sequences/next')
+    if (!invoice) return
+    fetch(invoiceBookVoucherPreviewUrl(invoice))
       .then((r) => r.json())
       .then(({ data }) => {
+        if (seq !== bookPreviewSeqRef.current) return
         if (data?.next != null) setBookVoucherPreview(`${data.series}${data.next}`)
       })
       .catch(() => {})
