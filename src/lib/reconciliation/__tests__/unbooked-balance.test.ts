@@ -21,8 +21,10 @@ const skvRow = (amount: number, date: string) => ({ id: `skv-${++n}`, transaktio
 
 const base = {
   ledgerOf: new Map([['ca-1', '1930'], ['ca-2', '1940']]),
+  currencies: new Map([['ca-1', 'SEK'], ['ca-2', 'SEK']]),
   skattekontoAccount: '1630',
   floors: new Map<string, string | null>(),
+  bookedSkattekontoRows: [],
 }
 
 describe('unbookedMovements', () => {
@@ -71,6 +73,17 @@ describe('unbookedMovements', () => {
     expect(out.skattekonto).toBe(10_000)
   })
 
+  it('matches an unbooked payment against a booked skattekonto deposit to avoid double counting', () => {
+    const out = unbookedMovements({
+      ...base,
+      bankRows: [skvPayment(12_000, '2026-03-10')],
+      skattekontoRows: [],
+      bookedSkattekontoRows: [skvRow(12_000, '2026-03-12')],
+    })
+    // The payment is matched and "absorbed" by the booked deposit, so it adds nothing to unbooked.
+    expect(out.skattekonto).toBe(0)
+  })
+
   it('leaves money in from Skatteverket on the bank account alone', () => {
     const out = unbookedMovements({
       ...base,
@@ -117,10 +130,11 @@ describe('unbookedMovements', () => {
     expect(out.byCashAccount.get('ledger:1930')).toBe(-50)
   })
 
-  it('uses SEK-converted amounts for non-ledger currencies', () => {
+  it('uses SEK-converted amounts for non-ledger currencies when target is SEK', () => {
     const out = unbookedMovements({
       ...base,
       ledgerOf: new Map([['ca-eur', '1941']]),
+      currencies: new Map([['ca-eur', 'SEK']]), // Target ledger account is SEK
       bankRows: [
         bankRow({
           cash_account_id: 'ca-eur',
@@ -132,6 +146,24 @@ describe('unbookedMovements', () => {
       skattekontoRows: [],
     })
     expect(out.byCashAccount.get('ca-eur')).toBe(-113.5)
+  })
+
+  it('uses the original amount when the target account currency matches the row currency', () => {
+    const out = unbookedMovements({
+      ...base,
+      ledgerOf: new Map([['ca-eur', '1941']]),
+      currencies: new Map([['ca-eur', 'EUR']]),
+      bankRows: [
+        bankRow({
+          cash_account_id: 'ca-eur',
+          amount: -10,
+          currency: 'EUR',
+          amount_sek: -113.5,
+        }),
+      ],
+      skattekontoRows: [],
+    })
+    expect(out.byCashAccount.get('ca-eur')).toBe(-10)
   })
 })
 
