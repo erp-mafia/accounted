@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   createPeppyrusTransport,
+  peppyrusCreatedToIso,
   peppyrusXmlToUblJson,
   readPeppyrusConfigFromEnv,
 } from '@/lib/invoices/transports/peppyrus'
@@ -240,12 +241,45 @@ describe('Peppyrus Transport', () => {
       }
     })
 
+    it('reads the folder as the live API spells it (lowercase)', async () => {
+      if (!transport.pollDeliveryStatus) throw new Error('pollDeliveryStatus not defined')
+      // A real self-send answered folder "sent", confirmed true; inbound copies say "inbox".
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue(json(message({ id: 'msg-1', direction: 'OUT', folder: 'sent', confirmed: true }))))
+      const [event] = await transport.pollDeliveryStatus('msg-1')
+      expect(event).toMatchObject({ eventCode: 'Sent', normalizedStatus: 'transport_succeeded', providerEventId: 'msg-1:Sent' })
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue(json(message({ id: 'msg-1', folder: 'inbox' }))))
+      expect(await transport.pollDeliveryStatus('msg-1')).toEqual([])
+    })
+
     it('returns empty array for an unknown folder or no content', async () => {
       if (!transport.pollDeliveryStatus) throw new Error('pollDeliveryStatus not defined')
       vi.stubGlobal('fetch', vi.fn().mockResolvedValue(json(message({ folder: 'Archive' }))))
       expect(await transport.pollDeliveryStatus('msg-1')).toEqual([])
       vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(null, { status: 204 })))
       expect(await transport.pollDeliveryStatus('missing')).toEqual([])
+    })
+  })
+
+  describe('peppyrusCreatedToIso', () => {
+    it('reads Peppyrus wall-clock time as Brussels time', () => {
+      // Sent at 14:55:33Z, answered created "2026-12-18 15:55:34".
+      expect(peppyrusCreatedToIso('2026-12-18 15:55:34')).toBe('2026-12-18T14:55:34.000Z')
+      expect(peppyrusCreatedToIso('2026-07-01 12:00:00')).toBe('2026-07-01T10:00:00.000Z')
+    })
+
+    it('keeps a value that carries its own offset, and nothing', () => {
+      expect(peppyrusCreatedToIso('2026-12-18T10:00:00+00:00')).toBe('2026-12-18T10:00:00+00:00')
+      expect(peppyrusCreatedToIso(undefined)).toBeUndefined()
+    })
+
+    it('gives receivedAt and acceptedAt as instants', async () => {
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue(json({
+        items: [message({ id: 'in-1', folder: 'inbox', created: '2026-12-18 15:55:37' })],
+        meta: { pages: 1, currentPage: 1, itemCount: 1 },
+      })))
+      if (!transport.listInboundDocuments) throw new Error('listInboundDocuments not defined')
+      const [doc] = await transport.listInboundDocuments({ documentType: 'Invoice' })
+      expect(doc.receivedAt).toBe('2026-12-18T14:55:37.000Z')
     })
   })
 

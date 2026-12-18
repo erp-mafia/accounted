@@ -84,6 +84,41 @@ function shapeError(what: string): PeppolTransportError {
   })
 }
 
+const FOLDERS = ['Inbox', 'Outbox', 'Sent', 'Failed'] as const
+
+/** The live API answers `sent`/`inbox` although the OpenAPI enum says `Sent`/`Inbox`. */
+function readFolder(value: string | undefined): PeppyrusMessage['folder'] {
+  const lower = value?.toLowerCase()
+  return FOLDERS.find((folder) => folder.toLowerCase() === lower)
+}
+
+const PEPPYRUS_TIME_ZONE = 'Europe/Brussels'
+
+/**
+ * `created` comes as Belgian wall-clock time without an offset
+ * ("2026-12-18 15:55:34" for 14:55:34Z). Made an ISO instant, so receivedAt and
+ * acceptedAt are not an hour off and Date.parse does not depend on the host's zone.
+ * A value that already carries an offset is kept as it is.
+ */
+export function peppyrusCreatedToIso(value: string | undefined): string | undefined {
+  const m = value?.match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):(\d{2})$/)
+  if (!m) return value
+  const [y, mo, d, h, mi, s] = m.slice(1).map(Number)
+  const wall = Date.UTC(y, mo - 1, d, h, mi, s)
+  const offsetAt = (instant: number) => {
+    const parts = Object.fromEntries(
+      new Intl.DateTimeFormat('en-US', {
+        timeZone: PEPPYRUS_TIME_ZONE, hourCycle: 'h23',
+        year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit',
+      }).formatToParts(instant).map((p) => [p.type, p.value]),
+    )
+    return Date.UTC(+parts.year, +parts.month - 1, +parts.day, +parts.hour, +parts.minute, +parts.second) - instant
+  }
+  let instant = wall - offsetAt(wall)
+  instant = wall - offsetAt(instant)
+  return new Date(instant).toISOString()
+}
+
 function readMessage(value: unknown): PeppyrusMessage {
   if (!isRecord(value) || (typeof value.id !== 'string' && typeof value.id !== 'number')) {
     throw shapeError('message')
@@ -95,11 +130,11 @@ function readMessage(value: unknown): PeppyrusMessage {
     sender: optionalString(value.sender),
     recipient: optionalString(value.recipient),
     direction: direction === 'IN' || direction === 'OUT' ? direction : undefined,
-    folder: folder === 'Inbox' || folder === 'Outbox' || folder === 'Sent' || folder === 'Failed' ? folder : undefined,
+    folder: readFolder(folder),
     processType: optionalString(value.processType),
     documentType: optionalString(value.documentType),
     fileContent: optionalString(value.fileContent),
-    created: optionalString(value.created),
+    created: peppyrusCreatedToIso(optionalString(value.created)),
     confirmed: typeof value.confirmed === 'boolean' ? value.confirmed : undefined,
   }
 }
