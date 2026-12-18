@@ -89,7 +89,14 @@ import {
   type VoucherLineVatCode,
   type VoucherLineVatRate,
 } from '@/lib/bookkeeping/voucher-line-vat-code'
-import { declaresPurchaseWithoutDomesticVat, domesticVatStates, pickDomesticVat } from '@/lib/bookkeeping/voucher-line-domestic-vat'
+import {
+  domesticVatAfterAccountChange,
+  domesticVatBeforeAccountChange,
+  domesticVatKind,
+  domesticVatStates,
+  pickDomesticVat,
+  saleVatRateOfAccount,
+} from '@/lib/bookkeeping/voucher-line-domestic-vat'
 import { isNotVatRegistered } from '@/lib/bookkeeping/vat-registration'
 import { useUnsavedChanges } from '@/lib/hooks/use-unsaved-changes'
 import { useCompany } from '@/contexts/CompanyContext'
@@ -135,6 +142,14 @@ interface Props {
    *  chooses (withPurchaseVatCode). Read once, as initialLines is: an answer
    *  that comes later must not change a verifikat under review. */
   purchaseVatCode?: PurchaseVatCode | null
+  /**
+   * The row of initialLines whose account the person chose before the form
+   * opened (a bank row's account picked in the category picker). Once the
+   * chart and the VAT registration are known it gets that account's own
+   * moms, as choosing the account in the form gives it
+   * (domesticVatAfterAccountChange). Read once, as initialLines is.
+   */
+  chosenAccountRow?: number
   initialDate?: string
   initialDescription?: string
   initialNotes?: string
@@ -240,6 +255,7 @@ export default function JournalEntryForm({
   onEntryCreated,
   initialLines,
   purchaseVatCode: initialPurchaseVatCode = null,
+  chosenAccountRow,
   initialDate,
   initialDescription,
   initialNotes,
@@ -930,12 +946,10 @@ export default function JournalEntryForm({
     const newRule = field === 'account_number' && value !== lines[index]?.account_number
       ? vatCodeRuleForAccount(value, accountByNumber.get(value))
       : null
-    // An account that declares a purchase without svensk moms itself (4531):
-    // what was split out of the row goes back into it.
+    // An account that cannot have the svensk moms split out of the row (4531,
+    // an export sale, a sale that was a purchase): it goes back into the row.
     const updated = [
-      ...(newRule && vatRowOf && declaresPurchaseWithoutDomesticVat(value, vatRowOf)
-        ? pickDomesticVat(lines, index, null, domesticVatRowOf, makeBlankLine)
-        : lines),
+      ...(newRule ? domesticVatBeforeAccountChange(lines, index, value, domesticVatRowOf, makeBlankLine) : lines),
     ]
     updated[index] = { ...updated[index], [field]: value }
 
@@ -969,7 +983,12 @@ export default function JournalEntryForm({
       }
     }
 
-    setLines(updated)
+    // A sale on an account with a rate of its own (3922 at 6 %) is split at
+    // that rate, so its utgående moms is not left out; the menu changes it.
+    // Not before the VAT registration is known: a company without one books none.
+    setLines(newRule
+      ? domesticVatAfterAccountChange(updated, index, companySettings ? domesticVatRowOf : null, makeBlankLine)
+      : updated)
   }
 
   // A code the menu sets. Svensk moms the row was split into goes back into
@@ -1158,6 +1177,19 @@ export default function JournalEntryForm({
     vatFoldPendingRef.current = false
     setLines((prev) => foldGeneratedVatLines(prev, vatRowOf, { stored: !!editEntryId }))
   }, [vatRowOf, editEntryId])
+
+  // An account chosen before the form opened gets its own moms here, once:
+  // never before the company's VAT registration is known. A form nobody has
+  // touched yet still counts as untouched: the split is the form's own.
+  const chosenAccountVatPendingRef = useRef(chosenAccountRow !== undefined)
+  useEffect(() => {
+    if (!chosenAccountVatPendingRef.current || chosenAccountRow === undefined || !vatRowOf || !companySettings) return
+    chosenAccountVatPendingRef.current = false
+    const next = domesticVatAfterAccountChange(lines, chosenAccountRow, domesticVatRowOf, makeBlankLine)
+    if (next === lines) return
+    setLines(next)
+    if (contentKey === openedWith) setOpenedWith(formContentKey(description, notes, next))
+  }, [vatRowOf, domesticVatRowOf, companySettings, chosenAccountRow, makeBlankLine, lines, contentKey, openedWith, description, notes])
 
   // Account number → name, so derived template lines get meaningful labels
   // and the Konto field names the account beside its number: the company's
@@ -2207,17 +2239,25 @@ export default function JournalEntryForm({
           const line = lines[index]
           const vatGroup = lineGroups[index]
           const domesticState = domesticVat.get(index)
+          const chartRow = domesticVatRowOf?.(line.account_number)
+          // A sale takes svensk moms alone: it has no momskod of its own.
+          const sale = domesticState !== undefined && domesticVatKind(line.account_number, chartRow) === 'sale'
           return (
             <>
               {/* The momskod menu shows on some rows only: first, so the
                   dimension button and the bin stay in line on every row.
                   It says "Moms" unless the dimension button needs the room. */}
-              {vatGroup && vatGroup.rule.mode !== 'none' && (
+              {vatGroup && (vatGroup.rule.mode !== 'none' || sale) && (
                 <LineVatCodeMenu
                   rule={vatGroup.rule}
                   code={vatGroup.code}
                   onChange={(code) => updateLineVatCode(index, code)}
-                  domestic={domesticState && { state: domesticState, onPick: (rate) => splitLineVat(index, rate) }}
+                  domestic={domesticState && {
+                    state: domesticState,
+                    onPick: (rate) => splitLineVat(index, rate),
+                    kind: sale ? 'sale' : 'purchase',
+                    accountRate: sale ? saleVatRateOfAccount(line.account_number, chartRow) : null,
+                  }}
                   compact={dimensionsEnabled}
                 />
               )}
