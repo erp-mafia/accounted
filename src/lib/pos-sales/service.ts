@@ -294,7 +294,6 @@ export async function disconnectPosConnection(
   return { ok: true, data: { connection_id: connection.id, status: 'disconnected' }, ...(warnings.length ? { warnings } : {}) }
 }
 
-/** Accounts the mapping names that are neither in the chart nor standard BAS (which the engine adds when used). */
 /** The accounts the settings name that the chart does not hold; null when the chart could not be read. */
 async function unknownAccounts(ctx: OperationContext, settings: PosSalesSettings): Promise<string[] | null> {
   const named = [

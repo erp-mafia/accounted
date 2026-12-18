@@ -258,6 +258,11 @@ export async function bookPosSalesDay(
     const { error } = await supabase.from('journal_entries').update({ status: 'cancelled' }).eq('id', draft.id).eq('status', 'draft')
     if (error) log.error('pos day draft cleanup failed', error, { entryId: draft.id })
   }
+  const unlinkDraft = async () => {
+    const unlink = async () => (await admin.from('pos_sales_days').update({ journal_entry_id: null }).eq('id', day.id).eq('journal_entry_id', draft.id)).error
+    const error = (await unlink()) && (await unlink())
+    if (error) log.error('pos day unlink after a failed booking failed; it points at a cancelled draft', error, { dayId: day.id, entryId: draft.id })
+  }
 
   const { data: claimed, error: claimError } = await admin
     .from('pos_sales_days')
@@ -268,11 +273,15 @@ export async function bookPosSalesDay(
     .eq('raw_sha256', day.raw_sha256)
     .select('id')
   if (claimError || !claimed || claimed.length === 0) {
-    await cancelDraft()
     if (claimError) {
+      // An error does not prove the claim did not apply (its answer can be
+      // lost): unlink this draft first, as after a failed commit.
       log.error('pos day claim failed', claimError, { dayId: day.id })
+      await unlinkDraft()
+      await cancelDraft()
       return { ok: false, code: 'POS_DAY_BOOKING_FAILED' }
     }
+    await cancelDraft()
     // Booked by someone else, or replaced by a newer fetch, since our read.
     const { data: now, error: nowError } = await admin.from('pos_sales_days').select('journal_entry_id, raw_sha256').eq('id', day.id).maybeSingle()
     if (nowError) {

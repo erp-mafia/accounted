@@ -15,6 +15,7 @@ import crypto from 'crypto'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { decryptStoredPersonalNumber, encryptPersonalNumberForStorage, maskPersonalNumber } from '@/lib/auth/bankid'
 import { normalizeSignerPersonalNumber } from '@/lib/auth/bankid-signer'
+import { dbError } from '@/lib/errors/db-error'
 import { looksLikeSwedishPersonalNumber } from '@/lib/invariants/personal-number-shape'
 import { formatOrgNumberDisplay, isValidOrgNumber, normalizeOrgNumber } from '@/lib/invariants/org-number'
 import { createServiceClient } from '@/lib/supabase/server'
@@ -354,7 +355,7 @@ export async function savePersonPrivate(companyId: string, partyId: string, inpu
         .neq('party_id', partyId)
         .maybeSingle()
       // Unread is not "nobody else has it": the same person would be registered twice.
-      if (otherError) throw new Error(`party_person_private lookup failed: ${otherError.message}`)
+      if (otherError) throw dbError(otherError, 'party_person_private lookup failed')
       if (other) return { ok: false, code: 'BOLAGET_PERSONNUMMER_TAKEN' }
       masked = maskPersonalNumber(full)
       encrypted = encryptPersonalNumberForStorage(full)

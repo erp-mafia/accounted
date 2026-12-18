@@ -2,6 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Logger } from '@/lib/logger'
 import { resolveSekAmountOrNull, sekOfForeign } from '@/lib/bookkeeping/currency-utils'
 import { fetchExchangeRate } from '@/lib/currency/riksbanken'
+import { dbError } from '@/lib/errors/db-error'
 import type { LinkBasisColumns } from '@/lib/links/link-basis'
 import { linkBasisColumns } from '@/lib/links/stamp'
 import { postingPort } from '@/lib/posting/port'
@@ -151,7 +152,7 @@ export async function assertOrderBookable(
       .eq('company_id', companyId)
       .maybeSingle()
     // A failed read must not book the order beside its open or booked feed twin.
-    if (legacyError) throw new Error(`legacy transaction lookup failed: ${legacyError.message}`)
+    if (legacyError) throw dbError(legacyError, 'legacy transaction lookup failed')
     if (legacyTxn) {
       if (legacyTxn.journal_entry_id) {
         return {

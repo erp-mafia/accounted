@@ -666,4 +666,18 @@ describe('a read that fails', () => {
     await expect(submitOnboarding(deps(), onboardingBody())).rejects.toThrow(/profiles lookup failed/)
     expect(onboard).not.toHaveBeenCalled()
   })
+
+  it('answers success for an application the provider took when a later name read would fail', async () => {
+    const send = adapter.onboard.bind(adapter)
+    vi.spyOn(adapter, 'onboard').mockImplementation(async (...args) => {
+      const sent = await send(...args)
+      db.failures.set('profiles:select', TIMEOUT)
+      return sent
+    })
+    const terms = vi.spyOn(adapter, 'acceptTerms')
+    await consent()
+    const submitted = await submitOnboarding(deps(), onboardingBody())
+    expect(submitted.connection_handle).toBeTruthy()
+    expect(terms.mock.calls[0]![1]).toMatchObject({ acceptedByName: 'Ada Admin' })
+  })
 })
