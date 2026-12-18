@@ -29,7 +29,7 @@ import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-messag
 import { readSkattekontoOpeningDate, whereSkattekontoRowOpen } from '@/lib/skatteverket/skattekonto-open-rows'
 import { readSkattekontoInBooksOrDefault } from '@/lib/company/skattekonto-in-books'
 import { bookingScreenHref } from '@/lib/bookkeeping/booking-screen'
-import { buildToBookRows, toBookListHref, TO_BOOK_RETURN_PARAM, type ToBookBankRow } from '@/lib/bookkeeping/to-book'
+import { buildToBookRows, toBookListHref, toBookScreenSubject, TO_BOOK_RETURN_PARAM, type ToBookBankRow } from '@/lib/bookkeeping/to-book'
 import { readInboxItems, toBookDocuments } from '@/components/bookkeeping/to-book-documents'
 import { readInSlices } from '@/lib/supabase/read-in-slices'
 
@@ -347,7 +347,7 @@ export async function loadFromTables(kind: StepItemsKind, companyId: string, hre
           currency: row.currency,
           href:
             row.kind === 'bank'
-              ? bookingScreenHref({ kind: 'transaction', transactionId: row.transactionId as string, account: null }, back)
+              ? bookingScreenHref(toBookScreenSubject(row), back)
               : inboxFocusHref(INKORG_HREF, row.inboxItemId as string),
         }),
       )

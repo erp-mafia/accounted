@@ -92,6 +92,8 @@ describe('the Att bokföra step lists what its count holds', () => {
     inboxItems = [{ ...letter, id: 'doc-2', kind_hint: 'receipt', bank_match: { transaction_id: 'tx-1', evidence_level: 'stark' } } as unknown as InkorgItem]
     const items = await loadFromTables('to_book', 'c1', TO_BOOK_PATH)
     expect(items.map((i) => i.id)).toEqual(['tx-1'])
+    // The booking screen opens the row with its receipt, as the list's link does.
+    expect(items[0].href).toContain('underlag=doc-2')
   })
 
   it('a receipt found for a newer bank row than the step reads is still that row', async () => {
