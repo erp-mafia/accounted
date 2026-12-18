@@ -8,7 +8,7 @@
  * same account were merged into one untagged rest line.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { createTableMockSupabase } from '@/tests/helpers'
+import { createTableMockSupabase, type TableMockResult } from '@/tests/helpers'
 
 const { strikeLines } = vi.hoisted(() => ({ strikeLines: vi.fn() }))
 vi.mock('@/lib/core/bookkeeping/journal-entry-corrections', () => ({
@@ -158,10 +158,11 @@ describe('moveSupplierInvoiceItemAccount carries the bag into the rättelse', ()
 
   it('a failed read of the invoice or the item stops the move as a failure, never "not found", writing nothing', async () => {
     const timeout = { message: 'canceling statement due to statement timeout', code: '57014' }
-    for (const tables of [
+    const cases: Array<Record<string, TableMockResult>> = [
       { supplier_invoices: { data: null, error: timeout } },
       { supplier_invoices: { data: invoiceRow }, supplier_invoice_items: { data: null, error: timeout } },
-    ]) {
+    ]
+    for (const tables of cases) {
       const { supabase, calls } = createTableMockSupabase(tables)
 
       const outcome = await moveSupplierInvoiceItemAccount(ctx(supabase), 'inv-1', 'item-1', '6550')
