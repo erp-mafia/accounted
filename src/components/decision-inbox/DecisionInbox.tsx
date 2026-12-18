@@ -1,0 +1,403 @@
+'use client'
+
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import dynamic from 'next/dynamic'
+import Link from 'next/link'
+import { useRouter, useSearchParams } from 'next/navigation'
+import { useTranslations } from 'next-intl'
+import { Button } from '@/components/ui/button'
+import { EmptyState, LoadError } from '@/components/ui/empty-state'
+import { HelpPopover } from '@/components/ui/help-popover'
+import { PageHeader } from '@/components/ui/page-header'
+import { TableSkeleton } from '@/components/ui/table-skeleton'
+import { useNavClickTo } from '@/components/dashboard/nav-click'
+import { PROPOSALS_READ, useNextStepRows } from '@/components/bookkeeping/use-next-step-rows'
+import type { FocusMotion } from '@/components/inkorg/InkorgFocus'
+import { useFocusActions } from '@/components/inkorg/use-focus-actions'
+import { SigningPromptDialog, type SigningPrompt } from '@/components/pending-operations/approval-outcome'
+import { usePublishInboxCount } from '@/components/dashboard/need-count'
+import { useCompanyOptional } from '@/contexts/CompanyContext'
+import { usePreviousSystemRowsNotice } from '@/components/transactions/PreviousSystemRowsNotice'
+import { useCanWrite } from '@/lib/hooks/use-can-write'
+import { isEditableTarget, isOverlayBlocking } from '@/lib/hooks/detail-pager-guards'
+import { refreshWorklistBadges } from '@/lib/hooks/use-worklist-badges'
+import type { InkorgStartable } from '@/lib/inkorg/decision'
+import { INKORG_HREF, LEGACY_INBOX_HREF } from '@/lib/inkorg/flag'
+import { focusAfterChange, focusKeyAction, neighbour } from '@/lib/inkorg/focus'
+import type { InkorgPaymentAccount } from '@/lib/inkorg/payment-accounts'
+import { IGNORED_ROWS_HREF } from '@/lib/transactions/history-filter'
+import { todayIsoStockholm } from '@/lib/dates/iso'
+import type { ReadyMatch } from '@/lib/transactions/ready-matches'
+import { decisionCount, inboxKeyAction, rowKeyOfItem, rowKeys, rowsByKey, withoutItems, type DecisionStage } from '@/lib/worklist/decision-inbox'
+import {
+  DECISION_INBOX_NEXT_PARAM,
+  DECISION_INBOX_PATH,
+  DECISION_INBOX_ROW_PARAM,
+  decisionInboxHref,
+  parseRowKey,
+  proposalReviewHref,
+} from '@/lib/worklist/decision-inbox-address'
+import { exactTransactionIds, type NextStepRow } from '@/lib/worklist/next-step-list'
+import { DecisionList, rowElementId } from './DecisionList'
+import type { RowFaceSources } from './row-face'
+import type { StageContext } from './stage-context'
+import { useRowActions } from './use-row-actions'
+
+// The focus view and what it opens load once a row is opened: the list is the first view.
+const DecisionFocus = dynamic(() => import('./DecisionFocus'), { ssr: false })
+const ReadyMatchesDialog = dynamic(() => import('@/components/bookkeeping/ReadyMatchesDialog').then((mod) => mod.ReadyMatchesDialog))
+
+/** Back to the top of the content: the panel scrolls on desktop, the window on a phone. */
+function scrollContentTop() {
+  document.getElementById('main-content')?.scrollTo({ top: 0 })
+  window.scrollTo({ top: 0 })
+}
+
+/** The row whose button has the focus, by its key. */
+function focusedRowKey(): string | null {
+  const active = document.activeElement
+  return active instanceof HTMLElement ? (active.dataset.inboxRow ?? null) : null
+}
+
+/** The row's button takes the focus, scrolled into view. */
+function focusRow(key: string) {
+  const button = document.getElementById(rowElementId(key))
+  button?.focus({ preventScroll: true })
+  button?.scrollIntoView({ block: 'nearest' })
+}
+
+interface DecisionInboxProps {
+  /** Inkommande is the new page for the company: a document opens here as it opens there. */
+  documentsOnDesk: boolean
+  /** The question list is switched on: its open questions are rows under Svara. */
+  questionsEnabled: boolean
+  startable?: InkorgStartable
+  ownerAccount?: string | null
+  paymentAccounts?: readonly InkorgPaymentAccount[]
+}
+
+/**
+ * Inkorg, the decision inbox (lib/worklist/decision-inbox.ts): every
+ * decision that waits for the person, from every source, one row per affär
+ * under the verb of its next step, worked down like a mail inbox. Opening a
+ * row puts it in focus in place of the list, as Inkommande opens an item
+ * (InkorgFocus on the desk, FocusDesk): the thing itself on the left, the
+ * decision on the right, made through the doors its own page uses. A row that
+ * is decided leaves the list and the next one opens; back (or Esc) returns to
+ * the list at the row. In the list J and K (or the arrows) move between rows
+ * and Enter opens one; in focus J and K step, Esc goes back.
+ *
+ * The open row is in the address (?rad=), so a link to one proposal opens it
+ * here (/pending/[id] leads here); a proposal or question the list no longer
+ * holds opens on its own page instead.
+ */
+export function DecisionInbox(props: DecisionInboxProps) {
+  // useSearchParams needs a Suspense boundary on a server-rendered page.
+  return (
+    <Suspense fallback={null}>
+      <DecisionInboxInner {...props} />
+    </Suspense>
+  )
+}
+
+function DecisionInboxInner({ documentsOnDesk, questionsEnabled, startable, ownerAccount = null, paymentAccounts }: DecisionInboxProps) {
+  const t = useTranslations('decision_inbox')
+  const tGroups = useTranslations('att_gora_list')
+  const router = useRouter()
+  const searchParams = useSearchParams()
+  const { canWrite } = useCanWrite()
+  const companyId = useCompanyOptional()?.company?.id ?? null
+  const read = useNextStepRows({ questionsEnabled })
+  const { toBook, proposalCount, loading, failed, retry } = read
+  const inboxBase = documentsOnDesk ? INKORG_HREF : LEGACY_INBOX_HREF
+  const items = useMemo(() => new Map(toBook.inboxItems.map((item) => [item.id, item])), [toBook.inboxItems])
+  // What the rows show before they open: read from what the list already read, nothing more.
+  const faceSources = useMemo<RowFaceSources>(
+    () => ({ items, questions: read.questions, proposals: read.proposals, today: todayIsoStockholm() }),
+    [items, read.questions, read.proposals],
+  )
+
+  // What a decision touches is read again, by the kind of row decided; the menu's counts follow.
+  const refreshFor = async (kind: DecisionStage['kind']) => {
+    const reads: Record<DecisionStage['kind'], Array<() => Promise<unknown>>> = {
+      document: [toBook.refreshDocuments, toBook.refreshBankRows, read.refreshSupplierInvoices, read.refreshProposals],
+      missing: [toBook.refreshBankRows, toBook.refreshDocuments, read.refreshPurchases],
+      bank: [toBook.refreshBankRows, toBook.refreshDocuments, read.refreshPurchases],
+      skattekonto: [toBook.refreshSkattekonto],
+      supplier_invoice: [read.refreshSupplierInvoices, toBook.refreshBankRows],
+      question: [read.refreshQuestions, read.refreshProposals],
+      proposal: [read.refreshProposals, toBook.refreshBankRows, toBook.refreshDocuments, read.refreshSupplierInvoices],
+      task: [toBook.refreshDocuments],
+    }
+    await Promise.all(reads[kind].map((readAgain) => readAgain()))
+    refreshWorklistBadges()
+  }
+  // The stages hold on to `handled` across renders (a timer, a dialog): one function that calls the newest reads.
+  const refreshRef = useRef(refreshFor)
+  useEffect(() => {
+    refreshRef.current = refreshFor
+  })
+  const handled = useCallback((kind: DecisionStage['kind']) => refreshRef.current(kind), [])
+
+  const [openKey, setOpenKey] = useState<string | null>(() => parseRowKey(searchParams.get(DECISION_INBOX_ROW_PARAM)))
+  const [motion, setMotion] = useState<FocusMotion>({ direction: 0, completed: false })
+  const [onTheWayOpen, setOnTheWayOpen] = useState(false)
+  // A filing approved here that is filed only once it is signed: the dialog outlives its row.
+  const [signingPrompt, setSigningPrompt] = useState<SigningPrompt | null>(null)
+
+  // An opened document's answers: Inkommande's own (one click held for Ångra, the voucher guard, Jag betalar i banken).
+  const listRef = useRef(read.list)
+  useEffect(() => {
+    listRef.current = read.list
+  }, [read.list])
+  // Where the person is, for the answers that arrive later (a refused one-click booking).
+  const openKeyRef = useRef(openKey)
+  useEffect(() => {
+    openKeyRef.current = openKey
+  }, [openKey])
+  // An item back in focus: always when the person asked (Ångra, Öppna); a booking that came back
+  // refused only while they are on the list or still on that row, never pulling them off another
+  // row's open dialog or note: the focus actions then say it in a toast with Öppna.
+  const bringBack = useCallback((itemId: string, asked: boolean): boolean => {
+    const key = rowKeyOfItem(listRef.current, itemId)
+    if (!key) return false
+    const current = openKeyRef.current
+    if (!asked && current !== null && current !== key) return false
+    setMotion({ direction: -1, completed: false })
+    setOpenKey(key)
+    if (asked) scrollContentTop()
+    return true
+  }, [])
+  const refreshDocuments = useCallback(() => refreshRef.current('document'), [])
+  const onRemovalUndone = useCallback(
+    async (ids: string[]) => {
+      await refreshRef.current('document')
+      if (ids.length === 1) bringBack(ids[0], true)
+    },
+    [bringBack],
+  )
+  const focusActions = useFocusActions({ refresh: refreshDocuments, bringBack, onRemovalUndone })
+  const hiddenItems = useMemo(() => new Set([...focusActions.booking, ...focusActions.following]), [focusActions.booking, focusActions.following])
+  const list = useMemo(() => withoutItems(read.list, hiddenItems), [read.list, hiddenItems])
+
+  // A row's way off the list reads the list again as a decision does, with the menu's counts.
+  const rowActions = useRowActions({ refreshBankRows: () => handled('bank'), refreshDocuments: () => handled('task') })
+
+  const keys = useMemo(() => rowKeys(list, onTheWayOpen), [list, onTheWayOpen])
+  const byKey = useMemo(() => rowsByKey(list), [list])
+  const openRow = openKey ? (byKey.get(openKey) ?? null) : null
+  const empty = list.groups.length === 0 && list.onTheWay.length === 0
+  // The menu's Inkorg row says what this list says (decisionCount), as the list stands.
+  usePublishInboxCount(companyId, loading || failed ? null : decisionCount(list, proposalCount))
+
+  // The address names the open row, so a reload or a shared link opens it; no navigation, no server render.
+  useEffect(() => {
+    const url = new URL(window.location.href)
+    if (openKey) url.searchParams.set(DECISION_INBOX_ROW_PARAM, openKey)
+    else url.searchParams.delete(DECISION_INBOX_ROW_PARAM)
+    url.searchParams.delete(DECISION_INBOX_NEXT_PARAM)
+    if (url.href !== window.location.href) window.history.replaceState(null, '', url)
+  }, [openKey])
+
+  // Once the list has loaded, the row the address asked for. Where it waits no more: the row
+  // after it when the address names one (back from the booking screen, booked: the next one
+  // opens, as Inkommande steps on), the proposal's or the question's own page, else the list.
+  const settled = useRef(false)
+  const askedNext = useRef(parseRowKey(searchParams.get(DECISION_INBOX_NEXT_PARAM)))
+  useEffect(() => {
+    if (loading || failed || settled.current) return
+    settled.current = true
+    const asked = openKey
+    if (!asked) return
+    if (byKey.has(asked)) {
+      if (list.onTheWay.some((row) => row.key === asked)) setOnTheWayOpen(true)
+      return
+    }
+    if (asked.startsWith('op:')) {
+      router.replace(proposalReviewHref(asked.slice(3)))
+      return
+    }
+    const next = askedNext.current
+    if (next && byKey.has(next)) {
+      setMotion({ direction: 1, completed: true })
+      setOpenKey(next)
+      return
+    }
+    if (asked.startsWith('q:') && questionsEnabled) {
+      router.replace('/questions')
+      return
+    }
+    setOpenKey(null)
+  }, [loading, failed, openKey, byKey, list.onTheWay, router, questionsEnabled])
+
+  // A decided row leaves the list: the next one opens by itself (the one after it, else the
+  // one before), arriving as a finished one leaves; with none left, back to the list.
+  const previousKeys = useRef<string[]>(keys)
+  useEffect(() => {
+    const previous = previousKeys.current
+    previousKeys.current = keys
+    if (!settled.current || !openKey || byKey.has(openKey) || previous.length === 0) return
+    setMotion({ direction: 1, completed: true })
+    setOpenKey(focusAfterChange(previous, keys, openKey))
+    // Only the list drives this; the open row it reads is the one the list changed under.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [keys])
+
+  const open = useCallback((key: string) => {
+    setMotion({ direction: 0, completed: false })
+    setOpenKey(key)
+    scrollContentTop()
+  }, [])
+  // Back to the list, at the row it was opened from.
+  const back = useCallback(() => {
+    const was = openKey
+    setOpenKey(null)
+    if (was) window.requestAnimationFrame(() => focusRow(was))
+  }, [openKey])
+  const step = useCallback(
+    (direction: 1 | -1) => {
+      if (!openKey) return
+      const to = neighbour(keys, openKey, direction)
+      if (!to) return
+      setMotion({ direction, completed: false })
+      setOpenKey(to)
+      scrollContentTop()
+    },
+    [keys, openKey],
+  )
+
+  // The keys. In focus, Inkommande's own (J or the right arrow on, K or the left arrow back,
+  // Esc to the list); in the list, J and K (or the arrows) move between the rows, whose
+  // buttons Enter opens.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      const input = {
+        key: event.key,
+        metaKey: event.metaKey,
+        ctrlKey: event.ctrlKey,
+        altKey: event.altKey,
+        targetIsEditable: isEditableTarget(event.target),
+        overlayOpen: isOverlayBlocking(document),
+      }
+      if (openKey) {
+        const action = focusKeyAction(input)
+        if (!action) return
+        event.preventDefault()
+        if (action === 'back') back()
+        else step(action === 'next' ? 1 : -1)
+        return
+      }
+      const action = inboxKeyAction(input)
+      if (action !== 'next' && action !== 'previous') return
+      const from = focusedRowKey()
+      const to = from ? neighbour(keys, from, action === 'next' ? 1 : -1) : (keys[0] ?? null)
+      if (!to) return
+      event.preventDefault()
+      focusRow(to)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [back, keys, openKey, step])
+
+  // The menu's Inkorg row while the page is showing: the list, as arriving shows it.
+  useNavClickTo(DECISION_INBOX_PATH, () => {
+    setOpenKey(null)
+    scrollContentTop()
+  })
+
+  // The exact matches under Koppla: one press opens the ready-made matches' review with them.
+  const exact = useMemo(() => exactTransactionIds(list), [list])
+  const [reviewing, setReviewing] = useState<readonly ReadyMatch[] | null>(null)
+  const pressExact = () => {
+    const chosen = new Set(exact)
+    setReviewing(toBook.readyMatches.filter((m) => chosen.has(m.transactionId)))
+  }
+
+  // Bank rows from before the imported books end: the line and the confirm Att bokföra and
+  // Bankrader show, the page's one attention line. Not asked while exact matches wait for their press.
+  const bankRowCount = useMemo(() => toBook.rows.filter((r) => r.kind === 'bank').length, [toBook.rows])
+  const previousSystemNotice = usePreviousSystemRowsNotice({
+    openRowCount: (canWrite && exact.length > 0) || toBook.readyPending ? 0 : bankRowCount,
+    onMarked: () => void toBook.refreshBankRows(),
+    onShowIgnored: () => router.push(IGNORED_ROWS_HREF),
+  })
+
+  const contextOf = (row: NextStepRow): StageContext => ({
+    row,
+    read,
+    items,
+    documentsOnDesk,
+    startable,
+    ownerAccount,
+    paymentAccounts,
+    canWrite,
+    rowActions,
+    focusActions,
+    // Back from a page opened here (the booking screen): this row, or once it has left, the one after it.
+    backHref: decisionInboxHref(row.key, neighbour(keys, row.key, 1) ?? neighbour(keys, row.key, -1)),
+    handled,
+    close: back,
+    skip: () => (neighbour(keys, row.key, 1) ? step(1) : back()),
+    promptSigning: setSigningPrompt,
+  })
+
+  return (
+    <div className="space-y-4">
+      <PageHeader
+        title={t('title')}
+        help={<HelpPopover>{t('help')}</HelpPopover>}
+        // What came in, newest first, is Inkommande's: one press away.
+        action={
+          <Button asChild variant="outline" size="toolbar">
+            <Link href={inboxBase}>{t('incoming_link')}</Link>
+          </Button>
+        }
+      />
+
+      {!loading && !failed && !openRow && previousSystemNotice}
+
+      {failed ? (
+        <LoadError title={tGroups('load_error')} onRetry={() => void retry()} />
+      ) : loading ? (
+        <TableSkeleton rows={6} />
+      ) : openRow && openKey ? (
+        <DecisionFocus
+          keys={keys}
+          openKey={openKey}
+          motion={motion}
+          rowOf={(key) => byKey.get(key) ?? null}
+          contextOf={contextOf}
+          onStep={step}
+          onBack={back}
+        />
+      ) : empty ? (
+        <EmptyState tone="done" title={tGroups('empty_title')} description={tGroups('empty_description')} />
+      ) : (
+        <DecisionList
+          list={list}
+          faceSources={faceSources}
+          onOpen={open}
+          proposalCount={proposalCount}
+          proposalsRead={PROPOSALS_READ}
+          exactCount={canWrite ? exact.length : 0}
+          onPressExact={pressExact}
+          onTheWayOpen={onTheWayOpen}
+          onToggleOnTheWay={() => setOnTheWayOpen((was) => !was)}
+        />
+      )}
+
+      {reviewing && (
+        <ReadyMatchesDialog
+          matches={reviewing}
+          onOpenChange={(isOpen) => {
+            if (!isOpen) setReviewing(null)
+          }}
+          onMatched={() => void handled('bank')}
+        />
+      )}
+      {rowActions.confirmDialog}
+      {focusActions.dialogs}
+      <SigningPromptDialog prompt={signingPrompt} onClose={() => setSigningPrompt(null)} />
+    </div>
+  )
+}

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   BOOKING_SCREEN_PATH,
+  BOOKING_SCREEN_RETURN_PATHS,
   bankRowBookHref,
   bookingScreenHref,
   bookingScreenOrigin,
@@ -8,6 +9,8 @@ import {
   parseBookingScreenSubject,
   safeReturnPath,
 } from '../booking-screen'
+import { bookingWalkOfBack } from '../to-book'
+import { DECISION_INBOX_PATH } from '@/lib/worklist/decision-inbox-address'
 
 const TX = '3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f'
 const ITEM = '8d0f6a52-3b1e-4c7a-9f2d-1a2b3c4d5e6f'
@@ -44,6 +47,27 @@ describe('the way back to Hem', () => {
   it('still refuses a page it does not return to', () => {
     expect(safeReturnPath('/settings')).toBeNull()
     expect(safeReturnPath('//evil.example')).toBeNull()
+  })
+})
+
+describe('the way back to Inkorg, the decision inbox', () => {
+  it("returns to the inbox's own address", () => {
+    expect(BOOKING_SCREEN_RETURN_PATHS).toContain(DECISION_INBOX_PATH)
+  })
+
+  it('returns to the inbox with the row it was opened from, named Inkorg, and walks no list', () => {
+    const back = `/att-gora?rad=tx%3A${TX}`
+    expect(safeReturnPath(back)).toBe(back)
+    expect(bookingScreenOrigin(back, true)).toBe('/att-gora')
+    // Booked, the screen goes back to the inbox, where the next row opens: no J and K over Att bokföra's rows.
+    expect(bookingWalkOfBack(back)).toBeNull()
+    expect(bookingScreenHref({ kind: 'transaction', transactionId: TX, account: null }, back)).toBe(
+      `/bokfor?transaktion=${TX}&tillbaka=${encodeURIComponent(back)}`,
+    )
+  })
+
+  it('refuses a page that only starts like it', () => {
+    expect(safeReturnPath('/att-goras')).toBeNull()
   })
 })
 

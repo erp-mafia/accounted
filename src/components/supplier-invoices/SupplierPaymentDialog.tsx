@@ -21,7 +21,8 @@ import { SIGNED_BANK_PAYMENT_WARNING } from '@/lib/payments/orders/bank-held-cod
 import { PaymentPreviewLinesCard, usePaymentPreviewEditor } from '@/components/bookkeeping/PaymentPreviewLinesCard'
 import type { LineDimensions } from '@/components/bookkeeping/payment-line-dimensions'
 import type { PaymentPreviewLine } from '@/components/bookkeeping/payment-preview-lines'
-import { useAccounts, usePaymentBankLedger } from '@/lib/reference-data/hooks'
+import { useAccounts } from '@/lib/reference-data/hooks'
+import { useSupplierPaymentAccount } from '@/components/supplier-invoices/use-supplier-payment-account'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { formatAmount, formatCurrency, formatDate } from '@/lib/utils'
 import { formatAmountInput, parseAmountInput } from '@/lib/money'
@@ -110,10 +111,7 @@ export function SupplierPaymentDialog({
   const [paySek, setPaySek] = useState('')
   const [paymentDate, setPaymentDate] = useState(() => todayIsoStockholm())
   // The last-used account, then whatever the person picks; else the primary.
-  // A remembered resultatkonto is no payment account: the primary instead.
-  const rememberedAccount =
-    defaultPaymentAccount && isSupplierPaymentAccount(defaultPaymentAccount) ? defaultPaymentAccount : null
-  const paymentLedger = usePaymentBankLedger()
+  const { remembered: rememberedAccount, ledger: paymentLedger } = useSupplierPaymentAccount(defaultPaymentAccount)
   const [pickedAccount, setPaymentAccount] = useState(rememberedAccount)
   const paymentAccount = pickedAccount ?? paymentLedger
   const [isProcessing, setIsProcessing] = useState(false)

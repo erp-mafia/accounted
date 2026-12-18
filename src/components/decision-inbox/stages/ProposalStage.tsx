@@ -1,0 +1,253 @@
+'use client'
+
+import { useState } from 'react'
+import { useRouter } from 'next/navigation'
+import Link from 'next/link'
+import { useTranslations } from 'next-intl'
+import { useToast } from '@/components/ui/use-toast'
+import { QUIET_LINK_CLASS } from '@/components/ui/dry-table'
+import { FOCUS_SHEET_CLASS, FocusDesk } from '@/components/inkorg/FocusDesk'
+import {
+  ReviewActionButtons,
+  ReviewAmount,
+  ReviewAttention,
+  ReviewFinalChip,
+  ReviewHistory,
+  ReviewProposal,
+  ReviewRejectChips,
+  ReviewUnderlag,
+  drawerSetsUnderlagBeside,
+  useIrreversiblePrimary,
+  useReviewGate,
+  type RejectFeedback,
+  type ReviewPrimary,
+} from '@/components/pending-operations/ProposalReview'
+import { originLabel } from '@/components/pending-operations/origin-label'
+import { useProposalTitle } from '@/components/pending-operations/proposal-title'
+import { headlineAmount, periodStatusOf } from '@/components/pending-operations/review-model'
+import { signingUrlOf } from '@/components/pending-operations/SigningStep'
+import { afterCommitAnswer, bulkSendPartialToast } from '@/components/pending-operations/approval-outcome'
+import { operationLabel, singleActionWarning } from '@/components/pending-operations/vocabulary'
+import { cannotBeUndone } from '@/lib/pending-operations/risk-tiers'
+import { useAttribution } from '@/lib/attribution/use-attribution'
+import { BATCH_REVIEW_QUERY } from '@/lib/collections/batch-dialog'
+import { getErrorMessage } from '@/lib/errors/get-error-message'
+import { readApprovalRefusal } from '@/lib/pending-operations/approval-refusal'
+import { dailyBatchTypeOf } from '@/lib/pending-operations/daily-batches'
+import { proposalReviewHref } from '@/lib/worklist/decision-inbox-address'
+import { ownWorkHref } from '@/lib/worklist/decision-inbox'
+import { cn, formatCurrency } from '@/lib/utils'
+import type { StageContext } from '../stage-context'
+import { ObjectSheet, StageLink, StageLinks, StageQuestion } from '../stage-parts'
+
+/**
+ * A proposal on the desk, made of Att godkänna's review parts
+ * (ProposalReview): on the left the underlag it rests on, or, with none, the
+ * verifikat it posts; on the right what kind and who staged it, its title
+ * and amount, then the question with its reason line and consequence
+ * sentence, Godkänn and Avvisa, the proposal (when the underlag holds the
+ * left) and the history. Godkänn asks the commit route as Att godkänna does
+ * (one that cannot be undone on the second press of the same button); Avvisa
+ * opens the reasons in place. A refusal the person answers in a dialog (a
+ * possible duplicate, the voucher guard, a filing's terms) is said here with
+ * the way to Att godkänna's own review, where those dialogs are; a daily
+ * batch is reviewed there too.
+ */
+export default function ProposalStage({ operationId, ctx }: { operationId: string; ctx: StageContext }) {
+  const t = useTranslations('pending')
+  const tInbox = useTranslations('decision_inbox')
+  const router = useRouter()
+  const { toast } = useToast()
+  const { format: attribute } = useAttribution()
+  const titleOf = useProposalTitle()
+  const op = ctx.read.proposals.get(operationId) ?? null
+  const [rejecting, setRejecting] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [refused, setRefused] = useState<string | null>(null)
+
+  const consequence = op ? singleActionWarning(op.operation_type, op.params, t, op.preview_data) : ''
+  const gate = useReviewGate(op, consequence)
+  const period = op ? periodStatusOf(op) : null
+  const locked = period !== null && period.status !== 'open'
+  const batchType = op ? dailyBatchTypeOf(op.operation_type) : null
+
+  async function approve() {
+    if (!op) return
+    setBusy(true)
+    setRefused(null)
+    try {
+      // The approval is given: leaving the page must not drop it.
+      const res = await fetch(`/api/pending-operations/${op.id}/commit`, { method: 'POST', keepalive: true })
+      const json = (await res.json().catch(() => ({}))) as {
+        data?: Record<string, unknown> & { summary?: { sent?: unknown; failed?: unknown }; results?: unknown; stopped?: unknown }
+        error?: { code?: string }
+      }
+      // As Att godkänna answers it (approval-outcome.tsx): the chart read again, a stopped batch to the tab guard.
+      afterCommitAnswer(op, json)
+      if (res.status === 409 && json.error?.code === 'PENDING_OPERATION_NOT_PENDING') {
+        toast({ title: t('already_resolved'), description: getErrorMessage(json, { statusCode: res.status }) })
+        await ctx.handled('proposal')
+        return
+      }
+      if (!res.ok) {
+        const refusal = readApprovalRefusal(json, res.status)
+        if (refusal.closed) {
+          // The refusal closed the proposal: said on its way out of the list.
+          toast({ title: tInbox('approve_closed'), description: refusal.message, variant: 'destructive' })
+          await ctx.handled('proposal')
+          return
+        }
+        setRefused(refusal.message)
+        return
+      }
+      // The row leaving the list is the confirmation. A batch send that left drafts unsent says
+      // which; a filing that still needs a BankID signature opens the signing dialog.
+      const partial = bulkSendPartialToast(op, json.data, t)
+      if (partial) toast(partial)
+      const signingUrl = signingUrlOf(json.data)
+      if (signingUrl) ctx.promptSigning({ title: titleOf(op), url: signingUrl })
+      await ctx.handled('proposal')
+    } catch {
+      setRefused(tInbox('approve_no_answer'))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function reject(feedback: RejectFeedback): Promise<boolean> {
+    if (!op) return false
+    setBusy(true)
+    try {
+      const res = await fetch(`/api/pending-operations/${op.id}/reject`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(feedback),
+      })
+      if (!res.ok) {
+        const json = await res.json().catch(() => ({}))
+        toast({ title: tInbox('reject_failed'), description: getErrorMessage(json, { statusCode: res.status }), variant: 'destructive' })
+        return false
+      }
+      toast({ title: tInbox('rejected') })
+      setRejecting(false)
+      await ctx.handled('proposal')
+      return true
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const amountOf = op ? headlineAmount(op) : null
+  const amountLabel = amountOf ? formatCurrency(amountOf.value, amountOf.currency ?? 'SEK') : null
+  // "Jag gör det själv": the proposal set aside, and its affär opened in the editor it is decided in.
+  const ownWork = op ? ownWorkHref(op, { back: ctx.backHref, inkorgV2Enabled: ctx.documentsOnDesk }) : null
+  const doItMyself = async () => {
+    if (!ownWork) return
+    if (await reject({ rejection_category: 'other', rejection_reason: tInbox('do_it_myself_reason') })) router.push(ownWork)
+  }
+
+  const primary: ReviewPrimary | null = op
+    ? batchType
+      ? { label: tInbox('review_batch'), onClick: () => router.push(`/pending?${BATCH_REVIEW_QUERY}=${batchType}`) }
+      : {
+          // Named for what it does: the amount it approves, where it has one.
+          label: amountLabel ? tInbox('approve_amount', { amount: amountLabel }) : t('approve'),
+          onClick: () => void approve(),
+          disabled: busy || locked,
+          title: locked ? t('period_locked_short') : undefined,
+        }
+    : null
+  const gated = useIrreversiblePrimary(op, primary)
+
+  if (!op) {
+    return (
+      <p className="text-[13px] text-muted-foreground">
+        {tInbox('row_gone')}{' '}
+        <Link href={proposalReviewHref(operationId)} className={QUIET_LINK_CLASS}>
+          {tInbox('open_in_review')}
+        </Link>
+      </p>
+    )
+  }
+
+  const origin = op.actor_type && op.actor_type !== 'user' ? (originLabel(op, t, attribute) ?? op.actor_label ?? null) : null
+  const withUnderlag = drawerSetsUnderlagBeside(op)
+  const sheet = withUnderlag ? (
+    <ReviewUnderlag op={op} viewerClassName={FOCUS_SHEET_CLASS} slot />
+  ) : (
+    <ObjectSheet label={tInbox('record_verifikat')}>
+      <ReviewProposal op={op} />
+    </ObjectSheet>
+  )
+
+  return (
+    <FocusDesk sheet={sheet}>
+      {/* The review's head: what kind of proposal and who staged it, then its title and the amount. */}
+      <header className="space-y-2 border-b-hairline pb-6">
+        <p className="text-xs text-muted-foreground">{[operationLabel(op.operation_type, t, op.params), origin].filter(Boolean).join(' · ')}</p>
+        <h2 data-ph-mask="" className="text-2xl leading-8 tracking-[-0.02em] [overflow-wrap:anywhere]">
+          {titleOf(op)}
+        </h2>
+        {(headlineAmount(op) || cannotBeUndone(op.operation_type, op.risk_level)) && (
+          <div className="flex items-center gap-3">
+            <ReviewAmount op={op} className="min-w-0 flex-1" />
+            <ReviewFinalChip op={op} />
+          </div>
+        )}
+      </header>
+      {/* The one question, as Inkommande asks about a document: the reason line and the outcome under it, then the answers. */}
+      <StageQuestion
+        id={op.id}
+        question={tInbox('q_approve')}
+        evidence={
+          <>
+            <ReviewAttention op={op} />
+            {refused ? (
+              <p className="break-words text-[13px] text-attn" data-ph-mask="">
+                {refused}{' '}
+                <Link href={proposalReviewHref(op.id)} className="underline underline-offset-2">
+                  {tInbox('open_in_review')}
+                </Link>
+              </p>
+            ) : (
+              (locked || gate.note || gated.armed) && (
+                <p className={cn('text-[13px]', locked || gate.blocked || gated.armed ? 'text-attn' : 'text-muted-foreground')}>
+                  {locked ? t('period_locked_short') : [gate.note, gated.armed ? t('approve_irreversible_again') : null].filter(Boolean).join(' ')}
+                </p>
+              )
+            )}
+          </>
+        }
+      >
+        {rejecting ? (
+          <ReviewRejectChips key={op.id} preset={null} busy={busy} onReject={(feedback) => void reject(feedback)} onCancel={() => setRejecting(false)} />
+        ) : (
+          gated.primary && (
+            // Godkänn first, Avvisa quiet after it, as the answers stand in Inkommande.
+            <div className="flex flex-row-reverse justify-end gap-2">
+              <ReviewActionButtons
+                primary={gated.primary}
+                blocked={gate.blocked}
+                onReject={() => setRejecting(true)}
+                rejectDisabled={busy}
+                armed={gated.armed}
+              />
+            </div>
+          )
+        )}
+        {!rejecting && (
+          <StageLinks>
+            {ownWork && ctx.canWrite && (
+              <StageLink onClick={() => void doItMyself()} disabled={busy}>
+                {tInbox('do_it_myself')}
+              </StageLink>
+            )}
+            <StageLink href={proposalReviewHref(op.id)}>{tInbox('open_in_review')}</StageLink>
+          </StageLinks>
+        )}
+      </StageQuestion>
+      {withUnderlag && <ReviewProposal op={op} />}
+      <ReviewHistory op={op} origin={origin} retrieved={null} />
+    </FocusDesk>
+  )
+}

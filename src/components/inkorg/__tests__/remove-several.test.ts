@@ -171,9 +171,10 @@ describe('Inkorg: remove several, copy and wiring', () => {
   it('the bar, the single removal and the workspace all ask removalCanBePutBack before they promise or offer Ångra', () => {
     const page = read('InkorgPage.tsx')
     // The single removal's toast, with its Ångra, only for an item that can come back: the focus
-    // view's own answer (removalPutsBack, which asks removalCanBePutBack), passed with the outcome.
+    // view's own answer (removalPutsBack, which asks removalCanBePutBack), passed with the outcome
+    // to the focus actions every page that opens items in focus shares (use-focus-actions.tsx).
     // A Skatteverket letter kept in the archive (file_letter) says so in the same toast.
-    expect(page).toMatch(
+    expect(read('use-focus-actions.tsx')).toMatch(
       /if \(outcome\.dropped && outcome\.putBack\) toast\(\{ title: outcome\.filed \? t\('file_letter_done'\) : t\('drop_done'\), action: undoRemoval\(\[id\]\) \}\)/,
     )
     expect(page).toContain('queue.filter(removalCanBePutBack)')

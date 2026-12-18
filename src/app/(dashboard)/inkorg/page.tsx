@@ -1,9 +1,7 @@
 import { notFound, redirect } from 'next/navigation'
 import { LEGACY_INBOX_HREF } from '@/lib/inkorg/flag'
 import { companyInboxReads, whyNotNewInbox } from '@/lib/inkorg/inbox-page'
-import { inkorgCompany } from '@/lib/inkorg/startable'
-import { readInkorgPaymentAccounts } from '@/lib/inkorg/payment-accounts-read'
-import { resolveCompanyEntityType } from '@/lib/company/entity-type'
+import { readInkorgFocusCompany } from '@/lib/inkorg/focus-company'
 import { loadCompanyCapabilities } from '@/lib/modules/capabilities'
 import { InkorgPage } from '@/components/inkorg/InkorgPage'
 import { getDashboardAuthContext, getDashboardCompanyId, getDashboardSettings, redirectInvoicerOffPage } from '../request-context'
@@ -45,15 +43,7 @@ export default async function InkorgRoute() {
   if (why !== null || !companyId) redirect(LEGACY_INBOX_HREF)
 
   const settings = await getDashboardSettings()
-  // Never a guessed form: the settings row's, else the canonical companies row's.
-  const [entityType, paymentAccounts] = await Promise.all([
-    resolveCompanyEntityType(supabase, companyId, settings.data?.entity_type).catch(() => null),
-    readInkorgPaymentAccounts(supabase, companyId).catch(() => []),
-  ])
-  const { startable, ownerAccount } = inkorgCompany(capabilities, {
-    entityType,
-    accountingMethod: settings.data?.accounting_method ?? null,
-  })
+  const { startable, ownerAccount, paymentAccounts } = await readInkorgFocusCompany(supabase, companyId, settings.data, capabilities)
 
   return <InkorgPage startable={startable} ownerAccount={ownerAccount} paymentAccounts={paymentAccounts} />
 }

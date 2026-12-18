@@ -934,3 +934,33 @@ export function stepAfterLeaving(previousOrder: readonly string[], leftId: strin
   }
   return null
 }
+
+/**
+ * The lock that stops a waiting proposal's approval, attached to
+ * preview_data by the list route when the date the approval posts on is
+ * locked now (StagedPeriodLock, lib/pending-operations/period-lock.ts). Read
+ * on every list load, never stored: unlocking makes the proposal approvable.
+ */
+export interface PeriodStatusShape {
+  period_id: string | null
+  status: 'open' | 'locked' | 'closed'
+  /** The company lock date ("låst t.o.m."); null when the year's own lock or closing stops it. */
+  lock_date: string | null
+  /** The date the approval would post on. */
+  date: string | null
+}
+
+/** Where the proposal would post: an approval into a locked or closed period is stopped. Null when the staging said nothing. */
+export function periodStatusOf(op: PendingOperation): PeriodStatusShape | null {
+  const raw = (op.preview_data as Record<string, unknown>)?.period_status
+  if (!raw || typeof raw !== 'object') return null
+  const obj = raw as Record<string, unknown>
+  const status = obj.status
+  if (status !== 'open' && status !== 'locked' && status !== 'closed') return null
+  return {
+    period_id: typeof obj.period_id === 'string' ? obj.period_id : null,
+    status,
+    lock_date: typeof obj.lock_date === 'string' ? obj.lock_date : null,
+    date: typeof obj.date === 'string' ? obj.date : null,
+  }
+}

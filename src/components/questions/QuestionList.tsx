@@ -110,13 +110,20 @@ function OperationRows({ lines, t }: { lines: OperationLine[]; t: T }) {
   )
 }
 
-function QuestionBlock({
+/**
+ * One question as a block: what it rests on, why it is asked, its answers;
+ * once answered or closed, what was saved, with Ångra. `focus`: the one
+ * question on a desk (the decision inbox), asked large as Inkommande asks
+ * about a document, its records shown beside it rather than in the block.
+ */
+export function QuestionBlock({
   item,
   canWrite,
   t,
   onAnswer,
   onClose,
   onUndo,
+  focus = false,
 }: {
   item: QuestionItem
   canWrite: boolean
@@ -124,6 +131,7 @@ function QuestionBlock({
   onAnswer: (item: QuestionItem, body: { option_id: string } | { text: string }) => void
   onClose: (item: QuestionItem, reason: AppCloseChoice) => void
   onUndo: (item: QuestionItem) => void
+  focus?: boolean
 }) {
   const [ownOpen, setOwnOpen] = useState(false)
   const [ownText, setOwnText] = useState('')
@@ -173,9 +181,12 @@ function QuestionBlock({
     )
   }
 
+  // On a desk the block is the question's own section; in the list it is a row.
+  const Item = focus ? 'section' : 'li'
+
   if (ended) {
     return (
-      <li className="border-b-hairline px-2 py-3">
+      <Item className={focus ? 'space-y-1' : 'border-b-hairline px-2 py-3'}>
         <div className="flex min-h-7 flex-wrap items-center gap-x-2 gap-y-1 text-[13px]">
           <StatusGlyph tone="ok" />
           <span className="min-w-0 flex-1 basis-64" data-ph-mask="">
@@ -190,23 +201,36 @@ function QuestionBlock({
             {error}
           </p>
         )}
-      </li>
+      </Item>
     )
   }
 
   return (
-    <li className="space-y-3 border-b-hairline px-2 py-4">
-      <h2 className="text-[13px] font-medium text-strong" data-ph-mask="">
-        {question.question}
-      </h2>
-      {question.evidence.length > 0 && (
+    <Item className={focus ? 'space-y-6' : 'space-y-3 border-b-hairline px-2 py-4'}>
+      {focus ? (
+        <div className="space-y-3">
+          <h3 className="text-2xl leading-8 tracking-[-0.02em]" data-ph-mask="">
+            {question.question}
+          </h3>
+          {question.why && (
+            <p className="text-[13px] text-muted-foreground" data-ph-mask="">
+              {question.why}
+            </p>
+          )}
+        </div>
+      ) : (
+        <h2 className="text-[13px] font-medium text-strong" data-ph-mask="">
+          {question.question}
+        </h2>
+      )}
+      {!focus && question.evidence.length > 0 && (
         <ul aria-label={t('evidence_label')} className="-mx-2 border-t-hairline">
           {question.evidence.map((line) => (
             <EvidenceRow key={`${line.kind}:${line.id}`} line={line} t={t} />
           ))}
         </ul>
       )}
-      {question.why && (
+      {!focus && question.why && (
         <p className="text-xs text-muted-foreground" data-ph-mask="">
           {question.why}
         </p>
@@ -276,49 +300,19 @@ function QuestionBlock({
           {error}
         </p>
       )}
-    </li>
+    </Item>
   )
 }
 
 /**
- * The question list: each open question as a block with the records it rests
- * on, why it is asked and its answers. One press answers; the block then
- * shows what was saved, with Ångra. When no question waits, one line at the
- * top says so. The questions that had ended before the page was read follow
- * under one small label: a question that was answered as a quiet row with
- * its text, the answer as the person gave it, and one line per staged
- * operation linked to it; a question that was closed as settled as its text,
- * the line saying so, the note of its close, the records the close named and
- * the same operation lines. `initial` is null when the server could not read
- * the list.
+ * The writes on a question (answer, close as not known or not relevant,
+ * reopen), each through the question's own route: `patch` gets how its block
+ * looks afterwards, or why the write did not go through. The question list
+ * and the decision inbox's pane write through it.
  */
-export function QuestionList({ initial }: { initial: AppQuestion[] | null }) {
+export function useQuestionWrites(patch: (id: string, change: Partial<QuestionItem>) => void) {
   const t = useTranslations('questions')
   const locale = useLocale() === 'en' ? 'en' : 'sv'
-  const { canWrite } = useViewerLock()
-  const [items, setItems] = useState<QuestionItem[] | null>(() => (initial ? listItems(initial) : null))
-  const [loading, setLoading] = useState(false)
-
-  const patch = useCallback((id: string, change: Partial<QuestionItem>) => {
-    setItems((current) => current?.map((item) => (item.question.question_id === id ? { ...item, ...change } : item)) ?? null)
-  }, [])
-
-  const reload = useCallback(async () => {
-    setLoading(true)
-    try {
-      const res = await fetch('/api/questions')
-      if (!res.ok) {
-        notifySessionExpired(res)
-        return
-      }
-      const body = (await res.json()) as { data?: AppQuestion[] }
-      setItems(listItems(body.data ?? []))
-    } catch {
-      // The page keeps offering to read the list again.
-    } finally {
-      setLoading(false)
-    }
-  }, [])
 
   /** One write for a question: `done` reads the answer and says how the block looks afterwards. */
   const send = useCallback(
@@ -355,10 +349,54 @@ export function QuestionList({ initial }: { initial: AppQuestion[] | null }) {
       void send(item, 'close', { reason }, t('action_failed'), () => ({ ended: closedState(reason) })),
     [send, t],
   )
+  // Resolves once the question is open again (or the reopen failed), so a caller can read its list again.
   const onUndo = useCallback(
-    (item: QuestionItem) => void send(item, 'reopen', {}, t('undo_failed'), () => ({ ended: null })),
+    (item: QuestionItem): Promise<void> => send(item, 'reopen', {}, t('undo_failed'), () => ({ ended: null })),
     [send, t],
   )
+  return { onAnswer, onClose, onUndo }
+}
+
+/**
+ * The question list: each open question as a block with the records it rests
+ * on, why it is asked and its answers. One press answers; the block then
+ * shows what was saved, with Ångra. When no question waits, one line at the
+ * top says so. The questions that had ended before the page was read follow
+ * under one small label: a question that was answered as a quiet row with
+ * its text, the answer as the person gave it, and one line per staged
+ * operation linked to it; a question that was closed as settled as its text,
+ * the line saying so, the note of its close, the records the close named and
+ * the same operation lines. `initial` is null when the server could not read
+ * the list.
+ */
+export function QuestionList({ initial }: { initial: AppQuestion[] | null }) {
+  const t = useTranslations('questions')
+  const { canWrite } = useViewerLock()
+  const [items, setItems] = useState<QuestionItem[] | null>(() => (initial ? listItems(initial) : null))
+  const [loading, setLoading] = useState(false)
+
+  const patch = useCallback((id: string, change: Partial<QuestionItem>) => {
+    setItems((current) => current?.map((item) => (item.question.question_id === id ? { ...item, ...change } : item)) ?? null)
+  }, [])
+
+  const reload = useCallback(async () => {
+    setLoading(true)
+    try {
+      const res = await fetch('/api/questions')
+      if (!res.ok) {
+        notifySessionExpired(res)
+        return
+      }
+      const body = (await res.json()) as { data?: AppQuestion[] }
+      setItems(listItems(body.data ?? []))
+    } catch {
+      // The page keeps offering to read the list again.
+    } finally {
+      setLoading(false)
+    }
+  }, [])
+
+  const { onAnswer, onClose, onUndo } = useQuestionWrites(patch)
 
   const sections = items ? questionSections(items) : null
   const blocks = (list: QuestionItem[]) => (

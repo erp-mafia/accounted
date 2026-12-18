@@ -78,6 +78,7 @@ export function InkorgFocus({
   focusId,
   motionState,
   viewLabel,
+  context,
   onStep,
   onBack,
   renderStage,
@@ -87,6 +88,8 @@ export function InkorgFocus({
   focusId: string
   motionState: FocusMotion
   viewLabel: string
+  /** What the one in focus is, beside where it is in the queue (the decision inbox's verb). */
+  context?: ReactNode
   onStep: (step: 1 | -1) => void
   onBack: () => void
   /** The stage for the one in focus. */
@@ -132,6 +135,7 @@ export function InkorgFocus({
             {t('position', { index: position.index, total: position.total })}
           </span>
         )}
+        {context && <span className="text-xs text-muted-foreground">{context}</span>}
         <span className="flex-1" />
         <span className="hidden text-xs text-muted-foreground lg:inline">{t('keys_hint')}</span>
         <Button variant="ghost" size="icon" aria-label={t('previous')} disabled={!canPrevious} onClick={() => onStep(-1)}>

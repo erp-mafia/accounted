@@ -1,0 +1,234 @@
+import { describe, it, expect } from 'vitest'
+import fs from 'node:fs'
+import path from 'node:path'
+
+const read = (rel: string) => fs.readFileSync(path.resolve(__dirname, rel), 'utf8')
+const PAGE = read('../DecisionInbox.tsx')
+const LIST = read('../DecisionList.tsx')
+const FOCUS = read('../DecisionFocus.tsx')
+const ACTIONS = read('../use-row-actions.tsx')
+const STAGES = {
+  document: read('../stages/DocumentStage.tsx'),
+  missing: read('../stages/MissingStage.tsx'),
+  bank: read('../stages/BankStage.tsx'),
+  skattekonto: read('../stages/SkattekontoStage.tsx'),
+  supplierInvoice: read('../stages/SupplierInvoiceStage.tsx'),
+  question: read('../stages/QuestionStage.tsx'),
+  proposal: read('../stages/ProposalStage.tsx'),
+  task: read('../stages/TaskStage.tsx'),
+}
+const INKORG_STAGE = read('../../inkorg/FocusStage.tsx')
+const INKORG_MISSING = read('../../inkorg/MissingFocusStage.tsx')
+const HOOK = read('../../bookkeeping/use-next-step-rows.ts')
+
+/**
+ * Inkorg, the decision inbox. The repo does not render components in tests,
+ * so the source shape is pinned: a row opens in Inkommande's own focus view
+ * and desk, each stage decides through the UI its own page uses, and the
+ * inbox writes nothing of its own.
+ */
+describe("a row opens as Inkommande opens an item", () => {
+  it('in place of the list, in the focus view Inkommande uses, back to Inkorg', () => {
+    expect(FOCUS).toContain("import { InkorgFocus, type FocusMotion } from '@/components/inkorg/InkorgFocus'")
+    expect(FOCUS).toContain("viewLabel={t('title')}")
+    expect(PAGE).toContain(') : openRow && openKey ? (')
+    expect(PAGE).toContain("const DecisionFocus = dynamic(() => import('./DecisionFocus'), { ssr: false })")
+  })
+
+  it("on Inkommande's desk: one definition of the layout, the thing on the left and the decision on the right", () => {
+    expect(INKORG_STAGE).toContain('<FocusDesk')
+    expect(INKORG_MISSING).toContain('<FocusDesk')
+    for (const stage of [STAGES.bank, STAGES.skattekonto, STAGES.supplierInvoice, STAGES.question, STAGES.proposal, STAGES.task]) {
+      expect(stage).toContain('<FocusDesk')
+    }
+    // The desk is not drawn a second time anywhere in the inbox.
+    for (const source of [PAGE, LIST, FOCUS, ...Object.values(STAGES)]) {
+      expect(source).not.toContain('lg:grid-cols-[auto_minmax(0,1fr)] lg:items-start')
+    }
+  })
+
+  it("steps with Inkommande's keys in focus, and with J and K between the rows in the list", () => {
+    expect(PAGE).toContain('const action = focusKeyAction(input)')
+    expect(PAGE).toContain('const action = inboxKeyAction(input)')
+  })
+
+  it('never opens a row by itself on arrival', () => {
+    expect(PAGE).not.toContain('keys[0] ?? null) : null')
+    expect(PAGE).not.toContain('useBeside')
+  })
+})
+
+describe('each stage decides through the UI of its own page', () => {
+  it('a document opens exactly as in Inkommande, with its answers', () => {
+    expect(STAGES.document).toContain("import { FocusStage, type FinePrintOpen } from '@/components/inkorg/FocusStage'")
+    expect(STAGES.document).toContain('onBook={(body, registersOnly) => focus.bookInOneClick(item, body, registersOnly)}')
+    expect(PAGE).toContain('const focusActions = useFocusActions({ refresh: refreshDocuments, bringBack, onRemovalUndone })')
+  })
+
+  it('a purchase without underlag opens exactly as in Saknar underlag, attached through the Inkorg', () => {
+    expect(STAGES.missing).toContain('<MissingFocusStage')
+    expect(STAGES.missing).toContain('useAttachUnderlag({ onAttached: done, onReleased: done, onFiled: done })')
+  })
+
+  it("a bank row shows its underlag or the place to drop it, and takes Att bokföra's door", () => {
+    expect(STAGES.bank).toContain('<DocumentSheet documentId={documentId} />')
+    expect(STAGES.bank).toContain('<UnderlagDropSheet')
+    expect(STAGES.bank).toContain("bookingScreenHref(subject.kind === 'transaction' ? { ...subject, account: picked } : subject, ctx.backHref)")
+    expect(STAGES.bank).toContain('<MatchVoucherDialog')
+    expect(STAGES.bank).toContain('<Link href={bankRowMatchHref(transactionId)}>')
+    expect(STAGES.bank).toContain('matches={[readyMatch]}')
+  })
+
+  it('a skattekonto event opens its own booking dialog', () => {
+    expect(STAGES.skattekonto).toContain('<SkattekontoBookDialog')
+    expect(STAGES.skattekonto).toContain('<SkattekontoMatchDialog')
+  })
+
+  it("a supplier invoice shows its file and is paid, or linked to the verifikat that books its payment, in its own dialog", () => {
+    expect(STAGES.supplierInvoice).toContain('<DocumentSheet documentId={invoice.document_id} />')
+    expect(STAGES.supplierInvoice).toContain('<SupplierPaymentDialog')
+    expect(STAGES.supplierInvoice).toContain(
+      "linkTo={paying === 'link' && bookedVerifikat ? { journalEntryId: bookedVerifikat.journalEntryId, label: bookedVerifikat.voucher } : null}",
+    )
+  })
+
+  it("a question is answered on Frågor's own block, asked large, its record beside it", () => {
+    expect(STAGES.question).toContain("import { QuestionBlock, useQuestionWrites } from '@/components/questions/QuestionList'")
+    expect(STAGES.question).toContain('focus\n')
+  })
+
+  it("a proposal is made of Att godkänna's review parts, its underlag or verifikat on the left", () => {
+    expect(STAGES.proposal).toContain('<ReviewUnderlag op={op} viewerClassName={FOCUS_SHEET_CLASS} slot />')
+    expect(STAGES.proposal).toContain('<ReviewProposal op={op} />')
+    expect(STAGES.proposal).toContain('const gated = useIrreversiblePrimary(op, primary)')
+    expect(STAGES.proposal).toContain('<ReviewRejectChips')
+    // A refusal the person answers in a dialog is decided on Att godkänna's own review.
+    expect(STAGES.proposal).toContain('<Link href={proposalReviewHref(op.id)}')
+  })
+
+  it("a letter to handle is read on the left, then Klar or back in Inkommande, through the sorter's doors", () => {
+    expect(STAGES.task).toContain('<DocumentSheet documentId={documentId} />')
+    expect(STAGES.task).toContain('ctx.rowActions.markHandled(inboxItemId, row.name)')
+    expect(STAGES.task).toContain('ctx.rowActions.returnToInbox(inboxItemId, row.name)')
+  })
+
+  it("loads each kind's stage only when a row of that kind is opened", () => {
+    for (const name of ['DocumentStage', 'MissingStage', 'BankStage', 'SkattekontoStage', 'SupplierInvoiceStage', 'QuestionStage', 'ProposalStage', 'TaskStage']) {
+      expect(FOCUS).toContain(`const ${name} = dynamic(() => import('./stages/${name}'), { loading })`)
+    }
+  })
+})
+
+describe('the writes', () => {
+  it('the row actions use the doors that exist: ignore a bank row, a letter Klar or back, and read the list again as a decision does', () => {
+    expect(ACTIONS).toContain("fetch(`/api/transactions/${id}/ignore`, { method: 'POST' })")
+    expect(ACTIONS).toContain("fetch(`/api/transactions/${id}/ignore`, { method: 'DELETE' })")
+    expect(ACTIONS).toContain('fetch(`/api/inkorg/items/${inboxItemId}/handled`, {')
+    expect(ACTIONS).toContain('fetch(`/api/inkorg/items/${inboxItemId}/return`, {')
+    expect(ACTIONS).toContain("variant: 'warning',")
+    // Spara i Dokument: Inkommande's own removal of a letter it files.
+    expect(ACTIONS).toContain("removeInboxItems([item.id], locale === 'en' ? 'en' : 'sv')")
+    expect(ACTIONS).toContain('action: putBack ? undoRemoval([item.id]) : undefined')
+    expect(PAGE).toContain("useRowActions({ refreshBankRows: () => handled('bank'), refreshDocuments: () => handled('task') })")
+  })
+
+  it("a letter's Klar and Lägg i Inkommande take one press at a time", () => {
+    expect(STAGES.task).toContain('if (busy) return')
+    expect(STAGES.task).toContain('disabled={busy !== null}')
+  })
+
+  it("an approval says what Att godkänna says: the shared outcome, a partial batch send, the signing dialog", () => {
+    expect(STAGES.proposal).toContain('afterCommitAnswer(op, json)')
+    expect(STAGES.proposal).toContain('const partial = bulkSendPartialToast(op, json.data, t)')
+    expect(STAGES.proposal).toContain('ctx.promptSigning({ title: titleOf(op), url: signingUrl })')
+    expect(PAGE).toContain('<SigningPromptDialog prompt={signingPrompt} onClose={() => setSigningPrompt(null)} />')
+  })
+
+  it('an answered question leaves the list at once, with Ångra in its toast', () => {
+    expect(STAGES.question).toContain("void handled('question')")
+    expect(STAGES.question).not.toContain('setTimeout')
+  })
+
+  it("a refused one-click booking never pulls the person off another row: a toast with Öppna instead", () => {
+    expect(PAGE).toContain('if (!asked && current !== null && current !== key) return false')
+  })
+
+  it('back from the booking screen, a booked row is followed by the next one', () => {
+    expect(PAGE).toContain('backHref: decisionInboxHref(row.key, neighbour(keys, row.key, 1) ?? neighbour(keys, row.key, -1)),')
+    expect(PAGE).toContain('if (next && byKey.has(next)) {')
+  })
+
+  it("the menu's Inkorg row says what the list says", () => {
+    expect(PAGE).toContain('usePublishInboxCount(companyId, loading || failed ? null : decisionCount(list, proposalCount))')
+    expect(LIST).toContain('{heading(group, groupCount(group, rows.length, proposalCount))}')
+  })
+
+  it("the proposal stage commits and rejects through the queue's routes and nothing else", () => {
+    expect(STAGES.proposal).toContain("fetch(`/api/pending-operations/${op.id}/commit`, { method: 'POST', keepalive: true })")
+    expect(STAGES.proposal).toContain('fetch(`/api/pending-operations/${op.id}/reject`, {')
+  })
+
+  it('the page, the list, the focus view, the reads and the other stages write nothing of their own', () => {
+    for (const source of [PAGE, LIST, FOCUS, HOOK, STAGES.document, STAGES.missing, STAGES.bank, STAGES.skattekonto, STAGES.supplierInvoice, STAGES.question, STAGES.task]) {
+      expect(source).not.toMatch(/method: '(POST|DELETE|PATCH|PUT)'/)
+    }
+  })
+
+  it('the exact matches are confirmed through the ready-made review only, and never offered to a viewer', () => {
+    expect(PAGE).toContain('setReviewing(toBook.readyMatches.filter((m) => chosen.has(m.transactionId)))')
+    expect(PAGE).toContain('exactCount={canWrite ? exact.length : 0}')
+    expect(PAGE).not.toContain('confirm-suggestions')
+  })
+})
+
+describe('each stage steers, and lets the person change course', () => {
+  it('names the outcome on the one filled button, from what the row already has', () => {
+    expect(STAGES.bank).toContain("t('book_on', { account: formatAccountWithName(steered) })")
+    expect(STAGES.bank).toContain("t('match_to', { what })")
+    expect(STAGES.supplierInvoice).toContain("t('mark_paid_from', { account: payFrom })")
+    expect(STAGES.skattekonto).toContain("t('skv_book_on', { account: ruleAccount })")
+    expect(STAGES.proposal).toContain("tInbox('approve_amount', { amount: amountLabel })")
+    expect(STAGES.task).toContain("{t('mark_done')}")
+  })
+
+  it("offers the quiet ways to change course in Inkommande's style", () => {
+    for (const stage of [STAGES.bank, STAGES.skattekonto, STAGES.supplierInvoice, STAGES.proposal, STAGES.task]) {
+      expect(stage).toContain('<StageLinks>')
+    }
+    expect(STAGES.bank).toContain("t('not_booked')")
+    expect(STAGES.bank).toContain("t('link_existing')")
+    expect(STAGES.supplierInvoice).toContain("t('not_paid_yet')")
+    expect(STAGES.task).toContain("t('file')")
+    expect(STAGES.proposal).toContain("tInbox('do_it_myself')")
+  })
+
+  it("does a proposal's work in the editor its affär is decided in, after setting the proposal aside", () => {
+    expect(STAGES.proposal).toContain("if (await reject({ rejection_category: 'other', rejection_reason: tInbox('do_it_myself_reason') })) router.push(ownWork)")
+  })
+})
+
+describe('the list', () => {
+  it("draws Inkommande's row: the party's mark, the name over what the row asks, the amount over the date", () => {
+    expect(LIST).toContain("import { ROW_CLASS, RowChevron, RowTitle } from '@/components/inkorg/row-parts'")
+    expect(LIST).toContain('<BrandMark name={face.counterpart.name} variant="mark" size={28} logoUrl={face.counterpart.logoUrl}')
+    expect(LIST).toContain('<RowTitle name={title} meta={face.ask ? askText(face.ask) : undefined} muted={quiet} />')
+    expect(LIST).toContain('const face = rowFace(row, faceSources)')
+    expect(LIST).not.toMatch(/<Card\b/)
+  })
+
+  it('heads each group with its verb, its icon and its count, with the air between the groups', () => {
+    expect(LIST).toContain("const HEADING_CLASS = 'flex min-h-8 items-center gap-2 px-2 pb-2 text-[15px] font-medium leading-[22px]'")
+    expect(LIST).toContain("const GROUP_CLASS = 'pt-8 first:pt-2'")
+    expect(LIST).toContain('<CountTile value={count} />')
+  })
+
+  it('marks a row late with money left in red, as the founders asked', () => {
+    expect(LIST).toContain('<Badge variant={OVERDUE_CHIP} className="shrink-0">')
+    expect(LIST).toContain("row.overdue ? 'text-destructive' : 'text-muted-foreground'")
+  })
+
+  it('folds På väg at the foot, closed until opened', () => {
+    expect(PAGE).toContain('const [onTheWayOpen, setOnTheWayOpen] = useState(false)')
+    expect(LIST).toContain('{onTheWayOpen && <ul className="border-t-hairline">{list.onTheWay.map((row) => renderRow(row, true))}</ul>}')
+  })
+})

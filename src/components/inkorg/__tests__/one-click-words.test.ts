@@ -97,7 +97,8 @@ describe('the words, in both languages', () => {
 })
 
 describe('the page says what one click did', () => {
-  const page = fs.readFileSync(path.resolve(__dirname, '../InkorgPage.tsx'), 'utf8')
+  // The focus actions every page that opens items in focus shares (Inkommande, the decision inbox).
+  const page = fs.readFileSync(path.resolve(__dirname, '../use-focus-actions.tsx'), 'utf8')
   const decision = fs.readFileSync(path.resolve(__dirname, '../FocusDecision.tsx'), 'utf8')
 
   it('words the answer from what the server wrote', () => {

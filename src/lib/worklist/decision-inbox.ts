@@ -1,0 +1,181 @@
+/**
+ * Inkorg, the decision inbox of the Att göra area (behind
+ * ATT_GORA_LIST_COMPANY_IDS, lib/env/att-gora-list-switch.ts): the one list
+ * of what needs the person (lib/worklist/next-step-list.ts), worked down like
+ * a mail inbox. A row opens in focus in place of the list, as Inkommande
+ * opens an item, where it is decided through the doors its own page uses; a
+ * row that is handled leaves the list and the next one opens.
+ *
+ * This file holds which stage a row opens on, the order the keys step
+ * through and what a key does; the address is decision-inbox-address.ts.
+ * Pure: no client, no I/O, no React.
+ */
+import { bookingScreenHref } from '@/lib/bookkeeping/booking-screen'
+import { toBookRowDoor, type ToBookDoor, type ToBookRow } from '@/lib/bookkeeping/to-book'
+import { inboxItemHref } from '@/lib/inkorg/flag'
+import { claimedTransactionIds } from '@/lib/pending-operations/claimed-rows'
+import { focusKeyAction, type FocusKeyInput } from '@/lib/inkorg/focus'
+import type { NextStepGroup, NextStepList, NextStepRow } from './next-step-list'
+
+/**
+ * The stage a row opens on, with what the stage reads. Each is the decision the
+ * row's own page makes, so nothing is decided here:
+ *   - document: Inkommande's opened item (FocusStage), for a document and for
+ *     a bank row whose document found for it is decided in Inkommande;
+ *   - missing: Saknar underlag's purchase in focus (MissingFocusStage), for a
+ *     bank purchase listed under Hitta;
+ *   - bank: a bank row and its door (to-book.ts toBookRowDoor): the booking
+ *     screen, the match in Bankrader, the existing-verifikat matcher or the
+ *     salary run;
+ *   - skattekonto: the skattekonto event's booking dialog;
+ *   - supplier_invoice: the supplier invoice's payment dialog (Betala), on
+ *     the verifikat that already books its payment when one does (Koppla);
+ *   - question: the question list's answers (Frågor);
+ *   - proposal: Att godkänna's review of one proposal;
+ *   - task: a letter the inflow sorter made a task, until Klar.
+ */
+export type DecisionStage =
+  | { kind: 'document'; inboxItemId: string }
+  | { kind: 'missing'; transactionId: string }
+  | { kind: 'bank'; row: ToBookRow; door: Exclude<ToBookDoor, 'inbox' | 'skattekonto'> }
+  | { kind: 'skattekonto'; skattekontoId: string }
+  | { kind: 'supplier_invoice'; supplierInvoiceId: string; bookedVerifikat: { journalEntryId: string; voucher: string } | null }
+  | { kind: 'question'; questionId: string }
+  | { kind: 'proposal'; operationId: string }
+  | { kind: 'task'; inboxItemId: string; documentId: string | null }
+
+/** The stage a row opens on; null for a row with nothing to open (never one the list makes). */
+export function stageOf(row: NextStepRow): DecisionStage | null {
+  const subject = row.subject
+  switch (subject.kind) {
+    case 'reading':
+      return { kind: 'document', inboxItemId: subject.inboxItemId }
+    case 'task':
+      return { kind: 'task', inboxItemId: subject.inboxItemId, documentId: subject.documentId }
+    case 'supplier_invoice':
+      return { kind: 'supplier_invoice', supplierInvoiceId: subject.supplierInvoiceId, bookedVerifikat: subject.bookedVerifikat ?? null }
+    case 'question':
+      return { kind: 'question', questionId: subject.questionId }
+    case 'proposal':
+      return { kind: 'proposal', operationId: subject.operationId }
+    case 'to_book':
+      return toBookPane(subject.row, row.place === 'hitta')
+  }
+}
+
+function toBookPane(row: ToBookRow, missing: boolean): DecisionStage | null {
+  const door = toBookRowDoor(row)
+  if (door === 'skattekonto') return row.skattekontoId ? { kind: 'skattekonto', skattekontoId: row.skattekontoId } : null
+  if (door === 'inbox') return row.inboxItemId ? { kind: 'document', inboxItemId: row.inboxItemId } : null
+  if (!row.transactionId) return null
+  // Listed under Hitta: Saknar underlag's question, where the document comes from.
+  if (missing && door === 'screen') return { kind: 'missing', transactionId: row.transactionId }
+  return { kind: 'bank', row, door }
+}
+
+/** The rows a key steps through, in the list's order: every group, then På väg while it is unfolded. */
+export function rowKeys(list: NextStepList, onTheWayOpen: boolean): string[] {
+  const keys = list.groups.flatMap((entry) => entry.rows.map((row) => row.key))
+  return onTheWayOpen ? [...keys, ...list.onTheWay.map((row) => row.key)] : keys
+}
+
+/** Every row of the list by its key, På väg included. */
+export function rowsByKey(list: NextStepList): ReadonlyMap<string, NextStepRow> {
+  return new Map([...list.groups.flatMap((entry) => entry.rows), ...list.onTheWay].map((row) => [row.key, row]))
+}
+
+export type InboxKeyAction = 'next' | 'previous'
+
+/**
+ * The list's keys, the Inkorg focus view's own (lib/inkorg/focus.ts) for a
+ * list that runs down the page: J or the down arrow to the next row, K or the
+ * up arrow to the one before. Enter is the row's own (each row is a button);
+ * an open row takes Inkommande's focus keys (focusKeyAction). Nothing while
+ * typing, while a dialog or menu is open, or with a modifier held (Cmd+K is
+ * the command palette).
+ */
+export function inboxKeyAction(input: FocusKeyInput): InboxKeyAction | null {
+  if (input.targetIsEditable || input.overlayOpen) return null
+  if (input.metaKey || input.ctrlKey || input.altKey) return null
+  if (input.key === 'ArrowDown') return 'next'
+  if (input.key === 'ArrowUp') return 'previous'
+  // The left and right arrows and Esc belong to an open row, not to the list.
+  if (input.key === 'ArrowLeft' || input.key === 'ArrowRight') return null
+  const action = focusKeyAction(input)
+  return action === 'back' ? null : action
+}
+
+/** The inbox item a row stands for, when it stands for one: a document, a letter, a bank row with its document found. */
+export function rowInboxItemId(row: NextStepRow): string | null {
+  const subject = row.subject
+  if (subject.kind === 'to_book') return subject.row.inboxItemId
+  if (subject.kind === 'reading' || subject.kind === 'task') return subject.inboxItemId
+  return null
+}
+
+/**
+ * The list without the rows of these inbox items: a one-click booking held
+ * for its Ångra, a receipt on its way onto its invoice's booking. They leave
+ * the list at once, as they leave Inkommande's queue, and come back if the
+ * booking does.
+ */
+export function withoutItems(list: NextStepList, itemIds: ReadonlySet<string>): NextStepList {
+  if (itemIds.size === 0) return list
+  const kept = (row: NextStepRow) => {
+    const id = rowInboxItemId(row)
+    return id === null || !itemIds.has(id)
+  }
+  return {
+    groups: list.groups.map((entry) => ({ group: entry.group, rows: entry.rows.filter(kept) })).filter((entry) => entry.rows.length > 0),
+    onTheWay: list.onTheWay.filter(kept),
+  }
+}
+
+/** The key of the row an inbox item stands in, or null when none does. */
+export function rowKeyOfItem(list: NextStepList, itemId: string): string | null {
+  for (const row of [...list.groups.flatMap((entry) => entry.rows), ...list.onTheWay]) {
+    if (rowInboxItemId(row) === itemId) return row.key
+  }
+  return null
+}
+
+/**
+ * How many a group of the list says wait: its rows, and for Godkänn every
+ * proposal waiting in Att godkänna, beyond the ones the list read (the queue's
+ * own count). The group's heading shows it.
+ */
+export function groupCount(group: NextStepGroup, rows: number, proposalCount: number): number {
+  return group === 'godkann' ? Math.max(rows, proposalCount) : rows
+}
+
+/**
+ * How many decisions wait in the inbox: the groups' counts as their headings
+ * say them, På väg left out. The one number the list and the menu's Inkorg
+ * row show.
+ */
+export function decisionCount(list: NextStepList, proposalCount: number): number {
+  return list.groups.reduce((sum, entry) => sum + groupCount(entry.group, entry.rows.length, proposalCount), 0)
+}
+
+/** The proposals that would book bank rows (a match to an invoice is confirmed elsewhere, never booked again). */
+const BOOKS_BANK_ROWS: ReadonlySet<string> = new Set(['categorize_transaction', 'bulk_book_transactions'])
+
+/**
+ * Where a person does a proposal's work themselves instead ("Jag gör det
+ * själv"): the editor its affär is decided in, which opens on the same thing
+ * the proposal was about. A proposal that would book one bank row: the
+ * booking screen on that row, returning to `back`. A proposal that would
+ * register a document of the Inkorg: that document in Inkommande, where its
+ * invoice form is filled from its reading. Null for any other proposal: it is
+ * reviewed in Att godkänna, which has no editor for it.
+ */
+export function ownWorkHref(
+  op: { operation_type: string; params: Record<string, unknown> | null },
+  context: { back: string; inkorgV2Enabled: boolean },
+): string | null {
+  const rows = BOOKS_BANK_ROWS.has(op.operation_type) ? claimedTransactionIds(op.operation_type, op.params) : []
+  if (rows.length === 1) return bookingScreenHref({ kind: 'transaction', transactionId: rows[0], account: null }, context.back)
+  const item = op.params?.inbox_item_id
+  if (typeof item === 'string' && item.length > 0) return inboxItemHref(item, context.inkorgV2Enabled)
+  return null
+}

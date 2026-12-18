@@ -66,7 +66,7 @@ function answerEverything() {
     },
   })
   swr.answers.set(INVOICES, { data: [] })
-  swr.answers.set(PURCHASES, { data: new Set(['tx-2']) })
+  swr.answers.set(PURCHASES, { data: [{ id: 'tx-2' }] })
   swr.answers.set(EXPECTATIONS, { data: new Set<string>() })
 }
 
@@ -101,7 +101,7 @@ describe('what the one list reads', () => {
   })
 
   it('asks what is on its way only once Saknar underlag lists a purchase', () => {
-    swr.answers.set(PURCHASES, { data: new Set<string>() })
+    swr.answers.set(PURCHASES, { data: [] })
     read()
     expect(asked()).not.toContain(EXPECTATIONS)
     swr.answers.set(PURCHASES, { data: null })

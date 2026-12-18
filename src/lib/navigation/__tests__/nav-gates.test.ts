@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import type { NavGateFlags } from '@/components/dashboard/nav-v2'
+import { NAV_V3_AREAS, areaItems, resolveNavPlace } from '@/components/dashboard/nav-v3'
 import { gateNavTree, passesNavGates, type NavGateContext } from '../nav-gates'
 
 // The sidebar and the assistant's UI map share this gate, so a surface hides
@@ -205,5 +206,38 @@ describe('the one Bolaget row (product decision 2026-10-30)', () => {
     expect(all({ bolagetEnabled: true, commitmentsEnabled: true }).filter((h) => h.startsWith('/bolaget') || h === '/commitments')).toEqual(['/bolaget'])
 
     expect(all({ bolagetEnabled: false, commitmentsEnabled: false }).filter((h) => h.startsWith('/bolaget') || h === '/commitments')).toEqual([])
+  })
+})
+
+describe('the Att göra area with the decision inbox (ATT_GORA_LIST_COMPANY_IDS)', () => {
+  const todo = NAV_V3_AREAS.find((area) => area.id === 'todo')!
+  const rowsFor = (overrides: Partial<NavGateContext>) =>
+    areaItems(todo)
+      .filter((row) => passesNavGates(row, ctx(overrides)))
+      .map((row) => row.href)
+
+  it('is Hem, Inkorg and Gjort where it is switched on', () => {
+    expect(rowsFor({ bookingScreenEnabled: true, companyQuestionsEnabled: true, decisionInboxEnabled: true })).toEqual(['/', '/att-gora', '/?vy=gjort'])
+  })
+
+  it('is exactly as before where it is off', () => {
+    expect(rowsFor({ bookingScreenEnabled: true, companyQuestionsEnabled: true })).toEqual(['/', '/att-bokfora', '/pending', '/questions', '/?vy=gjort'])
+    expect(rowsFor({ bookingScreenEnabled: true, companyQuestionsEnabled: true, decisionInboxEnabled: false })).toEqual([
+      '/',
+      '/att-bokfora',
+      '/pending',
+      '/questions',
+      '/?vy=gjort',
+    ])
+    expect(rowsFor({})).toEqual(['/', '/pending', '/?vy=gjort'])
+  })
+
+  it('keeps the upload on top whichever rows it has', () => {
+    expect(todo.create?.[0]?.action).toBe('upload-inbox')
+  })
+
+  it('lights the Inkorg row on the inbox, and the area on the pages it gathers', () => {
+    expect(resolveNavPlace('/att-gora')).toEqual({ area: 'todo', href: '/att-gora' })
+    expect(resolveNavPlace('/pending/op-1')).toEqual({ area: 'todo', href: '/pending' })
   })
 })

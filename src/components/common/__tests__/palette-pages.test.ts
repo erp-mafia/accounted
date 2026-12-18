@@ -31,6 +31,8 @@ describe('palettePages: the shell tree is the page list', () => {
         if (item.requiresInkorgV2) continue
         // Fakta follows the Arkiv reading rollout; the wiki's Arbetssätt view yields to the Agenter page.
         if (item.requiresArkivBrain || item.hiddenWithAgents) continue
+        // One Att göra at a time: Inkorg only where the decision inbox is on, in place of the rows it gathers (next test).
+        if (item.requiresDecisionInbox) continue
         const page = pages.find((p) => p.href === item.href && p.id.startsWith('nav:'))
         expect(page, item.href).toBeDefined()
         expect(page!.label).toBe(nav[item.labelKey])
@@ -39,6 +41,27 @@ describe('palettePages: the shell tree is the page list', () => {
     }
     const groups = groupPalettePages(pages).map((g) => g.group)
     expect(groups.slice(0, 3)).toEqual([nav.v2_todo, nav.v3_money, nav.v3_sales])
+  })
+
+  it('lists Inkorg under Att göra where the decision inbox is on, in place of the rows it gathers', () => {
+    const todo = (overrides: Parameters<typeof gateContext>[0]) =>
+      pagesFor(overrides)
+        .filter((p) => p.group === nav.v2_todo)
+        .map((p) => [p.label, p.href])
+    expect(todo({ decisionInboxEnabled: true })).toEqual([
+      [nav.home, '/'],
+      [nav.v3_decision_inbox, '/att-gora'],
+      [nav.v3_done, '/?vy=gjort'],
+    ])
+    expect(todo({}).map(([, href]) => href)).toEqual(['/', '/att-bokfora', '/pending', '/questions', '/?vy=gjort'])
+  })
+
+  it('finds Inkorg by the names of the rows it gathers where the decision inbox is on', () => {
+    const pages = pagesFor({ decisionInboxEnabled: true })
+    const first = (query: string) => pages.find((p) => matches(p, query))?.href
+    expect(first('granskning')).toBe('/att-gora')
+    expect(first('agentförslag')).toBe('/att-gora')
+    expect(first(nav.v3_to_book.toLowerCase())).toBe('/att-gora')
   })
 
   it('hides a row the sidebar hides for the company, and its alias with it', () => {

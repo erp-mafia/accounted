@@ -168,10 +168,19 @@ export const NAV_V3_AREAS: NavV3Area[] = [
         items: [
           // Hem lists what needs the person (it took over Behöver dig), and counts it.
           { href: '/', module: 'platform', labelKey: 'home', icon: HomeIcon, match: ['/onboarding/books', '/arkiv/granska'] },
+          // Inkorg, where it is switched on: one decision inbox of what the three rows below gather.
+          { href: '/att-gora', module: 'platform', labelKey: 'v3_decision_inbox', icon: InboxIcon, requiresDecisionInbox: true },
           // One list of what waits to be booked, beside the queues it gathers, while the booking screen rolls out.
-          { href: '/att-bokfora', module: 'platform', labelKey: 'v3_to_book', icon: InboxStackIcon, requiresBookingScreen: true },
-          { href: '/pending', module: 'platform', labelKey: 'v3_routine', icon: ArrowPathIcon },
-          { href: '/questions', module: 'platform', labelKey: 'v3_questions', icon: QuestionMarkCircleIcon, requiresCompanyQuestions: true },
+          { href: '/att-bokfora', module: 'platform', labelKey: 'v3_to_book', icon: InboxStackIcon, requiresBookingScreen: true, hiddenWithDecisionInbox: true },
+          { href: '/pending', module: 'platform', labelKey: 'v3_routine', icon: ArrowPathIcon, hiddenWithDecisionInbox: true },
+          {
+            href: '/questions',
+            module: 'platform',
+            labelKey: 'v3_questions',
+            icon: QuestionMarkCircleIcon,
+            requiresCompanyQuestions: true,
+            hiddenWithDecisionInbox: true,
+          },
           { href: '/?vy=gjort', module: 'platform', labelKey: 'v3_done', icon: CheckIcon },
         ],
       },

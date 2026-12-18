@@ -4,7 +4,7 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { companyInitials } from '../company-initials'
-import { publishNeedCount } from '../need-count'
+import { publishInboxCount, publishNeedCount } from '../need-count'
 
 describe('companyInitials', () => {
   it.each([
@@ -35,6 +35,20 @@ describe('the Behöver dig count', () => {
     publishNeedCount('company-a', -4)
     expect(stored.get('accounted:need-count:company-a')).toBe('0')
     expect(stored.get('accounted:need-count:company-b')).toBe('3')
+  })
+
+  it("keeps Inkorg's own count apart from Hem's", () => {
+    const stored = new Map<string, string>()
+    vi.stubGlobal('window', {
+      sessionStorage: {
+        getItem: (key: string) => stored.get(key) ?? null,
+        setItem: (key: string, value: string) => void stored.set(key, value),
+      },
+    })
+    publishNeedCount('company-d', 7)
+    publishInboxCount('company-d', 12)
+    expect(stored.get('accounted:need-count:company-d')).toBe('7')
+    expect(stored.get('accounted:inbox-count:company-d')).toBe('12')
   })
 
   it('still publishes where storage is blocked', () => {

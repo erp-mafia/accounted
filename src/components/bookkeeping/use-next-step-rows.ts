@@ -8,6 +8,7 @@ import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import type { SupplierInvoicePaymentFacts } from '@/lib/supplier-invoices/payment-facts'
 import { chunk } from '@/lib/utils'
 import type { ExpectationsResponse } from '@/lib/inkorg/expectations'
+import type { MissingPurchase } from '@/lib/inkorg/missing'
 import type { AppQuestion } from '@/lib/questions/app-answer'
 import {
   buildNextStepList,
@@ -20,7 +21,7 @@ import { useProposalTitle } from '@/components/pending-operations/proposal-title
 import { useToBookRows, type ToBookRowsRead } from './use-to-book-rows'
 
 /**
- * Att bokföra as one list of what needs the person
+ * The decision inbox's one list of what needs the person
  * (lib/worklist/next-step-list.ts): Att bokföra's own read (use-to-book-rows,
  * the same cache the booking screen steps through) and one read per other
  * source, each the read its own page makes:
@@ -65,17 +66,19 @@ async function readJson<T>(url: string): Promise<T | null> {
   return (await res.json()) as T
 }
 
-async function readQuestions(): Promise<NextStepQuestion[]> {
+async function readQuestions(): Promise<AppQuestion[]> {
   const json = await readJson<{ data?: AppQuestion[] }>('/api/questions')
   // The page lists the answered and settled ones after the open ones; only an open one waits.
-  return (json?.data ?? [])
-    .filter((q) => !q.answered && !q.settled)
-    .map((q) => ({
-      id: q.question_id,
-      text: q.question,
-      askedAt: q.asked_at,
-      transactionIds: q.evidence.filter((line) => line.kind === 'transaction' && line.found).map((line) => line.id),
-    }))
+  return (json?.data ?? []).filter((q) => !q.answered && !q.settled)
+}
+
+function questionSource(q: AppQuestion): NextStepQuestion {
+  return {
+    id: q.question_id,
+    text: q.question,
+    askedAt: q.asked_at,
+    transactionIds: q.evidence.filter((line) => line.kind === 'transaction' && line.found).map((line) => line.id),
+  }
 }
 
 interface ProposalRead {
@@ -144,11 +147,11 @@ async function readBookedPayments(ids: readonly string[]): Promise<ReadonlyMap<s
 
 const NO_BOOKED: ReadonlyMap<string, BookedPayment> = new Map()
 
-/** The bank rows Saknar underlag lists; null when the company has no such list or it could not be read. */
-async function readPurchases(): Promise<ReadonlySet<string> | null> {
+/** The bank purchases Saknar underlag lists; null when the company has no such list or it could not be read. */
+async function readPurchases(): Promise<MissingPurchase[] | null> {
   try {
-    const json = await readJson<{ data?: { purchases?: Array<{ id: string }> } }>('/api/extensions/ext/invoice-inbox/purchases')
-    return json ? new Set((json.data?.purchases ?? []).map((p) => p.id)) : null
+    const json = await readJson<{ data?: { purchases?: MissingPurchase[] } }>('/api/extensions/ext/invoice-inbox/purchases')
+    return json ? (json.data?.purchases ?? []) : null
   } catch (error) {
     console.error('[att-gora-list] Saknar underlag read failed', error)
     return null
@@ -173,9 +176,20 @@ export interface NextStepRowsRead {
   toBook: ToBookRowsRead
   /** How many proposals wait in Att godkänna, beyond the ones read too. */
   proposalCount: number
+  /** The open questions as read, by id: what a question's row opens. */
+  questions: ReadonlyMap<string, AppQuestion>
+  /** The proposals as read, by id: what a proposal's row opens. */
+  proposals: ReadonlyMap<string, PendingOperation>
+  /** The purchases Saknar underlag lists, by their bank row's id: what a Hitta row opens. */
+  purchases: ReadonlyMap<string, MissingPurchase>
   loading: boolean
   failed: boolean
   retry: () => Promise<unknown>
+  /** Read one source again, after a row of it was decided. */
+  refreshQuestions: () => Promise<unknown>
+  refreshProposals: () => Promise<unknown>
+  refreshSupplierInvoices: () => Promise<unknown>
+  refreshPurchases: () => Promise<unknown>
 }
 
 /** A read has answered, with rows or with an error. */
@@ -192,7 +206,8 @@ function withBookedPayments(
   return invoices.map((invoice) => (booked.has(invoice.id) ? { ...invoice, bookedPayment: booked.get(invoice.id) } : invoice))
 }
 
-const NO_QUESTIONS: NextStepQuestion[] = []
+const NO_QUESTIONS: AppQuestion[] = []
+const NO_PURCHASES: readonly MissingPurchase[] = []
 const NO_INVOICES: NextStepSupplierInvoice[] = []
 const NO_PROPOSALS: ProposalRead = { proposals: [], count: 0 }
 
@@ -206,7 +221,7 @@ export function useNextStepRows({ questionsEnabled }: { questionsEnabled: boolea
     readBookedPayments(ids.split(',')),
   )
   const purchases = useSWR(PURCHASES_KEY, readPurchases)
-  const missing = purchases.data ?? null
+  const missing = useMemo(() => (purchases.data ? new Set(purchases.data.map((p) => p.id)) : null), [purchases.data])
   const expectations = useSWR(missing && missing.size > 0 ? EXPECTATIONS_KEY : null, readOnTheWay)
   const titleOf = useProposalTitle()
 
@@ -225,6 +240,8 @@ export function useNextStepRows({ questionsEnabled }: { questionsEnabled: boolea
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [proposalRows],
   )
+  const questionRows = questions.data ?? NO_QUESTIONS
+  const questionSources = useMemo(() => questionRows.map(questionSource), [questionRows])
   const list = useMemo(
     () =>
       buildNextStepList({
@@ -235,17 +252,23 @@ export function useNextStepRows({ questionsEnabled }: { questionsEnabled: boolea
         onTheWay: expectations.data ?? NOTHING,
         exact,
         supplierInvoices: withBookedPayments(invoices.data ?? NO_INVOICES, booked.data ?? NO_BOOKED),
-        questions: questions.data ?? NO_QUESTIONS,
+        questions: questionSources,
         proposals: proposalSources,
         today: todayIsoStockholm(),
       }),
-    [toBook.rows, toBook.bankRows, toBook.inboxItems, missing, expectations.data, exact, invoices.data, booked.data, questions.data, proposalSources],
+    [toBook.rows, toBook.bankRows, toBook.inboxItems, missing, expectations.data, exact, invoices.data, booked.data, questionSources, proposalSources],
   )
+  const questionsById = useMemo(() => new Map(questionRows.map((q) => [q.question_id, q])), [questionRows])
+  const proposalsById = useMemo(() => new Map(proposalRows.proposals.map((op) => [op.id, op])), [proposalRows])
+  const purchasesById = useMemo(() => new Map((purchases.data ?? NO_PURCHASES).map((p) => [p.id, p])), [purchases.data])
 
   return {
     list,
     toBook,
     proposalCount: proposalRows.count,
+    questions: questionsById,
+    proposals: proposalsById,
+    purchases: purchasesById,
     loading:
       toBook.loading ||
       (questionsEnabled && !answered(questions)) ||
@@ -259,5 +282,9 @@ export function useNextStepRows({ questionsEnabled }: { questionsEnabled: boolea
     failed: toBook.failed || Boolean(questions.error || proposals.error || invoices.error),
     retry: () =>
       Promise.all([toBook.retry(), questions.mutate(), proposals.mutate(), invoices.mutate(), booked.mutate(), purchases.mutate(), expectations.mutate()]),
+    refreshQuestions: () => questions.mutate(),
+    refreshProposals: () => proposals.mutate(),
+    refreshSupplierInvoices: () => Promise.all([invoices.mutate(), booked.mutate()]),
+    refreshPurchases: () => Promise.all([purchases.mutate(), expectations.mutate()]),
   }
 }
