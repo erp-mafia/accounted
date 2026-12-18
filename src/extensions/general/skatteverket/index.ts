@@ -920,23 +920,26 @@ type IncomeTaxAttemptView = ReturnType<typeof incomeTaxAttemptView>
  * The year's uploads for the page (IncomeTaxAttempts), for each whether
  * Skatteverket has received the year's return since, as far as its last status
  * tells, and whether the figures have changed since the saved one was built
- * (its XBRL's sha256 against today's). Figures that cannot be sent today have:
- * these could. `stale` is null when nothing is saved or today's underlag
- * cannot be read (an unfinished SIE import): the page then says nothing about
- * it.
+ * (its XBRL's sha256 against today's). `stale` is null when nothing is saved
+ * or today's underlag cannot be built, since then nothing tells. `refused`
+ * holds the reasons when today's figures are refused: that alone does not say
+ * they changed, as the rules that refuse them may be what changed. Figures
+ * that cannot be read (an unfinished SIE import) leave both null, and the page
+ * says nothing about it.
  */
 async function incomeTaxUploadOverview(
   ctx: ExtensionContext,
   year: IncomeTaxYear,
   stored: StoredIncomeTaxStatus | null,
-): Promise<Record<keyof IncomeTaxAttempts, IncomeTaxAttemptView | null> & { stale: boolean | null }> {
+): Promise<Record<keyof IncomeTaxAttempts, IncomeTaxAttemptView | null> & { stale: boolean | null; refused: string[] | null }> {
   const { latest, latestSaved, latestUnclear } = await latestIncomeTaxSubmissions(ctx.supabase, ctx.companyId, year)
   let stale: boolean | null = null
+  let refused: string[] | null = null
   if (latestSaved) {
     try {
       stale = xbrlSha256((await buildIncomeTaxUnderlag(ctx, year)).xbrl) !== latestSaved.submission.xbrl_sha256
     } catch (err) {
-      if (err instanceof IncomeTaxXbrlRefusedError) stale = true
+      if (err instanceof IncomeTaxXbrlRefusedError) refused = err.reasons
       else {
         log.info('income tax underlag not built for the stale check', {
           companyId: ctx.companyId,
@@ -946,7 +949,7 @@ async function incomeTaxUploadOverview(
     }
   }
   const view = (attempt: IncomeTaxAttempt | null) => (attempt ? incomeTaxAttemptView(attempt, stored) : null)
-  return { latest: view(latest), latestSaved: view(latestSaved), latestUnclear: view(latestUnclear), stale }
+  return { latest: view(latest), latestSaved: view(latestSaved), latestUnclear: view(latestUnclear), stale, refused }
 }
 
 /**

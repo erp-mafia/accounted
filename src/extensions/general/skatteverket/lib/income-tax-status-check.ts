@@ -53,6 +53,17 @@ const log = createLogger('skatteverket-income-tax-status-check')
 /** How far back an underlag is still asked about. */
 const WINDOW_DAYS = 400
 
+/**
+ * How long after it was sent an underlag is still asked about when a return
+ * from the same day came in and the status cannot tell whether it was this one
+ * (isOpen). Only a return dated later would tell, and none need ever come: the
+ * year's return is in. The page keeps saying it is unclear, with the way to
+ * look on Mina sidor and to read the status again.
+ */
+const UNCLEAR_DAYS = 30
+
+const DAY_MS = 24 * 60 * 60 * 1000
+
 export interface IncomeTaxStatusCheckResult {
   companyId: string
   fiscalPeriodId: string
@@ -85,7 +96,7 @@ interface SubmissionRow {
  * is for a year the company no longer has (latestIncomeTaxSubmissions).
  */
 async function awaitingYears(supabase: SupabaseClient, now: Date): Promise<Map<string, AwaitingYear[]>> {
-  const since = new Date(now.getTime() - WINDOW_DAYS * 24 * 60 * 60 * 1000).toISOString()
+  const since = new Date(now.getTime() - WINDOW_DAYS * DAY_MS).toISOString()
   let rows: SubmissionRow[]
   try {
     rows = await fetchAllRows<SubmissionRow>(({ from, to }) =>
@@ -160,12 +171,15 @@ function keptFor(kept: Map<string, StoredIncomeTaxStatus | null>, year: Awaiting
  * Whether Skatteverket is still asked about the year: its newest underlag
  * waits for a signature, or a return came in that may be another one
  * (savedUnderlagState's "unknown"). A signature on a later day tells them
- * apart. Without a day, or once the tax is decided, nothing will.
+ * apart, for UNCLEAR_DAYS after the underlag was sent: the return that came
+ * in is from that day, and no later one need ever come. Without a day, or
+ * once the tax is decided, nothing will.
  */
-function isOpen(year: AwaitingYear, kept: StoredIncomeTaxStatus | null): boolean {
+function isOpen(year: AwaitingYear, kept: StoredIncomeTaxStatus | null, now: Date): boolean {
   const state = savedUnderlagState(year, kept)
   if (state !== 'unknown') return state === 'waiting'
-  return kept?.current?.status === SKV_STATUS_FILED && kept.current.statusDatum !== null
+  if (kept?.current?.status !== SKV_STATUS_FILED || kept.current.statusDatum === null) return false
+  return now.getTime() - Date.parse(year.sentAt) < UNCLEAR_DAYS * DAY_MS
 }
 
 /**
@@ -253,7 +267,7 @@ export async function checkUploadedIncomeTaxReturns(
   const kept = await keptStatuses(supabase)
   const waiting = [...uploaded].flatMap(([companyId, all]) => {
     if (!incomeTaxApiAvailable(companyId)) return []
-    const years = all.filter((year) => isOpen(year, keptFor(kept, year)))
+    const years = all.filter((year) => isOpen(year, keptFor(kept, year), now))
     return years.length > 0 ? [{ companyId, years }] : []
   })
   const companies = companiesFrom(options.pivot ?? randomUUID(), waiting)

@@ -21370,6 +21370,7 @@
     "look_no_link": "En behörig företrädare ser på Mina sidor hos Skatteverket om något underlag fortfarande väntar på underskrift.",
     "stale": "Uppgifterna har ändrats sedan underlaget skickades. Skicka igen så att Skatteverket får de nya uppgifterna innan deklarationen skrivs under.",
     "stale_after_filing": "Uppgifterna har ändrats sedan underlaget skickades. Ska Skatteverket få de nya uppgifterna skickar du igen och skriver under på nytt.",
+    "refused_today": "Ett nytt underlag kan inte skapas av dagens uppgifter, så det går inte att se om de har ändrats sedan underlaget skickades. Det som stoppar ett nytt underlag:",
     "last_attempt_not_saved": "Det senaste försöket {time} sparades inte hos Skatteverket.",
     "attempt_unclear": "Det är oklart om underlaget som skickades {time} sparades hos Skatteverket. En behörig företrädare ser på Mina sidor om det väntar på underskrift.",
     "not_saved_refused": "Skatteverkets kontroll hittade fel. Rätta dem och skicka igen:",

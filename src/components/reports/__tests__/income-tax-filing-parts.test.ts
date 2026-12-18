@@ -46,7 +46,7 @@ function panel({ upload = {}, status = null, form = 'INK2', props = {}, locale =
       checkedAt: '2026-05-05T06:00:00.000Z',
       filed: status === FILED ? { statusDatum: '2026-05-04' } : null,
     },
-    upload: { latest: null, latestSaved: null, latestUnclear: null, stale: null, ...upload },
+    upload: { latest: null, latestSaved: null, latestUnclear: null, stale: null, refused: null, ...upload },
   }
   const html = renderInLocale(
     createElement(FilingPanel, {
@@ -152,6 +152,20 @@ describe('the saved underlag', () => {
     }
     // A return is in: there is nothing left to do first.
     expect(panel({ upload: saved({ state: 'filed' }), status: FILED }).nextStep).toEqual([])
+  })
+
+  it("says why today's figures are refused, never that they have changed, and puts neither signing nor sending first", () => {
+    const reason = 'INK3R stämmer inte mot bokföringen.'
+    for (const state of ['waiting', 'filed'] as const) {
+      const { text, nextStep } = panel({ upload: { ...saved({ state }, null), refused: [reason] }, status: state === 'filed' ? FILED : null })
+      expect(text).toContain('Ett nytt underlag kan inte skapas av dagens uppgifter, så det går inte att se om de har ändrats')
+      expect(text).toContain(reason)
+      expect(text).not.toContain('Uppgifterna har ändrats')
+      expect(nextStep).toEqual([])
+    }
+    const english = panel({ upload: { ...saved({}, null), refused: [reason] }, locale: 'en' }).text
+    expect(english).toContain("A new underlag cannot be built from today's figures")
+    expect(english).not.toContain('The figures have changed')
   })
 
   it('says the same in English', () => {
