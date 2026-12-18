@@ -77,10 +77,14 @@ export async function withConfirmedNeSida2(
   let fields: Array<{ ruta: NeSida2Ruta; amount: number }> = []
   let moved: Array<{ ruta: NeSida2Ruta; confirmed: number; now: number }> = []
   if (Object.keys(confirmed).length > 0) {
-    const preview = await computeEfDeclarationPreview(supabase, companyId, fiscalPeriodId, {
-      ...(inputs as EfDeclarationPreviewInput),
-      entityType: 'enskild_firma',
-    })
+    // Checked against the declaration this door files, not a second build.
+    const preview = await computeEfDeclarationPreview(
+      supabase,
+      companyId,
+      fiscalPeriodId,
+      { ...(inputs as EfDeclarationPreviewInput), entityType: 'enskild_firma' },
+      declaration,
+    )
     ;({ fields, moved } = confirmedSida2Fields(confirmed, preview.rutor))
   }
   return {

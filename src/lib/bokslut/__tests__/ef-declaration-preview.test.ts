@@ -167,6 +167,19 @@ describe('computeEfDeclarationPreview: base is NE R11', () => {
     }
   })
 
+  it('takes R11, R13 and R14 from a declaration the caller passes, without building another', async () => {
+    const { supabase } = makeSupabase('enskild_firma')
+    const ne = await generateNEDeclaration(supabase, 'co-1', 'fp-1')
+    vi.mocked(generateTrialBalance).mockClear()
+    const passed = { ...ne, rutor: { ...ne.rutor, R11: 90_000 }, sida2: { ...ne.sida2, R13: 4_000, R14: 1_000 } }
+
+    const preview = await computeEfDeclarationPreview(supabase, 'co-1', 'fp-1', { pfondDesiredAmount: 0 }, passed)
+
+    expect(generateTrialBalance).not.toHaveBeenCalled()
+    expect(preview.bookedSurplus).toBe(90_000)
+    expect(preview.rutor).toMatchObject({ R12: 90_000, R13: 4_000, R14: 1_000, R29: 93_000 })
+  })
+
   it('computes egenavgifter on that base', async () => {
     const { supabase } = makeSupabase('enskild_firma')
 
