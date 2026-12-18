@@ -94,6 +94,7 @@ export async function preparePriorResultOmforing(
   const series = await stagedVoucherSeries(supabase, companyId, 'result_appropriation')
   if (!series) return { ok: false, code: 'TRANSIENT_ERROR' }
 
+  // read-error-ignored: account names on the card only; unread, the BAS reference names them
   const { data: accounts } = await supabase
     .from('chart_of_accounts')
     .select('account_number, account_name')

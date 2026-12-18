@@ -96,6 +96,20 @@ describe('notifyAttestersOfInvoice', () => {
     expect(sendAttestRequestMail).not.toHaveBeenCalled()
   })
 
+  it('a failed read of the accounting method mails nobody: it decides whether the invoice has an attest step', async () => {
+    seed({ company_settings: { data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } } })
+    await expect(notifyAttestersOfInvoice(service.supabase as unknown as SupabaseClient, 'c1', 'inv-1')).rejects.toMatchObject({ code: '57014' })
+    expect(sendAttestRequestMail).not.toHaveBeenCalled()
+    expect(service.payloads('supplier_invoice_attest_links', 'insert')).toEqual([])
+  })
+
+  it('a failed read of the mail switches mails nobody: an attester who switched it off would get it', async () => {
+    seed({ notification_settings: { data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } } })
+    await expect(notifyAttestersOfInvoice(service.supabase as unknown as SupabaseClient, 'c1', 'inv-1')).rejects.toMatchObject({ code: '57014' })
+    expect(sendAttestRequestMail).not.toHaveBeenCalled()
+    expect(service.payloads('supplier_invoice_attest_links', 'insert')).toEqual([])
+  })
+
   it('runs on supplier_invoice.registered and never throws at the emitter; a failure reaches the bus as an error', async () => {
     seed({ company_attest_policies: { error: { message: 'boom' } } })
     const unsubscribe = registerAttestNotificationHandler()

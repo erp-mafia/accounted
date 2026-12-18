@@ -48,6 +48,7 @@ export async function renderStoredSelfBillingPdf(
   const snapshot = readSelfBillingSnapshot(invoice.self_billing_snapshot)
   if (!snapshot) return { ok: false, code: 'SI_SELF_BILL_DOCUMENT_UNAVAILABLE' }
 
+  // read-error-ignored: the document's colours and logo only; its content comes from the invoice and its frozen snapshot
   const { data: settings } = await supabase
     .from('company_settings')
     .select('invoice_primary_color, invoice_accent_color, logo_url, invoice_show_logo')

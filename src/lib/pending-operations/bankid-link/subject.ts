@@ -643,6 +643,8 @@ export async function describeBankIdLink(service: SupabaseClient, link: BankIdLi
   const read = await loadDecisionSubject(service, link, now)
   if (!read.ok) return null
   const { subject } = read
+  // read-error-ignored: the proposer's name on the page only; unread, the page names the actor label
+  // read-error-ignored: the BankID signer's name on a decided link's page only; unread, the page shows no name
   const [brand, { data: profile }, { data: evidenceRow }] = await Promise.all([
     signingSenderBrand(service, link.company_id),
     subject.operation.user_id

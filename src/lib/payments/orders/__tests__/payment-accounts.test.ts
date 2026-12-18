@@ -120,6 +120,12 @@ describe('loadDebtor', () => {
     expect(await loadDebtor(mock.supabase as unknown as SupabaseClient, COMPANY, OPEN_PAYMENTS_ACCOUNT)).toEqual({ ok: false, reason: 'bank_not_supported' })
   })
 
+  it('throws when the account cannot be read, never "the company has no such account"', async () => {
+    const mock = createTableMockSupabase({ cash_accounts: { data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } } })
+
+    await expect(loadDebtor(mock.supabase as unknown as SupabaseClient, COMPANY, OPEN_PAYMENTS_ACCOUNT)).rejects.toMatchObject({ code: '57014' })
+  })
+
   it('answers not_found for an account the company does not have', async () => {
     const mock = createTableMockSupabase({ cash_accounts: { data: null } })
 

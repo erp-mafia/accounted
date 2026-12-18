@@ -210,12 +210,13 @@ export async function moveSupplierInvoiceItemAccount(
 ): Promise<OperationOutcome<MoveItemAccountResult>> {
   const { supabase, companyId, userId, log } = ctx
 
-  const { data: invoice } = await supabase
+  const { data: invoice, error: invoiceError } = await supabase
     .from('supplier_invoices')
     .select('id, status, registration_journal_entry_id, default_dimensions, currency, exchange_rate, reverse_charge')
     .eq('id', supplierInvoiceId)
     .eq('company_id', companyId)
     .maybeSingle()
+  if (invoiceError) return { ok: false, code: 'SI_ITEM_ACCOUNT_UPDATE_FAILED', error: invoiceError }
   if (!invoice) return { ok: false, code: 'SI_NOT_FOUND' }
   const inv = invoice as InvoiceRow
   if (!isUnsettledSupplierInvoiceStatus(inv.status)) {
@@ -224,12 +225,13 @@ export async function moveSupplierInvoiceItemAccount(
 
   // The invoice was checked against the company above; the item is scoped
   // to that invoice, so a foreign item id never matches.
-  const { data: item } = await supabase
+  const { data: item, error: itemError } = await supabase
     .from('supplier_invoice_items')
     .select('id, account_number, line_total, description, dimensions')
     .eq('id', itemId)
     .eq('supplier_invoice_id', supplierInvoiceId)
     .maybeSingle()
+  if (itemError) return { ok: false, code: 'SI_ITEM_ACCOUNT_UPDATE_FAILED', error: itemError }
   if (!item) return { ok: false, code: 'SI_ITEM_NOT_FOUND' }
   const row = item as ItemRow
   if (row.account_number === accountNumber) {

@@ -164,15 +164,16 @@ export const POST = withRouteContext(
       // outcome, written before the switch. The ones after it were not tried.
       const reason = getErrorEntry('ACTIVE_COMPANY_CHANGED')?.message_sv ?? 'Aktivt företag har bytts i en annan flik.'
       const [stopped, ...rest] = commitOrder.slice(stoppedAt)
-      const { data: stored } = await supabase
+      const { data: stored, error: storedError } = await supabase
         .from('pending_operations')
         .select('status')
         .eq('id', stopped)
         .eq('company_id', companyId)
         .maybeSingle()
       const storedStatus = stored?.status as PendingOperation['status'] | undefined
+      // Unread, how it ended is not known: unconfirmed, never the claim's refusal.
       results.push(
-        storedStatus === 'pending' || storedStatus === 'committing' || !stoppedOwnResult
+        storedError || storedStatus === 'pending' || storedStatus === 'committing' || !stoppedOwnResult
           ? outcomeAfterLostAnswer(stopped, storedStatus, reason)
           : stoppedOwnResult,
       )

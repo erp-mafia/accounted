@@ -62,6 +62,8 @@ export async function loadAttestSettingsView(
 ): Promise<AttestSettingsView> {
   const service = createServiceClient()
   const today = todayIsoStockholm()
+  // read-error-ignored: the user's own mail switch as the page shows it; unread, it shows on, the default
+  // read-error-ignored: the accounting method only adds the page's kontantmetoden note; unread, the note is left out
   const [policy, limits, substitutes, projects, suppliers, canEdit, { data: members, error: membersError }, { data: prefs }, { data: settings }] = await Promise.all([
     loadAttestPolicy(supabase, companyId, today),
     loadAttestLimits(supabase, companyId),

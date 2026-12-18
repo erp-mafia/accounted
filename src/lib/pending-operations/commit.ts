@@ -1605,6 +1605,7 @@ async function commitCreateInvoiceFromSalesOrder(
 
   // Same event the direct create_invoice executor emits, so extension
   // handlers (webhooks, digests) see order-born drafts too.
+  // read-error-ignored: only enriches the event payload; unread, the event carries the draft row the service returned
   const { data: completeInvoice } = await supabase
     .from('invoices')
     .select('*, customer:customers(*), items:invoice_items(*)')
@@ -2319,6 +2320,7 @@ async function commitCreateInvoice(
   // invoice.created is for real invoices only: a quote is an offer, not a
   // claim, and has no downstream consumer obligation (v1 route parity).
   if (!isQuote) {
+    // read-error-ignored: feeds only the post-commit invoice.created notice; the draft is written and the answer does not depend on it
     const { data: completeInvoice } = await supabase
       .from('invoices')
       .select('*, customer:customers(*), items:invoice_items(*)')
@@ -3933,12 +3935,14 @@ async function commitLinkInvoiceVoucher(
 
   // Only a faktura carries a receivable to settle (parity with the dashboard
   // link route and the match executors); the RPC validates status only.
-  const { data: docRow } = await supabase
+  const { data: docRow, error: docError } = await supabase
     .from('invoices')
     .select('document_type')
     .eq('id', invoiceId)
     .eq('company_id', companyId)
     .maybeSingle()
+  // Unread, a credit note or a quote would pass as a faktura and be settled.
+  if (docError) return { error: docError.message, status: 500 }
   const docType = (docRow as { document_type?: string | null } | null)?.document_type
   if (docType && docType !== 'invoice') {
     const entry = getErrorEntry('MATCH_INVOICE_NOT_INVOICE_TYPE')
@@ -4387,7 +4391,7 @@ async function commitPostKontantmetodCutoff(
     return { error: 'Invalid staged kontantmetod cut-off parameters', status: 400 }
   }
 
-  const [{ data: period }, { data: settings }] = await Promise.all([
+  const [{ data: period, error: periodError }, { data: settings, error: settingsError }] = await Promise.all([
     supabase
       .from('fiscal_periods')
       .select('id, period_start, period_end, is_closed, locked_at')
@@ -4401,6 +4405,8 @@ async function commitPostKontantmetodCutoff(
       .maybeSingle(),
   ])
 
+  const readError = periodError ?? settingsError
+  if (readError) return { error: readError.message, status: 500 }
   if (!period) return { error: 'Fiscal period not found', status: 404 }
   if (period.is_closed || period.locked_at) {
     return { error: 'Räkenskapsperioden är stängd eller låst', status: 409 }

@@ -797,6 +797,23 @@ describe('POST /api/pending-operations/bulk-commit', () => {
       ])
     })
 
+    it('answers the proposal as unconfirmed when its stored status cannot be read, never as its own refusal', async () => {
+      enqueue({ data: [VALID_ID_1, VALID_ID_2, VALID_ID_3].map((id) => makeOp({ id })) })
+      enqueue({ data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } })
+      mockCommit.mockResolvedValueOnce({ status: 'committed', data: {} }).mockImplementationOnce(async () => {
+        switchedTo('company-2')
+        return { status: 'failed', error: 'Transaktionen är redan bokförd.', http_status: 409, operation_status: 'rejected' }
+      })
+
+      const { body } = await approveThree()
+
+      expect(body.data.results).toEqual([
+        { id: VALID_ID_1, status: 'committed' },
+        { id: VALID_ID_2, status: 'unconfirmed', error: reason },
+        { id: VALID_ID_3, status: 'not_started', error: reason },
+      ])
+    })
+
     it('answers the proposal the switch met mid-commit as still running: its outcome is settled by the recovery sweep', async () => {
       enqueue({ data: [VALID_ID_1, VALID_ID_2, VALID_ID_3].map((id) => makeOp({ id })) })
       enqueue({ data: { status: 'committing' } }) // its release was refused too

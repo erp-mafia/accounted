@@ -833,11 +833,12 @@ export async function createSupplierInvoice(
   // AB → 2893 (skuld till aktieägare), EF → 2018 (egen insättning).
   let entityType: EntityType | null = null
   if (paidPrivately) {
-    const { data: company } = await supabase
+    const { data: company, error: companyError } = await supabase
       .from('companies')
       .select('entity_type')
       .eq('id', companyId)
       .single()
+    if (companyError) return { ok: false, code: 'SI_CREATE_FAILED', error: companyError, details: { step: 'entity_type' } }
     if (!company?.entity_type) {
       return {
         ok: false,
@@ -849,12 +850,13 @@ export async function createSupplierInvoice(
     if (body.employee_id) {
       // Checked before the arrival-number sequence is touched: a claim the
       // service would refuse must not burn an ankomstnummer.
-      const { data: employee } = await supabase
+      const { data: employee, error: employeeError } = await supabase
         .from('employees')
         .select('id')
         .eq('id', body.employee_id)
         .eq('company_id', companyId)
         .maybeSingle()
+      if (employeeError) return { ok: false, code: 'SI_CREATE_FAILED', error: employeeError, details: { step: 'employee' } }
       if (!employee) return { ok: false, code: 'EMPLOYEE_NOT_FOUND' }
     }
   }

@@ -136,6 +136,20 @@ describe('commitPendingOperation: link_invoice_voucher with a stated share', () 
     expect(result.error).toMatch(/more than the voucher has left/)
   })
 
+  it('stops with 500 when the document type read fails, and links nothing', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'op-1' }, error: null }) // CAS claim
+    enqueue({ data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } }) // document type gate
+    enqueue({ data: null, error: null }) // dispatcher's update
+
+    const op = makePendingOp({ params: { invoice_id: INV_UUID, journal_entry_id: JE_UUID, amount: 1500 } })
+    const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', op)
+
+    expect(result.status).toBe('failed')
+    expect(result.http_status).toBe(500)
+    expect(supabase.rpc).not.toHaveBeenCalledWith('link_invoice_to_voucher', expect.anything())
+  })
+
   it('a staged link without a share sends no p_amount', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     vi.spyOn(eventBus, 'emit').mockResolvedValue(undefined)

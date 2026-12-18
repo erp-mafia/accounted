@@ -15,6 +15,7 @@
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { dbError } from '@/lib/errors/db-error'
 import { normalizeIban } from '@/lib/cash-accounts/ledger-slots'
 import { isValidIban } from '@/lib/payments/payment-details'
 import { isSveaBankIban, lookupBicByBankName, lookupBicByClearing, SVEA_BANK_BICS } from '@/lib/payments/bank-account'
@@ -136,12 +137,14 @@ export async function loadDebtor(
   companyId: string,
   cashAccountId: string,
 ): Promise<DebtorResolution | { ok: false; reason: 'not_found' }> {
-  const { data: account } = await supabase
+  const { data: account, error } = await supabase
     .from('cash_accounts')
     .select('id, iban, currency, name, enabled, bank_connection:bank_connections(bank_name, bic, affiliated_aspsp_id, psu_type)')
     .eq('id', cashAccountId)
     .eq('company_id', companyId)
     .maybeSingle()
+  // Unread is not "the company has no such account".
+  if (error) throw dbError(error)
   if (!account) return { ok: false, reason: 'not_found' }
   const acct = account as unknown as DebtorAccountSource & { bank_connection: DebtorConnectionSource | null }
   return resolveDebtor(acct, acct.bank_connection)
