@@ -241,7 +241,7 @@ describe('POST /api/invoices/[id]/convert', () => {
     )
   })
 
-  it('says the invoice was saved, and emits nothing, when the numbered invoice cannot be read back', async () => {
+  it('answers with the saved invoice and still emits invoice.created when the numbered invoice cannot be read back', async () => {
     enqueue({ data: baseProforma, error: null })
     enqueue({ data: { id: 'inv-1', invoice_number: null, document_type: 'invoice' }, error: null })
     enqueue({ data: null, error: null })
@@ -255,11 +255,15 @@ describe('POST /api/invoices/[id]/convert', () => {
       createMockRequest('/api/invoices/pf-1/convert', { method: 'POST' }),
       createMockRouteParams({ id: 'pf-1' })
     )
-    const { status, body } = await parseJsonResponse<{ error: { code: string } }>(response)
+    const { status, body } = await parseJsonResponse<{ data: { id: string; invoice_number: string } }>(response)
 
-    expect(status).toBe(409)
-    expect(body.error.code).toBe('INVOICE_SAVED_UNREAD')
-    expect(emitSpy).not.toHaveBeenCalled()
+    // An error would invite converting again: a part conversion would pass
+    // its coverage check a second time.
+    expect(status).toBe(200)
+    expect(body.data).toMatchObject({ id: 'inv-1', invoice_number: 'F-2026005' })
+    expect(emitSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'invoice.created', payload: expect.objectContaining({ invoice: expect.objectContaining({ id: 'inv-1' }) }) })
+    )
   })
 
   describe('quotes (offert)', () => {

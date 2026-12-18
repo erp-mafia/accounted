@@ -18,6 +18,9 @@ import type { CustomerType, Invoice } from '@/types'
 import { todayIsoStockholm, invoiceDueDate } from '@/lib/dates/iso'
 import { consumerInvoiceTerms } from '@/lib/invoices/consumer-credit'
 import { loadInvoiceTerms } from '@/lib/invoices/due-date'
+import { createLogger } from '@/lib/logger'
+
+const log = createLogger('convert-to-invoice')
 
 /**
  * Convert a proforma or a quote (offert) into a real invoice.
@@ -59,7 +62,6 @@ export type ConvertToInvoiceFailureCode =
   | 'INVOICE_QUOTE_PART_OUT_OF_RANGE'
   | 'INVOICE_CONVERT_PART_QUOTE_ONLY'
   /** Converted and numbered, but the invoice could not be read back. */
-  | 'INVOICE_SAVED_UNREAD'
 
 export type ConvertToInvoiceResult =
   | { ok: true; invoice: Invoice }
@@ -452,14 +454,19 @@ export async function convertToInvoice(params: {
     .eq('id', invoice.id)
     .single()
 
-  // The invoice is numbered, but without the row read back invoice.created
-  // (audit log, webhooks) cannot be emitted: say so instead of answering a
-  // success that dropped it, so the person reloads rather than converts again.
+  // The invoice is saved and numbered: an error here would invite converting
+  // again, and a part conversion passes its coverage check a second time. So
+  // a re-read that fails answers with the row as inserted (its number was set
+  // on it by ensureInvoiceNumber) and invoice.created (audit log, webhooks)
+  // still fires, as the recurring send emits from its row in hand.
   if (refetchError || !completeInvoice) {
-    return { ok: false, code: 'INVOICE_SAVED_UNREAD', details: { invoice_id: invoice.id } }
+    log.warn('converted invoice saved but its re-read failed; answering with the inserted row', {
+      invoiceId: invoice.id,
+      error: refetchError?.message ?? 'no row',
+    })
   }
 
-  const result = completeInvoice as Invoice
+  const result = (completeInvoice ?? invoice) as Invoice
   await eventBus.emit({
     type: 'invoice.created',
     payload: { invoice: result, companyId, userId },
