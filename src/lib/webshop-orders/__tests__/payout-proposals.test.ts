@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { createFakeDb } from '@/lib/pos-sales/__tests__/fake-db'
+import { createFakeDb, failReads } from '@/lib/pos-sales/__tests__/fake-db'
 import { createQueuedMockSupabase } from '@/tests/helpers'
 import type { ClearingBankRow } from '@/lib/transactions/clearing-proposals'
 import { payoutLines } from '../payouts'
@@ -107,6 +107,16 @@ describe('webshopPayoutProposer.propose', () => {
       },
     })
     expect(proposal!.description_sv).toContain('Utbetalning från Kustom PAY123 2026-11-19')
+  })
+
+  it('proposes nothing when the VAT registration cannot be read, instead of planning VAT on the fees', async () => {
+    const db = createFakeDb({
+      webshop_payouts: [payout()],
+      webshop_store_settings: [],
+      company_settings: [{ company_id: COMPANY, vat_registered: false }],
+    })
+    failReads(db, 'company_settings')
+    await expect(webshopPayoutProposer.propose(db.client as never, COMPANY, [bankRow()], noBank)).rejects.toThrow(/VAT registration/)
   })
 
   it('books against the store\'s own clearing account for the payment method', async () => {

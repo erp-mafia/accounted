@@ -204,6 +204,15 @@ describe('savePersonPrivate and loadForeignTaxIds: the TIN', () => {
     expect(await savePersonPrivate('c1', 'p1', { tin: '01017012345', tin_country: 'NO' })).toEqual({ ok: true, personnummer_masked: null })
   })
 
+  it('writes nothing when the check for another party with the personnummer cannot be read', async () => {
+    vi.stubEnv('BANKID_ENCRYPTION_KEY', 'ab'.repeat(32))
+    enqueue({ data: [{ id: 'p1', display_name: 'Anna Ek', kind: 'person', org_number: null }] }) // parties
+    enqueue({ data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } }) // the other party
+    await expect(savePersonPrivate('c1', 'p1', { personnummer: '19320402-9064' })).rejects.toThrow(/party_person_private lookup failed/)
+    expect(findCall('party_person_private', 'upsert')).toBeUndefined()
+    vi.unstubAllEnvs()
+  })
+
   it('writes no TIN when none is sent', async () => {
     enqueue({ data: [{ id: 'p1', display_name: 'Anna Ek', kind: 'person', org_number: null }] })
     enqueue({ data: null })

@@ -7,6 +7,7 @@ import {
 import { buildManualFilingRows } from '@/lib/reports/vat-manual-filing'
 import type { VatPeriodType, CompanySettings } from '@/types'
 import { fileResponse } from '@/lib/api/file-response'
+import { errorResponse } from '@/lib/errors/get-structured-error'
 
 /**
  * Momsdeklaration PDF for manual filing at skatteverket.se. The declaration is
@@ -16,7 +17,7 @@ import { fileResponse } from '@/lib/api/file-response'
  */
 export const GET = withRouteContext(
   'reports.vat-declaration.pdf',
-  async (request, { supabase, companyId }) => {
+  async (request, { supabase, companyId, log, requestId }) => {
     const { searchParams } = new URL(request.url)
     const periodType = searchParams.get('periodType') as VatPeriodType | null
     const yearStr = searchParams.get('year')
@@ -40,12 +41,13 @@ export const GET = withRouteContext(
       return NextResponse.json({ error: 'Invalid year or period' }, { status: 400 })
     }
 
-    const { data: companyRow } = await supabase
+    const { data: companyRow, error: companyError } = await supabase
       .from('company_settings')
       .select('*')
       .eq('company_id', companyId)
-      .single()
+      .maybeSingle()
 
+    if (companyError) return errorResponse(companyError, log, { requestId })
     if (!companyRow) {
       return NextResponse.json({ error: 'Företagsinställningar saknas' }, { status: 404 })
     }

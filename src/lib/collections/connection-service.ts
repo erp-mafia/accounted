@@ -220,7 +220,10 @@ async function applySnapshot(
 }
 
 async function personName(db: SupabaseClient, userId: string): Promise<string> {
-  const { data } = await db.from('profiles').select('full_name, email').eq('id', userId).maybeSingle()
+  const { data, error } = await db.from('profiles').select('full_name, email').eq('id', userId).maybeSingle()
+  // The name goes to the provider as who consented or accepted: unread, it
+  // would send the user id in its place.
+  if (error) throw new Error(`profiles lookup failed: ${error.message}`)
   const profile = data as { full_name: string | null; email: string | null } | null
   return profile?.full_name?.trim() || profile?.email?.trim() || userId
 }
@@ -275,7 +278,9 @@ export async function loadActivationContext(
     db.from('invoice_payee_defaults').select('cash_account_id').eq('company_id', companyId).eq('currency', 'SEK').maybeSingle(),
   ])
   if (companyRes.error) throw new Error(`companies lookup failed: ${companyRes.error.message}`)
+  if (settingsRes.error) throw new Error(`company_settings lookup failed: ${settingsRes.error.message}`)
   if (accountsRes.error) throw new Error(`cash_accounts lookup failed: ${accountsRes.error.message}`)
+  if (defaultRes.error) throw new Error(`invoice_payee_defaults lookup failed: ${defaultRes.error.message}`)
   const company = companyRes.data as { name: string | null; org_number: string | null; entity_type: string } | null
   const settings = settingsRes.data as {
     entity_type: string | null

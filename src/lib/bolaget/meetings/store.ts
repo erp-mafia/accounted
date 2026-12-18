@@ -875,6 +875,7 @@ export async function holdMeeting(ctx: OperationContext, id: string, { dryRun }:
     if (dryRun) {
       let nextNumber: number | null = null
       if (meeting.organ === 'styrelse') {
+        // read-error-ignored: dry-run preview only; the hold below takes its number in the write itself
         const { data } = await ctx.supabase
           .from('corporate_meetings')
           .select('sequence_number')

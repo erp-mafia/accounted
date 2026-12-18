@@ -645,3 +645,25 @@ describe('idempotency keys', () => {
     expect(buildOnboardingRequest(input).request).toEqual(buildOnboardingRequest(input).request)
   })
 })
+
+describe('a read that fails', () => {
+  const TIMEOUT = { message: 'canceling statement due to statement timeout', code: '57014' }
+
+  it('stops the activation context instead of reading the company as outside the VAT register', async () => {
+    db.failures.set('company_settings:select', TIMEOUT)
+    await expect(loadActivationContext(db.client, COMPANY_ID)).rejects.toThrow(/company_settings lookup failed/)
+  })
+
+  it('stops the activation context instead of reading no payee account', async () => {
+    db.failures.set('invoice_payee_defaults:select', TIMEOUT)
+    await expect(loadActivationContext(db.client, COMPANY_ID)).rejects.toThrow(/invoice_payee_defaults lookup failed/)
+  })
+
+  it('sends no application with the user id in place of the name of who consented', async () => {
+    const onboard = vi.spyOn(adapter, 'onboard')
+    await consent()
+    db.failures.set('profiles:select', TIMEOUT)
+    await expect(submitOnboarding(deps(), onboardingBody())).rejects.toThrow(/profiles lookup failed/)
+    expect(onboard).not.toHaveBeenCalled()
+  })
+})

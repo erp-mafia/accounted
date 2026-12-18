@@ -47,12 +47,18 @@ export async function syncMeetingSigning(ctx: OperationContext, record: MeetingR
         log.warn('roles not updated from the signed minutes; the meeting stays held', { meetingId: record.id, code: applied.code })
         return record
       }
-      const { data: signers } = await ctx.supabase
+      const { data: signers, error: signersError } = await ctx.supabase
         .from('signing_request_signers')
         .select('name, bankid_given_name, bankid_surname, position')
         .eq('company_id', ctx.companyId)
         .eq('signing_request_id', record.signing_request_id)
         .order('position', { ascending: true })
+      // The names are written once, with the signed status: unread, the
+      // meeting stays held and the next sync signs it with its names.
+      if (signersError) {
+        log.warn('signers unreadable; the meeting stays held', { meetingId: record.id, message: signersError.message })
+        return record
+      }
       const names = ((signers ?? []) as Array<{ name: string; bankid_given_name: string | null; bankid_surname: string | null }>)
         .map((s) => [s.bankid_given_name, s.bankid_surname].filter(Boolean).join(' ').trim() || s.name)
         .join(', ')

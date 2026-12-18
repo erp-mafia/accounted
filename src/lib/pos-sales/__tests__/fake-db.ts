@@ -14,6 +14,8 @@ export interface FakeDb {
   client: { from: (table: string) => unknown }
   inserts: Array<{ table: string; row: Row }>
   updates: Array<{ table: string; patch: Row; matched: number }>
+  /** Reads that answer a failed read (failReads). */
+  readFailures: Array<{ table: string; columns?: string }>
 }
 
 const UNIQUE: Record<string, string[]> = {
@@ -59,6 +61,7 @@ export function createFakeDb(seed: Record<string, Row[]> = {}): FakeDb {
   const tables: Record<string, Row[]> = Object.fromEntries(Object.entries(seed).map(([k, rows]) => [k, rows.map((r) => ({ ...r }))]))
   const inserts: FakeDb['inserts'] = []
   const updates: FakeDb['updates'] = []
+  const readFailures: FakeDb['readFailures'] = []
   let nextId = 1
 
   function builder(table: string) {
@@ -68,9 +71,13 @@ export function createFakeDb(seed: Record<string, Row[]> = {}): FakeDb {
     let toInsert: Row[] = []
     let single = false
     let returning = false
+    let columns = ''
 
     const run = (): { data: unknown; error: { code: string; message: string } | null; count?: number } => {
       const rows = (tables[table] ??= [])
+      if (mode === 'select' && readFailures.some((f) => f.table === table && (f.columns === undefined || columns.includes(f.columns)))) {
+        return { data: null, error: READ_TIMEOUT, count: undefined }
+      }
       if (mode === 'insert') {
         const keys = UNIQUE[table]
         for (const row of toInsert) {
@@ -95,8 +102,9 @@ export function createFakeDb(seed: Record<string, Row[]> = {}): FakeDb {
     }
 
     const chain: Record<string, unknown> = {
-      select: () => {
+      select: (cols?: string) => {
         if (mode !== 'select') returning = true
+        else columns = cols ?? ''
         return chain
       },
       insert: (value: Row | Row[]) => {
@@ -164,5 +172,16 @@ export function createFakeDb(seed: Record<string, Row[]> = {}): FakeDb {
     return chain
   }
 
-  return { tables, inserts, updates, client: { from: (table: string) => builder(table) } }
+  return { tables, inserts, updates, readFailures, client: { from: (table: string) => builder(table) } }
+}
+
+/** The answer of a read that fails for a moment: supabase-js does not throw, it answers this. */
+export const READ_TIMEOUT = { code: '57014', message: 'canceling statement due to statement timeout' }
+
+/**
+ * Make each read of `table` answer a failed read; with `columns`, only the
+ * reads whose column list contains it. Writes go through.
+ */
+export function failReads(db: FakeDb, table: string, columns?: string): void {
+  db.readFailures.push({ table, columns })
 }

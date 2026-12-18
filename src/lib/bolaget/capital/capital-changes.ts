@@ -109,7 +109,8 @@ async function loadCapitalChange(ctx: OperationContext, id: string): Promise<Cap
 
 /** Kvotvärde from the company settings (aktiekapital / antal aktier), or null when either is missing. */
 async function quotaValue(ctx: OperationContext): Promise<number | null> {
-  const { data } = await ctx.supabase.from('company_settings').select('aktiekapital, antal_aktier').eq('company_id', ctx.companyId).maybeSingle()
+  const { data, error } = await ctx.supabase.from('company_settings').select('aktiekapital, antal_aktier').eq('company_id', ctx.companyId).maybeSingle()
+  if (error) throw new Error(`company_settings read failed: ${error.message}`)
   const row = data as { aktiekapital: number | string | null; antal_aktier: number | string | null } | null
   const capital = Number(row?.aktiekapital ?? 0)
   const shares = Number(row?.antal_aktier ?? 0)

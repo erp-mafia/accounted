@@ -144,12 +144,14 @@ export async function assertOrderBookable(
   // ignored row (is_ignored) unlocks order-side booking, exactly as the
   // error message instructs.
   if (order.legacy_transaction_id) {
-    const { data: legacyTxn } = await supabase
+    const { data: legacyTxn, error: legacyError } = await supabase
       .from('transactions')
       .select('id, journal_entry_id, is_ignored')
       .eq('id', order.legacy_transaction_id)
       .eq('company_id', companyId)
       .maybeSingle()
+    // A failed read must not book the order beside its open or booked feed twin.
+    if (legacyError) throw new Error(`legacy transaction lookup failed: ${legacyError.message}`)
     if (legacyTxn) {
       if (legacyTxn.journal_entry_id) {
         return {
