@@ -13,6 +13,7 @@
  * nothing is booked yet, and the step proposes the tax.
  */
 import { describe, expect, it } from 'vitest'
+import { roundOre } from '@/lib/money'
 import { loadSimCompany } from './company'
 
 const { state, plan, key, doors } = loadSimCompany()
@@ -43,7 +44,7 @@ function expectKronor(actual: number, expected: number): void {
  * The avsättning and the tax by the key, next to what the step offers: the
  * överavskrivning and the särskild löneskatt it proposes come off the result
  * first, the avsättning takes 25 % of the överskott, and what is left is taxed
- * on a base floored to a whole ten kronor.
+ * on a base floored to a whole ten kronor, the öre of the tax dropped.
  */
 function capAndTax(year: number, proposals: Disposition[]) {
   const figures = key.years[year]
@@ -56,7 +57,7 @@ function capAndTax(year: number, proposals: Disposition[]) {
   return {
     avsattning,
     resultAfterAvsattning: afterDispositions - avsattning,
-    tax: Math.round((Math.floor((surplus - avsattning) / 10) * 10) * 0.206),
+    tax: Math.trunc(roundOre((Math.floor((surplus - avsattning) / 10) * 10) * 0.206)),
   }
 }
 

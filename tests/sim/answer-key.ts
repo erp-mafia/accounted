@@ -27,7 +27,8 @@
  *   lagerförändring the counted value on balansdagen against the stock the
  *                  books hold, the difference in the year's result
  *   bolagsskatt    20.6 % of the whole result before tax with non-deductible
- *                  cost added back, the base floored to a whole ten kronor;
+ *                  cost added back, the base floored to a whole ten kronor
+ *                  (IL 1 kap. 7 §) and the öre of the tax dropped (SFF 22 kap. 1 §);
  *                  what the bokslut books is in that result like any other line
  *   representation meals give no income tax deduction; moms is deductible up to
  *                  300 kr per person, which these lunches stay under
@@ -460,7 +461,7 @@ export function computeAnswerKey(plan: SimPlan): AnswerKey {
       case 'corporate_tax': {
         const base = yearResultBeforeTax(event.year) + (nonDeductible.get(event.year) ?? 0)
         const flooredBase = Math.floor(Math.max(0, base) / 10) * 10
-        const tax = Math.round(flooredBase * CORPORATE_TAX_RATE)
+        const tax = Math.trunc(roundOre(flooredBase * CORPORATE_TAX_RATE))
         corporateTax[event.year] = tax
         post(date, event.type, [['corporateTax', tax], ['corporateTaxLiability', -tax]])
         break
