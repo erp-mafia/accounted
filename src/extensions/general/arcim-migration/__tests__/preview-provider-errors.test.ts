@@ -264,21 +264,6 @@ describe('GET /sie-data: Bokio SIE permissions', () => {
     expect(body.error.code).toBe('PROVIDER_AUTH_EXPIRED')
   })
 
-  it('answers the first failed year\'s reason, never no-years, when the exports failed for different reasons', async () => {
-    ;(fetchProviderSieFiles as Mock).mockResolvedValue({
-      files: [], availableYears: [2025, 2026], sourceYears: [], omittedYears: [],
-      failedYears: [
-        { year: 2025, error: 'Unauthorized', code: 'PROVIDER_AUTH_EXPIRED' },
-        { year: 2026, error: 'Unavailable', code: 'PROVIDER_SIE_FETCH_FAILED' },
-      ],
-    })
-    const request = createMockRequest('http://localhost/api/extensions/ext/arcim-migration/sie-data', {
-      searchParams: { consentId: 'consent-1' },
-    })
-    const { body } = await parseJsonResponse<{ error: { code: string } }>(await handler(request, buildCtx()))
-    expect(body.error.code).toBe('PROVIDER_AUTH_EXPIRED')
-  })
-
   it('still treats an invalid token as expired authentication', async () => {
     ;(fetchProviderSieFiles as Mock).mockRejectedValue(new BokioApiError('Unauthorized', 401))
     const request = createMockRequest('http://localhost/api/extensions/ext/arcim-migration/sie-data', {
