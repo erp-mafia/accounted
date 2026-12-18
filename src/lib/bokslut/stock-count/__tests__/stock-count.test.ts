@@ -21,7 +21,7 @@ vi.mock('@/lib/bokslut/checklist', () => ({ setChecklistItem: mocks.setChecklist
 
 import { createStockCount, deleteStockCount, updateStockCount, type StockCountRecord } from '../register'
 import { bookStockCount, previewStockCountBooking } from '../booking'
-import { signStockCountManually, syncStockCountSigning } from '../signing'
+import { signStockCountManually, stockCountPdfInput, syncStockCountSigning } from '../signing'
 import { StockCountError } from '../errors'
 
 const COMPANY = 'company-1'
@@ -316,5 +316,17 @@ describe('booking the lagerförändring', () => {
     const other = createTableMockSupabase({ inventory_counts: [{ data: signed }, { data: [{ id: 'count-0' }] }] })
     expect(await refusal(bookStockCount(client(other), COMPANY, USER, 'count-1'))).toBe('STOCK_COUNT_ALREADY_BOOKED')
     expect(mocks.postJournalEntry).not.toHaveBeenCalled()
+  })
+})
+
+describe('stockCountPdfInput', () => {
+  it('stops when the company settings cannot be read, instead of a signed list without the company name', async () => {
+    const { supabase } = createTableMockSupabase({
+      fiscal_periods: { data: { id: 'fp-1', name: '2026', period_start: '2026-01-01', period_end: '2026-12-31' } },
+      company_settings: { data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } },
+    })
+    await expect(
+      stockCountPdfInput(supabase as unknown as SupabaseClient, 'company-1', { fiscal_period_id: 'fp-1' } as never),
+    ).rejects.toMatchObject({ code: '57014' })
   })
 })

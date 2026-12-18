@@ -193,6 +193,17 @@ describe('readAgiSubmissionStatus', () => {
     expect(reads).toEqual([])
   })
 
+  it('throws when the declaration cannot be read, instead of answering "never filed"', async () => {
+    const { supabase } = makeSupabase(SIGNED_ROW)
+    const from = supabase.from
+    supabase.from = vi.fn((table: string) => {
+      const chain = from(table)
+      chain.maybeSingle = vi.fn(async () => ({ data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } }))
+      return chain
+    })
+    await expect(readAgiSubmissionStatus(supabase, 'company-1', PERIOD, null)).rejects.toMatchObject({ code: '57014' })
+  })
+
   it('returns null when the declaration is still awaiting signature', async () => {
     const { supabase } = makeSupabase({ ...SIGNED_ROW, status: 'pending_signature', kvittensnummer: null })
     expect(await readAgiSubmissionStatus(supabase, 'company-1', PERIOD, null)).toBeNull()

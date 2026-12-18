@@ -5,6 +5,7 @@ import { maskEmployeeForResponse } from '@/lib/salary/personnummer'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
 import { errorResponse, errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import { foreignKeyRefusal } from '@/lib/errors/foreign-key-refusal'
+import { dbError } from '@/lib/errors/db-error'
 import { updateDraftSalaryRun, type SalaryRunHeaderPatch } from '@/lib/salary/update-run'
 import { deleteDraftSalaryRun } from '@/lib/salary/delete-run'
 
@@ -124,6 +125,9 @@ export const GET = withRouteContext<{ params: Promise<{ id: string }> }>(
       )
     }
 
+    // The Lönebesked step and the unapprove warning count sent payslips: an
+    // unread list would show none sent and invite sending them again.
+    if (deliveriesResult.error) return errorResponse(dbError(deliveriesResult.error, 'salary_payslip_deliveries read failed'), log)
     const deliveries = deliveriesResult.data
     const latestByEmployee = new Map<string, string>()
     for (const d of deliveries || []) {

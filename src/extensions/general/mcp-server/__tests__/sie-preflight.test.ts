@@ -91,7 +91,7 @@ function mockSupabase(config: MockConfig = {}) {
               } else if (table === 'company_settings') {
                 resolve({ data: { org_number: config.settingsOrg ?? null }, error: null })
               } else if (table === 'sie_imports') {
-                if (called.includes('single')) {
+                if (called.includes('single') || called.includes('maybeSingle')) {
                   resolve({ data: config.duplicateFile ?? null, error: null })
                 } else {
                   resolve({
@@ -107,7 +107,8 @@ function mockSupabase(config: MockConfig = {}) {
                 resolve({ data: config.priorActivity ? [{ id: 'entry-1' }] : [], error: null })
               } else if (table === 'fiscal_periods' && 'period' in config) {
                 const period = config.period ?? null
-                if (called.includes('single')) resolve({ data: period, error: null })
+                // The containing-year read (precheckFiscalPeriod): a date range, one row.
+                if (called.includes('single') || (called.includes('maybeSingle') && called.includes('lte'))) resolve({ data: period, error: null })
                 else if (called.includes('maybeSingle')) {
                   resolve({ data: period ? { opening_balance_entry_id: period.opening_balance_entry_id ?? null } : null, error: null })
                 } else resolve({ data: [], error: null })

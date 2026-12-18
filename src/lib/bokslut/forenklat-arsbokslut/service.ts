@@ -313,6 +313,7 @@ export async function updateForenklatArsbokslutInputs(
   periodId: string,
   update: ForenklatArsbokslutInputsUpdate,
 ): Promise<OperationOutcome<ForenklatArsbokslutInputs>> {
+  // read-error-ignored: settingsResult's entity_type is only a hint; unread, resolveCompanyEntityType reads the company's form itself and throws if that fails
   const [periodResult, settingsResult] = await Promise.all([
     ctx.supabase.from('fiscal_periods').select('id').eq('id', periodId).eq('company_id', ctx.companyId).maybeSingle(),
     ctx.supabase.from('company_settings').select('entity_type').eq('company_id', ctx.companyId).maybeSingle(),

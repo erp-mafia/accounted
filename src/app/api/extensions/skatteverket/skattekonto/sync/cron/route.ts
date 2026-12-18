@@ -19,6 +19,7 @@ import { getSystemAuthMode, isSystemAuthConfigured } from '@/extensions/general/
 import { listVerifiedCompanies } from '@/extensions/general/skatteverket/lib/connection-store'
 import { recordGrantRefusal } from '@/extensions/general/skatteverket/lib/grant-probe'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
+import { dbError } from '@/lib/errors/db-error'
 import {
   currentSkvEnvironment,
   hasVerifiedGrant,
@@ -281,13 +282,16 @@ export const GET = withCronContext('cron.skatteverket_skattekonto_sync', async (
 
     try {
       // Cooldown: skip if synced within the last hour.
-      const { data: lastSyncRow } = await supabase
+      const { data: lastSyncRow, error: lastSyncError } = await supabase
         .from('extension_data')
         .select('value, updated_at')
         .eq('company_id', companyId)
         .eq('extension_id', 'skatteverket')
         .eq('key', SKATTEKONTO_LAST_SYNCED_AT_KEY)
         .maybeSingle()
+      // An unread cooldown is not "never synced": this company is an error in
+      // this run, the others go on, and the next run asks again.
+      if (lastSyncError) throw dbError(lastSyncError, 'extension_data read failed')
 
       const lastSyncedAt = lastSyncRow?.value as string | undefined
       if (lastSyncedAt) {

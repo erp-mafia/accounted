@@ -38,10 +38,11 @@ let cashError: { message: string; code: string } | null
 let chains: ReturnType<typeof chain>[]
 let emitted: ReturnType<typeof vi.spyOn>
 function chain(data: unknown, error: unknown = null) {
-  const c = { select: vi.fn(), eq: vi.fn(), in: vi.fn(), single: vi.fn(), update: vi.fn(), delete: vi.fn(),
+  const c = { select: vi.fn(), eq: vi.fn(), in: vi.fn(), single: vi.fn(), maybeSingle: vi.fn(), update: vi.fn(), delete: vi.fn(),
     then: (resolve: (value: unknown) => void) => resolve({ data, error }) }
   for (const key of ['select','eq','in','update','delete'] as const) c[key].mockReturnValue(c)
   c.single.mockResolvedValue({ data, error })
+  c.maybeSingle.mockResolvedValue({ data, error })
   return c
 }
 function request(params: Record<string, string> = { code: 'auth-code', state: 'valid-state' }) {

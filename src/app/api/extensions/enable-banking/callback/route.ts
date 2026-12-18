@@ -143,12 +143,14 @@ export async function GET(request: Request) {
         // Fetch connection details for logging before updating. Match by
         // oauth_state across pending/expired/error so an in-place reconnect
         // (which stays 'expired' during the round-trip) is also handled.
-        const { data: pendingConn } = await supabase
+        const { data: pendingConn, error: pendingError } = await supabase
           .from('bank_connections')
           .select('id, user_id, company_id, bank_name, psu_type, status, oauth_origin')
           .eq('oauth_state', state)
           .in('status', ['pending', 'expired', 'error'])
-          .single()
+          .maybeSingle()
+        // An unread row is logged below and the denial banner is still shown.
+        if (pendingError) throw pendingError
 
         if (pendingConn) {
           console.warn('[enable-banking] Authorization denied details', {

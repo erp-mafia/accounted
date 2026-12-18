@@ -172,6 +172,27 @@ describe('readOneClickInput', () => {
     expect(result.ok && [result.input.paidByReceipt, result.input.receiptDate]).toEqual([true, '2026-10-12'])
   })
 
+  it('stops when the paired receipt cannot be read, instead of booking without its date', async () => {
+    pairingsMock.mockResolvedValue(new Map([['item-1', { role: 'invoice', receipt_item_id: 'item-2', basis: 'invoice_number' }]]))
+    enqueueMany([
+      { data: ITEM },
+      { data: TX },
+      { data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } },
+      { data: { vat_registered: true, accounting_method: 'accrual' } },
+    ])
+    await expect(read()).rejects.toMatchObject({ code: '57014' })
+  })
+
+  it('stops when the document\'s reading cannot be read, instead of planning with no reading', async () => {
+    enqueueMany([
+      { data: { ...ITEM, extracted_data: null } },
+      { data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } },
+      { data: TX },
+      { data: { vat_registered: true, accounting_method: 'accrual', entity_type: 'aktiebolag' } },
+    ])
+    await expect(read()).rejects.toMatchObject({ code: '57014' })
+  })
+
   it('takes the person\'s answers over what the item reads as', async () => {
     enqueueMany([{ data: ITEM }, { data: TX }, { data: { vat_registered: true, accounting_method: 'cash' } }])
     const result = await read({ purchaseCategory: 'expense.marketing.ads', sellerRegion: 'eu' })

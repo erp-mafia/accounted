@@ -294,3 +294,47 @@ describe('findMatchCandidates: AGI period boost', () => {
     expect(result.candidates[1].matched_via_agi_period).toBe(false)
   })
 })
+
+describe('findMatchSuggestionsBulk: a failed AGI read proposes nothing', () => {
+  const TIMEOUT = { message: 'canceling statement due to statement timeout', code: '57014' }
+
+  it('gives no suggestion when the AGI declarations cannot be read, instead of matching on amount alone', async () => {
+    const supabase = createTableMockSupabase({
+      'rpc:get_entries_with_account_lines': ledgerAnswer(ledgerEntries([lineRow({ entryId: 'je-unique', credit: 9999, entryDate: '2026-06-12' })])),
+      agi_declarations: { data: null, error: TIMEOUT },
+      salary_runs: { data: [] },
+    }).supabase
+
+    const suggestions = await findMatchSuggestionsBulk(supabase as never, COMPANY, [
+      {
+        id: 'skv-1',
+        transaktionsdatum: '2026-06-12',
+        transaktionstext: 'Arbetsgivardeklaration 202605',
+        belopp_skatteverket: -9999,
+        journal_entry_id: null,
+      },
+    ])
+
+    expect(suggestions.size).toBe(0)
+  })
+
+  it('gives no suggestion when the salary runs cannot be read', async () => {
+    const supabase = createTableMockSupabase({
+      'rpc:get_entries_with_account_lines': ledgerAnswer(ledgerEntries([lineRow({ entryId: 'je-unique', credit: 9999, entryDate: '2026-06-12' })])),
+      agi_declarations: { data: [{ period_year: 2026, period_month: 5, salary_run_id: 'sr-may-2026' }] },
+      salary_runs: { data: null, error: TIMEOUT },
+    }).supabase
+
+    const suggestions = await findMatchSuggestionsBulk(supabase as never, COMPANY, [
+      {
+        id: 'skv-1',
+        transaktionsdatum: '2026-06-12',
+        transaktionstext: 'Arbetsgivardeklaration 202605',
+        belopp_skatteverket: -9999,
+        journal_entry_id: null,
+      },
+    ])
+
+    expect(suggestions.size).toBe(0)
+  })
+})
