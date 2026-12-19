@@ -14379,6 +14379,11 @@ const WEBSHOP_ORDERS: Record<string, StructuredErrorEntry> = {
     message_sv: 'Utbetalningen är redan bokförd eller bokförs från en annan bankrad.',
     message_en: 'The payout is already booked, or is being booked from another bank row.',
   },
+  WEBSHOP_ORDER_MARK_RACED: {
+    httpStatus: 409,
+    message_sv: 'Ordern ändrades medan den markerades och markerades inte. Ladda om sidan.',
+    message_en: 'The order changed while it was being marked and was not marked. Reload the page.',
+  },
   WEBSHOP_ORDER_MARK_ENTRY_NOT_FOUND: {
     httpStatus: 404,
     message_sv: 'Verifikatet som ordern skulle kopplas till hittades inte.',

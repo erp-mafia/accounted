@@ -852,6 +852,7 @@ const POS_AND_WEBSHOP: PackageDoors = {
     'POST /api/webshop-orders/:id/mark-booked',
     'POST /api/webshop-orders/:id/underlag',
     'POST /api/webshop-orders/bulk-book',
+    'POST /api/webshop-orders/bulk-mark-booked',
     // A Kustom settlement report read by hand opens no connection, as a
     // document upload opens no mailbox: it starts nothing that stays open.
     'POST /api/webshop-orders/kustom-settlement',
