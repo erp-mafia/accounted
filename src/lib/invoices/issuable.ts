@@ -1,4 +1,5 @@
 import { isCreditNoteDocument } from '@/lib/bookkeeping/credit-note-state'
+import { foreignInvoiceVatRate } from '@/lib/bookkeeping/invoice-line-vat-treatment'
 import { hasRequiredInvoicePaymentAccount } from '@/lib/cash-accounts/invoice-payment-accounts'
 import { hasRequiredSellerVatNumber } from '@/lib/invoices/seller-vat-number'
 import {
@@ -58,6 +59,10 @@ export function issuable(
   settings: CompanySettings,
 ): IssueRefusal | null {
   if (isCreditNoteDocument(invoice)) return { code: 'INVOICE_CREDIT_NOTE_NOT_ISSUABLE' }
+  // A line at a foreign VAT rate (an imported OSS row) cannot be booked
+  // (generatePerRateLines refuses it): refused before a number is taken.
+  const foreignRate = foreignInvoiceVatRate(invoice.items)
+  if (foreignRate !== null) return { code: 'INVOICE_BOOKING_FOREIGN_VAT_RATE', details: { vat_rate: foreignRate } }
   if (!hasRequiredInvoicePaymentAccount(settings, invoice)) {
     return { code: 'INVOICE_SEND_PAYMENT_ACCOUNT_MISSING', details: { currency: invoice.currency } }
   }

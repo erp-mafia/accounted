@@ -16,6 +16,27 @@ export function getVatTreatmentForRate(rate: number): VatTreatment {
 }
 
 /**
+ * A line rate no Swedish treatment stands for: an imported OSS row states the
+ * buyer's country's rate (19 % DE, 25.5 % FI). getVatTreatmentForRate would
+ * read it as standard_25 and put the sale in ruta 05 as a Swedish sale. How
+ * such a sale books (the OSS accounts, lib/vat/oss-accounts.ts) is not
+ * decided, so every booking path refuses it (InvoiceForeignVatRateError).
+ */
+export function isForeignInvoiceVatRate(rate: number | null | undefined): boolean {
+  if (rate === null || rate === undefined) return false
+  const percent = Number(rate)
+  return percent !== 0 && treatmentForRate(percent / 100) === null
+}
+
+/** The first foreign rate (isForeignInvoiceVatRate) on an invoice's priced lines, or null. */
+export function foreignInvoiceVatRate(
+  items: readonly { vat_rate?: number | null; line_type?: string | null }[] | null | undefined,
+): number | null {
+  const line = (items ?? []).find((item) => item.line_type !== 'text' && isForeignInvoiceVatRate(item.vat_rate))
+  return line ? Number(line.vat_rate) : null
+}
+
+/**
  * The invoice treatments under which a 0 % line is not momsfri: the buyer
  * accounts for the VAT (reverse charge, EU or domestic) or the supply leaves
  * the EU (export). Their 0 % lines book the treatment's statutory revenue
