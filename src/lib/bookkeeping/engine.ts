@@ -4,6 +4,7 @@ import type { ScopeFreeLinkBasis } from '@/lib/links/link-basis'
 
 import { eventBus } from '@/lib/events'
 import { createLogger } from '@/lib/logger'
+import { roundOre } from '@/lib/money'
 import { lineBalance, storedLineValues } from './line-balance'
 import { withBankLegCurrency } from './bank-booking-context'
 import { isCashAccountBusy, retryWhileCashAccountBusy } from './cash-account-busy'
@@ -3495,7 +3496,7 @@ export async function releaseBankRowsOfReversedEntry(
               const rows = remainingByTx.get(tx.id) ?? []
               if (!rows.every((r) => r.role === 'bank_line')) continue
               const anchored = rows.reduce((sum, r) => sum + r.allocated_amount, 0)
-              if (Math.abs(Math.round((anchored - Number(tx.amount ?? 0)) * 100) / 100) > 0.005) {
+              if (Math.abs(roundOre(anchored - Number(tx.amount ?? 0))) > 0.005) {
                 partialSplitIds.push(tx.id)
               }
             }

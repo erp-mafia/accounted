@@ -283,18 +283,18 @@ export function generatePerRateLines(
     // independent per-bucket rounding can never introduce a 1-öre imbalance
     // against the 1510 debit: every bucket but the last rounds normally; the
     // last absorbs the remainder.
-    const rateSubtotalSek = Math.round(
-      toSek(Array.from(group.buckets.values()).reduce((sum, b) => sum + b.subtotal, 0)) * 100
-    ) / 100
+    const rateSubtotalSek = roundOre(
+      toSek(Array.from(group.buckets.values()).reduce((sum, b) => sum + b.subtotal, 0))
+    )
 
     const buckets = Array.from(group.buckets.values())
     let allocated = 0
     buckets.forEach((bucket, idx) => {
       const isLast = idx === buckets.length - 1
       const credit = isLast
-        ? Math.round((rateSubtotalSek - allocated) * 100) / 100
-        : Math.round(toSek(bucket.subtotal) * 100) / 100
-      allocated = Math.round((allocated + credit) * 100) / 100
+        ? roundOre(rateSubtotalSek - allocated)
+        : roundOre(toSek(bucket.subtotal))
+      allocated = roundOre(allocated + credit)
       // A bucket that nets below zero (rabatt row, negative correction row)
       // books as a debit of the absolute value: every line carries exactly
       // one non-negative side (creditNatural), never a negative credit.
@@ -306,7 +306,7 @@ export function generatePerRateLines(
       })
     })
 
-    const roundedVat = Math.round(toSek(group.vatAmount) * 100) / 100
+    const roundedVat = roundOre(toSek(group.vatAmount))
     if (roundedVat !== 0) {
       const vatAccount = getOutputVatAccount(treatment)
       lines.push({
@@ -401,7 +401,7 @@ export function generateRotRutLines(
     if (!item.deduction_type) continue
     const amount = amounts[index]
     if (amount <= 0) continue
-    const amountSek = Math.round(toSek(amount) * 100) / 100
+    const amountSek = roundOre(toSek(amount))
     if (amountSek <= 0) continue
     totalSek += amountSek
     // 'ROT-avdrag', 'RUT-avdrag' or 'Skattereduktion grön teknik'.
@@ -418,7 +418,7 @@ export function generateRotRutLines(
     })
   }
 
-  return { lines, totalSek: Math.round(totalSek * 100) / 100 }
+  return { lines, totalSek: roundOre(totalSek) }
 }
 
 /**
@@ -684,7 +684,7 @@ export function buildInvoiceRegistrationLines(
   // to 1513 instead.
   const totalCredits = creditLines.reduce((sum, l) => sum + l.credit_amount - l.debit_amount, 0)
   const debitAmount = isForeign
-    ? Math.round(totalCredits * 100) / 100
+    ? roundOre(totalCredits)
     : headerToSekOrThrow(invoice.total, invoice.total_sek, invoice.currency, invoice.exchange_rate)
   const exactAmount = roundOre(debitAmount - rotRut.totalSek)
   // Öresavrundning is for SEK only, so the delta is already kronor. A ROT/RUT
@@ -1204,7 +1204,7 @@ export function buildInvoiceCashLines(
   // NET of the revenue/VAT lines: a negative row sits on the debit side.
   const totalCredits = creditLines.reduce((sum, l) => sum + l.credit_amount - l.debit_amount, 0)
   const cashDebit = isForeign
-    ? Math.round(totalCredits * 100) / 100
+    ? roundOre(totalCredits)
     : headerToSekOrThrow(invoice.total, invoice.total_sek, invoice.currency, invoice.exchange_rate)
   const customerShare = roundOre(cashDebit - rotRut.totalSek)
   const knowsBank = !isForeign && customerShare > 0 && knownBankSek != null && knownBankSek > 0
