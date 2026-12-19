@@ -13860,6 +13860,7 @@
     "mark_bulk_title": "Mark {count} orders as booked",
     "mark_bulk_days": "{from} to {to}",
     "mark_bulk_description": "The orders are checked off as already booked outside the integration. No verifikat is created and the orders leave the to-book list. The mark can be undone per order from the row menu.",
+    "mark_bulk_unpaid": "{count, plural, one {# order is unpaid.} other {# orders are unpaid.}} A marked order cannot be invoiced from here.",
     "mark_bulk_done": "{count, plural, one {# order is marked as booked} other {# orders are marked as booked}}",
     "mark_bulk_failed": "Could not mark the orders",
     "mark_bulk_partial_summary": "{marked} marked, {failed} failed",

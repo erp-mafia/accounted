@@ -13860,6 +13860,7 @@
     "mark_bulk_title": "Markera {count} ordrar som bokförda",
     "mark_bulk_days": "{from} till {to}",
     "mark_bulk_description": "Ordrarna prickas av som redan bokförda utanför integrationen. Inget verifikat skapas och ordrarna försvinner från Att bokföra. Markeringen kan ångras per order via radmenyn.",
+    "mark_bulk_unpaid": "{count, plural, one {# order är obetald.} other {# ordrar är obetalda.}} En markerad order kan inte faktureras härifrån.",
     "mark_bulk_done": "{count, plural, one {# order är markerad som bokförd} other {# ordrar är markerade som bokförda}}",
     "mark_bulk_failed": "Kunde inte markera ordrarna",
     "mark_bulk_partial_summary": "{marked} markerade, {failed} misslyckades",

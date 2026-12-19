@@ -638,7 +638,7 @@ export default function OrdersPage() {
             if (!open) setMarkingOrders(null)
           }}
           orders={markingOrders}
-          onMarked={() => void load()}
+          onMarked={() => void loadRef.current()}
         />
       )}
     </div>

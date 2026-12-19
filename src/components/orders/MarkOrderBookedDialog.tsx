@@ -164,6 +164,7 @@ export default function MarkOrderBookedDialog({
 
   const [order] = orders
   const several = orders.length > 1
+  const unpaidCount = orders.filter((o) => o.row_type === 'order' && !o.is_paid).length
 
   async function handleConfirm() {
     setSubmitting(true)
@@ -211,7 +212,8 @@ export default function MarkOrderBookedDialog({
   if (!order) return null
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    // Open until the answer is in: it may hold orders that could not be marked.
+    <Dialog open={open} onOpenChange={(next) => !submitting && onOpenChange(next)}>
       <DialogContent size="form">
         <DialogHeader>
           {/* data-ph-mask: the order number is user data */}
@@ -256,6 +258,9 @@ export default function MarkOrderBookedDialog({
         <p className="text-sm text-muted-foreground">
           {several ? t('mark_bulk_description') : t('mark_description')}
         </p>
+        {several && unpaidCount > 0 && (
+          <p className="text-sm">{t('mark_bulk_unpaid', { count: unpaidCount })}</p>
+        )}
 
         <div className="space-y-2">
           <p className="text-xs font-medium text-muted-foreground">{t('mark_link_label')}</p>
