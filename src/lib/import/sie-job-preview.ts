@@ -72,15 +72,16 @@ export interface SIEAppendPreview {
 }
 
 /**
- * What the lines may take of the answer, in bytes. The hosted platform
- * refuses a response over 4.5 MB without an error envelope, and one voucher
- * may hold 20 000 lines.
+ * What the preview with lines may take, and the lines of it, in bytes. The
+ * hosted platform refuses a response over 4.5 MB without an error envelope.
+ * One voucher may hold 20 000 lines, and a voucher's text has no length limit.
  */
+const PREVIEW_BYTES = 4_000_000
 const PREVIEW_LINES_BYTES = 3_000_000
 
-/** Each voucher's lines, all of them or null, until the answer's budget is spent. */
-function previewLines(vouchers: SIEAppendVoucher[]): Map<SIEAppendVoucher, SIEAppendPreviewLine[] | null> {
-  let left = PREVIEW_LINES_BYTES
+/** Each voucher's lines, all of them or null, until the budget is spent. */
+function previewLines(vouchers: SIEAppendVoucher[], budget: number): Map<SIEAppendVoucher, SIEAppendPreviewLine[] | null> {
+  let left = budget
   return new Map(vouchers.map((voucher) => {
     const lines = (voucher.lines ?? []).map((line): SIEAppendPreviewLine => ({
       account_number: line.account_number,
@@ -96,8 +97,9 @@ function previewLines(vouchers: SIEAppendVoucher[]): Map<SIEAppendVoucher, SIEAp
   }))
 }
 
-function appendPreview(plan: SIEAppendPlan, options: SIEJobOptions, includeLines: boolean): SIEAppendPreview {
-  const lines = includeLines ? previewLines(plan.vouchers) : null
+/** `linesBudget` is what the vouchers' lines may take, in bytes; null leaves them out. */
+function appendPreview(plan: SIEAppendPlan, options: SIEJobOptions, linesBudget: number | null): SIEAppendPreview {
+  const lines = linesBudget === null ? null : previewLines(plan.vouchers, linesBudget)
   return {
     base_import_id: plan.baseImportId,
     counts: {
@@ -209,7 +211,7 @@ export async function previewSIEJob(
 
   const summary = generateImportPreview(parsed, checked.mappings)
   const validation = validateSIEFile(parsed, { importOpeningBalances: checked.options.importOpeningBalances })
-  return {
+  const preview: SIEJobPreview = {
     mode: appendPlan ? 'append' : 'import',
     file: {
       filename: checked.options.filename,
@@ -230,6 +232,9 @@ export async function previewSIEJob(
       errors: validation.errors,
       warnings: [...validation.warnings, ...(await previewWarnings(supabase, companyId, checked, fiscalYear))],
     },
-    append: appendPlan ? appendPreview(appendPlan, checked.options, shown.includeLines === true) : null,
+    append: appendPlan ? appendPreview(appendPlan, checked.options, null) : null,
   }
+  if (!appendPlan || !shown.includeLines) return preview
+  const left = PREVIEW_BYTES - Buffer.byteLength(JSON.stringify(preview), 'utf8')
+  return { ...preview, append: appendPreview(appendPlan, checked.options, Math.min(PREVIEW_LINES_BYTES, left)) }
 }

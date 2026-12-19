@@ -282,6 +282,21 @@ describe('previewSIEJob: an append', () => {
       expect(Buffer.byteLength(JSON.stringify(append), 'utf8')).toBeLessThan(4_000_000)
     })
 
+    it('counts the rest of the answer too, so long voucher texts do not push it over the limit', async () => {
+      // The vouchers alone are over 2 MB and their lines under 3 MB: together past what the platform answers.
+      const text = 'x'.repeat(150)
+      const rows = Array.from({ length: 10 }, () => [`#TRANS 1930 {} 1.00 "" "${text}"`, `#TRANS 3001 {} -1.00 "" "${text}"`]).flat()
+      const large = [...HEAD, ...Array.from({ length: 500 }, (_, i) =>
+        [`#VER A ${i + 1} 20260304 "${'y'.repeat(4500)}"`, '{', ...rows, '}']).flat()].join('\n')
+      const preview = await withLines({}, large)
+      const { vouchers, lines_truncated } = preview.append!
+      expect(vouchers).toHaveLength(500)
+      expect(vouchers[0].lines).toHaveLength(20)
+      expect(vouchers.at(-1)!.lines).toBeNull()
+      expect(lines_truncated).toBe(true)
+      expect(Buffer.byteLength(JSON.stringify(preview), 'utf8')).toBeLessThan(4_100_000)
+    })
+
     it('has no vouchers to show lines for in a plain import', async () => {
       const preview = await previewSIEJob(books().client, 'company-1', FILE, mappings, OPTIONS, { includeLines: true })
       expect(preview).toMatchObject({ mode: 'import', append: null })
