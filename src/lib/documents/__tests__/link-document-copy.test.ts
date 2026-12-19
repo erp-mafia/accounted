@@ -21,7 +21,8 @@ vi.mock('@/lib/core/documents/document-service', async (importOriginal) => ({
   uploadDocument: (...args: unknown[]) => uploadDocument(...args),
 }))
 
-import { checkDocumentLink, linkDocumentCopyToVoucher, linkDocumentToVoucher } from '../link-document'
+import { deterministicDocumentId } from '@/lib/core/documents/document-service'
+import { archiveDocumentCopy, checkDocumentLink, linkDocumentCopyToVoucher, linkDocumentToVoucher, scopedDocumentCopyId } from '../link-document'
 
 const DOC = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd'
 const JE = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee'
@@ -223,6 +224,20 @@ describe('linkDocumentCopyToVoucher', () => {
 
     expect(result).toEqual({ ok: false, code: 'NOT_FOUND', details: { resource: 'journal_entry', field: 'journal_entry_id' } })
     expect(uploadDocument).not.toHaveBeenCalled()
+  })
+})
+
+describe('scopedDocumentCopyId', () => {
+  it('is the id archiveDocumentCopy\'s key gives the copy, one per company, source and scope', async () => {
+    const { supabase } = supabaseFor([{ data: { ...SOURCE, doc_type: 'invoice' } }])
+    await archiveDocumentCopy(asClient(supabase), 'company-1', 'user-1', DOC, 'transaction:t-1')
+    const { idempotency_key: key } = uploadDocument.mock.calls[0]![4] as { idempotency_key: string }
+    const archivedAs = await deterministicDocumentId('company-1', key, SHA)
+
+    expect(await scopedDocumentCopyId('company-1', DOC, SHA, 'transaction:t-1')).toBe(archivedAs)
+    expect(await scopedDocumentCopyId('company-1', DOC, SHA, 'transaction:t-2')).not.toBe(archivedAs)
+    expect(await scopedDocumentCopyId('company-1', JE, SHA, 'transaction:t-1')).not.toBe(archivedAs)
+    expect(await scopedDocumentCopyId('company-2', DOC, SHA, 'transaction:t-1')).not.toBe(archivedAs)
   })
 })
 

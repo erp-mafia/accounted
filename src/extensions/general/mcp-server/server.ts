@@ -10645,7 +10645,7 @@ export const tools: McpTool[] = [
     name: 'gnubok_categorize_transaction',
     keywords: ['bokför', 'kontera', 'kategorisera', 'banktransaktion'],
     title: 'Categorize Bank Transaction',
-    description: 'Categorize a bank transaction. Stages the verifikat: cost line NET of moms, bank line gross (always the tx\'s cash account). Money out on income_* is a refund. document_id attaches its underlag in the same proposal. Utlägg (no bank row): gnubok_create_expense_claim.',
+    description: 'Categorize a bank transaction. Stages the verifikat: cost line NET of moms, bank line gross (always the tx\'s cash account). Money out on income_* is a refund. document_id also attaches its underlag (copy: true if rows share it). Utlägg (no bank row): gnubok_create_expense_claim.',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -10660,20 +10660,22 @@ export const tools: McpTool[] = [
           description: 'Optional check: receipt moms per rate, as read.',
           items: { type: 'object', properties: { vat_rate: { type: 'number' }, vat_amount: { type: 'number' } } },
         },
-        account_override: { type: 'string', pattern: '^\\d{4}$', description: 'Books the business side (debit when money goes out, credit when money comes in) on this kontoplan account instead of the category default: the ONLY way to reach company-custom accounts (e.g. VMB). category still decides direction and VAT. Active in the chart (gnubok_list_accounts), or a BAS account it lacks: approval adds it. VMB carries no deductible moms: vat_treatment "exempt". Without an explicit vat_treatment (or vat_amount) it books GROSS, no moms line. Class-2 overrides outside 2610-2649 drop auto-VAT. Not with category "private". State the affärshändelse in notes (BFL 5 kap).' },
+        account_override: { type: 'string', pattern: '^\\d{4}$', description: 'Books the business side (debit on money out, credit on money in) on this kontoplan account instead of the category default: the ONLY way to reach company-custom accounts (e.g. VMB). category still decides direction and VAT. Active in the chart (gnubok_list_accounts), or a BAS account it lacks: approval adds it. VMB carries no deductible moms: vat_treatment "exempt". Without an explicit vat_treatment (or vat_amount) it books GROSS, no moms line. Class-2 overrides outside 2610-2649 drop auto-VAT. Not with category "private". State the affärshändelse in notes (BFL 5 kap).' },
         notes: { type: 'string', description: 'Appended to the verifikat text, under 200 chars: deltagare (namn, företag) and syfte for representation, the project ref for project work.' },
         dimensions: {
           type: 'object',
           additionalProperties: { type: 'string' },
-          description: 'Dims bag {sie_dim_no: kod eller namn}, e.g. {"1":"KS01","6":"P001"}. Tags the expense/business lines of the generated voucher: never the bank or VAT lines. Unknown values rejected, never auto-created.',
+          description: 'Dims bag {sie_dim_no: kod eller namn}, e.g. {"1":"KS01","6":"P001"}. Tags the expense/business lines, never the bank or VAT lines. Unknown values rejected.',
         },
         allow_duplicate: { type: 'boolean', description: 'Books past the duplicate guard: ONLY after the user confirms this row is a separate event.' },
         confirm_foreign_seller_vat: { type: 'boolean', description: 'reverse_charge on an underlag with VAT: charged in error (FOREIGN VAT, or an SE VAT number abroad and the seller not established here for the sale). Never deducted.' },
         proposal_id: { type: 'string', maxLength: 200, description: 'From categorize_args; recorded only.' },
         // Bare, named in the description: pinned on approval as
         // gnubok_attach_document_to_transaction pins it, then booked;
-        // mismatch_reason is what DOC_ROW_MISMATCH's remediation asks for.
+        // mismatch_reason is what DOC_ROW_MISMATCH's remediation asks for;
+        // copy pins a copy when another row or verifikat holds the document.
         document_id: { type: 'string' },
+        copy: { type: 'boolean' },
         mismatch_reason: { type: 'string', maxLength: 300 },
         idempotency_key: STAGING_ARGS_PROPERTIES.idempotency_key,
       },
@@ -10728,12 +10730,16 @@ export const tools: McpTool[] = [
       if (args.mismatch_reason !== undefined && args.document_id === undefined) {
         throw badArgument('mismatch_reason', 'mismatch_reason goes with document_id: it says why that document belongs to this transaction.')
       }
+      if (args.copy === true && args.document_id === undefined) {
+        throw badArgument('copy', 'copy goes with document_id: it gives this transaction its own copy of that document.')
+      }
       const attachArgs = args.document_id === undefined
         ? null
         : transactionsAttachDocument.input.safeParse({
             transaction_id: args.transaction_id,
             document_id: args.document_id,
             mismatch_reason: args.mismatch_reason,
+            copy: args.copy,
           })
       if (attachArgs && !attachArgs.success) {
         const issue = attachArgs.error.issues[0]
@@ -10834,7 +10840,24 @@ export const tools: McpTool[] = [
           attachInput,
           { dryRun: true },
         )
-        if (!attached.ok) throwOutcomeFailure(attached)
+        if (!attached.ok) {
+          // The attach tool's next step would be two proposals (attach a copy,
+          // then categorize): from here the same call with copy: true is one.
+          const next = attached.details?.next as { tool?: string } | undefined
+          if (next?.tool !== transactionsAttachDocument.mcp?.name) throwOutcomeFailure(attached)
+          throwOutcomeFailure({
+            ...attached,
+            details: {
+              ...attached.details,
+              next: addCompanyToNextHint({
+                description:
+                  'If this row needs the same underlag too (one statement or invoice covering several payments), send this call again with copy: true: approval pins a byte-identical copy to this row and books it, and the original stays where it is. Do not re-upload or alter the file.',
+                tool: 'gnubok_categorize_transaction',
+                args: { ...Object.fromEntries(Object.entries(args).filter(([key]) => !key.startsWith('__'))), copy: true },
+              }, companyId),
+            },
+          })
+        }
         if (!attached.dryRun) throw codedRefusal('INTERNAL_ERROR', 'attach: unexpected write on a dry run')
         // A pin that replaces the row's document, or takes the document off
         // another transaction, is shown only on the attach tool's own
@@ -10844,9 +10867,11 @@ export const tools: McpTool[] = [
           throw badArgument(
             'document_id',
             (moves.length > 0
-              ? `The document sits on another unbooked transaction (${moves.join(', ')}). `
+              ? attachInput.copy
+                ? `This transaction's copy of the document was moved to another unbooked transaction (${moves.join(', ')}). `
+                : `The document sits on another unbooked transaction (${moves.join(', ')}). If both need it (one invoice paid in parts), send this call again with copy: true. Otherwise: `
               : 'The transaction already holds another document. ') +
-              'Stage gnubok_attach_document_to_transaction for it, whose approval shows what it moves or replaces, then categorize without document_id.',
+              `Stage gnubok_attach_document_to_transaction for it${attachInput.copy ? ' with copy: true' : ''}, whose approval shows what it moves or replaces, then categorize without document_id.`,
           )
         }
         const attachStage = transactionsAttachDocument.mcp?.stage
@@ -10968,6 +10993,7 @@ export const tools: McpTool[] = [
           ...(attachInput
             ? {
                 document_id: attachInput.document_id,
+                ...(attachInput.copy ? { copy: true } : {}),
                 ...(attachInput.mismatch_reason ? { mismatch_reason: attachInput.mismatch_reason } : {}),
               }
             : {}),
