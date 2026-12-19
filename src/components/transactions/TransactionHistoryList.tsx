@@ -35,6 +35,7 @@ import {
   TrashIcon,
 } from '@/components/icons'
 import { TransactionAttachmentIndicator } from './TransactionAttachmentIndicator'
+import { NARROW_LINE_CLASS, ROW_BADGE_CLASS, ROW_NOTE_CLASS } from './list-widths'
 import { WithCorrection } from '@/components/bookkeeping/WithCorrection'
 import { VoucherPeekLink } from '@/components/bookkeeping/VoucherPeekLink'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
@@ -57,13 +58,11 @@ import type {
  * took the description's whole place. There the date, the status word, the
  * invoice a row may match and the marker are a line under the description, as
  * the date is on the unbooked Skattekonto rows, and the last column holds the
- * actions only. The list's own width decides, not the screen's: the menus take
- * 350px of a tablet.
+ * actions only (NARROW_LINE_CLASS). The list's own width decides, not the
+ * screen's: see list-widths.ts.
  */
 const DATE_CELL_CLASS = cn(TD_CLASS, 'hidden !pl-0 whitespace-nowrap date-figures text-muted-foreground @xl:table-cell')
 const DESCRIPTION_CELL_CLASS = cn(TD_CLASS, 'max-w-0 w-full overflow-hidden @max-xl:pl-0')
-const NARROW_LINE_CLASS =
-  'row-collapsible [--row-collapsible-max:9rem] flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground @xl:hidden'
 
 type HistoryRow =
   | { source: 'bank'; date: string; amount: number; data: TransactionWithInvoice }
@@ -459,35 +458,29 @@ function BankHistoryRow({
       <td className={DATE_CELL_CLASS}>
         {formatDate(transaction.date)}
       </td>
-      {/* overflow-hidden: see #2003, the shrink-0 markers below cannot
-          truncate and would paint over Belopp. */}
+      {/* overflow-hidden: see #2003, the underlag marker does not truncate
+          and would paint over Belopp. */}
       <td className={DESCRIPTION_CELL_CLASS}>
         <span className="row-collapsible flex min-w-0 items-center gap-2">
           <span className="truncate">{bankRowTitle(transaction)}</span>
           {giroCounterparty && (
-            <span
-              className="hidden max-w-[16rem] shrink-0 truncate text-xs text-muted-foreground @xl:md:inline-block"
-              title={giroText.sentence(giroCounterparty)}
-            >
+            <span className={cn(ROW_NOTE_CLASS, 'max-w-[16rem]')} title={giroText.sentence(giroCounterparty)}>
               {giroText.short(giroCounterparty)}
             </span>
           )}
           <span className="hidden @xl:contents">{underlagMarker}</span>
-          {categoryLabel && (
-            <span className="hidden shrink-0 text-xs text-muted-foreground @xl:lg:inline">
-              {categoryLabel}
-            </span>
-          )}
+          {categoryLabel && <span className={ROW_NOTE_CLASS}>{categoryLabel}</span>}
           {isLinkedToInvoice && (
-            <span className="hidden shrink-0 items-center gap-1 text-xs text-muted-foreground @xl:md:inline-flex">
-              <LinkIcon className="h-3 w-3" />
+            <span className={ROW_NOTE_CLASS}>
+              <LinkIcon className="mr-1 inline-block h-3 w-3 align-[-0.125rem]" />
               {t('linked_to_invoice')}
             </span>
           )}
           {hasInvoiceMatch && (
-            <Badge data-ph-mask="" variant="secondary" className="hidden shrink-0 gap-1 font-normal @xl:md:inline-flex">
-              <DocumentTextIcon className="h-3 w-3" />
-              {matchText}
+            // ph-no-capture: the title names the invoice, and a replay records attributes unmasked.
+            <Badge data-ph-mask="" variant="secondary" className={cn(ROW_BADGE_CLASS, 'ph-no-capture gap-1 font-normal')} title={matchText ?? undefined}>
+              <DocumentTextIcon className="h-3 w-3 shrink-0" />
+              <span className="truncate">{matchText}</span>
             </Badge>
           )}
         </span>
@@ -514,7 +507,13 @@ function BankHistoryRow({
         {formatRowAmount(transaction.amount, transaction.currency)}
       </td>
       <td className={cn(TD_CLASS, 'whitespace-nowrap text-right !pr-0 py-[9px]')}>
-        <span className="row-collapsible inline-flex items-center justify-end gap-2">
+        {/* A row split over several verifikat wraps its links, past the height the exit animation starts from. */}
+        <span
+          className={cn(
+            'row-collapsible inline-flex items-center justify-end gap-2',
+            linkedEntryIds.length > 1 && '[--row-collapsible-max:none]',
+          )}
+        >
           {isBooked ? (
             <>
               <span className="hidden text-muted-foreground @xl:inline">
@@ -524,19 +523,21 @@ function BankHistoryRow({
                   then each bank_line junction row, deduplicated): a split row
                   reads V200, V201 when the fetch embedded the voucher, else
                   the generic label. */}
-              {linkedEntryIds.map((entryId, index) => {
-                const link = voucherLinks.find((l) => l.journal_entry_id === entryId)
-                return (
-                  <VoucherPeekLink
-                    key={entryId}
-                    entryId={entryId}
-                    className={QUIET_LINK_CLASS}
-                  >
-                    {(link ? embeddedVoucherLabel(link) : null) ??
-                      (index === 0 ? t('view_voucher_short') : `+${index}`)}
-                  </VoucherPeekLink>
-                )
-              })}
+              <span className="flex w-max max-w-[6rem] flex-wrap justify-end gap-x-2 @xl:max-w-[9rem] @3xl:max-w-[18rem]">
+                {linkedEntryIds.map((entryId, index) => {
+                  const link = voucherLinks.find((l) => l.journal_entry_id === entryId)
+                  return (
+                    <VoucherPeekLink
+                      key={entryId}
+                      entryId={entryId}
+                      className={QUIET_LINK_CLASS}
+                    >
+                      {(link ? embeddedVoucherLabel(link) : null) ??
+                        (index === 0 ? t('view_voucher_short') : `+${index}`)}
+                    </VoucherPeekLink>
+                  )
+                })}
+              </span>
             </>
           ) : isIgnored ? (
             <>
@@ -674,8 +675,8 @@ function SkattekontoHistoryRow({
           <span className="truncate">{row.transaktionstext}</span>
           {/* Source marker, not an exception: muted text instead of a chip
               that would repeat on every Skatteverket row. */}
-          <span className="hidden shrink-0 items-center gap-1 text-xs text-muted-foreground @xl:md:inline-flex">
-            <BuildingLibraryIcon className="h-3 w-3" />
+          <span className={ROW_NOTE_CLASS}>
+            <BuildingLibraryIcon className="mr-1 inline-block h-3 w-3 align-[-0.125rem]" />
             {t('skv_badge')}
           </span>
           {duplicateMarker && <span className="hidden @xl:contents">{duplicateMarker}</span>}
