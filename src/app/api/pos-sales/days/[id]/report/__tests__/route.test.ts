@@ -76,6 +76,46 @@ describe('GET /api/pos-sales/days/:id/report', () => {
     expect(status).toBe(404)
   })
 
+  it('answers a failed day read as a read failure, not 404', async () => {
+    enqueue({ data: null, error: { code: '57014', message: 'statement timeout' } })
+    const { status, body } = await parseJsonResponse<{ error: { code?: string } }>(await GET(createMockRequest(`/api/pos-sales/days/${ID}/report`), PARAMS))
+    expect(status).toBe(500)
+    expect(body.error.code).toBe('POS_READ_FAILED')
+    expect(render).not.toHaveBeenCalled()
+  })
+
+  it('answers a malformed day id (22P02) as 404', async () => {
+    enqueue({ data: null, error: { code: '22P02', message: 'invalid input syntax for type uuid' } })
+    const { status } = await parseJsonResponse(await GET(createMockRequest('/api/pos-sales/days/x/report'), { params: Promise.resolve({ id: 'x' }) }))
+    expect(status).toBe(404)
+  })
+
+  it('answers a failed connection read as a read failure, not 404', async () => {
+    enqueue({ data: DAY_ROW, error: null })
+    enqueue({ data: null, error: { code: '57014', message: 'statement timeout' } })
+    const { status } = await parseJsonResponse(await GET(createMockRequest(`/api/pos-sales/days/${ID}/report`), PARAMS))
+    expect(status).toBe(500)
+    expect(render).not.toHaveBeenCalled()
+  })
+
+  it('does not render a booked day as unbooked when its verifikat cannot be read', async () => {
+    enqueue({ data: { ...DAY_ROW, journal_entry_id: 'je-1' }, error: null })
+    enqueue({ data: { venue_name: 'Café Exempel', provider_name: 'Heynow', settings: {} }, error: null })
+    enqueue({ data: null, error: { code: '57014', message: 'statement timeout' } })
+    const { status } = await parseJsonResponse(await GET(createMockRequest(`/api/pos-sales/days/${ID}/report`), PARAMS))
+    expect(status).toBe(500)
+    expect(render).not.toHaveBeenCalled()
+  })
+
+  it('does not render the report without the company name when the settings cannot be read', async () => {
+    enqueue({ data: DAY_ROW, error: null })
+    enqueue({ data: { venue_name: 'Café Exempel', provider_name: 'Heynow', settings: {} }, error: null })
+    enqueue({ data: null, error: { code: '57014', message: 'statement timeout' } })
+    const { status } = await parseJsonResponse(await GET(createMockRequest(`/api/pos-sales/days/${ID}/report`), PARAMS))
+    expect(status).toBe(500)
+    expect(render).not.toHaveBeenCalled()
+  })
+
   it('renders the unbooked day with the proposal lines, inline', async () => {
     enqueue({ data: DAY_ROW, error: null })
     enqueue({ data: { venue_name: 'Café Exempel', provider_name: 'Heynow', settings: {} }, error: null })

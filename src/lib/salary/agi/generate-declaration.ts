@@ -1160,6 +1160,17 @@ async function buildRunDeclarationRows(
   return { ok: true, parsedRows, employeeData }
 }
 
+const AGI_RUN_UNREAD = 'agiRunUnread'
+
+/**
+ * The salary run itself could not be read: thrown before anything is
+ * written, with the read's SQLSTATE (dbError). An approval keeps its
+ * proposal pending on it.
+ */
+export function isAgiRunReadFailure(err: unknown): boolean {
+  return typeof err === 'object' && err !== null && (err as Record<string, unknown>)[AGI_RUN_UNREAD] === true
+}
+
 export async function generateAgiDeclaration(
   args: GenerateAgiDeclarationArgs,
 ): Promise<GenerateAgiDeclarationResult> {
@@ -1174,7 +1185,7 @@ export async function generateAgiDeclaration(
     .eq('company_id', companyId)
     .maybeSingle()
 
-  if (runError && runError.code !== '22P02') throw dbError(runError, 'AGI salary run')
+  if (runError && runError.code !== '22P02') throw Object.assign(dbError(runError, 'AGI salary run'), { [AGI_RUN_UNREAD]: true })
   if (!run) {
     return { ok: false, code: 'SALARY_RUN_NOT_FOUND' }
   }

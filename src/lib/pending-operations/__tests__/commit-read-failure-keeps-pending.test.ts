@@ -46,6 +46,8 @@ import { commitPendingOperation } from '../commit'
 
 const TIMEOUT = { code: '57014', message: 'canceling statement due to statement timeout' }
 const INVOICE_ID = '11111111-1111-4111-8111-111111111111'
+const SUPPLIER_INVOICE_ID = '33333333-3333-4333-8333-333333333333'
+const SALARY_RUN_ID = '44444444-4444-4444-8444-444444444444'
 
 function makePendingOp(operation_type: string, params: Record<string, unknown>): PendingOperation {
   return {
@@ -85,7 +87,8 @@ function draft() {
   }
 }
 
-const cases: Array<{ name: string; op: PendingOperation; before: Array<{ data: unknown }> }> = [
+// code: the refusal's code when the operation answers with its own (a registry operation), else TRANSIENT_ERROR.
+const cases: Array<{ name: string; op: PendingOperation; before: Array<{ data: unknown }>; code?: string }> = [
   {
     name: 'create_invoice: the customer read',
     op: makePendingOp('create_invoice', {
@@ -152,6 +155,78 @@ const cases: Array<{ name: string; op: PendingOperation; before: Array<{ data: u
     before: [],
   },
   {
+    name: 'send_invoice: the company settings read',
+    op: makePendingOp('send_invoice', { invoice_id: INVOICE_ID }),
+    before: [{ data: { ...draft(), total: 1250, items: [], customer: { id: 'cust-1', name: 'Kund AB', email: 'kund@example.se' } } }],
+  },
+  {
+    name: 'send_invoice (an issued credit note): the company settings read',
+    op: makePendingOp('send_invoice', { invoice_id: INVOICE_ID }),
+    before: [
+      {
+        data: {
+          ...draft(),
+          status: 'sent',
+          invoice_number: 'F-2',
+          credited_invoice_id: 'inv-orig',
+          total: -1250,
+          items: [],
+          customer: { id: 'cust-1', name: 'Kund AB', email: 'kund@example.se' },
+        },
+      },
+      { data: { id: 'inv-orig', invoice_number: 'F-1', status: 'credited', journal_entry_id: 'je-1', total: 1250, credit_notes: [] } },
+    ],
+  },
+  {
+    name: 'mark_invoice_sent: the company settings read',
+    op: makePendingOp('mark_invoice_sent', { invoice_id: INVOICE_ID }),
+    before: [{ data: { ...draft(), total: 1250, items: [], customer: { id: 'cust-1', name: 'Kund AB', email: 'kund@example.se' } } }],
+  },
+  {
+    name: 'delete_draft_invoice: the draft read',
+    op: makePendingOp('delete_draft_invoice', { invoice_id: INVOICE_ID }),
+    before: [],
+  },
+  {
+    name: 'uncredit_supplier_invoice: the original read',
+    op: makePendingOp('uncredit_supplier_invoice', { supplier_invoice_id: SUPPLIER_INVOICE_ID }),
+    before: [],
+    code: 'SI_UNCREDIT_FAILED',
+  },
+  {
+    name: 'uncredit_supplier_invoice: the credit note read',
+    op: makePendingOp('uncredit_supplier_invoice', { supplier_invoice_id: SUPPLIER_INVOICE_ID }),
+    before: [{ data: { id: SUPPLIER_INVOICE_ID, status: 'credited', is_credit_note: false, document_id: null, total: 1000, payments: [] } }],
+    code: 'UNKNOWN_ERROR',
+  },
+  {
+    name: 'uncredit_supplier_invoice: the registered-again check',
+    op: makePendingOp('uncredit_supplier_invoice', { supplier_invoice_id: SUPPLIER_INVOICE_ID }),
+    before: [{ data: { id: SUPPLIER_INVOICE_ID, status: 'credited', is_credit_note: false, document_id: 'doc-1', total: 1000, payments: [] } }],
+    code: 'UNKNOWN_ERROR',
+  },
+  {
+    name: 'book_salary_run: the run read',
+    op: makePendingOp('book_salary_run', { salary_run_id: SALARY_RUN_ID }),
+    before: [],
+  },
+  {
+    name: 'book_salary_run: the roster read',
+    op: makePendingOp('book_salary_run', { salary_run_id: SALARY_RUN_ID }),
+    before: [{ data: { id: SALARY_RUN_ID, status: 'approved', payment_date: '2026-06-25' } }],
+  },
+  {
+    name: 'generate_agi: the run read',
+    op: makePendingOp('generate_agi', { salary_run_id: SALARY_RUN_ID }),
+    before: [],
+  },
+  {
+    name: 'unapprove_salary_run: the run read',
+    op: makePendingOp('unapprove_salary_run', { salary_run_id: SALARY_RUN_ID }),
+    before: [],
+    code: 'SALARY_RUN_UNAPPROVE_FAILED',
+  },
+  {
     name: 'reverse_entry: the verifikat read',
     op: makePendingOp('reverse_entry', { entry_id: 'je-1' }),
     before: [],
@@ -164,7 +239,7 @@ beforeEach(() => {
 })
 
 describe('commitPendingOperation: a failed read keeps the proposal pending', () => {
-  it.each(cases)('$name', async ({ op, before }) => {
+  it.each(cases)('$name', async ({ op, before, code }) => {
     const { supabase, enqueue, calls } = createQueuedMockSupabase()
     enqueue({ data: { id: 'op-1' } }) // CAS claim pending -> committing
     for (const row of before) enqueue(row)
@@ -173,7 +248,7 @@ describe('commitPendingOperation: a failed read keeps the proposal pending', () 
 
     const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', op)
 
-    expect(result).toMatchObject({ status: 'failed', code: 'TRANSIENT_ERROR', operation_status: 'pending' })
+    expect(result).toMatchObject({ status: 'failed', code: code ?? 'TRANSIENT_ERROR', operation_status: 'pending' })
     // The only writes are the claim and its release: the proposal is not
     // rejected, and nothing else is written.
     const writes = calls.filter((c) => ['insert', 'upsert', 'delete', 'update'].includes(c.method) || c.table === 'rpc')

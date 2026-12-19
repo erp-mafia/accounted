@@ -1781,8 +1781,12 @@ export async function linkTransactionToVouchers(
     .select('*, transaction_voucher_links(journal_entry_id, role)')
     .eq('id', transactionId)
     .eq('company_id', companyId)
-    .single()
-  if (txError || !txRow) {
+    .maybeSingle()
+  // A failed read is not a missing row; an id that is no uuid (22P02) is.
+  if (txError && txError.code !== '22P02') {
+    return refused('WRITE_FAILED', 'Kunde inte läsa transaktionen. Försök igen.')
+  }
+  if (!txRow) {
     return refused('TRANSACTION_NOT_FOUND', 'Transaktionen kunde inte hittas.')
   }
   const { transaction_voucher_links: junctionRows, ...tx } = txRow as Record<string, unknown> & {

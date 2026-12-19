@@ -226,9 +226,13 @@ export async function prepareBankLink(
     .select(`${params.txColumns}, transaction_voucher_links(journal_entry_id, role)`)
     .eq('id', transactionId)
     .eq('company_id', companyId)
-    .single()
+    .maybeSingle()
 
-  if (txError || !txRow) {
+  // A failed read is not a missing row; an id that is no uuid (22P02) is.
+  if (txError && txError.code !== '22P02') {
+    return refusal('WRITE_FAILED', 'Kunde inte läsa transaktionen. Försök igen.')
+  }
+  if (!txRow) {
     return refusal('TRANSACTION_NOT_FOUND', 'Transaktionen kunde inte hittas.')
   }
   const { transaction_voucher_links: junctionRows, ...tx } = txRow as unknown as Record<string, unknown> & {
@@ -263,9 +267,12 @@ export async function prepareBankLink(
     .select('id, status, voucher_series, voucher_number, entry_date, source_type, source_id')
     .eq('id', journalEntryId)
     .eq('company_id', companyId)
-    .single()
+    .maybeSingle()
 
-  if (entryError || !entry) {
+  if (entryError && entryError.code !== '22P02') {
+    return refusal('WRITE_FAILED', 'Kunde inte läsa verifikationen. Försök igen.')
+  }
+  if (!entry) {
     return refusal('ENTRY_NOT_FOUND', 'Verifikationen kunde inte hittas.')
   }
   if (entry.status === 'reversed') {

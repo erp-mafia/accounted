@@ -138,7 +138,7 @@ const CASES: Case[] = [
 function mockFor(c: Case) {
   return createTableMockSupabase({
     transactions: [{ data: c.row }, { data: [{ id: TX }] }],
-    journal_entries: c.entry ? { data: c.entry } : { data: null, error: { message: 'not found' } },
+    journal_entries: c.entry ? { data: c.entry } : { data: null },
     // A row without a cash account settles on the company's one enabled
     // account in its currency, else 1930: none here, so 1930.
     cash_accounts: { data: [] },

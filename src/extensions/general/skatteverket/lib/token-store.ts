@@ -1,3 +1,4 @@
+import { dbError } from '@/lib/errors/db-error'
 import { openAesGcm, sealAesGcm, sha256Key } from '@/lib/crypto/aes-gcm'
 import { type SupabaseClient } from '@supabase/supabase-js'
 import { createServiceRoleClient } from '@/lib/supabase/service-client'
@@ -134,7 +135,10 @@ export async function getTokens(
     .eq('company_id', companyId)
     .maybeSingle()
 
-  if (error || !data) return null
+  // A failed read is not "not connected": told that, the person is asked to
+  // connect again with BankID. It throws with its SQLSTATE.
+  if (error) throw dbError(error, 'skatteverket_tokens read failed')
+  if (!data) return null
 
   // Distinguish three states:
   //   1. No row → caller treats as NOT_CONNECTED (return null above)
@@ -289,7 +293,8 @@ export async function getTokenHealth(
     .eq('user_id', userId)
     .eq('company_id', companyId)
     .maybeSingle()
-  if (error || !data) return null
+  if (error) throw dbError(error, 'skatteverket_tokens read failed')
+  if (!data) return null
   return {
     status: (data.status as string | null) ?? 'active',
     last_error_code: (data.last_error_code as string | null) ?? null,
