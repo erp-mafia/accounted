@@ -12,8 +12,10 @@ import {
   agreesInBooks,
   checkBalanceWarning,
   checkResultWarning,
+  class9Warning,
   closingAccountWarning,
   emptiedIncomeStatementWarning,
+  partialTransferWarning,
   resultLeftWarning,
   ROUNDING_TOLERANCE_KR,
 } from '@/lib/reports/declaration-tie'
@@ -362,7 +364,14 @@ export async function generateINK2Declaration(
   // as an amount, not a closed/open flag: a partial transfer (an öresutjämning
   // against 2099 in an open year) then moves exactly its own amount instead of
   // switching the whole add-back off.
-  const { unclosedResult, resultTransferred } = resultInEquity(closedTrialBalance.rows, preClosingTrialBalance.rows)
+  // 899x that holds more than a whole transfer: the year's verifikat say whether it went to eget kapital.
+  const firstReading = resultInEquity(closedTrialBalance.rows, preClosingTrialBalance.rows)
+  const verifikatOnAretsResultat = firstReading.needsEquityVerifikat
+    ? await loadEquityVerifikat(supabase, companyId, period)
+    : null
+  const { unclosedResult, resultTransferred, partTransferred } = verifikatOnAretsResultat
+    ? resultInEquity(closedTrialBalance.rows, preClosingTrialBalance.rows, verifikatOnAretsResultat)
+    : firstReading
   // Fully closed: nothing left on the result accounts, and either a transfer
   // was found or our own year-end run linked one. The link keeps the
   // declared-versus-2099 alarm below alive when the pre-closing view fails to
@@ -447,6 +456,17 @@ export async function generateINK2Declaration(
     } else {
       contributions.set(mapping.sruCode, [contribution])
     }
+  }
+
+  // BAS has no field for class 9: only an account the company gave an SRU code is on the form.
+  const class9 = class9Warning(
+    closedTrialBalance.rows.filter(
+      (row) => !findMappingForAccount(row.account_number, savedSruCodes.get(row.account_number)),
+    ),
+  )
+  if (class9) {
+    warnings.push(class9)
+    sruBlockers.push(class9)
   }
 
   applySignReclassifications(contributions, balanceSheetBalances, warnings)
@@ -708,13 +728,21 @@ export async function generateINK2Declaration(
   // Add warnings
   if (!(period as FiscalPeriod).is_closed) {
     warnings.push('Räkenskapsåret är inte stängt; deklarationen kan genereras, men siffrorna kan ändras om fler bokföringar görs.')
-  } else {
+  } else if (partTransferred === null) {
     const resultLeft = resultLeftWarning(unclosedResult)
     if (resultLeft) warnings.push(resultLeft)
   }
 
   if (totalAssets === 0 && totalEquityLiabilities === 0 && ink2r['7410'] === 0) {
     warnings.push('Inga bokförda transaktioner hittades för perioden.')
+  }
+
+  // A resultatavslut that moved another amount than the result: the balance
+  // sheet ties on what it left, so this says what is wrong, open year or not.
+  if (partTransferred !== null) {
+    const partialTransfer = partialTransferWarning(partTransferred, unclosedResult)
+    warnings.push(partialTransfer)
+    sruBlockers.push(partialTransfer)
   }
 
   const resultNotInEquity = resultTransferred ? unclosedResult : withOre.aretsResultat
@@ -742,9 +770,10 @@ export async function generateINK2Declaration(
   const bookedResult = -(balanceSheetBalances.get('2099') ?? 0)
   const mismatch = resultClosedIntoEquity ? checkResultWarning(withOre.aretsResultat, bookedResult, '2099') : null
   const verifikat =
-    mismatch || emptiedIncomeStatement(preClosingTrialBalance.rows)
+    verifikatOnAretsResultat ??
+    (mismatch || emptiedIncomeStatement(preClosingTrialBalance.rows)
       ? await loadEquityVerifikat(supabase, companyId, period)
-      : null
+      : null)
   const emptied = emptiedIncomeStatement(preClosingTrialBalance.rows, verifikat)
   const emptiedWarning = emptiedIncomeStatementWarning(emptied, resultClosingAccounts(entityType).closing)
   if (emptiedWarning) warnings.push(emptiedWarning)
