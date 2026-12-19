@@ -127,7 +127,14 @@ function decidedRow(over: Record<string, unknown> = {}) {
 /** The dividends table: `row` for a load, `others` for the reads of the verifikat dividends already name, the claim for an update. */
 function dividendsTable(row: unknown, others: unknown[] = [], claim: unknown = [{ id: DIVIDEND }]) {
   return (chain: Array<{ method: string }>) =>
-    chain.some((c) => c.method === 'update') ? { data: claim } : chain.some((c) => c.method === 'or') ? { data: others } : { data: row }
+    chain.some((c) => c.method === 'update')
+      ? { data: claim }
+      : chain.some((c) => c.method === 'or')
+        ? { data: others }
+        : // The register as loadDividends reads it (the payout step matches its payouts against it).
+          chain.some((c) => c.method === 'order')
+          ? { data: [row] }
+          : { data: row }
 }
 
 let mock: ReturnType<typeof createTableMockSupabase>

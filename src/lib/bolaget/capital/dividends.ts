@@ -111,7 +111,9 @@ export async function loadDividends(supabase: SupabaseClient, companyId: string)
     .from('dividends')
     .select('id, company_id, decided_on, decided_by, decision_id, document_id, origin, share_class_ids, amount_per_share, total_amount, record_date, record_date_basis, payment_date, source_account, prudence_confirmed, equity_check, status, decision_entry_id, payout_entry_id, paid_on, note, created_at')
     .eq('company_id', companyId)
+    // Two decided the same day come in one order on every read: the payout matching walks this order.
     .order('decided_on', { ascending: false })
+    .order('id')
   if (error) throw new Error(`dividends read failed: ${error.message}`)
   return ((data ?? []) as Record<string, unknown>[]).map(normaliseDividend)
 }
@@ -676,8 +678,9 @@ export interface PayDividendInput {
   /** A payout verifikat already booked (D 2898 / K bank): linked, nothing new is booked. */
   journal_entry_id?: string | null
   /**
-   * Book a new payout although a posted verifikat not linked to any dividend
-   * already debits 2898 with the dividend's amount (dividendPayoutCandidates).
+   * Book a new payout although posted verifikat not linked to any dividend
+   * already pay it on 2898, one or several adding up to its amount
+   * (dividendPayoutCandidates).
    * Without it such a payout is refused: the bank feed booked it already.
    */
   book_new?: boolean | null
@@ -881,14 +884,17 @@ async function ledgerPayoutEntry(supabase: SupabaseClient, companyId: string, en
 
 /**
  * The payout verifikat already in the ledger for a booked dividend: posted
- * from the decision day on, debiting 2898 with exactly the dividend's
- * amount, named by no dividend yet. What the bank feed's "Utbetald
- * utdelning" books; the payout step offers to link it instead of booking a
- * second payout.
+ * from the decision day on, debiting 2898, named by no dividend yet, and
+ * paying this dividend as the matching KU31 and K10 read gives them to it
+ * (matchLedgerPayouts): one payout of its whole amount, else the transfers
+ * that add up to it to the öre, as a transfer to each holder does. What the
+ * bank feed's "Utbetald utdelning" books; the payout step offers to link one
+ * instead of booking a second payout, and the others of a set pay the rest.
  */
-export async function dividendPayoutCandidates(supabase: SupabaseClient, companyId: string, dividend: Pick<DividendRow, 'decided_on' | 'total_amount'>): Promise<LedgerPayout[]> {
-  const payouts = await unlinkedPayouts(supabase, companyId, dividend.decided_on, todayIsoStockholm())
-  return payouts.filter((p) => p.amount === roundOre(dividend.total_amount))
+export async function dividendPayoutCandidates(supabase: SupabaseClient, companyId: string, dividend: Pick<DividendRow, 'id' | 'decided_on'>): Promise<LedgerPayout[]> {
+  const dividends = await loadDividends(supabase, companyId)
+  const { paying } = await matchLedgerPayouts(supabase, companyId, dividend.decided_on, todayIsoStockholm(), dividends)
+  return paying.find((m) => m.dividend.id === dividend.id)?.payouts ?? []
 }
 
 export async function payDividend(ctx: OperationContext, input: PayDividendInput, { dryRun }: { dryRun: boolean }): Promise<OperationOutcome<DividendPaid>> {
@@ -1287,6 +1293,80 @@ function payoutsPaying(candidates: readonly LedgerPayout[], amount: number): Set
   return new Set((search(0, amount) ?? []).map((p) => p.journal_entry_id))
 }
 
+/** A dividend in the register as the matching of payouts reads it. */
+type MatchedDividend = Pick<DividendRow, 'origin' | 'status' | 'decided_on' | 'total_amount' | 'payout_entry_id'>
+
+/**
+ * The matching payoutsAwaitingRecipients describes, for the payouts between
+ * two days: those no dividend in the register pays (read from the earliest
+ * decision day on, a decision undone by hand dropped), and the payouts each
+ * dividend is paid with. One matching for KU31, K10 and the payout step, so
+ * none of them gives a transfer to a dividend another gives to a different one.
+ */
+async function matchLedgerPayouts<D extends MatchedDividend>(
+  supabase: SupabaseClient,
+  companyId: string,
+  from: string,
+  to: string,
+  dividends: ReadonlyArray<D>,
+): Promise<{ left: LedgerPayout[]; paying: Array<{ dividend: D; payouts: LedgerPayout[] }> }> {
+  // A record from the ledger names its own payout and no other.
+  const register = dividends.filter((d) => d.status !== 'cancelled' && d.origin !== 'ledger' && d.decided_on <= to)
+  const since = register.reduce((earliest, d) => (d.decided_on < earliest ? d.decided_on : earliest), from)
+  const [payouts, fromEquity] = await Promise.all([unlinkedPayouts(supabase, companyId, since, to), unlinkedEquityPayouts(supabase, companyId, since, to)])
+  if (![...payouts, ...fromEquity].some((p) => p.entry_date >= from)) return { left: [], paying: [] }
+  const undone = await equityOnlyEntries(supabase, companyId, payouts.map((p) => p.journal_entry_id))
+  let left = [...payouts.filter((p) => !undone.has(p.journal_entry_id)), ...fromEquity].sort((a, b) => a.entry_date.localeCompare(b.entry_date))
+  const paying: Array<{ dividend: D; payouts: LedgerPayout[] }> = []
+  let decisionDays: string[] | null = null
+  for (const d of register) {
+    const candidates = left.filter((p) => p.entry_date >= d.decided_on && p.account === DIVIDEND_LIABILITY_ACCOUNT)
+    if (candidates.length === 0) continue
+    const own = d.payout_entry_id ? await payoutEntry(supabase, companyId, d.payout_entry_id) : null
+    const unpaid = roundOre(Number(d.total_amount) - (own?.debit ?? 0))
+    if (unpaid <= 0) continue
+    decisionDays ??= await liabilityCreditDays(supabase, companyId, since, to)
+    const next = decisionDays.find((day) => day > d.decided_on)
+    const beforeNext = next === undefined ? candidates : candidates.filter((p) => p.entry_date < next)
+    let matched = payoutsPaying(beforeNext, unpaid)
+    if (matched.size === 0 && beforeNext.length < candidates.length) matched = payoutsPaying(candidates, unpaid)
+    if (matched.size > 0) paying.push({ dividend: d, payouts: candidates.filter((p) => matched.has(p.journal_entry_id)) })
+    left = left.filter((p) => !matched.has(p.journal_entry_id))
+  }
+  return { left, paying }
+}
+
+/**
+ * Whether K10 counts a dividend as received in an inkomstår: booked or paid,
+ * with its betalningsdag in the year. Any other dividend is 0 kr there.
+ */
+export function countedAsReceivedIn(dividend: Pick<DividendRow, 'status' | 'payment_date'>, year: number): boolean {
+  return (dividend.status === 'booked' || dividend.status === 'paid') && Number(dividend.payment_date.slice(0, 4)) === year
+}
+
+/**
+ * The 2898 payouts of a year whose recipients no dividend K10 counts that
+ * year accounts for: those KU31 waits on (payoutsAwaitingRecipients), and
+ * those the same matching gives to a dividend K10 does not count as received
+ * in the year (countedAsReceivedIn): one only decided, which is 0 kr until it
+ * is booked, or one whose betalningsdag is in another year, as when a payout
+ * of this year is matched to a dividend of an earlier one. What holds the
+ * K10 underlag back.
+ */
+export async function payoutsNotCountedAsReceived(
+  supabase: SupabaseClient,
+  companyId: string,
+  year: number,
+  dividends: ReadonlyArray<MatchedDividend & Pick<DividendRow, 'payment_date'>>,
+): Promise<LedgerPayout[]> {
+  const from = `${year}-01-01`
+  const { left, paying } = await matchLedgerPayouts(supabase, companyId, from, `${year}-12-31`, dividends)
+  const uncounted = paying.filter(({ dividend }) => !countedAsReceivedIn(dividend, year)).flatMap(({ payouts }) => payouts)
+  return [...left, ...uncounted]
+    .filter((p) => p.entry_date >= from && p.account === DIVIDEND_LIABILITY_ACCOUNT)
+    .sort((a, b) => a.entry_date.localeCompare(b.entry_date))
+}
+
 /**
  * The payouts of a year in the ledger that KU31 still lacks the recipients
  * of: listLedgerDividendPayouts less a decision undone by hand (only eget
@@ -1316,28 +1396,7 @@ export async function payoutsAwaitingRecipients(
   dividends: ReadonlyArray<Pick<DividendRow, 'origin' | 'status' | 'decided_on' | 'total_amount' | 'payout_entry_id'>>,
 ): Promise<LedgerPayout[]> {
   const from = `${year}-01-01`
-  const to = `${year}-12-31`
-  // A record from the ledger names its own payout and no other.
-  const register = dividends.filter((d) => d.status !== 'cancelled' && d.origin !== 'ledger' && d.decided_on <= to)
-  const since = register.reduce((earliest, d) => (d.decided_on < earliest ? d.decided_on : earliest), from)
-  const [payouts, fromEquity] = await Promise.all([unlinkedPayouts(supabase, companyId, since, to), unlinkedEquityPayouts(supabase, companyId, since, to)])
-  if (![...payouts, ...fromEquity].some((p) => p.entry_date >= from)) return []
-  const undone = await equityOnlyEntries(supabase, companyId, payouts.map((p) => p.journal_entry_id))
-  let left = [...payouts.filter((p) => !undone.has(p.journal_entry_id)), ...fromEquity].sort((a, b) => a.entry_date.localeCompare(b.entry_date))
-  let decisionDays: string[] | null = null
-  for (const d of register) {
-    const candidates = left.filter((p) => p.entry_date >= d.decided_on && p.account === DIVIDEND_LIABILITY_ACCOUNT)
-    if (candidates.length === 0) continue
-    const own = d.payout_entry_id ? await payoutEntry(supabase, companyId, d.payout_entry_id) : null
-    const unpaid = roundOre(Number(d.total_amount) - (own?.debit ?? 0))
-    if (unpaid <= 0) continue
-    decisionDays ??= await liabilityCreditDays(supabase, companyId, since, to)
-    const next = decisionDays.find((day) => day > d.decided_on)
-    const beforeNext = next === undefined ? candidates : candidates.filter((p) => p.entry_date < next)
-    let paying = payoutsPaying(beforeNext, unpaid)
-    if (paying.size === 0 && beforeNext.length < candidates.length) paying = payoutsPaying(candidates, unpaid)
-    left = left.filter((p) => !paying.has(p.journal_entry_id))
-  }
+  const { left } = await matchLedgerPayouts(supabase, companyId, from, `${year}-12-31`, dividends)
   return left.filter((p) => p.entry_date >= from)
 }
 
