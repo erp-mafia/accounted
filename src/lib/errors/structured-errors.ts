@@ -10786,7 +10786,7 @@ const SALARY: Record<string, StructuredErrorEntry> = {
       "The salary runs paid out in the month cannot be summed into one employer declaration as they are: an employee is on two of them, they were calculated with different rates or with regionalt stöd, a correction of one of them is not calculated, or the month's declaration awaits signing at Skatteverket.",
     remediation: {
       description:
-        'details.reason says why: same_employee (one person on two runs of the month: remove them from one), different_rates (recalculate the runs with the same rates), regional_support (not supported with several runs), correction_pending (calculate the correction of a run first) or awaiting_signature (sign the declaration Skatteverket holds, then generate again for a rättelse). details.message is the sentence to show.',
+        'details.reason says why: same_employee (one person on two runs of the month: remove them from one), different_rates (recalculate the runs with the same rates), regional_support or fou_avdrag (not supported with several runs), correction_pending (calculate the correction of a run first) or awaiting_signature (sign the declaration Skatteverket holds, then generate again for a rättelse). details.message is the sentence to show.',
     },
   },
   // The paying side of AGI_PERIOD_CONFLICT (crm#1768): an unfiled declaration

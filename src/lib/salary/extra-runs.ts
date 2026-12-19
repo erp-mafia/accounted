@@ -26,7 +26,7 @@ import { readOtherRunsPaidInPeriod } from '@/lib/deadlines/agi-period-runs'
 import { isSalaryExtraRunsEnabled } from '@/lib/env/salary-extra-runs-switch'
 import { agiReportingPeriod, formatAgiPeriodDashed } from './agi/reporting-period'
 import { resolveDeclaredAvgifterParams, type DeclaredAvgifterRunRow } from './declared-avgifter'
-import { regionalSupportEnabled } from './regional-support'
+import { claimsAvgiftDeduction } from './fou-avdrag'
 import { SALARY_ACCOUNTS } from './account-mapping'
 import { roundOre } from '@/lib/money'
 
@@ -205,7 +205,8 @@ export function sameDeclaredRates(
  * The roster rows of the payout month's other booked runs, for the 2731 share
  * a run books (MonthAvgifterContext, salary-entries.ts). Null, and the run
  * books its own declared avgift as before, for a company outside the list, a
- * month without another booked run, regionalt stöd, or runs whose rates
+ * month without another booked run, a särskilt avdrag (FoU, regionalt
+ * stöd), or runs whose rates
  * differ (the month's AGI refuses those, generate-declaration.ts).
  */
 export async function loadMonthAvgifterContext(
@@ -216,7 +217,7 @@ export async function loadMonthAvgifterContext(
   | { ok: true; context: { otherRows: DeclaredAvgifterRunRow[]; otherPostedLiability: number } | null }
   | { ok: false; error: unknown }
 > {
-  if (!isSalaryExtraRunsEnabled(companyId) || regionalSupportEnabled(run.calculation_params)) {
+  if (!isSalaryExtraRunsEnabled(companyId) || claimsAvgiftDeduction(run.calculation_params)) {
     return { ok: true, context: null }
   }
   const others = await readOtherRunsPaidInPeriod(supabase, companyId, agiReportingPeriod(run), run)
@@ -233,7 +234,7 @@ export async function loadMonthAvgifterContext(
   const booked = (params ?? []) as Array<{ calculation_params: Record<string, unknown> | null; avgifter_entry_id: string | null }>
   const combinable = booked.every(
     (other) =>
-      !regionalSupportEnabled(other.calculation_params) &&
+      !claimsAvgiftDeduction(other.calculation_params) &&
       sameDeclaredRates(other.calculation_params, run.calculation_params),
   )
   if (!combinable) return { ok: true, context: null }

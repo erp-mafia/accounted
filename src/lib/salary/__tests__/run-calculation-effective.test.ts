@@ -293,6 +293,41 @@ describe('runSalaryCalculation: förhöjt skatteavdrag (SFL 11 kap. 22 §)', () 
   })
 })
 
+describe('runSalaryCalculation: FoU-avdrag per employee', () => {
+  beforeEach(() => {
+    vi.mocked(calculateSalary).mockReset()
+    vi.mocked(calculateSalary).mockReturnValue(engineResult() as never)
+  })
+
+  async function snapshot(ticks: Array<boolean | undefined>, previous: Record<string, unknown> | null = null) {
+    const mock = client(
+      ticks.map((fou_eligible, i) =>
+        rosterRow({
+          id: `sre-${i + 1}`,
+          employee_id: `emp-${i + 1}`,
+          employee: { ...EMPLOYEE, id: `emp-${i + 1}`, ...(fou_eligible === undefined ? {} : { fou_eligible }) },
+        }),
+      ),
+    )
+    if (previous) mock.setTable('salary_runs', runTable(() => ({ data: { ...RUN, calculation_params: previous } })))
+    const result = await calculate(mock)
+    if (!result.ok) throw new Error('calculation failed')
+    return runTotalsWrite(mock).calculation_params as Record<string, unknown>
+  }
+
+  it('freezes the ticked employees, and only them', async () => {
+    expect((await snapshot([true, false, undefined])).salary_fou_employee_ids).toEqual(['emp-1'])
+  })
+
+  it('writes no key when nobody is ticked', async () => {
+    expect(await snapshot([false, undefined])).not.toHaveProperty('salary_fou_employee_ids')
+  })
+
+  it('drops an employee whose tick is gone when the run is calculated again', async () => {
+    expect(await snapshot([false], { salary_fou_employee_ids: ['emp-1'] })).not.toHaveProperty('salary_fou_employee_ids')
+  })
+})
+
 describe('runSalaryCalculation: regionalt stöd per employee', () => {
   beforeEach(() => {
     vi.mocked(calculateSalary).mockReset()

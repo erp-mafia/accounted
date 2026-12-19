@@ -111,6 +111,8 @@ export default function EmployeeDetailPage({ params }: { params: Promise<{ id: s
   const [workplaceMode, setWorkplaceMode] = useState<WorkplaceMode>('')
   // Regionalt stöd: this employee works at a fast driftställe in a stödområde.
   const [regionalSupport, setRegionalSupport] = useState(false)
+  // FoU-avdrag: the person works with forskning eller utveckling (lag 2023:747 7 §).
+  const [fouEligible, setFouEligible] = useState(false)
   const [salaryType, setSalaryType] = useState('monthly')
   const [vacationRule, setVacationRule] = useState('procentregeln')
   const payRateBasis = vacationPayRateBasis(vacationRule)
@@ -151,6 +153,7 @@ export default function EmployeeDetailPage({ params }: { params: Promise<{ id: s
     setPersonnelCategory(data.personnel_category || 'tjansteman')
     setWorkplaceMode(workplaceModeOf(data))
     setRegionalSupport(data.regional_support === true)
+    setFouEligible(data.fou_eligible === true)
     setSalaryType(data.salary_type || 'monthly')
     setVacationRule(data.vacation_rule || 'procentregeln')
     setSemestertillaggInput(String(semestertillaggRateToPercent(data.semestertillagg_rate)))
@@ -309,6 +312,7 @@ export default function EmployeeDetailPage({ params }: { params: Promise<{ id: s
       ),
       // Likewise only when changed.
       regional_support: regionalSupport !== (employee?.regional_support === true) ? regionalSupport : undefined,
+      fou_eligible: fouEligible !== (employee?.fou_eligible === true) ? fouEligible : undefined,
       clearing_number: clearableField(normalizeBankNumber(clearing), employee?.clearing_number),
       bank_account_number: clearableField(normalizeBankNumber(account), employee?.bank_account_number),
       vacation_rule: vacationRule,
@@ -605,6 +609,7 @@ export default function EmployeeDetailPage({ params }: { params: Promise<{ id: s
             {employee.regional_support ? t('detail_yes') : t('detail_no')}
           </DefRow>
         )}
+        {employee.fou_eligible === true && <DefRow label={t('detail_fou_eligible')}>{t('detail_yes')}</DefRow>}
       </DetailSection>
 
       <DetailSection kicker={t('form_employment_salary')}>
@@ -939,6 +944,19 @@ export default function EmployeeDetailPage({ params }: { params: Promise<{ id: s
                         </div>
                       </div>
                     )}
+                    <div className="flex items-start gap-2 md:col-span-2">
+                      <Checkbox
+                        id="fou_eligible"
+                        checked={fouEligible}
+                        onCheckedChange={(checked) => setFouEligible(checked === true)}
+                        disabled={!canWrite}
+                        className="mt-0.5"
+                      />
+                      <div className="space-y-1">
+                        <Label htmlFor="fou_eligible">{t('form_fou_eligible')}</Label>
+                        <p className="text-xs text-muted-foreground">{t('form_fou_eligible_hint')}</p>
+                      </div>
+                    </div>
                   </div>
                 </section>
 

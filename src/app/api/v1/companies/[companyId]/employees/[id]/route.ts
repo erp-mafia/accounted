@@ -88,6 +88,8 @@ const EmployeeDetail = z.object({
   vaxa_stod_eligible: z.boolean(),
   vaxa_stod_start: z.string().nullable(),
   vaxa_stod_end: z.string().nullable(),
+  // FoU-avdrag attestation (lib/salary/fou-avdrag.ts, lag 2023:747 7 §).
+  fou_eligible: z.boolean(),
   // Jämkning (Skatteverket beslut om ändrad beräkning av skatteavdrag):
   // fixed withholding percentage for a bounded period, overrides the
   // tax-table lookup at calculation time (payroll gap-closure 1.5).
@@ -109,7 +111,7 @@ const EmployeeDetail = z.object({
 })
 
 const EMPLOYEE_DETAIL_COLUMNS =
-  'id, first_name, last_name, personnummer, employee_number, employment_type, personnel_category, employment_start, employment_end, employment_degree, hours_per_week, workdays_per_week, salary_type, monthly_salary, hourly_rate, tax_table_number, tax_column, tax_municipality, is_sidoinkomst, f_skatt_status, clearing_number, bank_account_number, vacation_rule, vacation_days_per_year, semestertillagg_rate, vacation_pay_rate, email, phone, address_line1, postal_code, city, fora_fok_id, fora_fok_start_date, vaxa_stod_eligible, vaxa_stod_start, vaxa_stod_end, jamkning_percentage, jamkning_valid_from, jamkning_valid_to, extra_tax_amount, extra_tax_percentage, default_dimensions, is_active, created_at, updated_at'
+  'id, first_name, last_name, personnummer, employee_number, employment_type, personnel_category, employment_start, employment_end, employment_degree, hours_per_week, workdays_per_week, salary_type, monthly_salary, hourly_rate, tax_table_number, tax_column, tax_municipality, is_sidoinkomst, f_skatt_status, clearing_number, bank_account_number, vacation_rule, vacation_days_per_year, semestertillagg_rate, vacation_pay_rate, email, phone, address_line1, postal_code, city, fora_fok_id, fora_fok_start_date, vaxa_stod_eligible, vaxa_stod_start, vaxa_stod_end, fou_eligible, jamkning_percentage, jamkning_valid_from, jamkning_valid_to, extra_tax_amount, extra_tax_percentage, default_dimensions, is_active, created_at, updated_at'
 
 /**
  * Shape returned by PATCH (success + dry-run preview) and by no-change PATCH.
@@ -238,6 +240,7 @@ registerEndpoint({
     'Changing employment_degree on a sammaloneregeln employee returns 400 EMPLOYEE_SAMMALONEREGELN_DEGREE_CHANGED (semesterlagen 16 § second paragraph points 3-4 then calculates holiday pay under procentregeln). Send vacation_rule: "procentregeln" in the same PATCH, or sammaloneregeln_kollektivavtal_confirmed: true when a central kollektivavtal keeps sammalöneregeln (2 a §); the confirmation is recorded in the audit trail. hours_per_week and workdays_per_week do not trigger it.',
     'regional_support (works only at a fast driftställe in a stödområde) counts the employee in the regionalt stöd avdrag, ruta 471 and 476, in runs calculated while the company has it on. Employee responses do not return it.',
     'vaxa_stod_eligible never lowers the arbetsgivaravgifter: from redovisningsperiod 202601 (Lag 2025:1334) the AGI declares the full avgifter and the company applies to Skatteverket for the refund after filing. A salary run paid inside vaxa_stod_start..vaxa_stod_end (end optional; never past the 24th calendar month counted from the start month) notes the expected refund per employee and warns to apply.',
+    'fou_eligible attests that the person works with forskning eller utveckling at least half and at least 15 hours of the actual working time each month (lag 2023:747 7 §). A salary run calculated while it is on declares FK470/FK475 in the AGI (20 % of the full-rate underlag, at most 3 000 000 kr per month), lowers FK487 by the avdrag and books it back on 7510, so 2731 matches the AGI. Turn it off for a month the condition fails and recalculate the run.',
   ],
   example: {
     request: { monthly_salary: 38000, tax_municipality: 'Göteborg' },

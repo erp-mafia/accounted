@@ -105,7 +105,7 @@ const field = (xml: string, code: string) =>
 /** Run A generates; run B is the month's other live run. */
 function enqueueMonth(
   enqueueMany: (results: { data?: unknown; error?: unknown }[]) => void,
-  opts: { rosterB?: unknown[]; stored?: unknown; holder?: unknown } = {},
+  opts: { rosterB?: unknown[]; stored?: unknown; holder?: unknown; runB?: unknown } = {},
 ) {
   enqueueMany([
     { data: RUN_A }, // salary_runs: the run
@@ -118,7 +118,7 @@ function enqueueMonth(
     { data: [{ ...RUN_B }] }, // the month's other live runs
     { data: opts.stored ?? null }, // the period's declaration: filed for exactly these runs?
     { data: [] }, // no correction of a month's run waiting in draft
-    { data: [RUN_B] }, // the other runs in full
+    { data: [opts.runB ?? RUN_B] }, // the other runs in full
     { data: opts.rosterB ?? [ROW_B] }, // run B's roster
     { data: [] }, // run B: absence in its window
     { data: [] }, // run B: late days carried to it
@@ -189,6 +189,22 @@ describe('generateAgiDeclaration: two runs paid out in one month', () => {
       ok: false,
       code: 'AGI_MONTH_RUNS_NOT_COMBINED',
       details: { reason: 'same_employee', period: '2026-11', salary_run_ids: ['run-a', 'run-b'] },
+    })
+    expect(findCall('agi_declarations', 'insert')).toBeUndefined()
+  })
+
+  it('refuses a month where a run claims the FoU-avdrag: its cap is per month, not per run', async () => {
+    const { supabase, enqueueMany, findCall } = createQueuedMockSupabase()
+    enqueueMonth(enqueueMany, {
+      runB: { ...RUN_B, calculation_params: { salary_fou_employee_ids: ['22222222-2222-4222-8222-222222222222'] } },
+    })
+
+    const result = await generateAgiDeclaration({ ...ARGS, supabase: supabase as never })
+
+    expect(result).toMatchObject({
+      ok: false,
+      code: 'AGI_MONTH_RUNS_NOT_COMBINED',
+      details: { reason: 'fou_avdrag', period: '2026-11', salary_run_ids: ['run-a', 'run-b'] },
     })
     expect(findCall('agi_declarations', 'insert')).toBeUndefined()
   })

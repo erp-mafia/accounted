@@ -106,6 +106,7 @@ Creates a new employee for the company. Requires Idempotency-Key (UUID). Support
 - The response masks personnummer; never echo back the supplied value. Detail endpoint (deliberate drill-in) returns the full value.
 - regional_support (works only at a fast driftställe in a stödområde) counts the employee in the regionalt stöd avdrag, ruta 471 and 476, in runs calculated while the company has it on. Left out, the employee is not counted. Employee responses do not return it.
 - vaxa_stod_eligible never lowers the arbetsgivaravgifter: from redovisningsperiod 202601 (Lag 2025:1334) the AGI declares the full avgifter and the company applies to Skatteverket for the refund after filing. A salary run paid inside vaxa_stod_start..vaxa_stod_end (end optional; never past the 24th calendar month counted from the start month) notes the expected refund per employee and warns to apply.
+- fou_eligible attests that the person works with forskning eller utveckling at least half and at least 15 hours of the actual working time each month (lag 2023:747 7 §). A salary run calculated while it is on declares FK470/FK475 in the AGI (20 % of the full-rate underlag, at most 3 000 000 kr per month), lowers FK487 by the avdrag and books it back on 7510, so 2731 matches the AGI. Turn it off for a month the condition fails and recalculate the run.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
@@ -150,6 +151,7 @@ Request body:
   vaxa_stod_eligible?: boolean,
   vaxa_stod_start?: string,
   vaxa_stod_end?: string,
+  fou_eligible?: boolean,
   jamkning_percentage?: number | null,
   jamkning_valid_from?: string | null,
   jamkning_valid_to?: string | null,
@@ -315,6 +317,7 @@ Response `200`:
     vaxa_stod_eligible: boolean,
     vaxa_stod_start: string | null,
     vaxa_stod_end: string | null,
+    fou_eligible: boolean,
     jamkning_percentage: number | null,
     jamkning_valid_from: string | null,
     jamkning_valid_to: string | null,
@@ -388,6 +391,7 @@ Partial update of an employee. Only the fields supplied in the body are changed:
 - Changing employment_degree on a sammaloneregeln employee returns 400 EMPLOYEE_SAMMALONEREGELN_DEGREE_CHANGED (semesterlagen 16 § second paragraph points 3-4 then calculates holiday pay under procentregeln). Send vacation_rule: "procentregeln" in the same PATCH, or sammaloneregeln_kollektivavtal_confirmed: true when a central kollektivavtal keeps sammalöneregeln (2 a §); the confirmation is recorded in the audit trail. hours_per_week and workdays_per_week do not trigger it.
 - regional_support (works only at a fast driftställe in a stödområde) counts the employee in the regionalt stöd avdrag, ruta 471 and 476, in runs calculated while the company has it on. Employee responses do not return it.
 - vaxa_stod_eligible never lowers the arbetsgivaravgifter: from redovisningsperiod 202601 (Lag 2025:1334) the AGI declares the full avgifter and the company applies to Skatteverket for the refund after filing. A salary run paid inside vaxa_stod_start..vaxa_stod_end (end optional; never past the 24th calendar month counted from the start month) notes the expected refund per employee and warns to apply.
+- fou_eligible attests that the person works with forskning eller utveckling at least half and at least 15 hours of the actual working time each month (lag 2023:747 7 §). A salary run calculated while it is on declares FK470/FK475 in the AGI (20 % of the full-rate underlag, at most 3 000 000 kr per month), lowers FK487 by the avdrag and books it back on 7510, so 2731 matches the AGI. Turn it off for a month the condition fails and recalculate the run.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
@@ -433,6 +437,7 @@ Request body:
   vaxa_stod_eligible?: boolean,
   vaxa_stod_start?: string | null,
   vaxa_stod_end?: string | null,
+  fou_eligible?: boolean,
   jamkning_percentage?: number | null,
   jamkning_valid_from?: string | null,
   jamkning_valid_to?: string | null,
@@ -497,6 +502,7 @@ Response `200`:
     vaxa_stod_eligible: boolean,
     vaxa_stod_start: string | null,
     vaxa_stod_end: string | null,
+    fou_eligible: boolean,
     jamkning_percentage: number | null,
     jamkning_valid_from: string | null,
     jamkning_valid_to: string | null,

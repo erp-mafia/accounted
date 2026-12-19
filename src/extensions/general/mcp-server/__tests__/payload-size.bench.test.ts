@@ -871,6 +871,12 @@ describe('tools/list payload size guard', () => {
     //     allow_duplicate and proposal_id descriptions; the rules live in the
     //     bookkeep workflow and the agent prompts. Measured 67 554 (main
     //     67 553). Ceiling unchanged.
+    //   * 2026-12-15: fou_eligible (FoU-avdrag, lag 2023:747) on
+    //     gnubok_create_employee and gnubok_update_employee, bare (v1's docs
+    //     carry the rule), paid for on the same two tools: shorter Växa-stöd,
+    //     jamkning_percentage, extra_tax_amount, extra_tax_percentage and
+    //     is_active notes. Measured 67 557.
+    //     Ceiling unchanged.
     expect(approxTokens).toBeLessThan(FULL_CATALOG_CEILING)
   })
 
@@ -1156,6 +1162,9 @@ describe('tools/list payload size guard', () => {
     // 2026-12-13: semestertillagg_rate on the two employee tools, paid for on
     // the same tools (see the full catalog case). Measured 63 146 against a
     // main of 63 149, before the AUD change. Ceiling unchanged.
+    // 2026-12-15: fou_eligible on the two employee tools, paid for on the
+    // same tools (see the full catalog case). Measured 63 148. Ceiling
+    // unchanged.
     expect(simple).toBeLessThan(SIMPLE_CATALOG_CEILING)
   })
 
