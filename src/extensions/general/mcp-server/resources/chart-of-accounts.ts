@@ -1,5 +1,6 @@
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import type { McpResource } from './types'
+import { dbError } from '@/lib/errors/db-error'
 
 interface AccountSummary {
   account_number: string
@@ -34,8 +35,9 @@ export const chartOfAccountsResource: McpResource = {
           .range(from, to)
       )
     } catch (error) {
-      throw new Error(
-        `Failed to read chart of accounts: ${error instanceof Error ? error.message : 'unknown error'}`
+      throw dbError(
+        error,
+        'Failed to read chart of accounts'
       )
     }
 

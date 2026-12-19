@@ -151,7 +151,7 @@ describe('gnubok_tag_journal_lines: filter gates', () => {
         'user-1',
         supabase as never,
       ),
-    ).rejects.toThrow(/Inga bokförda rader matchade filtret[\s\S]*gnubok_query_journal/)
+    ).rejects.toMatchObject({ code: 'VALIDATION_ERROR', message: expect.stringMatching(/No posted lines matched the filter[\s\S]*gnubok_query_journal/) })
   })
 
   it('rejects non-account filter values instead of silently widening the retag scope', async () => {
@@ -188,7 +188,7 @@ describe('gnubok_tag_journal_lines: filter gates', () => {
         'user-1',
         supabase as never,
       ),
-    ).rejects.toThrow(/Inga bokförda rader matchade filtret/)
+    ).rejects.toMatchObject({ code: 'VALIDATION_ERROR', message: expect.stringMatching(/No posted lines matched the filter/) })
   })
 
   it('throws asking to narrow the filter when more than 500 lines match', async () => {
@@ -203,7 +203,7 @@ describe('gnubok_tag_journal_lines: filter gates', () => {
         'user-1',
         supabase as never,
       ),
-    ).rejects.toThrow(/fler än 500 rader/)
+    ).rejects.toMatchObject({ code: 'VALIDATION_ERROR', message: expect.stringMatching(/more than 500 lines/) })
 
     const insertCalls = (supabase.from as ReturnType<typeof vi.fn>).mock.calls
     expect(insertCalls.some((args) => args[0] === 'pending_operations')).toBe(false)
@@ -244,7 +244,7 @@ describe('gnubok_tag_journal_lines: filter gates', () => {
         'user-1',
         supabase as never,
       ),
-    ).rejects.toThrow(/fler än 500 rader/)
+    ).rejects.toMatchObject({ code: 'VALIDATION_ERROR', message: expect.stringMatching(/more than 500 lines/) })
 
     const fromCalls = (supabase.from as ReturnType<typeof vi.fn>).mock.calls
     // Exactly one journal_entry_lines query ran: the overflow short-circuits

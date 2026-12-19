@@ -5221,6 +5221,17 @@ const PERIOD: Record<string, StructuredErrorEntry> = {
     message_sv: 'Perioden innehåller verifikationsutkast som måste bokföras eller raderas innan låsning.',
     message_en: 'Period contains draft journal entries.',
   },
+  // The unbooked-transactions guard in front of a period lock could not run
+  // (the read failed), so no lock was staged. Its own code, retryable: an
+  // agent told PERIOD_HAS_UNBOOKED_TRANSACTIONS would go off booking rows
+  // that may not exist, and UNKNOWN_ERROR said nothing.
+  PERIOD_LOCK_CHECK_FAILED: {
+    httpStatus: 503,
+    message_sv: 'Obokförda banktransaktioner i perioden kunde inte kontrolleras, så ingen låsning har föreslagits. Försök igen.',
+    message_en:
+      'The period could not be checked for unbooked bank transactions, so no lock was staged. Retry the same request after a short wait.',
+    retryable: true,
+  },
   PERIOD_LOCK_ALREADY_LOCKED: {
     httpStatus: 409,
     message_sv: 'Perioden är redan låst.',

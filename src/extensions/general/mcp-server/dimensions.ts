@@ -34,6 +34,7 @@ import {
 } from '@/lib/bookkeeping/dimension-resolver'
 import { listDimensions } from '@/lib/dimensions/registry-service'
 import { dbError } from '@/lib/errors/db-error'
+import { badArgument } from '@/lib/errors/refusal'
 import { createLogger } from '@/lib/logger'
 import { throwOutcomeFailure } from '@/lib/operations/errors'
 
@@ -74,7 +75,7 @@ export async function ensureCompanyDimensions(
   const { error } = await supabase.rpc('ensure_company_dimensions', {
     p_company_id: companyId,
   })
-  if (error) throw new Error(`Failed to seed system dimensions: ${error.message}`)
+  if (error) throw dbError(error, 'Failed to seed system dimensions')
 }
 
 /**
@@ -128,9 +129,11 @@ export function parseDimensionsArg(raw: unknown, field: string): LineDimensions 
   const parsed = DimensionsInputSchema.safeParse(raw)
   if (!parsed.success) {
     const issue = parsed.error.issues[0]
-    throw new Error(
-      `Invalid ${field}: ${issue?.message ?? 'ogiltig dimensionsmap'}. ` +
-      'Expected {"<sie_dim_no>":"<kod eller namn>"}, e.g. {"1":"KS01","6":"P001"}.',
+    throw badArgument(
+      field,
+      `Invalid ${field}: ${issue?.message ?? 'invalid dimensions map'}. ` +
+      'Expected {"<sie_dim_no>":"<code or name>"}, e.g. {"1":"KS01","6":"P001"}.',
+      'Ogiltig dimensionsmap: ange {"<sie_dim_no>":"<kod eller namn>"}, t.ex. {"1":"KS01","6":"P001"}.',
     )
   }
   const dims = normalizeLineDimensions({ dimensions: parsed.data })
@@ -342,7 +345,10 @@ export async function resolveDimensionBags(
       const check = DimensionsBagSchema.safeParse(bag)
       if (!check.success) {
         const issue = check.error.issues[0]
-        throw new Error(
+        throw badArgument(
+          'dimensions',
+          `Invalid dimension code: ${issue?.message ?? 'invalid value'}. ` +
+          'Codes are at most 40 characters: register the value and refer to it by code or name.',
           `Ogiltig dimensionskod: ${issue?.message ?? 'ogiltigt värde'}. ` +
           'Koder får vara max 40 tecken: registrera värdet i registret och referera det via kod eller namn.',
         )
