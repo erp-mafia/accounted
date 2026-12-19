@@ -702,6 +702,49 @@ describe('generatePeppolBisBillingInvoice', () => {
     expect(result.xml).toContain('<cbc:LineExtensionAmount currencyID="SEK">383.30</cbc:LineExtensionAmount>')
   })
 
+  // A row saved before the products were taken on their decimals stored the
+  // float product's rounding: 11,5 × 33,33 as 383,29. It was issued and
+  // booked with that total, so its Peppol send must not be refused.
+  it('accepts a line total stored by the earlier float rounding', () => {
+    const input = makeValidInput()
+    input.items = [makeItem({ quantity: 11.5, unit_price: 33.33, line_total: 383.29, vat_amount: 95.82 })]
+    input.invoice = makeInvoice({
+      ...input.invoice,
+      subtotal: 383.29,
+      vat_amount: 95.82,
+      total: 479.11,
+      remaining_amount: 479.11,
+    })
+
+    const result = generatePeppolBisBillingInvoice(input)
+
+    expect(result.ok ? [] : result.issues.map(({ code }) => code)).not.toContain('LINE_TOTAL_MISMATCH')
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.xml).toContain('<cbc:LineExtensionAmount currencyID="SEK">383.29</cbc:LineExtensionAmount>')
+  })
+
+  it('renders the allowance of an earlier discounted row by the rule it was stored with', () => {
+    const input = makeValidInput()
+    // Earlier rule: gross 383,29, discount 38,33, net 344,96 (today 383,30 - 38,33 = 344,97).
+    input.items = [makeItem({ quantity: 11.5, unit_price: 33.33, discount_percent: 10, line_total: 344.96, vat_amount: 86.24 })]
+    input.invoice = makeInvoice({
+      ...input.invoice,
+      subtotal: 344.96,
+      vat_amount: 86.24,
+      total: 431.2,
+      remaining_amount: 431.2,
+    })
+
+    const result = generatePeppolBisBillingInvoice(input)
+
+    expect(result.ok ? [] : result.issues.map(({ code }) => code)).toEqual([])
+    if (!result.ok) return
+    expect(result.xml).toContain('<cbc:LineExtensionAmount currencyID="SEK">344.96</cbc:LineExtensionAmount>')
+    expect(result.xml).toContain('<cbc:Amount currencyID="SEK">38.33</cbc:Amount>')
+    expect(result.xml).toContain('<cbc:BaseAmount currencyID="SEK">383.29</cbc:BaseAmount>')
+  })
+
   it('rejects a discounted line whose stored total is not net of the discount', () => {
     const input = makeValidInput()
     input.items = [makeItem({ discount_percent: 10, line_total: 200, vat_amount: 50 })]
