@@ -17,6 +17,7 @@ import { useToast } from '@/components/ui/use-toast'
 import { CheckCircleIcon, XCircleIcon } from '@/components/icons'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
+import { serverErrorMessage } from '@/lib/browser/panel-request'
 import {
   EMAIL_PATTERN,
   MAX_INVOICE_EMAIL_COPY_RECIPIENTS,
@@ -360,7 +361,9 @@ export default function CustomerForm({
       if (!response.ok || !result?.data) {
         toast({
           title: t('peppol_lookup_failed_title'),
-          description: getErrorMessage(result, { statusCode: response.status }),
+          // The sandbox refusal carries its English sentence in error_en, a
+          // structured error in message_en: both in the language the form reads.
+          description: serverErrorMessage(result, response.status, locale),
           variant: 'destructive',
         })
         return
@@ -380,7 +383,7 @@ export default function CustomerForm({
       if (!isCurrent()) return
       toast({
         title: t('peppol_lookup_failed_title'),
-        description: getErrorMessage(error),
+        description: getErrorMessage(error, { locale }),
         variant: 'destructive',
       })
     } finally {
