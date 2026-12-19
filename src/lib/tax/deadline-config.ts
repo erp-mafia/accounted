@@ -328,6 +328,14 @@ function underEkonomiskForeningLaw(settings: CompanySettingsForDeadlines): boole
 }
 
 /**
+ * A form registered under aktiebolagslagen (2005:551): its INK2, årsstämma
+ * and Bolagsverket filing are on the deadline list.
+ */
+function underAktiebolagLaw(settings: CompanySettingsForDeadlines): boolean {
+  return isEntityType(settings.entity_type) && companyLaw(settings.entity_type) === 'ABL'
+}
+
+/**
  * Month (1-12) the company's räkenskapsår ends, or null when it cannot be
  * known. A form bound to the calendar year (enskild firma, BFL 3 kap 1 §)
  * ends in December whatever fiscal_year_start_month says; every other form
@@ -1365,7 +1373,7 @@ export const TAX_DEADLINE_CONFIGS: TaxDeadlineConfig[] = [
     type: 'inkomstdeklaration_ef',
     titleTemplate: 'Inkomstdeklaration + NE-bilaga {periodLabel}',
     description: 'Inkomstdeklaration för enskild firma',
-    condition: (s) => s.entity_type === 'enskild_firma',
+    condition: (s) => isEntityType(s.entity_type) && filesIncomeReturn(s.entity_type) === 'NE',
     priority: 'critical',
     linkedReportType: 'ne-declaration',
     generateDates: (year, settings) => {
@@ -1385,7 +1393,7 @@ export const TAX_DEADLINE_CONFIGS: TaxDeadlineConfig[] = [
     type: 'inkomstdeklaration_ab',
     titleTemplate: 'Inkomstdeklaration AB {periodLabel}',
     description: 'Inkomstdeklaration för aktiebolag',
-    condition: (s) => s.entity_type === 'aktiebolag',
+    condition: underAktiebolagLaw,
     priority: 'critical',
     linkedReportType: null,
     generateDates: ink2DigitalFilingDates,
@@ -1396,7 +1404,7 @@ export const TAX_DEADLINE_CONFIGS: TaxDeadlineConfig[] = [
     type: 'arsredovisning',
     titleTemplate: 'Årsredovisning till Bolagsverket {periodLabel}',
     description: 'Årsredovisning för aktiebolag',
-    condition: (s) => s.entity_type === 'aktiebolag',
+    condition: underAktiebolagLaw,
     priority: 'critical',
     linkedReportType: null,
     generateDates: bolagsverketFilingDates,
@@ -1411,7 +1419,7 @@ export const TAX_DEADLINE_CONFIGS: TaxDeadlineConfig[] = [
     type: 'arsstamma',
     titleTemplate: 'Årsstämma räkenskapsår {periodLabel}',
     description: 'Årsstämma för aktiebolag (senast sex månader efter räkenskapsårets utgång)',
-    condition: (s) => s.entity_type === 'aktiebolag',
+    condition: underAktiebolagLaw,
     priority: 'important',
     linkedReportType: null,
     generateDates: annualMeetingDates,

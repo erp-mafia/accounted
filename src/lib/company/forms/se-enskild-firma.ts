@@ -40,6 +40,7 @@ export const SE_ENSKILD_FIRMA: LegalFormProfile = {
     booksCurrentTax: false,
     corporateTaxDispositions: false,
     arsredovisning: false,
+    eflArsredovisning: false,
     frameworks: ['K1'],
     ixbrl: false,
     k3Document: false,

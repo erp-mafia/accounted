@@ -86,6 +86,7 @@ import { parseAmountInput } from '@/lib/money'
 import { defaultDispositionText, isGeneratedDispositionText } from '@/lib/bokslut/arsredovisning/disposition-text'
 import { useBranding } from '@/lib/branding/brand-context'
 import { useCompany } from '@/contexts/CompanyContext'
+import { writesArsredovisningUnderEfl } from '@/lib/company/entity-type'
 import {
   askRegisterForRegisteredOffice,
   loadReportWithRegisteredOffice,
@@ -1308,7 +1309,7 @@ export default function ArsredovisningPage() {
                     </div>
                   </HelpPopover>
                 </div>
-                {data?.company.entity_type === 'ekonomisk_forening' && (
+                {writesArsredovisningUnderEfl(data?.company.entity_type) && (
                   <div className="space-y-4 pb-4 border-b-hairline">
                     <div className="flex items-center gap-2">
                       <h4 className="text-sm font-medium">{tHelp('members_title')}</h4>
