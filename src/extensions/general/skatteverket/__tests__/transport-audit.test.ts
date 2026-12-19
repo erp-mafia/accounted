@@ -231,10 +231,10 @@ describe('transport: one audit row per outbound call', () => {
     expect(rows()).toEqual([expect.objectContaining({ outcome: 'skv_error', responseStatus: 200 })])
   })
 
-  it("records Skatteverket's internal error on a 401 as the 401 it sent, while the caller gets a 500", async () => {
+  it("records Skatteverket's internal error on a 401 as the 401 it sent, while the caller gets a 503", async () => {
     answers = [new Response('{"error":"Internal server error"}', { status: 401 })]
     const res = await skvRequestWithAuth(USER, 'GET', '/x', TARGET)
-    expect(res.status).toBe(500)
+    expect(res.status).toBe(503)
     expect(rows()).toEqual([
       expect.objectContaining({
         outcome: 'skv_error',

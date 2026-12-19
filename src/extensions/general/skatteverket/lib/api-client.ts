@@ -838,7 +838,7 @@ export async function skvRequestWithAuth(
     }
     const record = await outcomeOfResponse(response, audit)
     // The status Skatteverket sent: the transport hands its internal-error
-    // 401 on as a 500 (isSkvInternalErrorBody), and the row says what came.
+    // 401 on as a 503 (isSkvInternalErrorBody), and the row says what came.
     await recordCall(audit, auth.mode, trace, { ...record, responseStatus: trace.status ?? record.responseStatus })
     return response
   }
@@ -854,7 +854,9 @@ export async function skvRequestWithAuth(
  * - Rate limiting
  *
  * Error semantics differ by mode: user-mode 401/403s map to the reconnect
- * codes (SESSION_EXPIRED, TOKEN_REVOKED, ...); system-mode failures never
+ * codes (SESSION_EXPIRED, TOKEN_REVOKED, ...), except Skatteverket's own
+ * internal error on a 401, handed on as a 503 in both modes
+ * (isSkvInternalErrorBody); system-mode failures never
  * touch skatteverket_tokens and map to SYSTEM_AUTH_FAILED (run-level
  * credential problem) or OMBUD_GRANT_MISSING (this company has not granted,
  * or has revoked, the behorighet).
@@ -1077,11 +1079,16 @@ async function sendSkvRequest(
     })
 
     // Skatteverket failing inside, not a verdict on the credential: handed on
-    // as the 500 it says it is, in both auth modes, so every caller words it
-    // as Skatteverket's own fault (isSkvInternalErrorBody). The audit row
-    // keeps the 401 Skatteverket sent (trace.status).
-    if (isSkvInternalErrorBody(text)) {
-      return new Response(text, { status: 500, statusText: 'Internal Server Error', headers: response.headers })
+    // as its service down (503), in both auth modes, so every caller words it
+    // as Skatteverket's own fault (isSkvInternalErrorBody). A 503, not a 500:
+    // the filing doors keep an approved operation pending on a 502/503/504
+    // and consume it on a 500, and this answer came to every call for hours,
+    // so it is cured by waiting. A challenge that names an OAuth error
+    // (insufficient_scope, invalid_token) is about the token whatever the
+    // body says, and keeps its verdict below. The audit row keeps the 401
+    // Skatteverket sent (trace.status).
+    if (isSkvInternalErrorBody(text) && !/\berror\s*=/i.test(wwwAuth)) {
+      return new Response(text, { status: 503, statusText: 'Service Unavailable', headers: response.headers })
     }
 
     // The gateway refusing the APIGW client is decided before any bearer is

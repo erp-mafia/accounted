@@ -343,22 +343,30 @@ describe('skvRequest: error mapping', () => {
     'WWW-Authenticate': 'Bearer realm="OAuth2 Client Realm"',
   }] as const
 
-  it("hands Skatteverket's internal error on a 401 on as the 500 it is, never a reconnect verdict", async () => {
+  it("hands Skatteverket's internal error on a 401 on as its service down (503), never a reconnect verdict", async () => {
     deleteTokensMock.mockClear()
     mockFetchStatus(401, ...SKV_INTERNAL_ERROR_401)
     const res = await skvRequest(fakeSupabase, 'user-1', 'comp-1', 'GET', '/x', AUDIT)
-    expect(res.status).toBe(500)
+    expect(res.status).toBe(503)
     expect(await res.json()).toEqual({ error: 'Internal server error' })
     expect(deleteTokensMock).not.toHaveBeenCalled()
   })
 
   it('reads the same answer as plain text, and nothing that only mentions it', async () => {
     mockFetchStatus(401, 'Internal Server Error')
-    expect((await skvRequest(fakeSupabase, 'user-1', 'comp-1', 'GET', '/x', AUDIT)).status).toBe(500)
+    expect((await skvRequest(fakeSupabase, 'user-1', 'comp-1', 'GET', '/x', AUDIT)).status).toBe(503)
 
     mockFetchStatus(401, '{"error":"invalid_token","error_description":"after an internal server error"}')
     const err = await skvRequest(fakeSupabase, 'user-1', 'comp-1', 'GET', '/x', AUDIT).catch((e: unknown) => e)
     expect((err as SkatteverketAuthError).code).toBe('SESSION_EXPIRED')
+  })
+
+  it('a challenge that names an OAuth error keeps its verdict, whatever the body says', async () => {
+    mockFetchStatus(401, '{"error":"Internal server error"}', {
+      'WWW-Authenticate': 'Bearer realm="OAuth2 Client Realm", error="insufficient_scope"',
+    })
+    const err = await skvRequest(fakeSupabase, 'user-1', 'comp-1', 'GET', '/x', AUDIT).catch((e: unknown) => e)
+    expect((err as SkatteverketAuthError).code).toBe('MISSING_SCOPE')
   })
 
   it('returns the response for 5xx (caller decides retry)', async () => {
@@ -519,7 +527,7 @@ describe('skvRequestWithAuth: system mode', () => {
       'WWW-Authenticate': 'Bearer realm="OAuth2 Client Realm"',
     })
     const res = await skvRequestWithAuth({ mode: 'system' }, 'GET', '/x', SYSTEM_AUDIT)
-    expect(res.status).toBe(500)
+    expect(res.status).toBe(503)
     expect(deleteTokensMock).not.toHaveBeenCalled()
   })
 
