@@ -16,7 +16,7 @@ import {
 } from '../amounts';
 import { parseSourceVoucherRef } from '../source-voucher';
 import { documentPayment, documentState } from '../document-state';
-import { roundOre } from '@/lib/money';
+import { multiplyDivideOre, multiplyOre, roundOre } from '@/lib/money';
 import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils';
 import { vismaDeductionKind, vismaHouseholdDeduction, vismaHouseholdWork } from './housework';
 
@@ -245,6 +245,36 @@ function emailAddresses(value: unknown): string[] | undefined {
   return addresses.length > 0 ? addresses : undefined;
 }
 
+/**
+ * A customer invoice row's unit price excluding VAT. With `IncludesVat` the
+ * row's `UnitPrice` is what the customer saw, VAT inside, and stored as the
+ * net it made quantity x price come to the row's net plus its VAT. The rate is `PercentVat`, a fraction (0.25) or
+ * a percentage (25). Without a rate there is nothing to divide by and the
+ * price stays as stated; the importer fits it to the row's net.
+ */
+function vismaNetUnitPrice(
+  unitPrice: number | undefined,
+  pricesIncludeVat: boolean,
+  taxPercent: number | undefined,
+): number | undefined {
+  if (unitPrice === undefined || !pricesIncludeVat || taxPercent === undefined || !(taxPercent > 0)) return unitPrice;
+  const percent = taxPercent > 1 ? taxPercent : multiplyOre(taxPercent, 100);
+  return multiplyDivideOre(unitPrice, 100, 100 + percent);
+}
+
+/**
+ * A row's discount as a percentage. `DiscountPercentage` is a fraction
+ * (0 to 1, four decimals: 0.1 is 10 %), so times 100 it has at most two
+ * decimals and multiplyOre states it exactly. A fixed-amount discount
+ * (`IsDiscountInFixedAmount`) is not a percentage: the importer reads it off
+ * the row's net.
+ */
+function vismaDiscountPercent(row: Record<string, unknown>): number | undefined {
+  if (row['IsDiscountInFixedAmount'] === true) return undefined;
+  const fraction = readNumber(row, ['DiscountPercentage']);
+  return fraction !== undefined && fraction > 0 && fraction <= 1 ? multiplyOre(fraction, 100) : undefined;
+}
+
 export function mapVismaToSalesInvoice(raw: Record<string, unknown>): SalesInvoiceDto {
   const currency = (raw['CurrencyCode'] as string) ?? 'SEK';
   const { total: statedTotal, vat: statedVat, remaining } = salesInvoiceAmounts(raw, currency);
@@ -269,13 +299,18 @@ export function mapVismaToSalesInvoice(raw: Record<string, unknown>): SalesInvoi
   const isCredit = doc.invoiceTypeCode !== undefined;
   const greenTechnology = !isCredit && vismaDeductionKind(raw) === 'gron_teknik';
 
+  // `IncludesVat`: the row unit prices include VAT (a private customer when
+  // the company shows prices so). `AmountNoVat` is ex-VAT either way.
+  const pricesIncludeVat = raw['IncludesVat'] === true;
+
   const rows = (raw['Rows'] as Record<string, unknown>[] | undefined) ?? [];
   const lines: SalesInvoiceLineDto[] = rows.map((row, idx) => {
+    const taxPercent = readNumber(row, ['PercentVat']);
+    const unitPrice = vismaNetUnitPrice(readNumber(row, ['UnitPrice']), pricesIncludeVat, taxPercent);
     // `AmountNoVat` is the row amount excluding VAT. Fall back to
     // UnitPrice x Quantity only when the schema field is absent, never to 0.
     const lineNet = readNumber(row, ['AmountNoVat'])
-      ?? multiplyIfBothPresent(readNumber(row, ['UnitPrice']), readNumber(row, ['Quantity']));
-    const taxPercent = readNumber(row, ['PercentVat']);
+      ?? multiplyIfBothPresent(unitPrice, readNumber(row, ['Quantity']));
     const lineVat = lineNet !== undefined ? lineVatFromPercent(lineNet, taxPercent) : undefined;
 
     return {
@@ -283,7 +318,8 @@ export function mapVismaToSalesInvoice(raw: Record<string, unknown>): SalesInvoi
       description: row['Text'] as string | undefined,
       quantity: row['Quantity'] as number | undefined,
       unitCode: row['UnitAbbreviation'] as string | undefined,
-      unitPrice: row['UnitPrice'] != null ? amount(row['UnitPrice'] as number, currency) : undefined,
+      unitPrice: unitPrice !== undefined ? amount(unitPrice, currency) : undefined,
+      discountPercent: vismaDiscountPercent(row),
       lineExtensionAmount: amount(lineNet ?? 0, currency),
       taxPercent,
       taxAmount: lineVat !== undefined ? amount(lineVat, currency) : undefined,

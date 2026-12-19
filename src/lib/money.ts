@@ -72,6 +72,16 @@ export function roundOre(n: number): number {
   return shiftDecimal(Math.round(shiftDecimal(n, 2)), -2)
 }
 
+/**
+ * Round to `places` decimals by roundOre's rule, for a figure that keeps more
+ * decimals than money does: a unit price (Peppol BT-146 is unbounded) or a
+ * discount percentage. roundOre is the case places = 2.
+ */
+export function roundDecimals(n: number, places: number): number {
+  if (n === 0 || !Number.isFinite(n)) return n
+  return shiftDecimal(Math.round(shiftDecimal(n, places)), -places) + 0
+}
+
 /** A finite number's shortest round-trip decimal as an integer and its count of decimals: 1.005 → [1005n, 3]. */
 function decimalDigits(n: number): [bigint, number] {
   const [mantissa, e] = String(Math.abs(n)).split('e')
