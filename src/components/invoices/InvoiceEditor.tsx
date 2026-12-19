@@ -65,6 +65,7 @@ import {
 } from '@/components/invoices/invoice-editor-flow'
 import { sortArticles } from '@/lib/articles/sort'
 import { articleLineName, documentLanguageOf, planArticleNameSwap, type DocumentLanguage } from '@/lib/articles/line-name'
+import { articleLinePrice } from '@/lib/articles/line-price'
 import ArticleCombobox from '@/components/invoices/ArticleCombobox'
 import { getAmountToPay } from '@/lib/bookkeeping/invoice-rounding'
 import { computeLineNet, computeLineVat, hasLineDiscount } from '@/lib/bookkeeping/invoice-line-amounts'
@@ -1373,7 +1374,11 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
       shouldDirty: true,
     })
     if (a.unit) setValue(`items.${index}.unit`, a.unit, { shouldDirty: true })
-    setValue(`items.${index}.unit_price`, Number(a.price_excl_vat) || 0, { shouldValidate: true, shouldDirty: true })
+    // Null: the article has no price of its own, so the row keeps the one it has.
+    const articlePrice = articleLinePrice(a, current?.unit_price)
+    if (articlePrice !== null) {
+      setValue(`items.${index}.unit_price`, articlePrice, { shouldValidate: true, shouldDirty: true })
+    }
     // Only adopt the article's VAT rate when it belongs to the customer's
     // DEFAULT set, never to the wider permitted set. An article's stored rate is
     // its domestic rate; nothing on it says the supply is one of the ML 6 kap.
@@ -1457,8 +1462,9 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
     // an invoice carries one currency for all its lines, so overwriting it would
     // relabel existing line amounts (or the user's explicit choice) as another
     // currency with no FX conversion, producing a legally wrong faktura and
-    // wrong VAT (ML 17 kap). The article's currency comes from the currencies
-    // reference table.
+    // wrong VAT (ML 17 kap). A price the row kept (articlePrice null) is an
+    // amount in the invoice's currency too. The article's currency comes from
+    // the currencies reference table.
     const currencyUserSet = Boolean(dirtyFields.currency)
     const invoiceHasOtherContent = (watchItems ?? []).some(
       (it, i) => i !== index && (Boolean(it?.article_id) || Number(it?.unit_price) > 0)
@@ -1468,7 +1474,8 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
       currencies.includes(a.currency as Currency) &&
       a.currency !== getValues('currency') &&
       !currencyUserSet &&
-      !invoiceHasOtherContent
+      !invoiceHasOtherContent &&
+      articlePrice !== null
     ) {
       setValue('currency', a.currency as Currency, { shouldDirty: true })
     }

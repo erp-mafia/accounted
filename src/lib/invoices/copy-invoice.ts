@@ -16,7 +16,10 @@ const COPYABLE_STATUSES: ReadonlySet<InvoiceStatus> = new Set([
   'credited',
 ])
 
-export type InvoiceCopySource = Invoice & { items: InvoiceItem[] }
+/** Each row comes with its article's state (`article:articles(active)`). */
+export type InvoiceCopySource = Invoice & {
+  items: Array<InvoiceItem & { article?: { active: boolean } | null }>
+}
 
 export interface InvoiceCopyItem {
   line_type: 'product' | 'text'
@@ -27,7 +30,7 @@ export interface InvoiceCopyItem {
   discount_percent: number
   amount_only: boolean
   vat_rate: number
-  article_id: null
+  article_id: string | null
   revenue_account: string | null
   deduction_type: DeductionType | null
   labor_hours: number | null
@@ -112,9 +115,11 @@ export function buildInvoiceCopyInitial(source: InvoiceCopySource): InvoiceCopyI
         // How the row prints (description and amount only) is part of it too.
         amount_only: item.amount_only === true,
         vat_rate: item.vat_rate ?? 25,
-        // A copied line keeps the frozen description and price, but is not
-        // linked to a possibly changed or archived article preset.
-        article_id: null,
+        // The copied line keeps the frozen description and price, and its
+        // article, so the article number prints and sales are followed up per
+        // article. An archived article is no longer sold: the line stands
+        // without it.
+        article_id: item.article?.active ? (item.article_id ?? null) : null,
         revenue_account: item.revenue_account ?? null,
         deduction_type: item.deduction_type ?? null,
         labor_hours: item.labor_hours ?? null,

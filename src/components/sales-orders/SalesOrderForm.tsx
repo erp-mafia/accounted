@@ -32,6 +32,7 @@ import LineDimensionFields from '@/components/dimensions/LineDimensionFields'
 import { hasDimensionValues } from '@/lib/invoices/editor-payload'
 import { sortArticles } from '@/lib/articles/sort'
 import { articleLineName, documentLanguageOf, planArticleNameSwap } from '@/lib/articles/line-name'
+import { articleLinePrice } from '@/lib/articles/line-price'
 import { computeLineNet, computeLineVat } from '@/lib/bookkeeping/invoice-line-amounts'
 import UnitPicker from '@/components/invoices/UnitPicker'
 import { roundOre, parseDecimalInput } from '@/lib/money'
@@ -271,13 +272,14 @@ export default function SalesOrderForm({ mode, initial, formId, onSubmittingChan
     const vatRate = vatPlan.servicesAbroad
       ? articleLineRate(selectedCustomer, null, { article_type: article.type ?? null, vat_rate: article.vat_rate })
       : rateAllowed ? article.vat_rate : vatPlan.defaultRate
+    const articlePrice = articleLinePrice(article, parseNumber(lines.find((l) => l.key === key)?.unit_price ?? ''))
     updateLine(key, {
       article_id: article.id,
       // The order lines become the invoice lines: the English benämning for
       // an English-language customer, like the invoice editor (crm#1084).
       description: articleLineName(article, documentLanguageOf(selectedCustomer)),
       unit: article.unit,
-      unit_price: String(article.price_excl_vat),
+      ...(articlePrice !== null ? { unit_price: String(articlePrice) } : {}),
       vat_rate: vatRate,
       revenue_account: article.revenue_account,
     })
