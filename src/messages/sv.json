@@ -8337,6 +8337,8 @@
     "th_description": "Beskrivning",
     "th_amount": "Belopp",
     "th_suggestion": "Föreslaget verifikat",
+    "th_voucher_date": "Verifikatdatum",
+    "th_confidence": "Matchning",
     "th_actions": "Åtgärder",
     "suggestion_gone": "Förslaget är inte längre giltigt",
     "confirm": "Bekräfta",
