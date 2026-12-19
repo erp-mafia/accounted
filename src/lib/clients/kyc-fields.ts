@@ -115,8 +115,26 @@ export interface ClientKycView {
    * identified on a link.
    */
   client_answer: ClientKycAnswer | null
-  /** What the client company is set up for, which words a first suggestion of the byrå's assignment; null for a former client. */
+  /** What the client company is set up for, which words a first suggestion of the byrå's assignment; null for a former client and a caller who makes no record. */
   set_up_for: ClientSetUp | null
+  /**
+   * What the client's own books say (lib/clients/kyc-books.ts): `none` when
+   * nothing is booked that says anything, null when they were not read (a
+   * former client, a caller who makes no record, or the read failed).
+   */
+  books: KycBooks | 'none' | null
+}
+
+/** What a client's books say for its kundkännedom, in kronor, over one fiscal year or the part of it gone by. */
+export interface KycBooks {
+  from: string
+  to: string
+  /** Nettoomsättning (NETTOOMSATTNING_RANGES). */
+  sales: number
+  /** The part of it booked as sold abroad. */
+  sales_abroad: number
+  /** What went into the till (isKassaAccount). */
+  cash_in: number
 }
 
 /** The parts of the bookkeeping the client company is set up for (company_settings). */

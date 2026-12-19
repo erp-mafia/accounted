@@ -4,8 +4,8 @@ import { useId, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { QUIET_LINK_CLASS } from '@/components/ui/dry-table'
 import { StatusGlyph } from '@/components/ui/status-glyph'
-import { companyStandsOut, ownerShare, shortBusiness } from '@/lib/clients/kyc-draft'
-import type { KycBeneficialOwners, KycRegisterCheck } from '@/lib/clients/kyc-fields'
+import { abroadPercent, cashStandsOut, companyStandsOut, ownerShare, shortBusiness, wholeKronor } from '@/lib/clients/kyc-draft'
+import type { KycBeneficialOwners, KycBooks, KycRegisterCheck } from '@/lib/clients/kyc-fields'
 import type { RegisterBeneficialOwner, RegisterFacts } from '@/lib/company-lookup/register-facts'
 import { cn, formatDate } from '@/lib/utils'
 
@@ -208,6 +208,24 @@ export function CompanyRow({ facts }: { facts: RegisterFacts }) {
         </dl>
       )}
     </KycRow>
+  )
+}
+
+/** Bokföringen: what went into the till and how much was sold abroad, over the year the client's books were read for. */
+export function BooksRow({ books }: { books: KycBooks | 'none' }) {
+  const t = useTranslations('clients')
+  if (books === 'none') return <KycRow label={t('kyc_row_books')} value={t('kyc_books_none')} missing />
+  const abroad = abroadPercent(books)
+  return (
+    <KycRow
+      label={t('kyc_row_books')}
+      value={[
+        books.cash_in > 0 ? t('kyc_books_cash', { amount: wholeKronor(books.cash_in) }) : t('kyc_books_cash_none'),
+        abroad ? t('kyc_books_abroad', { percent: abroad }) : t('kyc_books_abroad_none'),
+      ].join(', ')}
+      standsOut={cashStandsOut(books)}
+      source={t('kyc_books_source', { amount: wholeKronor(books.sales), from: formatDate(books.from), to: formatDate(books.to) })}
+    />
   )
 }
 
