@@ -507,14 +507,14 @@ export const attentionResource: McpResource = {
         samples: expensePayouts.slice(0, SAMPLE_LIMIT).map((p) => ({
           claimant_name: p.claimant_name,
           employee_id: p.employee_id,
-          liability_account: p.liability_account,
+          debits: p.debits,
           claim_count: p.claim_count,
           total_sek: p.total_sek,
           oldest_expense_date: p.oldest_expense_date,
         })),
         next: {
           description:
-            'Betala ut från företagskontot och bokför utbetalningen: debitera radens liability_account (2893 ägare i AB, 2018 ägare i enskild firma, 2820 anställd) mot 19xx K, via /expenses eller POST /api/expense-claims/payouts.',
+            'Betala ut från företagskontot och bokför utbetalningen: debitera varje konto i radens debits med dess belopp mot 19xx K, via /expenses eller POST /api/expense-claims/payouts.',
         },
       })
     }
