@@ -109,7 +109,7 @@ describe('POST /api/customers/peppol-lookup', () => {
   })
 
   it('refuses an invalid org number and a personnummer without calling the network', async () => {
-    for (const value of ['123', '559163-8077', '19121212-1212']) {
+    for (const value of ['123', '559163-8077', '19900101-2385']) {
       const { status, body } = await parseJsonResponse<{ error: { code: string } }>(await lookup(value))
       expect(status, value).toBe(400)
       expect(body.error.code).toBe('VALIDATION_ERROR')
