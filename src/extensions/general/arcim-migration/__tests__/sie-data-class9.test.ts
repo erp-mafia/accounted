@@ -1,3 +1,4 @@
+import { SIE_REQUEST_LIMITS } from '../lib/sie-request-limits'
 /**
  * #3312: the onboarding provider step fetched FY2026 from Fortnox and the job
  * refused it every time with SIE_IMPORT_UNSUPPORTED_ACCOUNT_CLASS. FY2026
@@ -42,7 +43,7 @@ vi.mock('../lib/sie-fetcher', () => ({
   fetchProviderSieFiles: vi.fn(),
   getAllowedFiscalYears: vi.fn(),
   FiscalYearSelectionError: class FiscalYearSelectionError extends Error {},
-  MAX_SELECTED_FISCAL_YEARS: 6,
+  MAX_SELECTED_FISCAL_YEARS: 32,
 }))
 
 vi.mock('../lib/import-assets', () => ({ fetchFortnoxAssetPreview: vi.fn().mockResolvedValue(null) }))
@@ -125,8 +126,10 @@ async function fetchSieData(ctx: ExtensionContext) {
   const { status, body } = await parseJsonResponse<{
     mappings: AccountMapping[]
     accounts: SIEAccount[]
-    fileStatuses: { fiscalYear: number; storagePath: string; filename: string }[]
+    parsed: {accounts:{number:string;name:string}[]}
+    fileStatuses: { fiscalYear: number; storagePath: string; filename: string; fiscalYearStart:string|null; fiscalYearEnd:string|null }[]
   }>(res)
+
   expect(status).toBe(200)
   return body
 }
@@ -243,4 +246,28 @@ describe('#63: only the accounts the files use', () => {
     expect(imported.status).toBe(202)
     expect((submitSIEJob as Mock).mock.calls[0][5]).toMatchObject({ onlyUsedAccounts: true })
   })
+})
+
+
+
+it.each(['/sie-data', '/preview'])('gates %s on the write role in the route definition, before any provider call', (path) => {
+  const definition = (arcimMigrationExtension.apiRoutes ?? []).find((r) => r.method === 'GET' && r.path === path)
+  expect(definition && 'requireWrite' in definition ? definition.requireWrite : undefined).toBe(true)
+})
+it('refuses oversized explicit year selections before consent or export lookup',async()=>{
+ const response=await sieData(createMockRequest('http://localhost/sie-data',{searchParams:{consentId:'consent-1',years:Array.from({length:33},(_,i)=>2000+i).join(',')}}),buildCtx([]))
+ expect(response.status).toBe(400)
+ expect(resolveConsent).not.toHaveBeenCalled()
+})
+it('stops after a mapping-target lookup exhausts the request-wide budget',async()=>{
+ const start=Date.now()
+ const clock=vi.spyOn(Date,'now').mockReturnValue(start)
+ vi.mocked(buildMappingTargets).mockImplementationOnce(async()=>{clock.mockReturnValue(start+SIE_REQUEST_LIMITS.durationMs+1);return []})
+ try {
+  const response=await sieData(createMockRequest('http://localhost/sie-data',{searchParams:{consentId:'consent-1',years:'2025,2026'}}),buildCtx([]))
+  // The same years time out again: the answer asks for fewer, not for a retry.
+  expect(response.status).toBe(400)
+  expect(await response.json()).toMatchObject({ error: { details: { field: 'duration' } } })
+  expect(fetchAccountingAccountsDirect).not.toHaveBeenCalled()
+ }finally{clock.mockRestore()}
 })
