@@ -802,7 +802,7 @@ interface EntryLine {
 /**
  * A storno, an opening balance (a loss carried forward debits 2091), a
  * year-end entry and one the system books (an asset, leasing or K3 transition
- * entry): none of them pays a holder.
+ * entry): none of them pays a holder or decides a dividend.
  */
 const NO_PAYOUT_SOURCES: readonly string[] = ['storno', 'opening_balance', 'year_end', 'system']
 
@@ -1289,7 +1289,7 @@ async function liabilityCreditDays(supabase: SupabaseClient, companyId: string, 
       q
         .eq('company_id', companyId)
         .eq('status', 'posted')
-        .not('source_type', 'in', '(storno,opening_balance,year_end,system)')
+        .not('source_type', 'in', `(${NO_PAYOUT_SOURCES.join(',')})`)
         .gte('entry_date', from)
         .lte('entry_date', to),
     filterLines: (q) => q.eq('account_number', DIVIDEND_LIABILITY_ACCOUNT).gt('credit_amount', 0),
