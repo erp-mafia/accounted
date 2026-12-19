@@ -561,27 +561,28 @@ export async function bookDividend(ctx: OperationContext, input: BookDividendInp
   if (!dividend) return { ok: false, code: 'DIVIDEND_NOT_FOUND' }
   if (dividend.status !== 'decided') return { ok: false, code: 'DIVIDEND_STATUS_INVALID', details: { status: dividend.status } }
 
-  let rows: DistributionRecord[] = (await loadDistributions(ctx.supabase, ctx.companyId, [dividend.id])).get(dividend.id) ?? []
-  let total = dividend.total_amount
-  let parties = new Map<string, RegisterParty>()
-  const warnings: OperationWarning[] = []
-  if (dividend.origin === 'register') {
-    const split = await splitFromRegister(ctx, {
-      recordDate: dividend.record_date,
-      decidedOn: dividend.decided_on,
-      paymentDate: dividend.payment_date,
-      shareClassIds: dividend.share_class_ids,
-      amountPerShare: dividend.amount_per_share,
-      total: dividend.amount_per_share === null ? dividend.total_amount : null,
-    })
-    if (split.rows.length === 0) return { ok: false, code: 'DIVIDEND_NO_HOLDERS' }
-    rows = split.rows
-    total = split.total
-    parties = split.parties
-    warnings.push(...split.warnings)
-  } else {
-    parties = await loadRegisterParties(ctx.companyId, rows.map((r) => r.party_id))
+  // A record from the ledger (recordLedgerDividend) saved by half: its verifikat are posted already, so booking it would post the decision twice.
+  if (dividend.origin === 'ledger') {
+    return {
+      ok: false,
+      code: 'DIVIDEND_STATUS_INVALID',
+      details: { status: dividend.status, origin: dividend.origin },
+      messageSv: 'Utdelningen finns redan i bokföringen, men uppgiften om vem som fick den sparades inte färdigt. Bokför den inte igen: avbryt den och ange mottagarna på nytt under Bolaget, Kapital, Mer, Utdelning som redan är bokförd.',
+      messageEn: 'The dividend is already in the ledger, but the record of who received it was not saved in full. Do not book it again: cancel it and record the recipients anew.',
+    }
   }
+
+  const split = await splitFromRegister(ctx, {
+    recordDate: dividend.record_date,
+    decidedOn: dividend.decided_on,
+    paymentDate: dividend.payment_date,
+    shareClassIds: dividend.share_class_ids,
+    amountPerShare: dividend.amount_per_share,
+    total: dividend.amount_per_share === null ? dividend.total_amount : null,
+  })
+  if (split.rows.length === 0) return { ok: false, code: 'DIVIDEND_NO_HOLDERS' }
+  const { rows, total, parties } = split
+  const warnings: OperationWarning[] = [...split.warnings]
 
   // Kupongskatt is not handled: a dividend that reaches a holder resident abroad is not booked here.
   const foreign = foreignRecipients(rows, parties)
@@ -622,7 +623,7 @@ export async function bookDividend(ctx: OperationContext, input: BookDividendInp
   }
 
   // The split as booked: refreshed from the register while the dividend is still decided.
-  if (dividend.origin === 'register') await replaceDistributions(ctx, dividend.id, rows)
+  await replaceDistributions(ctx, dividend.id, rows)
   // Claim the step before posting, so two approvals racing each other cannot both post.
   const booking = await ctx.supabase
     .from('dividends')
@@ -1300,20 +1301,18 @@ async function equityOnlyEntries(supabase: SupabaseClient, companyId: string, en
  * each a dividend decided, in the register or only in the ledger. Never a
  * storno (the storno of a payout credits 2898 too), an opening balance (it
  * carries a dividend unpaid at year-end into the next year), a year-end
- * entry or one the system books: none of them decides a dividend.
+ * entry or one the system books: none of them decides a dividend. Or, asked
+ * for them, the days an opening balance does.
  */
-async function liabilityCreditDays(supabase: SupabaseClient, companyId: string, from: string, to: string): Promise<string[]> {
+async function liabilityCreditDays(supabase: SupabaseClient, companyId: string, from: string, to: string, by: 'decision' | 'opening balance' = 'decision'): Promise<string[]> {
   const lines = await fetchEntryLines<{ credit_amount: number | string; journal_entries: { entry_date: string } | null }>({
     supabase,
     entryColumns: 'id, entry_date',
     lineColumns: 'journal_entry_id, credit_amount',
-    filterEntries: (q) =>
-      q
-        .eq('company_id', companyId)
-        .eq('status', 'posted')
-        .not('source_type', 'in', `(${NO_PAYOUT_SOURCES.join(',')})`)
-        .gte('entry_date', from)
-        .lte('entry_date', to),
+    filterEntries: (q) => {
+      const posted = q.eq('company_id', companyId).eq('status', 'posted').gte('entry_date', from).lte('entry_date', to)
+      return by === 'decision' ? posted.not('source_type', 'in', `(${NO_PAYOUT_SOURCES.join(',')})`) : posted.eq('source_type', 'opening_balance')
+    },
     filterLines: (q) => q.eq('account_number', DIVIDEND_LIABILITY_ACCOUNT).gt('credit_amount', 0),
   })
   const days = lines.filter((l) => Number(l.credit_amount) > 0).map((l) => l.journal_entries?.entry_date ?? '')
@@ -1401,20 +1400,41 @@ export function countedAsReceivedIn(dividend: Pick<DividendRow, 'status' | 'paym
 }
 
 /**
- * Whether the ledger decided a dividend on 2898 between two days that nothing
- * has paid, beside the `known` ones: kredit on 2898 that no later payout
- * settles. A payout beyond what was decided since `from` pays an older
- * decision, never one that comes after it. Of a known payout only the debet is
- * left out: the same verifikat can have decided the dividend it paid. Stornos,
- * opening balances and the like are not read (NO_PAYOUT_SOURCES).
+ * Whether a dividend with its betalningsdag in an inkomstår is still only
+ * decided: not booked, or recorded from the ledger and saved by half. KU31 and
+ * K10 both have it at 0 kr, so both wait until it is booked or cancelled.
  */
-async function owesAnotherDividend(
+export function unbookedIn(dividend: Pick<DividendRow, 'status' | 'payment_date'>, year: number): boolean {
+  return dividend.status === 'decided' && ku31IncomeYear(dividend.payment_date) === year
+}
+
+/**
+ * Whether the ledger owed a dividend on 2898 at the end of `to` beside the
+ * register's own, so that one of the payouts the matching gives those (`paying`)
+ * may be its: kredit on 2898 that no later payout settles. Read from the start
+ * of the year before: a dividend decided then may be payable this year. A
+ * payout beyond what was decided since pays an older decision, never one that
+ * comes after it. Of a known payout only the debet is left out: the same
+ * verifikat can have decided the dividend it paid. Stornos, opening balances
+ * and the like are not read (NO_PAYOUT_SOURCES).
+ */
+async function owesAnotherDividend<D extends MatchedDividend & Pick<DividendRow, 'decision_entry_id'>>(
   supabase: SupabaseClient,
   companyId: string,
-  from: string,
-  to: string,
-  known: { decisions: ReadonlySet<string | null>; payouts: ReadonlySet<string | null> },
+  year: number,
+  dividends: ReadonlyArray<D>,
+  paying: ReadonlyArray<{ dividend: D; payouts: LedgerPayout[] }>,
+  to = `${year}-12-31`,
 ): Promise<boolean> {
+  const from = `${year - 1}-01-01`
+  const booked = (d: MatchedDividend) => d.origin !== 'ledger' && (d.status === 'booked' || d.status === 'paid')
+  // What the ledger holds of the register's own dividends, and of those decided before `from`.
+  const inRegister = dividends.filter((d) => booked(d) || d.decided_on < from)
+  const matched = paying.filter(({ dividend }) => booked(dividend)).flatMap(({ payouts }) => payouts.map((p) => p.journal_entry_id))
+  const known = {
+    decisions: new Set(inRegister.map((d) => d.decision_entry_id)),
+    payouts: new Set([...inRegister.map((d) => d.payout_entry_id), ...matched]),
+  }
   const lines = await fetchEntryLines<{ journal_entry_id: string; debit_amount: number | string; credit_amount: number | string; journal_entries: { entry_date: string } | null }>({
     supabase,
     entryColumns: 'id, entry_date',
@@ -1440,27 +1460,27 @@ async function owesAnotherDividend(
 }
 
 /**
- * The 2898 payouts of a year K10 waits for: every one no dividend in the
- * register names (listLedgerDividendPayouts), less those the matching KU31
- * reads gives to a dividend that accounts for them: one K10 counts as received
+ * The 2898 payouts of a year no dividend in the register names
+ * (listLedgerDividendPayouts), and which of them a dividend accounts for, as
+ * the matching KU31 reads gives them to it: one K10 counts as received
  * in the year (countedAsReceivedIn), or one of an earlier year marked paid,
  * whose other transfers left late (it is in that year's K10).
  *
  * The matching goes by amounts, and a K10 that lacks a dividend is a wrong tax
- * return. So all of them wait while K10 has another dividend at 0 kr that any
- * of them may be paying: one of the year only decided in the register, or one
- * the ledger owes beside the register's (owesAnotherDividend, read from the
- * start of the year before: a dividend decided then may be payable this year).
+ * return. So none is accounted for while K10 has another dividend at 0 kr that
+ * any of them may be paying: one of the year only decided in the register, or one
+ * the ledger owes beside the register's (owesAnotherDividend).
  */
-export async function payoutsNotCountedAsReceived(
+async function accountedPayouts<D extends MatchedDividend & Pick<DividendRow, 'payment_date' | 'decision_entry_id'>>(
   supabase: SupabaseClient,
   companyId: string,
   year: number,
-  dividends: ReadonlyArray<MatchedDividend & Pick<DividendRow, 'payment_date' | 'decision_entry_id'>>,
-): Promise<LedgerPayout[]> {
+  dividends: ReadonlyArray<D>,
+): Promise<{ unlinked: LedgerPayout[]; accounted: Set<string>; paying: Array<{ dividend: D; payouts: LedgerPayout[] }> }> {
   const unlinked = await listLedgerDividendPayouts(supabase, companyId, year)
+  const none = { unlinked, accounted: new Set<string>(), paying: [] }
   // Nearly every company: no payout is open, and nothing more is read.
-  if (unlinked.length === 0) return unlinked
+  if (unlinked.length === 0) return none
   const today = todayIsoStockholm()
   const yearEnd = `${year}-12-31`
   // To today: the rest of a dividend can be paid after the year has ended.
@@ -1468,20 +1488,15 @@ export async function payoutsNotCountedAsReceived(
   const payoutsOf = (which: (d: (typeof dividends)[number]) => boolean) =>
     paying.filter(({ dividend }) => which(dividend)).flatMap(({ payouts }) => payouts.map((p) => p.journal_entry_id))
   const accounted = new Set(payoutsOf((d) => countedAsReceivedIn(d, year) || (d.status === 'paid' && ku31IncomeYear(d.payment_date) < year)))
-  const released = unlinked.filter((p) => accounted.has(p.journal_entry_id))
-  if (released.length === 0) return unlinked
+  if (!unlinked.some((p) => accounted.has(p.journal_entry_id))) return none
+  if (dividends.some((d) => unbookedIn(d, year))) return none
+  if (await owesAnotherDividend(supabase, companyId, year, dividends, paying)) return none
+  return { unlinked, accounted, paying }
+}
 
-  if (dividends.some((d) => d.status === 'decided' && ku31IncomeYear(d.payment_date) === year)) return unlinked
-
-  const since = `${year - 1}-01-01`
-  const booked = (d: MatchedDividend) => d.origin !== 'ledger' && (d.status === 'booked' || d.status === 'paid')
-  // What the ledger holds of the register's own dividends, and of those decided before `since`.
-  const inRegister = dividends.filter((d) => booked(d) || d.decided_on < since)
-  const known = {
-    decisions: new Set(inRegister.map((d) => d.decision_entry_id)),
-    payouts: new Set([...inRegister.map((d) => d.payout_entry_id), ...payoutsOf(booked)]),
-  }
-  if (await owesAnotherDividend(supabase, companyId, since, yearEnd, known)) return unlinked
+/** The 2898 payouts of a year K10 waits for: those no dividend in the register names or accounts for (accountedPayouts). */
+export async function payoutsNotCountedAsReceived(...args: Parameters<typeof accountedPayouts>): Promise<LedgerPayout[]> {
+  const { unlinked, accounted } = await accountedPayouts(...args)
   return unlinked.filter((p) => !accounted.has(p.journal_entry_id))
 }
 
@@ -1502,6 +1517,15 @@ export async function payoutsNotCountedAsReceived(
  * nothing before it adds up are the payouts after it matched too, as for a
  * dividend still being paid after the next was decided.
  *
+ * A dividend of December can be paid up in January, so once the year has ended
+ * what its own payouts leave on 2898 is released when the matching to today
+ * that K10 reads accounts for every one of the year's (accountedPayouts). All
+ * of them or none: two matchings that each explain some of them can hide a
+ * dividend between them, and a KU31 that lacks a dividend is wrong. Nor any
+ * while the ledger still owes another dividend today, whose decision may have
+ * been booked after its payout, or when 2898 came with an opening balance,
+ * which K10 does not read: the payout may be that dividend's.
+ *
  * A payout straight from eget kapital (equityPayoutsIn) is one of them too,
  * and is never matched against a dividend in the register: the register
  * books and pays its dividends through 2898, so a payout from 2091 hidden
@@ -1511,11 +1535,49 @@ export async function payoutsAwaitingRecipients(
   supabase: SupabaseClient,
   companyId: string,
   year: number,
-  dividends: ReadonlyArray<Pick<DividendRow, 'origin' | 'status' | 'decided_on' | 'total_amount' | 'payout_entry_id'>>,
+  dividends: ReadonlyArray<MatchedDividend & Pick<DividendRow, 'payment_date' | 'decision_entry_id'>>,
 ): Promise<LedgerPayout[]> {
   const from = `${year}-01-01`
-  const { left } = await matchLedgerPayouts(supabase, companyId, from, `${year}-12-31`, dividends)
-  return left.filter((p) => p.entry_date >= from)
+  const yearEnd = `${year}-12-31`
+  const ofYear = (await matchLedgerPayouts(supabase, companyId, from, yearEnd, dividends)).left.filter((p) => p.entry_date >= from)
+  const onLiability = ofYear.filter((p) => p.account === DIVIDEND_LIABILITY_ACCOUNT)
+  const today = todayIsoStockholm()
+  if (today <= yearEnd || onLiability.length === 0) return ofYear
+  const { unlinked, accounted, paying } = await accountedPayouts(supabase, companyId, year, dividends)
+  if (![...unlinked, ...onLiability].every((p) => accounted.has(p.journal_entry_id))) return ofYear
+  if (await owesAnotherDividend(supabase, companyId, year, dividends, paying, today)) return ofYear
+  if ((await liabilityCreditDays(supabase, companyId, `${year - 1}-01-01`, yearEnd, 'opening balance')).length > 0) return ofYear
+  return ofYear.filter((p) => p.account !== DIVIDEND_LIABILITY_ACCOUNT)
+}
+
+/**
+ * The payouts of a year straight from eget kapital (equityPayoutsIn) that no
+ * dividend in the register names: the ones payoutsAwaitingRecipients has, for
+ * K10, which reads its 2898 payouts through payoutsNotCountedAsReceived.
+ */
+export async function equityPayoutsAwaitingRecipients(supabase: SupabaseClient, companyId: string, year: number): Promise<LedgerPayout[]> {
+  return unlinkedEquityPayouts(supabase, companyId, `${year}-01-01`, `${year}-12-31`)
+}
+
+/**
+ * What KU31 and K10 say about dividends still only decided (unbookedIn): which
+ * they are, and the way on. One recorded from the ledger and saved by half is
+ * in the books already, so it can only be cancelled and entered again.
+ */
+export function unbookedDividendsSv(year: number, count: number): { which: string; fix: string } {
+  const one = count === 1
+  return {
+    which: `${one ? 'en utdelning' : `${count} utdelningar`} med betalningsdag ${year} står som ${one ? 'beslutad' : 'beslutade'} under Kapital`,
+    fix: `Bokför eller avbryt ${one ? 'den' : 'dem'} där. Saknas knappen Bokför finns utdelningen redan i bokföringen: avbryt den och ange mottagarna på nytt under Mer, Utdelning som redan är bokförd.`,
+  }
+}
+
+/** What KU31 and K10 say about such payouts, each by its verifikat. `joins` is what recording the recipients takes it into. */
+export function equityPayoutsSv(year: number, payouts: readonly LedgerPayout[], joins: string): string {
+  const list = payouts
+    .map((p) => `${p.voucher} ${p.entry_date} (${new Intl.NumberFormat('sv-SE', { maximumFractionDigits: 2 }).format(p.amount).replace(/\u00a0/g, ' ')} kr från ${p.account})`)
+    .join(', ')
+  return `${payouts.length === 1 ? 'Ett verifikat' : `${payouts.length} verifikat`} under ${year} minskar eget kapital mot en tillgång utan att någon mottagare finns i utdelningsregistret: ${list}. Är det en utdelning som inte redan finns i registret, ange vem som fick den under Bolaget, Kapital, så kommer den med i ${joins}.`
 }
 
 /**

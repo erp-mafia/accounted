@@ -1,6 +1,6 @@
 /**
- * Which 2898 payouts the K10 underlag waits for, and which ones the payout
- * step offers, over whole books: the real dividend, matching and K10 services
+ * Which dividends and 2898 payouts the K10 underlag waits for or warns about,
+ * and which payouts the payout step offers, over whole books: the real dividend, matching and K10 services
  * and the real K10 PDF route read the rows below. Only the people, the
  * aktiebok and the payroll are faked; Anna and Bo hold half the shares each.
  *
@@ -53,7 +53,7 @@ const { loadRegisterParties } = await import('@/lib/bolaget/people')
 const { loadPayrollCashPay } = await import('@/lib/bolaget/owner-tax/payroll')
 const { loadK10Year, k10PdfBlockedReason } = await import('@/lib/bolaget/owner-tax/k10')
 const { generateK10SruFile } = await import('@/lib/bolaget/owner-tax/k10-sru')
-const { payoutsAwaitingRecipients, dividendPayoutCandidates, payDividend, loadDividends } = await import('@/lib/bolaget/capital/dividends')
+const { payoutsAwaitingRecipients, dividendPayoutCandidates, payDividend, bookDividend, cancelDividend, loadDividends } = await import('@/lib/bolaget/capital/dividends')
 const { GET: getK10Pdf } = await import('../k10/[year]/owners/[partyId]/pdf/route')
 
 const YEAR = 2026
@@ -110,6 +110,8 @@ function open({ ledger, register }: Books) {
     offers: async (id: string) => (await dividendPayoutCandidates(ctx.supabase, COMPANY, (await dividends()).find((d) => d.id === id)!)).map((p) => p.journal_entry_id),
     /** A new payout of a dividend, as the step previews it. */
     payNew: (id: string) => payDividend(ctx as never, { dividend_id: id, bank_account: '1930' } as never, { dryRun: true }),
+    book: (id: string) => bookDividend(ctx as never, { dividend_id: id } as never, { dryRun: true }),
+    cancel: (id: string) => cancelDividend(ctx as never, { dividend_id: id }, { dryRun: true }),
     /** A dividend marked paid with a payout already in the ledger, as the step previews it. */
     link: (id: string, journal_entry_id: string) => payDividend(ctx as never, { dividend_id: id, journal_entry_id } as never, { dryRun: true }),
   }
@@ -210,7 +212,67 @@ describe('a dividend in the register paid with a transfer to each holder', () =>
 
 it('a dividend of December paid with one transfer before New Year and one after holds nothing back', async () => {
   const ledger = [decided('decision', '2026-12-10', 20_000), paid('anna', '2026-12-20', 10_000), paid('bo', '2027-01-10', 10_000)]
-  await expectK10(open({ ledger, register: [{ ...DIVIDEND, day: '2026-12-10' }] }), [], 10_000)
+  const books = open({ ledger, register: [{ ...DIVIDEND, day: '2026-12-10' }] })
+  await expectK10(books, [], 10_000)
+  // KU31 of the December year knows of the January transfer too, before the dividend is marked paid.
+  expect(await books.ku31()).toEqual([])
+})
+
+describe('another dividend of the year that K10 has at 0 kr, beside one recorded and paid', () => {
+  const BOOKS = [decided('decision', '2026-03-01', 100_000), paid('paid', '2026-03-10', 100_000)]
+  const FIRST: Registered = { id: 'd', day: '2026-03-01', total: 100_000, status: 'paid', decision: 'decision', payout: 'paid' }
+  const half: Registered = { id: 'h', day: '2026-09-01', total: 60_000, status: 'decided', decision: 'half', payout: 'half paid', origin: 'ledger' }
+  const halfLedger = [decided('half', '2026-09-01', 60_000), paid('half paid', '2026-09-05', 60_000)]
+
+  /** The PDF and the SRU file refused with the code, and the reason they give. */
+  async function refused(books: ReturnType<typeof open>, code: string) {
+    const pdf = await books.pdf()
+    expect(pdf.status).toBe(409)
+    const { error } = await pdf.json()
+    expect(error.code).toBe(code)
+    expect(await books.sru()).toMatchObject({ ok: false, code, messageSv: error.message })
+    return error.message as string
+  }
+
+  it.each<{ another: string; ledger: Verifikat[]; register: Registered }>([
+    { another: 'only decided', ledger: [], register: { id: 'two', day: '2026-09-01', total: 60_000, status: 'decided' } },
+    { another: 'decided last year and payable this year', ledger: [], register: { id: 'two', day: '2025-12-01', payable: '2026-01-15', total: 60_000, status: 'decided' } },
+    { another: 'recorded from the ledger and saved by half', ledger: halfLedger, register: half },
+  ])('$another: K10 waits for it', async ({ ledger, register }) => {
+    const reason = await refused(open({ ledger: [...BOOKS, ...ledger], register: [FIRST, register] }), 'K10_DIVIDEND_UNBOOKED')
+    expect(reason).toContain('en utdelning med betalningsdag 2026 står som beslutad under Kapital och räknas som 0 kr. Bokför eller avbryt den där.')
+    // The way on for the one saved by half, which is booked already.
+    expect(reason).toContain('avbryt den och ange mottagarna på nytt')
+  })
+
+  it.each<{ another: string; register: Registered }>([
+    { another: 'only decided and payable next year', register: { id: 'two', day: '2026-12-01', payable: '2027-01-15', total: 60_000, status: 'decided' } },
+    { another: 'cancelled', register: { id: 'two', day: '2026-09-01', total: 60_000, status: 'cancelled' } },
+  ])('$another: K10 does not wait', async ({ register }) => {
+    await expectK10(open({ ledger: BOOKS, register: [FIRST, register] }), [], 50_000)
+  })
+
+  it('one saved by half is never booked again: it is cancelled, and its payout then waits for who received it', async () => {
+    const books = open({ ledger: [...BOOKS, ...halfLedger], register: [FIRST, half] })
+    expect(await books.book('h')).toMatchObject({ ok: false, code: 'DIVIDEND_STATUS_INVALID', messageSv: expect.stringContaining('Bokför den inte igen: avbryt den') })
+    expect(await books.cancel('h')).toMatchObject({ ok: true })
+    const cancelled = open({ ledger: [...BOOKS, ...halfLedger], register: [FIRST, { ...half, status: 'cancelled' }] })
+    await expectK10(cancelled, ['half paid'], 50_000)
+    expect(await cancelled.ku31()).toEqual(['half paid'])
+  })
+
+  it('paid straight from eget kapital: K10 is made, and every owner is told by its verifikat, until it is recorded', async () => {
+    const equity = verifikat('equity', '2026-09-01', [['2091', 60_000, 0], ['1930', 0, 60_000]])
+    const lastYear = verifikat('equity-25', '2025-09-01', [['2091', 30_000, 0], ['1930', 0, 30_000]])
+    const books = open({ ledger: [...BOOKS, lastYear, equity], register: [FIRST] })
+    await expectK10(books, [], 50_000)
+    const told = (await books.k10()).owners.map((o) => o.warnings.filter((w) => w.code === 'K10_EQUITY_PAYOUT').map((w) => w.message_sv))
+    expect(told).toEqual([[expect.stringContaining('A4 2026-09-01 (60 000 kr från 2091)')], [expect.stringContaining('så kommer den med i K10-underlaget')]])
+    expect(told.flat().join()).not.toContain('2025-09-01')
+    const recorded = open({ ledger: [...BOOKS, equity], register: [FIRST, { id: 'e', day: '2026-09-01', total: 60_000, status: 'paid', payout: 'equity', origin: 'ledger' }] })
+    await expectK10(recorded, [], 80_000)
+    expect((await recorded.k10()).owners.flatMap((o) => o.warnings.map((w) => w.code))).toEqual([])
+  })
 })
 
 describe('a dividend of December paid with a transfer to each holder in January', () => {
@@ -220,7 +282,7 @@ describe('a dividend of December paid with a transfer to each holder in January'
   it('is waited for until it is marked paid with one of them, as the reason says', async () => {
     const books = open({ ledger, register: [december] })
     await expectK10(books, ['anna', 'bo'], 0)
-    expect(k10PdfBlockedReason(await books.k10())).toContain('koppla verifikatet under Markera utbetald')
+    expect(k10PdfBlockedReason(await books.k10())).toMatchObject({ messageSv: expect.stringContaining('koppla verifikatet under Markera utbetald') })
     expect(await books.offers('d')).toEqual(['anna', 'bo'])
     // It is income of the year it could be drawn, so this year's K10 has none of it.
     await expectK10(open({ ledger, register: [{ ...december, status: 'paid', payout: 'anna' }] }), [], 0)

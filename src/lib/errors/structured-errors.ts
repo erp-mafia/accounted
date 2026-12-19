@@ -17187,6 +17187,12 @@ const BOLAGET_OWNER_TAX: Record<string, StructuredErrorEntry> = {
     message_sv: 'Personen ägde inga aktier vid årets ingång och fick ingen utdelning under året.',
     message_en: 'The person held no shares at the start of the year and received no dividend in it.',
   },
+  K10_DIVIDEND_UNBOOKED: {
+    httpStatus: 409,
+    message_sv: 'En utdelning med betalningsdag under året står som beslutad under Kapital och räknas som 0 kr. Bokför eller avbryt den där. Saknas knappen Bokför finns utdelningen redan i bokföringen: avbryt den och ange mottagarna på nytt.',
+    message_en: 'A dividend with a payment day in the year is only marked decided under Capital and counts as SEK 0. Book or cancel it there. If the Book button is missing, the dividend is already in the ledger: cancel it and enter the recipients again.',
+    thrown_message_sv: true,
+  },
   K10_DIVIDENDS_UNLINKED: {
     httpStatus: 409,
     message_sv: 'Utbetalningar på 2898 under året är inte kopplade till någon utdelning. Koppla dem till utdelningen under Kapital, eller ange vem som fick den om den inte finns där.',

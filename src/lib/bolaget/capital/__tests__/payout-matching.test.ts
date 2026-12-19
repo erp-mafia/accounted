@@ -4,9 +4,15 @@
  * the rows of one company: the real entry-line reads answer from the
  * verifikat as a query would.
  */
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { createRowsMockSupabase } from '@/tests/helpers'
-import { payoutsAwaitingRecipients } from '../dividends'
+
+vi.mock('@/lib/dates/iso', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/dates/iso')>()),
+  todayIsoStockholm: () => '2027-02-10',
+}))
+
+const { payoutsAwaitingRecipients } = await import('../dividends')
 
 const COMPANY = 'company-1'
 
@@ -15,11 +21,11 @@ type Entry = { id: string; date: string; lines: Line[]; source_type?: string }
 
 /** A dividend in the register, booked, naming the payout it is marked paid with if any. */
 function registerDividend(decided_on: string, total_amount: number, payout_entry_id: string | null = null) {
-  return { id: `div-${decided_on}`, company_id: COMPANY, origin: 'register' as const, status: payout_entry_id ? ('paid' as const) : ('booked' as const), decided_on, total_amount, decision_entry_id: null, payout_entry_id }
+  return { id: `div-${decided_on}`, company_id: COMPANY, origin: 'register' as const, status: payout_entry_id ? ('paid' as const) : ('booked' as const), decided_on, payment_date: decided_on, total_amount, decision_entry_id: null as string | null, payout_entry_id }
 }
 
 /** Posted verifikat with their lines, and the dividends that name them, as rows of one company. */
-function books(entries: Entry[], dividends: ReturnType<typeof registerDividend>[]) {
+function books(entries: Entry[], dividends: Array<Omit<ReturnType<typeof registerDividend>, 'status'> & { status: 'decided' | 'booked' | 'paid' }>) {
   const { supabase } = createRowsMockSupabase({
     journal_entries: entries.map((e, i) => ({
       id: e.id,
@@ -178,5 +184,87 @@ describe('payoutsAwaitingRecipients: a dividend is paid before the next dividend
       [registerDividend('2026-05-01', 100_000)],
     )
     expect(await awaiting(2026)).toEqual(['a', 'b'])
+  })
+})
+
+describe('payoutsAwaitingRecipients: a dividend of December paid up after New Year', () => {
+  const december = { ...registerDividend('2026-12-10', 100_000), decision_entry_id: 'dec' }
+  const decided = decision('dec', '2026-12-10', 100_000)
+
+  it('its transfer of December waits for no recipients, as the one of January pays the rest', async () => {
+    const awaiting = books([decided, payout('anna', '2026-12-20', 60_000), payout('bo', '2027-01-10', 40_000)], [december])
+    expect(await awaiting(2026)).toEqual([])
+    expect(await awaiting(2027)).toEqual([])
+  })
+
+  it('while the rest is unpaid, or another amount, the transfer of December waits', async () => {
+    expect(await books([decided, payout('anna', '2026-12-20', 60_000)], [december])(2026)).toEqual(['anna'])
+    expect(await books([decided, payout('anna', '2026-12-20', 60_000), payout('other', '2027-01-10', 30_000)], [december])(2026)).toEqual(['anna'])
+  })
+
+  it('a payout of December that pays no part of it waits, and the transfer beside it too', async () => {
+    const awaiting = books([decided, payout('anna', '2026-12-20', 60_000), payout('stray', '2026-12-21', 7_000), payout('bo', '2027-01-10', 40_000)], [december])
+    expect(await awaiting(2026)).toEqual(['anna', 'stray'])
+  })
+
+  it('a payout of the whole amount after New Year never takes back what the transfers of the year settled', async () => {
+    const awaiting = books([decided, payout('anna', '2026-12-20', 60_000), payout('bo', '2026-12-21', 40_000), payout('whole', '2027-01-10', 100_000)], [december])
+    expect(await awaiting(2026)).toEqual([])
+  })
+
+  it('a payout of the year left over does not bring back those settled in it', async () => {
+    const awaiting = books(
+      [decided, payout('anna', '2026-12-20', 60_000), payout('bo', '2026-12-21', 40_000), payout('stray', '2026-12-22', 7_000), payout('whole', '2027-01-10', 100_000)],
+      [december],
+    )
+    expect(await awaiting(2026)).toEqual(['stray'])
+  })
+
+  it('while the ledger owes a dividend the register does not have, the transfer of December may be its, so it waits', async () => {
+    // Cilla's 60 000 of December pays the dividend booked by hand; the register's was paid with 40 000 in January, and 60 000 is still unpaid.
+    const awaiting = books([decided, decision('by hand', '2026-12-12', 60_000), payout('cilla', '2026-12-20', 60_000), payout('anna', '2027-01-10', 40_000)], [december])
+    expect(await awaiting(2026)).toEqual(['cilla'])
+  })
+
+  // In each of these a dividend paid in December is in the ledger only, and the amounts fit the register's if the January transfer is matched too.
+  const first = { ...registerDividend('2026-12-04', 40_000), decision_entry_id: 'first' }
+  const second = { ...registerDividend('2026-12-13', 100_000), decision_entry_id: 'second' }
+  const nextYear = { ...december, payment_date: '2027-01-10' }
+  it.each<{ books: string; entries: Entry[]; register: Parameters<typeof books>[1]; waits: string[] }>([
+    {
+      books: 'two dividends of the register, where the one paid in January would hide it behind the other',
+      entries: [
+        decision('first', '2026-12-04', 40_000), decision('by hand', '2026-12-07', 60_000), decision('second', '2026-12-13', 100_000),
+        payout('cilla', '2026-12-22', 60_000), payout('anna', '2026-12-23', 50_000), payout('bo', '2026-12-28', 50_000), payout('late', '2027-01-12', 40_000),
+      ],
+      register: [first, second],
+      waits: ['cilla'],
+    },
+    {
+      books: 'a dividend only decided and payable next year',
+      entries: [decision('by hand', '2026-12-12', 50_000), payout('cilla', '2026-12-20', 50_000), payout('late', '2027-01-10', 50_000)],
+      register: [{ ...nextYear, status: 'decided', decision_entry_id: null }],
+      waits: ['cilla'],
+    },
+    {
+      books: 'a dividend booked and payable next year, whose first transfer left in December',
+      entries: [decided, payout('anna', '2026-12-20', 50_000), payout('bo', '2027-01-10', 50_000)],
+      register: [nextYear],
+      waits: ['anna'],
+    },
+    {
+      books: 'a dividend paid in December whose decision is booked in January',
+      entries: [decided, payout('cilla', '2026-12-20', 60_000), decision('booked late', '2027-01-05', 60_000), payout('late', '2027-01-12', 40_000)],
+      register: [december],
+      waits: ['cilla'],
+    },
+    {
+      books: 'a dividend decided before the books here began, in the opening balance',
+      entries: [openingBalance('ib', '2026-07-01', 60_000), decided, payout('cilla', '2026-12-20', 60_000), payout('late', '2027-01-10', 40_000)],
+      register: [december],
+      waits: ['cilla'],
+    },
+  ])('$books: the transfer of December waits', async ({ entries, register, waits }) => {
+    expect(await books(entries, register)(2026)).toEqual(waits)
   })
 })

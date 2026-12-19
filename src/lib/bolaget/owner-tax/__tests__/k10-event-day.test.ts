@@ -10,10 +10,11 @@ import { createTableMockSupabase } from '@/tests/helpers'
 import type { OperationContext } from '@/lib/operations/types'
 
 vi.mock('@/lib/bolaget/capital/dividends', async (importOriginal) => ({
-  countedAsReceivedIn: (await importOriginal<typeof import('@/lib/bolaget/capital/dividends')>()).countedAsReceivedIn,
+  ...(await importOriginal<typeof import('@/lib/bolaget/capital/dividends')>()),
   loadDividends: vi.fn(),
   loadDistributions: vi.fn(),
   payoutsNotCountedAsReceived: vi.fn(),
+  equityPayoutsAwaitingRecipients: vi.fn().mockResolvedValue([]),
 }))
 vi.mock('@/lib/bolaget/capital/contributions', () => ({ loadContributions: vi.fn() }))
 vi.mock('@/lib/bolaget/capital/ku31', () => ({ loadKu31Settings: vi.fn() }))

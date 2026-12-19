@@ -90,7 +90,7 @@ export async function generateK10SruFile(ctx: OperationContext, year: number, pa
   const notApplicable = k10NotApplicableReason(view)
   if (notApplicable) return { ok: false, code: 'K10_NOT_APPLICABLE', messageSv: notApplicable }
   const blocked = k10PdfBlockedReason(view)
-  if (blocked) return { ok: false, code: 'K10_DIVIDENDS_UNLINKED', messageSv: blocked }
+  if (blocked) return { ok: false, ...blocked }
   const owner = view.owners.find((o) => o.party_id === partyId)
   if (!owner) return { ok: false, code: 'K10_OWNER_NOT_FOUND' }
   const ownerBlocked = k10OwnerPdfBlockedReason(owner)

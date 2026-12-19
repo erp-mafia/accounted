@@ -698,9 +698,12 @@ export function CapitalEvents() {
                   <td className={ROW_ACTIONS_TD}>
                     {canWrite && d.status === 'decided' && (
                       <span className="flex justify-end">
-                        <Button variant="row" onClick={() => { setPreview(null); setAction({ kind: 'book', dividend: d, form: { prudence_confirmed: d.prudence_confirmed ? 'true' : '' } }) }}>
-                          {t('book_action')}
-                        </Button>
+                        {/* One recorded from the ledger and saved by half is booked already: it is cancelled and recorded again. */}
+                        {d.origin === 'ledger' ? null : (
+                          <Button variant="row" onClick={() => { setPreview(null); setAction({ kind: 'book', dividend: d, form: { prudence_confirmed: d.prudence_confirmed ? 'true' : '' } }) }}>
+                            {t('book_action')}
+                          </Button>
+                        )}
                         <Button variant="row" onClick={() => void cancelDividend(d.dividend_id)}>
                           {t('cancel_action')}
                         </Button>

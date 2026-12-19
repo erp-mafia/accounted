@@ -52,7 +52,7 @@ import { loadFullPersonnummer, loadRegisterParties } from '../people'
 import { loadShareRegisterData } from '../share-register'
 import type { RegisterParty } from '../types'
 import { DIVIDEND_LIABILITY_ACCOUNT } from './types'
-import { loadDistributions, loadDividends, payoutsAwaitingRecipients, type DividendRow, type LedgerPayout } from './dividends'
+import { equityPayoutsSv, loadDistributions, loadDividends, payoutsAwaitingRecipients, unbookedDividendsSv, unbookedIn, type DividendRow, type LedgerPayout } from './dividends'
 import { deriveFamansforetag, type FamansDerivation } from './famans'
 import { ku31IncomeYear } from './filing-year'
 import { isForeignHolder } from './foreign-holders'
@@ -128,18 +128,6 @@ function yearOf(d: DividendRow): number {
   return ku31IncomeYear(d.payment_date)
 }
 
-/** KU31_EQUITY_PAYOUT: the year's payouts straight from eget kapital that no dividend names, each by its verifikat. */
-function equityPayoutWarning(year: number, payouts: readonly LedgerPayout[]): Ku31Blocker {
-  const one = payouts.length === 1
-  const list = payouts
-    .map((p) => `${p.voucher} ${p.entry_date} (${new Intl.NumberFormat('sv-SE', { maximumFractionDigits: 2 }).format(p.amount).replace(/ /g, ' ')} kr från ${p.account})`)
-    .join(', ')
-  return {
-    code: 'KU31_EQUITY_PAYOUT',
-    message_sv: `${one ? 'Ett verifikat' : `${payouts.length} verifikat`} under ${year} minskar eget kapital mot en tillgång utan att någon mottagare finns i utdelningsregistret: ${list}. Är det en utdelning som inte redan finns i registret, ange vem som fick den under Bolaget, Kapital, så kommer den med i filen.`,
-  }
-}
-
 export async function loadKu31Settings(ctx: OperationContext, year: number): Promise<Ku31Settings | null> {
   const { data, error } = await ctx.supabase
     .from('ku31_filings')
@@ -185,7 +173,7 @@ export async function loadKu31Status(ctx: OperationContext, year: number): Promi
   ])
   const ofYear = all.filter((d) => yearOf(d) === year)
   const reportable = ofYear.filter((d) => d.status === 'booked' || d.status === 'paid')
-  const unbooked = ofYear.filter((d) => d.status === 'decided').length
+  const unbooked = all.filter((d) => unbookedIn(d, year)).length
   const [{ totals, parties }, awaiting] = await Promise.all([
     yearRecipients(ctx, reportable),
     payoutsAwaitingRecipients(ctx.supabase, ctx.companyId, year, all),
@@ -224,10 +212,8 @@ export async function loadKu31Status(ctx: OperationContext, year: number): Promi
     })
   }
   if (unbooked > 0) {
-    blockers.push({
-      code: 'KU31_UNBOOKED_DIVIDEND',
-      message_sv: `${unbooked === 1 ? 'En utdelning' : `${unbooked} utdelningar`} med betalningsdag ${year} är ${unbooked === 1 ? 'beslutad men inte bokförd' : 'beslutade men inte bokförda'}. Bokför eller avbryt ${unbooked === 1 ? 'den' : 'dem'} innan filen skapas.`,
-    })
+    const { which, fix } = unbookedDividendsSv(year, unbooked)
+    blockers.push({ code: 'KU31_UNBOOKED_DIVIDEND', message_sv: `Filen kan inte skapas än: ${which}. ${fix}` })
   }
   if (ledgerPayouts.length > 0) {
     const one = ledgerPayouts.length === 1
@@ -280,7 +266,7 @@ export async function loadKu31Status(ctx: OperationContext, year: number): Promi
     last_generated_at: settings?.last_generated_at ?? null,
     blockers,
     warnings: [
-      ...(equityPayouts.length > 0 ? [equityPayoutWarning(year, equityPayouts)] : []),
+      ...(equityPayouts.length > 0 ? [{ code: 'KU31_EQUITY_PAYOUT', message_sv: equityPayoutsSv(year, equityPayouts, 'filen') }] : []),
       ...repayments.map((r) => ({ code: 'KU31_REPAYMENT_NOT_INCLUDED', message_sv: registeredRepaymentSv(r) })),
     ],
     ready: blockers.length === 0,
