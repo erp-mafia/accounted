@@ -1,4 +1,4 @@
-import { equalOre, roundOre } from '@/lib/money'
+import { equalOre, multiplyOre, roundOre } from '@/lib/money'
 
 /**
  * Prior years' tax losses of a juridisk person (underskott, IL 40 kap.) for
@@ -105,7 +105,7 @@ export interface LossYearResult {
 /** 300 % of the utgift after the 40:16 reduction, never below zero. */
 export function amountBlockLimit(acquisitionCost: number, capitalContributions: number): number {
   const basis = Math.max(0, roundOre(acquisitionCost - capitalContributions))
-  return roundOre(basis * AMOUNT_BLOCK_MULTIPLIER)
+  return multiplyOre(basis, AMOUNT_BLOCK_MULTIPLIER)
 }
 
 /** The last fiscal year (by the calendar year it ends in) a koncernbidragsspärr entered in `changeYear` covers. */

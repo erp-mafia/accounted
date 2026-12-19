@@ -2,7 +2,7 @@ import type { TransactionCategory, MappingResult, Transaction, EntityType, VatTr
 import { bankRowVatLines, getVatRate, type BankRowNature, type ReverseChargeKind } from './vat-entries'
 import { resolveSekAmount } from './currency-utils'
 import { getRevenueAccount } from './invoice-accounts'
-import { roundOre } from '@/lib/money'
+import { multiplyDivideOre } from '@/lib/money'
 import { maxVatInGross, vatWithinGrossCeiling } from '@/lib/bookkeeping/gross-split'
 import { ownerSettlementAccount, templateAccountForForm } from '@/lib/company/entity-type'
 import {
@@ -362,7 +362,7 @@ export function buildMappingResultFromCategory(
         // with the gross line). absAmount > 0 is guaranteed here: a positive
         // override on a zero-amount transaction already failed the maxVat
         // bound above.
-        ...(hasVatOverride ? { vatAmount: roundOre((vatAmountOverride as number) * (absSekAmount / absAmount)) } : {}),
+        ...(hasVatOverride ? { vatAmount: multiplyDivideOre(vatAmountOverride as number, absSekAmount, absAmount) } : {}),
       })
     : []
 

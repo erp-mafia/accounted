@@ -19,7 +19,7 @@
  * a Swedish company's taxes are levied by one authority and settled net, the
  * legal right of offset of 29.32.
  */
-import { roundOre } from '@/lib/money'
+import { multiplyOre, roundOre } from '@/lib/money'
 import type { CreateJournalEntryLineInput } from '@/types'
 
 export type DeferredTaxKind = 'loss_carryforward' | 'building' | 'manual'
@@ -77,7 +77,7 @@ export function deferredTaxItem(input: TemporaryDifferenceInput, rate: number): 
     tax_value: roundOre(input.taxValue),
     temporary_difference: difference,
     tax_rate: rate,
-    deferred_tax: roundOre(difference * rate),
+    deferred_tax: multiplyOre(difference, rate),
     ...(reason ? { reason } : {}),
   }
 }

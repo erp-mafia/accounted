@@ -12,7 +12,7 @@
  * count as payables.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { roundOre } from '@/lib/money'
+import { multiplyOre, roundOre } from '@/lib/money'
 import { loadPayrollConfig } from '@/lib/salary/payroll-config'
 import { DEFAULT_SALARY_PAY_DAY } from '@/lib/salary/next-run-period'
 import { degreeAdjustedMonthlySalary } from '@/lib/salary/work-schedule'
@@ -190,8 +190,8 @@ function estimateMonth(
   )
   const hourly = employed.length - monthly.length
   if (gross <= 0) return { net: 0, tax: 0, avgifter: 0, hourly }
-  const tax = roundOre(gross * ESTIMATED_TAX_SHARE)
-  return { net: roundOre(gross - tax), tax, avgifter: roundOre(gross * input.avgifterRate), hourly }
+  const tax = multiplyOre(gross, ESTIMATED_TAX_SHARE)
+  return { net: roundOre(gross - tax), tax, avgifter: multiplyOre(gross, input.avgifterRate), hourly }
 }
 
 export interface LoadedSalaryInputs {

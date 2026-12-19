@@ -40,7 +40,7 @@ import type {
   PostalAddress,
   PartyDto,
 } from '@/lib/providers/dto'
-import { roundOre } from '@/lib/money'
+import { multiplyOre, roundOre } from '@/lib/money'
 import { rowText } from './voucher-row-names'
 
 // ── Helpers ─────────────────────────────────────────────────────────
@@ -625,7 +625,7 @@ function resolveFx(
 
 /** Convert to SEK, or null when no conversion could be established. */
 function toSek(amount: number, sekFactor: number | null): number | null {
-  return sekFactor === null ? null : roundOre(amount * sekFactor)
+  return sekFactor === null ? null : multiplyOre(amount, sekFactor)
 }
 
 /**

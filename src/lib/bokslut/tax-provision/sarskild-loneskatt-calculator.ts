@@ -1,7 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { fetchEntryLines, type EntryLinesQuery } from '@/lib/bookkeeping/entry-lines'
 import { SLP_PENSION_ACCOUNTS, SLP_RATE } from '@/lib/bookkeeping/slp-lines'
-import { roundOre, roundToWholeKronor, sumOre } from '@/lib/money'
+import { multiplyOre, roundOre, roundToWholeKronor, sumOre } from '@/lib/money'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import {
   BOOKED_SLP_ACCOUNTS,
@@ -189,7 +189,7 @@ export async function assessSarskildLoneskatt(
 
   const manualAdjustment = options.manualAdjustment ?? 0
   const base = roundOre(Math.max(0, pensionCostsBooked + manualAdjustment))
-  const slpOnBase = roundOre(base * SLP_RATE)
+  const slpOnBase = multiplyOre(base, SLP_RATE)
   // Signed: below zero, more is booked than the base gives.
   const gap = roundOre(slpOnBase - counted)
   // Booked month by month, the tax drifts by rounding: within the tolerance

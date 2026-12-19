@@ -9,7 +9,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { normalizeOrgNumber } from '@/lib/invariants/org-number'
-import { roundOre } from '@/lib/money'
+import { multiplyOre, roundOre } from '@/lib/money'
 import type { OperationContext, OperationOutcome, OperationWarning } from '@/lib/operations/types'
 import { bolagetFailure } from '../errors'
 import { assertPartiesInCompany, checkPartyRef, ensureRegisterParty, loadRegisterParties, type PartyRef } from '../people'
@@ -485,7 +485,7 @@ export async function setLoanInterest(ctx: OperationContext, input: LoanInterest
     const warnings: OperationWarning[] = []
     if (loan.direction === 'borrows' && interest > 0) {
       const party = (await loadRegisterParties(ctx.companyId, [loan.party_id])).get(loan.party_id)
-      const expected = roundOre(interest * OWNER_INTEREST_WITHHOLDING)
+      const expected = multiplyOre(interest, OWNER_INTEREST_WITHHOLDING)
       if (party?.kind !== 'company' && tax !== expected) {
         warnings.push(warning(
           'KU20_WITHHOLDING_EXPECTED',
