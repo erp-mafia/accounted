@@ -4685,6 +4685,8 @@
     "members_role_invoicer_note": "Invoicing sees only customers, invoices, quotes, orders and articles, and can create and send invoices. Payroll, the books, the bank and documents stay hidden.",
     "members_title": "Users",
     "members_invite_drawer_title": "Invite a user",
+    "members_employee_login_note": "An employee who only reports time, absence or expenses needs no role here.",
+    "members_employee_login_cta": "Invite from the employee's card",
     "members_count": "{count, plural, =1 {# member} other {# members}} in {companyName}",
     "members_manage_admins_only": "Only owners and admins can invite or remove members.",
     "members_manage_admins_only_owner": "Only owners and admins can invite or remove members. Ask {owner}.",

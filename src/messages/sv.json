@@ -4685,6 +4685,8 @@
     "members_role_invoicer_note": "Fakturering ser bara kunder, fakturor, offerter, order och artiklar och kan skapa och skicka fakturor. Lön, bokföring, bank och dokument syns inte.",
     "members_title": "Användare",
     "members_invite_drawer_title": "Bjud in användare",
+    "members_employee_login_note": "En anställd som bara ska rapportera tid, frånvaro eller utlägg behöver ingen roll här.",
+    "members_employee_login_cta": "Bjud in från den anställdas kort",
     "members_count": "{count, plural, =1 {# medlem} other {# medlemmar}} i {companyName}",
     "members_manage_admins_only": "Bara ägare och administratörer kan bjuda in eller ta bort medlemmar.",
     "members_manage_admins_only_owner": "Bara ägare och administratörer kan bjuda in eller ta bort medlemmar. Fråga {owner}.",
