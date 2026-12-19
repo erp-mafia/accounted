@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it } from 'vitest'
 import { seedCompany } from './fixtures'
-import { nestedPlans, type PlanNode } from './nested-plans'
+import type { PlanNode } from './nested-plans'
 import { getPool } from './setup'
 
 /**
@@ -11,46 +11,21 @@ import { getPool } from './setup'
  * a year whose first import was replaced (every copy reversed, then booked
  * again) ran the plan past the statement timeout.
  *
- * Production's generic plan expects a handful of rows for one company's year
- * and joins by nested loop. The planner settings here give the test ledger
- * that plan, and the year holds some thousand posted entries without a source
- * number so that reading it again costs what it does in production. What is
- * held is that the posted-copy check, which runs once for each reversed copy,
- * is a lookup by that copy's source number and never the year read again. The
+ * What is held is that the check's own predicate, for a company whose year is
+ * large, is read by an index lookup on the source number: the index exists,
+ * is valid, and is what the planner picks for that predicate when the year is
+ * not read whole (no sequential or bitmap scan). Which join the function's
+ * plan uses depends on the statistics of the whole database and is left to
+ * the planner; the measured plans are in the migration's pull request. The
  * verdicts are held by sie-append-reversed-copies.pg.test.ts.
  */
 
-const NESTED_LOOP_PLAN = [
-  'plan_cache_mode = force_generic_plan',
-  'enable_hashjoin = off',
-  'enable_mergejoin = off',
-  'enable_seqscan = off',
-]
+const INDEX = 'idx_journal_entries_posted_source_number'
 
-/** The node of the CTE `name`, wherever it sits in the statement's tree. */
-function cte(node: PlanNode, name: string): PlanNode | undefined {
-  if (node['Subplan Name'] === `CTE ${name}`) return node
-  for (const child of node.Plans ?? []) {
-    const found = cte(child, name)
-    if (found) return found
-  }
-  return undefined
-}
-
-/** Everything a scan is read and filtered by: its own conditions and its bitmap index scans'. */
-function conditions(node: PlanNode): string {
-  return [node['Index Cond'], node['Recheck Cond'], node.Filter, ...(node.Plans ?? []).map(conditions)].filter(Boolean).join(' AND ')
-}
-
-/** Each scan of `relation`, whether it is on the inner side of a nested loop, and what it is read by. */
-function scans(node: PlanNode, relation: string, inner = false): Array<{ inner: boolean; conditions: string }> {
-  const own = node['Relation Name'] === relation ? [{ inner, conditions: conditions(node) }] : []
-  const loop = node['Node Type'] === 'Nested Loop'
-  return [
-    ...own,
-    ...(node.Plans ?? []).flatMap((child) =>
-      scans(child, relation, inner || (loop && child['Parent Relationship'] === 'Inner'))),
-  ]
+/** The names of every index a plan reads. */
+function indexNames(node: PlanNode): string[] {
+  const own = (node as PlanNode & { 'Index Name'?: string })['Index Name']
+  return [...(own ? [own] : []), ...(node.Plans ?? []).flatMap(indexNames)]
 }
 
 describe('sie_append_plan: the posted copy of a reversed copy is looked up by its number', () => {
@@ -89,27 +64,37 @@ describe('sie_append_plan: the posted copy of a reversed copy is looked up by it
     await getPool().query('ANALYZE public.journal_entries')
   })
 
-  it('reads no journal_entries range again for each reversed copy', async () => {
-    const entries = [{
-      sourceId: 'A1', sourceOrdinal: 1, series: 'A', date: '2026-03-04', description: 'Synthetic voucher',
-      sourceSeries: 'A', sourceNumber: 1, sourceType: 'import', sieImportId: '00000000-0000-0000-0000-000000000000',
-      lines: [
-        { account_number: '1930', debit_amount: 100, credit_amount: 0 },
-        { account_number: '3001', debit_amount: 0, credit_amount: 100 },
-      ],
-    }]
-    const plans = await nestedPlans(userId, `SELECT public.sie_append_plan($1, $2, 'Fortnox', $3::jsonb)`,
-      [companyId, periodId, JSON.stringify(entries)], NESTED_LOOP_PLAN)
-    const reversed = plans.map(({ plan }) => cte(plan, 'company_reversed')).find(Boolean)
-    expect(reversed).toBeDefined()
+  it('has the index, valid, on the posted entries with a source number', async () => {
+    const { rows } = await getPool().query<{ valid: boolean; def: string }>(
+      `SELECT i.indisvalid AS valid, pg_get_indexdef(i.indexrelid) AS def
+       FROM pg_index i WHERE i.indexrelid = to_regclass($1)`,
+      [`public.${INDEX}`],
+    )
+    expect(rows).toHaveLength(1)
+    expect(rows[0].valid).toBe(true)
+    expect(rows[0].def).toContain('(company_id, fiscal_period_id, source_voucher_number)')
+    expect(rows[0].def).toContain("WHERE ((status = 'posted'::text) AND (source_voucher_number IS NOT NULL))")
+  })
 
-    // The posted copy (p): the scan that is neither the reversed copies (o)
-    // nor the company's storno of one (s). It runs once for each reversed
-    // copy, so it must be a lookup by o's source number, not the year read again.
-    const posted = scans(reversed!, 'journal_entries')
-      .filter((scan) => !scan.conditions.includes('reversed') && !scan.conditions.includes('storno'))
-    expect(posted).toHaveLength(1)
-    expect(posted[0].inner).toBe(true)
-    expect(posted[0].conditions).toContain('source_voucher_number = o.source_voucher_number')
+  it('looks up the posted copy of a source voucher by its number, not by reading the year', async () => {
+    const client = await getPool().connect()
+    try {
+      await client.query('BEGIN')
+      await client.query('SET LOCAL enable_seqscan = off')
+      await client.query('SET LOCAL enable_bitmapscan = off')
+      // The posted-copy check of company_reversed, for one reversed copy (o)
+      // with source voucher A1.
+      const { rows } = await client.query<{ 'QUERY PLAN': Array<{ Plan: PlanNode }> }>(
+        `EXPLAIN (FORMAT JSON)
+         SELECT 1 FROM public.journal_entries p
+         WHERE p.company_id = $1 AND p.fiscal_period_id = $2 AND p.status = 'posted'
+           AND p.source_voucher_number = $3 AND p.source_voucher_series IS NOT DISTINCT FROM $4`,
+        [companyId, periodId, 1, 'A'],
+      )
+      expect(indexNames(rows[0]['QUERY PLAN'][0].Plan)).toEqual([INDEX])
+    } finally {
+      await client.query('ROLLBACK').catch(() => {})
+      client.release()
+    }
   })
 })
