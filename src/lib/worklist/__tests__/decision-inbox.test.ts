@@ -3,16 +3,19 @@ import type { ToBookRow } from '@/lib/bookkeeping/to-book'
 import type { FocusKeyInput } from '@/lib/inkorg/focus'
 import {
   decisionCount,
+  fromSource,
   groupCount,
   inboxKeyAction,
   listPlaces,
   ownWorkHref,
   placeRows,
+  removableItemId,
   rowInboxItemId,
   rowKeyOfItem,
   rowKeys,
   rowsByKey,
   shownPlace,
+  sourcesOf,
   stageOf,
   withoutItems,
 } from '../decision-inbox'
@@ -268,5 +271,45 @@ describe("where a person does a proposal's work themselves", () => {
     expect(ownWorkHref({ operation_type: 'bulk_book_transactions', params: { tx_ids: [TX, TX + 'x'] } }, { back, inkorgV2Enabled: true })).toBeNull()
     expect(ownWorkHref({ operation_type: 'match_ready_supplier_payments', params: { matches: [{ transaction_id: TX }] } }, { back, inkorgV2Enabled: true })).toBeNull()
     expect(ownWorkHref({ operation_type: 'submit_vat_declaration', params: {} }, { back, inkorgV2Enabled: true })).toBeNull()
+  })
+})
+
+describe('the ways in, and taking documents out several at once', () => {
+  const doc = (id: string, place: NextStepPlace) =>
+    row(`doc:${id}`, place, { kind: 'to_book', row: toBookRow({ key: `doc:${id}`, kind: 'document', transactionId: null, inboxItemId: id }) })
+  const bankWithDoc = row('tx:t-9', 'koppla', { kind: 'to_book', row: toBookRow({ key: 'tx:t-9', transactionId: 't-9', inboxItemId: 'i-9' }) })
+  const list: NextStepList = {
+    groups: [
+      { group: 'svara', rows: [doc('i-1', 'svara'), row('q:1', 'svara', { kind: 'question', questionId: '1' })] },
+      { group: 'koppla', rows: [bankWithDoc] },
+      { group: 'bokfor', rows: [doc('i-2', 'bokfor'), row('tx:t-1', 'bokfor', { kind: 'to_book', row: toBookRow() })] },
+    ],
+    onTheWay: [row('reading:i-3', 'pa_vag', { kind: 'reading', inboxItemId: 'i-3' })],
+  }
+  const doors: Record<string, 'mailbox' | 'upload' | 'kivra'> = { 'i-1': 'mailbox', 'i-2': 'upload', 'i-3': 'mailbox', 'i-9': 'kivra' }
+  const doorOfItem = (id: string) => doors[id] ?? null
+
+  it('lists the ways in its rows came through, in the intake order, with their rows', () => {
+    expect(sourcesOf(list, doorOfItem)).toEqual([
+      { source: 'mailbox', rows: 2 },
+      { source: 'upload', rows: 1 },
+      { source: 'kivra', rows: 1 },
+    ])
+  })
+
+  it("keeps only one way in's rows, dropping the groups it empties; none keeps them all", () => {
+    const mail = fromSource(list, 'mailbox', doorOfItem)
+    expect(mail.groups.map((entry) => [entry.group, entry.rows.map((r) => r.key)])).toEqual([['svara', ['doc:i-1']]])
+    expect(mail.onTheWay.map((r) => r.key)).toEqual(['reading:i-3'])
+    // A bank row with its document found came in the document's way.
+    expect(fromSource(list, 'kivra', doorOfItem).groups.map((entry) => entry.group)).toEqual(['koppla'])
+    expect(fromSource(list, null, doorOfItem)).toBe(list)
+  })
+
+  it("picks a document's own row for removal, never a bank row, a question or a document being read", () => {
+    expect(removableItemId(doc('i-1', 'svara'))).toBe('i-1')
+    expect(removableItemId(bankWithDoc)).toBeNull()
+    expect(removableItemId(row('q:1', 'svara', { kind: 'question', questionId: '1' }))).toBeNull()
+    expect(removableItemId(row('reading:i-3', 'pa_vag', { kind: 'reading', inboxItemId: 'i-3' }))).toBeNull()
   })
 })

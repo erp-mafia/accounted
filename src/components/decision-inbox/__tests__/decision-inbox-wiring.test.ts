@@ -33,7 +33,7 @@ describe("a row opens as Inkommande opens an item", () => {
     expect(FOCUS).toContain("viewLabel={open ? groupLabel(open.place) : t('title')}")
     expect(FOCUS).toContain('keysHint={false}')
     // The keys step through the shown place's rows: "3 av 20" counts the group, not the whole list.
-    expect(PAGE).toContain('const keys = useMemo(() => placeRows(list, shown).map((row) => row.key), [list, shown])')
+    expect(PAGE).toContain('const keys = useMemo(() => placeRows(shownList, shown).map((row) => row.key), [shownList, shown])')
     expect(PAGE).toContain(') : openRow && openKey ? (')
     expect(PAGE).toContain("const DecisionFocus = dynamic(() => import('./DecisionFocus'), { ssr: false })")
   })
@@ -253,5 +253,29 @@ describe('a skattekonto event in focus', () => {
     expect(STAGES.skattekonto).toContain('<FocusDesk sheet={null}>')
     expect(STAGES.skattekonto).toContain('skatteverket\n')
     expect(STAGES.skattekonto).not.toContain('<RecordSheet')
+  })
+})
+
+describe('one inbox: what Inkommande did, in Inkorg', () => {
+  it('opens the row an Inkommande link named, once the list is read', () => {
+    expect(PAGE).toContain('const askedItem = useRef(parseItemId(searchParams.get(DECISION_INBOX_ITEM_PARAM)))')
+    expect(PAGE).toContain('const key = askedItem.current ? rowKeyOfItem(list, askedItem.current) : null')
+  })
+
+  it("lists one way in's rows, as Inkommande's door views did, through its picker", () => {
+    expect(PAGE).toContain('const shownList = useMemo(() => fromSource(list, source, doorOfItem), [list, source, doorOfItem])')
+    expect(LIST).toContain('<ContextPicker')
+    expect(LIST).toContain("triggerLabel={source ? doorName(source) : tGroups('all_sources')}")
+  })
+
+  it("removes several documents through Inkommande's own bar, and puts them back through its Borttagna", () => {
+    expect(PAGE).toContain('<RemoveSeveralBar selection={selection} selectableCount={removableIds.length} putBackIds={putBackIds}')
+    expect(PAGE).toContain('return item && offersRemoval(item) ? [item] : []')
+    expect(PAGE).toContain("{canWrite && <RemovedItemsLink className=\"mt-4\" onRestored={() => handled('document')} />}")
+    expect(LIST).toContain('<RowSelectCheckbox')
+  })
+
+  it("says over the list which mailed files were not saved, as Inkommande did", () => {
+    expect(PAGE).toContain('<UnsavedArrivalsLine')
   })
 })

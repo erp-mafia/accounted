@@ -11,32 +11,55 @@ import { TableSkeleton } from '@/components/ui/table-skeleton'
 import { useNavClickTo } from '@/components/dashboard/nav-click'
 import { PROPOSALS_READ, useNextStepRows } from '@/components/bookkeeping/use-next-step-rows'
 import type { FocusMotion } from '@/components/inkorg/InkorgFocus'
+import { RemoveSeveralBar } from '@/components/inkorg/RemoveSeveralBar'
+import { RemovedItemsLink } from '@/components/inkorg/RemovedItems'
+import { UnsavedArrivalsLine } from '@/components/inkorg/UnsavedArrivalsLine'
 import { useFocusActions } from '@/components/inkorg/use-focus-actions'
 import { SigningPromptDialog, type SigningPrompt } from '@/components/pending-operations/approval-outcome'
 import { usePublishInboxCount } from '@/components/dashboard/need-count'
 import { useCompanyOptional } from '@/contexts/CompanyContext'
 import { usePreviousSystemRowsNotice } from '@/components/transactions/PreviousSystemRowsNotice'
+import { useBulkSelection } from '@/lib/hooks/use-bulk-selection'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
+import { removalCanBePutBack } from '@/lib/documents/inbox-item-state'
 import { isEditableTarget, isOverlayBlocking } from '@/lib/hooks/detail-pager-guards'
 import { refreshWorklistBadges } from '@/lib/hooks/use-worklist-badges'
-import type { InkorgStartable } from '@/lib/inkorg/decision'
+import { offersRemoval, type InkorgStartable } from '@/lib/inkorg/decision'
+import { doorOf, mailProviderOf } from '@/lib/inkorg/items'
 import { focusAfterChange, focusKeyAction, neighbour } from '@/lib/inkorg/focus'
 import type { InkorgPaymentAccount } from '@/lib/inkorg/payment-accounts'
 import { IGNORED_ROWS_HREF } from '@/lib/transactions/history-filter'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import type { ReadyMatch } from '@/lib/transactions/ready-matches'
-import { decisionCount, inboxKeyAction, placeRows, rowKeyOfItem, rowsByKey, shownPlace, withoutItems, type DecisionStage } from '@/lib/worklist/decision-inbox'
+import {
+  decisionCount,
+  fromSource,
+  inboxKeyAction,
+  placeRows,
+  removableItemId,
+  rowKeyOfItem,
+  rowsByKey,
+  shownPlace,
+  sourcesOf,
+  withoutItems,
+  type DecisionStage,
+} from '@/lib/worklist/decision-inbox'
 import {
   DECISION_INBOX_NEXT_PARAM,
+  DECISION_INBOX_ITEM_PARAM,
   DECISION_INBOX_PATH,
   DECISION_INBOX_PLACE_PARAM,
   DECISION_INBOX_ROW_PARAM,
+  DECISION_INBOX_SOURCE_PARAM,
   decisionInboxHref,
+  parseItemId,
   parsePlace,
   parseRowKey,
+  parseSource,
   proposalReviewHref,
 } from '@/lib/worklist/decision-inbox-address'
 import { exactTransactionIds, type NextStepPlace, type NextStepRow } from '@/lib/worklist/next-step-list'
+import type { IntakeSourceId } from '@/lib/intake/sources'
 import { DecisionList, rowElementId } from './DecisionList'
 import type { RowFaceSources } from './row-face'
 import type { StageContext } from './stage-context'
@@ -141,6 +164,8 @@ function DecisionInboxInner({ documentsOnDesk, questionsEnabled, startable, owne
   const [motion, setMotion] = useState<FocusMotion>({ direction: 0, completed: false })
   // The tab the person chose (or the address named); shownPlace falls back to the first that holds rows.
   const [wantedPlace, setWantedPlace] = useState<NextStepPlace | null>(() => parsePlace(searchParams.get(DECISION_INBOX_PLACE_PARAM)))
+  // The way in the person chose to list (Inkommande's door views): none lists every row.
+  const [wantedSource, setWantedSource] = useState<IntakeSourceId | null>(() => parseSource(searchParams.get(DECISION_INBOX_SOURCE_PARAM)))
   // A filing approved here that is filed only once it is signed: the dialog outlives its row.
   const [signingPrompt, setSigningPrompt] = useState<SigningPrompt | null>(null)
 
@@ -181,16 +206,46 @@ function DecisionInboxInner({ documentsOnDesk, questionsEnabled, startable, owne
 
   // A row's way off the list reads the list again as a decision does, with the menu's counts.
   const rowActions = useRowActions({ refreshBankRows: () => handled('bank'), refreshDocuments: () => handled('task') })
+  // The connected mailbox's provider, read off the items, so a mailbox wears its name (Gmail).
+  const mailProvider = useMemo(() => mailProviderOf(toBook.inboxItems), [toBook.inboxItems])
 
   const byKey = useMemo(() => rowsByKey(list), [list])
   const openRow = openKey ? (byKey.get(openKey) ?? null) : null
+  // The ways in the rows came through, and the list as one of them shows it: a way in with no
+  // row left lists every row again.
+  const doorOfItem = useCallback((id: string) => {
+    const item = items.get(id)
+    return item ? doorOf(item) : null
+  }, [items])
+  const sources = useMemo(() => sourcesOf(list, doorOfItem), [list, doorOfItem])
+  const source = wantedSource !== null && sources.some((entry) => entry.source === wantedSource) ? wantedSource : null
+  const shownList = useMemo(() => fromSource(list, source, doorOfItem), [list, source, doorOfItem])
+  const openListed = openRow === null || rowsByKey(shownList).has(openRow.key)
   // An open row shows its own place: the keys step through its group, and back lands on its tab.
-  const shown = shownPlace(list, openRow?.place ?? wantedPlace)
-  const keys = useMemo(() => placeRows(list, shown).map((row) => row.key), [list, shown])
+  const shown = shownPlace(shownList, openRow?.place ?? wantedPlace)
+  const keys = useMemo(() => placeRows(shownList, shown).map((row) => row.key), [shownList, shown])
   useEffect(() => {
     if (openRow && openRow.place !== wantedPlace) setWantedPlace(openRow.place)
-  }, [openRow, wantedPlace])
+    // A row opened from an address that the chosen way in does not list: every row is listed again.
+    if (!openListed) setWantedSource(null)
+  }, [openRow, wantedPlace, openListed])
   const empty = list.groups.length === 0 && list.onTheWay.length === 0
+
+  // Removing several at once, as Inkommande's list does: the shown rows whose document the
+  // opened row would let a person remove. A row that leaves the tab leaves the selection.
+  const removable = useMemo(() => {
+    if (!canWrite || loading || failed) return []
+    return placeRows(shownList, shown).flatMap((row) => {
+      const id = removableItemId(row)
+      const item = id ? items.get(id) : undefined
+      return item && offersRemoval(item) ? [item] : []
+    })
+  }, [canWrite, loading, failed, shownList, shown, items])
+  const removableIds = useMemo(() => removable.map((item) => item.id), [removable])
+  const removableSet = useMemo(() => new Set(removableIds), [removableIds])
+  // The removals that can be undone: what the bar's confirm and its Ångra may promise.
+  const putBackIds = useMemo(() => new Set(removable.filter(removalCanBePutBack).map((item) => item.id)), [removable])
+  const selection = useBulkSelection(removableIds)
   // The menu's Inkorg row says what this list says (decisionCount), as the list stands.
   usePublishInboxCount(companyId, loading || failed ? null : decisionCount(list, proposalCount))
 
@@ -201,20 +256,29 @@ function DecisionInboxInner({ documentsOnDesk, questionsEnabled, startable, owne
     else url.searchParams.delete(DECISION_INBOX_ROW_PARAM)
     if (wantedPlace) url.searchParams.set(DECISION_INBOX_PLACE_PARAM, wantedPlace)
     else url.searchParams.delete(DECISION_INBOX_PLACE_PARAM)
+    if (wantedSource) url.searchParams.set(DECISION_INBOX_SOURCE_PARAM, wantedSource)
+    else url.searchParams.delete(DECISION_INBOX_SOURCE_PARAM)
     url.searchParams.delete(DECISION_INBOX_NEXT_PARAM)
+    url.searchParams.delete(DECISION_INBOX_ITEM_PARAM)
     if (url.href !== window.location.href) window.history.replaceState(null, '', url)
-  }, [openKey, wantedPlace])
+  }, [openKey, wantedPlace, wantedSource])
 
   // Once the list has loaded, the row the address asked for. Where it waits no more: the row
   // after it when the address names one (back from the booking screen, booked: the next one
   // opens, as Inkommande steps on), the proposal's or the question's own page, else the list.
   const settled = useRef(false)
   const askedNext = useRef(parseRowKey(searchParams.get(DECISION_INBOX_NEXT_PARAM)))
+  // An inbox item the address named (an Inkommande link, ?dokument=): the row it stands in opens.
+  const askedItem = useRef(parseItemId(searchParams.get(DECISION_INBOX_ITEM_PARAM)))
   useEffect(() => {
     if (loading || failed || settled.current) return
     settled.current = true
     const asked = openKey
-    if (!asked) return
+    if (!asked) {
+      const key = askedItem.current ? rowKeyOfItem(list, askedItem.current) : null
+      if (key) setOpenKey(key)
+      return
+    }
     if (byKey.has(asked)) return
     if (asked.startsWith('op:')) {
       router.replace(proposalReviewHref(asked.slice(3)))
@@ -231,7 +295,7 @@ function DecisionInboxInner({ documentsOnDesk, questionsEnabled, startable, owne
       return
     }
     setOpenKey(null)
-  }, [loading, failed, openKey, byKey, router, questionsEnabled])
+  }, [loading, failed, openKey, byKey, list, router, questionsEnabled])
 
   // A decided row leaves the list: the next one opens by itself (the one after it, else the
   // one before), arriving as a finished one leaves; with none left, back to the list.
@@ -350,6 +414,16 @@ function DecisionInboxInner({ documentsOnDesk, questionsEnabled, startable, owne
       <PageHeader title={t('title')} help={<HelpPopover>{t('help')}</HelpPopover>} />
 
       {!loading && !failed && !openRow && previousSystemNotice}
+      {/* Mailed files that were not saved, and why: the inbox's own news, over the list. */}
+      {!loading && !failed && !openRow && (
+        <UnsavedArrivalsLine
+          onOpenItem={(id) => {
+            const key = rowKeyOfItem(list, id)
+            if (key) open(key)
+          }}
+          canOpenItem={(id) => rowKeyOfItem(list, id) !== null}
+        />
+      )}
 
       {failed ? (
         <LoadError title={tGroups('load_error')} onRetry={() => void retry()} />
@@ -368,8 +442,9 @@ function DecisionInboxInner({ documentsOnDesk, questionsEnabled, startable, owne
       ) : empty || !shown ? (
         <EmptyState tone="done" title={tGroups('empty_title')} description={tGroups('empty_description')} />
       ) : (
+        <>
         <DecisionList
-          list={list}
+          list={shownList}
           shown={shown}
           onShow={(place) => {
             setWantedPlace(place)
@@ -381,7 +456,20 @@ function DecisionInboxInner({ documentsOnDesk, questionsEnabled, startable, owne
           proposalsRead={PROPOSALS_READ}
           exactCount={canWrite ? exact.length : 0}
           onPressExact={pressExact}
+          sources={sources}
+          source={source}
+          onSource={(next) => {
+            setWantedSource(next)
+            scrollContentTop()
+          }}
+          mailProvider={mailProvider}
+          selection={canWrite ? selection : undefined}
+          selectable={removableSet}
         />
+        <RemoveSeveralBar selection={selection} selectableCount={removableIds.length} putBackIds={putBackIds} onRemoved={() => handled('document')} />
+        {/* The way back for what was removed by mistake, for whoever may remove. */}
+        {canWrite && <RemovedItemsLink className="mt-4" onRestored={() => handled('document')} />}
+        </>
       )}
 
       {reviewing && (

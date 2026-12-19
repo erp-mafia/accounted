@@ -1,5 +1,6 @@
 'use client'
 
+import { useRef } from 'react'
 import Link from 'next/link'
 import { useLocale, useTranslations } from 'next-intl'
 import { Badge } from '@/components/ui/badge'
@@ -7,6 +8,9 @@ import { Button } from '@/components/ui/button'
 import { QUIET_LINK_CLASS } from '@/components/ui/dry-table'
 import { LIST_BLEED_CLASS } from '@/components/ui/dry-table-classes'
 import { SegmentedControl } from '@/components/ui/segmented-control'
+import { RowSelectCheckbox } from '@/components/ui/dry-table'
+import { ContextPicker } from '@/components/common/ContextPicker'
+import { useDoorName, type MailProvider } from '@/components/inkorg/door-icon'
 import {
   BanknotesIcon,
   BookOpenIcon,
@@ -24,7 +28,9 @@ import { toBookAmountLabel, toBookIsMoneyIn } from '@/lib/bookkeeping/to-book'
 import { shortDate } from '@/lib/inkorg/dates'
 import { OVERDUE_CHIP } from '@/lib/status-display'
 import type { NextStepList, NextStepPlace } from '@/lib/worklist/next-step-list'
-import { groupCount, listPlaces, placeRows } from '@/lib/worklist/decision-inbox'
+import { groupCount, listPlaces, placeRows, removableItemId } from '@/lib/worklist/decision-inbox'
+import type { BulkSelection } from '@/lib/hooks/use-bulk-selection'
+import type { IntakeSourceId } from '@/lib/intake/sources'
 import { cn, formatCurrency, formatDate } from '@/lib/utils'
 import { useMatchWhat } from './match-words'
 import { rowFace, sharedAsk, type RowAsk, type RowFaceSources } from './row-face'
@@ -48,6 +54,9 @@ const GROUP_ICON: Record<NextStepPlace, AppIcon> = {
  * that differs from what the group asks, the red Förfallen where it is late,
  * its amount. The press shows on the press (:active).
  */
+/** The source picker's first choice: every row, whatever way it came in. */
+const ALL_SOURCES = '__all__'
+
 const ROW_LINE_CLASS = cn(
   'flex min-h-11 w-full items-center gap-3 border-b-hairline px-2 py-2 text-left text-[13px] transition-colors duration-150',
   'hover:bg-secondary/35 active:bg-secondary/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
@@ -131,6 +140,12 @@ export function DecisionList({
   proposalsRead,
   exactCount,
   onPressExact,
+  sources,
+  source,
+  onSource,
+  mailProvider = null,
+  selection,
+  selectable,
 }: {
   list: NextStepList
   /** The place whose rows are listed (shownPlace). */
@@ -146,12 +161,27 @@ export function DecisionList({
   /** The exact matches under Koppla the press confirms; 0 hides the press (and for a viewer). */
   exactCount: number
   onPressExact: () => void
+  /** The ways in the rows came through, with their rows: the picker is left out when there are none. */
+  sources: ReadonlyArray<{ source: IntakeSourceId; rows: number }>
+  /** The way in listed; null lists every row. */
+  source: IntakeSourceId | null
+  onSource: (source: IntakeSourceId | null) => void
+  /** A connected mailbox's provider, so it wears its name. */
+  mailProvider?: MailProvider
+  /** The shown rows' bulk selection, by inbox item; left out, no row can be picked (a viewer). */
+  selection?: BulkSelection
+  /** The inbox items that may be picked for removing several at once. */
+  selectable?: ReadonlySet<string>
 }) {
   const t = useTranslations('decision_inbox')
   const tGroups = useTranslations('att_gora_list')
   const tList = useTranslations('to_book_list')
+  const tInkorg = useTranslations('inkorg')
   const groupLabel = useGroupLabel()
   const askText = useAskText()
+  const doorName = useDoorName(mailProvider)
+  // Whether shift was held on the box's press: it extends the selection over a range.
+  const shiftHeld = useRef(false)
 
   const placeCount = (place: NextStepPlace) =>
     place === 'pa_vag' ? list.onTheWay.length : groupCount(place, placeRows(list, place).length, proposalCount)
@@ -166,9 +196,33 @@ export function DecisionList({
   const renderRow = ({ row, face, ask }: (typeof faces)[number]) => {
     const title = face.title ?? (row.subject.kind === 'task' ? tGroups('hantera_row_unnamed') : tList('unnamed'))
     const Verb = GROUP_ICON[row.place]
+    const itemId = removableItemId(row)
+    const pickable = selection && itemId !== null && selectable?.has(itemId) ? itemId : null
+    const picked = pickable !== null && (selection?.selectedIds.has(pickable) ?? false)
     return (
-      <li key={row.key}>
-        <button type="button" id={rowElementId(row.key)} data-inbox-row={row.key} onClick={() => onOpen(row.key)} className={ROW_LINE_CLASS}>
+      <li key={row.key} className="group relative">
+        {/* The lists' selection checkbox: it hangs in the left margin, beside the row and never
+            inside its button, so a press on the box never opens the row. */}
+        {pickable && selection && (
+          <RowSelectCheckbox
+            checked={picked}
+            revealed={selection.selectedIds.size > 0}
+            onClick={(event) => {
+              shiftHeld.current = event.shiftKey
+            }}
+            onCheckedChange={() => selection.toggle(pickable, shiftHeld.current)}
+            aria-label={tInkorg('bulk_select_row', { name: title })}
+            // In the list's bleed: the row starts 16px in from the panel's edge, the box sits in that gutter.
+            className="absolute -left-3.5 top-1/2 -translate-y-1/2"
+          />
+        )}
+        <button
+          type="button"
+          id={rowElementId(row.key)}
+          data-inbox-row={row.key}
+          onClick={() => onOpen(row.key)}
+          className={cn(ROW_LINE_CLASS, picked && 'bg-secondary/35')}
+        >
           <span
             className={cn(
               'date-figures hidden w-[5.5rem] shrink-0 whitespace-nowrap text-xs sm:block',
@@ -214,7 +268,8 @@ export function DecisionList({
   const pressExact = shown === 'koppla' && exactCount > 0
   return (
     <div className={cn(LIST_BLEED_CLASS, 'min-w-0')}>
-      <div className="max-w-full overflow-x-auto rounded-lg px-2">
+      <div className="px-2">
+        <div className="max-w-full overflow-x-auto rounded-lg">
         <SegmentedControl<NextStepPlace>
           aria-label={tGroups('places_label')}
           className="whitespace-nowrap"
@@ -234,15 +289,34 @@ export function DecisionList({
             }
           })}
         />
+        </div>
       </div>
       <div className="flex flex-col gap-3 px-2 pb-3 pt-5 sm:flex-row sm:items-center">
         <p className="min-w-0 flex-1 text-[13px] text-muted-foreground">
           {shared && <span className="font-medium text-strong">{`${shared} `}</span>}
           {tGroups(`lead_${shown}`)}
         </p>
-        {pressExact && <Button onClick={onPressExact}>{tGroups('exact_press', { count: exactCount })}</Button>}
+        {/* Inkommande's door views, a filter over every tab, beside the one press: the rows that came in one way. */}
+        {sources.length > 0 && (
+          <ContextPicker
+            className="shrink-0"
+            ariaLabel={tInkorg('rail_mailboxes')}
+            value={source ?? ALL_SOURCES}
+            onChange={(id) => onSource(sources.find((entry) => entry.source === id)?.source ?? null)}
+            triggerLabel={source ? doorName(source) : tGroups('all_sources')}
+            items={[
+              { id: ALL_SOURCES, label: tGroups('all_sources') },
+              ...sources.map((entry) => ({ id: entry.source, label: doorName(entry.source), annotation: String(entry.rows) })),
+            ]}
+          />
+        )}
+        {pressExact && (
+          <Button size="toolbar" onClick={onPressExact}>
+            {tGroups('exact_press', { count: exactCount })}
+          </Button>
+        )}
         {!quiet && first && (
-          <Button variant={pressExact ? 'outline' : 'default'} onClick={() => onOpen(first)}>
+          <Button size="toolbar" variant={pressExact ? 'outline' : 'default'} onClick={() => onOpen(first)}>
             {tGroups('start_first')}
           </Button>
         )}

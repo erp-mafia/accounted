@@ -15,6 +15,7 @@ import { toBookRowDoor, type ToBookDoor, type ToBookRow } from '@/lib/bookkeepin
 import { inboxItemHref } from '@/lib/inkorg/flag'
 import { claimedTransactionIds } from '@/lib/pending-operations/claimed-rows'
 import { focusKeyAction, type FocusKeyInput } from '@/lib/inkorg/focus'
+import { INTAKE_SOURCE_IDS, type IntakeSourceId } from '@/lib/intake/sources'
 import type { NextStepGroup, NextStepList, NextStepPlace, NextStepRow } from './next-step-list'
 
 /**
@@ -152,6 +153,49 @@ export function withoutItems(list: NextStepList, itemIds: ReadonlySet<string>): 
     groups: list.groups.map((entry) => ({ group: entry.group, rows: entry.rows.filter(kept) })).filter((entry) => entry.rows.length > 0),
     onTheWay: list.onTheWay.filter(kept),
   }
+}
+
+/** The way in an inbox item came through (lib/inkorg/items.ts doorOf), or null for an item the list has not read. */
+export type DoorOfItem = (itemId: string) => IntakeSourceId | null
+
+/**
+ * The list with only the rows that came in through one way in (a door:
+ * Gmail, Kivra, an upload), as Inkommande's door views list them: the rows
+ * that stand for an inbox item from it. A bank row with nothing found for it,
+ * a skattekonto event, a question or a proposal came through none. Null
+ * keeps every row.
+ */
+export function fromSource(list: NextStepList, source: IntakeSourceId | null, doorOfItem: DoorOfItem): NextStepList {
+  if (source === null) return list
+  const kept = (row: NextStepRow) => {
+    const id = rowInboxItemId(row)
+    return id !== null && doorOfItem(id) === source
+  }
+  return {
+    groups: list.groups.map((entry) => ({ group: entry.group, rows: entry.rows.filter(kept) })).filter((entry) => entry.rows.length > 0),
+    onTheWay: list.onTheWay.filter(kept),
+  }
+}
+
+/** The ways in the list's rows came through, each with how many rows, in the intake order: the source picker's choices. */
+export function sourcesOf(list: NextStepList, doorOfItem: DoorOfItem): Array<{ source: IntakeSourceId; rows: number }> {
+  const counts = new Map<IntakeSourceId, number>()
+  for (const row of [...list.groups.flatMap((entry) => entry.rows), ...list.onTheWay]) {
+    const id = rowInboxItemId(row)
+    const door = id === null ? null : doorOfItem(id)
+    if (door) counts.set(door, (counts.get(door) ?? 0) + 1)
+  }
+  return INTAKE_SOURCE_IDS.filter((source) => counts.has(source)).map((source) => ({ source, rows: counts.get(source) ?? 0 }))
+}
+
+/**
+ * The inbox item a row may take out of the inbox, several at once, as
+ * Inkommande's list lets a person pick them: a document's own row. A bank
+ * row is not one, even with its document found: taking the document away
+ * would leave the bank row behind, so that is decided on the opened row.
+ */
+export function removableItemId(row: NextStepRow): string | null {
+  return row.subject.kind === 'to_book' && row.subject.row.kind === 'document' ? row.subject.row.inboxItemId : null
 }
 
 /** The key of the row an inbox item stands in, or null when none does. */
