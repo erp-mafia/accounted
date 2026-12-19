@@ -278,6 +278,7 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'PUT /api/bookkeeping/journal-entries/:id/eu-sale-buyer': covered([`PUT ${V}/journal-entries/:id/eu-sale-buyer`, 'gnubok_set_eu_sale_buyer']),
   'POST /api/bookkeeping/journal-entries/:id/no-document-required': covered([`POST ${V}/journal-entries/:id/no-document-required`, 'gnubok_mark_no_document_required'], 'the tool takes journal_entry_ids: one verifikat is a batch of one'),
   'DELETE /api/bookkeeping/journal-entries/:id/no-document-required': covered([`DELETE ${V}/journal-entries/:id/no-document-required`]),
+  'DELETE /api/bookkeeping/journal-entries/:id/opening-balance-mark': gap('P3', 'take a wrong opening balance mark off a voucher (#5524); dashboard-only, like setting it (POST /api/reconciliation/bank/mark-opening-balance)'),
   'POST /api/bookkeeping/no-doc-required/batch': covered([`POST ${V}/journal-entries/no-document-required`, 'gnubok_mark_no_document_required']),
   'POST /api/bookkeeping/no-doc-required/bulk-missing': covered([`POST ${V}/journal-entries/no-document-required/by-filter`, 'gnubok_mark_no_document_required_by_filter'], 'the same set (list_verifikat_missing_underlag) and the same mark, by period, series and dates; the search text is the dashboard only'),
   'POST /api/bookkeeping/journal-entry-lines/:lineId/retag': covered([`POST ${V}/dimensions/retag`, 'gnubok_tag_journal_lines']),
@@ -1456,5 +1457,7 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
  * and .../revoke), dashboard first like the inbox address's rotate.
  * 180 -> 181: Markera som bokförd for several selected webshop orders, a gap
  * like the single mark and the bulk booking beside it.
+ * 181 -> 182: taking a wrong opening balance mark off a verifikat (#5524), a
+ * gap like setting the mark.
  */
-export const GAP_CEILING = 181
+export const GAP_CEILING = 182

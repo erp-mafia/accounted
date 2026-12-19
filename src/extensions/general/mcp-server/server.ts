@@ -620,9 +620,11 @@ import { generateBalanceSheet } from '@/lib/reports/balance-sheet'
 import { withSIEExternalReport } from '@/lib/import/sie-period-read'
 import type { UnexplainedBriefing } from '@/lib/unexplained'
 import {
+  accountsOpeningBalanceLeavesOut,
   existingOpeningBalanceMessage,
   findExistingOpeningBalance,
   OPENING_BALANCE_EXISTS_CODE,
+  OPENING_BALANCE_LEAVES_ACCOUNTS_OUT_CODE,
 } from '@/lib/import/opening-balance/existing'
 import { assertNoOpeningBalance } from '@/lib/import/opening-balance/existing'
 import { assertStornoTarget, movedCorrectionDescription } from '@/lib/core/bookkeeping/storno-target'
@@ -29589,7 +29591,7 @@ export const tools: McpTool[] = [
           additionalProperties: { type: 'string' },
           description: 'Dimension tags {sie_dim_no: kod eller namn}, e.g. {"6":"P001"}, applied to every line not setting the key itself. Unknown values are rejected: never auto-created.',
         },
-        is_opening_balance: { type: 'boolean', description: 'Set true ONLY for a migrated ingående balans (IB). Requires every line to be a balance-sheet account (class 1/2) and entry_date = fiscal period start, else rejected. Defaults false.' },
+        is_opening_balance: { type: 'boolean', description: 'Set true ONLY for a migrated ingående balans (IB). Requires class 1/2 accounts only, entry_date = fiscal period start and every account the year opens on, else rejected. Defaults false.' },
         inbox_item_id: { type: 'string', description: 'Inbox item UUID to book directly. For a received handling this is the BFL 5 kap 6§ path: the document becomes the verifikation. On confirm the item and its document link to the new verifikat. Not in inbox? gnubok_upload_document first. Fails if already booked/converted.' },
         acknowledged_warnings: { type: 'array', items: { type: 'string' }, description: 'VOUCHER_NEEDS_CONFIRMATION codes a person confirmed.' },
         lines: {
@@ -29770,12 +29772,33 @@ export const tools: McpTool[] = [
       // a second opening-balance voucher at staging, so the agent learns the
       // year already has one before a human is asked to approve it. Advisory
       // like the period gate above; commitCreateVoucher re-checks at commit.
+      let ibYearStart = opensFiscalYear?.start
       if (args.is_opening_balance === true && fiscalPeriodId) {
         const existingIb = await findExistingOpeningBalance(supabase, companyId, fiscalPeriodId)
         if (existingIb) {
           throw Object.assign(new Error(existingOpeningBalanceMessage(existingIb)), {
             code: OPENING_BALANCE_EXISTS_CODE,
           })
+        }
+        const { data: ibYear, error: ibYearError } = await supabase
+          .from('fiscal_periods')
+          .select('period_start')
+          .eq('id', fiscalPeriodId)
+          .eq('company_id', companyId)
+          .maybeSingle()
+        if (ibYearError) throw dbError(ibYearError, 'Fiscal period')
+        ibYearStart = ibYear?.period_start
+      }
+      // The same for a voucher that is not the year's whole IB (#5524), also in
+      // a year the approval opens. Off the first day it is no IB at all: the
+      // approval refuses the date.
+      if (args.is_opening_balance === true && ibYearStart === entryDate) {
+        const leftOut = await accountsOpeningBalanceLeavesOut(supabase, companyId, entryDate, lines.map((l) => l.account_number))
+        if (leftOut.length > 0) {
+          throw codedRefusal(
+            OPENING_BALANCE_LEAVES_ACCOUNTS_OUT_CODE,
+            `${getErrorEntry(OPENING_BALANCE_LEAVES_ACCOUNTS_OUT_CODE)?.message_en ?? OPENING_BALANCE_LEAVES_ACCOUNTS_OUT_CODE} Accounts it leaves out: ${leftOut.join(', ')}.`,
+          )
         }
       }
 
