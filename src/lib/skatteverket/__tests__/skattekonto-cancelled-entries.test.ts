@@ -63,6 +63,23 @@ describe('findCancelledEntryIds', () => {
     expect(findCancelledEntryIds([original, other]).size).toBe(0)
   })
 
+  it('reads the voucher the way it is shown: a row without a series is A, a lowercase series matches', () => {
+    const legacy = entry('a177', 177, '2026-07-13', [['1630', 0, 7704], ['2940', 7704, 0]], { voucher_series: null })
+    const correction = entry('a190', 190, '2026-07-30', [['1630', 7704, 0], ['2940', 0, 7704]], {
+      description: 'Korrigering av ver.nr. A177',
+    })
+    expect(findCancelledEntryIds([legacy, correction])).toEqual(new Set(['a177', 'a190']))
+
+    // An imported text from a system without series names the bare number.
+    const imported = entry('n12', 12, '2026-07-13', [['1630', 0, 500], ['2940', 500, 0]], { voucher_series: null })
+    const importedFix = entry('n20', 20, '2026-07-30', [['1630', 500, 0], ['2940', 0, 500]], { description: 'Makulering av 12' })
+    expect(findCancelledEntryIds([imported, importedFix])).toEqual(new Set(['n12', 'n20']))
+
+    const lower = entry('b5', 5, '2026-07-13', [['1630', 0, 100], ['2940', 100, 0]], { voucher_series: 'b' })
+    const lowerFix = entry('b9', 9, '2026-07-30', [['1630', 100, 0], ['2940', 0, 100]], { description: 'Rättar B5' })
+    expect(findCancelledEntryIds([lower, lowerFix])).toEqual(new Set(['b5', 'b9']))
+  })
+
   it('flags in-app storno by its markers and pairs one to one', () => {
     const reversed = entry('orig', 1, '2026-01-10', [['1630', 0, 300], ['2710', 300, 0]], {
       status: 'reversed',

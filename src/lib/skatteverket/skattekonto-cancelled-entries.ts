@@ -6,6 +6,7 @@ import {
   type EntryLinesQuery,
 } from '@/lib/bookkeeping/entry-lines'
 import { addDaysIso } from '@/lib/dates/iso'
+import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { createLogger } from '@/lib/logger'
 import type { SkattekontoLedgerAccount } from './skattekonto-account'
 
@@ -70,11 +71,17 @@ function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
 
-/** Does `text` name the voucher (series + number, e.g. "A177") as a whole token? */
+/**
+ * Does `text` name the voucher (series + number, e.g. "A177") as a whole
+ * token? A row without a series is shown as series A (formatVoucher), so a
+ * correction typed from the screen says "A177"; an imported text from a
+ * system without series says "177". Both name it.
+ */
 function namesVoucher(text: string | null | undefined, entry: EntryForCancellation): boolean {
-  if (!text || entry.voucher_number == null) return false
-  const ref = `${entry.voucher_series ?? ''}${entry.voucher_number}`
-  return new RegExp(`(^|[^0-9A-Za-z])${escapeRegExp(ref)}($|[^0-9A-Za-z])`, 'i').test(text)
+  if (!text || !entry.voucher_number) return false
+  const refs = [formatVoucher(entry)]
+  if (!entry.voucher_series) refs.push(String(entry.voucher_number))
+  return refs.some((ref) => new RegExp(`(^|[^0-9A-Za-z])${escapeRegExp(ref)}($|[^0-9A-Za-z])`, 'i').test(text))
 }
 
 function anchored(a: EntryForCancellation, b: EntryForCancellation): boolean {
