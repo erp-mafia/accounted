@@ -86,6 +86,7 @@ const K10_VIEW = {
   not_applicable: null,
   famansforetag: { value: true, confirmed: true, top_four_votes_pct: 100 },
   owners: [{ party_id: ANNA, name: 'Anna Ek', qualified: { value: true, source: 'owner' }, result: { lines: [] } }],
+  unbooked_dividends: 0,
   unlinked_dividend_payouts: [],
 }
 

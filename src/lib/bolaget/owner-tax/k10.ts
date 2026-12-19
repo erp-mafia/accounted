@@ -10,7 +10,9 @@
  *     holder, booked or paid, with a betalningsdag in the year (the rule
  *     KU31 uses); a payout booked on 2898 in the year that no dividend in
  *     the register is linked to has no recipient, so the year names it and
- *     the PDF waits until it is linked;
+ *     the PDF waits until it is linked. It waits for a dividend of the year
+ *     still only decided too, and a payout straight from eget kapital that no
+ *     dividend names is warned about: what KU31 does with them (ku31.ts);
  *   - löneunderlag: the payroll's cash pay the year before (payroll.ts), or
  *     what the owner entered by hand; when the year has no payroll runs
  *     but salary costs in the ledger (BAS 7000-7299), or the company holds
@@ -50,7 +52,7 @@
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import { roundOre } from '@/lib/money'
 import { loadContributions } from '../capital/contributions'
-import { countedAsReceivedIn, loadDistributions, loadDividends, payoutsNotCountedAsReceived, type LedgerPayout } from '../capital/dividends'
+import { countedAsReceivedIn, equityPayoutsAwaitingRecipients, equityPayoutsSv, loadDistributions, loadDividends, payoutsNotCountedAsReceived, unbookedDividendsSv, unbookedIn, type LedgerPayout } from '../capital/dividends'
 import { deriveFamansforetag } from '../capital/famans'
 import { loadKu31Settings } from '../capital/ku31'
 import { loadRegisteredRepayments, registeredRepaymentSv } from '../capital/repayment-reporting'
@@ -150,6 +152,8 @@ export interface K10YearView {
    */
   payroll_ledger: { salary_cost: number | null; group_shares: number | null }
   owners: K10OwnerView[]
+  /** Dividends with a betalningsdag in the year that are still only decided (unbookedIn): they count 0 kr, so the K10 underlag waits for them. */
+  unbooked_dividends: number
   /** Payouts on 2898 in the year that no dividend in the register accounts for (payoutsNotCountedAsReceived): the K10 underlag waits for them. */
   unlinked_dividend_payouts: LedgerPayout[]
   /** Company holders at the start of the year: no K10 for them. */
@@ -236,7 +240,7 @@ export async function loadK10Year(ctx: OperationContext, year: number): Promise<
   const params = k10Parameters(year)
   const startDate = `${year - 1}-12-31`
   const dividendsRead = loadDividends(ctx.supabase, ctx.companyId)
-  const [register, dividends, inputs, payroll, contributions, ku31, unlinkedPayouts, repayments] = await Promise.all([
+  const [register, dividends, inputs, payroll, contributions, ku31, unlinkedPayouts, equityPayouts, repayments] = await Promise.all([
     // Who owned the shares at the start of the year, by the day each event happened (IL 57:11).
     loadShareRegisterData(ctx, startDate, { days: 'event' }),
     dividendsRead,
@@ -247,6 +251,7 @@ export async function loadK10Year(ctx: OperationContext, year: number): Promise<
     // The 2898 payouts no dividend accounts for, matched as KU31 matches them: a dividend
     // paid with a transfer to each holder is no unlinked money, one only decided is.
     dividendsRead.then((all) => payoutsNotCountedAsReceived(ctx.supabase, ctx.companyId, year, all)),
+    equityPayoutsAwaitingRecipients(ctx.supabase, ctx.companyId, year),
     // A minskning för återbetalning registered in the year: not in the underlag yet (OWNER-08).
     loadRegisteredRepayments(ctx, year),
   ])
@@ -382,6 +387,7 @@ export async function loadK10Year(ctx: OperationContext, year: number): Promise<
         : ownPayAmount > 0
           ? { value: true, source: 'pay' }
           : { value: null, source: null }
+    if (equityPayouts.length > 0) warnings.push({ code: 'K10_EQUITY_PAYOUT', message_sv: equityPayoutsSv(year, equityPayouts, 'K10-underlaget') })
     for (const r of repayments) warnings.push({ code: 'K10_REPAYMENT_NOT_INCLUDED', message_sv: registeredRepaymentSv(r) })
     if (qualified.value === null && person.shares > 0) {
       warnings.push({ code: 'K10_QUALIFIED_UNANSWERED', message_sv: `Svara om dina aktier är kvalificerade andelar (57 kap. 4 § IL): K10 gäller bara kvalificerade andelar, och underlaget kan skrivas ut när frågan är besvarad.` })
@@ -484,6 +490,7 @@ export async function loadK10Year(ctx: OperationContext, year: number): Promise<
     payroll: { year: payroll.year, total: payroll.total, runs: payroll.runs, opening_balance_amount: payroll.opening_balance_amount, employees: payroll.employees.length },
     payroll_ledger: { salary_cost: salaryCost, group_shares: groupShares },
     owners,
+    unbooked_dividends: dividends.filter((d) => unbookedIn(d, year)).length,
     unlinked_dividend_payouts: unlinkedPayouts,
     company_holders: companyHolders,
   }
@@ -509,12 +516,21 @@ export function k10OwnerPdfBlockedReason(owner: Pick<K10OwnerView, 'qualified'>)
   return null
 }
 
-/** Why the year's K10 PDF waits, in Swedish; null when it does not. */
-export function k10PdfBlockedReason(view: Pick<K10YearView, 'income_year' | 'unlinked_dividend_payouts'>): string | null {
+/** Why the year's K10 PDF and SRU file wait, in Swedish, with the code they are refused with; null when they do not. */
+export function k10PdfBlockedReason(
+  view: Pick<K10YearView, 'income_year' | 'unbooked_dividends' | 'unlinked_dividend_payouts'>,
+): { code: 'K10_DIVIDEND_UNBOOKED' | 'K10_DIVIDENDS_UNLINKED'; messageSv: string } | null {
   const payouts = view.unlinked_dividend_payouts
-  if (payouts.length === 0) return null
+  if (payouts.length === 0) {
+    if (view.unbooked_dividends === 0) return null
+    const { which, fix } = unbookedDividendsSv(view.income_year, view.unbooked_dividends)
+    return { code: 'K10_DIVIDEND_UNBOOKED', messageSv: `K10-underlaget kan inte skrivas ut än: ${which} och räknas som 0 kr. ${fix}` }
+  }
   const list = payouts.map((p) => `${p.voucher} ${p.entry_date} (${new Intl.NumberFormat('sv-SE', { maximumFractionDigits: 2 }).format(p.amount).replace(/\u00a0/g, ' ')} kr)`).join(', ')
-  return `K10-underlaget kan inte skrivas ut än: utbetalningar på 2898 under ${view.income_year} är inte kopplade till någon utdelning (${list}). Finns utdelningen redan under Kapital, bokför beslutet om det inte är bokfört och koppla verifikatet under Markera utbetald. Är den redan markerad som utbetald, kontrollera dess belopp, betalningsdag och verifikat. Finns den inte där, ange vem som fick den under Kapital, Mer, Utdelning som redan är bokförd.`
+  return {
+    code: 'K10_DIVIDENDS_UNLINKED',
+    messageSv: `K10-underlaget kan inte skrivas ut än: utbetalningar på 2898 under ${view.income_year} är inte kopplade till någon utdelning (${list}). Finns utdelningen redan under Kapital, bokför beslutet om det inte är bokfört och koppla verifikatet under Markera utbetald. Är den redan markerad som utbetald, kontrollera dess belopp, betalningsdag och verifikat. Finns den inte där, ange vem som fick den under Kapital, Mer, Utdelning som redan är bokförd.`,
+  }
 }
 
 // ── The owner's inputs ───────────────────────────────────────────────

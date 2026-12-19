@@ -561,27 +561,28 @@ export async function bookDividend(ctx: OperationContext, input: BookDividendInp
   if (!dividend) return { ok: false, code: 'DIVIDEND_NOT_FOUND' }
   if (dividend.status !== 'decided') return { ok: false, code: 'DIVIDEND_STATUS_INVALID', details: { status: dividend.status } }
 
-  let rows: DistributionRecord[] = (await loadDistributions(ctx.supabase, ctx.companyId, [dividend.id])).get(dividend.id) ?? []
-  let total = dividend.total_amount
-  let parties = new Map<string, RegisterParty>()
-  const warnings: OperationWarning[] = []
-  if (dividend.origin === 'register') {
-    const split = await splitFromRegister(ctx, {
-      recordDate: dividend.record_date,
-      decidedOn: dividend.decided_on,
-      paymentDate: dividend.payment_date,
-      shareClassIds: dividend.share_class_ids,
-      amountPerShare: dividend.amount_per_share,
-      total: dividend.amount_per_share === null ? dividend.total_amount : null,
-    })
-    if (split.rows.length === 0) return { ok: false, code: 'DIVIDEND_NO_HOLDERS' }
-    rows = split.rows
-    total = split.total
-    parties = split.parties
-    warnings.push(...split.warnings)
-  } else {
-    parties = await loadRegisterParties(ctx.companyId, rows.map((r) => r.party_id))
+  // A record from the ledger (recordLedgerDividend) saved by half: its verifikat are posted already, so booking it would post the decision twice.
+  if (dividend.origin === 'ledger') {
+    return {
+      ok: false,
+      code: 'DIVIDEND_STATUS_INVALID',
+      details: { status: dividend.status, origin: dividend.origin },
+      messageSv: 'Utdelningen finns redan i bokföringen, men uppgiften om vem som fick den sparades inte färdigt. Bokför den inte igen: avbryt den och ange mottagarna på nytt under Bolaget, Kapital, Mer, Utdelning som redan är bokförd.',
+      messageEn: 'The dividend is already in the ledger, but the record of who received it was not saved in full. Do not book it again: cancel it and record the recipients anew.',
+    }
   }
+
+  const split = await splitFromRegister(ctx, {
+    recordDate: dividend.record_date,
+    decidedOn: dividend.decided_on,
+    paymentDate: dividend.payment_date,
+    shareClassIds: dividend.share_class_ids,
+    amountPerShare: dividend.amount_per_share,
+    total: dividend.amount_per_share === null ? dividend.total_amount : null,
+  })
+  if (split.rows.length === 0) return { ok: false, code: 'DIVIDEND_NO_HOLDERS' }
+  const { rows, total, parties } = split
+  const warnings: OperationWarning[] = [...split.warnings]
 
   // Kupongskatt is not handled: a dividend that reaches a holder resident abroad is not booked here.
   const foreign = foreignRecipients(rows, parties)
@@ -622,7 +623,7 @@ export async function bookDividend(ctx: OperationContext, input: BookDividendInp
   }
 
   // The split as booked: refreshed from the register while the dividend is still decided.
-  if (dividend.origin === 'register') await replaceDistributions(ctx, dividend.id, rows)
+  await replaceDistributions(ctx, dividend.id, rows)
   // Claim the step before posting, so two approvals racing each other cannot both post.
   const booking = await ctx.supabase
     .from('dividends')
@@ -1401,6 +1402,15 @@ export function countedAsReceivedIn(dividend: Pick<DividendRow, 'status' | 'paym
 }
 
 /**
+ * Whether a dividend with its betalningsdag in an inkomstår is still only
+ * decided: not booked, or recorded from the ledger and saved by half. KU31 and
+ * K10 both have it at 0 kr, so both wait until it is booked or cancelled.
+ */
+export function unbookedIn(dividend: Pick<DividendRow, 'status' | 'payment_date'>, year: number): boolean {
+  return dividend.status === 'decided' && ku31IncomeYear(dividend.payment_date) === year
+}
+
+/**
  * Whether the ledger decided a dividend on 2898 between two days that nothing
  * has paid, beside the `known` ones: kredit on 2898 that no later payout
  * settles. A payout beyond what was decided since `from` pays an older
@@ -1471,7 +1481,7 @@ export async function payoutsNotCountedAsReceived(
   const released = unlinked.filter((p) => accounted.has(p.journal_entry_id))
   if (released.length === 0) return unlinked
 
-  if (dividends.some((d) => d.status === 'decided' && ku31IncomeYear(d.payment_date) === year)) return unlinked
+  if (dividends.some((d) => unbookedIn(d, year))) return unlinked
 
   const since = `${year - 1}-01-01`
   const booked = (d: MatchedDividend) => d.origin !== 'ledger' && (d.status === 'booked' || d.status === 'paid')
@@ -1516,6 +1526,36 @@ export async function payoutsAwaitingRecipients(
   const from = `${year}-01-01`
   const { left } = await matchLedgerPayouts(supabase, companyId, from, `${year}-12-31`, dividends)
   return left.filter((p) => p.entry_date >= from)
+}
+
+/**
+ * The payouts of a year straight from eget kapital (equityPayoutsIn) that no
+ * dividend in the register names: the ones payoutsAwaitingRecipients has, for
+ * K10, which reads its 2898 payouts through payoutsNotCountedAsReceived.
+ */
+export async function equityPayoutsAwaitingRecipients(supabase: SupabaseClient, companyId: string, year: number): Promise<LedgerPayout[]> {
+  return unlinkedEquityPayouts(supabase, companyId, `${year}-01-01`, `${year}-12-31`)
+}
+
+/**
+ * What KU31 and K10 say about dividends still only decided (unbookedIn): which
+ * they are, and the way on. One recorded from the ledger and saved by half is
+ * in the books already, so it can only be cancelled and entered again.
+ */
+export function unbookedDividendsSv(year: number, count: number): { which: string; fix: string } {
+  const one = count === 1
+  return {
+    which: `${one ? 'en utdelning' : `${count} utdelningar`} med betalningsdag ${year} står som ${one ? 'beslutad' : 'beslutade'} under Kapital`,
+    fix: `Bokför eller avbryt ${one ? 'den' : 'dem'} där. Visas bara knappen Avbryt finns utdelningen redan i bokföringen: avbryt den och ange mottagarna på nytt under Mer, Utdelning som redan är bokförd.`,
+  }
+}
+
+/** What KU31 and K10 say about such payouts, each by its verifikat. `joins` is what recording the recipients takes it into. */
+export function equityPayoutsSv(year: number, payouts: readonly LedgerPayout[], joins: string): string {
+  const list = payouts
+    .map((p) => `${p.voucher} ${p.entry_date} (${new Intl.NumberFormat('sv-SE', { maximumFractionDigits: 2 }).format(p.amount).replace(/\u00a0/g, ' ')} kr från ${p.account})`)
+    .join(', ')
+  return `${payouts.length === 1 ? 'Ett verifikat' : `${payouts.length} verifikat`} under ${year} minskar eget kapital mot en tillgång utan att någon mottagare finns i utdelningsregistret: ${list}. Är det en utdelning som inte redan finns i registret, ange vem som fick den under Bolaget, Kapital, så kommer den med i ${joins}.`
 }
 
 /**
