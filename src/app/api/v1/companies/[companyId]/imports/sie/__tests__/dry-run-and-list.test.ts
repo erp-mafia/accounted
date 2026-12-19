@@ -28,6 +28,7 @@ vi.mock('@/lib/import/sie-jobs', async (load) => ({
 }))
 vi.mock('next/server', async (load) => ({ ...await load<typeof import('next/server')>(), after: afterMock }))
 vi.mock('@/lib/import/sie-job-worker', () => ({ runSIEWorker: vi.fn() }))
+vi.mock('@/lib/vat/filing-record-store', () => ({ listVatFilings: vi.fn(async () => []) }))
 vi.mock('@/lib/import/sie-continuity', async (load) => ({
   ...await load<typeof import('@/lib/import/sie-continuity')>(), diagnoseOpeningBalanceContinuity: vi.fn(async () => null),
 }))
@@ -187,6 +188,57 @@ describe('POST /imports/sie?dry_run=true', () => {
     expect(error.code).toBe('VALIDATION_ERROR')
     expect(error.details.field).toBe('options.onExistingPeriod')
     expectNothingStarted()
+  })
+
+  describe('include=lines', () => {
+    const appendBooks = () => {
+      const mock = books()
+      mock.setTable('sie_imports', (calls: Array<{ method: string; args: unknown[] }>) =>
+        calls.some((c) => c.method === 'eq' && c.args[0] === 'file_hash') ? { data: [] } : { data: { id: 'base-import' } })
+      mock.setTable('chart_of_accounts', { data: [{ id: 'acc-1930', account_number: '1930' }, { id: 'acc-3001', account_number: '3001' }] })
+      mock.setTable('voucher_sequences', { data: [] })
+      mock.setTable('rpc:sie_append_plan', { data: [{ sourceOrdinal: 0, verdict: 'new', entryId: null, voucher: null }] })
+      return mock
+    }
+    const APPEND = { onExistingPeriod: 'append' }
+
+    it('answers the lines each voucher would be booked with', async () => {
+      appendBooks()
+      const res = await submit('?dry_run=true&include=lines', APPEND)
+      expect(res.status).toBe(200)
+      const { append } = (await res.json()).data.preview
+      expect(append.vouchers[0]).toMatchObject({
+        source_voucher: 'A1', would_add: true,
+        lines: [
+          { account_number: '1930', debit_amount: 100, credit_amount: 0, line_description: null, dimensions: {} },
+          { account_number: '3001', debit_amount: 0, credit_amount: 100, line_description: null, dimensions: {} },
+        ],
+      })
+      expect(append.lines_truncated).toBe(false)
+      expectNothingStarted()
+    })
+
+    it('answers no lines without it', async () => {
+      appendBooks()
+      const { append } = (await (await submit('?dry_run=true', APPEND)).json()).data.preview
+      expect(append.vouchers).toHaveLength(1)
+      expect(append.vouchers[0]).not.toHaveProperty('lines')
+      expect(append).not.toHaveProperty('lines_truncated')
+    })
+
+    it('refuses any other value', async () => {
+      const res = await submit('?dry_run=true&include=line')
+      expect(res.status).toBe(400)
+      expect((await res.json()).error.code).toBe('VALIDATION_ERROR')
+      expectNothingStarted()
+    })
+
+    // The documented commit is the same request without dry_run.
+    it('leaves the import itself as it is', async () => {
+      expect((await submit('?include=lines', APPEND)).status).toBe(202)
+      expect(submitSIEJobMock).toHaveBeenCalledTimes(1)
+      expect(JSON.stringify(submitSIEJobMock.mock.calls[0][5])).not.toContain('includeLines')
+    })
   })
 
   it('rejects unknown options as the import does', async () => {

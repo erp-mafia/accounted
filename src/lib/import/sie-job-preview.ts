@@ -1,9 +1,10 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { resolvePeriodLockForDate } from '@/lib/core/bookkeeping/period-status'
 import { checkSIEImportAdmission } from './sie-admission'
-import type { SIEAppendPlan } from './sie-append'
+import type { SIEAppendOptions, SIEAppendPlan, SIEAppendVoucher } from './sie-append'
 import { formatSieArtifactWarning, scanSieForCp1252Artifacts } from './sie-artifact-scan'
 import { continuityWarnings, diagnoseOpeningBalanceContinuity } from './sie-continuity'
+import { collectSIEDimensionUsage } from './sie-dimensions'
 import { generateImportPreview } from './sie-import'
 import {
   checkSIEJob, offerMigrationRestart, sieAdmissionRefusalError, sieFileAlreadyImportedError, SIEJobValidationError,
@@ -38,6 +39,17 @@ export interface SIEJobPreview {
   append: SIEAppendPreview | null
 }
 
+/** One line as the import would book it, in SEK, named as GET /journal-entries names a booked one. */
+export interface SIEAppendPreviewLine {
+  /** After the account mapping. */
+  account_number: string
+  debit_amount: number
+  credit_amount: number
+  line_description: string | null
+  /** SIE dimension tags, { "<dim_no>": "<code>" }: "1" kostnadsställe, "6" projekt. */
+  dimensions: Record<string, string>
+}
+
 export interface SIEAppendPreview {
   base_import_id: string | null
   counts: { total: number; already_booked: number; possible_duplicates: number; to_add: number }
@@ -51,12 +63,44 @@ export interface SIEAppendPreview {
     verdict: 'new' | 'possible_duplicate'
     would_add: boolean
     matched_voucher: string | null
+    /** Only when the lines are asked for; null when they did not fit (lines_truncated). */
+    lines?: SIEAppendPreviewLine[] | null
   }>
   vouchers_truncated: boolean
+  /** Only when the lines are asked for: a voucher's lines did not fit the answer. */
+  lines_truncated?: boolean
   series: Array<{ source: string; target: string; exists: boolean; vouchers: number }>
 }
 
-function appendPreview(plan: SIEAppendPlan, options: SIEJobOptions): SIEAppendPreview {
+/**
+ * What the preview with lines may take, and the lines of it, in bytes. The
+ * hosted platform refuses a response over 4.5 MB without an error envelope.
+ * One voucher may hold 20 000 lines, and a voucher's text has no length limit.
+ */
+const PREVIEW_BYTES = 4_000_000
+const PREVIEW_LINES_BYTES = 3_000_000
+
+/** Each voucher's lines, all of them or null, until the budget is spent. */
+function previewLines(vouchers: SIEAppendVoucher[], budget: number): Map<SIEAppendVoucher, SIEAppendPreviewLine[] | null> {
+  let left = budget
+  return new Map(vouchers.map((voucher) => {
+    const lines = (voucher.lines ?? []).map((line): SIEAppendPreviewLine => ({
+      account_number: line.account_number,
+      debit_amount: line.debit_amount,
+      credit_amount: line.credit_amount,
+      line_description: line.line_description,
+      dimensions: line.dimensions,
+    }))
+    const bytes = Buffer.byteLength(JSON.stringify(lines), 'utf8')
+    if (bytes > left) return [voucher, null]
+    left -= bytes
+    return [voucher, lines]
+  }))
+}
+
+/** `linesBudget` is what the vouchers' lines may take, in bytes; null leaves them out. */
+function appendPreview(plan: SIEAppendPlan, options: SIEJobOptions, linesBudget: number | null): SIEAppendPreview {
+  const lines = linesBudget === null ? null : previewLines(plan.vouchers, linesBudget)
   return {
     base_import_id: plan.baseImportId,
     counts: {
@@ -75,9 +119,11 @@ function appendPreview(plan: SIEAppendPlan, options: SIEJobOptions): SIEAppendPr
           verdict: voucher.verdict,
           would_add: voucher.verdict === 'new' || options.includePossibleDuplicates === true,
           matched_voucher: voucher.matchedVoucher,
+          ...(lines ? { lines: lines.get(voucher) ?? null } : {}),
         }]
       : []),
     vouchers_truncated: plan.vouchersTruncated,
+    ...(lines ? { lines_truncated: [...lines.values()].includes(null) } : {}),
     series: plan.series,
   }
 }
@@ -110,6 +156,14 @@ async function hasImportOfFile(supabase: SupabaseClient, companyId: string, peri
   return (data ?? []).length > 0
 }
 
+/** The codes the job refuses when it registers the file's dimensions, before it books anything. */
+function dimensionCodeWarnings({ parsed }: CheckedSIEJob): string[] {
+  const { invalidCodes } = collectSIEDimensionUsage(parsed)
+  if (!invalidCodes.size) return []
+  return [`Filen har dimensionskoder som importen inte tar emot: ${[...invalidCodes].slice(0, 5).join(', ')}. ` +
+    'En kod får ha högst 40 tecken och inte innehålla ", { eller }. Rätta filen före importen, annars stoppas den.']
+}
+
 /** Swedish, as the MCP preflight words them. */
 async function previewWarnings(
   supabase: SupabaseClient, companyId: string, checked: CheckedSIEJob, fiscalYear: { start: string; end: string },
@@ -123,6 +177,7 @@ async function previewWarnings(
     ...(artifacts.flagged ? [formatSieArtifactWarning(artifacts)] : []),
     ...(continuity ? continuityWarnings(continuity, fiscalYear) : []),
     ...(remapped.length > 0 ? [remappedSIEAccountsText(remapped)] : []),
+    ...dimensionCodeWarnings(checked),
     ...(appendPlan ? appendPlan.warnings : await lockDateWarnings(supabase, companyId, checked)),
   ]
 }
@@ -136,11 +191,15 @@ async function previewWarnings(
  * starts under. State can change before the import, which decides again.
  * A replacement is not previewed: it also undoes the year's import, and the
  * refusals of that undo are the database's.
+ *
+ * `shown.includeLines` adds each listed append voucher's lines. They are the
+ * prepared entries the job writes, not a second reading of the file.
  */
 export async function previewSIEJob(
   supabase: SupabaseClient, companyId: string, content: string, mappings: AccountMapping[], options: SIEJobOptions,
+  shown: Pick<SIEAppendOptions, 'includeLines'> = {},
 ): Promise<SIEJobPreview> {
-  const checked = await checkSIEJob(supabase, companyId, content, mappings, options)
+  const checked = await checkSIEJob(supabase, companyId, content, mappings, options, shown)
   const { parsed, orgCheck, appendPlan } = checked
   // checkSIEJob refuses a file without a resolvable year.
   const fiscalYear = { start: parsed.stats.fiscalYearStart!, end: parsed.stats.fiscalYearEnd! }
@@ -162,7 +221,7 @@ export async function previewSIEJob(
 
   const summary = generateImportPreview(parsed, checked.mappings)
   const validation = validateSIEFile(parsed, { importOpeningBalances: checked.options.importOpeningBalances })
-  return {
+  const preview: SIEJobPreview = {
     mode: appendPlan ? 'append' : 'import',
     file: {
       filename: checked.options.filename,
@@ -183,6 +242,9 @@ export async function previewSIEJob(
       errors: validation.errors,
       warnings: [...validation.warnings, ...(await previewWarnings(supabase, companyId, checked, fiscalYear))],
     },
-    append: appendPlan ? appendPreview(appendPlan, checked.options) : null,
+    append: appendPlan ? appendPreview(appendPlan, checked.options, null) : null,
   }
+  if (!appendPlan || !shown.includeLines) return preview
+  const left = PREVIEW_BYTES - Buffer.byteLength(JSON.stringify(preview), 'utf8')
+  return { ...preview, append: appendPreview(appendPlan, checked.options, Math.min(PREVIEW_LINES_BYTES, left)) }
 }
