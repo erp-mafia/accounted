@@ -89,6 +89,10 @@ export default function CustomerForm({
     valid: boolean
     name?: string
   } | null>(null)
+  // Peppol-id "Sök": the org number looked up as 0007:<orgnr> through the
+  // instance's access point; the answer says whether it receives e-fakturor.
+  const [isLookingUpPeppol, setIsLookingUpPeppol] = useState(false)
+  const [peppolLookup, setPeppolLookup] = useState<{ reachable: boolean; peppolId: string; orgNumber: string } | null>(null)
 
   const schema = useMemo(() => z.object({
     name: z.string().min(1, t('name_required')),
@@ -318,6 +322,46 @@ export default function CustomerForm({
   // Tjänster utomlands (ML 6 kap. 58-59 §§): asked only of a private person
   // living outside the EU, the one card that can carry it.
   const showServicesAbroad = canHoldServicesSuppliedAbroad(customerType, countryValue)
+
+  const handleLookupPeppol = async () => {
+    if (!orgNumber?.trim()) return
+
+    setIsLookingUpPeppol(true)
+    setPeppolLookup(null)
+
+    try {
+      const response = await fetch('/api/customers/peppol-lookup', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ org_number: orgNumber }),
+      })
+      const result = await response.json().catch(() => null) as
+        | { data?: { reachable: boolean; peppol_id: string } }
+        | null
+
+      if (!response.ok || !result?.data) {
+        toast({
+          title: t('peppol_lookup_failed_title'),
+          description: getErrorMessage(result, { statusCode: response.status }),
+          variant: 'destructive',
+        })
+        return
+      }
+
+      setPeppolLookup({ reachable: result.data.reachable, peppolId: result.data.peppol_id, orgNumber })
+      if (result.data.reachable) {
+        setValue('peppol_id', result.data.peppol_id, { shouldDirty: true, shouldValidate: true })
+      }
+    } catch (error) {
+      toast({
+        title: t('peppol_lookup_failed_title'),
+        description: getErrorMessage(error),
+        variant: 'destructive',
+      })
+    } finally {
+      setIsLookingUpPeppol(false)
+    }
+  }
 
   const handleValidateVat = async () => {
     if (!vatNumber) return
@@ -834,14 +878,35 @@ export default function CustomerForm({
       {showPeppolId && (
         <div className="space-y-2">
           <Label htmlFor="peppol_id" optional>{t('peppol_id_label')}</Label>
-          <Input
-            id="peppol_id"
-            autoComplete="off"
-            spellCheck={false}
-            {...register('peppol_id')}
-          />
+          <div className="flex gap-2">
+            <Input
+              id="peppol_id"
+              autoComplete="off"
+              spellCheck={false}
+              {...register('peppol_id')}
+              className="flex-1"
+            />
+            {canWrite && (
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => void handleLookupPeppol()}
+                disabled={!orgNumber?.trim()}
+                loading={isLookingUpPeppol}
+                title={orgNumber?.trim() ? undefined : t('peppol_lookup_needs_org_number')}
+              >
+                {t('peppol_lookup')}
+              </Button>
+            )}
+          </div>
           {errors.peppol_id ? (
             <p className="text-sm text-destructive">{errors.peppol_id.message}</p>
+          ) : peppolLookup && peppolLookup.orgNumber === orgNumber ? (
+            <p className={peppolLookup.reachable ? 'text-xs text-success' : 'text-xs text-muted-foreground'}>
+              {peppolLookup.reachable
+                ? t('peppol_lookup_found', { peppolId: peppolLookup.peppolId })
+                : t('peppol_lookup_not_found', { peppolId: peppolLookup.peppolId })}
+            </p>
           ) : (
             <p className="text-xs text-muted-foreground">{t('peppol_id_hint')}</p>
           )}
