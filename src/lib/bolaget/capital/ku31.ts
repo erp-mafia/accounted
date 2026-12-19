@@ -54,6 +54,7 @@ import type { RegisterParty } from '../types'
 import { DIVIDEND_LIABILITY_ACCOUNT } from './types'
 import { loadDistributions, loadDividends, payoutsAwaitingRecipients, type DividendRow, type LedgerPayout } from './dividends'
 import { deriveFamansforetag, type FamansDerivation } from './famans'
+import { ku31IncomeYear } from './filing-year'
 import { isForeignHolder } from './foreign-holders'
 import { ku31Statements, type KuStatementsPdfData } from './ku-statements'
 import { loadKuBorttag, loadKuWithdrawals, recordKuFile, type KuCarried, type KuWithdrawal } from './ku-file-identifiers'
@@ -124,7 +125,7 @@ export interface Ku31Status {
 }
 
 function yearOf(d: DividendRow): number {
-  return Number(d.payment_date.slice(0, 4))
+  return ku31IncomeYear(d.payment_date)
 }
 
 /** KU31_EQUITY_PAYOUT: the year's payouts straight from eget kapital that no dividend names, each by its verifikat. */
