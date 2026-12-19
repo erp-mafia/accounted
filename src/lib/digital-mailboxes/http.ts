@@ -120,6 +120,7 @@ async function readJson(res: Response): Promise<unknown> {
   try {
     return JSON.parse(text)
   } catch {
+    // Not JSON: no body to read a reason from. The status still decides.
     return null
   }
 }
@@ -187,7 +188,7 @@ export async function providerDownload(
     throw new DigitalMailboxApiError(provider, 'network', `${description}: ${reason}`)
   }
   if (!res.ok) {
-    await res.body?.cancel().catch(() => undefined)
+    await res.body?.cancel().catch(() => undefined) // freeing the socket only: the throw below reports the status
     throw new DigitalMailboxApiError(provider, errorKindForStatus(res.status), `${description} answered ${res.status}`, res.status)
   }
   return { bytes: await res.arrayBuffer(), contentType: res.headers.get('content-type') }

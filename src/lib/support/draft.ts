@@ -22,6 +22,7 @@ function storage(): Storage | null {
     if (typeof window === 'undefined') return null
     return window.sessionStorage
   } catch {
+    // Storage unavailable: the draft lives as long as the dialog (header).
     return null
   }
 }
@@ -32,6 +33,7 @@ export function readSupportDraft(): string {
   try {
     return store.getItem(SUPPORT_DRAFT_KEY) ?? ''
   } catch {
+    // Storage unavailable: no stored draft (header).
     return ''
   }
 }

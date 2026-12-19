@@ -251,6 +251,7 @@ function requestOrigin(request: Request): string {
     }
     return candidate.origin
   } catch {
+    // A Host header that is not a host: the URL's own origin, as just above.
     return url.origin
   }
 }
@@ -486,7 +487,13 @@ export const arcimMigrationExtension: Extension = {
           // connections list can answer "did everything come in?" after a
           // reload (crm#1410). Display only: a failed read shows nothing.
           const latestDocumentRun = ctx.settings
-            ? await readDocumentImportRun(ctx.settings).catch(() => null)
+            ? await readDocumentImportRun(ctx.settings).catch((error: unknown) => {
+              moduleLog.warn('document import run unavailable', {
+                companyId,
+                error: error instanceof Error ? error.message : String(error),
+              })
+              return null
+            })
             : null
           // Whether the server picks a silent run up again reads the same
           // facts its worker does: the run's connection and the latest ledger

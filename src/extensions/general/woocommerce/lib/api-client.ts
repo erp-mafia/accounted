@@ -160,6 +160,7 @@ export function normalizeStoreUrl(input: string): string | null {
   try {
     url = new URL(withScheme)
   } catch {
+    // Not a URL: invalid, null as the docstring says.
     return null
   }
   if (url.protocol !== 'https:') return null

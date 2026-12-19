@@ -257,6 +257,7 @@ export function builtInOnwardOrigins(uri: string): readonly string[] {
   try {
     return BUILT_IN_ONWARD_ORIGINS[new URL(uri).origin] ?? []
   } catch {
+    // No onward origin is named: form-action stays as narrow as it is.
     return []
   }
 }
@@ -374,6 +375,7 @@ export async function resolveRedirectUri(
   try {
     client = supabase ?? createServiceClientNoCookies()
   } catch {
+    // Fails closed, as the comment above says: no client, no allowed URI.
     return { allowed: false }
   }
 

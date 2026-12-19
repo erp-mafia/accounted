@@ -294,7 +294,7 @@ async function withTimeout<T>(work: Promise<T>, timeoutMs: number | undefined): 
   if (!timeoutMs) return work
   // If the timeout wins, the fetches keep running: a late rejection must
   // not surface as an unhandledRejection, which ends a Node 22 process.
-  work.catch(() => {})
+  work.catch(() => {}) // see above: the race below still answers its rejection
   let handle: ReturnType<typeof setTimeout> | undefined
   const timeout = new Promise<never>((_, reject) => {
     handle = setTimeout(() => reject(new Error(INITIAL_SYNC_TIMEOUT)), timeoutMs)

@@ -99,6 +99,8 @@ export async function keptPreview(service: SupabaseClient, doc: { id: string; co
     if (error || !data) return null
     return Buffer.from(await data.arrayBuffer())
   } catch {
+    // Never throws, as the docstring says: without the kept preview the
+    // reader decodes the original itself.
     return null
   }
 }

@@ -158,6 +158,7 @@ export async function loadReferenceById(
       try {
         body = await readFile(join(process.cwd(), row.body_path), 'utf8')
       } catch {
+        // Dev only: no file, no reference, as when the row has no body.
         return null
       }
     }

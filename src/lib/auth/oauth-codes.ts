@@ -78,6 +78,8 @@ export function decryptAuthCode(code: string): AuthCodePayload | null {
 
     return payload
   } catch {
+    // Fails closed: a code that does not open (tampered, another key, not
+    // ours) is no code, and /token refuses it as invalid_grant.
     return null
   }
 }

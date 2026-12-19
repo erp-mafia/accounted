@@ -199,6 +199,7 @@ function base64UrlToBytes(value: string): Uint8Array<ArrayBuffer> | null {
     }
     return bytes
   } catch {
+    // Not base64url: the cookie does not verify (fails closed).
     return null
   }
 }
@@ -273,6 +274,7 @@ export async function verifyBankIdFlow(
     )
     if (!valid) return null
   } catch {
+    // Fails closed: a cookie that cannot be verified is no flow.
     return null
   }
 
@@ -283,6 +285,7 @@ export async function verifyBankIdFlow(
   try {
     parsed = JSON.parse(new TextDecoder().decode(decoded))
   } catch {
+    // Signed but not JSON: no flow (fails closed).
     return null
   }
 
@@ -389,6 +392,7 @@ export async function readBankIdFlow(
     try {
       values.push(decodeURIComponent(raw))
     } catch {
+      // No flow, as the comment above says (fails closed).
       return null
     }
   }

@@ -66,6 +66,8 @@ export async function fetchActiveSendingProviders(fetchImpl: FetchLike = fetch):
     if (!response.ok) return []
     return activeSendingProviders(await response.json())
   } catch {
+    // Never throws, as the docstring says: no mailbox channel is offered and
+    // email stays the channel, so nothing is sent where it would be refused.
     return []
   }
 }

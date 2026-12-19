@@ -155,7 +155,7 @@ export class TokenBucketRateLimiter {
     bucket.lastUsed = Date.now();
     const turn = bucket.queue.then(() => this.acquireLocalInOrder(bucket));
     // Keep the chain alive when a waiting invocation exhausts its budget.
-    bucket.queue = turn.catch(() => undefined);
+    bucket.queue = turn.catch(() => undefined); // the caller gets `turn` itself and its rejection
     return waitForExecutionTurn(turn);
   }
 

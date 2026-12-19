@@ -1002,7 +1002,10 @@ export async function startBankFeedConsent(ctx: OperationContext, input: StartIn
     .single()
   if (insertError || !inserted) {
     // Nothing points at the consent: end it rather than leave it signable.
-    await connect.revokeConsent(ctx.companyId, { party: party.party, consentId: created.consentId }).catch(() => {})
+    await connect.revokeConsent(ctx.companyId, { party: party.party, consentId: created.consentId }).catch((revokeError: unknown) => {
+      // The consent lapses at the bank unsigned; the attempt already answers as failed.
+      ctx.log.warn('open payments consent of an attempt not stored was not ended', { message: revokeError instanceof Error ? revokeError.message : String(revokeError) })
+    })
     return { ok: false, code: 'INTERNAL_ERROR', error: insertError ?? new Error('Bank connection attempt not stored') }
   }
   // The bank accepted the consent with this PSU-ID: every later call to it sends the same one.
@@ -1129,7 +1132,12 @@ async function accountChoices(ctx: OperationContext, accounts: readonly BankFeed
       const resolved = await resolvePsd2LedgerAccount(ctx.supabase, ctx.companyId, ctx.userId, {
         iban: account.iban ?? null, bban: account.bban ?? null, currency: account.currency, accountName: account.name ?? null,
         consent, exclude: used, prepareOnly: true,
-      }).catch(() => null)
+      }).catch((error: unknown) => {
+        // Only the suggestion shown next to the account: none is shown, and
+        // the ledger account is resolved again when the selection is saved.
+        ctx.log.warn('ledger account suggestion for a bank account not read', { message: error instanceof Error ? error.message : String(error) })
+        return null
+      })
       suggested = resolved?.ledgerAccount ?? null
       if (resolved?.source === 'iban') existing = resolved.ledgerAccount
     }
@@ -1662,13 +1670,20 @@ async function saveSelection(
     companyId: ctx.companyId, userId: ctx.userId, connectionId: connection.id, log: ctx.log,
     trigger: 'initial', signer: options.signer, now: options.now,
   })
-  sync.catch(() => {})
+  // Only stops an unhandled rejection: the race below and keepAlive's own
+  // handler (the select routes log it) take the failure.
+  sync.catch(() => {}) // handled by the race and keepAlive
   const waitMs = options.keepAlive ? INITIAL_SYNC_ANSWER_MS : INITIAL_SYNC_WAIT_MS
   let timer: ReturnType<typeof setTimeout> | undefined
   const result = await Promise.race([
     sync,
     new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), waitMs) }),
-  ]).catch(() => null)
+  ]).catch((error: unknown) => {
+    // The import threw before the wait was up: the answer says it is pending
+    // (sync_pending) and the cron reads what did not land.
+    ctx.log.warn('initial open payments import failed; the cron reads again', { connectionId: connection.id, message: error instanceof Error ? error.message : String(error) })
+    return null
+  })
   if (timer) clearTimeout(timer)
   if (!result) options.keepAlive?.(sync)
   const synced = await loadRow(ctx, row.id)
@@ -2133,7 +2148,13 @@ export async function prepareConsentEnds(userId: string, log: OperationContext['
   if (rows.length === 0) return null
   const contextOf = (row: ErasedRow): OperationContext => ({ supabase, companyId: row.company_id, userId, log })
   // A party that cannot be read now is built at the end instead, without the number.
-  const held = await mapWithConcurrency(rows, CONSENT_END_CONCURRENCY, async (row) => ({ row, party: await partyFor(contextOf(row), row, UNATTENDED_SIGNER, false).catch(() => undefined) }))
+  const held = await mapWithConcurrency(rows, CONSENT_END_CONCURRENCY, async (row) => ({
+    row,
+    party: await partyFor(contextOf(row), row, UNATTENDED_SIGNER, false).catch((error: unknown) => {
+      log.warn('consent end: the party was not read now; it is built at the end without the number', { connectionId: row.id, message: error instanceof Error ? error.message : String(error) })
+      return undefined
+    }),
+  }))
   return async () => {
     const removed = held.map(({ row, party }) => ({ row: asRemoved(row), party }))
     await mapWithConcurrency(removed, CONSENT_END_CONCURRENCY, ({ row }) => nameUnendedConsents(contextOf(row), row, new Set(consentsOf(row))))
