@@ -38,7 +38,7 @@
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { roundOre, sumOre } from '@/lib/money'
+import { multiplyDivideOre, roundOre, sumOre } from '@/lib/money'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import type { CalculationStep } from './calculation-engine'
 import { isCalculatedLine } from './calculated-line-items'
@@ -327,7 +327,7 @@ export function procentregelnDayValue(input: {
     rate,
     earnedDays,
     payslips: counted.length,
-    perDay: roundOre((rate * base) / earnedDays),
+    perDay: multiplyDivideOre(rate, base, earnedDays),
   }
 }
 

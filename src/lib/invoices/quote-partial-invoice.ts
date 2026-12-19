@@ -1,5 +1,5 @@
 import { computeLineVat } from '@/lib/bookkeeping/invoice-line-amounts'
-import { ORE_TOLERANCE, roundOre, sumOre } from '@/lib/money'
+import { multiplyDivideOre, ORE_TOLERANCE, roundOre, sumOre } from '@/lib/money'
 import { formatPdfAmount, formatPdfCurrency, type PdfLang } from '@/lib/invoices/pdf/format'
 import { quoteInvoicingProgress, type QuoteInvoicingProgress } from './quote-status'
 
@@ -101,7 +101,7 @@ export function resolveQuotePart(
 
   const requested =
     part.percent !== undefined
-      ? roundOre((progress.quoteSubtotal * part.percent) / 100)
+      ? multiplyDivideOre(progress.quoteSubtotal, part.percent, 100)
       : roundOre(part.amount)
   const slack = ORE_TOLERANCE * (progress.invoiceCount + 1) + 1e-9
   if (progress.remaining > 0 && Math.abs(requested - progress.remaining) <= slack) {
@@ -164,7 +164,7 @@ export function splitByWeight(amount: number, weights: readonly number[]): numbe
   const shares =
     total === 0
       ? weights.map(() => 0)
-      : weights.map((weight) => roundOre((amount * weight) / total))
+      : weights.map((weight) => multiplyDivideOre(amount, weight, total))
   shares[heaviest] = roundOre(shares[heaviest] + roundOre(amount - sumOre(shares)))
   return shares
 }

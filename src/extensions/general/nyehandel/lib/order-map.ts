@@ -1,7 +1,7 @@
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { formatOrgNumberDisplay, isLegalPersonOrgNumber } from '@/lib/invariants/org-number'
 import { compactVatNumber } from '@/lib/invariants/vat-number'
-import { roundOre, sumOre } from '@/lib/money'
+import { multiplyDivideOre, roundOre, sumOre } from '@/lib/money'
 import { parseVatNumber, validateVatFormat } from '@/lib/vat/vies-client'
 import { WEBSHOP_ORDER_CANCELLED_STATUS } from '@/lib/webshop-orders/booking-status'
 import { taxedCountryOf } from '@/lib/webshop-orders/country-routing'
@@ -230,7 +230,7 @@ function refundRow(
   // Without a split the refund still carries its share of the order's VAT, so
   // the person choosing the rates sees that there is VAT to take back (the
   // Shopify feed does the same).
-  const tax = breakdown ? sumOre(breakdown.map((bucket) => bucket.tax)) : roundOre((read.vat * total) / read.total)
+  const tax = breakdown ? sumOre(breakdown.map((bucket) => bucket.tax)) : multiplyDivideOre(read.vat, total, read.total)
   return {
     row: {
       ...shared,

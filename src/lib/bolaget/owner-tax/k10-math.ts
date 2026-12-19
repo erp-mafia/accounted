@@ -230,7 +230,7 @@ export function computeK10(input: K10Input): K10Result {
 
   const dividend = roundOre(Math.max(0, input.dividend.amount))
   const within = Math.min(dividend, total)
-  const capitalTaxable = roundOre((within * 2) / 3)
+  const capitalTaxable = multiplyDivideOre(within, 2, 3)
   const above = roundOre(dividend - within)
   const ceiling = serviceCeiling(p)
   const service = Math.min(above, ceiling)

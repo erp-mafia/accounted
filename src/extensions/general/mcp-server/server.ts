@@ -112,7 +112,7 @@ import {
   type SaleFirstInvoice,
 } from '@/lib/invoices/sale-first'
 import { planRegistrationBeforeSettlement } from '@/lib/supplier-invoices/registration-first'
-import { ORE_ROUNDING_SETTLEMENT_MAX, roundOre, sumOre } from '@/lib/money'
+import { multiplyDivideOre, ORE_ROUNDING_SETTLEMENT_MAX, roundOre, sumOre } from '@/lib/money'
 import { grossVat, netVat } from '@/lib/bookkeeping/gross-split'
 import { invoiceDueDate, todayIsoStockholm } from '@/lib/dates/iso'
 import { currentAppVersion } from '@/lib/reports/app-version'
@@ -21224,7 +21224,7 @@ export const tools: McpTool[] = [
           unit: (li.unit as string) ?? 'st',
           unit_price: foreignVat === 0 || lineTotal === 0
             ? unitPrice
-            : roundOre(unitPrice * (pricedLineTotal / lineTotal)),
+            : multiplyDivideOre(unitPrice, pricedLineTotal, lineTotal),
           line_total: pricedLineTotal,
           account_number: accountNumber,
           vat_rate: vatRate,

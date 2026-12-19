@@ -1,4 +1,4 @@
-import { roundOre } from '@/lib/money'
+import { multiplyDivideOre, roundOre } from '@/lib/money'
 import { grossVat } from '@/lib/bookkeeping/gross-split'
 
 /**
@@ -113,7 +113,7 @@ export function readSupplierInvoiceLinesAsGross<T extends GrossReadableLine>(
     const lineTotal = roundOre(amount - vat)
     const unitPrice = line.line_total === 0
       ? line.unit_price
-      : roundOre(line.unit_price * (lineTotal / line.line_total))
+      : multiplyDivideOre(line.unit_price, lineTotal, line.line_total)
     return { ...line, line_total: lineTotal, unit_price: unitPrice, vat_amount: vat }
   })
   return { lines: read, grossSum, vatSum }

@@ -20,7 +20,7 @@ import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { createLogger } from '@/lib/logger'
 import type { LinkBasisColumns } from '@/lib/links/link-basis'
 import { linkBasisColumns } from '@/lib/links/stamp'
-import { roundOre } from '@/lib/money'
+import { multiplyDivideOre, roundOre, sumOre } from '@/lib/money'
 import { categoryForTemplateGroup } from '@/lib/posting/categories'
 import { mappingVersion } from '@/lib/posting/mapping-version'
 import { postingPort } from '@/lib/posting/port'
@@ -1008,9 +1008,9 @@ function splitOverWageBags(
   split: Array<{ dimensions?: LineDimensions; weight: number }>,
 ): Array<{ dimensions?: LineDimensions; amount: number }> {
   if (split.length === 1) return [{ dimensions: split[0].dimensions, amount }]
-  const total = split.reduce((sum, w) => sum + w.weight, 0)
+  const total = sumOre(split.map((w) => w.weight))
   const heaviest = split.reduce((best, w, i) => (w.weight > split[best].weight ? i : best), 0)
-  const parts = split.map((w, i) => ({ dimensions: w.dimensions, amount: i === heaviest ? 0 : roundOre((amount * w.weight) / total) }))
+  const parts = split.map((w, i) => ({ dimensions: w.dimensions, amount: i === heaviest ? 0 : multiplyDivideOre(amount, w.weight, total) }))
   parts[heaviest].amount = roundOre(amount - parts.reduce((sum, p) => sum + p.amount, 0))
   return parts
 }

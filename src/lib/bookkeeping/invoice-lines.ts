@@ -32,7 +32,7 @@ import { getDisplayTotal, headerOreRounding } from './invoice-rounding'
 import { fxDeviationTooLarge } from './fx-settlement'
 import { overpaymentAllowed, overpaymentExcess, overpaymentLine } from './overpayment'
 import { paymentFeeAllowed, paymentFeeLine, paymentFeeShortfall } from './payment-fee'
-import { equalOre, roundOre, sumOre } from '@/lib/money'
+import { equalOre, multiplyDivideOre, roundOre, sumOre } from '@/lib/money'
 import { cashProRataUnsupportedReason, type CashProRataUnsupportedReason } from './booking-mode'
 import type {
   CompanySettings,
@@ -528,7 +528,7 @@ export function scaleDeductionItems(deductionItems: InvoiceItem[], paidSek: numb
   const total = sumOre(amounts)
   const paid = roundOre(Math.max(0, paidSek))
   if (paid >= total) return deductionItems
-  const shares = amounts.map((amount) => (total > 0 ? roundOre((amount * paid) / total) : 0))
+  const shares = amounts.map((amount) => (total > 0 ? multiplyDivideOre(amount, paid, total) : 0))
   const residual = roundOre(paid - sumOre(shares))
   if (residual !== 0 && shares.length > 0) {
     let largest = 0
@@ -1344,7 +1344,7 @@ function cumulativeCashRecognition(
 ): number[] {
   if (paid <= 0) return amounts.map(() => 0)
   if (paid >= total) return [...amounts]
-  const shares = amounts.map((amount) => roundOre((amount * paid) / total))
+  const shares = amounts.map((amount) => multiplyDivideOre(amount, paid, total))
   const residual = roundOre(paid - sumOre(shares))
   shares[anchor] = roundOre(shares[anchor] + residual)
   return shares

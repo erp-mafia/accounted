@@ -1,4 +1,4 @@
-import { roundOre } from '@/lib/money'
+import { multiplyDivideOre, roundOre } from '@/lib/money'
 import type { SalaryLineItemType } from '@/types'
 
 /**
@@ -221,16 +221,16 @@ export function splitVacationLiabilityChange(
   const byLiability = new Map<VacationLiabilityChangeAccount, number>()
   const byHeadcount = new Map<VacationLiabilityChangeAccount, number>()
   for (const emp of employees) {
-    byLiability.set(emp.account, (byLiability.get(emp.account) ?? 0) + Math.max(0, emp.liability))
+    byLiability.set(emp.account, roundOre((byLiability.get(emp.account) ?? 0) + Math.max(0, emp.liability)))
     byHeadcount.set(emp.account, (byHeadcount.get(emp.account) ?? 0) + 1)
   }
   const weights = [...byLiability.values()].some((w) => w > 0) ? byLiability : byHeadcount
   const weighted = [...weights.entries()].filter(([, w]) => w > 0)
   if (weighted.length === 0) return [{ account: '7290', amount: total }]
-  const weightSum = weighted.reduce((sum, [, w]) => sum + w, 0)
+  const weightSum = roundOre(weighted.reduce((sum, [, w]) => sum + w, 0))
   const parts = weighted
     .sort(([, a], [, b]) => b - a)
-    .map(([account, w]) => ({ account, amount: roundOre((total * w) / weightSum) }))
+    .map(([account, w]) => ({ account, amount: multiplyDivideOre(total, w, weightSum) }))
   parts[0].amount = roundOre(parts[0].amount + total - parts.reduce((sum, p) => sum + p.amount, 0))
   return parts
     .filter((p) => p.amount !== 0)

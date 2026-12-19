@@ -1,4 +1,4 @@
-import { roundOre } from '@/lib/money'
+import { multiplyDivideOre, roundOre } from '@/lib/money'
 import type { AbsenceDay } from './derive-absence-line-items'
 
 /**
@@ -118,7 +118,7 @@ export function calendarLeaveDeduction(input: CalendarLeaveInput): number {
   }
 
   const dailyRate = roundOre(monthlySalary / dailyDivisor)
-  const calendarRate = roundOre((monthlySalary * 12) / 365)
+  const calendarRate = multiplyDivideOre(monthlySalary, 12, 365)
   let deduction = 0
   for (const episode of episodes) {
     // An episode counts when its span reaches into the period, even when the

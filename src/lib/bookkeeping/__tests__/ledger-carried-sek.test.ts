@@ -24,6 +24,10 @@ describe('clearedSek', () => {
     expect(rest).toBe(241.03)
   })
 
+  it('a part payment rounds its exact share of the ledger: 1 001,54 x 30 / 120 is 250,385, so 250,39', () => {
+    expect(clearedSek({ amount: 30, remaining: 120, carried: 1001.54, rate: 8.3 })).toBe(250.39)
+  })
+
   it('with no ledger figure, the amount at the booking rate', () => {
     expect(clearedSek({ amount: 30, remaining: 30, carried: null, rate: 10.9455 })).toBe(328.37)
     expect(clearedSek({ amount: 15, remaining: 30, carried: null, rate: 10.9455 })).toBe(164.18)
@@ -39,6 +43,10 @@ describe('paidOfClearedSek', () => {
 
   it('less than that pays its share of the ledger, not the rate', () => {
     expect(paidOfClearedSek({ sek: 5750, remaining: 1000, carried: 11500, rate: 11 })).toBe(500)
+  })
+
+  it('less than that pays its exact share: 162,76 x 30 / 1 001,60 rounds up to 4,88', () => {
+    expect(paidOfClearedSek({ sek: 162.76, remaining: 30, carried: 1001.6, rate: 33.4 })).toBe(4.88)
   })
 
   it('more than that stays more, for the overshoot guard', () => {
