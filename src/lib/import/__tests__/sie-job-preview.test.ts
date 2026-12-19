@@ -297,6 +297,13 @@ describe('previewSIEJob: an append', () => {
       expect(Buffer.byteLength(JSON.stringify(preview), 'utf8')).toBeLessThan(4_100_000)
     })
 
+    it('warns about a dimension code the import refuses, and not about one it takes', async () => {
+      const tagged = (code: string) => TAGGED.replace('"KS20"', `"${code}"`)
+      const warnings = async (code: string) => (await withLines({}, tagged(code))).validation.warnings.join()
+      expect(await warnings('K'.repeat(41))).toContain(`1:${'K'.repeat(41)}`)
+      expect(await warnings('K'.repeat(40))).not.toContain('dimensionskoder')
+    })
+
     it('has no vouchers to show lines for in a plain import', async () => {
       const preview = await previewSIEJob(books().client, 'company-1', FILE, mappings, OPTIONS, { includeLines: true })
       expect(preview).toMatchObject({ mode: 'import', append: null })

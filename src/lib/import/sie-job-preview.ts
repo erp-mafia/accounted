@@ -4,6 +4,7 @@ import { checkSIEImportAdmission } from './sie-admission'
 import type { SIEAppendOptions, SIEAppendPlan, SIEAppendVoucher } from './sie-append'
 import { formatSieArtifactWarning, scanSieForCp1252Artifacts } from './sie-artifact-scan'
 import { continuityWarnings, diagnoseOpeningBalanceContinuity } from './sie-continuity'
+import { collectSIEDimensionUsage } from './sie-dimensions'
 import { generateImportPreview } from './sie-import'
 import {
   checkSIEJob, offerMigrationRestart, sieAdmissionRefusalError, sieFileAlreadyImportedError, SIEJobValidationError,
@@ -155,6 +156,14 @@ async function hasImportOfFile(supabase: SupabaseClient, companyId: string, peri
   return (data ?? []).length > 0
 }
 
+/** The codes the job refuses when it registers the file's dimensions, before it books anything. */
+function dimensionCodeWarnings({ parsed }: CheckedSIEJob): string[] {
+  const { invalidCodes } = collectSIEDimensionUsage(parsed)
+  if (!invalidCodes.size) return []
+  return [`Filen har dimensionskoder som importen inte tar emot: ${[...invalidCodes].slice(0, 5).join(', ')}. ` +
+    'En kod får ha högst 40 tecken och inte innehålla ", { eller }. Rätta filen före importen, annars stoppas den.']
+}
+
 /** Swedish, as the MCP preflight words them. */
 async function previewWarnings(
   supabase: SupabaseClient, companyId: string, checked: CheckedSIEJob, fiscalYear: { start: string; end: string },
@@ -168,6 +177,7 @@ async function previewWarnings(
     ...(artifacts.flagged ? [formatSieArtifactWarning(artifacts)] : []),
     ...(continuity ? continuityWarnings(continuity, fiscalYear) : []),
     ...(remapped.length > 0 ? [remappedSIEAccountsText(remapped)] : []),
+    ...dimensionCodeWarnings(checked),
     ...(appendPlan ? appendPlan.warnings : await lockDateWarnings(supabase, companyId, checked)),
   ]
 }

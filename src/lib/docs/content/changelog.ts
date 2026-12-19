@@ -37,7 +37,7 @@ The first stable release of the public REST API. Six phases of development cover
 
 ### SIE imports: the preview of an append shows the lines (2026-12)
 
-- **New: \`include=lines\` on the dry run of \`POST /imports/sie\`** (2026-12-19). With \`onExistingPeriod=append\`, \`?dry_run=true&include=lines\` answers every voucher in \`data.preview.append.vouchers\` with the \`lines\` it would be booked with: \`account_number\` after the account mapping, \`debit_amount\`, \`credit_amount\`, \`line_description\` and \`dimensions\` (\`"1"\` kostnadsställe, \`"6"\` projekt), so they can be reviewed before anything is booked. The lines take at most about 3 MB: a voucher whose lines do not fit has \`lines: null\` and \`append.lines_truncated\` is true. Without \`include\` the preview is unchanged. Additive; the API version date is unchanged.
+- **New: \`include=lines\` on the dry run of \`POST /imports/sie\`** (2026-12-19). With \`onExistingPeriod=append\`, \`?dry_run=true&include=lines\` answers every voucher in \`data.preview.append.vouchers\` with the \`lines\` it would be booked with: \`account_number\` after the account mapping, \`debit_amount\`, \`credit_amount\`, \`line_description\` and \`dimensions\` (\`"1"\` kostnadsställe, \`"6"\` projekt), so they can be reviewed before anything is booked. The lines take at most about 3 MB: a voucher whose lines do not fit has \`lines: null\` and \`append.lines_truncated\` is true. A dimension code the import refuses is now named in \`validation.warnings\`, with or without \`include\`. Otherwise the preview without \`include\` is unchanged. Additive; the API version date is unchanged.
 
 ### Company lookup: a dormant company is not ceased (2026-12)
 
