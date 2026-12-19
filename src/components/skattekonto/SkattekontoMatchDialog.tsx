@@ -25,7 +25,7 @@ import {
 import { useToast } from '@/components/ui/use-toast'
 import { Skeleton, LateReveal } from '@/components/ui/skeleton'
 import { LoadError } from '@/components/ui/empty-state'
-import { formatCurrency, formatDate, formatRowAmount } from '@/lib/utils'
+import { cn, formatCurrency, formatDate, formatRowAmount } from '@/lib/utils'
 import { roundOre } from '@/lib/money'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import type { StoredSkattekontoTransaction } from '@/types/skatteverket'
@@ -59,6 +59,9 @@ function candidateKey(c: MatchCandidate): string {
 }
 
 const TRANSACTIONS_API = '/api/extensions/ext/skatteverket/skattekonto/transaktioner'
+
+/** A phone has room for the description and the button; the rest goes on a line under the description there. */
+const FROM_SM = 'hidden whitespace-nowrap sm:table-cell'
 
 /**
  * Shared dialog for linking a skattekonto_transactions row to an existing
@@ -213,6 +216,14 @@ export function SkattekontoMatchDialog({
     }
   }
 
+  /** Chips mark exceptions: posted is the normal case. */
+  const statusChip = (status: MatchCandidate['status']) =>
+    status === 'posted' ? null : status === 'draft' ? (
+      <Badge variant="outline">{t('status_draft')}</Badge>
+    ) : (
+      <Badge variant="destructive">{t('status_reversed')}</Badge>
+    )
+
   return (
     <Dialog open={open} onOpenChange={o => !o && onClose()}>
       <DialogContent size="wide">
@@ -292,22 +303,30 @@ export function SkattekontoMatchDialog({
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead>{t('th_date')}</TableHead>
-                  <TableHead>{t('th_voucher')}</TableHead>
+                  <TableHead className={FROM_SM}>{t('th_date')}</TableHead>
+                  <TableHead className={FROM_SM}>{t('th_voucher')}</TableHead>
                   <TableHead>{t('th_description')}</TableHead>
-                  <TableHead>{t('th_status')}</TableHead>
+                  <TableHead className={FROM_SM}>{t('th_status')}</TableHead>
                   <TableHead></TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {candidates.map(c => (
                   <TableRow key={candidateKey(c)}>
-                    <TableCell className="date-figures">{formatDate(c.entry_date)}</TableCell>
-                    <TableCell className="tabular-nums">
+                    <TableCell className={cn(FROM_SM, 'date-figures')}>{formatDate(c.entry_date)}</TableCell>
+                    <TableCell className={cn(FROM_SM, 'tabular-nums')}>
                       {formatVoucher(c)}
                     </TableCell>
-                    <TableCell className="max-w-[260px] date-figures">
+                    {/* Takes what the other columns leave, so Koppla never
+                        leaves the dialog. "Arbetsgivaravgifter" is wider than
+                        that on a small phone: break-words. */}
+                    <TableCell className="w-full max-w-0 break-words">
                       <span className="block truncate">{c.description}</span>
+                      <span className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground sm:hidden">
+                        <span className="date-figures">{formatDate(c.entry_date)}</span>
+                        {c.voucher_number !== null && <span className="tabular-nums">{formatVoucher(c)}</span>}
+                        {statusChip(c.status)}
+                      </span>
                       {c.combined_with && c.combined_with.length > 0 && (
                         /* data-ph-mask: event texts and amounts are user data */
                         <span className="mt-1 block text-xs text-muted-foreground" data-ph-mask="">
@@ -317,7 +336,7 @@ export function SkattekontoMatchDialog({
                             skattekonto: skattekontoAccount,
                           })}
                           {c.combined_with.map((o) => (
-                            <span key={o.id} className="block truncate tabular-nums">
+                            <span key={o.id} className="block tabular-nums">
                               {formatDate(o.transaktionsdatum)} {o.transaktionstext}{' '}
                               {formatRowAmount(o.belopp_skatteverket)}
                             </span>
@@ -330,14 +349,9 @@ export function SkattekontoMatchDialog({
                         </span>
                       )}
                     </TableCell>
-                    <TableCell>
-                      {/* Chips mark exceptions: posted is the normal case. */}
-                      {c.status === 'posted' ? (
+                    <TableCell className={FROM_SM}>
+                      {statusChip(c.status) ?? (
                         <span className="text-muted-foreground">{t('status_posted')}</span>
-                      ) : c.status === 'draft' ? (
-                        <Badge variant="outline">{t('status_draft')}</Badge>
-                      ) : (
-                        <Badge variant="destructive">{t('status_reversed')}</Badge>
                       )}
                     </TableCell>
                     <TableCell className="text-right">
