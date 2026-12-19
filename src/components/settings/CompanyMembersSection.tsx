@@ -69,7 +69,7 @@ export function CompanyMembersSection() {
   const locale = useLocale()
   const errorLocale = locale as ErrorLocale
   const { toast } = useToast()
-  const { company } = useCompany()
+  const { company, showsEmployees } = useCompany()
   const router = useRouter()
 
   const roleLabels: Record<string, string> = {
@@ -493,6 +493,18 @@ export function CompanyMembersSection() {
   // invites); a pending invitation's role by anyone who may invite.
   const callerIsOwner = members.some((m) => m.is_current_user && m.role === 'owner')
 
+  // An employee who only reports their own time, absence and expenses has a
+  // login of their own, free of seats and roles. Said where people look for it:
+  // at the role, and where the paid plan stands in the way of an invite.
+  const employeeLoginNote = showsEmployees && (
+    <p className="text-xs leading-5 text-muted-foreground">
+      {t('members_employee_login_note')}{' '}
+      <Link href="/salary/employees" className="underline underline-offset-2 hover:text-foreground">
+        {t('members_employee_login_cta')}
+      </Link>
+    </p>
+  )
+
   const inviteButton = (
     <Button size={topBar ? 'toolbar' : 'default'} onClick={() => setInviteOpen(true)}>
       <PlusIcon className="h-4 w-4" aria-hidden />
@@ -637,15 +649,18 @@ export function CompanyMembersSection() {
       {/* Multi-user seat gate: no invite form without the paid plan. One
           muted sentence with the billing link, not a dead form. */}
       {canInvite && inviteRequiresUpgrade && (
-        <p className="px-1 pt-3 text-xs leading-5 text-muted-foreground">
-          {t('members_invite_upgrade')}{' '}
-          <Link
-            href="/settings/billing"
-            className="underline underline-offset-2 hover:text-foreground"
-          >
-            {t('members_invite_upgrade_cta')}
-          </Link>
-        </p>
+        <div className="space-y-1.5 px-1 pt-3">
+          <p className="text-xs leading-5 text-muted-foreground">
+            {t('members_invite_upgrade')}{' '}
+            <Link
+              href="/settings/billing"
+              className="underline underline-offset-2 hover:text-foreground"
+            >
+              {t('members_invite_upgrade_cta')}
+            </Link>
+          </p>
+          {employeeLoginNote}
+        </div>
       )}
 
       {/* Bjud in is the page's one primary, in the settings top bar; outside
@@ -697,6 +712,7 @@ export function CompanyMembersSection() {
                   ))}
                 </SettingsSelect>
                 {inviteRole === 'invoicer' && <SettingsRowNote>{t('members_role_invoicer_note')}</SettingsRowNote>}
+                {employeeLoginNote}
               </div>
               {/* The byrå's client: the profile is part of the invitation, picked
                   here and shown to the client when the invitation opens. */}

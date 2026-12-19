@@ -30,6 +30,7 @@ import {
   KYC_TEXT_MAX_LENGTH,
   type ClientKycAnswer,
   type ClientKycView,
+  type ClientSetUp,
   type FormerKycClient,
   type KycBeneficialOwners,
   type KycIdentityMethod,
@@ -140,7 +141,7 @@ export async function loadClientKyc(
   scope: KycScope,
   { former = false }: { former?: boolean } = {},
 ): Promise<ClientKycView> {
-  const [rows, latest, writable, answer, register] = await Promise.all([
+  const [rows, latest, writable, answer, register, setUp] = await Promise.all([
     fetchAllRows<KycRow>(({ from, to }) =>
       supabase
         .from('byra_client_kyc')
@@ -166,6 +167,7 @@ export async function loadClientKyc(
     // A former client's too: the team's owners and admins keep reading it (5 kap. 3 §).
     latestClientAnswer(supabase, scope),
     former ? { check: null, due: false } : loadRegisterCheck(supabase, service, scope),
+    former ? null : clientSetUp(service, scope.companyId),
   ])
   if (latest.error) throw new Error(`beneficial_owner_assessments read failed: ${latest.error.message}`)
   if (writable.error) throw new Error(`byra_task_clients read failed: ${writable.error.message}`)
@@ -204,7 +206,16 @@ export async function loadClientKyc(
     register_check_due: canWrite && register.due,
     can_write: canWrite,
     client_answer: answer,
+    set_up_for: setUp,
   }
+}
+
+/** What the client company is set up for. Service role: the caller has cleared the client. A failed read throws. */
+async function clientSetUp(service: Pick<SupabaseClient, 'from'>, companyId: string): Promise<ClientSetUp> {
+  const { data, error } = await service.from('company_settings').select('vat_registered, pays_salaries').eq('company_id', companyId).maybeSingle()
+  if (error) throw new Error(`company_settings read failed: ${error.message}`)
+  const settings = data as { vat_registered?: boolean | null; pays_salaries?: boolean | null } | null
+  return { vat: settings?.vat_registered === true, salaries: settings?.pays_salaries === true }
 }
 
 /**
@@ -270,6 +281,37 @@ export async function loadLatestKycByCompany(
     if (latest[row.company_id]) continue
     latest[row.company_id] = { created_at: row.created_at, made_on: madeOn(row.created_at), risk_level: row.risk_level, pep: row.pep }
   }
+  return latest
+}
+
+/**
+ * When someone last answered the byrå's question on the team's connect link,
+ * per client, for the client list: an answer with no record after it waits for
+ * the byrå's assessment (awaitsAssessment, ./kyc-fields). Read on the caller's
+ * session. A failed read throws.
+ */
+export async function loadLatestAnswerByCompany(
+  supabase: SupabaseClient,
+  teamId: string,
+  companyIds: readonly string[],
+): Promise<Record<string, string>> {
+  const read = await readInSlices<{ company_id: string; answered_at: string }>(companyIds, async (slice) => ({
+    data: await fetchAllRows<{ company_id: string; answered_at: string }>(({ from, to }) =>
+      supabase
+        .from('client_connect_identities')
+        .select('company_id, answered_at')
+        .eq('team_id', teamId)
+        .in('company_id', slice)
+        .not('answered_at', 'is', null)
+        .order('answered_at', { ascending: false })
+        .order('id')
+        .range(from, to),
+    ),
+    error: null,
+  }))
+  if (read.error) throw new Error(`client_connect_identities read failed: ${read.error.message}`)
+  const latest: Record<string, string> = {}
+  for (const row of read.data) latest[row.company_id] ??= row.answered_at
   return latest
 }
 

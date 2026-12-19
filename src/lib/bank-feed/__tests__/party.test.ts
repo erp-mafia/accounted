@@ -27,7 +27,7 @@ describe('buildBankFeedParty', () => {
       source: 'on_file',
       party: { orgNumber: '5595386219', accountContext: 'corporate', bic: 'SWEDSESS', personalNumber: '199001011239', psuIpAddress: null, psuUserAgent: null, affiliatedAspspId: null },
     })
-    expect(mocks.onFile).toHaveBeenCalledWith('owner-1')
+    expect(mocks.onFile).toHaveBeenCalledWith('owner-1', 'co-1')
   })
 
   it('sends the PSU-ID the consent was created with on every later call, before a typed number or the one on file', async () => {
@@ -132,7 +132,7 @@ describe('buildBankFeedParty', () => {
     expect(stored.ok && stored.party.personalNumber).toBe('198001019879')
     const coSigner = await buildBankFeedParty(soleTrader(), { ...base, psuType: 'personal', signer: UNATTENDED_SIGNER, userId: 'co-1', connectionId: 'conn-1', coSigner: true })
     expect(coSigner.ok && coSigner.party.personalNumber).toBe('198001019879')
-    expect(mocks.onFile).toHaveBeenCalledWith('co-1')
+    expect(mocks.onFile).toHaveBeenCalledWith('co-1', 'co-1')
 
     // The firm's corporate agreement, and an aktiebolag, keep the person's own number.
     mocks.stored.mockResolvedValue(null)

@@ -1,19 +1,14 @@
 import { NextResponse } from 'next/server'
 import { z } from 'zod'
 import { isMissingTableError } from '@/lib/bookkeeping/business-event-link'
-import { checkRateLimit } from '@/lib/auth/rate-limit-http'
 import { requireByraMember } from '@/lib/clients/byra-route'
 import { isLiveClientOf } from '@/lib/clients/live-client'
-import { runRegisterCheck } from '@/lib/clients/register-check'
+import { registerAskAllowed, runRegisterCheck } from '@/lib/clients/register-check'
 import { errorResponse, errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import { createLogger } from '@/lib/logger'
 import { createServiceClient } from '@/lib/supabase/server'
 
 const log = createLogger('api/clients/kyc/register-check')
-
-// A read that gives no answer is counted too (lib/clients/register-allowance):
-// two tries a day per client, so one that fails does not use up the byrå's reads.
-const READS_PER_CLIENT = { maxRequests: 2, windowMs: 24 * 60 * 60_000 }
 
 const UNAVAILABLE = {
   messageSv: 'Bolagsverkets register gick inte att läsa just nu.',
@@ -62,8 +57,7 @@ export async function POST(_request: Request, context: { params: Promise<{ compa
       })
     }
 
-    const budget = await checkRateLimit({ prefix: 'kyc:register-check', identifier: `${scope.teamId}:${companyId}`, ...READS_PER_CLIENT })
-    if (!budget.ok) return errorResponseFromCode('RATE_LIMITED', log, { requestId, reason: 'register reads of one client' })
+    if (!(await registerAskAllowed(scope))) return errorResponseFromCode('RATE_LIMITED', log, { requestId, reason: 'register reads of one client' })
 
     const result = await runRegisterCheck(supabase, createServiceClient(), scope, userId)
     if (result.status === 'unavailable') {

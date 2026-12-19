@@ -115,7 +115,7 @@ async function partyAsBefore(ctx: OperationContext, order: Order, signer: Signer
   if (signer.personalNumber && !typed) return { ok: false, outcome: { ok: false, code: 'PAYMENT_SIGNER_PERSONAL_NUMBER_REQUIRED', details: { reason: 'invalid' } } }
   const kept = !options.batchId ? null : options.unattended ? await storedBatchSigner(options.batchId) : { psuId: await storedBatchPsu(options.batchId), ipAddress: null }
   const stored = kept?.psuId ?? null
-  const personalNumber = stored ?? typed ?? (signer.lookupOnFile === false ? null : await signerPersonalNumberOnFile(ctx.userId))
+  const personalNumber = stored ?? typed ?? (signer.lookupOnFile === false ? null : await signerPersonalNumberOnFile(ctx.userId, ctx.companyId))
   if (options.requireSigner && !personalNumber) return { ok: false, outcome: { ok: false, code: 'PAYMENT_SIGNER_PERSONAL_NUMBER_REQUIRED' } }
   const authoriser = psuAuthoriserIdFor(order.debtor_snapshot.bic, signer.psuAuthoriserId)
   if (!authoriser.ok) return { ok: false, outcome: { ok: false, code: 'VALIDATION_ERROR', details: { field: 'psu_authoriser_id', reason: 'invalid' } } }

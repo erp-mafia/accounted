@@ -198,7 +198,7 @@ describe('/api/clients/:companyId/kyc', () => {
     session.setTable('beneficial_owner_assessments', { data: [] })
     const { status, body } = await parseJsonResponse<DataBody>(await GET(request('GET'), params()))
     expect(status).toBe(200)
-    expect(body.data).toEqual({ records: [], beneficial_owners: null, register_check: null, register_check_due: false, can_write: true, client_answer: null })
+    expect(body.data).toEqual({ records: [], beneficial_owners: null, register_check: null, register_check_due: false, can_write: true, client_answer: null, set_up_for: { vat: false, salaries: false } })
     expect(session.findCall('beneficial_owner_assessments', 'in')).toBeUndefined()
   })
 

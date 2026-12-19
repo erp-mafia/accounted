@@ -88,6 +88,15 @@ export function isHideable(
 }
 
 /**
+ * Whether the row can be marked as booked outside the integration (Markera
+ * som bokförd): the same open row Dölj takes, paid or not. The write checks
+ * it again (./mark-booked.ts).
+ */
+export function isMarkable(order: Parameters<typeof isHideable>[0]): boolean {
+  return isHideable(order)
+}
+
+/**
  * Whether the verifikat an order names (webshop_orders.journal_entry_id) has
  * released it. A plain storno (reverseEntry) reverses the verifikat and leaves
  * the pointer where it is: the order reads not booked, and booking it again

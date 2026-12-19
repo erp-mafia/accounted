@@ -60,7 +60,8 @@ async function seed(): Promise<Seed> {
      SELECT $1, $2, n, name, cls, atype, nbal, true
      FROM (VALUES
        ('1930', 'Företagskonto',            1, 'asset',     'debit'),
-       ('2820', 'Kortfristiga skulder till anställda', 2, 'liability', 'credit')
+       ('2820', 'Kortfristiga skulder till anställda', 2, 'liability', 'credit'),
+       ('2845', 'Kortfristig skuld, egen', 2, 'liability', 'credit')
      ) AS t(n, name, cls, atype, nbal)`,
     [ctx.userId, ctx.companyId],
   )
@@ -263,8 +264,6 @@ describe('create_expense_payout_payment_order', () => {
     expect(await create(s, [paid])).toMatchObject({ ok: false, code: 'claim_not_registered' })
     expect(await create(s, [anna, elsewhere])).toMatchObject({ ok: false, code: 'claims_not_found' })
     expect(await create(s, [bertil])).toMatchObject({ ok: false, code: 'employee_bank_missing' })
-    const other2893 = await insertClaim(s, 100, { employeeId: s.annaId, liability: '2893' })
-    expect(await create(s, [anna, other2893])).toMatchObject({ ok: false, code: 'mixed_liability' })
     expect(await create(s, [anna], { reference: 'x'.repeat(26) })).toMatchObject({ ok: false, code: 'invalid_payload' })
     expect(await create(s, [])).toMatchObject({ ok: false, code: 'invalid_payload' })
 
@@ -491,6 +490,29 @@ describe('create_expense_payout_batch with a claim in a bank payment', () => {
     expect(claims.rows.map((r) => r.status)).toEqual(['paid', 'paid'])
     const row = await getPool().query(`SELECT journal_entry_id FROM public.transactions WHERE id = $1`, [own])
     expect(row.rows[0].journal_entry_id).toBe(booked.journal_entry_id)
+  })
+
+  it('pays claims owed on two debt accounts in one payment, and its debit books each account (#3547)', async () => {
+    const s = await seed()
+    const a = await insertClaim(s, 100, { employeeId: s.annaId })
+    const moved = await insertClaim(s, 399, { employeeId: s.annaId, liability: '2845' })
+    const orderId = await created(s, [a, moved])
+    const own = await debit(s, 499)
+    await moveOrder(orderId, 'executed')
+    await linkDebit(orderId, own)
+
+    const booked = await payout(s, [a, moved], own)
+    expect(booked).toMatchObject({ ok: true })
+    const { rows } = await getPool().query(
+      `SELECT account_number, debit_amount::float AS debit, credit_amount::float AS credit
+         FROM public.journal_entry_lines WHERE journal_entry_id = $1 ORDER BY sort_order`,
+      [booked.journal_entry_id],
+    )
+    expect(rows).toEqual([
+      { account_number: '2820', debit: 100, credit: 0 },
+      { account_number: '2845', debit: 399, credit: 0 },
+      { account_number: '1930', debit: 0, credit: 499 },
+    ])
   })
 
   it('books against no row while no debit is linked: a row of the same total may be another payment', async () => {

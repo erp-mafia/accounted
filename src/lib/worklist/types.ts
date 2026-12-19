@@ -524,8 +524,8 @@ export interface ExpensePayoutDue {
   key: string
   employee_id: string | null
   claimant_name: string
-  /** 2893 (AB owner), 2018 (EF owner) or 2820 (employee). */
-  liability_account: string
+  /** What repaying the whole total debits, per debt account: 2893 (AB owner), 2820 (employee), or the 28xx account a corrected verifikat moved a debt to. */
+  debits: Array<{ account_number: string; amount_sek: number }>
   claim_count: number
   /** The registered claims behind the total, in expense_date order. */
   claim_ids: string[]

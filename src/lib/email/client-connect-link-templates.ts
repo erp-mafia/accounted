@@ -138,7 +138,9 @@ export interface ClientLinkDoneEmailData {
   steps: readonly ClientLinkMailStep[]
   /** Skatteverket's register has not listed the signed appointment yet. */
   skatteverketWaiting: boolean
-  /** The byrå's client list. */
+  /** The byrå's own kundkännedom assessment of the client is left to make. */
+  assessmentLeft: boolean
+  /** The byrå's client list; with an assessment left, opened on the client's kundkännedom. */
   clientsUrl: string
   appName?: string
 }
@@ -160,18 +162,28 @@ function doneLine(step: ClientLinkMailStep, skatteverketWaiting: boolean): strin
   return step === 'skatteverket' && skatteverketWaiting ? 'Ombud hos Skatteverket är signerat, Skatteverket bekräftar det strax' : DONE_LINE[step]
 }
 
+/** What the person did, in the order they did it, and last what waits for the byrå. */
+function doneLines(data: ClientLinkDoneEmailData): string[] {
+  const done = data.steps.filter((step) => !(data.assessmentLeft && step === 'kyc')).map((step) => doneLine(step, data.skatteverketWaiting))
+  return data.assessmentLeft ? [...done, 'Svaren till kundkännedomen finns, din riskbedömning är kvar'] : done
+}
+
+function doneTitle(data: ClientLinkDoneEmailData): string {
+  return data.assessmentLeft ? `${data.companyName} är klart, din bedömning är kvar` : `${data.companyName} är kopplat`
+}
+
 export function generateClientLinkDoneEmailSubject(data: ClientLinkDoneEmailData): string {
-  return `${data.companyName} är kopplat`
+  return doneTitle(data)
 }
 
 export function generateClientLinkDoneEmailHtml(data: ClientLinkDoneEmailData): string {
-  const items = data.steps.map((step) => `<li style="margin: 0 0 4px 0;">${doneLine(step, data.skatteverketWaiting)}</li>`).join('')
+  const items = doneLines(data).map((line) => `<li style="margin: 0 0 4px 0;">${line}</li>`).join('')
   return attestMailHtml({
-    title: `${data.companyName} är kopplat`,
+    title: doneTitle(data),
     bodyHtml:
       attestMailParagraph(doneIntro(data)) +
       `<ul style="margin: 0 0 16px 0; padding-left: 20px; font-size: 15px;">${items}</ul>`,
-    button: { label: 'Öppna klienter', url: data.clientsUrl },
+    button: { label: data.assessmentLeft ? 'Gör bedömningen' : 'Öppna klienter', url: data.clientsUrl },
     footer: 'Du får det här mejlet för att du skickade länken.',
     appName: data.appName,
   })
@@ -181,8 +193,8 @@ export function generateClientLinkDoneEmailText(data: ClientLinkDoneEmailData): 
   return [
     doneIntro(data),
     '',
-    ...data.steps.map((step) => `- ${doneLine(step, data.skatteverketWaiting)}`),
+    ...doneLines(data).map((line) => `- ${line}`),
     '',
-    `Klienter: ${data.clientsUrl}`,
+    `${data.assessmentLeft ? 'Gör bedömningen' : 'Klienter'}: ${data.clientsUrl}`,
   ].join('\n')
 }

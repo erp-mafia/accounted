@@ -28,6 +28,9 @@ export type KycRiskLevel = (typeof KYC_RISK_LEVELS)[number]
 export const KYC_IDENTITY_METHODS = ['registry_extract', 'bankid', 'id_document', 'other'] as const
 export type KycIdentityMethod = (typeof KYC_IDENTITY_METHODS)[number]
 
+/** /clients?kyc=<company id> opens the client list on that client's kundkännedom (the mail when a client link is done). */
+export const CLIENTS_KYC_PARAM = 'kyc'
+
 /** The longest text field the table takes (its CHECKs: 1 to 2000 characters). */
 export const KYC_TEXT_MAX_LENGTH = 2000
 
@@ -112,6 +115,14 @@ export interface ClientKycView {
    * identified on a link.
    */
   client_answer: ClientKycAnswer | null
+  /** What the client company is set up for, which words a first suggestion of the byrå's assignment; null for a former client. */
+  set_up_for: ClientSetUp | null
+}
+
+/** The parts of the bookkeeping the client company is set up for (company_settings). */
+export interface ClientSetUp {
+  vat: boolean
+  salaries: boolean
 }
 
 /** A person's own BankID identification and PEP answer on the client connect link. */
@@ -133,6 +144,12 @@ export interface KycSummary {
   made_on: string
   risk_level: KycRiskLevel
   pep: boolean
+}
+
+/** Whether a client's answer waits for the byrå's assessment: answered, and no record made after it. */
+export function awaitsAssessment(answeredAt: string | undefined, record: Pick<KycSummary, 'created_at'> | null): boolean {
+  if (!answeredAt) return false
+  return record === null || Date.parse(answeredAt) > Date.parse(record.created_at)
 }
 
 /**

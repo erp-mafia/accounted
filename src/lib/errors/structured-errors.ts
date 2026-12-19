@@ -2868,11 +2868,6 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
     message_sv: 'En utbetalning kan bara avse en person. Dela upp per person.',
     message_en: 'A payout covers one person only. Split it per person.',
   },
-  EXPENSE_PAYOUT_MIXED_LIABILITY: {
-    httpStatus: 400,
-    message_sv: 'Utläggen har olika skuldkonton och kan inte betalas ut tillsammans.',
-    message_en: 'The expense claims sit on different liability accounts and cannot be paid out together.',
-  },
   EXPENSE_PAYOUT_NO_FISCAL_PERIOD: {
     httpStatus: 400,
     message_sv: `Inget öppet räkenskapsår täcker utbetalningsdatumet. ${CREATE_FISCAL_YEAR_SV}. ${EXTEND_FIRST_FISCAL_YEAR_SV}`,
@@ -14383,6 +14378,11 @@ const WEBSHOP_ORDERS: Record<string, StructuredErrorEntry> = {
     httpStatus: 409,
     message_sv: 'Utbetalningen är redan bokförd eller bokförs från en annan bankrad.',
     message_en: 'The payout is already booked, or is being booked from another bank row.',
+  },
+  WEBSHOP_ORDER_MARK_RACED: {
+    httpStatus: 409,
+    message_sv: 'Ordern ändrades medan den markerades och markerades inte. Ladda om sidan.',
+    message_en: 'The order changed while it was being marked and was not marked. Reload the page.',
   },
   WEBSHOP_ORDER_MARK_ENTRY_NOT_FOUND: {
     httpStatus: 404,

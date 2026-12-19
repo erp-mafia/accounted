@@ -1367,6 +1367,7 @@ Accepts a SIE4 file (CP437 / Windows-1252 / UTF-8 auto-detected, up to 50 MB) as
 - A file with #VER and no #IB, #UB or #RES (a card provider, payroll or POS export) is never a replacement of an imported year: 409 SIE_IMPORT_VOUCHERS_ONLY_FILE. Never undo the year's import for it: append it (options.onExistingPeriod=append).
 - A file whose #ORGNR is not the company's organisation number answers 409 SIE_IMPORT_ORG_NUMBER_MISMATCH with both numbers in details. Check with the user, then resend with options.confirmOrgNumberMismatch=true to import it anyway. A file without #ORGNR is not checked.
 - Preview first with dry_run=true: send the same request and nothing is archived, queued or booked. 200 answers data.preview: mode (import or append), file (company, fiscal year and counts), fiscal_period_id (null when the import would create the year), org_number_match, validation (errors and warnings, in Swedish) and, for an append, append with counts (total, already_booked, possible_duplicates, to_add), vouchers (at most 500, each with would_add) and series. What the import would refuse is refused with the same code. A file or year that is already imported answers 409 SIE_IMPORT_PERIOD_ALREADY_IMPORTED (resending an identical import for real answers its operation_id again). The import decides again, since the books can change in between. onExistingPeriod=replace cannot be previewed (400).
+- To review the accounts and dimensions before booking an append, send ?dry_run=true&include=lines: each of append.vouchers then carries lines with account_number (after the account mapping), debit_amount, credit_amount, line_description and dimensions ({"<dim_no>": "<code>"}: "1" kostnadsställe, "6" projekt), the names GET /journal-entries?include=lines gives the booked lines. The lines take at most about 3 MB of the answer: a voucher whose lines do not fit has lines null and append.lines_truncated is true. A dimension code the import refuses (over 40 characters, or with ", { or }) is named in validation.warnings. A plain import previews no vouchers (append is null), with or without include. Without dry_run include changes nothing, so the import is the same request without dry_run. Any other value is 400 VALIDATION_ERROR.
 - validation.valid=false in a preview says the file has errors, such as vouchers that do not balance: export it again instead of importing it.
 - The operation can take 1-5 minutes for multi-year files. The HTTP response returns immediately with operation_id; poll /operations/{id} every ~2s for status.
 - Chunks are visible while importing. Filing and export are held until completion. Undo uses batch storno and retains accounting history.
@@ -1376,6 +1377,7 @@ Accepts a SIE4 file (CP437 / Windows-1252 / UTF-8 auto-detected, up to 50 MB) as
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
 | `companyId` | path | `string` | yes |  |
+| `include` | query | `"lines"` | no | lines: with dry_run=true on an append, each of append.vouchers carries the lines it would be booked with (account after the mapping, amounts, text, dimensions). Default: the vouchers without their lines. |
 | `dry_run` | query | `string` | no | true (any case) previews the write without committing it, like the X-Dry-Run: true header. Any other value commits. |
 
 Response `200`:
@@ -5209,7 +5211,7 @@ Books the bank row as the payout of the given registered claims: Debit their lia
 **Pitfalls:**
 - The sum of the picked claims must equal |amount| exactly: 400 EXPENSE_PAYOUT_MATCH_AMOUNT otherwise.
 - Only unbooked outgoing SEK rows: incoming returns EXPENSE_PAYOUT_MATCH_NOT_EXPENSE, another currency EXPENSE_PAYOUT_MATCH_CURRENCY, an already booked row EXPENSE_PAYOUT_MATCH_TX_ALREADY_LINKED.
-- All claims must belong to one person and one liability account.
+- All claims must belong to one person.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|

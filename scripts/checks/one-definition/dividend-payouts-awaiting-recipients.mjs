@@ -5,7 +5,7 @@ export default {
   why: 'K10 read the raw list of unlinked 2898 payouts and the payout step matched one payout of the whole amount, while KU31 matched transfers that add up to a dividend: a dividend paid with a transfer to each holder held back the K10 PDF and SRU file, and the payout step offered to pay it again.',
   match: [
     // The raw unlinked list read as "payouts without recipients".
-    /\blistLedgerDividendPayouts\(/,
+    /\bledgerDividendPayouts\(/,
   ],
   sanctioned: ['lib/bolaget/capital/dividends.ts'],
 }

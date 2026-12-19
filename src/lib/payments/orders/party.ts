@@ -149,7 +149,7 @@ export async function buildPartyContext(
   // The acting person's own number on file, read at most once.
   let own: string | null | undefined
   const ownNumber = async (): Promise<string | null> => {
-    if (own === undefined) own = ownNumberStandsIn ? await signerPersonalNumberOnFile(ctx.userId) : null
+    if (own === undefined) own = ownNumberStandsIn ? await signerPersonalNumberOnFile(ctx.userId, ctx.companyId) : null
     return own
   }
 

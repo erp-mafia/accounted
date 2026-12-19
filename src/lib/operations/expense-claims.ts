@@ -37,7 +37,7 @@ const ExpenseClaimOut = z.object({
   expense_account: z.string().describe('BAS cost account (class 4-8), as a string.'),
   liability_account: z
     .string()
-    .describe('Who is owed: 2893 AB owner, 2018 EF owner (egen insättning), 2890 förening member, 2820 employee.'),
+    .describe('Who is owed: 2893 AB owner, 2018 EF owner (egen insättning), 2890 förening member, 2820 employee. Follows the verifikat: when a correction moves the whole debt to another 28xx account, the claim names that account and the payout debits it.'),
   document_id: z.string().uuid().nullable(),
   status: z.enum(['registered', 'paid']),
   journal_entry_id: z.string().uuid().nullable().describe('The verifikat that booked the claim.'),
@@ -324,7 +324,7 @@ export const expenseClaimsRecordPayout = defineOperation({
     doNotUseFor:
       'A repayment that is a bank transaction in Accounted: match it (POST /transactions/{id}/match-expense-payout), or the row gets booked twice. Repayment through salary is the payroll flow.',
     pitfalls: [
-      'All claims must belong to one person and one liability account (400 EXPENSE_PAYOUT_MIXED_CLAIMANTS / MIXED_LIABILITY).',
+      'All claims must belong to one person (400 EXPENSE_PAYOUT_MIXED_CLAIMANTS). Claims on different liability accounts are fine: each account is debited with what is owed there.',
       'A paid claim returns 409 EXPENSE_PAYOUT_ALREADY_PAID; one on a payslip returns 409 EXPENSE_PAYOUT_ON_PAYSLIP.',
       'cash_account is a STRING 19xx ("1930") that must be active in the chart.',
       'Partial payouts are not supported: pay whole claims.',
@@ -343,7 +343,6 @@ export const expenseClaimsRecordPayout = defineOperation({
     'EXPENSE_PAYOUT_CLAIMS_NOT_FOUND',
     'EXPENSE_PAYOUT_ALREADY_PAID',
     'EXPENSE_PAYOUT_MIXED_CLAIMANTS',
-    'EXPENSE_PAYOUT_MIXED_LIABILITY',
     'EXPENSE_PAYOUT_ON_PAYSLIP',
     'EXPENSE_PAYOUT_IN_BANK_PAYMENT',
     'EXPENSE_PAYOUT_NO_FISCAL_PERIOD',
@@ -382,7 +381,7 @@ export const transactionsMatchExpensePayout = defineOperation({
     pitfalls: [
       'The sum of the picked claims must equal |amount| exactly: 400 EXPENSE_PAYOUT_MATCH_AMOUNT otherwise.',
       'Only unbooked outgoing SEK rows: incoming returns EXPENSE_PAYOUT_MATCH_NOT_EXPENSE, another currency EXPENSE_PAYOUT_MATCH_CURRENCY, an already booked row EXPENSE_PAYOUT_MATCH_TX_ALREADY_LINKED.',
-      'All claims must belong to one person and one liability account.',
+      'All claims must belong to one person.',
     ],
     example: {
       request: { claim_ids: ['5a0a…', '7b1c…'] },
