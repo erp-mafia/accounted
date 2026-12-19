@@ -67,7 +67,7 @@ import {
   resultAccountResidual,
   resultMismatchSentences,
 } from './prior-result-guard'
-import { ARETS_RESULTAT_CLOSING_ACCOUNT, isAretsResultatAccount } from '@/lib/bookkeeping/bas-data/result-accounts'
+import { ARETS_RESULTAT_CLOSING_ACCOUNT, isYearTaxAccount } from '@/lib/bookkeeping/bas-data/result-accounts'
 import { priorResultCarry, type PriorResultCarry } from './prior-result-carry'
 import { previousYearStillOpen, type OpenPreviousYear } from './previous-year-open'
 import { nextYearRefusal } from './next-year-lock'
@@ -1004,18 +1004,18 @@ export async function previewYearEndClosing(
   }
 
   // Advisory check: an AB closing a profit year should normally have booked
-  // bolagsskatt (Dr 8910 / Cr 2512) in the dispositions step. If no 89xx tax
-  // account is among the accounts being closed, the profit is untaxed. This
-  // is a warning, not a blocker: zero tax is legitimate when underskotts-
-  // avdrag zeroes the taxable result. Årets resultat (8990-8999) is
-  // excluded: it holds manual result closings, not tax.
-  // Scanning resultAccountSummary is equivalent to a full 89xx trial-balance
+  // bolagsskatt (Dr 8910 / Cr 2512) in the dispositions step. If none of the
+  // year's tax accounts (isYearTaxAccount) is among the accounts being
+  // closed, the profit is untaxed. This is a warning, not a blocker: zero tax
+  // is legitimate when underskottsavdrag zeroes the taxable result. An
+  // earlier year's, a refunded or a deferred tax (8920, 8930, 8940) is not
+  // the year's tax, and årets resultat (8990-8999) holds manual result
+  // closings, not tax.
+  // Scanning resultAccountSummary is equivalent to a full trial-balance
   // scan: it is built from every class 3-8 account with a non-zero closing
   // balance, regardless of voucher series, so a booked tax entry cannot be
   // missed by this check.
-  const hasTaxAccount = resultAccountSummary.some(
-    (a) => a.account_number.startsWith('89') && !isAretsResultatAccount(a.account_number)
-  )
+  const hasTaxAccount = resultAccountSummary.some((a) => isYearTaxAccount(a.account_number))
   const bolagsskattMissing =
     closingAccount === '2099' && netResult > ORE_TOLERANCE && !hasTaxAccount
 
