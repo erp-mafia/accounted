@@ -53,7 +53,7 @@ const { loadRegisterParties } = await import('@/lib/bolaget/people')
 const { loadPayrollCashPay } = await import('@/lib/bolaget/owner-tax/payroll')
 const { loadK10Year, k10PdfBlockedReason } = await import('@/lib/bolaget/owner-tax/k10')
 const { generateK10SruFile } = await import('@/lib/bolaget/owner-tax/k10-sru')
-const { payoutsAwaitingRecipients, dividendPayoutCandidates, payDividend, bookDividend, cancelDividend, loadDividends } = await import('@/lib/bolaget/capital/dividends')
+const { payoutsAwaitingRecipients, dividendPayoutCandidates, payDividend, bookDividend, cancelDividend, recordLedgerPayout, loadDividends } = await import('@/lib/bolaget/capital/dividends')
 const { GET: getK10Pdf } = await import('../k10/[year]/owners/[partyId]/pdf/route')
 
 const YEAR = 2026
@@ -73,6 +73,8 @@ const verifikat = (id: string, day: string, lines: Line[], over: Partial<Verifik
 const decided = (id: string, day: string, amount: number) => verifikat(id, day, [['2098', amount, 0], ['2898', 0, amount]])
 /** A dividend paid out, as the bank feed books it: D 2898 / K 1930. */
 const paid = (id: string, day: string, amount: number) => verifikat(id, day, [['2898', amount, 0], ['1930', 0, amount]])
+/** The same payout taken back line for line. */
+const back = (id: string, day: string, amount: number) => verifikat(id, day, [['1930', amount, 0], ['2898', 0, amount]])
 
 /** A dividend in the register; `payable` is its betalningsdag, the decision day unless given. */
 interface Registered { id: string; day: string; total: number; status: 'decided' | 'booked' | 'paid' | 'cancelled'; payable?: string; decision?: string; payout?: string; origin?: 'ledger' }
@@ -114,6 +116,11 @@ function open({ ledger, register }: Books) {
     cancel: (id: string) => cancelDividend(ctx as never, { dividend_id: id }, { dryRun: true }),
     /** A dividend marked paid with a payout already in the ledger, as the step previews it. */
     link: (id: string, journal_entry_id: string) => payDividend(ctx as never, { dividend_id: id, journal_entry_id } as never, { dryRun: true }),
+    /** Who received a payout only in the ledger (Anna, all of it), as the step previews it. */
+    received: (payout_entry_id: string) => {
+      const amount = ledger.find((v) => v.id === payout_entry_id)!.lines.reduce((sum, [account, debit]) => sum + (account === '2898' ? debit : 0), 0)
+      return recordLedgerPayout(ctx as never, { payout_entry_id, decided_by: 'arsstamma', recipients: [{ party_id: ANNA, name: 'Anna Ek', share_count: 500, amount }] }, { dryRun: true })
+    },
   }
 }
 
@@ -190,9 +197,22 @@ describe('a dividend in the register paid with a transfer to each holder', () =>
       register: [{ id: 'l', day: '2025-12-15', total: 40_000, status: 'paid', payout: 'january', origin: 'ledger' }],
     },
     {
+      beside: 'one of 2024 booked in January, entered from the ledger as a payout to each holder: one of them names the whole decision',
+      ledger: [decided('booked late', '2025-01-05', 40_000), paid('a 2025', '2025-01-10', 20_000), paid('b 2025', '2025-01-10', 20_000)],
+      register: [
+        { id: 'la', day: '2024-12-20', total: 20_000, status: 'paid', decision: 'booked late', payout: 'a 2025', origin: 'ledger' },
+        { id: 'lb', day: '2024-12-20', total: 20_000, status: 'paid', payout: 'b 2025', origin: 'ledger' },
+      ],
+    },
+    {
       beside: 'one of December for as much, booked and unpaid: it is in its own year whichever of the two they pay',
       ledger: [decided('december', '2025-12-15', 20_000)],
       register: [{ id: 'b', day: '2025-12-15', total: 20_000, status: 'booked', decision: 'december' }],
+    },
+    {
+      beside: 'the debt the books begin with, unpaid',
+      ledger: [verifikat('ib', '2026-01-01', [['2091', 8_000, 0], ['2898', 0, 8_000]], { source_type: 'opening_balance' })],
+      register: [],
     },
     { beside: 'one of last year only decided', ledger: [], register: [{ id: 'stale', day: '2025-03-01', total: 8_000, status: 'decided' }] },
     {
@@ -203,6 +223,11 @@ describe('a dividend in the register paid with a transfer to each holder', () =>
     {
       beside: 'a payout booked wrong and reversed',
       ledger: [{ ...paid('wrong', '2026-05-10', 10_000), status: 'reversed' }, verifikat('undone', '2026-05-11', [['1930', 10_000, 0], ['2898', 0, 10_000]], { source_type: 'storno' })],
+      register: [],
+    },
+    {
+      beside: 'a payout of the whole dividend annulled line for line, as a SIE import brings it in',
+      ledger: [paid('V77', '2026-05-10', 20_000), back('V110', '2026-05-12', 20_000)],
       register: [],
     },
   ])('holds nothing back beside $beside', async ({ ledger, register }) => {
@@ -285,6 +310,11 @@ describe('a dividend of December paid with a transfer to each holder in January'
     await expectK10(open({ ledger, register: [{ ...december, status: 'paid', payout: 'anna' }] }), [], 0)
   })
 
+  it('the opening balance of New Year repeats the debt, it decides no dividend', async () => {
+    const opening = verifikat('ib', '2026-01-01', [['2091', 20_000, 0], ['2898', 0, 20_000]], { source_type: 'opening_balance' })
+    await expectK10(open({ ledger: [ledger[0]!, opening, ...ledger.slice(1)], register: [{ ...december, status: 'paid', payout: 'anna' }] }), [], 0)
+  })
+
   it('marked paid, it accounts for no more than its own amount', async () => {
     await expectK10(open({ ledger: [...ledger, paid('third', '2026-02-01', 10_000)], register: [{ ...december, status: 'paid', payout: 'anna' }] }), ['third'], 0)
   })
@@ -347,9 +377,278 @@ describe('a payout that fits a dividend in the register while another dividend m
     await expectK10(open({ ledger, register }), waits, each)
   })
 
+  it('one written into the register\'s own decision verifikat afterwards: the register accounts for its own amount of it', async () => {
+    const both = verifikat('decision', '2026-05-01', [...DECISION.lines, ['2098', 8_000, 0], ['2898', 0, 8_000]])
+    await expectK10(open({ ledger: [both, ...TRANSFERS], register: [DIVIDEND] }), ['anna', 'bo'], 10_000)
+  })
+
   it('a dividend left in the company (D 2898 / K 2093) is waited for too', async () => {
     const ledger = [decided('hand', '2026-05-20', 150_000), verifikat('left', '2026-05-21', [['2898', 150_000, 0], ['2093', 0, 150_000]])]
     expect((await open({ ledger, register: [] }).k10()).unlinked_dividend_payouts.map((p) => p.journal_entry_id)).toEqual(['left'])
+  })
+})
+
+describe('a payout annulled line for line, as a SIE import brings it in: two posted verifikat and no storno', () => {
+  const hand = decided('by hand', '2026-05-01', 20_000)
+  const annulled = [paid('V77', '2026-05-10', 20_000), back('V110', '2026-05-12', 20_000)]
+  /** 9 000 of the 20 000 drawn so far, in two parts. A third was annulled. */
+  const DRAWN = [hand, paid('part 1', '2026-05-05', 5_000), paid('V77', '2026-05-10', 4_000), back('V110', '2026-05-12', 4_000), paid('part 2', '2026-06-10', 4_000)]
+  /** Books that begin in 2026 with a dividend decided before, unpaid. */
+  const BEGINNING = verifikat('ib', '2026-01-01', [['2091', 20_000, 0], ['2898', 0, 20_000]], { source_type: 'opening_balance' })
+
+  it.each<{ books: string; ledger: Verifikat[]; register: Registered[]; ku31: string[]; k10: string[]; each: number }>([
+    { books: 'paid again: only the new payout is waited for', ledger: [hand, ...annulled, paid('right', '2026-05-20', 20_000)], register: [], ku31: ['right'], k10: ['right'], each: 0 },
+    {
+      books: 'paid again and its recipients entered',
+      ledger: [hand, ...annulled, paid('right', '2026-05-20', 20_000)],
+      register: [{ id: 'l', day: '2026-05-01', total: 20_000, status: 'paid', payout: 'right', origin: 'ledger' }], ku31: [], k10: [], each: 10_000,
+    },
+    { books: 'not paid again: the dividend is still owed, and nothing else says so', ledger: [hand, ...annulled], register: [], ku31: ['V77'], k10: ['V77'], each: 0 },
+    {
+      books: 'money one of two holders put back: the dividend is still theirs',
+      ledger: [hand, paid('a', '2026-05-10', 10_000), paid('b', '2026-05-11', 10_000), back('put back', '2026-09-01', 10_000)],
+      register: [], ku31: ['a', 'b'], k10: ['a', 'b'], each: 0,
+    },
+    {
+      books: 'a linked payout annulled after one by hand of the same amount',
+      ledger: [decided('by hand', '2026-02-01', 20_000), decided('decision', '2026-03-01', 20_000), paid('V77', '2026-03-10', 20_000), paid('V80', '2026-03-12', 20_000), back('V110', '2026-03-15', 20_000)],
+      register: [{ ...DIVIDEND, day: '2026-03-01', status: 'paid', payout: 'V77' }], ku31: ['V80'], k10: ['V80'], each: 10_000,
+    },
+    {
+      books: 'a linked payout annulled after one by hand of as much, which is a part of a larger one',
+      ledger: [decided('by hand', '2026-02-01', 60_000), decided('decision', '2026-03-01', 20_000), paid('V77', '2026-03-10', 20_000), paid('V80', '2026-03-12', 20_000), back('V110', '2026-03-15', 20_000)],
+      register: [{ ...DIVIDEND, day: '2026-03-01', status: 'paid', payout: 'V77' }], ku31: ['V80'], k10: ['V80'], each: 10_000,
+    },
+    {
+      books: 'the same, with the payout of the register\'s not linked yet',
+      ledger: [decided('by hand', '2026-02-01', 60_000), decided('decision', '2026-03-01', 20_000), paid('V77', '2026-03-10', 20_000), paid('V80', '2026-03-12', 20_000), back('V110', '2026-03-15', 20_000)],
+      register: [{ ...DIVIDEND, day: '2026-03-01' }], ku31: ['V80'], k10: ['V77', 'V80'], each: 10_000,
+    },
+    {
+      books: 'a linked payout annulled beside one drawn every month: the draw of that month waits',
+      ledger: [
+        decided('by hand', '2026-02-01', 60_000), paid('february', '2026-02-25', 10_000), paid('march', '2026-03-25', 10_000), decided('decision', '2026-04-01', 10_000),
+        paid('V77', '2026-04-20', 10_000), paid('april', '2026-04-25', 10_000), back('V110', '2026-04-27', 10_000),
+      ],
+      register: [
+        { ...DIVIDEND, day: '2026-04-01', total: 10_000, status: 'paid', payout: 'V77' },
+        ...['february', 'march'].map((payout): Registered => ({ id: `entered ${payout}`, day: '2026-02-01', total: 10_000, status: 'paid', payout, origin: 'ledger' })),
+      ],
+      ku31: ['april'], k10: ['april'], each: 15_000,
+    },
+    {
+      books: 'the same, and paid again: less is left of the larger one than that payout',
+      ledger: [
+        decided('by hand', '2026-02-01', 25_000), decided('decision', '2026-03-01', 20_000), paid('V77', '2026-03-10', 20_000), paid('V80', '2026-03-12', 20_000),
+        back('V110', '2026-03-15', 20_000), paid('again', '2026-03-20', 20_000),
+      ],
+      register: [{ ...DIVIDEND, day: '2026-03-01', status: 'paid', payout: 'V77' }], ku31: ['again'], k10: ['again'], each: 10_000,
+    },
+    {
+      books: 'of a dividend drawn every month, each entered: the last of them is let go, whichever came back',
+      ledger: [decided('by hand', '2026-02-01', 60_000), paid('february', '2026-02-25', 10_000), paid('march', '2026-03-25', 10_000), back('V110', '2026-03-27', 10_000)],
+      register: [{ id: 'entered', day: '2026-02-01', total: 10_000, status: 'paid', payout: 'february', origin: 'ledger' }], ku31: [], k10: [], each: 5_000,
+    },
+    {
+      books: 'a transfer of December annulled in January, the day a payout of as much was made: that one stands',
+      ledger: [decided('decision', '2025-12-10', 20_000), paid('december', '2025-12-29', 20_000), decided('by hand', '2026-01-02', 60_000), back('V110', '2026-01-05', 20_000), paid('january', '2026-01-05', 20_000)],
+      register: [{ ...DIVIDEND, day: '2025-12-10', status: 'paid', payout: 'december' }], ku31: ['january'], k10: ['january'], each: 0,
+    },
+    {
+      books: 'before a dividend paid across New Year: KU31 names what K10 names',
+      ledger: [decided('by hand', '2026-12-01', 8_000), paid('V77', '2026-12-05', 8_000), back('V110', '2026-12-06', 8_000), decided('decision', '2026-12-10', 20_000), paid('anna', '2026-12-28', 10_000), paid('bo', '2027-01-03', 10_000)],
+      register: [{ ...DIVIDEND, day: '2026-12-10' }], ku31: ['V77', 'anna'], k10: ['V77', 'anna'], each: 10_000,
+    },
+    {
+      books: 'one of two transfers of December, sent again in January, beside one by hand that nobody was paid',
+      ledger: [decided('by hand', '2026-12-01', 10_000), decided('decision', '2026-12-10', 20_000), paid('anna', '2026-12-20', 10_000), paid('bo', '2026-12-20', 10_000), back('bo back', '2026-12-22', 10_000), paid('bo again', '2027-01-05', 10_000)],
+      register: [{ ...DIVIDEND, day: '2026-12-10' }], ku31: ['bo'], k10: ['anna', 'bo'], each: 10_000,
+    },
+    {
+      books: 'a transfer of a dividend that a payout of the debt the books begin with makes up for: K10 waits for that one',
+      ledger: [BEGINNING, decided('decision', '2026-10-10', 20_000), paid('old debt', '2026-10-10', 10_000), paid('V77', '2026-12-30', 10_000), back('V110', '2026-12-30', 10_000)],
+      register: [{ ...DIVIDEND, day: '2026-10-10' }], ku31: [], k10: ['old debt'], each: 10_000,
+    },
+    {
+      books: 'beside a dividend of the year only decided: both are said at once',
+      ledger: [hand, ...annulled], register: [{ id: 'unbooked', day: '2026-03-01', total: 5_000, status: 'decided' }], ku31: ['V77'], k10: ['V77'], each: 0,
+    },
+    {
+      books: 'and paid again, beside a dividend of the year only decided: the annulled one is not asked about',
+      ledger: [hand, ...annulled, paid('right', '2026-05-20', 20_000)], register: [{ id: 'unbooked', day: '2026-03-01', total: 5_000, status: 'decided' }], ku31: ['right'], k10: ['right'], each: 0,
+    },
+    {
+      books: 'set against the owner\'s loan account and moved back',
+      ledger: [hand, verifikat('set off', '2026-05-10', [['2898', 20_000, 0], ['2893', 0, 20_000]]), verifikat('moved back', '2026-12-31', [['2893', 20_000, 0], ['2898', 0, 20_000]])],
+      register: [], ku31: ['set off'], k10: ['set off'], each: 0,
+    },
+    {
+      books: 'annulled by the import and reversed here too: the other holder\'s payout stays',
+      ledger: [hand, { ...paid('a', '2026-05-10', 10_000), status: 'reversed' }, verifikat('storno', '2026-06-01', [['1930', 10_000, 0], ['2898', 0, 10_000]], { source_type: 'storno' }), paid('b', '2026-05-11', 10_000), back('annulment', '2026-05-12', 10_000)],
+      register: [], ku31: ['b'], k10: ['b'], each: 0,
+    },
+    {
+      books: 'a decision taken back and made again is no annulment: the day it was made again still parts two dividends',
+      ledger: [
+        decided('first', '2026-03-01', 20_000), verifikat('taken back', '2026-03-05', [['2898', 20_000, 0], ['2098', 0, 20_000]]), DECISION, ...TRANSFERS,
+        decided('again', '2026-07-01', 20_000), paid('its payout', '2026-07-10', 20_000),
+      ],
+      register: [DIVIDEND], ku31: ['its payout'], k10: ['taken back', 'its payout'], each: 10_000,
+    },
+    {
+      books: 'annulled the year before, its dividend still owed: that year\'s matter, not this one\'s',
+      ledger: [
+        decided('last year\'s', '2025-11-01', 20_000), paid('its payout', '2025-11-10', 20_000),
+        decided('by hand', '2025-11-15', 50_000), paid('V77', '2025-11-20', 50_000), back('V110', '2025-11-21', 50_000),
+        decided('this year\'s', '2026-05-01', 30_000), paid('this year\'s payout', '2026-05-10', 30_000),
+      ],
+      register: [{ ...DIVIDEND, day: '2025-11-01', status: 'paid', decision: 'last year\'s', payout: 'its payout' }], ku31: ['this year\'s payout'], k10: ['this year\'s payout'], each: 0,
+    },
+    { books: 'of a dividend drawn in parts: more is left of it than that payout, so it is let go', ledger: DRAWN, register: [], ku31: ['part 1', 'part 2'], k10: ['part 1', 'part 2'], each: 0 },
+    {
+      books: 'of a dividend drawn in parts, and the annulment reversed here: the payout stands again',
+      ledger: [...DRAWN.map((v) => (v.id === 'V110' ? { ...v, status: 'reversed' } : v)), verifikat('storno', '2026-06-01', [['2898', 4_000, 0], ['1930', 0, 4_000]], { source_type: 'storno' })],
+      register: [], ku31: ['part 1', 'V77', 'part 2'], k10: ['part 1', 'V77', 'part 2'], each: 0,
+    },
+    {
+      books: 'of a dividend drawn in parts, each part entered',
+      ledger: DRAWN,
+      register: [['part 1', 5_000], ['part 2', 4_000]].map(([payout, total]) => ({ id: `entered ${payout}`, day: '2026-05-01', total: Number(total), status: 'paid', payout: String(payout), origin: 'ledger' })),
+      ku31: [], k10: [], each: 4_500,
+    },
+    { books: 'taken back before any dividend was decided', ledger: [...annulled, decided('by hand', '2026-12-31', 20_000)], register: [], ku31: [], k10: [], each: 0 },
+    {
+      books: 'beside a dividend of last year only decided, which it pays as little: the one by hand is still owed',
+      ledger: [hand, ...annulled], register: [{ id: 'stale', day: '2025-03-01', total: 20_000, status: 'decided' }], ku31: ['V77'], k10: ['V77'], each: 0,
+    },
+    {
+      books: 'first booked the wrong way round, then the right way the same day, and paid again',
+      ledger: [hand, back('wrong way', '2026-05-12', 20_000), paid('right way', '2026-05-12', 20_000), paid('again', '2026-05-20', 20_000)], register: [], ku31: ['again'], k10: ['again'], each: 0,
+    },
+    {
+      books: 'sent back and made again the same day in January: the one that stood when the year ended is asked about',
+      ledger: [decided('by hand', '2026-12-10', 20_000), paid('sent', '2026-12-31', 20_000), back('sent back', '2027-01-03', 20_000), paid('again', '2027-01-03', 20_000)],
+      register: [], ku31: ['sent'], k10: ['sent'], each: 0,
+    },
+    {
+      books: 'of the first of two dividends, when the second is paid: a payout pays the one decided last before it',
+      ledger: [decided('first', '2026-02-01', 20_000), paid('V77', '2026-02-10', 20_000), back('V110', '2026-02-12', 20_000), decided('second', '2026-03-01', 10_000), paid('its payout', '2026-03-10', 10_000)],
+      register: [], ku31: ['V77', 'its payout'], k10: ['V77', 'its payout'], each: 0,
+    },
+    {
+      books: 'both payouts of two dividends of the same amount: one for each',
+      ledger: [decided('first', '2026-02-01', 10_000), decided('second', '2026-02-02', 10_000), paid('V1', '2026-02-10', 10_000), paid('V2', '2026-02-11', 10_000), back('V3', '2026-02-12', 10_000), back('V4', '2026-02-12', 10_000)],
+      register: [], ku31: ['V1', 'V2'], k10: ['V1', 'V2'], each: 0,
+    },
+    {
+      books: 'annulled the year before and still owed, beside a dividend paid with two transfers: only these wait',
+      ledger: [decided('last year\'s', '2025-11-01', 20_000), paid('its payout', '2025-11-10', 20_000), decided('by hand', '2025-11-15', 50_000), paid('V77', '2025-11-20', 50_000), back('V110', '2025-11-21', 50_000), DECISION, ...TRANSFERS],
+      register: [{ ...DIVIDEND, id: 'last', day: '2025-11-01', status: 'paid', decision: 'last year\'s', payout: 'its payout' }, DIVIDEND], ku31: [], k10: ['anna', 'bo'], each: 10_000,
+    },
+    {
+      books: 'of a dividend of 2024 that the opening balances carry on: it is income of 2024',
+      ledger: [decided('2024', '2024-06-01', 20_000), BEGINNING, ...annulled], register: [], ku31: [], k10: [], each: 0,
+    },
+    { books: 'of the debt the books begin with, not paid again', ledger: [BEGINNING, ...annulled], register: [], ku31: ['V77'], k10: ['V77'], each: 0 },
+    {
+      books: 'one of two transfers of the debt the books begin with',
+      ledger: [BEGINNING, paid('a', '2026-05-10', 10_000), paid('b', '2026-05-10', 10_000), back('b back', '2026-05-12', 10_000)], register: [], ku31: ['a', 'b'], k10: ['a', 'b'], each: 0,
+    },
+  ])('$books', async ({ ledger, register, ku31, k10, each }) => {
+    const books = open({ ledger, register })
+    expect(await books.ku31()).toEqual(ku31)
+    await expectK10(books, k10, each)
+    for (const id of ku31) expect(await books.received(id)).toMatchObject({ ok: true })
+  })
+
+  it('of a dividend in the register: nobody received it, and the dividend can be paid again', async () => {
+    const books = open({ ledger: [DECISION, ...annulled], register: [DIVIDEND] })
+    expect(await books.ku31()).toEqual([])
+    await expectK10(books, [], 10_000)
+    expect(await books.offers('d')).toEqual([])
+    expect(await books.payNew('d')).toMatchObject({ ok: true })
+    expect(await books.received('V77')).toMatchObject({ ok: false, code: 'DIVIDEND_PAYOUT_ENTRY_INVALID', messageSv: expect.stringContaining('så den räknas inte') })
+  })
+})
+
+describe('one of the transfers of a dividend in the register came back', () => {
+
+  it('and was not sent again: the other still pays the dividend, and is no dividend of its own', async () => {
+    const books = open({ ledger: [DECISION, ...TRANSFERS, back('bo back', '2026-06-22', 10_000)], register: [DIVIDEND] })
+    expect(await books.ku31()).toEqual([])
+    await expectK10(books, [], 10_000)
+    expect(await books.offers('d')).toEqual(['anna'])
+    expect(await books.payNew('d')).toMatchObject({ ok: false, code: 'DIVIDEND_PAYOUT_ALREADY_BOOKED' })
+    expect(await books.received('anna')).toMatchObject({ ok: false, code: 'DIVIDEND_ENTRY_TAKEN', details: { register_dividend_unpaid: true } })
+    expect(await books.received('bo')).toMatchObject({ ok: false, code: 'DIVIDEND_PAYOUT_ENTRY_INVALID', messageSv: expect.stringContaining('så den räknas inte') })
+  })
+
+  it('while the dividend is only decided: the other is still one of its transfers, not entered as a dividend of its own', async () => {
+    const books = open({ ledger: [DECISION, ...TRANSFERS, back('bo back', '2026-06-22', 10_000)], register: [{ ...DIVIDEND, status: 'decided', decision: undefined }] })
+    expect(await books.ku31()).toEqual([])
+    await expectK10(books, ['anna'], 0)
+    expect(await books.received('anna')).toMatchObject({ ok: false, code: 'DIVIDEND_ENTRY_TAKEN', details: { register_dividend_unpaid: true } })
+  })
+
+  it('and was sent again: the new one pays it with the other', async () => {
+    const books = open({ ledger: [DECISION, ...TRANSFERS, back('bo back', '2026-06-22', 10_000), paid('bo again', '2026-06-25', 10_000)], register: [DIVIDEND] })
+    expect(await books.ku31()).toEqual([])
+    await expectK10(books, [], 10_000)
+    expect(await books.offers('d')).toEqual(['anna', 'bo again'])
+  })
+
+  it('and both of them did, one sent again: the one that stands is its own, not left for two that came back', async () => {
+    const ledger = [DECISION, ...TRANSFERS, back('anna back', '2026-06-22', 10_000), back('bo back', '2026-06-22', 10_000), paid('bo again', '2026-06-25', 10_000)]
+    const books = open({ ledger, register: [DIVIDEND] })
+    expect(await books.ku31()).toEqual([])
+    await expectK10(books, [], 10_000)
+    expect(await books.offers('d')).toEqual(['bo again'])
+  })
+
+  it('after New Year, and was sent again: both stood when the year ended', async () => {
+    const ledger = [decided('decision', '2026-12-10', 20_000), paid('anna', '2026-12-28', 10_000), paid('bo', '2026-12-28', 10_000), back('bo back', '2027-01-03', 10_000), paid('bo again', '2027-01-05', 10_000)]
+    const books = open({ ledger, register: [{ ...DIVIDEND, day: '2026-12-10' }] })
+    expect(await books.ku31()).toEqual([])
+    await expectK10(books, [], 10_000)
+    expect(await books.offers('d')).toEqual(['anna', 'bo again'])
+  })
+
+  it('and the next dividend was paid with as much: that payout is the next one\'s', async () => {
+    const ledger = [DECISION, paid('anna', '2026-05-20', 10_000), paid('bo', '2026-05-20', 10_000), back('bo back', '2026-05-22', 10_000), decided('next', '2026-09-01', 10_000), paid('its payout', '2026-09-10', 10_000)]
+    const books = open({ ledger, register: [DIVIDEND] })
+    expect(await books.ku31()).toEqual(['its payout'])
+    await expectK10(books, ['its payout'], 10_000)
+    expect(await books.offers('d')).toEqual(['anna'])
+  })
+
+  it('and it left after the next dividend was decided: it is still one of the two', async () => {
+    const ledger = [DECISION, paid('anna', '2026-05-20', 10_000), decided('next', '2026-06-01', 7_000), paid('its payout', '2026-06-10', 7_000), paid('bo', '2026-06-20', 10_000), back('bo back', '2026-06-22', 10_000)]
+    const books = open({ ledger, register: [DIVIDEND] })
+    expect(await books.ku31()).toEqual(['its payout'])
+    await expectK10(books, ['its payout'], 10_000)
+  })
+
+  it('and another dividend by hand of as much is unpaid: K10 waits for the transfer that stands, not for that one', async () => {
+    const books = open({ ledger: [decided('by hand', '2026-04-01', 10_000), DECISION, ...TRANSFERS, back('bo back', '2026-06-22', 10_000)], register: [DIVIDEND] })
+    expect(await books.ku31()).toEqual([])
+    await expectK10(books, ['anna'], 10_000)
+  })
+
+  it('it pays one dividend, not two: the payout of one by hand does not hide behind it', async () => {
+    const second: Registered = { ...DIVIDEND, id: 'second', day: '2026-06-01', decision: 'decision-2' }
+    const ledger = [
+      DECISION, paid('anna', '2026-05-20', 10_000), decided('decision-2', '2026-06-01', 20_000), decided('by hand', '2026-06-02', 10_000),
+      paid('bo', '2026-06-20', 10_000), back('bo back', '2026-06-22', 10_000), paid('by hand paid', '2026-06-25', 10_000),
+    ]
+    // One of the three payouts is not the register's. Which one is asked about goes by the amounts.
+    expect(await open({ ledger, register: [DIVIDEND, second] }).ku31()).toHaveLength(1)
+  })
+
+  it('a payout annulled before the dividend was decided is none of its transfers', async () => {
+    const ledger = [decided('by hand', '2026-03-01', 10_000), paid('V77', '2026-03-10', 10_000), back('V110', '2026-03-12', 10_000), DECISION, paid('anna', '2026-05-20', 10_000)]
+    const books = open({ ledger, register: [DIVIDEND] })
+    expect(await books.ku31()).toEqual(['anna'])
+    await expectK10(books, ['anna'], 10_000)
   })
 })
 
@@ -373,12 +672,40 @@ describe('what the payout step offers', () => {
       ledger: [first, decided('decision-2', '2026-06-01', 10_000), paid('p', '2026-03-20', 25_000), paid('q', '2026-06-10', 10_000), paid('r', '2026-06-20', 25_000)],
       register: [one, { ...two, total: 10_000 }], offers: { one: ['p', 'r'], two: ['q'] },
     },
+    {
+      offered: 'its transfers on both sides of a wrong one annulled line for line, which decided nothing',
+      ledger: [
+        first, paid('p', '2026-03-02', 30_000), paid('wrong', '2026-03-05', 5_000), back('annulment', '2026-03-05', 5_000), paid('q', '2026-03-10', 20_000),
+        decided('by hand', '2026-04-01', 50_000), paid('r', '2026-04-02', 50_000),
+      ],
+      register: [one], offers: { one: ['p', 'q', 'r'] },
+    },
+    {
+      offered: 'a payout of the whole amount when the one that came back is another dividend\'s',
+      ledger: [first, paid('p', '2026-03-12', 50_000), decided('decision-2', '2026-04-01', 50_000), paid('q', '2026-04-12', 50_000), back('p back', '2026-04-14', 50_000)],
+      register: [{ ...one, status: 'paid', payout: 'p' }, { ...two, day: '2026-04-01' }], offers: { two: ['q'] },
+    },
+    {
+      offered: 'a payout of the whole amount when the one that came back was paid before its decision',
+      ledger: [decided('by hand', '2025-12-01', 90_000), paid('p', '2025-12-10', 50_000), first, paid('q', '2026-03-12', 50_000), back('p back', '2026-03-14', 50_000)],
+      register: [one], offers: { one: ['q'] },
+    },
   ])('$offered', async ({ ledger, register, offers }) => {
     const books = open({ ledger, register })
     for (const [id, expected] of Object.entries(offers)) {
       expect(await books.offers(id)).toEqual(expected)
       expect(await books.payNew(id)).toMatchObject({ ok: false, code: 'DIVIDEND_PAYOUT_ALREADY_BOOKED' })
     }
+  })
+
+  it.each<{ annulled: string; ledger: Verifikat[] }>([
+    { annulled: 'annulled the day it was paid, which is the day of the decision', ledger: [first, paid('p', '2026-03-01', 50_000), back('p back', '2026-03-01', 50_000)] },
+    {
+      annulled: 'annulled when another of as much had come back the year before, which that return took',
+      ledger: [decided('by hand', '2025-12-01', 50_000), paid('old', '2025-12-10', 50_000), back('old back', '2025-12-12', 50_000), first, paid('p', '2026-03-12', 50_000), back('p back', '2026-03-14', 50_000)],
+    },
+  ])('never a payout $annulled', async ({ ledger }) => {
+    expect(await open({ ledger, register: [one] }).offers('one')).toEqual([])
   })
 
   it('never half a decision taken back by hand as a transfer of it', async () => {

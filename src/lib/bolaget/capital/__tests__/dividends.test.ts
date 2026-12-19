@@ -51,7 +51,7 @@ const { loadShareRegisterData } = await import('@/lib/bolaget/share-register')
 const { loadRegisterParties, loadRegisterPeople, ensureRegisterParty } = await import('@/lib/bolaget/people')
 const { checkFreeEquity } = await import('../free-equity')
 const { syncKu31Deadline, upsertCapitalDeadline, completeCapitalDeadlines, settleKu31Deadline } = await import('../deadlines')
-const { createDividend, bookDividend, payDividend, cancelDividend, recordLedgerDividend, recordLedgerPayout, loadDistributions, payoutsNotCountedAsReceived, listLedgerDividendPayouts, listPayoutsAwaitingRecipients, dividendsOfOtherYears } = await import('../dividends')
+const { createDividend, bookDividend, payDividend, cancelDividend, recordLedgerDividend, recordLedgerPayout, loadDistributions, payoutsNotCountedAsReceived, ledgerDividendPayouts, listPayoutsAwaitingRecipients, dividendsOfOtherYears } = await import('../dividends')
 const { linesBalance } = await import('../postings')
 
 const COMPANY = '00000000-0000-4000-8000-00000000c001'
@@ -145,6 +145,8 @@ function dividendsTable(row: unknown, others: unknown[] = [], claim: unknown = [
 
 let mock: ReturnType<typeof createTableMockSupabase>
 let ctx: OperationContext
+/** The 2898 payouts of 2026 that no dividend names and nothing undoes. */
+const unlinkedIn2026 = async (supabase = ctx.supabase) => (await ledgerDividendPayouts(supabase, COMPANY, '2026-01-01', '2026-12-31')).unlinked
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -513,11 +515,11 @@ describe('past one page of 1 000 rows', () => {
         journal_entry_id: id, account_number: '2898', debit_amount: '10.00', journal_entries: { id, voucher_series: 'A', voucher_number: 1, entry_date: '2026-05-01', description: '' },
       })) as never,
     )
-    expect((await listLedgerDividendPayouts(supabase as never, COMPANY, 2026)).map((p) => p.journal_entry_id)).toEqual(['je-free'])
+    expect((await unlinkedIn2026(supabase as never)).map((p) => p.journal_entry_id)).toEqual(['je-free'])
   })
 })
 
-describe('listLedgerDividendPayouts', () => {
+describe('ledgerDividendPayouts', () => {
   it('lists the 2898 payouts of the year that no dividend names, as decision or payout', async () => {
     vi.mocked(fetchEntryLines).mockResolvedValue([
       { journal_entry_id: 'je-free', account_number: '2898', debit_amount: '50000.00', journal_entries: { id: 'je-free', voucher_series: 'A', voucher_number: 3, entry_date: '2026-04-30', description: 'Utdelning' } },
@@ -525,8 +527,148 @@ describe('listLedgerDividendPayouts', () => {
       { journal_entry_id: 'je-decision', account_number: '2898', debit_amount: '0', journal_entries: { id: 'je-decision', voucher_series: 'A', voucher_number: 2, entry_date: '2026-04-20', description: 'Beslut' } },
     ] as never)
     mock.setTable('dividends', { data: [{ id: 'd1', status: 'paid', decision_entry_id: 'je-d1', payout_entry_id: 'je-linked' }] })
-    const payouts = await listLedgerDividendPayouts(ctx.supabase, COMPANY, 2026)
+    const payouts = await unlinkedIn2026()
     expect(payouts.map((p) => [p.journal_entry_id, p.amount])).toEqual([['je-free', 50_000]])
+  })
+
+  describe('a payout undone line for line by a later verifikat (an annulment imported by SIE: both posted, no storno links them)', () => {
+    /** A 2898 line as the year's read returns it. */
+    const line2898 = (id: string, debit: number, credit: number, date: string, voucher_number = 1) => ({
+      journal_entry_id: id,
+      account_number: '2898',
+      debit_amount: String(debit),
+      credit_amount: String(credit),
+      journal_entries: { id, voucher_series: 'V', voucher_number, entry_date: date, description: '' },
+    })
+    /** Every line of a verifikat, as the read of the payouts and their undos returns it. */
+    const lines = (id: string, rows: Array<[string, number, number]>) =>
+      rows.map(([account_number, debit_amount, credit_amount]) => ({ journal_entry_id: id, account_number, debit_amount, credit_amount }))
+    const payout = (id: string, amount: number) => lines(id, [['2898', amount, 0], ['1932', 0, amount]])
+    const annulment = (id: string, amount: number) => lines(id, [['1932', amount, 0], ['2898', 0, amount]])
+    /** Answers what each read asks for: the 2898 lines between two days, or every line of some verifikat. Returns the number of verifikat in each read of the second kind. */
+    const ledger = (of2898: Array<ReturnType<typeof line2898>>, every: ReturnType<typeof lines>) => {
+      const sliceSizes: number[] = []
+      vi.mocked(fetchEntryLines).mockImplementation((async (args: { filterEntries: (q: unknown) => unknown }) => {
+        const asked: Record<string, unknown> = {}
+        const query: Record<string, (column: string, value: unknown) => unknown> = {}
+        for (const method of ['eq', 'neq', 'not', 'gte', 'lte', 'in']) {
+          query[method] = (column, value) => {
+            asked[`${method} ${column}`] = value
+            return query
+          }
+        }
+        args.filterEntries(query)
+        const ids = asked['in id'] as string[] | undefined
+        if (!ids) return of2898.filter((l) => l.journal_entries.entry_date >= String(asked['gte entry_date']) && l.journal_entries.entry_date <= String(asked['lte entry_date']))
+        sliceSizes.push(ids.length)
+        return every.filter((l) => ids.includes(l.journal_entry_id))
+      }) as never)
+      return sliceSizes
+    }
+
+    beforeEach(() => {
+      mock.setTable('dividends', { data: [] })
+    })
+
+    it('leaves out the payout the annulment undoes, and keeps the others', async () => {
+      ledger([line2898('je-v77', 15_000, 0, '2026-03-02', 77), line2898('je-v110', 0, 15_000, '2026-03-02', 110), line2898('je-v80', 20_000, 0, '2026-03-05', 80)], [...payout('je-v77', 15_000), ...annulment('je-v110', 15_000)])
+      const payouts = await unlinkedIn2026()
+      expect(payouts.map((p) => [p.voucher, p.amount])).toEqual([['V80', 20_000]])
+    })
+
+    it('a decision of the same amount on the same day undoes nothing: it books 2098, not the bank the payout credited', async () => {
+      ledger([line2898('je-pay', 15_000, 0, '2026-03-02'), line2898('je-decision', 0, 15_000, '2026-03-02')], [...payout('je-pay', 15_000), ...lines('je-decision', [['2098', 15_000, 0], ['2898', 0, 15_000]])])
+      const payouts = await unlinkedIn2026()
+      expect(payouts.map((p) => p.journal_entry_id)).toEqual(['je-pay'])
+    })
+
+    it('a verifikat that takes the payout back and books something else too is no annulment of it', async () => {
+      ledger([line2898('je-pay', 15_000, 0, '2026-03-02'), line2898('je-more', 0, 15_000, '2026-03-02')], [...payout('je-pay', 15_000), ...annulment('je-more', 15_000), ...lines('je-more', [['6570', 50, 0], ['1930', 0, 50]])])
+      const payouts = await unlinkedIn2026()
+      expect(payouts.map((p) => p.journal_entry_id)).toEqual(['je-pay'])
+    })
+
+    it('a verifikat a dividend names is its decision, never an annulment, and no lines are read for it', async () => {
+      mock.setTable('dividends', { data: [{ status: 'booked', decision_entry_id: 'je-named', payout_entry_id: null }] })
+      const read = ledger([line2898('je-pay', 15_000, 0, '2026-03-02'), line2898('je-named', 0, 15_000, '2026-03-02')], [...payout('je-pay', 15_000), ...annulment('je-named', 15_000)])
+      const payouts = await unlinkedIn2026()
+      expect(payouts.map((p) => p.journal_entry_id)).toEqual(['je-pay'])
+      expect(read).toEqual([])
+      // Nor is the year before read, which would be every verifikat of it.
+      expect(fetchEntryLines).toHaveBeenCalledTimes(1)
+    })
+
+    it('one annulment undoes one payout, the closest before it: a second payout of the same amount stays', async () => {
+      ledger([line2898('je-first', 15_000, 0, '2026-03-01'), line2898('je-second', 15_000, 0, '2026-03-10'), line2898('je-annul', 0, 15_000, '2026-03-10')], [...payout('je-first', 15_000), ...payout('je-second', 15_000), ...annulment('je-annul', 15_000)])
+      const payouts = await unlinkedIn2026()
+      expect(payouts.map((p) => p.journal_entry_id)).toEqual(['je-first'])
+
+      // A second annulment takes the other one.
+      ledger([line2898('je-first', 15_000, 0, '2026-03-01'), line2898('je-second', 15_000, 0, '2026-03-10'), line2898('je-annul', 0, 15_000, '2026-03-10'), line2898('je-annul-2', 0, 15_000, '2026-03-11')], [...payout('je-first', 15_000), ...payout('je-second', 15_000), ...annulment('je-annul', 15_000), ...annulment('je-annul-2', 15_000)])
+      expect(await unlinkedIn2026()).toEqual([])
+    })
+
+    it('of two payouts of one amount the same day, takes the last one booked before it, in whatever order the lines are read', async () => {
+      // V77 is linked to a dividend and V80 is not. V79 undoes V77, V110 undoes V80.
+      mock.setTable('dividends', { data: [{ decision_entry_id: 'je-d', payout_entry_id: 'je-v77', status: 'paid' }] })
+      const v77 = line2898('je-v77', 15_000, 0, '2026-03-02', 77)
+      const v80 = line2898('je-v80', 15_000, 0, '2026-03-02', 80)
+      const both = [...payout('je-v77', 15_000), ...payout('je-v80', 15_000)]
+      const left = async (undo: string, voucher: number, first: Array<ReturnType<typeof line2898>>) => {
+        ledger([...first, line2898(undo, 0, 15_000, '2026-03-02', voucher)], [...both, ...annulment(undo, 15_000)])
+        return (await unlinkedIn2026()).map((p) => p.voucher)
+      }
+      for (const read of [[v77, v80], [v80, v77]]) {
+        expect(await left('je-v79', 79, read)).toEqual(['V80'])
+        expect(await left('je-v110', 110, read)).toEqual([])
+      }
+    })
+
+    it('a verifikat crediting 2898 before the payout undoes nothing, and no lines are read for it', async () => {
+      const read = ledger([line2898('je-annul', 0, 15_000, '2026-02-28'), line2898('je-pay', 15_000, 0, '2026-03-01')], [...payout('je-pay', 15_000), ...annulment('je-annul', 15_000)])
+      const payouts = await unlinkedIn2026()
+      expect(payouts.map((p) => p.journal_entry_id)).toEqual(['je-pay'])
+      expect(read).toEqual([])
+    })
+
+    it('one dated in January undoes the payout of December it fits, not the one of January it was booked before', async () => {
+      const january = line2898('je-january', 15_000, 0, '2026-01-12', 9)
+      const back = line2898('je-back', 0, 15_000, '2026-01-04', 2)
+      const every = [...payout('je-december', 15_000), ...payout('je-january', 15_000), ...annulment('je-back', 15_000)]
+      ledger([line2898('je-december', 15_000, 0, '2025-12-28', 80), back, january], every)
+      const { unlinked, undone } = await ledgerDividendPayouts(ctx.supabase, COMPANY, '2026-01-01', '2026-12-31')
+      expect(unlinked.map((p) => p.journal_entry_id)).toEqual(['je-january'])
+      expect([...undone.keys()].sort()).toEqual(['je-back', 'je-december'])
+
+      // The same when the one of January was booked the same day, after the first came back.
+      ledger([line2898('je-december', 15_000, 0, '2025-12-28', 80), { ...january, journal_entries: { ...january.journal_entries, entry_date: '2026-01-04', voucher_number: 3 } }, back], every)
+      expect((await unlinkedIn2026()).map((p) => p.journal_entry_id)).toEqual(['je-january'])
+    })
+
+    it('pairs by the net on 2898: a payout booked on two 2898 lines is undone, and so is an undo that reverses it row for row', async () => {
+      // D 2898 16 000, K 2898 1 000, K 1932 15 000: nets 15 000 on 2898, as an SIE import keeps the rows.
+      const split = (id: string, date: string) => [line2898(id, 16_000, 0, date), line2898(id, 0, 1_000, date)]
+      const splitLines = (id: string) => lines(id, [['2898', 16_000, 0], ['2898', 0, 1_000], ['1932', 0, 15_000]])
+      ledger([...split('je-pay', '2026-03-02'), line2898('je-annul', 0, 15_000, '2026-03-02')], [...splitLines('je-pay'), ...annulment('je-annul', 15_000)])
+      expect(await unlinkedIn2026()).toEqual([])
+
+      // The annulment reverses each row, so it debits 2898 too: it is no payout of 1 000 kr either.
+      ledger([...split('je-pay', '2026-03-02'), line2898('je-annul', 1_000, 0, '2026-03-02'), line2898('je-annul', 0, 16_000, '2026-03-02')], [...splitLines('je-pay'), ...lines('je-annul', [['2898', 0, 16_000], ['2898', 1_000, 0], ['1932', 15_000, 0]])])
+      expect(await unlinkedIn2026()).toEqual([])
+    })
+
+    it('reads the lines of many payouts in slices of at most 100 verifikat, and matches across the slices', async () => {
+      const many = Array.from({ length: 120 }, (_, i) => `je-${String(i).padStart(3, '0')}`)
+      const sliceSizes = ledger(
+        [...many.map((id, i) => line2898(id, 15_000, 0, '2026-03-01', i + 1)), line2898('je-annul', 0, 15_000, '2026-03-10', 200)],
+        [...many.flatMap((id) => payout(id, 15_000)), ...annulment('je-annul', 15_000)],
+      )
+      const payouts = await unlinkedIn2026()
+      expect(sliceSizes).toEqual([100, 21])
+      // The annulment takes one payout: the last of those on the closest day before it.
+      expect(payouts).toHaveLength(119)
+      expect(payouts.map((p) => p.journal_entry_id)).not.toContain('je-119')
+    })
   })
 })
 
@@ -858,7 +1000,7 @@ describe('recordLedgerPayout (who received, by the payout verifikat)', () => {
     debit_amount: '50000.00',
     journal_entries: { id: 'je-pay', voucher_series: 'A', voucher_number: 7, entry_date: '2026-04-30', description: 'Utdelning' },
   }
-  /** The payout's 2898 lines for every read, and its bank credit for the "only eget kapital credited" check. */
+  /** The payout's 2898 lines for every read, and its bank credit for the "only eget kapital credited" check (the read without debit_amount). */
   function ledgerWithPayout(lines: unknown[] = [payoutLine]) {
     vi.mocked(fetchEntryLines).mockImplementation((async (args: { lineColumns?: string }) =>
       !String(args.lineColumns).includes('debit_amount') ? [{ journal_entry_id: 'je-pay', account_number: '1930' }] : lines) as never)
