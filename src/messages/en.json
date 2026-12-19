@@ -23927,6 +23927,7 @@
     "address_create": "Create address",
     "address_create_failed": "The address could not be created",
     "address_load_failed": "The address could not be read right now.",
+    "address_unconfigured": "This installation does not receive email.",
     "address_old_name": "The address carries the company's earlier name.",
     "address_rename": "Create one with the current name",
     "address_renaming": "Creating the address…",
