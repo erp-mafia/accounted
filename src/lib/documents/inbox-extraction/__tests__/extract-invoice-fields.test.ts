@@ -790,9 +790,42 @@ describe('extractInvoiceFields', () => {
     expect(result.skipped).toBeUndefined()
   })
 
-  it('marks a refused document (400) as an error', async () => {
+  it('marks a document the provider refused (400) as refused, never as the provider being unavailable', async () => {
     mockCreate.mockRejectedValueOnce(
       APIError.generate(400, { type: 'error', error: { type: 'invalid_request_error', message: 'The PDF specified was not valid.' } }, undefined, new Headers()),
+    )
+    const { failure } = await extractInvoiceFields({ buffer: Buffer.from('%PDF'), mimeType: 'application/pdf', fileName: 'f.pdf' })
+    expect(failure).toBe('input_refused')
+  })
+
+  it.each([
+    [400, 'Could not process image'],
+    [413, 'Request exceeds the maximum allowed number of bytes.'],
+    [415, 'Unsupported media type'],
+    [422, 'Unprocessable entity'],
+  ])('marks a %s refusal of the file as refused', async (status, message) => {
+    mockCreate.mockRejectedValueOnce(
+      APIError.generate(status, { type: 'error', error: { type: 'invalid_request_error', message } }, undefined, new Headers()),
+    )
+    const { failure, rawText } = await extractInvoiceFields({ buffer: Buffer.from('%PDF'), mimeType: 'application/pdf', fileName: 'f.pdf' })
+    expect(rawText).toBeNull()
+    expect(failure).toBe('input_refused')
+  })
+
+  it.each([429, 500, 503, 529])('keeps a %s as the provider being unavailable, which the sweep reads again', async (status) => {
+    mockCreate.mockRejectedValueOnce(
+      APIError.generate(status, { type: 'error', error: { type: 'overloaded_error', message: 'Overloaded' } }, undefined, new Headers()),
+    )
+    const { failure } = await extractInvoiceFields({ buffer: Buffer.from('%PDF'), mimeType: 'application/pdf', fileName: 'f.pdf' })
+    expect(failure).toBe('provider_unavailable')
+  })
+
+  it.each([
+    'Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits.',
+    'The provided model identifier is invalid.',
+  ])('keeps an account-level 400 as an error, as before: %s', async (message) => {
+    mockCreate.mockRejectedValueOnce(
+      APIError.generate(400, { type: 'error', error: { type: 'invalid_request_error', message } }, undefined, new Headers()),
     )
     const { failure } = await extractInvoiceFields({ buffer: Buffer.from('%PDF'), mimeType: 'application/pdf', fileName: 'f.pdf' })
     expect(failure).toBe('error')

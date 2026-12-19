@@ -67,6 +67,12 @@ describe('mirrorExtractionToDocument', () => {
     expect(lastUpdate()).toMatchObject({ extracted_data: null, extraction_model: 'failed:no_raw_text' })
   })
 
+  it('stamps a file the provider refused with its own reason', async () => {
+    await mirrorExtractionToDocument('doc-1', { data: {} as never, rawText: null, failure: 'input_refused' })
+    expect(lastUpdate()).toMatchObject({ extracted_data: null, extraction_model: 'failed:input_refused' })
+    expect(providerUnavailableAttempt('failed:input_refused')).toBeNull()
+  })
+
   it('never throws: a failed update is logged and swallowed', async () => {
     reset()
     enqueue({ error: { message: 'rls says no' } })
@@ -91,7 +97,7 @@ describe('extraction stamps', () => {
   })
 
   it('reads as a reading that never happened everywhere failed:* does', () => {
-    for (const stamp of ['failed:provider_unavailable', 'failed:provider_unavailable:3']) {
+    for (const stamp of ['failed:provider_unavailable', 'failed:provider_unavailable:3', 'failed:input_refused']) {
       expect(isModelExtraction(stamp)).toBe(false)
       expect(deriveExtractionStatus({ extracted_at: '2026-10-26T09:00:00Z', extracted_data: null, extraction_model: stamp }, true)).toBe('failed')
     }

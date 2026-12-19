@@ -10,8 +10,13 @@
  * failure, a refused document (400), expired credentials or a missing model
  * fail the same way on every attempt; those stay visible as before and are
  * never retried into silence.
+ *
+ * `input_refused` is the inbox reading's name for an `error` that
+ * isInputRefusal recognises (a 400 "Could not process image", a 413, 415 or
+ * 422): never retried either, and recorded under its own stamp so the reason
+ * stays on the document. classifyExtractionError itself never returns it.
  */
-export type ExtractionFailure = 'provider_unavailable' | 'error'
+export type ExtractionFailure = 'provider_unavailable' | 'input_refused' | 'error'
 
 // 408 request timeout, 429 throttling, every 5xx (529 is Anthropic's
 // overloaded_error, 503 Bedrock's "unable to process your request").
