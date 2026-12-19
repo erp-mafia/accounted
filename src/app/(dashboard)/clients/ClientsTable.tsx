@@ -5,6 +5,7 @@ import { useLocale, useTranslations } from 'next-intl'
 import { PaperAirplaneIcon, SpinnerIcon } from '@/components/icons'
 import { ToolbarSearch, TOOLBAR_SEARCH_END_CLASS } from '@/components/ui/toolbar-search'
 import { cn, formatDate } from '@/lib/utils'
+import { AttnLine } from '@/components/ui/attn-line'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { TOOLBAR_FIELD_CLASS } from '@/components/ui/field-classes'
@@ -12,6 +13,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { EmptyState } from '@/components/ui/empty-state'
 import { TH_CLASS, TD_CLASS, QUIET_LINK_CLASS, HOVER_REVEAL_CLASS } from '@/components/ui/dry-table'
+import { OpenOnParam } from '@/components/ui/open-on-param'
 import { useToast } from '@/components/ui/use-toast'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { companySwitchErrorKey, performCompanySwitch } from '@/lib/company/switch-client'
@@ -29,7 +31,7 @@ import { saveUiState } from '@/lib/ui-state/client'
 import type { AttestQueue } from '@/lib/supplier-invoices/attest-queues'
 import { CLIENT_NUMBER_MAX_LENGTH } from '@/lib/clients/client-number'
 import type { ClientsAccessView } from '@/lib/byra-billing/view'
-import type { KycSummary } from '@/lib/clients/kyc-fields'
+import { awaitsAssessment, CLIENTS_KYC_PARAM, type KycSummary } from '@/lib/clients/kyc-fields'
 import { AccessCell, AccessDialog } from './ClientAccess'
 import { ClientKycDrawer, KycCell } from './ClientKyc'
 import { ClientLinkDialog, ConnectCell } from './ClientConnect'
@@ -62,6 +64,12 @@ interface ClientsTableProps {
    * not be read: the column stays away.
    */
   kyc?: Record<string, KycSummary> | null
+  /** When each client last answered the byrå's question on its connect link: newer than its record, the assessment waits. */
+  kycAnswered?: Record<string, string>
+  /** The client /clients?kyc=<id> opens the kundkännedom of, when it is one of the list. */
+  kycOpen?: string | null
+  /** The page already has its one attention line: the list adds none. */
+  attentionTaken?: boolean
   /**
    * Per client, whether the bank, Skatteverket and Kivra are connected and
    * how far the latest client connect link got (lib/clients/connect-link/
@@ -72,6 +80,8 @@ interface ClientsTableProps {
   /** The person's stored order for the list (ui_state.client_sort); urgency when none. */
   initialSort?: ClientSort
 }
+
+const NO_ANSWERS: Record<string, string> = {}
 
 type NudgeTarget = { kind: 'one'; row: ClientOverviewRow } | { kind: 'all'; count: number }
 
@@ -115,16 +125,18 @@ type NudgeTarget = { kind: 'one'; row: ClientOverviewRow } | { kind: 'all'; coun
  * open the choice from it (ClientAccess.tsx).
  *
  * A Kundkännedom column says when the byrå last assessed each client under
- * the anti-money-laundering act, with a chip where none is made or the risk is
- * high; it opens the client's records and a new assessment in a drawer
- * (ClientKyc.tsx), without entering the client.
+ * the anti-money-laundering act, with a chip where the client has answered on
+ * its link and the byrå's assessment is left, or the risk is high; it opens
+ * the client's records and a new assessment in a drawer (ClientKyc.tsx),
+ * without entering the client. The line above the list counts the ones that
+ * wait and opens the first; saving one offers the next.
  *
  * The toolbar's Sortering puts the list in another order than urgency: by the
  * byrå's customer number (a byrå that numbers its clients in groups sees the
  * groups together) or by name. The choice is the person's, kept in
  * ui_state.client_sort for every byrå and device.
  */
-export default function ClientsTable({ clients, bankSwitchCampaign = null, canEditClientNumber = false, canCreate = false, access = null, kyc = null, connect = null, initialSort = DEFAULT_CLIENT_SORT }: ClientsTableProps) {
+export default function ClientsTable({ clients, bankSwitchCampaign = null, canEditClientNumber = false, canCreate = false, access = null, kyc = null, kycAnswered = NO_ANSWERS, kycOpen = null, attentionTaken = false, connect = null, initialSort = DEFAULT_CLIENT_SORT }: ClientsTableProps) {
   const t = useTranslations('clients')
   const tCommon = useTranslations('common')
   const tSwitcher = useTranslations('company_switcher')
@@ -137,7 +149,7 @@ export default function ClientsTable({ clients, bankSwitchCampaign = null, canEd
   const [kycTarget, setKycTarget] = useState<ClientOverviewRow | null>(null)
   const [connectTarget, setConnectTarget] = useState<ClientOverviewRow | null>(null)
   // A link sent on this page reads as sent at once, over the server-rendered cell.
-  const [sentLinks, setSentLinks] = useState<Record<string, string>>({})
+  const [sentLinks, setSentLinks] = useState<Record<string, { at: string; asksKyc: boolean }>>({})
   // Records saved on this page, over the server-rendered ones.
   const [savedKyc, setSavedKyc] = useState<Record<string, KycSummary>>({})
   // Numbers saved on this page, over the server-rendered rows.
@@ -163,6 +175,21 @@ export default function ClientsTable({ clients, bankSwitchCampaign = null, canEd
     () => clients.filter((c) => c.bankSwitch?.state === 'pending' || c.bankSwitch?.state === 'stopped'),
     [clients],
   )
+
+  const connectCell = (companyId: string) => {
+    const cell = connect?.[companyId]
+    return cell ? withSentLink(cell, sentLinks[companyId]) : null
+  }
+  const kycOf = (companyId: string) => savedKyc[companyId] ?? kyc?.[companyId] ?? null
+  const kycReady = (companyId: string) => awaitsAssessment(kycAnswered[companyId], kycOf(companyId))
+  /** The day a link that asks the client was sent, while it waits for the client. */
+  const kycLinkOut = (companyId: string) => {
+    const link = connectCell(companyId)?.link
+    return link && link.asksKyc && !link.finishedAt && !link.expired ? link.sentAt : null
+  }
+  // In the list's own order, whatever it is filtered to: the line counts them all.
+  const readyClients = showKyc ? sortClientRowsBy(withNumbers, sort).filter((c) => kycReady(c.companyId)) : []
+  const nextReady = readyClients.find((c) => c.companyId !== kycTarget?.companyId)
 
   const chooseSort = (value: string) => {
     const next = readClientSort(value)
@@ -229,6 +256,14 @@ export default function ClientsTable({ clients, bankSwitchCampaign = null, canEd
 
   return (
     <div className="space-y-4">
+      {!attentionTaken && readyClients[0] && (
+        <AttnLine tone="info" action={{ label: t('kyc_ready_action'), onClick: () => setKycTarget(readyClients[0]!) }}>
+          {t('kyc_ready_line', { count: readyClients.length })}
+        </AttnLine>
+      )}
+      {showKyc && kycOpen && (
+        <OpenOnParam param={CLIENTS_KYC_PARAM} onOpen={() => setKycTarget(clients.find((c) => c.companyId === kycOpen) ?? null)} />
+      )}
       {/* Toolbar: the bulk action first, search at the right end (V7 list toolbars). */}
       <div className="flex flex-wrap items-center gap-2">
         {showBankSwitch && notSwitched.length > 0 && (
@@ -409,11 +444,11 @@ export default function ClientsTable({ clients, bankSwitchCampaign = null, canEd
                     <span className="text-muted-foreground">{t('never_booked')}</span>
                   )}
                 </td>
-                {showConnect && connect && (
+                {showConnect && (
                   <td className={TD_CLASS}>
-                    {connect[row.companyId] ? (
+                    {connectCell(row.companyId) ? (
                       <ConnectCell
-                        cell={withSentLink(connect[row.companyId]!, sentLinks[row.companyId])}
+                        cell={connectCell(row.companyId)!}
                         disabled={pendingId !== null}
                         clientName={row.name}
                         onOpen={() => setConnectTarget(row)}
@@ -423,10 +458,11 @@ export default function ClientsTable({ clients, bankSwitchCampaign = null, canEd
                     )}
                   </td>
                 )}
-                {showKyc && kyc && (
+                {showKyc && (
                   <td className={TD_CLASS}>
                     <KycCell
-                      summary={savedKyc[row.companyId] ?? kyc[row.companyId] ?? null}
+                      summary={kycOf(row.companyId)}
+                      progress={kycReady(row.companyId) ? 'ready' : kycLinkOut(row.companyId) ? 'waiting' : null}
                       disabled={pendingId !== null}
                       clientName={row.name}
                       onOpen={() => setKycTarget(row)}
@@ -487,7 +523,7 @@ export default function ClientsTable({ clients, bankSwitchCampaign = null, canEd
         <ClientLinkDialog
           target={connectTarget ? { companyId: connectTarget.companyId, name: connectTarget.name } : null}
           onClose={() => setConnectTarget(null)}
-          onSent={(companyId) => setSentLinks((prev) => ({ ...prev, [companyId]: new Date().toISOString() }))}
+          onSent={(companyId, asksKyc) => setSentLinks((prev) => ({ ...prev, [companyId]: { at: new Date().toISOString(), asksKyc } }))}
         />
       )}
       {showAccess && access && (
@@ -516,6 +552,19 @@ export default function ClientsTable({ clients, bankSwitchCampaign = null, canEd
             if (!open) setKycTarget(null)
           }}
           onSaved={(companyId, summary) => setSavedKyc((prev) => ({ ...prev, [companyId]: summary }))}
+          awaiting={kycTarget !== null && kycReady(kycTarget.companyId)}
+          linkSentAt={kycTarget ? kycLinkOut(kycTarget.companyId) : null}
+          // One overlay at a time: the dialog takes the drawer's place.
+          onSendLink={
+            showConnect
+              ? (companyId) => {
+                  setKycTarget(null)
+                  setConnectTarget(clients.find((c) => c.companyId === companyId) ?? null)
+                }
+              : undefined
+          }
+          next={nextReady ? { companyId: nextReady.companyId, name: nextReady.name } : null}
+          onNext={(companyId) => setKycTarget(clients.find((c) => c.companyId === companyId) ?? null)}
         />
       )}
 
@@ -704,7 +753,7 @@ function BankSwitchCell({ value, onNudge, nudgeLabel, labels }: BankSwitchCellPr
 }
 
 /** A cell with a link sent on this page: it reads as sent now, not opened, not finished. */
-function withSentLink(cell: ClientConnectCell, sentAt: string | undefined): ClientConnectCell {
-  if (!sentAt) return cell
-  return { ...cell, link: { sentAt, openedAt: null, finishedAt: null, expired: false } }
+function withSentLink(cell: ClientConnectCell, sent: { at: string; asksKyc: boolean } | undefined): ClientConnectCell {
+  if (!sent) return cell
+  return { ...cell, link: { sentAt: sent.at, openedAt: null, finishedAt: null, expired: false, asksKyc: sent.asksKyc } }
 }

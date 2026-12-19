@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createTableMockSupabase } from '@/tests/helpers'
-import { KycCreateSchema, createClientKyc, hasFormerKycClients, loadFormerKycClients, loadLatestKycByCompany } from '../kyc'
+import { KycCreateSchema, createClientKyc, hasFormerKycClients, loadFormerKycClients, loadLatestAnswerByCompany, loadLatestKycByCompany } from '../kyc'
+import { awaitsAssessment } from '../kyc-fields'
 
 const VALID = {
   risk_level: 'low',
@@ -54,6 +55,33 @@ describe('loadLatestKycByCompany', () => {
   it('throws when the read fails, so the page leaves the column out', async () => {
     const mock = createTableMockSupabase({ byra_client_kyc: { data: null, error: { code: 'PGRST205', message: 'no table' } } })
     await expect(loadLatestKycByCompany(mock.supabase as unknown as SupabaseClient, 'team-1', ['company-a'])).rejects.toBeTruthy()
+  })
+})
+
+describe('the assessments that wait', () => {
+  it("takes each client's newest answer on the team's links", async () => {
+    const mock = createTableMockSupabase({
+      client_connect_identities: {
+        data: [
+          { company_id: 'company-a', answered_at: '2026-12-19T10:00:00Z' },
+          { company_id: 'company-a', answered_at: '2026-12-01T10:00:00Z' },
+          { company_id: 'company-b', answered_at: '2026-12-02T10:00:00Z' },
+        ],
+      },
+    })
+    expect(await loadLatestAnswerByCompany(mock.supabase as unknown as SupabaseClient, 'team-1', ['company-a', 'company-b', 'company-c'])).toEqual({
+      'company-a': '2026-12-19T10:00:00Z',
+      'company-b': '2026-12-02T10:00:00Z',
+    })
+    expect(mock.findCall('client_connect_identities', 'eq')).toEqual(['team_id', 'team-1'])
+    expect(mock.findCall('client_connect_identities', 'not')).toEqual(['answered_at', 'is', null])
+  })
+
+  it('wait while there is an answer and no record made after it', () => {
+    expect(awaitsAssessment(undefined, null)).toBe(false)
+    expect(awaitsAssessment('2026-12-19T10:00:00Z', null)).toBe(true)
+    expect(awaitsAssessment('2026-12-19T10:00:00Z', { created_at: '2026-12-19T11:00:00Z' })).toBe(false)
+    expect(awaitsAssessment('2026-12-19T10:00:00Z', { created_at: '2026-12-01T11:00:00Z' })).toBe(true)
   })
 })
 
