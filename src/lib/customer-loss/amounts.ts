@@ -22,7 +22,7 @@
  */
 import { bookedOreRounding, oreRoundingLine, oreSettlementResidual } from '@/lib/bookkeeping/ore-rounding'
 import { ACCOUNT_RUTA } from '@/lib/reports/vat-declaration'
-import { ORE_ROUNDING_ACCOUNT, roundOre, sumOre } from '@/lib/money'
+import { multiplyDivideOre, ORE_ROUNDING_ACCOUNT, roundOre, sumOre } from '@/lib/money'
 import type { CreateJournalEntryLineInput } from '@/types'
 
 /** One output VAT share, as stored in invoice_write_offs.vat_by_rate. */
@@ -111,7 +111,7 @@ export function reachedLedgerAsReceivable(invoiceLines: LedgerLine[]): boolean {
 }
 
 function baseOf(vat: number, rate: number): number {
-  return roundOre((vat * 100) / rate)
+  return multiplyDivideOre(vat, 100, rate)
 }
 
 /**
@@ -121,12 +121,11 @@ function baseOf(vat: number, rate: number): number {
  */
 export function vatSharesOfPart(openVat: Map<string, number>, basis: number, part: number): VatShare[] {
   if (basis <= 0 || part <= 0) return []
-  const ratio = Math.min(part, basis) / basis
   const shares: VatShare[] = []
   for (const [account, vat] of [...openVat.entries()].sort(([a], [b]) => a.localeCompare(b))) {
     const rate = outputVatRate(account)
     if (rate === null) continue
-    const share = part >= basis ? vat : roundOre(vat * ratio)
+    const share = part >= basis ? vat : multiplyDivideOre(vat, part, basis)
     if (share <= 0) continue
     shares.push({ account, rate, vat: share, base: baseOf(share, rate) })
   }
@@ -244,7 +243,7 @@ export function recoveryShares(
   const shares: VatShare[] = []
   for (const s of confirmed.vat_by_rate ?? []) {
     const remainingVat = roundOre(n(s.vat) - (prior.get(s.account) ?? 0))
-    const vat = closes ? remainingVat : Math.min(remainingVat, roundOre((n(s.vat) * amount) / writtenOff))
+    const vat = closes ? remainingVat : Math.min(remainingVat, multiplyDivideOre(n(s.vat), amount, writtenOff))
     if (vat <= 0) continue
     shares.push({ account: s.account, rate: s.rate, vat, base: baseOf(vat, s.rate) })
   }

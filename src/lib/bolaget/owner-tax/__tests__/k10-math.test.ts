@@ -9,7 +9,7 @@
  * uplift, and the takbelopp 90 x 83 400 = 7 506 000 kr.
  */
 import { describe, expect, it } from 'vitest'
-import { computeK10, type K10Input } from '../k10-math'
+import { computeK10, payrollShareOf, type K10Input } from '../k10-math'
 import { k10Parameters, serviceCeiling, supportedK10Years } from '../k10-parameters'
 
 const P2026 = k10Parameters(2026)!
@@ -268,5 +268,13 @@ describe('computeK10: inkomstår 2027', () => {
     // 10 000 000 - 761 880 = 9 238 120 above the gränsbelopp, at most 7 794 000 of it as tjänst.
     expect(r.dividend_service).toBe(7_794_000)
     expect(r.dividend_above_ceiling).toBe(1_444_120)
+  })
+})
+
+describe('the owner share of the löneunderlag', () => {
+  it('divides the pay over the shares exactly, not on the float quotient', () => {
+    // 600 000,60 × 3 ÷ 8 is exactly 225 000,225 kr: 225 000,23. The float
+    // computation gave 225 000,22499…, which rounded to 225 000,22.
+    expect(payrollShareOf({ shares: 3, total_shares: 8, payroll_base: 600_000.6 })).toBe(225_000.23)
   })
 })

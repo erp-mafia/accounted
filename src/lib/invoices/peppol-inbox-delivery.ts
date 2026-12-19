@@ -23,7 +23,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { randomUUID } from 'node:crypto'
 import { uploadDocument } from '@/lib/core/documents/document-service'
 import { appendProcessingHistory } from '@/lib/processing-history/append'
-import { roundOre } from '@/lib/money'
+import { multiplyOre, roundOre } from '@/lib/money'
 import { matchSupplierId } from '@/lib/suppliers/match-supplier'
 import { readsAsSameInvoice } from '@/lib/documents/same-invoice-reading'
 import { linkArrivalOutputs, recordArrival, type ArrivalOutputInput } from '@/lib/intake/arrivals'
@@ -51,7 +51,7 @@ function formatGiro(digits: string | null): string | null {
 
 function lineToExtracted(line: PeppolInboundLine, sign: 1 | -1): ExtractedInvoiceLineItem {
   const quantity = line.quantity ?? 1
-  const lineTotal = line.lineExtensionAmount ?? (line.priceAmount !== null ? roundOre(line.priceAmount * quantity) : 0)
+  const lineTotal = line.lineExtensionAmount ?? (line.priceAmount !== null ? multiplyOre(line.priceAmount, quantity) : 0)
   return {
     description: line.name ?? line.description ?? line.sellersItemId ?? '',
     quantity,

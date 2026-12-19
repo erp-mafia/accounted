@@ -39,7 +39,7 @@
  * function yet (deploy order) proposes nothing, quietly.
  */
 import { createHash } from 'node:crypto'
-import { roundOre } from '@/lib/money'
+import { multiplyOre, roundOre } from '@/lib/money'
 import { grantsEnabled } from '@/lib/grants/flag'
 import {
   GrantPatternSchema,
@@ -114,7 +114,7 @@ interface CandidateRow {
  * different kind of purchase from the same counterparty does not.
  */
 export function suggestedGrantLimit(maxAmountSek: number): number {
-  const target = roundOre(maxAmountSek * 1.1)
+  const target = multiplyOre(maxAmountSek, 1.1)
   const step = target <= 1000 ? 100 : target <= 10000 ? 500 : 1000
   return Math.max(step, Math.ceil(roundOre(target / step)) * step)
 }

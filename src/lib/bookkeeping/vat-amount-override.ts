@@ -1,6 +1,6 @@
 import type { MappingResult, Transaction, VatTreatment } from '@/types'
 import { maxVatInGross, vatWithinGrossCeiling } from './gross-split'
-import { roundOre } from '@/lib/money'
+import { multiplyDivideOre } from '@/lib/money'
 import { resolveSekAmount } from './currency-utils'
 import { getVatRate, inputVatAtShare, inputVatShareText } from './vat-entries'
 
@@ -48,7 +48,7 @@ export function applyVatAmountOverride(
   const absSek = Math.abs(
     resolveSekAmount(transaction.amount, transaction.amount_sek, transaction.currency, transaction.exchange_rate),
   )
-  const sekVat = roundOre(vatAmount * (absSek / absAmount))
+  const sekVat = multiplyDivideOre(vatAmount, absSek, absAmount)
   const isExpense = transaction.amount < 0
   const share = isExpense ? inputVatShare : undefined
   const idx = result.vat_lines.findIndex((l) =>

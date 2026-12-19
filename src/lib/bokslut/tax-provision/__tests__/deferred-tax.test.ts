@@ -74,6 +74,13 @@ describe('temporary differences (K3 29.14)', () => {
     })
     expect(deferredTaxItem(lossCarryforwardDifference(250_000), 0.206).deferred_tax).toBe(-51_500)
   })
+
+  it('rounds the deferred tax on the decimals of the difference and the rate', () => {
+    // 12,50 × 20,6 % is exactly 2,575 kr: 2,58. The float product is
+    // 2,57499…, which rounded to 2,57.
+    const item = deferredTaxItem({ kind: 'manual', label: 'Byggnad', nature: 'asset', carryingAmount: 100_012.5, taxValue: 100_000 }, 0.206)
+    expect(item.deferred_tax).toBe(2.58)
+  })
 })
 
 describe('the deferred tax voucher (K3 29.22, 29.32)', () => {
