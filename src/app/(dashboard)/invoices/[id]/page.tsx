@@ -1462,8 +1462,11 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
         }),
       })
     } catch (error) {
+      // A send with no clear answer from the provider may have reached the
+      // customer: its title must not read as a failure that invites a retry.
+      const unclear = (error as { code?: string } | null)?.code === 'INVOICE_PAYMENT_CONFIRMATION_UNCONFIRMED'
       toast({
-        title: t('payment_confirmation_send_failed_title'),
+        title: t(unclear ? 'payment_confirmation_send_unclear_title' : 'payment_confirmation_send_failed_title'),
         description: getUserErrorMessage(error, {
           context: 'invoice',
           locale: locale.startsWith('sv') ? 'sv' : 'en',

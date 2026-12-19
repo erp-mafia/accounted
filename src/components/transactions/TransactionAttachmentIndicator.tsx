@@ -29,6 +29,9 @@ interface Props {
   /** Opens the attach dialog from the negative state. Omit for viewers:
    *  the badge then renders non-interactive. */
   onAttach?: () => void
+  /** Icon only for an attached underlag (a phone's line under the description):
+   *  the aria-label and title still say it. */
+  compact?: boolean
   className?: string
 }
 
@@ -56,6 +59,7 @@ export function TransactionAttachmentIndicator({
   missing,
   earlierSystem,
   onAttach,
+  compact,
   className,
 }: Props) {
   const t = useTranslations('tx_underlag')
@@ -111,7 +115,7 @@ export function TransactionAttachmentIndicator({
           ) : (
             <PaperClipIcon className="h-3 w-3" />
           )}
-          {t('attached_label')}
+          {!compact && t('attached_label')}
         </Badge>
       </button>
     )
@@ -128,7 +132,7 @@ export function TransactionAttachmentIndicator({
       >
         <Badge variant="secondary" className={badgeClass}>
           <PaperClipIcon className="h-3 w-3" />
-          {t('attached_label')}
+          {!compact && t('attached_label')}
         </Badge>
       </Link>
     )

@@ -70,6 +70,7 @@ import { subscribeAsUser } from '@/lib/supabase/realtime-subscribe'
 import { fetchWithTimeout } from '@/lib/http/fetch-with-timeout'
 import { copyInboxAddress, type AddressCopyState } from '@/components/extensions/general/inbox-address-copy'
 import { useAssistantAvailable, useAssistantChatEnabled, useCapability, useCompanyOptional } from '@/contexts/CompanyContext'
+import { EInvoicePreview } from '@/components/inkorg/EInvoicePreview'
 import { RemovedItemsLink } from '@/components/inkorg/RemovedItems'
 import { UnsavedArrivalsLine } from '@/components/inkorg/UnsavedArrivalsLine'
 import { useUndoRemoval } from '@/components/inkorg/use-undo-removal'
@@ -1953,6 +1954,7 @@ export default function InvoiceInboxWorkspace(_props: WorkspaceComponentProps) {
             <DocumentPreview
               docUrl={docUrl}
               docMime={docMime}
+              documentId={selected.document_id}
               isProcessing={!!selected.isPlaceholder}
               loadState={docState}
               onRetry={() => { void loadDocument(selected.document_id) }}
@@ -2534,12 +2536,15 @@ function InboxRow({
 export function DocumentPreview({
   docUrl,
   docMime,
+  documentId = null,
   isProcessing = false,
   loadState,
   onRetry,
 }: {
   docUrl: string | null
   docMime: string | null
+  /** The document's id, for the reading of a received e-invoice's XML. */
+  documentId?: string | null
   isProcessing?: boolean
   /** Omitted by callers that only ever hold a resolved URL. */
   loadState?: DocumentLoadState
@@ -2601,6 +2606,12 @@ export function DocumentPreview({
       }
     />
   )
+  // PDF and mail HTML: the frame needs an explicit height and fills the pane.
+  const file = (
+    <div className="h-full w-full max-w-3xl overflow-hidden">
+      {preview('w-full h-full border-0')}
+    </div>
+  )
   return (
     <div className="h-full w-full p-4 flex items-start justify-center overflow-hidden">
       {kind === 'image' ? (
@@ -2608,11 +2619,12 @@ export function DocumentPreview({
         <div className="max-h-full max-w-3xl overflow-hidden flex">
           {preview('', 'block max-h-[calc(100vh-9rem)] max-w-full w-auto h-auto object-contain')}
         </div>
+      ) : documentId && (docMime === 'application/xml' || docMime === 'text/xml') ? (
+        // A received e-invoice with no PDF: its XML drawn as the invoice, as in
+        // the newer Inkorg (FocusDocumentPreview).
+        <EInvoicePreview documentId={documentId} fileUrl={docUrl} fallback={file} className="h-full max-w-3xl rounded-lg border-hairline" />
       ) : (
-        // PDF and mail HTML: the frame needs an explicit height and fills the pane.
-        <div className="h-full w-full max-w-3xl overflow-hidden">
-          {preview('w-full h-full border-0')}
-        </div>
+        file
       )}
     </div>
   )

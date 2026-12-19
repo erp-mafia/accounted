@@ -35,6 +35,7 @@ export const invoicesSendPaymentConfirmation = defineOperation({
     pitfalls: [
       'Only a faktura with status paid: anything else is 409 INVOICE_PAYMENT_CONFIRMATION_NOT_PAID with details.currentStatus.',
       'Idempotency-Key is mandatory; each new key sends one more email.',
+      'A failed send says whether the email may have gone out: 502 INVOICE_SEND_PROVIDER_FAILED is a refusal (nothing was sent, safe to retry); 502 INVOICE_PAYMENT_CONFIRMATION_UNCONFIRMED is a send with no clear answer from the provider, so the customer may already have it: check with them before sending again.',
       'The customer needs an email address (400 INVOICE_SEND_NO_CUSTOMER_EMAIL), and the email service must be configured (503 INVOICE_SEND_EMAIL_NOT_CONFIGURED).',
       'There are no per-request recipients: the customer, plus the CC and BCC configured on the company and the customer card. Addresses an earlier send added with additional_cc or additional_bcc do not get the confirmation.',
       `Refused with 403 from the sandbox company (INVOICE_PAYMENT_CONFIRMATION_SANDBOX). Without a subscription a company sends ${FREE_EMAILS_PER_MONTH} emails a month, every kind together (invoices, credit notes, copies, reminders, payment confirmations, payslips): past that it is refused, dry run too (409 EMAIL_FREE_LIMIT_REACHED, details.left).`,
@@ -73,6 +74,7 @@ export const invoicesSendPaymentConfirmation = defineOperation({
     'INVOICE_SEND_TOO_MANY_RECIPIENTS',
     'INVOICE_PDF_RENDER_FAILED',
     'INVOICE_SEND_PROVIDER_FAILED',
+    'INVOICE_PAYMENT_CONFIRMATION_UNCONFIRMED',
   ],
   http: {
     method: 'POST',
