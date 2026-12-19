@@ -24,6 +24,7 @@ import {
 import { getEmailService } from '@/lib/email/service'
 import type { Logger } from '@/lib/logger'
 import { formatDateLong } from '@/lib/utils'
+import { CLIENTS_KYC_PARAM } from '../kyc-fields'
 import type { ClientLinkRow } from './links'
 import type { ClientLinkStep } from './steps'
 
@@ -125,6 +126,8 @@ export async function sendClientLinkDoneMail(
     person: { name: string; signatory: boolean } | null
     doneSteps: readonly ClientLinkStep[]
     skatteverketWaiting: boolean
+    /** The byrå's own kundkännedom assessment is left: the mail opens it. */
+    assessmentLeft: boolean
     log: Logger
   },
 ): Promise<boolean> {
@@ -136,7 +139,8 @@ export async function sendClientLinkDoneMail(
     person: params.person,
     steps: params.doneSteps,
     skatteverketWaiting: params.skatteverketWaiting,
-    clientsUrl: `${(await getBaseUrlForCompany(params.link.company_id)).replace(/\/+$/, '')}/clients`,
+    assessmentLeft: params.assessmentLeft,
+    clientsUrl: `${(await getBaseUrlForCompany(params.link.company_id)).replace(/\/+$/, '')}/clients${params.assessmentLeft ? `?${CLIENTS_KYC_PARAM}=${params.link.company_id}` : ''}`,
     appName: await appNameFor(params.link.company_id),
   }
   return send(

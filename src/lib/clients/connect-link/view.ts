@@ -84,6 +84,27 @@ export async function buildClientLinkView(
 }
 
 /**
+ * Whether the byrå's own assessment is what is left of the client's
+ * kundkännedom: the link asked the question, someone answered it, and no
+ * record was made after that. A failed read says no: the mail then names
+ * only what the person did.
+ */
+async function assessmentLeft(
+  service: SupabaseClient,
+  link: Pick<ClientLinkRow, 'team_id' | 'company_id' | 'steps'>,
+  person: ClientLinkIdentity | null,
+): Promise<boolean> {
+  if (!link.steps.includes('kyc') || !person?.answered_at) return false
+  const { count, error } = await service
+    .from('byra_client_kyc')
+    .select('id', { count: 'exact', head: true })
+    .eq('team_id', link.team_id)
+    .eq('company_id', link.company_id)
+    .gt('created_at', person.answered_at)
+  return !error && (count ?? 0) === 0
+}
+
+/**
  * Mark the link finished and tell its sender, once: the update only lands on
  * a link not finished yet, so two tabs, or a tab and the hourly job, that see
  * the end at the same moment send one mail. The mail names the person who
@@ -93,7 +114,7 @@ export async function buildClientLinkView(
  */
 export async function finishClientLink(
   service: SupabaseClient,
-  link: Pick<ClientLinkRow, 'id' | 'company_id' | 'created_by' | 'finished_at'>,
+  link: Pick<ClientLinkRow, 'id' | 'team_id' | 'company_id' | 'created_by' | 'steps' | 'finished_at'>,
   ended: {
     companyName: string
     steps: readonly ClientLinkStepView[]
@@ -118,6 +139,7 @@ export async function finishClientLink(
       // What was done: the steps that are not merely unavailable here.
       doneSteps: ended.steps.filter((view) => view.state !== 'unavailable').map((view) => view.step),
       skatteverketWaiting: ended.connections.skatteverket === 'waiting',
+      assessmentLeft: await assessmentLeft(service, link, person),
       log,
     })
     return true
