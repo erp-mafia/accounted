@@ -20,7 +20,7 @@ import { getActor, type CommitActor } from '@/lib/bookkeeping/actor-context'
 import { rpcWithActor } from '@/lib/bookkeeping/actor-rpc'
 import { appSIEArrivalDoor, recordSIEImportArrival, type SIEArchivedOriginal, type SIEArrivalDoor } from './sie-arrival'
 import { findLiveCorrections, liveCorrectionSentence } from './sie-live-corrections'
-import { planSIEAppend, type SIEAppendPlan, type SIEAppendRefusal } from './sie-append'
+import { planSIEAppend, type SIEAppendOptions, type SIEAppendPlan, type SIEAppendRefusal } from './sie-append'
 import { migrationRestartSentence } from './migration-restart'
 import { readMigrationRestart } from './migration-restart-read'
 
@@ -532,9 +532,12 @@ export interface CheckedSIEJob {
  * dry run of an import (sie-job-preview.ts) asks here too, so it refuses
  * what the import refuses. Read-only. What the year already holds is the
  * database's to refuse when the job starts (sieAdmissionRefusalError).
+ * `shown` is what the caller wants in the append plan. It stays out of the
+ * options, which the job seals and an identical retry must match.
  */
 export async function checkSIEJob(supabase: SupabaseClient, companyId: string,
   content: string, mappings: AccountMapping[], options: SIEJobOptions,
+  shown: Pick<SIEAppendOptions, 'includeLines'> = {},
 ): Promise<CheckedSIEJob> {
   if (!acceptsSIEJobs()) throw new SIEJobValidationError(sieAdmissionRefusal())
   const checkedOptions = SIEJobOptionsSchema.safeParse(options)
@@ -583,7 +586,7 @@ export async function checkSIEJob(supabase: SupabaseClient, companyId: string,
   }
   // The append's verdicts, refused before anything is archived or queued.
   // The job plans again per voucher group and writes what that plan keeps.
-  const appendPlan = appending ? await planSIEAppend(supabase, companyId, parsed, mappings, options) : null
+  const appendPlan = appending ? await planSIEAppend(supabase, companyId, parsed, mappings, { ...options, ...shown }) : null
   if (appendPlan?.refusal) throw sieAppendRefusalError(appendPlan.refusal)
   return { parsed, mappings, options, orgCheck, appendPlan }
 }

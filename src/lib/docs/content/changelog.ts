@@ -35,6 +35,10 @@ The first stable release of the public REST API. Six phases of development cover
 - **Reads**: \`GET /accounts\`, \`GET /fiscal-periods\`.
 - All write surfaces honour strict-mode (commit fully or error with no side effects).
 
+### SIE imports: the preview of an append shows the lines (2026-12)
+
+- **New: \`include=lines\` on the dry run of \`POST /imports/sie\`** (2026-12-19). With \`onExistingPeriod=append\`, \`?dry_run=true&include=lines\` answers every voucher in \`data.preview.append.vouchers\` with the \`lines\` it would be booked with: \`account_number\` after the account mapping, \`debit_amount\`, \`credit_amount\`, \`line_description\` and \`dimensions\` (\`"1"\` kostnadsställe, \`"6"\` projekt), so they can be reviewed before anything is booked. The lines take at most about 3 MB: a voucher whose lines do not fit has \`lines: null\` and \`append.lines_truncated\` is true. Without \`include\` the preview is unchanged. Additive; the API version date is unchanged.
+
 ### Company lookup: a dormant company is not ceased (2026-12)
 
 - **Fix: \`is_ceased\` is true only for a company struck off at Bolagsverket** (2026-12-19). Since 2026-09-24 \`POST /companies/{companyId}/company-lookup\` and the MCP tool \`gnubok_lookup_company\` also answered true for a company that is still registered there but has no F-skatt, moms or employer registration, and the MCP tool warned that it was deregistered. Such a company keeps books, and now answers false. The shape is unchanged; the API version date is unchanged.
