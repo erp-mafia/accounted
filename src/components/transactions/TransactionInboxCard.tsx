@@ -60,6 +60,8 @@ export interface RowProposal {
 const HAS_AI_EXTRACTION = ENABLED_EXTENSION_IDS.has('document-extraction')
 import { TransactionAttachmentIndicator } from './TransactionAttachmentIndicator'
 import { canDetachDocument } from './detach-underlag'
+import { AccountName } from './AccountName'
+import { BUTTON_LABEL_CLASS, COLUMN_SHOWN_CLASS, NARROW_LINE_CLASS, ROW_BADGE_CLASS, ROW_NOTE_CLASS } from './list-widths'
 import type { TransactionWithInvoice, CategorizeHandler } from './transaction-types'
 import type { BatchAllocationPrefill } from '@/lib/transactions/parts-read'
 import type { CashAccount } from '@/types'
@@ -279,6 +281,8 @@ export default function TransactionInboxCard({
     !transaction.journal_entry_id && !transaction.invoice_id && !transaction.supplier_invoice_id
   const originalName = transaction.original_description
 
+  const skvCounterpartLabel = 'Möjlig bank↔skattekonto'
+
   const matchLabel = hasInvoiceMatch
     ? t('match_invoice_btn', { number: transaction.potential_invoice!.invoice_number ?? '' })
     : hasSupplierInvoiceMatch
@@ -321,11 +325,18 @@ export default function TransactionInboxCard({
     else onOpenCategoryDialog(transaction, anchor)
   }
   // A bare "Bokför" only where the click books; a click that opens the
-  // review or the booking screen says so, so nobody fears it. The row says
-  // the short "Granska" while the table is too narrow for the whole label.
-  const opensReview = !matchLabel && !salaryRunLabel && !salaryToBookLabel && !proposal?.direct
-  const primaryLabel =
-    matchLabel ?? salaryRunLabel ?? salaryToBookLabel ?? (proposal?.direct ? t('book') : t('review_and_book'))
+  // review or the booking screen says so, so nobody fears it.
+  const namedLabel = matchLabel ?? salaryRunLabel ?? salaryToBookLabel
+  const primaryLabel = namedLabel ?? (proposal?.direct ? t('book') : t('review_and_book'))
+  // What the row's button says while the list is too narrow for the whole
+  // label; the Kategori cell, the drawer and the click say the rest. The hover
+  // does not: the label names people and invoices, and a session replay
+  // records a title unmasked.
+  // Repaying a person's utlägg books a new verifikat, so it is not "Matcha".
+  const repaysExpense = hasExpensePayoutMatch && !hasInvoiceMatch && !hasSupplierInvoiceMatch && !hasRotRutPayoutMatch
+  const shortLabel =
+    !repaysExpense && (matchLabel || salaryRunLabel) ? t('match') : namedLabel || !proposal?.direct ? t('review') : null
+  const labelClass = BUTTON_LABEL_CLASS[matchLabel && !hasInvoiceMatch ? 'long' : 'normal']
 
   // Manual invoice-match affordance. Hidden once an auto-detected match is
   // already shown as the primary button: having both makes the row noisy.
@@ -460,67 +471,59 @@ export default function TransactionInboxCard({
             />
           )}
         </td>
-        {/* Datum, Kategori and Konto hide on a phone (below sm), where the
-            row is the description, the amount and Bokför; the drawer shows
-            all three, and the date is also a line under the description. */}
+        {/* Datum, Kategori and Konto show where the list has room for them
+            (list-widths.ts); the drawer shows all three, and in the narrowest
+            lists the date is a line under the description. */}
         {show('date') && (
-          <td className={cn(TD_CLASS, 'hidden !pl-0 whitespace-nowrap date-figures text-muted-foreground sm:table-cell')}>
+          <td className={cn(TD_CLASS, COLUMN_SHOWN_CLASS.date, '!pl-0 whitespace-nowrap date-figures text-muted-foreground')}>
             {formatDate(transaction.date)}
           </td>
         )}
-        {/* overflow-hidden: the shrink-0 markers below don't truncate, so on
-            a viewport too narrow for them the cell must clip instead of
-            painting over the Belopp column. */}
+        {/* overflow-hidden: the underlag marker does not truncate, so in a
+            list too narrow for it the cell must clip instead of painting
+            over the Belopp column. */}
         <td className={cn(TD_CLASS, 'max-w-0 w-full overflow-hidden')}>
           <span className="row-collapsible flex min-w-0 items-center gap-2">
             <span className="truncate">{bankRowTitle(transaction)}</span>
             {/* Derived, beside the bank's text: whose giro the row shows. */}
             {giroCounterparty && (
-              <span
-                className="hidden max-w-[16rem] shrink-0 truncate text-xs text-muted-foreground md:inline-block"
-                title={giroText.sentence(giroCounterparty)}
-              >
+              <span className={cn(ROW_NOTE_CLASS, 'max-w-[16rem]')} title={giroText.sentence(giroCounterparty)}>
                 {giroText.short(giroCounterparty)}
               </span>
             )}
-            {/* On a phone the marker is on the line below, with the date: beside the
-                title it left only a few letters of the description. */}
-            <span className="hidden sm:contents">
-              <TransactionAttachmentIndicator documentId={attachedDocumentId} />
+            {/* In a narrow list the marker is on the line below, with the date:
+                beside the title it left only a few letters of the description. */}
+            <span className="hidden @xl:contents">
+              <TransactionAttachmentIndicator documentId={attachedDocumentId} labelClassName="hidden @[62rem]:inline" />
             </span>
-            {/* The markers below are desktop-only (hidden md:*): on mobile
-                they overflowed the cell into Belopp; their info stays
-                reachable in the drawer (TransactionHistoryList gates its
-                markers the same way). */}
+            {/* The notes below give way before the name does, and a phone has
+                none of them; the drawer says it all (TransactionHistoryList
+                draws its notes the same way). */}
             {transaction.title_edited_at && (
               <span
-                className="hidden shrink-0 text-xs text-muted-foreground md:inline"
+                className={ROW_NOTE_CLASS}
                 title={originalName ? t('original_name_tooltip', { name: originalName }) : undefined}
               >
                 {t('edited_badge')}
               </span>
             )}
             {skvCounterpartDate && (
-              <Badge variant="warning" className="hidden h-4 shrink-0 gap-1 px-1.5 py-0 text-xs md:inline-flex">
-                <ExclamationCircleIcon className="h-3 w-3" />
-                Möjlig bank↔skattekonto
+              <Badge variant="warning" className={cn(ROW_BADGE_CLASS, 'h-4 gap-1 px-1.5 py-0 text-xs')} title={skvCounterpartLabel}>
+                <ExclamationCircleIcon className="h-3 w-3 shrink-0" />
+                <span className="truncate">{skvCounterpartLabel}</span>
               </Badge>
             )}
             {/* Quiet pre-migration marker (muted text, not a chip: it is
                 context, not an exception state). */}
             {isPreMigration && (
-              <span className="hidden shrink-0 text-xs text-muted-foreground md:inline">
-                {t('pre_migration_marker')}
-              </span>
+              <span className={ROW_NOTE_CLASS}>{t('pre_migration_marker')}</span>
             )}
             {partsCount > 1 && (
-              <span className="hidden shrink-0 text-xs text-muted-foreground md:inline">
-                {t('parts_hint', { count: partsCount })}
-              </span>
+              <span className={ROW_NOTE_CLASS}>{t('parts_hint', { count: partsCount })}</span>
             )}
             {/* A Stripe sale's two countries, kept apart: they can differ. */}
             {(transaction.billing_country || transaction.card_country) && (
-              <span className="hidden shrink-0 text-xs text-muted-foreground md:inline" title={t('buyer_countries_title')}>
+              <span className={ROW_NOTE_CLASS} title={t('buyer_countries_title')}>
                 {[
                   transaction.billing_country ? t('buyer_country_billing', { code: transaction.billing_country }) : null,
                   transaction.card_country ? t('buyer_country_card', { code: transaction.card_country }) : null,
@@ -531,24 +534,24 @@ export default function TransactionInboxCard({
             )}
             {/* A sale Stripe made as the seller: its VAT is Stripe's, not the buyer country's. */}
             {transaction.stripe_managed_payments && (
-              <span className="hidden shrink-0 text-xs text-muted-foreground md:inline" title={t('managed_payments_title')}>
+              <span className={ROW_NOTE_CLASS} title={t('managed_payments_title')}>
                 {t('managed_payments_marker')}
               </span>
             )}
           </span>
-          {/* A phone has no Datum column: the date and the underlag marker are a line
-              under the description, as on the rows under Alla. */}
-          <span className="row-collapsible flex min-w-0 items-center gap-x-2 text-xs text-muted-foreground sm:hidden">
+          {/* A narrow list has no Datum column: the date and the underlag marker are
+              a line under the description, as on the rows under Alla. */}
+          <span className={NARROW_LINE_CLASS}>
             {show('date') && <span className="date-figures">{formatDate(transaction.date)}</span>}
-            <TransactionAttachmentIndicator documentId={attachedDocumentId} compact />
+            <TransactionAttachmentIndicator documentId={attachedDocumentId} labelClassName="hidden" />
           </span>
         </td>
         {columns.has('category') && (
-          <td className={cn(TD_CLASS, 'hidden whitespace-nowrap sm:table-cell')} onClick={(e) => e.stopPropagation()}>
+          <td className={cn(TD_CLASS, COLUMN_SHOWN_CLASS.category, 'whitespace-nowrap')} onClick={(e) => e.stopPropagation()}>
             <button
               type="button"
               className={cn(
-                'inline-flex max-w-[16rem] items-center gap-1.5 rounded-md border border-border px-3 py-0.5 text-xs transition-colors duration-150',
+                'inline-flex max-w-[min(16rem,18cqw)] items-center gap-1.5 rounded-md border border-border px-3 py-0.5 text-xs transition-colors duration-150',
                 categoryLabel || proposal
                   ? 'text-foreground hover:bg-secondary/60'
                   : 'text-muted-foreground hover:text-foreground',
@@ -569,13 +572,13 @@ export default function TransactionInboxCard({
           </td>
         )}
         {columns.has('account') && (
-          <td className={cn(TD_CLASS, 'hidden whitespace-nowrap text-muted-foreground sm:table-cell')}>
+          <td className={cn(TD_CLASS, COLUMN_SHOWN_CLASS.account, 'whitespace-nowrap text-muted-foreground')}>
             <span className="inline-flex items-center gap-2">
               {accountLogo && (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img src={accountLogo} alt="" className="h-4 w-4 shrink-0 rounded-sm object-contain" />
               )}
-              {accountLabel ?? ''}
+              <AccountName label={accountLabel} />
             </span>
           </td>
         )}
@@ -606,10 +609,10 @@ export default function TransactionInboxCard({
               title={lockedTitle}
               loading={isProcessing}
             >
-              {opensReview ? (
+              {shortLabel ? (
                 <>
-                  <span className="@2xl:hidden">{t('review')}</span>
-                  <span className="hidden @2xl:inline">{primaryLabel}</span>
+                  <span className={labelClass.short}>{shortLabel}</span>
+                  <span className={labelClass.whole}>{primaryLabel}</span>
                 </>
               ) : (
                 primaryLabel

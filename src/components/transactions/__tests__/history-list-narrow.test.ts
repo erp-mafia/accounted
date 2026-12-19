@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import fs from 'node:fs'
 import path from 'node:path'
+import { NARROW_LINE_CLASS } from '../list-widths'
 
 /**
  * Bankrader, "Alla" in a narrow list. Measured in Chrome with every kind of
@@ -43,7 +44,7 @@ describe('Alla in a narrow list', () => {
     expect(bank).toContain('{matchText}')
     expect(bank).toContain('{underlagMarker}')
     // The line wraps on the narrowest phones; the rest height of the rows' exit animation would cut it.
-    expect(LIST).toMatch(/const NARROW_LINE_CLASS =\s+'row-collapsible \[--row-collapsible-max:/)
+    expect(NARROW_LINE_CLASS).toMatch(/^row-collapsible \[--row-collapsible-max:/)
 
     const skattekonto = narrowLine(SKATTEKONTO_ROW)
     expect(skattekonto).toContain('{formatDate(row.transaktionsdatum)}')
