@@ -204,6 +204,32 @@ describe('calculateSalary', () => {
     expect(result.grossSalary).toBe(75.23)
   })
 
+  it('rounds an hourly salary on the exact product, not on its float', () => {
+    // 150,45 kr × 1,5 h is exactly 225,675 kr, but the float product is
+    // 225,67499999999998: rounding the float gave 225,67.
+    const result = calculateSalary(
+      makeBasicInput({
+        salaryType: 'hourly',
+        monthlySalary: 0,
+        hourlyRate: 150.45,
+        hoursWorked: 1.5,
+      }),
+      config2026,
+      emptyTaxRates
+    )
+
+    expect(result.grossSalary).toBe(225.68)
+  })
+
+  it('rounds arbetsgivaravgifter on the exact product, not on its float', () => {
+    // 20 675 kr × 31,42 % is exactly 6 496,085 kr, but the float product is
+    // 6 496,084999999999: rounding the float gave 6 496,08.
+    const result = calculateSalary(makeBasicInput({ monthlySalary: 20675 }), config2026, emptyTaxRates)
+
+    expect(result.grossSalary).toBe(20675)
+    expect(result.avgifterAmount).toBe(6496.09)
+  })
+
   it('applies sidoinkomst flat 30%', () => {
     const result = calculateSalary(
       makeBasicInput({ isSidoinkomst: true }),

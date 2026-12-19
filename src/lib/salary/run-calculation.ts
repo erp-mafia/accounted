@@ -105,7 +105,7 @@ import { describeLateDates, isHandDeductionLine, lateDayReaderRunIds, lateDaysSu
 import type { MoneyLineItemType } from './account-mapping'
 import { RECURRING_TEXT_SORT_ORDER, isTextRow } from './text-rows'
 import { computePremiumLines, premiumPayBasis } from './shift-premium-engine'
-import { roundOre } from '@/lib/money'
+import { multiplyOre, roundOre } from '@/lib/money'
 import { isMissingColumnError } from '@/lib/pending-operations/agent-reason'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { effectiveRow } from './effective-figures'
@@ -1268,7 +1268,7 @@ export async function runSalaryCalculation(
       pricedHours = roundOre((derivedHoursWorked > 0 ? derivedHoursWorked : enteredHours) + lateHours)
       if ((pricedHours > 0 || calendarSumGone) && (emp.hourly_rate || 0) > 0) {
         const baseAmount =
-          roundOre((emp.hourly_rate as number) * pricedHours)
+          multiplyOre(emp.hourly_rate as number, pricedHours)
         const currentLine = ((sre.line_items || []) as Array<Record<string, unknown>>).find(
           (li) => li.item_type === 'hourly_salary',
         )
