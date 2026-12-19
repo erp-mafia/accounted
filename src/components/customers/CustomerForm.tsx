@@ -1,6 +1,6 @@
 'use client'
 
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { useForm, Controller } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
@@ -17,6 +17,8 @@ import { useToast } from '@/components/ui/use-toast'
 import { CheckCircleIcon, XCircleIcon } from '@/components/icons'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
+import { serverErrorMessage } from '@/lib/browser/panel-request'
+import { peppolLookupRefusalMessage } from '@/lib/customers/peppol-lookup-refusal'
 import {
   EMAIL_PATTERN,
   MAX_INVOICE_EMAIL_COPY_RECIPIENTS,
@@ -89,6 +91,18 @@ export default function CustomerForm({
     valid: boolean
     name?: string
   } | null>(null)
+  // Peppol-id "Sök": the org number looked up as 0007:<orgnr> through the
+  // instance's access point; the answer says whether it receives e-fakturor.
+  const [isLookingUpPeppol, setIsLookingUpPeppol] = useState(false)
+  const [peppolLookup, setPeppolLookup] = useState<{
+    reachable: boolean
+    peppolId: string
+    orgNumber: string
+    reasonCode?: string
+    filled: boolean
+  } | null>(null)
+  // The latest lookup: an answer to an earlier click is dropped.
+  const peppolLookupRequest = useRef(0)
 
   const schema = useMemo(() => z.object({
     name: z.string().min(1, t('name_required')),
@@ -318,6 +332,72 @@ export default function CustomerForm({
   // Tjänster utomlands (ML 6 kap. 58-59 §§): asked only of a private person
   // living outside the EU, the one card that can carry it.
   const showServicesAbroad = canHoldServicesSuppliedAbroad(customerType, countryValue)
+
+  const handleLookupPeppol = async () => {
+    if (!orgNumber?.trim()) return
+
+    const requestId = ++peppolLookupRequest.current
+    const requestedOrgNumber = orgNumber
+    const peppolIdAtClick = getValues('peppol_id') ?? ''
+    // An answer counts only for the click that is still the latest and for
+    // the org number the form still holds: a number edited while the lookup
+    // ran must not receive the previous number's Peppol id.
+    const isCurrent = () =>
+      requestId === peppolLookupRequest.current && getValues('org_number') === requestedOrgNumber
+
+    setIsLookingUpPeppol(true)
+    setPeppolLookup(null)
+
+    try {
+      const response = await fetch('/api/customers/peppol-lookup', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ org_number: requestedOrgNumber }),
+      })
+      const result = await response.json().catch(() => null) as
+        | { data?: { reachable: boolean; peppol_id: string; reason_code?: string } }
+        | null
+
+      if (!isCurrent()) return
+
+      if (!response.ok || !result?.data) {
+        toast({
+          title: t('peppol_lookup_failed_title'),
+          // The refusal of a number the route will not look up (a personnummer:
+          // a sole trader receives on a GLN) keeps the sentence the route wrote.
+          // The sandbox refusal carries its English sentence in error_en, a
+          // structured error in message_en: both in the language the form reads.
+          description:
+            peppolLookupRefusalMessage(result, locale) ?? serverErrorMessage(result, response.status, locale),
+          variant: 'destructive',
+        })
+        return
+      }
+
+      // A Peppol id the user typed while the lookup ran is kept, and the
+      // result line then says so instead of "filled in".
+      const filled = result.data.reachable && (getValues('peppol_id') ?? '') === peppolIdAtClick
+      if (filled) {
+        setValue('peppol_id', result.data.peppol_id, { shouldDirty: true, shouldValidate: true })
+      }
+      setPeppolLookup({
+        reachable: result.data.reachable,
+        peppolId: result.data.peppol_id,
+        orgNumber: requestedOrgNumber,
+        reasonCode: result.data.reason_code,
+        filled,
+      })
+    } catch (error) {
+      if (!isCurrent()) return
+      toast({
+        title: t('peppol_lookup_failed_title'),
+        description: getErrorMessage(error, { locale }),
+        variant: 'destructive',
+      })
+    } finally {
+      if (requestId === peppolLookupRequest.current) setIsLookingUpPeppol(false)
+    }
+  }
 
   const handleValidateVat = async () => {
     if (!vatNumber) return
@@ -834,14 +914,39 @@ export default function CustomerForm({
       {showPeppolId && (
         <div className="space-y-2">
           <Label htmlFor="peppol_id" optional>{t('peppol_id_label')}</Label>
-          <Input
-            id="peppol_id"
-            autoComplete="off"
-            spellCheck={false}
-            {...register('peppol_id')}
-          />
+          <div className="flex gap-2">
+            <Input
+              id="peppol_id"
+              autoComplete="off"
+              spellCheck={false}
+              {...register('peppol_id')}
+              className="flex-1"
+            />
+            {canWrite && (
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => void handleLookupPeppol()}
+                disabled={!orgNumber?.trim()}
+                loading={isLookingUpPeppol}
+                title={orgNumber?.trim() ? undefined : t('peppol_lookup_needs_org_number')}
+              >
+                {t('peppol_lookup')}
+              </Button>
+            )}
+          </div>
           {errors.peppol_id ? (
             <p className="text-sm text-destructive">{errors.peppol_id.message}</p>
+          ) : peppolLookup && peppolLookup.orgNumber === orgNumber ? (
+            <p className={peppolLookup.reachable ? 'text-xs text-success' : 'text-xs text-muted-foreground'}>
+              {peppolLookup.reachable
+                ? peppolLookup.filled
+                  ? t('peppol_lookup_found', { peppolId: peppolLookup.peppolId })
+                  : t('peppol_lookup_found_kept', { peppolId: peppolLookup.peppolId })
+                : peppolLookup.reasonCode === 'document_type_not_supported'
+                  ? t('peppol_lookup_no_invoices', { peppolId: peppolLookup.peppolId })
+                  : t('peppol_lookup_not_found', { peppolId: peppolLookup.peppolId })}
+            </p>
           ) : (
             <p className="text-xs text-muted-foreground">{t('peppol_id_hint')}</p>
           )}

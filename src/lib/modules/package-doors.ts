@@ -278,6 +278,8 @@ const CUSTOMER_INVOICES: PackageDoors = {
     'POST /api/customers',
     'POST /api/customers/merge',
     'POST /api/customers/merge/undo',
+    // A read behind the customer form (is this org number in Peppol?).
+    'POST /api/customers/peppol-lookup',
     'DELETE /api/customers/:id',
     'PATCH /api/customers/:id',
     'POST /api/customers/:id/archive',
