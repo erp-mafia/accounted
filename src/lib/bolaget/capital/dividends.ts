@@ -1360,7 +1360,9 @@ type MatchedDividend = Pick<DividendRow, 'origin' | 'status' | 'decided_on' | 't
  * decision day on, a decision undone by hand dropped), the payouts each
  * dividend is paid with, and the dividends still `open`: those with payouts to
  * look at since their decision that do not add up to what is unpaid of them.
- * One matching for KU31, K10, the payout step and the "who received" step.
+ * A payout one of these dividends names is never matched, so a link can be
+ * tried before it is saved (voucherThatSettles). One matching for KU31, K10,
+ * the payout step and the "who received" step.
  */
 async function matchLedgerPayouts<D extends MatchedDividend>(
   supabase: SupabaseClient,
@@ -1375,7 +1377,8 @@ async function matchLedgerPayouts<D extends MatchedDividend>(
   const [payouts, fromEquity] = await Promise.all([unlinkedPayouts(supabase, companyId, since, to), unlinkedEquityPayouts(supabase, companyId, since, to)])
   if (![...payouts, ...fromEquity].some((p) => p.entry_date >= from)) return { left: [], paying: [], open: [] }
   const undone = await equityOnlyEntries(supabase, companyId, payouts.map((p) => p.journal_entry_id))
-  let left = [...payouts.filter((p) => !undone.has(p.journal_entry_id)), ...fromEquity].sort((a, b) => a.entry_date.localeCompare(b.entry_date))
+  const linked = new Set(register.map((d) => d.payout_entry_id))
+  let left = [...payouts.filter((p) => !undone.has(p.journal_entry_id) && !linked.has(p.journal_entry_id)), ...fromEquity].sort((a, b) => a.entry_date.localeCompare(b.entry_date))
   const paying: Array<{ dividend: D; payouts: LedgerPayout[] }> = []
   const open: Array<{ dividend: D; unpaid: number }> = []
   let decisionDays: string[] | null = null
@@ -1737,12 +1740,14 @@ async function registeredDividendsItMayPay(ctx: OperationContext, payout: { id: 
 }
 
 /**
- * The voucher that, linked to this booked dividend in its payout step, has
- * KU31 count this payout as the dividend's: the matching to today must give
- * the dividend this payout and others from after the year (what the step
- * offers, dividendPayoutCandidates), and KU31 reads to the end of the year, so
- * the rest of the dividend must be paid on one side of it. Null when linking
- * any one of them would leave the payout waiting as before.
+ * The voucher, with its day, that linked to this booked dividend in its payout
+ * step has KU31 count every payout of it as the dividend's: one of those the
+ * matching to today gives the dividend (what the step offers,
+ * dividendPayoutCandidates). KU31 reads to the end of the year, so it is the
+ * only one on its side of New Year. The link is tried on the matching first,
+ * for every year the dividend is paid in and to today: an unrelated payout of
+ * just the rest can take the place of the dividend's own. Null when every link
+ * would leave one of them waiting, or have KU31 ask about a payout it did not.
  */
 async function voucherThatSettles(
   ctx: OperationContext,
@@ -1756,8 +1761,18 @@ async function voucherThatSettles(
   if (!payouts.some((p) => p.journal_entry_id === payout.id)) return null
   const inYear = payouts.filter((p) => p.entry_date.slice(0, 4) <= payout.entry_date.slice(0, 4))
   const later = payouts.filter((p) => !inYear.includes(p))
-  const settling = inYear.length === 1 ? inYear[0] : later.length === 1 ? later[0] : undefined
-  return settling?.voucher ?? null
+  const links = [inYear, later].filter((side) => side.length === 1).map((side) => side[0]!)
+  if (links.length === 0) return null
+  const own = new Set(payouts.map((p) => p.journal_entry_id))
+  const ends = [...new Set([...payouts.map((p) => `${p.entry_date.slice(0, 4)}-12-31`), todayIsoStockholm()])]
+  const waiting = (register: readonly DividendRow[]) =>
+    Promise.all(ends.map(async (end) => (await matchLedgerPayouts(ctx.supabase, ctx.companyId, payouts[0]!.entry_date, end, register)).left.map((p) => p.journal_entry_id)))
+  const before = await waiting(dividends)
+  for (const link of links) {
+    const after = await waiting(dividends.map((d) => (d.id === dividend.id ? { ...d, status: 'paid' as const, payout_entry_id: link.journal_entry_id } : d)))
+    if (after.every((ids, i) => ids.every((id) => !own.has(id) && before[i]!.includes(id)))) return `${link.voucher} (${link.entry_date})`
+  }
+  return null
 }
 
 /**

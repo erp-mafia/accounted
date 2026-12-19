@@ -25489,7 +25489,7 @@
     "party_new": "New person",
     "party_name": "Name",
     "ledger_title": "Who received the dividend",
-    "ledger_intro": "Payouts in {year} without recipients, on 2898 or straight from equity (2091, 2098). Give who received the dividend and how much, so KU31 can be filed. A dividend paid in several vouchers is entered for each of them. Do not enter a dividend that is already under Capital: it would be counted twice.",
+    "ledger_intro": "Payouts in {year} without recipients, on 2898 or straight from equity (2091, 2098). Give who received the dividend and how much, so KU31 can be filed. A dividend paid in several vouchers is entered for each of them. Do not enter a dividend recorded with New dividend: it would be counted twice.",
     "ledger_none": "There are no payouts without recipients that year.",
     "ledger_from_account": "straight from {account}",
     "field_payout": "Payout in the books",

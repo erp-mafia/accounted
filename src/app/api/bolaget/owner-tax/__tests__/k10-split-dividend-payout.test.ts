@@ -232,7 +232,7 @@ describe('recipients entered for a 2898 payout that may pay a dividend in the re
     const books = open({ ledger, register: [december] })
     expect(await books.ku31()).toEqual(['anna'])
     expect(await books.recordWarns('anna')).toEqual([
-      'Under Kapital finns redan en utdelning som utbetalningen kan höra till: 20 000 kr beslutad 2026-12-10. Gör den det, ange inte mottagarna här: då kommer pengarna med två gånger i KU31 och K10. Koppla i stället verifikat A2 till den utdelningen under Markera utbetald.',
+      'Under Kapital finns redan en utdelning som utbetalningen kan höra till: 20 000 kr beslutad 2026-12-10. Gör den det, ange inte mottagarna här: då kommer pengarna med två gånger i KU31 och K10. Koppla i stället verifikat A2 (2026-12-20) till den utdelningen under Markera utbetald.',
     ])
     expect(await books.offers('d')).toContain('anna')
     const linked = open({ ledger, register: [{ ...december, status: 'paid', payout: 'anna' }] })
@@ -263,13 +263,22 @@ describe('recipients entered for a 2898 payout that may pay a dividend in the re
       when: 'only one of two open dividends has room for it', ledger: [decision, decided('second', '2026-12-12', 3_000), anna, paid('bo', '2027-01-10', 10_000)],
       register: [december, { ...december, id: 'e', day: '2026-12-12', total: 3_000, decision: 'second' }], link: 'anna',
     },
+    {
+      when: 'an unrelated payout of just what a link leaves unpaid would take the place of its transfers, so none is named',
+      ledger: [decision, paid('anna', '2026-12-20', 8_000), paid('bo', '2026-12-20', 7_000), paid('other', '2026-12-22', 15_000), paid('cia', '2027-01-10', 5_000)],
+    },
+    {
+      when: 'it is paid across three years and one link settles only two of them, so none is named',
+      ledger: [decided('decision', '2025-12-10', 20_000), paid('first', '2025-12-20', 6_000), paid('anna', '2026-12-20', 9_000), paid('cia', '2027-01-10', 5_000)],
+      register: [{ ...december, day: '2025-12-10' }], names: ['20 000 kr beslutad 2025-12-10'],
+    },
   ])('warns when $when', async ({ ledger, register = [december], payout = 'anna', names = ['20 000 kr beslutad 2026-12-10'], link }) => {
     const books = open({ ledger, register })
     expect(await books.ku31()).toContain(payout)
     const [warning, ...more] = await books.recordWarns(payout)
     expect(more).toEqual([])
     expect(warning!.match(/[\d ]+ kr beslutad [\d-]+/g)!.map((m) => m.trim()).sort()).toEqual([...names].sort())
-    expect(/Koppla i stället verifikat (\S+) /.exec(warning!)?.[1]).toBe(link && `A${ledger.findIndex((v) => v.id === link) + 1}`)
+    expect(/Koppla i stället verifikat (\S+ \(\S+\)) till /.exec(warning!)?.[1]).toBe(link && `A${ledger.findIndex((v) => v.id === link) + 1} (${ledger.find((v) => v.id === link)!.day})`)
     if (!link) return
     // The way out it names is offered by the payout step, and settles it.
     expect(await books.offers('d')).toContain(link)
@@ -280,6 +289,7 @@ describe('recipients entered for a 2898 payout that may pay a dividend in the re
     { when: 'the register has no dividend', register: [] },
     { when: 'it is cancelled', register: [{ ...december, status: 'cancelled' }] },
     { when: 'it was recorded from the ledger, with a payout of its own', ledger: [paid('own', '2026-12-11', 5_000)], register: [{ ...december, status: 'paid', payout: 'own', origin: 'ledger' }] },
+    { when: 'it is paid in several vouchers and the first was recorded from the ledger', ledger: [decided('by hand', '2026-12-10', 15_000), paid('own', '2026-12-11', 5_000)], register: [{ ...december, total: 5_000, status: 'paid', payout: 'own', origin: 'ledger' }] },
     { when: 'it was decided after the payout', ledger: [paid('later', '2026-12-22', 1_000)], register: [{ ...december, day: '2026-12-21' }] },
     { when: 'the payout is a krona more than it', register: [{ ...december, total: 9_999 }] },
     { when: 'its own payout leaves less than the payout', ledger: [paid('own', '2026-12-11', 12_000)], register: [{ ...december, status: 'paid', payout: 'own' }] },
