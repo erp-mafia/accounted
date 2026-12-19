@@ -4209,6 +4209,7 @@
     "peppol_lookup_needs_org_number": "Fyll i organisationsnumret först",
     "peppol_lookup_found": "{peppolId} tar emot e-faktura via Peppol och är ifyllt. Spara kunden.",
     "peppol_lookup_not_found": "{peppolId} finns inte i Peppol. Kunden kan ha ett annat Peppol-id, t.ex. ett GLN (0088), annars skicka på annat sätt.",
+    "peppol_lookup_no_invoices": "{peppolId} finns i Peppol men tar inte emot fakturor där. Skicka fakturan på annat sätt, eller fråga kunden vilket Peppol-id de tar emot fakturor på.",
     "peppol_lookup_failed_title": "Kunde inte söka i Peppol",
     "services_abroad_label": "Tjänster utan svensk moms (ML 6 kap. 58-59 §§)",
     "services_abroad_hint": "För tjänster i 6 kap. 59 § mervärdesskattelagen, till exempel rådgivning, konsult-, jurist- och revisionstjänster, reklam, licenser och databehandling, till en privatperson som bor utanför EU. Tjänsterna på fakturan får 0 % moms och försäljningen hamnar i ruta 40. Gäller inte en tjänst som används i Sverige.",

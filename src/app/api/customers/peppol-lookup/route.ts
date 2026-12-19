@@ -5,7 +5,7 @@ import { validateBody } from '@/lib/api/validate'
 import { privateNoStore } from '@/lib/api/private-no-store'
 import { checkRateLimit } from '@/lib/auth/rate-limit-http'
 import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
-import { guardSandbox } from '@/lib/sandbox/guard'
+import { readSandboxFlag, sandboxBlockedResponse } from '@/lib/sandbox/guard'
 import { isLegalPersonOrgNumber, normalizeOrgNumber } from '@/lib/invariants/org-number'
 import {
   getPeppolTransport,
@@ -46,9 +46,13 @@ export const POST = withRouteContext(
       })
     }
 
-    // The lookup is a live call to the access point: never from the demo.
-    const blocked = await guardSandbox(supabase, companyId!)
-    if (blocked) return blocked
+    // The lookup is a live call to the access point: never from the demo, and
+    // not while the flag that says whether this is the demo cannot be read.
+    const sandbox = await readSandboxFlag(supabase, companyId!)
+    if (sandbox === null) {
+      return errorResponseFromCode('TRANSIENT_ERROR', log, { requestId, reason: 'sandbox flag unreadable' })
+    }
+    if (sandbox) return sandboxBlockedResponse()
 
     // A limiter store that does not answer does not stop a read this small.
     try {

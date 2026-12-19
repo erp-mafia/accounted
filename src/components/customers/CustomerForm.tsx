@@ -1,6 +1,6 @@
 'use client'
 
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { useForm, Controller } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
@@ -92,7 +92,14 @@ export default function CustomerForm({
   // Peppol-id "Sök": the org number looked up as 0007:<orgnr> through the
   // instance's access point; the answer says whether it receives e-fakturor.
   const [isLookingUpPeppol, setIsLookingUpPeppol] = useState(false)
-  const [peppolLookup, setPeppolLookup] = useState<{ reachable: boolean; peppolId: string; orgNumber: string } | null>(null)
+  const [peppolLookup, setPeppolLookup] = useState<{
+    reachable: boolean
+    peppolId: string
+    orgNumber: string
+    reasonCode?: string
+  } | null>(null)
+  // The latest lookup: an answer to an earlier click is dropped.
+  const peppolLookupRequest = useRef(0)
 
   const schema = useMemo(() => z.object({
     name: z.string().min(1, t('name_required')),
@@ -326,6 +333,15 @@ export default function CustomerForm({
   const handleLookupPeppol = async () => {
     if (!orgNumber?.trim()) return
 
+    const requestId = ++peppolLookupRequest.current
+    const requestedOrgNumber = orgNumber
+    const peppolIdAtClick = getValues('peppol_id') ?? ''
+    // An answer counts only for the click that is still the latest and for
+    // the org number the form still holds: a number edited while the lookup
+    // ran must not receive the previous number's Peppol id.
+    const isCurrent = () =>
+      requestId === peppolLookupRequest.current && getValues('org_number') === requestedOrgNumber
+
     setIsLookingUpPeppol(true)
     setPeppolLookup(null)
 
@@ -333,11 +349,13 @@ export default function CustomerForm({
       const response = await fetch('/api/customers/peppol-lookup', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ org_number: orgNumber }),
+        body: JSON.stringify({ org_number: requestedOrgNumber }),
       })
       const result = await response.json().catch(() => null) as
-        | { data?: { reachable: boolean; peppol_id: string } }
+        | { data?: { reachable: boolean; peppol_id: string; reason_code?: string } }
         | null
+
+      if (!isCurrent()) return
 
       if (!response.ok || !result?.data) {
         toast({
@@ -348,18 +366,25 @@ export default function CustomerForm({
         return
       }
 
-      setPeppolLookup({ reachable: result.data.reachable, peppolId: result.data.peppol_id, orgNumber })
-      if (result.data.reachable) {
+      setPeppolLookup({
+        reachable: result.data.reachable,
+        peppolId: result.data.peppol_id,
+        orgNumber: requestedOrgNumber,
+        reasonCode: result.data.reason_code,
+      })
+      // A Peppol id the user typed while the lookup ran is kept.
+      if (result.data.reachable && (getValues('peppol_id') ?? '') === peppolIdAtClick) {
         setValue('peppol_id', result.data.peppol_id, { shouldDirty: true, shouldValidate: true })
       }
     } catch (error) {
+      if (!isCurrent()) return
       toast({
         title: t('peppol_lookup_failed_title'),
         description: getErrorMessage(error),
         variant: 'destructive',
       })
     } finally {
-      setIsLookingUpPeppol(false)
+      if (requestId === peppolLookupRequest.current) setIsLookingUpPeppol(false)
     }
   }
 
@@ -905,7 +930,9 @@ export default function CustomerForm({
             <p className={peppolLookup.reachable ? 'text-xs text-success' : 'text-xs text-muted-foreground'}>
               {peppolLookup.reachable
                 ? t('peppol_lookup_found', { peppolId: peppolLookup.peppolId })
-                : t('peppol_lookup_not_found', { peppolId: peppolLookup.peppolId })}
+                : peppolLookup.reasonCode === 'document_type_not_supported'
+                  ? t('peppol_lookup_no_invoices', { peppolId: peppolLookup.peppolId })
+                  : t('peppol_lookup_not_found', { peppolId: peppolLookup.peppolId })}
             </p>
           ) : (
             <p className="text-xs text-muted-foreground">{t('peppol_id_hint')}</p>

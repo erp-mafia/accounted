@@ -20,10 +20,11 @@ vi.mock('@/lib/auth/require-write', () => ({
   requireWritePermission: () => Promise.resolve(writeCheck.ok ? { ok: true } : { ok: false, response: NextResponse.json({ error: 'Endast läsbehörighet.' }, { status: 403 }) }),
 }))
 
-const guardSandboxMock = vi.fn()
-vi.mock('@/lib/sandbox/guard', () => ({
-  guardSandbox: (...args: unknown[]) => guardSandboxMock(...args),
-}))
+const readSandboxFlagMock = vi.fn()
+vi.mock('@/lib/sandbox/guard', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/sandbox/guard')>()
+  return { ...actual, readSandboxFlag: (...args: unknown[]) => readSandboxFlagMock(...args) }
+})
 
 const rateLimitMock = vi.fn()
 vi.mock('@/lib/auth/rate-limit-http', () => ({
@@ -56,7 +57,7 @@ describe('POST /api/customers/peppol-lookup', () => {
     vi.clearAllMocks()
     writeCheck.ok = true
     requireAuthMock.mockResolvedValue({ user: { id: 'user-1' }, supabase, error: null })
-    guardSandboxMock.mockResolvedValue(null)
+    readSandboxFlagMock.mockResolvedValue(false)
     rateLimitMock.mockResolvedValue({ ok: true })
     availabilityMock.mockResolvedValue({ available: true, provider: 'peppyrus' })
     getTransportMock.mockResolvedValue({ provider: 'peppyrus', lookupRecipient } as unknown as PeppolTransport)
@@ -118,9 +119,19 @@ describe('POST /api/customers/peppol-lookup', () => {
   })
 
   it('never looks up from the demo company', async () => {
-    guardSandboxMock.mockResolvedValue(NextResponse.json({ error: 'sandbox' }, { status: 403 }))
-    const { status } = await parseJsonResponse(await lookup('5591638076'))
+    readSandboxFlagMock.mockResolvedValue(true)
+    const { status, body } = await parseJsonResponse<{ sandbox_blocked?: boolean }>(await lookup('5591638076'))
     expect(status).toBe(403)
+    expect(body.sandbox_blocked).toBe(true)
+    expect(lookupRecipient).not.toHaveBeenCalled()
+  })
+
+  it('fails closed when the sandbox flag cannot be read', async () => {
+    readSandboxFlagMock.mockResolvedValue(null)
+    const { status, body } = await parseJsonResponse<{ error: { code: string } }>(await lookup('5591638076'))
+    expect(status).toBe(503)
+    expect(body.error.code).toBe('TRANSIENT_ERROR')
+    expect(availabilityMock).not.toHaveBeenCalled()
     expect(lookupRecipient).not.toHaveBeenCalled()
   })
 
