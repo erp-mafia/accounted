@@ -1085,9 +1085,14 @@ async function sendSkvRequest(
     // and consume it on a 500, and this answer came to every call for hours,
     // so it is cured by waiting. A challenge that names an OAuth error
     // (insufficient_scope, invalid_token) is about the token whatever the
-    // body says, and keeps its verdict below. The audit row keeps the 401
-    // Skatteverket sent (trace.status).
-    if (isSkvInternalErrorBody(text) && !/\berror\s*=/i.test(wwwAuth)) {
+    // body says, and keeps its verdict below, as does the explicit
+    // Client-ID-Enforcement challenge (isApigwClientRefusalResponse). The
+    // audit row keeps the 401 Skatteverket sent (trace.status).
+    if (
+      isSkvInternalErrorBody(text) &&
+      !/\berror\s*=/i.test(wwwAuth) &&
+      !/client-id-enforcement/i.test(wwwAuth)
+    ) {
       return new Response(text, { status: 503, statusText: 'Service Unavailable', headers: response.headers })
     }
 

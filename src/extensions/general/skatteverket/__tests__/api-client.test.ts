@@ -369,6 +369,12 @@ describe('skvRequest: error mapping', () => {
     expect((err as SkatteverketAuthError).code).toBe('MISSING_SCOPE')
   })
 
+  it('the Client-ID-Enforcement challenge keeps its refusal verdict over that body', async () => {
+    mockFetchStatus(401, '{"error":"Internal server error"}', { 'WWW-Authenticate': 'Client-ID-Enforcement' })
+    const err = await skvRequest(fakeSupabase, 'user-1', 'comp-1', 'GET', '/x', AUDIT).catch((e: unknown) => e)
+    expect(isApigwClientRefusal(err)).toBe(true)
+  })
+
   it('returns the response for 5xx (caller decides retry)', async () => {
     mockFetchStatus(503, 'Service Unavailable')
     const res = await skvRequest(fakeSupabase, 'user-1', 'comp-1', 'GET', '/x', AUDIT)
