@@ -86,4 +86,6 @@ export const POST = withRouteContext(
       })
     }
   },
+  // A viewer cannot fill the form the lookup serves, as the registry lookup.
+  { requireWrite: true },
 )

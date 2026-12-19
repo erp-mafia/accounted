@@ -15,6 +15,11 @@ vi.mock('@/lib/company/context', () => ({
   getActiveCompanyId: vi.fn().mockResolvedValue('company-1'),
 }))
 
+const writeCheck = { ok: true }
+vi.mock('@/lib/auth/require-write', () => ({
+  requireWritePermission: () => Promise.resolve(writeCheck.ok ? { ok: true } : { ok: false, response: NextResponse.json({ error: 'Endast läsbehörighet.' }, { status: 403 }) }),
+}))
+
 const guardSandboxMock = vi.fn()
 vi.mock('@/lib/sandbox/guard', () => ({
   guardSandbox: (...args: unknown[]) => guardSandboxMock(...args),
@@ -49,6 +54,7 @@ function lookup(orgNumber: unknown) {
 describe('POST /api/customers/peppol-lookup', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    writeCheck.ok = true
     requireAuthMock.mockResolvedValue({ user: { id: 'user-1' }, supabase, error: null })
     guardSandboxMock.mockResolvedValue(null)
     rateLimitMock.mockResolvedValue({ ok: true })
@@ -70,6 +76,14 @@ describe('POST /api/customers/peppol-lookup', () => {
     })
     const { status } = await parseJsonResponse(await lookup('559163-8076'))
     expect(status).toBe(401)
+    expect(lookupRecipient).not.toHaveBeenCalled()
+  })
+
+  it('returns 403 for a viewer before any limiter or access-point work', async () => {
+    writeCheck.ok = false
+    const { status } = await parseJsonResponse(await lookup('559163-8076'))
+    expect(status).toBe(403)
+    expect(rateLimitMock).not.toHaveBeenCalled()
     expect(lookupRecipient).not.toHaveBeenCalled()
   })
 
