@@ -89,7 +89,7 @@ export function extraTaxIssueFromDbError(error: unknown): ExtraTaxIssue | null {
 // ============================================================
 
 /** Which statutory branch the engine's Step 6 ran. */
-export type StatutoryTaxBranch = 'f_skatt' | 'not_verified' | 'sidoinkomst' | 'jamkning' | 'table' | 'fallback'
+export type StatutoryTaxBranch = 'f_skatt' | 'sports_compensation' | 'not_verified' | 'sidoinkomst' | 'jamkning' | 'table' | 'fallback'
 
 export interface ExtraTaxInput {
   amount: number | null | undefined
@@ -119,6 +119,7 @@ export const EXTRA_TAX_STEP_LABEL = 'Extra skatteavdrag (begärt)'
 
 const NOT_APPLIED_REASON: Record<Exclude<StatutoryTaxBranch, 'jamkning' | 'table'>, string> = {
   f_skatt: 'F-skatt, inget skatteavdrag görs',
+  sports_compensation: 'idrottsersättning, inget skatteavdrag görs',
   not_verified: 'skattsedeln är inte verifierad, 30 % dras',
   sidoinkomst: 'sidoinkomst, förhöjt avdrag görs bara från huvudinkomsten',
   fallback: 'ingen skattetabell, 30 % dras',
@@ -200,6 +201,7 @@ export function computeExtraTax(input: ExtraTaxInput): ExtraTaxResult {
 export interface ExtraTaxFormState {
   f_skatt_status: string
   is_sidoinkomst: boolean
+  sports_compensation?: boolean
   extra_tax_amount: number | null
   extra_tax_percentage: number | null
   /** True once the user edited the extra-tax inputs this session. */
@@ -214,8 +216,9 @@ export interface ExtraTaxPatch {
 /**
  * The two keys (explicit values, null = clear) when the inputs were visible
  * and edited; otherwise an empty object, so a stored request survives an
- * unrelated edit and a switch to F-skatt or sidoinkomst (the engine then
- * ignores it, and it applies again when the status is switched back). Same
+ * unrelated edit and a switch to F-skatt, sidoinkomst or idrottsersättning
+ * (the engine then ignores it, and it applies again when the status is
+ * switched back). Same
  * rule as jamkningPatch: the inputs share its branch of the tax card.
  */
 export function extraTaxPatch(state: ExtraTaxFormState): ExtraTaxPatch | Record<string, never> {

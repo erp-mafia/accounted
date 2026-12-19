@@ -71,6 +71,7 @@ import {
   type VacationLiabilityDays,
 } from './vacation-liability-days'
 import { loadProcentregelnLiabilityValues, procentregelnLiabilitySek } from './procentregeln-liability'
+import { sportsCompensationEmployeeIds } from './sports-compensation-year'
 import { DRIFT_TOLERANCE_SEK } from './vacation-liability-plan'
 import { vacationDayValuePolicyFrom, type VacationDayValuePolicy } from './calculation-policy'
 import {
@@ -529,6 +530,7 @@ export async function previewVacationYearClose(
   // procentregeln-liability.ts), not today's salary; the estimate stands in
   // only where Accounted lacks the earning year.
   let procentValues: Awaited<ReturnType<typeof loadProcentregelnLiabilityValues>>
+  let sportsIds: Set<string>
   try {
     procentValues = await loadProcentregelnLiabilityValues(supabase, {
       companyId,
@@ -536,6 +538,7 @@ export async function previewVacationYearClose(
       asOfDate: yearEnd,
       employees: roster.data.filter((e) => e.vacation_rule === 'procentregeln'),
     })
+    sportsIds = await sportsCompensationEmployeeIds(supabase, companyId)
   } catch (err) {
     return { ok: false, code: 'INTERNAL_ERROR', details: { message: err instanceof Error ? err.message : 'unknown' } }
   }
@@ -550,7 +553,7 @@ export async function previewVacationYearClose(
       computed_liability_sek: procent
         ? procent.liability
         : roundOre(days.total_days * estimate + row.variable_vacation_pay_sek),
-      avgifter_rate: liabilityAvgifterRate(emp.personnummer, settlementYear),
+      avgifter_rate: liabilityAvgifterRate(emp.personnummer, settlementYear, sportsIds.has(emp.id)),
     }
   })
 

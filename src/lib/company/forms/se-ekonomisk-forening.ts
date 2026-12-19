@@ -57,5 +57,6 @@ export const SE_EKONOMISK_FORENING: LegalFormProfile = {
     cashFlowStatement: 'larger',
     housingKeyRatios: false,
   },
+  payroll: { sportsCompensation: false },
   glossary: { entity: 'föreningen', owner: 'Medlem', meeting: 'föreningsstämma' },
 }

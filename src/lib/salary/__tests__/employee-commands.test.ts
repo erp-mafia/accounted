@@ -18,6 +18,8 @@ import { encryptPersonnummer } from '@/lib/salary/personnummer'
 import { eventBus } from '@/lib/events'
 import { EMPLOYEE_UPDATE_REQUEST_ONLY_KEYS } from '@/lib/salary/employee-update-rules'
 import { invalidateRunCalculation } from '@/lib/salary/invalidate-calculation'
+import { SPORTS_COMPENSATION_FORM_ERROR } from '@/lib/salary/sports-compensation'
+import { getCompanyEntityType } from '@/lib/company/context'
 
 vi.mock('@/lib/company/context', () => ({
   getCompanyEntityType: vi.fn().mockResolvedValue('aktiebolag'),
@@ -124,6 +126,32 @@ describe('writable columns', () => {
 describe('updateEmployee', () => {
   const args = (patch: Record<string, unknown>) => ({ companyId: COMPANY_ID, employeeId: EMPLOYEE_ID, patch })
 
+  it('switches idrottsersättning on in an ideell förening, and refuses it in any other form', async () => {
+    mock.enqueue({ data: STORED })
+    const refused = await updateEmployee(supabase, args({ sports_compensation: true }))
+    expect(refused).toMatchObject({
+      ok: false,
+      code: 'VALIDATION_ERROR',
+      details: { field: 'sports_compensation', message: SPORTS_COMPENSATION_FORM_ERROR },
+    })
+    expect(mock.findCall('employees', 'update')).toBeUndefined()
+
+    vi.mocked(getCompanyEntityType).mockResolvedValueOnce('ideell_forening')
+    mock.enqueue({ data: STORED })
+    mock.enqueue({ data: summaryRow(true) })
+    expect((await updateEmployee(supabase, args({ sports_compensation: true }))).ok).toBe(true)
+    expect(mock.findCall('employees', 'update')).toEqual([{ sports_compensation: true }])
+  })
+
+  it.each([{ sports_compensation: false }, { phone: '0701234567' }])(
+    'lets a ticked employee be unticked or edited whatever the form (%o)',
+    async (patch) => {
+      mock.enqueue({ data: { ...STORED, sports_compensation: true } })
+      mock.enqueue({ data: summaryRow(true) })
+      expect((await updateEmployee(supabase, args(patch))).ok).toBe(true)
+    },
+  )
+
   it('writes is_active true for an inactive employee: the reactivation reaches the row', async () => {
     mock.enqueue({ data: { ...STORED, is_active: false } }) // fetch existing
     mock.enqueue({ data: summaryRow(true) }) // update
@@ -208,6 +236,25 @@ describe('updateEmployee', () => {
 })
 
 describe('createEmployee', () => {
+  it('refuses idrottsersättning in a form that has no such rule, before the row exists', async () => {
+    const result = await createEmployee(supabase, {
+      companyId: COMPANY_ID,
+      userId: USER_ID,
+      input: {
+        first_name: 'Anna',
+        last_name: 'Andersson',
+        employment_start: '2024-01-15',
+        salary_type: 'monthly',
+        monthly_salary: 5000,
+        sports_compensation: true,
+        personnummer_encrypted: ENCRYPTED_PNR,
+        personnummer_last4: '0000',
+      },
+    })
+    expect(result).toMatchObject({ ok: false, code: 'VALIDATION_ERROR', details: { field: 'sports_compensation' } })
+    expect(mock.findCall('employees', 'insert')).toBeUndefined()
+  })
+
   it('ignores is_active: the row is inserted without the key, so the column default (active) applies', async () => {
     mock.enqueue({ data: summaryRow(true) }) // insert
 

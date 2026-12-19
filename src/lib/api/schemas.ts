@@ -73,6 +73,7 @@ import {
 import { DIMENSION_RULE_TYPES, ruleValueProblem } from '@/lib/dimensions/rule-value'
 import { validateEmployeeBankAccount } from '@/lib/payments/bank-account'
 import { validateJamkning } from '@/lib/salary/jamkning-rules'
+import { needsTaxTable } from '@/lib/salary/tax-table-rule'
 import { ABSENCE_TYPES } from '@/lib/salary/absence-types'
 import { FORA_FOK_ID_FORMAT, FORA_FOK_ID_PATTERN, validateForaMarkup } from '@/lib/salary/fora/markup'
 import {
@@ -5784,6 +5785,11 @@ const EmployeeSchemaBase = z.object({
   // while the company's salary_regional_support is on. No default here: left
   // out, the database says false.
   regional_support: z.boolean().optional(),
+  // Idrottsersättning (migration 20261219200000, lib/salary/sports-compensation.ts):
+  // no skatteavdrag and no avgifter, declared in FK131. Only an ideell
+  // förening; the form is checked in employee-commands.ts. No default here
+  // either.
+  sports_compensation: z.boolean().optional(),
 })
 
 export const CreateEmployeeSchema = EmployeeSchemaBase.superRefine((data, ctx) => {
@@ -5805,8 +5811,8 @@ export const CreateEmployeeSchema = EmployeeSchemaBase.superRefine((data, ctx) =
     })
   }
 
-  // Tax table required for A-skatt employees (not sidoinkomst)
-  if (data.f_skatt_status === 'a_skatt' && !data.is_sidoinkomst && !data.tax_table_number) {
+  // Tax table required for A-skatt employees (tax-table-rule.ts)
+  if (needsTaxTable(data) && !data.tax_table_number) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
       message: 'Skattetabell krävs för A-skatt anställda (baseras på folkbokföringskommun)',

@@ -34,6 +34,7 @@ import { touchesExtraTax, validateExtraTax, type ExtraTaxFields } from '@/lib/sa
 import { validateEmployeeBankAccount } from '@/lib/payments/bank-account'
 import { touchesForaMarkup, validateForaMarkup } from '@/lib/salary/fora/markup'
 import { workplaceAnswerIssue, type WorkplaceAnswer } from '@/lib/salary/agi/workplace'
+import { needsTaxTable } from '@/lib/salary/tax-table-rule'
 
 export interface EmployeeUpdateIssue {
   field: string
@@ -135,7 +136,7 @@ export function validateEmployeeUpdate(
   if (merged.salary_type === 'hourly' && !isPositive(merged.hourly_rate)) {
     issues.push({ field: 'hourly_rate', message: HOURLY_RATE_REQUIRED })
   }
-  if (merged.f_skatt_status === 'a_skatt' && !merged.is_sidoinkomst && !merged.tax_table_number) {
+  if (needsTaxTable(merged) && !merged.tax_table_number) {
     issues.push({ field: 'tax_table_number', message: TAX_TABLE_REQUIRED })
   }
   if (merged.vaxa_stod_eligible && !merged.vaxa_stod_start) {

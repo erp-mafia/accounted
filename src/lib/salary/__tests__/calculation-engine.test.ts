@@ -2880,3 +2880,40 @@ describe('procentregeln base with absence (Semesterlagen 16 b §, #60 C)', () =>
     })
   })
 })
+
+describe('calculateSalary: idrottsersättning', () => {
+  const sports = (overrides = {}) =>
+    calculateSalary(makeBasicInput({ sportsCompensation: true, ...overrides }), config2026, emptyTaxRates)
+
+  it('takes no tax and no avgifter, and names why in the breakdown', () => {
+    const result = sports({ monthlySalary: 5000 })
+    expect(result).toMatchObject({
+      grossSalary: 5000,
+      taxWithheld: 0,
+      netSalary: 5000,
+      avgifterRate: 0,
+      avgifterBasis: 0,
+      avgifterAmount: 0,
+      avgifterCategory: 'sports_compensation',
+      vacationAccrualAvgifter: 0,
+    })
+    expect(result.steps.map((step) => step.label)).toContain('Skatteavdrag (idrottsersättning)')
+  })
+
+  it.each([
+    ['sidoinkomst', { isSidoinkomst: true }],
+    ['an unverified skattsedel', { fSkattStatus: 'not_verified' }],
+    ['jämkning', { jamkningPercentage: 20, jamkningValidFrom: '2026-01-01', jamkningValidTo: '2026-12-31' }],
+    ['an extra skatteavdrag', { extraTaxAmount: 500 }],
+  ])('takes no tax with %s either', (_name, overrides) => {
+    expect(sports(overrides)).toMatchObject({ taxWithheld: 0, avgifterAmount: 0, avgifterCategory: 'sports_compensation' })
+  })
+
+  it('leaves F-skatt as it was', () => {
+    expect(sports({ fSkattStatus: 'f_skatt' }).avgifterCategory).toBe('exempt')
+  })
+
+  it('needs no readable personnummer: the age decides nothing', () => {
+    expect(sports({ personnummer: 'mock_unreadable' }).personnummerUnreadable).toBe(false)
+  })
+})

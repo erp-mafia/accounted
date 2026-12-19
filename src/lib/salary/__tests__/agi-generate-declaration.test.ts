@@ -1077,6 +1077,41 @@ describe('generateAgiDeclaration: an avgiftsunderlag override of 0 is declared a
     expect(result.xml).toContain('<gem:SummaArbAvgSlf faltkod="487">12568</gem:SummaArbAvgSlf>')
   })
 
+  it('declares a payslip calculated as idrottsersättning the same way, also after the tick is gone', async () => {
+    // The category is frozen on the payslip; the employee row has no say.
+    const result = await generate([
+      {
+        ...REGULAR_ROW,
+        monthly_salary: 5000,
+        gross_salary: 5000,
+        tax_withheld: 0,
+        avgifter_basis: 0,
+        avgifter_amount: 0,
+        avgifter_rate: 0,
+        avgifter_category: 'sports_compensation',
+        employee: { ...REGULAR_ROW.employee, sports_compensation: false },
+      },
+    ])
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    const iu = iuBlockFor(result.xml, '199001011234')
+    expect(iu).toContain('<gem:KontantErsattningEjUlagSA faltkod="131">5000</gem:KontantErsattningEjUlagSA>')
+    expect(iu).toContain('<gem:AvdrPrelSkatt faltkod="001">0</gem:AvdrPrelSkatt>')
+    expect(iu).not.toContain('faltkod="011"')
+    expect(result.xml).not.toContain('faltkod="487"')
+    expect(result.totals.totalAvgifterBasis).toBe(0)
+    expect(result.totals.totalAvgifterAmount).toBe(0)
+  })
+
+  it('refuses an avgift typed in on idrottsersättning, and says what to do', async () => {
+    const result = await generate([
+      { ...REGULAR_ROW, avgifter_basis: 0, avgifter_amount: 0, avgifter_amount_override: 500, avgifter_category: 'sports_compensation' },
+    ])
+    expect(result).toMatchObject({ ok: false, code: 'AGI_INCOMPLETE_DATA' })
+    if (result.ok) return
+    expect((result.details as { message: string }).message).toContain('ta bort markeringen Idrottsersättning')
+  })
+
   it('refuses an underlag of 0 whose avgift is still charged, instead of filing both', async () => {
     const result = await generate([{ ...BENEFIT_ONLY_ROW, avgifter_amount_override: null }])
     expect(result.ok).toBe(false)

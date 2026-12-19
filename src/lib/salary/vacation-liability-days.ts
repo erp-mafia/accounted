@@ -170,9 +170,16 @@ export function liabilitySettlementYear(asOfDate: string): number {
  * temporary youth discount is not provisioned: it depends on the payment
  * month and a cap and ends September 2027, so the full rate is the prudent
  * target (ÅRL försiktighetsprincipen). An absent or undecryptable
- * personnummer reads the full rate, as the run engine does.
+ * personnummer reads the full rate, as the run engine does. An employee paid
+ * idrottsersättning has no avgifter on the vacation pay either, and the run
+ * accrues none (sports-compensation.ts).
  */
-export function liabilityAvgifterRate(encryptedPersonnummer: string | null | undefined, settlementYear: number): number {
+export function liabilityAvgifterRate(
+  encryptedPersonnummer: string | null | undefined,
+  settlementYear: number,
+  sportsCompensation = false,
+): number {
+  if (sportsCompensation) return 0
   if (!encryptedPersonnummer) return STANDARD_AVGIFTER_RATE
   let pnr: string
   try {

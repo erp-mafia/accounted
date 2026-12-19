@@ -42,5 +42,6 @@ export const SE_AKTIEBOLAG: LegalFormProfile = {
     cashFlowStatement: 'larger',
     housingKeyRatios: false,
   },
+  payroll: { sportsCompensation: false },
   glossary: { entity: 'bolaget', owner: 'Ägare', meeting: 'årsstämma' },
 }

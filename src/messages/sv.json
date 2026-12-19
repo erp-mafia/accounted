@@ -15773,6 +15773,8 @@
     "review_warning_tax_table_missing": "Skattetabell saknas",
     "review_warning_hourly_no_hours": "Timlön utan arbetade timmar",
     "review_warning_reports_waiting": "{count, plural, one {# rapport väntar på beslut} other {# rapporter väntar på beslut}}",
+    "review_warning_sports_compensation_limit": "Årets idrottsersättning har nått {limit}: skatt och arbetsgivaravgifter ska betalas",
+    "review_warning_sports_compensation_earlier": "Årets ersättning har nått {limit}: arbetsgivaravgifter ska betalas även på {exempt} som betalats ut som idrottsersättning tidigare i år",
     "review_warning_employment_ends": "Slutar {date}: kontrollera slutlönen och semesterersättningen"
   },
   "salary_agi": {
@@ -16076,6 +16078,8 @@
     "tax_status_not_verified": "Ej verifierad",
     "tax_sidoinkomst_label": "Sidoinkomst (30 % skatteavdrag)",
     "tax_sidoinkomst_tooltip": "Kryssa i om detta INTE är personens huvudarbetsgivare. Då dras en fast skatt på 30 % istället för enligt tabell.",
+    "tax_sports_label": "Idrottsersättning (ingen skatt, inga arbetsgivaravgifter)",
+    "tax_sports_hint": "För idrottare, tränare, ledare, domare och liknande i en allmännyttig förening som främjar idrott (inte schack, bridge eller e-sport), när hela årets ersättning från föreningen väntas bli under ett halvt prisbasbelopp (29 600 kr 2026). Inte för kansli, vaktmästare, ordningsvakter, kök, försäljning eller styrelsen. Redovisas i ruta 131 i arbetsgivardeklarationen. Lönekörningen varnar om gränsen nås.",
     "tax_municipality_label": "Folkbokföringskommun",
     "tax_municipality_tooltip": "Kommunen där personen är folkbokförd (per 1 november föregående år). Den avgör skattetabellen — välj kommun så fylls tabellen i automatiskt.",
     "tax_table_label": "Skattetabell",
@@ -16089,6 +16093,7 @@
     "tax_column_senior_warning": "Personen har fyllt 66 år — välj kolumn manuellt (lön = kolumn 3, pension = kolumn 2).",
     "tax_no_table_sidoinkomst": "Sidoinkomst: ett fast skatteavdrag på 30 % görs — ingen skattetabell behövs.",
     "tax_no_table_f_skatt": "Med F-skatt eller FA-skatt sköter personen sin egen skatt — inget skatteavdrag görs och ingen skattetabell behövs.",
+    "tax_no_table_sports": "Idrottsersättning: inget skatteavdrag görs och ingen skattetabell behövs.",
     "tax_jamkning_label": "Jämkning (beslut från Skatteverket)",
     "tax_jamkning_tooltip": "Ange procentsatsen i beslutet om ändrad beräkning av skatteavdrag. Under giltighetstiden dras skatt med denna procent i stället för enligt skattetabellen.",
     "tax_jamkning_hint": "Lämna tomt om det inte finns något beslut. Tabellen gäller igen när beslutet löper ut.",

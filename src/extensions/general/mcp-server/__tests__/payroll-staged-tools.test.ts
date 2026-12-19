@@ -942,6 +942,28 @@ describe('gnubok_create_employee', () => {
     expect(inserted.params.regional_support).toBe(regional_support)
   })
 
+  it('stages idrottsersättning for an ideell förening without a tax table, and shows it to the approver', async () => {
+    const stageFor = (entity_type: string) => {
+      const supabaseMock = makeCapturingSupabase({
+        company_settings: { data: { entity_type } },
+        fiscal_periods: { data: null },
+        pending_operations: { data: { id: 'op-sports' }, error: null },
+      })
+      const staged = createEmployee.execute(
+        { ...validArgs, tax_table_number: undefined, tax_municipality: undefined, sports_compensation: true },
+        'company-1', 'user-1', supabaseMock as never, { type: 'mcp_oauth' },
+      ) as Promise<{ preview: Record<string, unknown> }>
+      return { supabaseMock, staged }
+    }
+
+    const { supabaseMock, staged } = stageFor('ideell_forening')
+    expect((await staged).preview.sports_compensation).toBe(true)
+    const inserted = supabaseMock.inserts.pending_operations?.[0] as { params: Record<string, unknown> }
+    expect(inserted.params.sports_compensation).toBe(true)
+
+    await expect(stageFor('aktiebolag').staged).rejects.toThrow(/ideell förening/)
+  })
+
   it('stages default_dimensions on the employee (free-text passthrough while dims are off)', async () => {
     const supabaseMock = makeCapturingSupabase({
       // Serves BOTH the dimensions resolver (dimensions_enabled undefined →

@@ -153,6 +153,10 @@ describe('avgifter on the liability', () => {
     expect(liabilityAvgifterRate(null, 2027)).toBe(0.3142)
     expect(liabilityAvgifterRate('garbage', 2027)).toBe(0.3142)
   })
+
+  it('an employee paid idrottsersättning is provisioned without avgifter, as the run accrues none', () => {
+    expect(liabilityAvgifterRate('mock_born_1990', 2027, true)).toBe(0)
+  })
 })
 
 describe('dayValueSek: sammalöneregeln day value conventions', () => {

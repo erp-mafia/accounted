@@ -219,6 +219,7 @@ describe('reportingCategory', () => {
     expect(reportingCategory({ rate: 0.1021, category: 'reduced_65plus' })).toBe('reduced65plus')
     expect(reportingCategory({ rate: 0.1021, category: 'vaxa_stod' })).toBe('standard')
     expect(reportingCategory({ rate: 0.2081, category: 'youth' })).toBe('youth')
+    expect(reportingCategory({ rate: 0, category: 'sports_compensation' })).toBe('standard')
     expect(reportingCategory({ rate: 0.3142, category: null })).toBe('standard')
     expect(reportingCategory({ rate: 0.1021, category: null })).toBe('reduced65plus')
     expect(reportingCategory({ rate: 0.2081, category: null })).toBe('youth')

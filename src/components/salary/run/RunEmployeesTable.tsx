@@ -165,6 +165,9 @@ export function RunEmployeesTable({
       case 'reports_waiting': return t('review_warning_reports_waiting', { count: warning.count })
       case 'employment_ends': return t('review_warning_employment_ends', { date: warning.date })
       case 'negative_net': return t('review_warning_negative_net', { amount: formatRunAmount(warning.net) })
+      case 'sports_compensation_earlier':
+        return t('review_warning_sports_compensation_earlier', { limit: formatRunAmount(warning.limit), exempt: formatRunAmount(warning.exempt) })
+      case 'sports_compensation_limit': return t('review_warning_sports_compensation_limit', { limit: formatRunAmount(warning.limit) })
       default: return t(`review_warning_${warning.code}`)
     }
   }

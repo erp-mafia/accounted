@@ -50,5 +50,6 @@ export const SE_ENSKILD_FIRMA: LegalFormProfile = {
     cashFlowStatement: null,
     housingKeyRatios: false,
   },
+  payroll: { sportsCompensation: false },
   glossary: { entity: 'firman', owner: 'Ägare', meeting: null },
 }
