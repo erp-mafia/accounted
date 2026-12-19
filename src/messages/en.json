@@ -8337,6 +8337,8 @@
     "th_description": "Description",
     "th_amount": "Amount",
     "th_suggestion": "Suggested voucher",
+    "th_voucher_date": "Voucher date",
+    "th_confidence": "Match",
     "th_actions": "Actions",
     "suggestion_gone": "The suggestion is no longer valid",
     "confirm": "Confirm",
