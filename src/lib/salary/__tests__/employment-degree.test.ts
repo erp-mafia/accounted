@@ -32,11 +32,10 @@ describe('degreeAdjustedMonthlySalary', () => {
     expect(degreeAdjustedMonthlySalary(35000, 75)).toBe(26250)
   })
 
-  it('takes the degree on the decimals, not on the float share', () => {
-    // Exactly 17 250,575 and 19 258,025 kr; the float share (0,575, 0,425)
-    // lands just below the half öre and gave 17 250,57 and 19 258,02.
-    expect(degreeAdjustedMonthlySalary(30001, 57.5)).toBe(17250.58)
-    expect(degreeAdjustedMonthlySalary(45313, 42.5)).toBe(19258.03)
+  it('keeps the float share paid payslips were priced at: a correction compares with them', () => {
+    // 30 001 x 57,5 % is exactly 17 250,575 kr; the paid figure is 17 250,57.
+    expect(degreeAdjustedMonthlySalary(30001, 57.5)).toBe(17250.57)
+    expect(degreeAdjustedMonthlySalary(45313, 42.5)).toBe(19258.02)
   })
 
   it('is the identity at 100 % and when the degree is missing', () => {
@@ -152,6 +151,16 @@ describe('source pins: no consumer reads monthly_salary raw as money', () => {
     expect(fn![0]).toContain('degreeAdjustedMonthlySalary(fullTime, emp.employment_degree)')
     expect(fn![0]).toMatch(/hourlyRate: actual > 0 \? roundOre\(actual \/ hourlyDivisor/)
     expect(runCalculation).toContain('premiumPayBasis({')
+  })
+
+  it('the Grundlön line write and the run page hint use the shared function, not a copy', () => {
+    const runEmployees = source('lib/salary/run-employees.ts')
+    const runTable = source('components/salary/run/RunEmployeesTable.tsx')
+    expect(runEmployees).toContain('const baseAmount = degreeAdjustedMonthlySalary(monthly, data.employment_degree)')
+    expect(runTable).toContain('formatRunAmount(degreeAdjustedMonthlySalary(basis.monthlySalary, degree))')
+    for (const text of [runEmployees, runTable]) {
+      expect(text).not.toMatch(/\*\s*\(\s*(data\.employment_degree|degree)\s*\/\s*100\s*\)/)
+    }
   })
 
   it('the vacation day value is derived from the degree-adjusted salary', () => {
