@@ -27,7 +27,7 @@ import { linkBasisColumns } from '@/lib/links/stamp'
 import { mappingVersion } from '@/lib/posting/mapping-version'
 import { postingPort } from '@/lib/posting/port'
 import type { BusinessEventDraft } from '@/lib/posting/types'
-import { multiplyDivideOre, roundOre } from '@/lib/money'
+import { roundOre } from '@/lib/money'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { ensureCompanyImpairmentAccount } from './asset-chart-accounts'
 import { AssetAlreadyDisposedError, AssetNotFoundError, getAsset } from './asset-service'
@@ -115,8 +115,7 @@ function plannedThrough(
   const total = monthsBetween(unit.anchor, lifeEnd)
   if (total <= 0) return base
   const elapsed = monthsBetween(unit.anchor, addDaysIso(through, 1))
-  if (elapsed >= total) return base
-  return multiplyDivideOre(base, elapsed, total)
+  return roundOre(base * Math.min(1, elapsed / total))
 }
 
 /**
