@@ -39,14 +39,14 @@ describe('the date notice on a new verifikat', () => {
 
   it('reads the month before from outside the form, which closes after each booking', () => {
     expect(FORM).toContain('useState(() => lastPostedMonth(company?.id))')
-    expect(FORM).toContain('rememberPostedMonth(company?.id, entryDate)')
+    const remembered = FORM.indexOf('if (!dateIsStated) rememberPostedMonth(company?.id, entryDate)')
+    expect(remembered).toBeGreaterThan(-1)
+    expect(remembered).toBeLessThan(FORM.indexOf('await linkUploadedDocuments(journalEntryId)'))
     expect(TEMPLATE).toContain('if (!asDraft) rememberPostedMonth(company?.id, entryDate)')
   })
 
-  it('takes a date handed to the form, or one it does not show, as stated', () => {
-    expect(FORM).toContain(
-      'const dateIsStated = !showHeaderDate || (!!initialDate && entryDate === initialDate)',
-    )
+  it('takes a date handed to the form as stated until it is changed, shown or not', () => {
+    expect(FORM).toContain('const dateIsStated = !!initialDate && entryDate === initialDate\n')
   })
 
   it('never stands in the way of booking', () => {

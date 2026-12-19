@@ -1237,7 +1237,7 @@ export default function JournalEntryForm({
   )
   const selectedPeriodObj = periods.find((p) => p.id === selectedPeriod)
   const selectedPeriodLocked = !!(selectedPeriodObj?.locked_at || selectedPeriodObj?.is_closed)
-  const dateIsStated = !showHeaderDate || (!!initialDate && entryDate === initialDate)
+  const dateIsStated = !!initialDate && entryDate === initialDate
   const dateNotice = voucherDateNotice({
     entryDate,
     dateIsStated,
@@ -1621,6 +1621,8 @@ export default function JournalEntryForm({
     saveAsDraftRef.current = false
     try {
       const booked = await runSubmit()
+      // Before the underlag is linked: that takes a while, and the form can be closed meanwhile.
+      if (!dateIsStated) rememberPostedMonth(company?.id, entryDate)
 
       const journalEntryId = booked.id ?? undefined
       const voucher = formatVoucher(booked)
@@ -1658,10 +1660,7 @@ export default function JournalEntryForm({
           description: t('toast_created_description', { voucher }),
         })
       }
-      if (!dateIsStated) {
-        rememberPostedMonth(company?.id, entryDate)
-        setPreviousMonth(lastPostedMonth(company?.id))
-      }
+      setPreviousMonth(lastPostedMonth(company?.id))
       setShowReview(false)
       setOpenedWith(BLANK_FORM_CONTENT)
       // A new entry: its underlag moves the series default again.
