@@ -45,6 +45,8 @@ vi.mock('../prior-year-deficit', async (importOriginal) => {
 })
 
 import { generateINK2Declaration } from '../ink2-engine'
+import { buildSIEAccountRows } from '@/lib/import/account-sync'
+import { parseSIEFile } from '@/lib/import/sie-parser'
 import { priorYearDeficit } from '../prior-year-deficit'
 import { loadBookedShareSales, loadShareLossBroughtForward } from '../share-sales'
 import { generateSRUSubmission } from '../sru-generator'
@@ -343,6 +345,26 @@ describe('generateINK2Declaration: saved account SRU codes', () => {
 
     expect(result.ink2r['7235']).toBe(0)
     expect(result.warnings.some((w) => w.includes('1398') && w.includes('kunde inte mappas'))).toBe(true)
+  })
+
+  it('files an account outside BAS that an SIE import created on the field the file named, and makes the file', async () => {
+    const parsed = parseSIEFile(['#FLAGGA 0', '#SIETYP 4', '#RAR 0 20250101 20251231',
+      '#KONTO 1400 "Lager"', '#SRU 1400 7241'].join('\n'))
+    const [created] = buildSIEAccountRows(COMPANY_ID, 'user-1', [{ sourceAccount: '1400', sourceName: 'Lager',
+      targetAccount: '1400', targetName: 'Lager', confidence: 1, matchType: 'exact', isOverride: false }],
+    { accounts: parsed.accounts, entityType: 'aktiebolag' })
+    const extraRows = [row('1400', 'Lager', 80_000), row('2899', 'Övriga skulder', -80_000)]
+    stubTrialBalances([...CLOSED_ROWS, ...extraRows], [...PRE_CLOSING_ROWS, ...extraRows])
+
+    const result = await generateINK2Declaration(
+      anySupabase(makeSupabase({ accountSruCodes: { '1400': created.sru_code } })),
+      COMPANY_ID,
+      PERIOD_ID,
+    )
+
+    expect(result.ink2r['7241']).toBe(80_000)
+    expect(result.warnings.some((w) => w.includes('kunde inte mappas'))).toBe(false)
+    expect(result.sruBlockers).toEqual([])
   })
 })
 
