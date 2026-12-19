@@ -121,7 +121,7 @@ describe('resultat före skatt, the proposal against the declaration', () => {
     expect(proposal.proposals.find((item) => item.kind === 'periodiseringsfond_avsattning')?.amount).toBe(12_500)
     const tax = taxProposal(proposal)
     expect(tax.computation.resultBeforeTax).toBe(37_500)
-    expect(tax.amount).toBe(Math.round(37_500 * 0.206))
+    expect(tax.amount).toBe(7_725) // 37 500 x 20,6 %, whole kronor with the öre dropped
     expect(proposal.netResultBefore).toBe(50_000)
   })
 

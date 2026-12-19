@@ -22,7 +22,8 @@
  *                  rest through the result (29.22)
  *   bolagsskatt    20.6 % of the result with the building's depreciation and
  *                  write-down added back and the tax plan taken off instead
- *                  (IL 19 kap.), the base floored to a whole ten kronor
+ *                  (IL 19 kap.), the base floored to a whole ten kronor and the
+ *                  öre of the tax dropped (SFF 22 kap. 1 §)
  *   jämförelsetal  the K2 year stands as it was closed (35.7 andra stycket)
  *   utdelning      the stämma's decision in the changes in eget kapital as
  *                  Bolagsverket's K3 example 1 (rev 2024-02-14) shows it: the
@@ -234,7 +235,7 @@ export function computeK3AnswerKey(events: K3Event[] = generateK3Company()): Rec
       case 'corporate_tax': {
         const book = building[event.year].depreciation + building[event.year].writeDown
         const base = roundOre(resultOf(event.year) + book - taxDepreciation)
-        const tax = Math.round((Math.floor(Math.max(0, base) / 10) * 10) * TAX_RATE)
+        const tax = Math.trunc(roundOre((Math.floor(Math.max(0, base) / 10) * 10) * TAX_RATE))
         currentTax.set(event.year, tax)
         post(date, [['tax', tax], ['currentTax', -tax]])
         break
