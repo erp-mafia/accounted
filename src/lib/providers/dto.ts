@@ -267,6 +267,12 @@ export interface SalesInvoiceLineDto {
    */
   unitCode?: string;
   unitPrice?: AmountType;
+  /**
+   * The row discount in percent (20 for 20 %), when the provider states it
+   * as a percentage. A discount stated as an amount is left out: the importer
+   * reads it off the row's own net (fitLineToNet).
+   */
+  discountPercent?: number;
   lineExtensionAmount: AmountType;
   taxPercent?: number;
   taxAmount?: AmountType;

@@ -241,6 +241,27 @@ describe('complete_invoice_rows', () => {
     expect(rows.map((row) => Number(row.vat_rate))).toEqual([0, 19])
   })
 
+  it('stores a row discount (20261219090000), and 0 when the row states none', async () => {
+    const { userId, companyId } = await seedCompany()
+    const invoiceId = await insertInvoice(companyId, userId)
+
+    // 14 x 159.20 less 20 % is 1 783.04: the row multiplies out only with its discount.
+    const r = await asUser(userId, (client) =>
+      callRpc(client, companyId, invoiceId, [
+        { ...ROWS[0], quantity: 14, unit_price: 159.2, discount_percent: 20, line_total: 1783.04, vat_amount: 445.76 },
+        ROWS[1],
+      ]),
+    )
+    expect(r).toEqual({ ok: true, wrote: true, rows: 2, header_updated: false })
+
+    const { rows } = await getPool().query<{ discount_percent: string; line_total: string }>(
+      `SELECT discount_percent::text, line_total::text FROM public.invoice_items
+       WHERE invoice_id = $1 ORDER BY sort_order`,
+      [invoiceId],
+    )
+    expect(rows.map((row) => [Number(row.discount_percent), Number(row.line_total)])).toEqual([[20, 1783.04], [0, 200]])
+  })
+
   it('rolls the rows back when the header update fails: header and rows land together or not at all', async () => {
     const { userId, companyId } = await seedCompany()
     const invoiceId = await insertInvoice(companyId, userId)

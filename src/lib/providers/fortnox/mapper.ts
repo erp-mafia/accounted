@@ -355,6 +355,10 @@ export function mapFortnoxToSalesInvoice(raw: Record<string, unknown>): SalesInv
     const unitPrice = readNumber(row, ['PriceExcludingVAT'])
       ?? (rawPrice !== undefined ? netOfVat(rawPrice, vatIncluded, taxPercent) : undefined);
     const lineVat = lineVatFromPercent(lineNet, taxPercent);
+    // `Discount` is a percentage when `DiscountType` is PERCENT (20 on a
+    // 14 x 199 row whose Total is 2228.8) and an amount when it is AMOUNT. Only
+    // the percentage is carried as such; an amount is read off the row's net.
+    const discount = row['DiscountType'] === 'PERCENT' ? readNumber(row, ['Discount']) : undefined;
 
     return {
       id: String(row['RowId'] ?? idx + 1),
@@ -363,6 +367,7 @@ export function mapFortnoxToSalesInvoice(raw: Record<string, unknown>): SalesInv
       quantity: readNumber(row, ['DeliveredQuantity']),
       unitCode: row['Unit'] as string | undefined,
       unitPrice: unitPrice !== undefined ? amount(unitPrice, currency) : undefined,
+      discountPercent: discount !== undefined && discount > 0 ? discount : undefined,
       lineExtensionAmount: amount(lineNet, currency),
       taxPercent,
       // Fortnox states the rate per row but not the money. Deriving it here is
