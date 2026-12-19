@@ -12,7 +12,9 @@ vi.mock('../bank-reconciliation', () => ({
 }))
 const listManualMock = vi.fn()
 const manualStatusMock = vi.fn()
+const booksMock = vi.fn(async (..._args: unknown[]): Promise<unknown> => null)
 vi.mock('../manual-reconciliation', () => ({
+  loadBalanceSheetSnapshot: (...args: unknown[]) => booksMock(...args),
   listManualAccounts: (...args: unknown[]) => listManualMock(...args),
   getManualReconciliationStatus: (...args: unknown[]) => manualStatusMock(...args),
 }))
@@ -282,12 +284,83 @@ describe('listReconciliationAccounts', () => {
       skattekonto: { saldo_skatteverket: 265, fetched_at: '2026-10-04T18:20:00.000Z' },
     })
 
+    booksMock.mockResolvedValueOnce({
+      period: { id: 'fp', name: '2026', period_start: '2026-01-01', period_end: '2026-12-31' }, as_of: '2026-10-04',
+      rows: new Map([
+        ['1930', { account_number: '1930', account_name: 'Bank', opening_balance: 0, movement: 0, closing_balance: 36000 }],
+        ['1630', { account_number: '1630', account_name: 'Skattekonto', opening_balance: 0, movement: 0, closing_balance: 265 }],
+      ]),
+    })
     const accounts = await listReconciliationAccounts(supabase as never, COMPANY, { today: '2026-10-04', withStatus: false })
     const byKey = Object.fromEntries(accounts.map((a) => [a.account_key, a]))
+    // The booked balance through today beside each: 0 for an account without lines.
+    expect(byKey.skattekonto).toMatchObject({ booked_balance: 265 })
+    expect(byKey[bankAccountKey(ID_C)]).toMatchObject({ booked_balance: 0 })
     // The skattekonto has no cash account; its balance is Skatteverket's saldo.
     expect(byKey.skattekonto).toMatchObject({ balance: 265, balance_at: '2026-10-04T18:20:00.000Z' })
     expect(byKey[bankAccountKey(ID_A)]).toMatchObject({ balance: 36053.97, balance_at: '2026-10-04T06:00:00Z' })
     expect(byKey[bankAccountKey(ID_C)]).toMatchObject({ balance: null, balance_at: null })
+  })
+
+  it('gives an account in another currency no booked balance: the books are in SEK', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: [cashAccount(ID_A, { is_primary: true, balance: 100, currency: 'EUR' }), cashAccount(ID_C, { ledger_account: '1931', balance: 50 })] })
+    enqueue({ data: [] }) // latest sign-offs (none)
+    enqueue({ data: [] }) // bank names for logos
+    enqueue({ data: null })
+    enqueue({ data: null })
+    skattekontoStatusMock.mockResolvedValue(null)
+    booksMock.mockResolvedValueOnce({
+      period: { id: 'fp', name: '2026', period_start: '2026-01-01', period_end: '2026-12-31' }, as_of: '2026-10-04',
+      rows: new Map([
+        ['1930', { account_number: '1930', account_name: 'Bank EUR', opening_balance: 0, movement: 0, closing_balance: 1100 }],
+        ['1931', { account_number: '1931', account_name: 'Bank', opening_balance: 0, movement: 0, closing_balance: 50 }],
+      ]),
+    })
+    const accounts = await listReconciliationAccounts(supabase as never, COMPANY, { today: '2026-10-04', withStatus: false })
+    const byKey = Object.fromEntries(accounts.map((a) => [a.account_key, a]))
+    expect(byKey[bankAccountKey(ID_A)]).not.toHaveProperty('booked_balance')
+    expect(byKey[bankAccountKey(ID_C)]).toMatchObject({ booked_balance: 50 })
+  })
+
+  it('leaves an archived account\'s row count unknown when it cannot be read, never 0', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: [] }) // enabled cash accounts (none)
+    enqueue({ data: [] }) // latest sign-offs (none)
+    enqueue({ data: [cashAccount(ID_B, { enabled: false, source: 'file', bank_connection_id: null })] }) // archived accounts
+    enqueue({ error: { message: 'timeout' } }) // its row count
+    skattekontoStatusMock.mockResolvedValue(null)
+    booksMock.mockResolvedValueOnce(null)
+    const accounts = await listReconciliationAccounts(supabase as never, COMPANY, { today: '2026-10-04', withStatus: false, includeManual: false, includeArchived: true })
+    const archived = accounts.find((a) => a.archived)
+    expect(archived).toBeDefined()
+    expect(archived).not.toHaveProperty('transaction_count')
+  })
+
+  it('marks an archived account bank_connected only while a live connection holds it (isHeldByBank)', async () => {
+    const { supabase, enqueue, calls } = createQueuedMockSupabase()
+    enqueue({ data: [] }) // enabled cash accounts (none)
+    enqueue({ data: [] }) // latest sign-offs (none)
+    enqueue({ data: [
+      cashAccount(ID_A, { enabled: false, bank_connection_id: 'conn-live', bank_connection: { status: 'active' } }),
+      cashAccount(ID_B, { enabled: false, ledger_account: '1931', bank_connection_id: 'conn-old', bank_connection: { status: 'revoked' } }),
+      cashAccount(ID_C, { enabled: false, ledger_account: '1932', source: 'file', bank_connection_id: null, bank_connection: null }),
+    ] }) // archived accounts
+    enqueue({ count: 1 })
+    enqueue({ count: 2 })
+    enqueue({ count: 0 })
+    skattekontoStatusMock.mockResolvedValue(null)
+    booksMock.mockResolvedValueOnce(null)
+    const accounts = await listReconciliationAccounts(supabase as never, COMPANY, { today: '2026-10-04', withStatus: false, includeManual: false, includeArchived: true })
+    const byKey = Object.fromEntries(accounts.map((a) => [a.account_key, a]))
+    // A live connection: turned back on from the connection, the server refuses a PATCH.
+    expect(byKey[bankAccountKey(ID_A)]).toMatchObject({ archived: true, bank_connected: true })
+    // A revoked connection left on the row holds nothing (#5430): Reactivate PATCHes it like any other.
+    expect(byKey[bankAccountKey(ID_B)]).toMatchObject({ archived: true })
+    expect(byKey[bankAccountKey(ID_B)]).not.toHaveProperty('bank_connected')
+    expect(byKey[bankAccountKey(ID_C)]).not.toHaveProperty('bank_connected')
+    // The connection's status is read with the archived rows.
+    expect(JSON.stringify(calls)).toContain('bank_connection:bank_connections(status)')
   })
 
   it('omits the skattekonto when the company has neither snapshot nor rows', async () => {

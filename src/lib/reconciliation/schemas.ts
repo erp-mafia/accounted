@@ -182,6 +182,14 @@ export const ReconciliationAccountSchema = z.object({
   balance: z.number().nullable().optional(),
   /** ISO timestamp of that balance; null when unknown. */
   balance_at: z.string().nullable().optional(),
+  /** The account's balance in the books through today (debit positive); absent when the books could not be read. */
+  booked_balance: z.number().nullable().optional(),
+  /** An archived (disabled) bank account, listed only when asked for (include_archived). */
+  archived: z.boolean().optional(),
+  /** An archived account's bank rows (kept with it). */
+  transaction_count: z.number().optional(),
+  /** An archived account a live bank connection still holds (isHeldByBank): it is turned back on from that connection's account selection. */
+  bank_connected: z.boolean().optional(),
 })
 export type ReconciliationAccount = z.infer<typeof ReconciliationAccountSchema>
 
