@@ -13567,11 +13567,15 @@ export const tools: McpTool[] = [
       // bank), planned with every check the approval runs.
       if (invoice.credited_invoice_id) {
         if (!isMatchableInvoiceStatus(invoice.status)) {
-          // A paid kreditfaktura is refunded already; any other closed status
-          // (a draft, a cancelled one) takes no refund here.
-          throw codedRefusal(
-            invoice.status === 'paid' ? 'CREDIT_NOTE_REFUND_NOTHING_OWED' : 'CREDIT_NOTE_REFUND_UNSUPPORTED',
-            `A credit note refund needs status sent, overdue or partially paid; this credit note is "${invoice.status}".`,
+          // A draft kreditfaktura is not issued yet; a paid, cancelled,
+          // credited or written-off one owes the customer nothing.
+          const notIssued = invoice.status === 'draft'
+          throw Object.assign(
+            codedRefusal(
+              notIssued ? 'CREDIT_NOTE_REFUND_UNSUPPORTED' : 'CREDIT_NOTE_REFUND_NOTHING_OWED',
+              `A credit note refund needs status sent, overdue or partially paid; this credit note is "${invoice.status}".`,
+            ),
+            { details: notIssued ? { reason: 'not_issued', current_status: invoice.status } : { current_status: invoice.status } },
           )
         }
         const creditNote = invoice as unknown as RefundCreditNoteRow
@@ -16318,7 +16322,10 @@ export const tools: McpTool[] = [
           userId,
           error: err instanceof Error ? err.message : String(err),
         })
-        throw dbError(err, 'Database error while matching journal lines')
+        // The driver's text stays in the log above, out of the agent's answer;
+        // the SQLSTATE rides along so a timeout still reads as retryable.
+        const code = (err as { code?: unknown } | null)?.code
+        throw dbError({ code: typeof code === 'string' ? code : null, message: 'Database error while matching journal lines' }, null)
       }
 
       // Verifikat-major preview order, newest first, then line order inside

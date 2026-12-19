@@ -66,9 +66,12 @@ export interface AgentToolError {
  * (details.credited_invoice_id, crm#2171).
  * AGI_INCOMPLETE_DATA names what the AGI lacks (details.missing_fields, and
  * details.reason company_data_missing for the company's own data).
+ * CREDIT_NOTE_REFUND_UNSUPPORTED says which case in details.reason, as its
+ * registry sentence promises (not_issued for a draft kreditfaktura).
  */
 const CODES_WITH_DETAILS = new Set([
   'AGI_INCOMPLETE_DATA',
+  'CREDIT_NOTE_REFUND_UNSUPPORTED',
   'DOC_ATTACH_OTHER_VERIFIKAT',
   'FORBIDDEN',
   'PREVIEW_STALE',
