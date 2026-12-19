@@ -137,7 +137,7 @@ const K10YearOut = z.object({
   ),
   unlinked_dividend_payouts: z
     .array(z.object({ journal_entry_id: z.string(), voucher: z.string(), entry_date: z.string(), description: z.string(), amount: z.number() }))
-    .describe('Payouts on 2898 in the year with no dividend in the register: their recipients count 0 kr in K10 until they are entered in Accounted (Kapital, a dividend already booked).'),
+    .describe('Payouts on 2898 in the year that no dividend in the register accounts for, or that may pay another dividend K10 has at 0 kr: the K10 underlag waits while there are any.'),
   company_holders: z.array(z.object({ party_id: z.string(), name: z.string(), shares: z.number().int() })),
 })
 
@@ -293,7 +293,7 @@ export const k10Get = defineOperation({
     pitfalls: [
       'The owner files K10; this is the underlag. Figures the books do not hold (sparat utdelningsutrymme, an omkostnadsbelopp from before the aktiebok) are entered with PUT /k10/{year}/owners/{party_id}.',
       'supported false: the year\'s inkomstbasbelopp or statslåneränta is not in Accounted yet, or the year is before the 2026 rules.',
-      'unlinked_dividend_payouts: a dividend booked on 2898 without the dividend register counts 0 kr for every owner until its recipients are entered.',
+      'unlinked_dividend_payouts: a dividend booked on 2898 without the dividend register counts 0 kr for every owner until its recipients are entered. Of a dividend already in the register, book the decision if it is not booked and link the payout to it (POST /dividends/{id}/pay with journal_entry_id) instead; beside one already marked paid, its amount, payment_date or payout verifikat does not fit.',
       'applies false: the aktiebok holds no shares at the start of the year, or the company is not a fåmansföretag (confirmed under KU31, or as the aktiebok suggests): owners is empty.',
       'result null: the owner answered that the shares are not kvalificerade andelar (IL 57:4).',
       'The takbelopp (90 IBB) is shared by the owner and the närstående in the same närståendekrets, per company and year (IL 57:20 a); each underlag gives its owner the whole of it. K10_SERVICE_CEILING_SHARED: makar who both take dividend in tjänst together pass it.',
