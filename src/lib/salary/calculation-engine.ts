@@ -282,7 +282,7 @@ function absenceVacationBasisStep(input: SalaryCalculationInput): CalculationSte
   if (input.salaryType !== 'hourly') return null
   const hours = input.qualifyingAbsenceHours ?? 0
   const rate = input.hourlyRate || 0
-  const amount = roundOre(rate * hours)
+  const amount = multiplyOre(rate, hours)
   if (!(amount > 0)) return null
   return {
     label: 'Semesterlönegrundande frånvaro (Semesterlagen 16 b §)',
@@ -371,22 +371,36 @@ export function prorateBaseSalaryForPeriod(
   periodStart: string | undefined,
   periodEnd: string | undefined,
 ): number {
-  if (!periodStart || !periodEnd) return 1
-  if (!employmentStart) return 1
+  const { employed, total } = employedWorkdays(employmentStart, employmentEnd, periodStart, periodEnd)
+  return employed / total
+}
+
+/**
+ * The share prorateBaseSalaryForPeriod returns, as the two whole workday
+ * counts it divides, so a base can be priced as base × employed ÷ total on
+ * the exact decimals: the float quotient (3/22 is 0.13636363636363635, below
+ * the true ratio) can put an exact half öre on the wrong side.
+ */
+function employedWorkdays(
+  employmentStart: string | undefined,
+  employmentEnd: string | null | undefined,
+  periodStart: string | undefined,
+  periodEnd: string | undefined,
+): { employed: number; total: number } {
+  const whole = { employed: 1, total: 1 }
+  if (!periodStart || !periodEnd) return whole
+  if (!employmentStart) return whole
   const effectiveStart = maxDate(employmentStart, periodStart)
   const effectiveEnd = employmentEnd ? minDate(employmentEnd, periodEnd) : periodEnd
-  if (effectiveStart > effectiveEnd) return 0
+  if (effectiveStart > effectiveEnd) return { employed: 0, total: 1 }
   // Fast path: employment fully covers the period.
   if (employmentStart <= periodStart && (!employmentEnd || employmentEnd >= periodEnd)) {
-    return 1
+    return whole
   }
   const overlap = countWorkdaysInclusive(effectiveStart, effectiveEnd)
   const total = countWorkdaysInclusive(periodStart, periodEnd)
-  if (total === 0) return 1
-  const ratio = overlap / total
-  if (ratio < 0) return 0
-  if (ratio > 1) return 1
-  return ratio
+  if (total === 0) return whole
+  return { employed: Math.max(0, Math.min(overlap, total)), total }
 }
 
 type MonthlyBaseInput = Pick<
@@ -419,9 +433,10 @@ function prorateMonthlyBase(input: MonthlyBaseInput): MonthlyBaseResult {
   const full = degreeAdjustedMonthlySalary(input.monthlySalary, input.employmentDegree)
   const { periodStart, periodEnd, employmentStart, employmentEnd } = input
   if (input.calculationPolicy?.partial_month !== 'annual_calendar_days') {
-    const ratio = prorateBaseSalaryForPeriod(employmentStart, employmentEnd, periodStart, periodEnd)
+    const { employed, total } = employedWorkdays(employmentStart, employmentEnd, periodStart, periodEnd)
+    const ratio = employed / total
     const prorated = ratio < 1 && !!periodStart && !!periodEnd
-    return { baseSalary: prorated ? multiplyOre(full, ratio) : full, prorated, ratio }
+    return { baseSalary: prorated ? multiplyDivideOre(full, employed, total) : full, prorated, ratio }
   }
   if (!periodStart || !periodEnd || !employmentStart) return { baseSalary: full, prorated: false, ratio: 1 }
   const start = maxDate(employmentStart, periodStart)

@@ -379,7 +379,7 @@ export function calculateVabDeduction(
 ): { deduction: number; semesterGrundande: boolean; steps: AbsenceStep[] } {
   const r = (x: number) => roundOre(x)
   const dailyRate = r(monthlySalary / dailyDivisor)
-  const deduction = multiplyOre(dailyRate, vabDays)
+  const deduction = r(dailyRate * vabDays)
   const semesterGrundande = totalVabDaysThisYear + vabDays <= 120
 
   return {
@@ -407,7 +407,7 @@ export function calculateParentalLeaveDeduction(
 ): { deduction: number; semesterGrundande: boolean; steps: AbsenceStep[] } {
   const r = (x: number) => roundOre(x)
   const dailyRate = r(monthlySalary / dailyDivisor)
-  const deduction = multiplyOre(dailyRate, parentalDays)
+  const deduction = r(dailyRate * parentalDays)
   const semesterGrundande = totalParentalDaysThisPregnancy + parentalDays <= 120
 
   return {
@@ -608,7 +608,7 @@ export function deriveAbsenceLineItems(input: DeriveInput): DeriveResult {
     let allocated = 0
     return parts.map((_, idx) => {
       if (idx === parts.length - 1) return r(total - allocated)
-      const share = weightSum > 0 ? multiplyDivideOre(total, weights[idx], weightSum) : 0
+      const share = weightSum > 0 ? r((total * weights[idx]) / weightSum) : 0
       allocated = r(allocated + share)
       return share
     })
@@ -699,7 +699,7 @@ export function deriveAbsenceLineItems(input: DeriveInput): DeriveResult {
     /** Pay lost for a number of scheduled days (dagavdrag or timavdrag).
      *  Monthly pay only: an hourly employee's lost hours were never paid. */
     const lostPayFor = (dayCount: number) =>
-      annualHourly ? r(hourlyRate * dayCount * hoursPerDay) : multiplyOre(dailyRate, dayCount)
+      annualHourly ? r(hourlyRate * dayCount * hoursPerDay) : r(dailyRate * dayCount)
     /** Sjuklön (80 %) for a number of sick units: scheduled days, or for
      *  hourly pay the hours the employee would have worked. */
     const sickPayFor = (units: number) =>
@@ -845,7 +845,7 @@ export function deriveAbsenceLineItems(input: DeriveInput): DeriveResult {
             ),
             calendarFromStart: true,
           })
-        : multiplyOre(dailyRate, day15PlusCountTotal)
+        : r(dailyRate * day15PlusCountTotal)
       lineItems.push({
         item_type: 'sick_day15_plus',
         description: `Sjukfrånvaro dag 15+ (FK) (${roundQuantity(day15PlusCountTotal)} dagar)`,
@@ -937,7 +937,7 @@ export function deriveAbsenceLineItems(input: DeriveInput): DeriveResult {
     const unpaidEquivalentDays = sumDays(unpaidPriced)
     const deduction = calendarLongLeave
       ? calendarDeductionFor('unpaid_leave')
-      : shortLeaveDeduction(unpaidEquivalentDays, multiplyOre(dailyRate, unpaidEquivalentDays))
+      : shortLeaveDeduction(unpaidEquivalentDays, r(dailyRate * unpaidEquivalentDays))
     lineItems.push({
       item_type: 'unpaid_leave',
       description: `Tjänstledighet utan lön (${unpaidPriced.length} dagar)`,

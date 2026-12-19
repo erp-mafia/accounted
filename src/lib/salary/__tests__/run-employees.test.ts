@@ -215,6 +215,29 @@ describe('addEmployeeToRun', () => {
     })
   })
 
+  it('seeds the Timlön row with the amount the calculation pays (150,45 kr × 1,5 h)', async () => {
+    mock.enqueue({ data: { id: RUN_ID, status: 'draft' } })
+    mock.enqueue({ data: { ...MONTHLY_EMPLOYEE, salary_type: 'hourly', monthly_salary: 0, hourly_rate: 150.45 } })
+    mock.enqueue({ data: null }) // duplicate check: none
+    mock.enqueue({ data: { id: SRE_ID } })
+    mock.enqueue({ data: null }) // line insert
+
+    const result = await addEmployeeToRun(supabase, {
+      companyId: COMPANY_ID,
+      salaryRunId: RUN_ID,
+      employeeId: EMPLOYEE_ID,
+      hoursWorked: 1.5,
+    })
+
+    expect(result.ok).toBe(true)
+    // calculation-engine.test.ts pins the calculated gross for the same pay at
+    // 225,68: the float product 225,67499999999998 must not seed 225,67.
+    expect(mock.findCall('salary_line_items', 'insert')?.[0]).toMatchObject({
+      item_type: 'hourly_salary',
+      amount: 225.68,
+    })
+  })
+
   it('dry-run returns the would-be snapshot without inserting', async () => {
     mock.enqueue({ data: { id: RUN_ID, status: 'draft' } })
     mock.enqueue({ data: MONTHLY_EMPLOYEE })

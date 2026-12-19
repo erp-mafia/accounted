@@ -230,6 +230,31 @@ describe('calculateSalary', () => {
     expect(result.avgifterAmount).toBe(6496.09)
   })
 
+  it('rounds the standard part of the youth avgifter on the exact product', () => {
+    // 45 675 kr for a 20-year-old: 25 000 × 20,81 % = 5 202,50 and
+    // 20 675 × 31,42 % = 6 496,085 exactly (the float gives 6 496,084999…).
+    const result = calculateSalary(
+      makeBasicInput({ monthlySalary: 45675, personnummer: 'mock_born_2005', paymentDate: '2026-05-25' }),
+      config2026,
+      emptyTaxRates
+    )
+
+    expect(result.avgifterCategory).toBe('youth')
+    expect(result.avgifterAmount).toBe(11698.59)
+  })
+
+  it('rounds the vacation accrual on the exact product', () => {
+    // 20 000,30 kr × 15 % is exactly 3 000,045 kr; the float product is
+    // 3 000,0449999999996, which both the naive form and roundOre took to 3 000,04.
+    const result = calculateSalary(
+      makeBasicInput({ monthlySalary: 20000.3, vacationPayRate: 0.15 }),
+      config2026,
+      emptyTaxRates
+    )
+
+    expect(result.vacationAccrual).toBe(3000.05)
+  })
+
   it('applies sidoinkomst flat 30%', () => {
     const result = calculateSalary(
       makeBasicInput({ isSidoinkomst: true }),

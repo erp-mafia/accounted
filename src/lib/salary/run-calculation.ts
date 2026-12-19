@@ -2210,7 +2210,7 @@ export async function runSalaryCalculation(
       companyId,
       salaryRunEmployeeId: sre.id,
       salaryType: emp.salary_type,
-      amount: hourly ? roundOre((emp.hourly_rate || 0) * (sre.hours_worked || 0)) : 0,
+      amount: hourly ? multiplyOre(emp.hourly_rate || 0, sre.hours_worked || 0) : 0,
       quantity: hourly ? (sre.hours_worked ?? null) : null,
       unitPrice: hourly ? (emp.hourly_rate ?? null) : null,
     }, heldToSaveOf(token))
