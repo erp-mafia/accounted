@@ -1,14 +1,20 @@
 import { NextResponse } from 'next/server'
 import { withRouteContext } from '@/lib/api/with-route-context'
 import { fetchEntryLines, type EntryLinesQuery } from '@/lib/bookkeeping/entry-lines'
-import { isEntityType, usesInk2 } from '@/lib/company/entity-type'
+import { dividendsOfOtherYears, loadDividends } from '@/lib/bolaget/capital/dividends'
+import { isEntityType, keepsShareRegister, usesInk2 } from '@/lib/company/entity-type'
 import { todayIsoStockholm } from '@/lib/dates/iso'
+import { isBolagetEnabled } from '@/lib/env/bolaget-switch'
 import {
+  booksStartBefore,
   DIVIDEND_ACCOUNT,
   isOwnerLoanInterestAccount,
+  kuSignalLines,
   kuSignalTriggers,
+  openingDebtDay,
   OWNER_LOAN_ACCOUNTS,
-  type KuSignalLine,
+  type KuLedgerRow,
+  type OtherYearDividend,
 } from '@/lib/tax/ku-signal'
 
 /**
@@ -24,9 +30,11 @@ import {
  * used to be, and fired for every interest-free ägarlån (crm#1171).
  *
  * The window is the previous and the current calendar year: the inkomstår of
- * the next kontrolluppgifter and the one being booked. The settings UI uses
- * the signal to prompt the user to enable the KU deadline; it never flips
- * the flag itself (mirrors the EU-trade signal).
+ * the next kontrolluppgifter and the one being booked. A dividend the
+ * register has in a year before the window is no signal, however late it was
+ * paid out (crm#3042). The settings UI uses the signal to prompt the user to
+ * enable the KU deadline; it never flips the flag itself (mirrors the
+ * EU-trade signal).
  */
 export const GET = withRouteContext(
   'settings.ku_signal',
@@ -50,18 +58,13 @@ export const GET = withRouteContext(
       return NextResponse.json({ data: { has_ku_signal: false, triggers: [] } })
     }
 
-    const since = `${Number(todayIsoStockholm().slice(0, 4)) - 1}-01-01`
+    const currentYear = Number(todayIsoStockholm().slice(0, 4))
+    const since = `${currentYear - 1}-01-01`
 
     const [rows, closing] = await Promise.all([
-      fetchEntryLines<{
-        journal_entry_id: string
-        account_number: string
-        debit_amount: number | string
-        credit_amount: number | string
-        journal_entries: { entry_date: string }
-      }>({
+      fetchEntryLines<KuLedgerRow>({
         supabase,
-        entryColumns: 'id, entry_date',
+        entryColumns: 'id, entry_date, source_type',
         lineColumns: 'journal_entry_id, account_number, debit_amount, credit_amount',
         filterEntries: (q: EntryLinesQuery) =>
           q
@@ -87,23 +90,38 @@ export const GET = withRouteContext(
       log.warn('ku-signal: fiscal_periods lookup failed', { code: closing.error.code })
     }
 
-    const lines: KuSignalLine[] = rows
-      .filter((r) => r.account_number === DIVIDEND_ACCOUNT
+    let debtDay = openingDebtDay(rows, since)
+    if (debtDay) {
+      try {
+        if (await booksStartBefore(supabase, companyId, since)) debtDay = null
+      } catch (error) {
+        // Unread, the books are taken to start inside the window: a suggestion too many, never one too few.
+        log.warn('ku-signal: older verifikat lookup failed', { message: error instanceof Error ? error.message : String(error) })
+      }
+    }
+
+    const lines = kuSignalLines(
+      rows.filter((r) => r.account_number === DIVIDEND_ACCOUNT
         || (OWNER_LOAN_ACCOUNTS as readonly string[]).includes(r.account_number)
-        || isOwnerLoanInterestAccount(r.account_number))
-      .map((r) => ({
-        journal_entry_id: r.journal_entry_id,
-        account_number: r.account_number,
-        debit_amount: Number(r.debit_amount) || 0,
-        credit_amount: Number(r.credit_amount) || 0,
-        entry_date: r.journal_entries.entry_date,
-      }))
+        || isOwnerLoanInterestAccount(r.account_number)),
+      debtDay,
+    )
     const closingIds = new Set(
       ((closing.data ?? []) as Array<{ closing_entry_id: string | null }>)
         .map((r) => r.closing_entry_id)
         .filter((id): id is string => !!id),
     )
-    const triggers = kuSignalTriggers(lines, closingIds)
+    const hasRegister = keepsShareRegister(settings.entity_type) && isBolagetEnabled(companyId)
+    let otherYearDividends: OtherYearDividend[] = []
+    if (hasRegister && lines.some((l) => l.account_number === DIVIDEND_ACCOUNT)) {
+      try {
+        otherYearDividends = dividendsOfOtherYears(await loadDividends(supabase, companyId), currentYear - 1)
+      } catch (error) {
+        // Unread, the dividend still triggers: a suggestion too many, never one too few.
+        log.warn('ku-signal: dividend register lookup failed', { message: error instanceof Error ? error.message : String(error) })
+      }
+    }
+    const triggers = kuSignalTriggers(lines, { excludedEntryIds: closingIds, otherYearDividends, hasRegister })
 
     return NextResponse.json({ data: { has_ku_signal: triggers.length > 0, triggers } })
   },

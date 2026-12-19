@@ -52,6 +52,7 @@ import { roundOre } from '@/lib/money'
 import { loadContributions } from '../capital/contributions'
 import { listLedgerDividendPayouts, loadDistributions, loadDividends, type LedgerPayout } from '../capital/dividends'
 import { deriveFamansforetag } from '../capital/famans'
+import { ku31IncomeYear } from '../capital/filing-year'
 import { loadKu31Settings } from '../capital/ku31'
 import { loadRegisteredRepayments, registeredRepaymentSv } from '../capital/repayment-reporting'
 import { loadRegisterParties } from '../people'
@@ -248,7 +249,7 @@ export async function loadK10Year(ctx: OperationContext, year: number): Promise<
     loadRegisteredRepayments(ctx, year),
   ])
 
-  const ofYear = dividends.filter((d) => (d.status === 'booked' || d.status === 'paid') && Number(d.payment_date.slice(0, 4)) === year)
+  const ofYear = dividends.filter((d) => (d.status === 'booked' || d.status === 'paid') && ku31IncomeYear(d.payment_date) === year)
   const distributions = await loadDistributions(ctx.supabase, ctx.companyId, ofYear.map((d) => d.id))
   const received = new Map<string, number>()
   for (const list of distributions.values()) for (const row of list) received.set(row.party_id, roundOre((received.get(row.party_id) ?? 0) + row.amount))

@@ -520,7 +520,7 @@ export function TaxSettingsForm({
                       interest_accounts: trigger.interest_accounts.join(', '),
                       loan_accounts: trigger.loan_accounts.join(', '),
                     })
-                  : t('ku_suggestion_dividend', { amount: formatAmount(trigger.amount) }),
+                  : t(trigger.has_register ? 'ku_suggestion_dividend_register' : 'ku_suggestion_dividend', { amount: formatAmount(trigger.amount) }),
               )
               .join(' ')}
             help={t('ku_suggestion_help')}
