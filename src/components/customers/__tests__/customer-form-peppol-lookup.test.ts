@@ -10,6 +10,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { serverErrorMessage } from '@/lib/browser/panel-request'
+import { peppolLookupRefusalMessage } from '@/lib/customers/peppol-lookup-refusal'
 import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import { SANDBOX_BLOCKED_MESSAGE_SV, sandboxBlockedResponse } from '@/lib/sandbox/guard'
 
@@ -36,7 +37,23 @@ describe('Peppol-id lookup in the customer form', () => {
 
   it('keeps a Peppol-id typed while the lookup ran', () => {
     expect(handler).toContain("const peppolIdAtClick = getValues('peppol_id') ?? ''")
-    expect(handler).toMatch(/result\.data\.reachable && \(getValues\('peppol_id'\) \?\? ''\) === peppolIdAtClick\)/)
+    expect(handler).toMatch(/const filled = result\.data\.reachable && \(getValues\('peppol_id'\) \?\? ''\) === peppolIdAtClick\n/)
+    expect(handler).toMatch(/if \(filled\) \{\s*setValue\('peppol_id', result\.data\.peppol_id,/)
+  })
+
+  it('says "filled in" only when the lookup wrote the Peppol-id', () => {
+    // The outcome of the write is recorded with the answer, after the write.
+    const lookupState = handler.slice(handler.indexOf('setPeppolLookup({'))
+    expect(lookupState).toMatch(/^setPeppolLookup\(\{[^}]*\bfilled,\s*\}\)/)
+    expect(handler.indexOf('const filled =')).toBeLessThan(handler.indexOf('setPeppolLookup({'))
+    expect(form).toMatch(/peppolLookup\.reachable\s*\?\s*peppolLookup\.filled\s*\?\s*t\('peppol_lookup_found', \{ peppolId: peppolLookup\.peppolId \}\)\s*:\s*t\('peppol_lookup_found_kept', \{ peppolId: peppolLookup\.peppolId \}\)/)
+    for (const messages of [sv, en]) {
+      expect(messages.form_customer.peppol_lookup_found_kept).toContain('{peppolId}')
+      expect(messages.form_customer.peppol_lookup_found_kept).not.toBe(messages.form_customer.peppol_lookup_found)
+    }
+    // "Filled in" is not claimed for a Peppol-id the user typed.
+    expect(sv.form_customer.peppol_lookup_found_kept).not.toMatch(/ifyllt/)
+    expect(en.form_customer.peppol_lookup_found_kept).not.toMatch(/filled in/)
   })
 
   it('tells a participant that does not receive invoices from one not in Peppol', () => {
@@ -50,7 +67,7 @@ describe('Peppol-id lookup in the customer form', () => {
 
   it('reports a failed lookup in the language the form reads', () => {
     // A sandbox 403 says it in error_en, a structured error in message_en.
-    expect(handler).toContain('serverErrorMessage(result, response.status, locale)')
+    expect(handler).toContain('peppolLookupRefusalMessage(result, locale) ?? serverErrorMessage(result, response.status, locale)')
     expect(handler).toContain('getErrorMessage(error, { locale })')
     expect(handler).not.toMatch(/getErrorMessage\(result/)
     expect(handler).not.toMatch(/getErrorMessage\(error\)/)
@@ -70,5 +87,23 @@ describe('Peppol-id lookup in the customer form', () => {
     expect(en).toBe(transientBody.error.message_en)
     expect(sv).toBe(transientBody.error.message)
     expect(en).not.toBe(sv)
+    // A failure other than the route's refusal goes to the shared formatter.
+    expect(peppolLookupRefusalMessage(transientBody, 'en')).toBeNull()
+    expect(peppolLookupRefusalMessage(sandboxBody, 'en')).toBeNull()
+    expect(peppolLookupRefusalMessage(null, 'sv')).toBeNull()
+  })
+
+  it('keeps the sentence the route wrote for a personnummer, in the form\'s language', async () => {
+    const log = { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} }
+    const refusal = errorResponseFromCode('VALIDATION_ERROR', log as never, {
+      reason: 'not an organisation number of a legal person',
+      messageSv: 'En enskild firma tar emot e-faktura på ett GLN (0088).',
+      messageEn: 'A sole trader receives e-invoices on a GLN (0088).',
+    })
+    const body = await refusal.json()
+    expect(peppolLookupRefusalMessage(body, 'en')).toBe('A sole trader receives e-invoices on a GLN (0088).')
+    expect(peppolLookupRefusalMessage(body, 'sv')).toBe('En enskild firma tar emot e-faktura på ett GLN (0088).')
+    // What the shared formatter alone would show in English, once the registry has loaded.
+    expect(serverErrorMessage(body, refusal.status, 'en')).not.toContain('GLN')
   })
 })

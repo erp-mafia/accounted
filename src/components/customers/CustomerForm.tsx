@@ -18,6 +18,7 @@ import { CheckCircleIcon, XCircleIcon } from '@/components/icons'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { serverErrorMessage } from '@/lib/browser/panel-request'
+import { peppolLookupRefusalMessage } from '@/lib/customers/peppol-lookup-refusal'
 import {
   EMAIL_PATTERN,
   MAX_INVOICE_EMAIL_COPY_RECIPIENTS,
@@ -98,6 +99,7 @@ export default function CustomerForm({
     peppolId: string
     orgNumber: string
     reasonCode?: string
+    filled: boolean
   } | null>(null)
   // The latest lookup: an answer to an earlier click is dropped.
   const peppolLookupRequest = useRef(0)
@@ -361,24 +363,30 @@ export default function CustomerForm({
       if (!response.ok || !result?.data) {
         toast({
           title: t('peppol_lookup_failed_title'),
+          // The refusal of a number the route will not look up (a personnummer:
+          // a sole trader receives on a GLN) keeps the sentence the route wrote.
           // The sandbox refusal carries its English sentence in error_en, a
           // structured error in message_en: both in the language the form reads.
-          description: serverErrorMessage(result, response.status, locale),
+          description:
+            peppolLookupRefusalMessage(result, locale) ?? serverErrorMessage(result, response.status, locale),
           variant: 'destructive',
         })
         return
       }
 
+      // A Peppol id the user typed while the lookup ran is kept, and the
+      // result line then says so instead of "filled in".
+      const filled = result.data.reachable && (getValues('peppol_id') ?? '') === peppolIdAtClick
+      if (filled) {
+        setValue('peppol_id', result.data.peppol_id, { shouldDirty: true, shouldValidate: true })
+      }
       setPeppolLookup({
         reachable: result.data.reachable,
         peppolId: result.data.peppol_id,
         orgNumber: requestedOrgNumber,
         reasonCode: result.data.reason_code,
+        filled,
       })
-      // A Peppol id the user typed while the lookup ran is kept.
-      if (result.data.reachable && (getValues('peppol_id') ?? '') === peppolIdAtClick) {
-        setValue('peppol_id', result.data.peppol_id, { shouldDirty: true, shouldValidate: true })
-      }
     } catch (error) {
       if (!isCurrent()) return
       toast({
@@ -932,7 +940,9 @@ export default function CustomerForm({
           ) : peppolLookup && peppolLookup.orgNumber === orgNumber ? (
             <p className={peppolLookup.reachable ? 'text-xs text-success' : 'text-xs text-muted-foreground'}>
               {peppolLookup.reachable
-                ? t('peppol_lookup_found', { peppolId: peppolLookup.peppolId })
+                ? peppolLookup.filled
+                  ? t('peppol_lookup_found', { peppolId: peppolLookup.peppolId })
+                  : t('peppol_lookup_found_kept', { peppolId: peppolLookup.peppolId })
                 : peppolLookup.reasonCode === 'document_type_not_supported'
                   ? t('peppol_lookup_no_invoices', { peppolId: peppolLookup.peppolId })
                   : t('peppol_lookup_not_found', { peppolId: peppolLookup.peppolId })}

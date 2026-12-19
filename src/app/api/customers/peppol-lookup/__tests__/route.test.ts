@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { NextResponse } from 'next/server'
 import { createQueuedMockSupabase, createMockRequest, parseJsonResponse } from '@/tests/helpers'
 import { PeppolTransportError, type PeppolTransport } from '@/lib/invoices/peppol-transport'
+import { peppolLookupRefusalMessage } from '@/lib/customers/peppol-lookup-refusal'
 
 const { supabase } = createQueuedMockSupabase()
 
@@ -116,6 +117,16 @@ describe('POST /api/customers/peppol-lookup', () => {
       expect(body.error.code).toBe('VALIDATION_ERROR')
     }
     expect(lookupRecipient).not.toHaveBeenCalled()
+  })
+
+  it('words the personnummer refusal so the form shows it, GLN alternative included, in either language', async () => {
+    const { body } = await parseJsonResponse(await lookup('19900101-2385'))
+    const en = peppolLookupRefusalMessage(body, 'en')
+    const sv = peppolLookupRefusalMessage(body, 'sv')
+    expect(en).toContain('sole trader')
+    expect(en).toContain('GLN (0088)')
+    expect(sv).toContain('enskild firma')
+    expect(sv).toContain('GLN (0088)')
   })
 
   it('never looks up from the demo company', async () => {

@@ -4208,6 +4208,7 @@
     "peppol_lookup": "Look up",
     "peppol_lookup_needs_org_number": "Fill in the organisation number first",
     "peppol_lookup_found": "{peppolId} receives e-invoices via Peppol and has been filled in. Save the customer.",
+    "peppol_lookup_found_kept": "{peppolId} is in Peppol and receives invoices. The Peppol ID you entered was kept.",
     "peppol_lookup_not_found": "{peppolId} is not in Peppol. The customer may have another Peppol id, e.g. a GLN (0088); otherwise send another way.",
     "peppol_lookup_no_invoices": "{peppolId} is in Peppol but does not receive invoices there. Send the invoice another way, or ask the customer for the Peppol id they receive invoices on.",
     "peppol_lookup_failed_title": "Could not look up in Peppol",
