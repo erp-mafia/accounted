@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { booksCurrentTax, resolveCompanyEntityType } from '@/lib/company/entity-type'
+import { booksCurrentTax, isEntityType, resolveCompanyEntityType } from '@/lib/company/entity-type'
 import { fiscalPeriodForBooking } from '@/lib/bookkeeping/booking-period'
 import { CREATE_FISCAL_YEAR_SV, EXTEND_FIRST_FISCAL_YEAR_SV } from '@/lib/errors/missing-fiscal-year'
 import { getEarliestFiscalPeriodStart } from '@/lib/core/bookkeeping/period-service'
@@ -645,7 +645,9 @@ type RuleMatchOutcome =
  */
 function ruleAppliesToForm(companyType: SkattekontoRuleRow['company_type'], entityType: EntityType): boolean {
   if (companyType === 'all' || companyType === entityType) return true
-  return booksCurrentTax(companyType) && booksCurrentTax(entityType)
+  return (
+    isEntityType(companyType) && booksCurrentTax(companyType) && isEntityType(entityType) && booksCurrentTax(entityType)
+  )
 }
 
 function matchSkattekontoRule(
@@ -677,7 +679,7 @@ function matchSkattekontoRule(
 
     // An enskild firma shares the owner's skattekonto, which also carries
     // the owner's private taxes (skattekontoMayStayOutsideBooks says so).
-    const sharesOwnersSkattekonto = skattekontoMayStayOutsideBooks(entityType)
+    const sharesOwnersSkattekonto = isEntityType(entityType) && skattekontoMayStayOutsideBooks(entityType)
 
     // Employer gate: the rule matched, but for a non-employer EF the safe
     // outcome is NO counter account (manual review or ignore), never 2710.
