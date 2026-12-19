@@ -20,7 +20,7 @@
  *     PSU-IP-Address. Kept only while a payment of the signing is at the
  *     bank: the status sync clears it after (lib/payments/orders/sync.ts).
  *
- * Encrypted with the BankID key as payment_signers holds it; read and written
+ * Encrypted with the BankID key as company_payment_signers holds it; read and written
  * by the service role only. Nothing here ever logs a personnummer: a stored
  * value that cannot be read or decrypted is one warn line without it, and the
  * caller falls back to what it did before (the number on file, or none).

@@ -801,6 +801,7 @@ export function PaymentOrdersPage() {
         <SignPaymentOrdersDialog
           orders={signing}
           signerKnown={signerKnownFor(availability, signing[0]?.cash_account_id)}
+          signerRemembered={availability.signer_remembered}
           ownerMustSign={ownerMustSignFor(availability, signing[0]?.cash_account_id)}
           bankName={availability.accounts.find((a) => a.id === signing[0]?.cash_account_id)?.bank_name ?? null}
           resume={resume}
