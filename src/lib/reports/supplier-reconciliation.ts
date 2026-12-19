@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { roundOre } from '@/lib/money'
 import { PINNED_JURISDICTION, resolveAccountRole } from '@/lib/bookkeeping/account-roles'
 import { reskontraBalanceDate } from './reskontra-balance-date'
 import { generateSupplierLedger } from './supplier-ledger'
@@ -62,12 +63,12 @@ export async function generateReconciliation(
 
   const account2440Balance = 0 - debitMinusCredit
 
-  const difference = Math.round((ledger.total_outstanding - account2440Balance) * 100) / 100
+  const difference = roundOre(ledger.total_outstanding - account2440Balance)
 
   return {
     supplier_ledger_total: ledger.total_outstanding,
     as_of_date: asOfDate,
-    account_2440_balance: Math.round(account2440Balance * 100) / 100,
+    account_2440_balance: roundOre(account2440Balance),
     difference,
     // BFL 5 kap requires the reconciliation to cover all affärshändelser. If
     // any row was excluded for a missing exchange rate, the calculation is

@@ -210,7 +210,7 @@ export async function generateBookedVacationSpec(
   companyId: string,
   asOfDate: string
 ): Promise<VacationLiabilityReport> {
-  const r = (x: number) => Math.round(x * 100) / 100
+  const r = (x: number) => roundOre(x)
 
   // Every window below compares ISO strings: a malformed date would compare
   // wrongly and silently misstate the liability, so refuse it up front.
@@ -563,7 +563,7 @@ export function vacationLiabilityCheck(
   report: VacationLiabilityReport,
   booked: { booked2920: number; booked2940: number },
 ): VacationLiabilityCheck {
-  const r = (x: number) => Math.round(x * 100) / 100
+  const r = (x: number) => roundOre(x)
   return {
     booked2920: booked.booked2920,
     booked2940: booked.booked2940,

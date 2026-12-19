@@ -307,21 +307,21 @@ export function buildRollforward(
 
   // Close out totals + ordering
   const rows = Array.from(byCategory.values()).map((r) => {
-    const ub = Math.round((r.ibAnskaffning + r.tillkommande - r.avgaende) * 100) / 100
+    const ub = roundOre(r.ibAnskaffning + r.tillkommande - r.avgaende)
     const ubAck =
-      Math.round((r.ibAck + r.aretsAvskrivning - r.avgaendeAck) * 100) / 100
+      roundOre(r.ibAck + r.aretsAvskrivning - r.avgaendeAck)
     const ubNed = roundOre(r.ibNed + r.aretsNed - r.aterfordaNed - r.avgaendeNed)
     return {
       ...r,
-      ibAnskaffning: Math.round(r.ibAnskaffning * 100) / 100,
-      tillkommande: Math.round(r.tillkommande * 100) / 100,
+      ibAnskaffning: roundOre(r.ibAnskaffning),
+      tillkommande: roundOre(r.tillkommande),
       tillkommandePerSatt: roundedPerSatt(r.tillkommandePerSatt),
       overtagnaAck: roundedPerSatt(r.overtagnaAck),
-      avgaende: Math.round(r.avgaende * 100) / 100,
+      avgaende: roundOre(r.avgaende),
       ubAnskaffning: ub,
-      ibAck: Math.round(r.ibAck * 100) / 100,
-      aretsAvskrivning: Math.round(r.aretsAvskrivning * 100) / 100,
-      avgaendeAck: Math.round(r.avgaendeAck * 100) / 100,
+      ibAck: roundOre(r.ibAck),
+      aretsAvskrivning: roundOre(r.aretsAvskrivning),
+      avgaendeAck: roundOre(r.avgaendeAck),
       ubAck,
       ubNed,
       ubRedovisat: roundOre(ub - ubAck - ubNed),

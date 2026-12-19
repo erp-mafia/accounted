@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { roundOre } from '@/lib/money'
 import { resolveSekAmount } from '@/lib/bookkeeping/currency-utils'
 import { outstandingAsOf, paymentsAsOfFromFacts, type PaymentsAsOf } from './reskontra-payments'
 import { fetchSupplierLedgerInvoices, type SupplierLedgerInvoice } from './supplier-ledger-invoices'
@@ -192,9 +193,9 @@ export async function generateSupplierLedger(
 
   return {
     entries,
-    total_outstanding: Math.round(total_outstanding * 100) / 100,
-    total_current: Math.round(total_current * 100) / 100,
-    total_overdue: Math.round(total_overdue * 100) / 100,
+    total_outstanding: roundOre(total_outstanding),
+    total_current: roundOre(total_current),
+    total_overdue: roundOre(total_overdue),
     unpaid_count: invoices.length - settledSkipped,
     unconverted_fx_count: unconvertedFxCount,
   }
