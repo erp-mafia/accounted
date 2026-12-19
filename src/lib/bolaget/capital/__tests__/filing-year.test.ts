@@ -82,6 +82,12 @@ describe('ledgerPaymentDay: the stämma day unless a later day was decided', () 
     expect(ledgerPaymentDay('2024-05-20', '2026-03-10')).toBe('2024-05-20')
   })
 
+  it("never after the payout: a decision day typed with the payout's year, not its own, does not take the dividend there", () => {
+    expect(ledgerPaymentDay('2026-06-10', '2026-03-10')).toBe('2026-03-10')
+    // The dialog before a payout is chosen: nothing to compare with.
+    expect(ledgerPaymentDay('2024-05-20', '')).toBe('2024-05-20')
+  })
+
   it("the payout's own day when no decision day is known", () => {
     expect(ledgerPaymentDay(null, '2026-03-10')).toBe('2026-03-10')
     expect(ledgerPaymentDay('', '2026-03-10')).toBe('2026-03-10')

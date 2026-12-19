@@ -67,6 +67,39 @@ export function ledgerFormPaymentDay(form: FormState, payouts: readonly LedgerPa
   return form.paid_on || ledgerPaymentDay(form.decided_on, payouts.find((p) => p.journal_entry_id === form.payout)?.entry_date ?? '')
 }
 
+function partyFields(form: FormState, prefix: string): Record<string, unknown> {
+  const chosen = form[`${prefix}party`]
+  if (chosen && chosen !== NEW_PARTY) return { party_id: chosen }
+  return { name: form[`${prefix}name`]?.trim() || null, kind: form[`${prefix}party_kind`] || 'person' }
+}
+
+/** The "who received" step: the payouts to choose from, its fields and one row per recipient. */
+interface LedgerStep {
+  payouts: LedgerPayoutAwaiting[]
+  form: FormState
+  rows: FormState[]
+}
+
+/** The payment day's inkomstår when its KU31 was due already: the step asks whether it was filed (ku31_filed holds the year the person said it of). */
+export function ledgerDueYear({ form, payouts }: LedgerStep, today: string): number | null {
+  return ku31YearAlreadyDue(ledgerFormPaymentDay(form, payouts), today)
+}
+
+/** The "who received" step as POST /api/bolaget/capital/dividends/ledger takes it. */
+export function ledgerBody(step: LedgerStep, today: string): Record<string, unknown> {
+  // The payment day (when the dividend could be disposed of) decides the KU31 year.
+  const paidOn = ledgerFormPaymentDay(step.form, step.payouts) || undefined
+  const dueYear = ledgerDueYear(step, today)
+  return {
+    decided_on: step.form.decided_on || paidOn,
+    decided_by: step.form.decided_by,
+    paid_on: paidOn,
+    payout_entry_id: step.form.payout,
+    recipients: step.rows.map((r) => ({ ...partyFields(r, ''), amount: parseAmountInput(r.amount) })),
+    ku31_already_filed: dueYear === null ? null : step.form.ku31_filed === String(dueYear),
+  }
+}
+
 function intOrNull(value: string): number | null {
   const n = Number.parseInt(value.replace(/\s/g, ''), 10)
   return Number.isFinite(n) && n >= 0 ? n : null
@@ -123,7 +156,7 @@ export function CapitalEvents() {
   const [contributionForm, setContributionForm] = useState<FormState | null>(null)
   const [changeForm, setChangeForm] = useState<FormState | null>(null)
   const [changeBook, setChangeBook] = useState<{ change: PageData['capital_changes'][number]; form: FormState } | null>(null)
-  const [ledger, setLedger] = useState<{ payouts: LedgerPayoutAwaiting[]; form: FormState; rows: FormState[] } | null>(null)
+  const [ledger, setLedger] = useState<LedgerStep | null>(null)
   const [preview, setPreview] = useState<Preview | null>(null)
   // Cancelling a booked or paid dividend: the stornos it posts, previewed before it is confirmed.
   const [cancelling, setCancelling] = useState<{ dividend: PageData['dividends'][number]; reversals: Array<{ role: 'payout' | 'decision'; voucher: string; entry_date: string }> } | null>(null)
@@ -302,12 +335,6 @@ export function CapitalEvents() {
 
   // ── Contributions and capital changes ──────────────────────────────
 
-  function partyFields(form: FormState, prefix: string): Record<string, unknown> {
-    const chosen = form[`${prefix}party`]
-    if (chosen && chosen !== NEW_PARTY) return { party_id: chosen }
-    return { name: form[`${prefix}name`]?.trim() || null, kind: form[`${prefix}party_kind`] || 'person' }
-  }
-
   async function submitContribution(dryRun: boolean) {
     if (!contributionForm) return
     const holder = partyFields(contributionForm, '')
@@ -378,22 +405,11 @@ export function CapitalEvents() {
     setLedger({ payouts, form: { year: String(year), payout: chosen, decided_on: '', paid_on: '', decided_by: 'arsstamma', ku31_filed: '' }, rows: suggestedLedgerRows(payouts, chosen) })
   }
 
-  // The payment day's inkomstår when its KU31 was due already: the person says whether it was filed (ku31_filed holds the year they said it of).
-  const ledgerDueYear = ledger ? ku31YearAlreadyDue(ledgerFormPaymentDay(ledger.form, ledger.payouts), todayIsoStockholm()) : null
+  const dueYear = ledger ? ledgerDueYear(ledger, todayIsoStockholm()) : null
 
   async function submitLedger(dryRun: boolean) {
     if (!ledger) return
-    // The payment day (when the dividend could be disposed of) decides the KU31 year.
-    const paidOn = ledgerFormPaymentDay(ledger.form, ledger.payouts) || undefined
-    const body = {
-      decided_on: ledger.form.decided_on || paidOn,
-      decided_by: ledger.form.decided_by,
-      paid_on: paidOn,
-      payout_entry_id: ledger.form.payout,
-      recipients: ledger.rows.map((r) => ({ ...partyFields(r, ''), amount: parseAmountInput(r.amount) })),
-      ku31_already_filed: ledgerDueYear !== null && ledger.form.ku31_filed === String(ledgerDueYear),
-    }
-    const result = await post('/api/bolaget/capital/dividends/ledger', body, dryRun, t('ledger_failed'))
+    const result = await post('/api/bolaget/capital/dividends/ledger', ledgerBody(ledger, todayIsoStockholm()), dryRun, t('ledger_failed'))
     if (!result.ok) return
     if (dryRun) return setPreview(result.data ?? null)
     setLedger(null)
@@ -1354,7 +1370,8 @@ export function CapitalEvents() {
             <DialogTitle>{t('ledger_title')}</DialogTitle>
           </DialogHeader>
           {ledger && (
-            <div className="space-y-4">
+            // Locked while a preview is on its way, so it never answers for fields changed since.
+            <fieldset disabled={busy} className="min-w-0 space-y-4">
               <p className="text-[13px] text-muted-foreground">{t('ledger_intro', { year: ledger.form.year })}</p>
               {ledger.payouts.length === 0 ? (
                 <p className="text-[13px]">{t('ledger_none')}</p>
@@ -1397,15 +1414,15 @@ export function CapitalEvents() {
                     />
                   </div>
                   <p className="text-xs text-muted-foreground sm:col-span-2">{t('ledger_payment_date_hint')}</p>
-                  {ledgerDueYear !== null && (
+                  {dueYear !== null && (
                     <div className="flex items-start gap-2 sm:col-span-2">
                       <Checkbox
                         id="cap-ledger-ku31-filed"
-                        checked={ledger.form.ku31_filed === String(ledgerDueYear)}
-                        onCheckedChange={(v) => setLedger({ ...ledger, form: { ...ledger.form, ku31_filed: v === true ? String(ledgerDueYear) : '' } })}
+                        checked={ledger.form.ku31_filed === String(dueYear)}
+                        onCheckedChange={(v) => setLedger({ ...ledger, form: { ...ledger.form, ku31_filed: v === true ? String(dueYear) : '' } })}
                       />
                       <Label htmlFor="cap-ledger-ku31-filed" className="text-[13px] font-normal leading-5">
-                        {t('ledger_ku31_filed', { year: ledgerDueYear })}
+                        {t('ledger_ku31_filed', { year: dueYear })}
                       </Label>
                     </div>
                   )}
@@ -1448,7 +1465,7 @@ export function CapitalEvents() {
               )}
               <p className="text-xs text-muted-foreground">{t('ledger_personnummer_hint')}</p>
               {previewBlock()}
-            </div>
+            </fieldset>
           )}
           {confirmFooter(() => setLedger(null), (d) => void submitLedger(d), t('ledger_confirm'))}
         </DialogContent>

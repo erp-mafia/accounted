@@ -51,8 +51,11 @@ export function ku31YearAlreadyDue(paymentDate: string, today: string): number |
  * The payment day of a dividend already paid out in the ledger when none is
  * given: the stämma's decision day (Skatteverket, KU31: "För kupongbolag är
  * utdelningen disponibel på bolagsstämmodagen om inget annat har
- * beslutats"), else the payout's own day.
+ * beslutats"), else the payout's own day. Never after the payout: a decision
+ * day typed with the wrong year is then refused as later than the payment day
+ * (recordLedgerDividend) instead of taking the dividend to that year's KU31.
  */
 export function ledgerPaymentDay(decidedOn: string | null | undefined, payoutDay: string): string {
-  return decidedOn || payoutDay
+  if (!decidedOn) return payoutDay
+  return payoutDay && payoutDay < decidedOn ? payoutDay : decidedOn
 }

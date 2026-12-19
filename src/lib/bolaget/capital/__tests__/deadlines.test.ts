@@ -86,6 +86,12 @@ describe('ku31DeadlineDraft: 31 January, moved to the next banking day like the 
     expect(draft.notes).toContain('senast den 31 januari 2024 (24 kap. 1 § skatteförfarandelagen). ')
     expect(draft.notes).not.toContain('helg')
   })
+
+  it('offers the file only for the inkomstår it can be made for; an earlier one is filed in the e-tjänst', () => {
+    expect(ku31DeadlineDraft(2026).notes).toContain('Filen skapas under Företaget, Kapital, och lämnas i Skatteverkets e-tjänst Lämna kontrolluppgifter.')
+    expect(ku31DeadlineDraft(2024).notes).toContain('Den lämnas i Skatteverkets e-tjänst Lämna kontrolluppgifter.')
+    expect(ku31DeadlineDraft(2024).notes).not.toContain('Filen')
+  })
 })
 
 describe('raiseLedgerKu31Deadlines', () => {

@@ -81,10 +81,10 @@ export type KuSignalTrigger =
 
 /**
  * The utdelning these lines paid out, or decided when they paid none, less
- * what the dividends of earlier years account for: each on the verifikat it
- * names, up to its own amount, since one transfer can pay this year's
- * dividend too. One paid here but not decided here came in with the opening
- * balance, so it is taken off that debt as well.
+ * what the dividends of earlier years account for: the payout each one names
+ * and the decision it names, up to its own amount, since one verifikat can pay
+ * an old dividend and pay or decide this year's. One paid here but not decided
+ * here came in with the opening balance, so it is taken off that debt as well.
  */
 function dividendAmount(lines: readonly KuSignalLine[], earlier: readonly EarlierYearDividend[]): number {
   const paid = new Map<string, number>()
@@ -99,13 +99,12 @@ function dividendAmount(lines: readonly KuSignalLine[], earlier: readonly Earlie
     paid.set(line.journal_entry_id, (paid.get(line.journal_entry_id) ?? 0) + line.debit_amount)
     decided.set(line.journal_entry_id, (decided.get(line.journal_entry_id) ?? 0) + line.credit_amount)
   }
-  for (const dividend of earlier) {
-    const named = [...new Set([dividend.decision_entry_id, dividend.payout_entry_id])].filter((id): id is string => id !== null && paid.has(id))
-    if (named.length > 0 && !named.some((id) => decided.get(id)! > 0)) carriedIn -= dividend.total_amount
-    for (const id of named) {
-      paid.set(id, Math.max(0, paid.get(id)! - dividend.total_amount))
-      decided.set(id, Math.max(0, decided.get(id)! - dividend.total_amount))
-    }
+  for (const { payout_entry_id, decision_entry_id, total_amount } of earlier) {
+    const paidHere = payout_entry_id !== null && paid.has(payout_entry_id)
+    const decidedHere = decision_entry_id !== null && decided.has(decision_entry_id)
+    if (paidHere) paid.set(payout_entry_id, Math.max(0, paid.get(payout_entry_id)! - total_amount))
+    if (decidedHere) decided.set(decision_entry_id, Math.max(0, decided.get(decision_entry_id)! - total_amount))
+    if (paidHere && !decidedHere) carriedIn -= total_amount
   }
   const paidOut = sumOre([...paid.values()])
   return paidOut > 0 ? paidOut : sumOre([...decided.values(), Math.max(0, carriedIn)])

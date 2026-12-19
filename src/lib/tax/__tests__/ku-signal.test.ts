@@ -103,6 +103,13 @@ describe('kuSignalTriggers', () => {
       expect(kuSignalTriggers(lines.slice(0, 1), { earlierYearDividends: [earlier(100000, null, 'd')] })).toEqual([])
     })
 
+    it('a decision beside the payout it names is another dividend, whatever its amount', () => {
+      const both = (decided: number) => [line('both', '2898', 100000, 0), line('both', '2898', 0, decided)]
+      for (const decided of [150000, 100000, 40000]) {
+        expect(kuSignalTriggers(both(decided), { earlierYearDividends: [earlier(100000, 'both')] })).toMatchObject([{ kind: 'dividend', amount: decided }])
+      }
+    })
+
     it('keeps the interest on an owner loan booked in the same verifikat', () => {
       const lines = [line('late', '2898', 100000, 0), line('late', '2893', 5000, 0), line('late', '8410', 250, 0)]
       expect(kuSignalTriggers(lines, { earlierYearDividends: [earlier(100000, 'late')] })).toEqual([

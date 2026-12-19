@@ -18,11 +18,12 @@ vi.mock('@/lib/bolaget/capital/deadlines', () => ({
   upsertCapitalDeadline: vi.fn(),
   completeCapitalDeadlines: vi.fn(),
   dropEmptyKu31Deadline: vi.fn(),
+  reopenKu31Deadline: vi.fn(),
   ku31DeadlineKey: (year: number) => `bolaget:ku31:${year}`,
 }))
 
 import { requireAuth } from '@/lib/auth/require-auth'
-import { completeCapitalDeadlines, dropEmptyKu31Deadline, syncKu31Deadline } from '@/lib/bolaget/capital/deadlines'
+import { completeCapitalDeadlines, dropEmptyKu31Deadline, reopenKu31Deadline, syncKu31Deadline } from '@/lib/bolaget/capital/deadlines'
 import { POST } from '../route'
 
 const PAYOUT = '11111111-1111-4111-8111-111111111111'
@@ -125,6 +126,26 @@ describe('POST /api/bolaget/capital/dividends/ledger', () => {
     it('has that reminder marked done when its KU31 was filed already', async () => {
       expect((await post({ ...in2024, ku31_already_filed: true })).status).toBe(201)
       expect(vi.mocked(completeCapitalDeadlines).mock.calls.map((c) => c[1])).toEqual(['bolaget:ku31:2024'])
+      expect(reopenKu31Deadline).not.toHaveBeenCalled()
+    })
+
+    it('has it put back when its KU31 was not filed and an earlier answer closed it', async () => {
+      expect((await post({ ...in2024, ku31_already_filed: false })).status).toBe(201)
+      expect(vi.mocked(reopenKu31Deadline).mock.calls.map((c) => c[1])).toEqual([2024])
+      expect(completeCapitalDeadlines).not.toHaveBeenCalled()
+    })
+
+    it('has it left as it is when nobody was asked', async () => {
+      expect((await post({ ...in2024, ku31_already_filed: null })).status).toBe(201)
+      expect(reopenKu31Deadline).not.toHaveBeenCalled()
+      expect(completeCapitalDeadlines).not.toHaveBeenCalled()
+    })
+
+    it('returns 400 for a decision day after the payout when the payment day follows the payout, and saves nothing', async () => {
+      const res = await post({ decided_on: '2026-06-10', paid_on: '2026-03-10' })
+      expect(res.status).toBe(400)
+      expect((await res.json()).error).toMatchObject({ code: 'BOLAGET_DATES_INVALID' })
+      expect(writes).toEqual([])
     })
 
     it('returns 400 for anything but yes or no to that', async () => {

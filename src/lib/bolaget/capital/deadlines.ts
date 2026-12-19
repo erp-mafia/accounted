@@ -36,9 +36,10 @@ import { isBolagetEnabled } from '@/lib/env/bolaget-switch'
 import type { OperationContext } from '@/lib/operations/types'
 import { readInSlices } from '@/lib/supabase/read-in-slices'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
-import { DATED_DEADLINE_STATUSES, writeSystemDeadline, type SystemDeadlineDraft, type SystemDeadlineRow } from '../system-deadlines'
+import { DATED_DEADLINE_STATUSES, initialDeadlineStatus, writeSystemDeadline, type SystemDeadlineDraft, type SystemDeadlineRow } from '../system-deadlines'
 import { ku31YearHasDividend } from './dividends'
 import { incomeYearToFile } from './filing-year'
+import { KU31_INCOME_YEAR } from './ku31-xml'
 
 export type CapitalDeadlineDraft = SystemDeadlineDraft
 
@@ -102,7 +103,10 @@ export function ku31DeadlineDraft(year: number): CapitalDeadlineDraft {
       `En utdelning har betalningsdag under ${year}, det år den kunde lyftas. Kontrolluppgift KU31 för varje fysisk person och dödsbo som fått utdelning ` +
       `ska lämnas till Skatteverket senast den ${dueDay} ${swedishMonthName(dueMonth)} ${dueYear} (24 kap. 1 § skatteförfarandelagen` +
       (dueDay === 31 ? '). ' : '; den 31 januari infaller på en helg, så sista dagen är nästa vardag enligt lagen (1930:173) om beräkning av lagstadgad tid). ') +
-      'Filen skapas under Bolaget, Kapital, och lämnas i Skatteverkets e-tjänst Lämna kontrolluppgifter.',
+      // The file exists for one inkomstår only (buildKu31Xml); a dividend recorded late has an earlier one.
+      (year === KU31_INCOME_YEAR
+        ? 'Filen skapas under Företaget, Kapital, och lämnas i Skatteverkets e-tjänst Lämna kontrolluppgifter.'
+        : 'Den lämnas i Skatteverkets e-tjänst Lämna kontrolluppgifter.'),
   }
 }
 
@@ -156,7 +160,44 @@ export async function removeEmptyKu31Deadline(service: SupabaseClient, companyId
     .in('status', [...DATED_DEADLINE_STATUSES])
     .select('id')
   if (deleteError) throw new Error(`deadline delete failed: ${deleteError.message}`)
-  return (gone ?? []).length > 0
+  if ((gone ?? []).length === 0) return false
+  // A dividend booked between the check and the delete found its reminder in place and raised none: put it back.
+  if (!(await ku31YearHasDividend(service, companyId, year))) return true
+  await writeSystemDeadline(service, companyId, ku31DeadlineDraft(year), null, todayIsoStockholm(), new Date().toISOString())
+  return false
+}
+
+/**
+ * Put back an inkomstår's KU31 reminder that was closed because a person
+ * answered that its KU31 was filed already (completeCapitalDeadlines, the
+ * only writer of 'confirmed' on these rows), when they answer that it is not:
+ * another dividend of the year, or the first answer taken back. One ticked
+ * off under Deadlines keeps its own status (lib/deadlines/completion.ts) and
+ * stands, as does one dismissed.
+ */
+export async function reopenKu31Deadline(ctx: OperationContext, year: number): Promise<void> {
+  try {
+    const { error } = await createServiceClient()
+      .from('deadlines')
+      .update({
+        is_completed: false,
+        completed_at: null,
+        status: initialDeadlineStatus(ku31DeadlineDraft(year).dueOn, todayIsoStockholm()),
+        status_changed_at: new Date().toISOString(),
+      })
+      .eq('company_id', ctx.companyId)
+      .eq('source_key', ku31DeadlineKey(year))
+      .eq('is_completed', true)
+      .eq('status', 'confirmed')
+      .is('dismissed_at', null)
+    if (error) throw new Error(error.message)
+  } catch (error) {
+    ctx.log.warn('[bolaget] KU31 reminder not put back', {
+      companyId: ctx.companyId,
+      year,
+      error: error instanceof Error ? error.message : String(error),
+    })
+  }
 }
 
 /** removeEmptyKu31Deadline from an operation: a failure is logged and the reminder left as it is. */
@@ -213,7 +254,8 @@ async function companiesWithRegisterDividends(service: SupabaseClient, companyId
  * not yet. The daily deadline run calls it, so a dividend paid before the
  * aktiebok existed gets the reminder too. Inserted where the company has
  * none for the year, unless the register has every payout of the year in an
- * earlier one (ku31YearHasDividend): a dividend paid out late raises none.
+ * earlier one and the year decides none of its own (ku31YearHasDividend): a
+ * dividend paid out late raises none.
  * One that exists, open, completed or dismissed, is not inserted again. Left
  * out: a company with the kontrolluppgifter deadline turned on (as in
  * syncKu31Deadline), an archived one, and one outside the Bolaget rollout or
