@@ -166,7 +166,7 @@ function taxForRate(rate: TaxTableRate, roundedIncome: number): number {
  * Build TaxTableRate[] for a given year/table/column from the bundled fallback data.
  * Returns null when the requested year/table is not present in the fallback module.
  *
- * The fallback module (~470 KB of table rows) is imported here, when the API
+ * The fallback module (~930 KB of table rows) is imported here, when the API
  * has failed, rather than at load of every module that reaches tax-tables.ts.
  */
 async function getFallbackRates(
