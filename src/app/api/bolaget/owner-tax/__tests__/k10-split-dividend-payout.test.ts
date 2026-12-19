@@ -231,7 +231,15 @@ describe('a 20 000 kr dividend paid with two 2898 payouts of 10 000 kr', () => {
     const view = await loadK10Year(ctx as never, 2026)
     expect(view.owners.map((o) => o.dividend_received)).toEqual([0, 0])
     expect(view.unlinked_dividend_payouts.map((p) => p.journal_entry_id)).toEqual(['je-p1', 'je-p2'])
+    // KU31's recipient list does not hold them, so the reason names booking the decision too.
+    expect(k10PdfBlockedReason(view)).toContain('bokför utdelningsbeslutet under Kapital om betalningen hör till en utdelning som bara är beslutad')
     expect((await pdf()).status).toBe(409)
+  })
+
+  it('the register is read in one order on every read, also for two dividends decided the same day', async () => {
+    const mock = createTableMockSupabase({ dividends: { data: [] } })
+    await loadDividends(mock.supabase as never, COMPANY)
+    expect(mock.findCalls('dividends', 'order')).toEqual([['decided_on', { ascending: false }], ['id']])
   })
 
   it('a decision undone by hand on 2898 is never offered as the payout', async () => {

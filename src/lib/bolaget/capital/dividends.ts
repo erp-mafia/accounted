@@ -111,7 +111,9 @@ export async function loadDividends(supabase: SupabaseClient, companyId: string)
     .from('dividends')
     .select('id, company_id, decided_on, decided_by, decision_id, document_id, origin, share_class_ids, amount_per_share, total_amount, record_date, record_date_basis, payment_date, source_account, prudence_confirmed, equity_check, status, decision_entry_id, payout_entry_id, paid_on, note, created_at')
     .eq('company_id', companyId)
+    // Two decided the same day come in one order on every read: the payout matching walks this order.
     .order('decided_on', { ascending: false })
+    .order('id')
   if (error) throw new Error(`dividends read failed: ${error.message}`)
   return ((data ?? []) as Record<string, unknown>[]).map(normaliseDividend)
 }

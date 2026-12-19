@@ -514,7 +514,7 @@ export function k10PdfBlockedReason(view: Pick<K10YearView, 'income_year' | 'unl
   const payouts = view.unlinked_dividend_payouts
   if (payouts.length === 0) return null
   const list = payouts.map((p) => `${p.voucher} ${p.entry_date} (${new Intl.NumberFormat('sv-SE', { maximumFractionDigits: 2 }).format(p.amount).replace(/\u00a0/g, ' ')} kr)`).join(', ')
-  return `Utdelning på 2898 under ${view.income_year} saknar mottagare: ${list}. Ange vem som fick utdelningen under Kapital innan K10-underlaget skrivs ut.`
+  return `Utdelning på 2898 under ${view.income_year} saknar mottagare: ${list}. Ange vem som fick utdelningen under Kapital, eller bokför utdelningsbeslutet under Kapital om betalningen hör till en utdelning som bara är beslutad, innan K10-underlaget skrivs ut.`
 }
 
 // ── The owner's inputs ───────────────────────────────────────────────
