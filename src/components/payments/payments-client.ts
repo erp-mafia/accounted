@@ -70,8 +70,10 @@ export interface PaymentsAvailability {
   reason: 'no_provider' | 'not_in_pilot' | 'subscription' | 'sandbox' | null
   provider: string | null
   accounts: PayableAccount[]
-  /** The person has a BankID login on file, so signing needs no typed personnummer. */
+  /** The person has a number on file, so signing needs no typed personnummer. */
   signer_known: boolean
+  /** That number was typed in this company before and may be somebody else's: the signing asks before it starts. Absent from servers before it. */
+  signer_remembered?: boolean
   /** Supplier invoices in another currency can be paid abroad from a SEK account. Absent from servers before it. */
   cross_border?: boolean
   /** Where the company's verification stands; null when payments are not open or it could not be read. Absent from servers before it. */

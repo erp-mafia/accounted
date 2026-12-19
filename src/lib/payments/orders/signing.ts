@@ -1230,7 +1230,7 @@ async function withSigningAsItStands(ctx: OperationContext, batchId: string, ref
 
 /**
  * A number the person typed is remembered once the bank accepted a signing
- * start with it, so the next payment asks for nothing. Best effort: a failed
+ * start with it, so their next payment in this company asks for nothing. Best effort: a failed
  * write costs one more typing, never the signing. Never on the payment
  * signing link (lookupOnFile false): the number is the firmatecknare's, and
  * the context's user is the sender.
@@ -1240,7 +1240,7 @@ async function rememberTypedSigner(ctx: OperationContext, signer: SignerInput): 
   const typed = normalizeSignerPersonalNumber(signer.personalNumber)
   if (!typed) return
   try {
-    await rememberSignerPersonalNumber(ctx.userId, typed)
+    await rememberSignerPersonalNumber(ctx.userId, ctx.companyId, typed)
   } catch (error) {
     ctx.log.warn('could not remember the signer', { error: error instanceof Error ? error.message : String(error) })
   }

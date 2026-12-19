@@ -13,6 +13,8 @@ interface SignPaymentOrdersDialogProps {
   /** Approved orders from one account in one currency, or the orders of the signing to sign again (pendingBatchId). */
   orders: PaymentOrder[]
   signerKnown: boolean
+  /** The number on file was typed in this company before (availability.signer_remembered). */
+  signerRemembered?: boolean
   /** Payments from the paying account are signed by the company's owner alone (ownerMustSignFor). */
   ownerMustSign?: boolean
   /** The bank the payments leave from, for its mark and the bank-page texts. */
@@ -38,6 +40,7 @@ interface SignPaymentOrdersDialogProps {
 export function SignPaymentOrdersDialog({
   orders,
   signerKnown,
+  signerRemembered = false,
   ownerMustSign = false,
   bankName = null,
   resume = null,
@@ -75,6 +78,7 @@ export function SignPaymentOrdersDialog({
         <BankIdSigningFlow
           orders={orders.map((o) => ({ id: o.id, payee_name: o.payee_name, amount: Number(o.amount), currency: o.currency }))}
           signerKnown={signerKnown}
+          signerRemembered={signerRemembered}
           ownerMustSign={ownerMustSign}
           bankName={bankName}
           resume={resume}

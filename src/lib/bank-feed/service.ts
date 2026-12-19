@@ -65,7 +65,7 @@
  */
 
 import type { AisAccount, AisBankDetails, AisConsentCreated, AisConsentSigningProgress, AisConsentSigningStarted, AisParty } from '@accounted/connect-contract'
-import { hasSignerOnFile } from '@/lib/auth/bankid-signer'
+import { signerSourceOnFile } from '@/lib/auth/bankid-signer'
 import { rememberConnectionPsu, storedConnectionPsu, type ConnectionPsuSource } from '@/lib/auth/resource-psu'
 import { isEntityType, usesPersonnummerAsOrgNumber } from '@/lib/company/entity-type'
 import { aggregatorOf, AGGREGATOR_SESSION_NAMESPACE, LIVE_CONNECTION_STATUSES, OPEN_PAYMENTS_AGGREGATOR, OPEN_PAYMENTS_PROVIDER_SLUG } from '@/lib/bank-sync/aggregator'
@@ -666,7 +666,7 @@ export async function getBankFeedOverview(ctx: OperationContext): Promise<Operat
       available: door.ok,
       reason: door.ok ? null : door.reason,
       connections: ((data ?? []) as Row[]).map(connectionView),
-      signer_known: await hasSignerOnFile(ctx.userId),
+      signer_known: (await signerSourceOnFile(ctx.userId, ctx.companyId)) !== null,
     },
   }
 }
