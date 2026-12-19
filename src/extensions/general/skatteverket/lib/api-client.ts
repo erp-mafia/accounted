@@ -666,6 +666,30 @@ function isApigwClientRefusalResponse(body: string, wwwAuthenticate: string): bo
 }
 
 /**
+ * Skatteverket's gateway answering its own internal failure with a 401,
+ * observed verbatim on production (2026-12), for every BankID call for hours,
+ * a token issued seconds before in the OAuth callback included:
+ *
+ *   401, WWW-Authenticate: Bearer realm="OAuth2 Client Realm"
+ *   { "error": "Internal server error" }
+ *
+ * Nothing in it is about the token, so it is not SESSION_EXPIRED: read as one
+ * (a reconsent code), it flagged each fresh login needs_reconsent and asked
+ * for a reconnect that the next call flagged again, the #1155 class. Matches
+ * the whole `error` value, or the whole plain-text body, and nothing that only
+ * mentions it.
+ */
+function isSkvInternalErrorBody(body: string): boolean {
+  let said: unknown = body
+  try {
+    said = (JSON.parse(body) as { error?: unknown } | null)?.error
+  } catch {
+    // Not JSON: the plain-text body is the answer.
+  }
+  return typeof said === 'string' && /^\s*internal server error\s*$/i.test(said)
+}
+
+/**
  * Operator-facing message for a gateway refusal that points at the APIGW
  * client alone. Single-sourced so the explicit Client-ID-Enforcement branch
  * and the keyword branch below cannot drift apart.
@@ -812,7 +836,10 @@ export async function skvRequestWithAuth(
       await new Promise((resolve) => setTimeout(resolve, waitMs))
       continue
     }
-    await recordCall(audit, auth.mode, trace, await outcomeOfResponse(response, audit))
+    const record = await outcomeOfResponse(response, audit)
+    // The status Skatteverket sent: the transport hands its internal-error
+    // 401 on as a 500 (isSkvInternalErrorBody), and the row says what came.
+    await recordCall(audit, auth.mode, trace, { ...record, responseStatus: trace.status ?? record.responseStatus })
     return response
   }
 }
@@ -1048,6 +1075,14 @@ async function sendSkvRequest(
       body: safeBodyForLog(text),
       headers: skvHeaders,
     })
+
+    // Skatteverket failing inside, not a verdict on the credential: handed on
+    // as the 500 it says it is, in both auth modes, so every caller words it
+    // as Skatteverket's own fault (isSkvInternalErrorBody). The audit row
+    // keeps the 401 Skatteverket sent (trace.status).
+    if (isSkvInternalErrorBody(text)) {
+      return new Response(text, { status: 500, statusText: 'Internal Server Error', headers: response.headers })
+    }
 
     // The gateway refusing the APIGW client is decided before any bearer is
     // evaluated, so it is the same verdict in both auth modes.
