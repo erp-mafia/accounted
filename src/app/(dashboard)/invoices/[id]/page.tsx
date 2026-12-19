@@ -231,6 +231,19 @@ type ReminderHistoryRow = Pick<
 // serverless start plus the invoice and settings reads, not the render itself.
 const PDF_PROBE_TIMEOUT_MS = 20_000
 
+// How long the Peppol send dialog's dry run may take before Send stops
+// waiting for it: an unreachable check never holds Send.
+const PEPPOL_CHECK_TIMEOUT_MS = 15_000
+
+// Whether a Peppol send's answer refuses the invoice as it stands (a BIS rule,
+// a gate), so Send stays off. A usage cap, a sign-in, a rate limit or a server
+// error do not: the send itself answers those.
+function peppolSendRefused(status: number, code: string | undefined): boolean {
+  return status >= 400 && status < 500
+    && status !== 401 && status !== 429
+    && code !== 'USAGE_LIMIT_REACHED'
+}
+
 // Why the downloaded file is not the invoice the customer received. One key
 // per reason: "no archived copy exists" and "the archive could not be reached"
 // are different facts and must not be told as the same story.
@@ -533,6 +546,62 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
   }, [showPeppolSendDialog])
   // A file uploading into the Peppol dialog's Bilagor: the send waits (crm#1545).
   const [peppolAttachmentsBusy, setPeppolAttachmentsBusy] = useState(false)
+  // The send dialog's own check (a dry run of the send: every gate and BIS
+  // rule, nothing written, no network): Send waits for it and stays off while
+  // the invoice would be refused. The reason is the footer's peppolRefusal.
+  const [peppolCheck, setPeppolCheck] = useState<'idle' | 'checking' | 'clear' | 'refused'>('idle')
+  // Bumped as a real send starts: a check begun before it answers for an
+  // older state and is dropped, so it never overwrites the send's answer.
+  const peppolSendGeneration = useRef(0)
+  // A real send running: the check does not start meanwhile (the send after a
+  // usage charge opens the dialog and sends at once).
+  const peppolSendInFlight = useRef(false)
+  // As the send dialog opens, and again once a Bilaga has finished uploading
+  // into it, the send runs as a dry run, so a refusal (a BIS rule such as no
+  // Märkning or Er referens, a gate) is said before Send is pressed. A usage
+  // cap, a server error or a check that does not answer do not hold Send: the
+  // send itself answers those. A clean check leaves a shown reason alone (a
+  // refusal only a real send reaches, such as an unreachable recipient, is
+  // not answered by a dry run): it goes at the next press or opening.
+  const peppolCheckInvoiceId = invoice?.id ?? null
+  useEffect(() => {
+    if (!showPeppolSendDialog || peppolAttachmentsBusy || !peppolCheckInvoiceId) return
+    if (peppolSendInFlight.current) return
+    const generation = peppolSendGeneration.current
+    let cancelled = false
+    // Dropped once the dialog closed or a real send started since: its answer is the newer one.
+    const stale = () => cancelled || peppolSendInFlight.current || generation !== peppolSendGeneration.current
+    void (async () => {
+      setPeppolCheck('checking')
+      try {
+        const response = await fetch(`/api/invoices/${peppolCheckInvoiceId}/peppol/send`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ dry_run: true }),
+          // A stalled check lands in the catch below and lets Send go.
+          signal: AbortSignal.timeout(PEPPOL_CHECK_TIMEOUT_MS),
+        })
+        const body = await response.json().catch(() => null) as { error?: { code?: string } } | null
+        if (stale()) return
+        if (response.ok || !peppolSendRefused(response.status, body?.error?.code)) {
+          setPeppolCheck('clear')
+          return
+        }
+        setPeppolRefusal(getUserErrorMessage(body, {
+          context: 'invoice',
+          locale: locale.startsWith('sv') ? 'sv' : 'en',
+          fallback: t('peppol_send_failed_description'),
+        }))
+        setPeppolCheck('refused')
+      } catch {
+        // Best effort: an unreachable or stalled check never holds Send.
+        if (!stale()) setPeppolCheck('clear')
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [showPeppolSendDialog, peppolAttachmentsBusy, peppolCheckInvoiceId, locale, t])
   // Whether this deployment has a contracted Access Point switched on; the
   // menu item stays a truthful "provider required" note otherwise.
   const [peppolTransportAvailable, setPeppolTransportAvailable] = useState(false)
@@ -1705,7 +1774,10 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
 
   async function sendViaPeppol() {
     if (!invoice) return
+    peppolSendGeneration.current += 1
+    peppolSendInFlight.current = true
     setIsSendingPeppol(true)
+    setPeppolCheck('idle')
     setPeppolRefusal(null)
 
     try {
@@ -1726,6 +1798,9 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
         return
       }
       if (!response.ok) {
+        // The check does not run again as the send ends: Send stays off
+        // here as the check would hold it.
+        if (peppolSendRefused(response.status, body?.error?.code)) setPeppolCheck('refused')
         throw body?.error ?? new Error(t('peppol_send_failed_description'))
       }
 
@@ -1756,6 +1831,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
       await fetchInvoice()
       await loadPeppolDeliveries()
     } finally {
+      peppolSendInFlight.current = false
       setIsSendingPeppol(false)
     }
   }
@@ -4106,8 +4182,8 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
             </Button>
             <Button
               onClick={() => void sendViaPeppol()}
-              loading={isSendingPeppol}
-              disabled={peppolAttachmentsBusy}
+              loading={isSendingPeppol || peppolCheck === 'checking'}
+              disabled={peppolAttachmentsBusy || peppolCheck === 'checking' || peppolCheck === 'refused'}
             >
               {isSendingPeppol ? t('peppol_sending') : t('peppol_send_confirm_action')}
             </Button>
