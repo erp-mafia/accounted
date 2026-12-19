@@ -1013,6 +1013,14 @@ describe('calculateVabDeduction', () => {
     const result = calculateVabDeduction(30000, 5, 118)
     expect(result.semesterGrundande).toBe(false) // 118 + 5 = 123 > 120
   })
+
+  it('prices a part day given as a float share of the scheduled day', () => {
+    // One hour on a 7,6-hour day: 1 196,43 kr × 1/7,6 is exactly 157,425 kr.
+    // The float share 0,13157894736842105 lies below 1/7,6, so multiplying
+    // its decimals exactly gave 157,42.
+    const result = calculateVabDeduction(25125.03, 1 / 7.6)
+    expect(result.deduction).toBe(157.43)
+  })
 })
 
 describe('calculateParentalLeaveDeduction', () => {

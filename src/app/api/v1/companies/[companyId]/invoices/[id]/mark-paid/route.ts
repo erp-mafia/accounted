@@ -66,6 +66,7 @@ import { INVOICE_ITEM_FULL_COLUMNS } from '@/lib/api/v1/invoice-columns'
 import { lineBalance } from '@/lib/bookkeeping/line-balance'
 import type { EntityType, Invoice } from '@/types'
 import { todayIsoStockholm } from '@/lib/dates/iso'
+import { roundOre } from '@/lib/money'
 
 // default_dimensions must stay in this projection: the fetched row feeds the
 // payment/cash JE generators, which re-propagate the bag onto every leg:
@@ -509,8 +510,8 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
     // (not necessarily kronor), and bands each currency separately from the
     // invoice's stored conversion.
     const remainingForGuard = typed.remaining_amount ?? typed.total
-    const paidRoundedGuard = Math.round(paymentAmountInInvoiceCurrency * 100) / 100
-    const remainingRoundedGuard = Math.round(remainingForGuard * 100) / 100
+    const paidRoundedGuard = roundOre(paymentAmountInInvoiceCurrency)
+    const remainingRoundedGuard = roundOre(remainingForGuard)
     const guardApplies = paidRoundedGuard >= remainingRoundedGuard
     if (!force && guardApplies) {
       const customerName = typed.customer?.name

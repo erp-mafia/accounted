@@ -866,7 +866,7 @@ function buildSalaryLines(
     // full gross amount, book the remainder to the default salary account so the
     // entry balances. Without this, an employee with overtime line items but no
     // base-salary line item would fail the check_journal_entry_balance() trigger.
-    const baseRemainder = Math.round((emp.gross_salary - lineItemTotal) * 100) / 100
+    const baseRemainder = roundOre(emp.gross_salary - lineItemTotal)
     if (baseRemainder !== 0) {
       addExpense(salaryAccount, dimensions, baseRemainder)
     }
@@ -917,7 +917,7 @@ function buildSalaryLines(
     lines.push({
       account_number: SALARY_ACCOUNTS.TAX_WITHHELD,
       debit_amount: 0,
-      credit_amount: Math.round(totalTax * 100) / 100,
+      credit_amount: roundOre(totalTax),
       line_description: `${desc}: Personalskatt`,
     })
   }
@@ -928,7 +928,7 @@ function buildSalaryLines(
     lines.push({
       account_number: bankAccount,
       debit_amount: 0,
-      credit_amount: Math.round(totalNet * 100) / 100,
+      credit_amount: roundOre(totalNet),
       line_description: `${desc}: Nettolön`,
     })
   }
@@ -1276,8 +1276,8 @@ function buildVacationLines(
   totalVacation: number,
   totalVacationAvgifter: number
 ): CreateJournalEntryLineInput[] {
-  const roundedVacation = Math.round(totalVacation * 100) / 100
-  const roundedAvgifter = Math.round(totalVacationAvgifter * 100) / 100
+  const roundedVacation = roundOre(totalVacation)
+  const roundedAvgifter = roundOre(totalVacationAvgifter)
 
   const lines: CreateJournalEntryLineInput[] = []
 
@@ -1344,7 +1344,7 @@ function buildPensionLines(
   desc: string,
   totalSlp: number
 ): CreateJournalEntryLineInput[] {
-  const roundedSlp = Math.round(totalSlp * 100) / 100
+  const roundedSlp = roundOre(totalSlp)
 
   // Dimensions PR8: pension + SLP cost per bag, liabilities aggregated.
   // Credits equal the sum of the rounded debit buckets (balance by

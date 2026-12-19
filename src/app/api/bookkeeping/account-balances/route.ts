@@ -3,6 +3,7 @@ import { withRouteContext } from '@/lib/api/with-route-context'
 import { validateQuery } from '@/lib/api/validate'
 import { AccountBalancesQuerySchema } from '@/lib/api/schemas'
 import { getOpeningBalances } from '@/lib/reports/opening-balances'
+import { roundOre } from '@/lib/money'
 
 /**
  * Per-account saldo as of a date. Used by the journal-entry form to show
@@ -137,7 +138,7 @@ export const GET = withRouteContext('bookkeeping.account_balances', async (reque
       const net = ib.debit - ib.credit + activity.debit - activity.credit
       return {
         account_number,
-        balance: Math.round(net * 100) / 100,
+        balance: roundOre(net),
       }
     }),
   })
