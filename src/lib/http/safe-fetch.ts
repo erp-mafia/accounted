@@ -113,6 +113,7 @@ function originOf(value: string): string | null {
   try {
     return new URL(value).origin
   } catch {
+    // An unparseable trusted entry trusts nothing: the target takes the public-address check (fails closed).
     return null
   }
 }
@@ -215,7 +216,7 @@ export async function readBodyWithCap(res: Response, maxBytes: number): Promise<
     if (done) break
     total += value.byteLength
     if (total > maxBytes) {
-      await reader.cancel().catch(() => undefined)
+      await reader.cancel().catch(() => undefined) // Over the cap the read is refused already; a failed cancel only leaves the socket to close.
       return null
     }
     chunks.push(Buffer.from(value))

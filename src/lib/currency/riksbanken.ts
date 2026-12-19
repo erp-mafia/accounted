@@ -278,7 +278,9 @@ export async function readCachedRate(
     const observationDate = data.observation_date as string
     if (!isSettledCacheRow(rateDate, observationDate, data.fetched_at)) return null
     return { currency, rate: Number(data.rate), date: observationDate }
-  } catch {
+  } catch (error) {
+    // A miss: the caller asks Riksbanken itself.
+    log.warn('exchange rate cache read failed', { currency, rateDate, error })
     return null
   }
 }
@@ -335,7 +337,9 @@ async function readLatestCachedRate(
       .maybeSingle()
     if (!data) return null
     return { currency, rate: Number(data.rate), date: data.observation_date as string }
-  } catch {
+  } catch (error) {
+    // No fallback rate: the caller's row stays retryable.
+    log.warn('exchange rate fallback cache read failed', { currency, onOrBefore, error })
     return null
   }
 }

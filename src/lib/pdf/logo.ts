@@ -72,6 +72,7 @@ function trustedLogoOrigins(): string[] {
   try {
     return [new URL(raw).origin]
   } catch {
+    // Unparseable NEXT_PUBLIC_SUPABASE_URL: no origin is trusted, every logo takes the public-address check (fails closed).
     return []
   }
 }
@@ -80,6 +81,7 @@ function isTrustedLogoOrigin(logoUrl: string): boolean {
   try {
     return trustedLogoOrigins().includes(new URL(logoUrl).origin)
   } catch {
+    // An unparseable logo URL is not trusted; safeFetch refuses it next.
     return false
   }
 }
@@ -169,7 +171,8 @@ async function encodeLogo(logoUrl: string): Promise<LogoResolution> {
     }
     logoDataUrlCache.set(logoUrl, { dataUrl, at: Date.now() })
     return { kind: 'embedded', dataUrl }
-  } catch {
+  } catch (error) {
+    logoLog.warn('logo could not be read or re-encoded; rendering without logo', { error })
     return { kind: 'failed' }
   }
 }

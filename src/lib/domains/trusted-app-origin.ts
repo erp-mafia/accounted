@@ -79,6 +79,7 @@ function parseHttpOrigin(value: string | undefined): URL | null {
     if (url.username || url.password) return null
     return url
   } catch {
+    // Unparseable is not a trusted origin: callers fall back to the canonical origin (fails closed).
     return null
   }
 }
@@ -101,6 +102,7 @@ function parseHost(value: string | null | undefined): ParsedHost | null {
       port: url.port,
     }
   } catch {
+    // Unparseable is not a trusted host: callers fall back to the canonical origin (fails closed).
     return null
   }
 }

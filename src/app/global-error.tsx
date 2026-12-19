@@ -38,6 +38,7 @@ function decideInitialPhase(): "reloading" | "fallback" {
     window.sessionStorage.setItem(reloadKey(), "1");
     return "reloading";
   } catch {
+    // Storage that cannot be read or written: show the fallback instead of risking a reload loop.
     return "fallback";
   }
 }

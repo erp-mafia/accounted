@@ -80,7 +80,8 @@ export async function maybeCreatePaymentLinkForInvoice(
       .eq('company_id', companyId)
       .maybeSingle()
     if (settings?.invoice_payment_links_enabled !== true) return null
-  } catch {
+  } catch (error) {
+    log?.warn('payment link setting could not be read; sending without a link', { invoiceId: invoice.id, error })
     return null
   }
 

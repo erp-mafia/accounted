@@ -1397,6 +1397,7 @@ export async function getResponseErrorMessage(
     const body = await response.json()
     return getErrorMessage(body, { context, statusCode: response.status, locale })
   } catch {
+    // The body is not JSON: the message comes from the status code alone.
     return getErrorMessage(null, { context, statusCode: response.status, locale })
   }
 }

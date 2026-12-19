@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { isUuid } from '@/lib/invariants/uuid'
+import { createLogger } from '@/lib/logger'
 import {
   DATA_CHOICES,
   DATA_CHOICE_CONFIG_KEYS,
@@ -7,6 +8,8 @@ import {
   type CompanyDataChoices,
   type DataChoice,
 } from './data-choices'
+
+const log = createLogger('legal.data-choices-store')
 
 /**
  * Reads and the one write of a company's data choices (./data-choices.ts).
@@ -74,7 +77,9 @@ export async function companiesWithPoolingOff(supabase: SupabaseClient, companyI
 export async function isPoolingOn(supabase: SupabaseClient, companyId: string): Promise<boolean> {
   try {
     return !(await companiesWithPoolingOff(supabase, [companyId])).has(companyId)
-  } catch {
+  } catch (error) {
+    // Fails closed: nothing joins the shared patterns on an unread choice.
+    log.warn('pooling choice could not be read; treated as off', { companyId, error })
     return false
   }
 }

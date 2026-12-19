@@ -115,6 +115,7 @@ export async function relinkBankTransactions(
       suggested += body.data?.suggested ?? 0
     }
   } catch {
+    // A network failure: null is the typed "the matching could not run" the caller shows.
     return null
   }
   return { linked, suggested }

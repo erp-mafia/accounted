@@ -158,6 +158,12 @@ describe('redactRequestPath', () => {
     expect(redactRequestPath('/x?flag')).toBe('/x?flag')
   })
 
+  it('redacts a query part whose percent-encoding is malformed', () => {
+    // The patterns only see decoded text: a part that cannot be decoded goes whole.
+    expect(redactRequestPath('/x?q=19800101%2D1234%&page=2')).toBe(`/x?q=${REDACTED}&page=2`)
+    expect(redactRequestPath('/x?org%5Fnumber%=8001011234&page=2')).toBe(`/x?${REDACTED}&page=2`)
+  })
+
   it('redacts a personnummer in the pathname itself', () => {
     expect(redactRequestPath('/api/thing/800101-1234')).toBe(REDACTED)
   })
