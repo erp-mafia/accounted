@@ -13,7 +13,7 @@
  *
  * No DB or Supabase dependency: all inputs are plain data.
  */
-import { InvoiceFxRateMissingError } from './invoice-accounts'
+import { InvoiceForeignVatRateError, InvoiceFxRateMissingError } from './invoice-accounts'
 import {
   buildCreditNoteLines,
   buildInvoiceRegistrationLines,
@@ -89,7 +89,9 @@ export function proposeSendLines(input: ProposeSendLinesInput): FormLine[] {
     // proposal: the dialog then hides the journal preview instead of showing
     // fabricated amounts. `editable` is SEK-only, so an empty proposal cannot
     // disable the submit button either.
-    if (err instanceof InvoiceFxRateMissingError) return []
+    // A line at a foreign VAT rate is refused the same way (issuable,
+    // INVOICE_BOOKING_FOREIGN_VAT_RATE).
+    if (err instanceof InvoiceFxRateMissingError || err instanceof InvoiceForeignVatRateError) return []
     throw err
   }
 

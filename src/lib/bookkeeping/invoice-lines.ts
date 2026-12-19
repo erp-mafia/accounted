@@ -23,10 +23,10 @@ import {
 } from './dimension-resolver'
 import { splitGrossVat, statedVatFitsRate, treatmentForRate } from './gross-split'
 import { getVatRate } from './vat-entries'
-import { isOutsideScopeInvoiceTreatment, isZeroRatedInvoiceTreatment, resolveLineVatTreatment } from './invoice-line-vat-treatment'
+import { foreignInvoiceVatRate, isOutsideScopeInvoiceTreatment, isZeroRatedInvoiceTreatment, resolveLineVatTreatment } from './invoice-line-vat-treatment'
 import { computeLineDeductions, DEDUCTION_TYPE_LABELS } from '@/lib/bookkeeping/rot-rut-rules'
 import { creditNatural } from './line-side'
-import { InvoiceFxRateMissingError, getOutputVatAccount, getRevenueAccount } from './invoice-accounts'
+import { InvoiceForeignVatRateError, InvoiceFxRateMissingError, getOutputVatAccount, getRevenueAccount } from './invoice-accounts'
 import { fxDifferenceLine, oreRoundingLine, oreSettlementResidual } from './ore-rounding'
 import { getDisplayTotal, headerOreRounding } from './invoice-rounding'
 import { fxDeviationTooLarge } from './fx-settlement'
@@ -187,6 +187,12 @@ export function generatePerRateLines(
   // Free-text / blank rows carry no amounts and never book: drop them before
   // grouping so they can't produce a zero-amount revenue line.
   items = items.filter((item) => item.line_type !== 'text')
+
+  // A line at a rate no Swedish treatment stands for (an imported OSS row)
+  // is refused, never read as standard_25: every booking of an invoice's
+  // rows (issue, deferred, credit note, cash) builds them here.
+  const foreignRate = foreignInvoiceVatRate(items)
+  if (foreignRate !== null) throw new InvoiceForeignVatRateError(foreignRate)
 
   // Helper: convert item amount to SEK when dealing with foreign currency.
   // Refuses (InvoiceFxRateMissingError) rather than relabelling the foreign

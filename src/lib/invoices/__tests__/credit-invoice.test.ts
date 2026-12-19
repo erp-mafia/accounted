@@ -212,6 +212,21 @@ describe('creditNoteRefusal', () => {
     // A zero total is not a credit note.
     expect(creditNoteRefusal({ status: 'sent', total: 0, invoice_number: 'F-1' })).toBeNull()
   })
+
+  it('refuses an imported invoice with a row at a foreign VAT rate: its credit note cannot be booked', () => {
+    const oss = {
+      status: 'paid' as const,
+      total: 119,
+      invoice_number: 'F-1',
+      items: [
+        { line_type: 'text', vat_rate: 0 },
+        { line_type: 'product', vat_rate: 19 },
+      ],
+    }
+    expect(creditNoteRefusal(oss)).toEqual({ code: 'INVOICE_BOOKING_FOREIGN_VAT_RATE', details: { vat_rate: 19 } })
+    // Swedish rates, 0 % included, are credited as before.
+    expect(creditNoteRefusal({ ...oss, items: [{ line_type: 'product', vat_rate: 25 }, { line_type: 'product', vat_rate: 0 }] })).toBeNull()
+  })
 })
 
 describe('creditInvoice', () => {

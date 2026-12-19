@@ -50,6 +50,22 @@ export class InvoiceFxRateMissingError extends Error {
   }
 }
 
+/** Stable code for the foreign-rate refusal, registered in lib/errors/structured-errors.ts. */
+export const INVOICE_BOOKING_FOREIGN_VAT_RATE = 'INVOICE_BOOKING_FOREIGN_VAT_RATE' as const
+
+/**
+ * Raised when an invoice booking path meets a line whose rate is not a
+ * Swedish one (isForeignInvoiceVatRate): an imported OSS row. It is refused
+ * rather than booked under a Swedish treatment.
+ */
+export class InvoiceForeignVatRateError extends Error {
+  readonly code = INVOICE_BOOKING_FOREIGN_VAT_RATE
+  constructor(public readonly rate: number) {
+    super(`Invoice has a line at a foreign VAT rate (${rate} %); refusing to book it as a Swedish sale.`)
+    this.name = 'InvoiceForeignVatRateError'
+  }
+}
+
 /**
  * Get the appropriate revenue account based on VAT treatment
  *

@@ -76,7 +76,7 @@ import type {
   VatTreatment,
 } from '@/types'
 import { getRevenueAccount } from '@/lib/bookkeeping/invoice-entries'
-import { InvoiceFxRateMissingError } from '@/lib/bookkeeping/invoice-accounts'
+import { InvoiceForeignVatRateError, InvoiceFxRateMissingError } from '@/lib/bookkeeping/invoice-accounts'
 import { oreSettlementResidual } from '@/lib/bookkeeping/ore-rounding'
 import {
   buildCreditNoteLines,
@@ -1519,7 +1519,12 @@ export function buildKontantmetodCarryPlan(
   } catch (err) {
     if (err instanceof UncarriableInvoiceError) throw err
     const noRate = err instanceof InvoiceFxRateMissingError || err instanceof SupplierInvoiceFxRateMissingError
-    throw new UncarriableInvoiceError(doc.reference, noRate ? 'växelkurs till kronor saknas' : ROWS_ARE_NOT_THE_INVOICE, err)
+    const reason = noRate
+      ? 'växelkurs till kronor saknas'
+      : err instanceof InvoiceForeignVatRateError
+        ? 'en rad har en momssats som inte är svensk'
+        : ROWS_ARE_NOT_THE_INVOICE
+    throw new UncarriableInvoiceError(doc.reference, reason, err)
   }
   const finite = built.lines.every(
     (line) => Number.isFinite(line.debit_amount) && Number.isFinite(line.credit_amount),

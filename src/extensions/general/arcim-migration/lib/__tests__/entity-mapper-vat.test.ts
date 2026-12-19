@@ -306,6 +306,35 @@ describe('end to end: the reported Fortnox invoice', () => {
     // The identity the old code never checked.
     expect((invoice.subtotal as number) + (invoice.vat_amount as number)).toBe(invoice.total)
   })
+
+  it('an OSS row keeps the rate Fortnox states for it, not 0 % beside its VAT', () => {
+    // A distance sale under OSS states the buyer's country's rate on each
+    // row. It used to be snapped to no Swedish rate and stored as 0 %
+    // beside the VAT charged at that rate.
+    const { invoice, items } = mapSalesInvoice(
+      mapFortnoxToSalesInvoice({
+        ...listPayload,
+        Currency: 'EUR',
+        Total: 307.25,
+        Balance: 307.25,
+        Net: 250,
+        TotalVAT: 57.25,
+        InvoiceRows: [
+          { RowId: 1, Description: 'Vara DE', DeliveredQuantity: '2', Price: 50, Total: 100, VAT: 19 },
+          { RowId: 2, Description: 'Vara FI', DeliveredQuantity: '1', Price: 150, Total: 150, VAT: 25.5 },
+        ],
+      }),
+      USER, COMPANY, COUNTERPARTY,
+    )
+
+    expect(items).toMatchObject([
+      { line_total: 100, vat_rate: 19, vat_amount: 19 },
+      { line_total: 150, vat_rate: 25.5, vat_amount: 38.25 },
+    ])
+    // Two rates on the rows: the header names none, as before.
+    expect(invoice.vat_rate).toBeNull()
+    expect(invoice.vat_amount).toBe(57.25)
+  })
 })
 
 describe('mapSalesInvoice: free-text rows', () => {

@@ -1140,6 +1140,11 @@ function openCreditText(open: number | undefined, currency: string | undefined):
   return `Öppet belopp i källsystemet vid importen: ${shown}.`
 }
 
+/** A provider's rate in percent; providers state both units (19 and 0.19). */
+function statedPercent(rate: number): number {
+  return rate > 1 ? rate : roundOre(rate * 100)
+}
+
 /**
  * One invoice_items row.
  *
@@ -1159,7 +1164,13 @@ function mapSalesInvoiceLine(
   isCreditNote: boolean,
 ): Record<string, unknown> {
   const lineTotal = roundOre(line.lineExtensionAmount.value)
-  const rate = line.taxPercent != null ? snapToSwedishRate(line.taxPercent) : invoiceRate
+  // A rate the line states is kept: a Swedish one snapped to its statutory
+  // figure, any other as stated, as mapSupplierInvoiceLine does. An OSS sale
+  // states the buyer's country's rate (19 % DE, 25.5 % FI), and snapping that
+  // to null stored the row as 0 % beside the VAT the source charged on it.
+  const rate = line.taxPercent != null
+    ? snapToSwedishRate(line.taxPercent) ?? statedPercent(line.taxPercent)
+    : invoiceRate
   const vatAmount = line.taxAmount?.value ?? lineVatFromPercent(lineTotal, rate ?? undefined)
   // A kreditfaktura reverses quantity, line total and VAT and keeps the unit
   // price and the rate positive: exactly what buildCreditNoteItem writes for a

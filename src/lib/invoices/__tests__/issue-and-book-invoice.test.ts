@@ -399,6 +399,25 @@ describe('issueAndBookInvoice', () => {
     expect(mockCreateInvoiceJournalEntry).not.toHaveBeenCalled()
   })
 
+  it('refuses an imported draft with a row at a foreign VAT rate, before anything is written', async () => {
+    // An imported OSS sale: the row keeps Fortnox's 19 % (DE).
+    const oss = makeDraft({
+      invoice_number: null,
+      currency: 'EUR',
+      exchange_rate: 11.5,
+      items: [
+        { id: 'item-1', line_type: 'product', description: 'Vara DE', quantity: 1, unit: 'st', unit_price: 100, line_total: 100, vat_rate: 19, vat_amount: 19 },
+      ],
+    })
+
+    const result = await issue(oss)
+
+    expect(result).toEqual({ ok: false, errorCode: 'INVOICE_BOOKING_FOREIGN_VAT_RATE', details: { vat_rate: 19 } })
+    expect(mockEnsureInvoiceNumber).not.toHaveBeenCalled()
+    expect(findCalls('invoices', 'update')).toEqual([])
+    expect(mockCreateInvoiceJournalEntry).not.toHaveBeenCalled()
+  })
+
   it('fails with INVOICE_CREATE_NUMBER_ASSIGN_FAILED when numbering fails', async () => {
     mockEnsureInvoiceNumber.mockRejectedValue(new Error('sequence exhausted'))
 
