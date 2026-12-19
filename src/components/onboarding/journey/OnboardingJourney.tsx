@@ -30,6 +30,7 @@ import { BOOKS_PATH } from '@/lib/onboarding/books-gate'
 import { useOnboardingNavigation } from '@/lib/hooks/use-onboarding-navigation'
 import { useOnboardingStepEvent } from '@/lib/hooks/use-onboarding-step-event'
 import {
+  fSkattOnCard,
   initJourney,
   journeyBack,
   journeyReducer,
@@ -689,6 +690,7 @@ export default function OnboardingJourney({
     if (lk.registration.fTax) facts.push({ text: 'F-skatt' })
     if (lk.registration.vat) facts.push({ text: t('journey_fact_vat') })
     if (lk.isCeased) facts.push({ text: t('journey_fact_ceased'), warn: true })
+    else if (lk.lacksTaxRegistrations) facts.push({ text: t('journey_fact_unregistered') })
     return facts
   }, [state.ticLookup, station, entity, t])
 
@@ -810,12 +812,12 @@ export default function OnboardingJourney({
               <>
                 <ul id="jny-suggest-list" role="listbox" aria-label={t('journey_suggest_label')} className="jny-suggest">
                   {suggestions.map((s, i) => {
-                    const sub = [
-                      companyLine({ legalEntityType: s.legalEntityType, orgNumber: s.orgNumber, city: s.city }),
-                      s.active ? null : t('journey_suggest_inactive'),
-                    ]
-                      .filter(Boolean)
-                      .join(' · ')
+                    const sub = companyLine({
+                      legalEntityType: s.legalEntityType,
+                      orgNumber: s.orgNumber,
+                      city: s.city,
+                      note: s.active ? null : t('journey_fact_unregistered'),
+                    })
                     return (
                       <li
                         key={s.orgNumber}
@@ -882,6 +884,7 @@ export default function OnboardingJourney({
                         legalEntityType: preview.result.legalEntityType,
                         orgNumber: preview.orgNumber,
                         city: preview.result.address?.city,
+                        note: preview.result.lacksTaxRegistrations ? t('journey_fact_unregistered') : null,
                       })}
                     </span>
                   </p>
@@ -1452,7 +1455,8 @@ export default function OnboardingJourney({
 
 /** Keep the answer just entered when returning to its question. */
 function preserveQuestionAnswers(previous: { journey: JourneyState; orgInput: string }, current: { journey: JourneyState; orgInput: string }) {
-  return { ...previous, journey: { ...previous.journey, settings: current.journey.settings, submitting: false } }
+  const { settings, fSkattFromRegister } = current.journey
+  return { ...previous, journey: { ...previous.journey, settings, fSkattFromRegister, submitting: false } }
 }
 
 /* ── small step components ─────────────────────────────────────── */
@@ -1748,9 +1752,8 @@ function DoneStep({
   }
   if (registeredOffice) rows.push([t('journey_card_seat'), registeredOffice])
   if (fyAnswer) rows.push([t('journey_card_fy'), fyAnswer])
-  if (s.f_skatt !== undefined) {
-    rows.push([t('journey_card_fskatt'), s.f_skatt ? t('journey_card_fskatt_yes') : t('journey_card_fskatt_pending')])
-  }
+  const fSkatt = fSkattOnCard(state)
+  if (fSkatt) rows.push([t('journey_card_fskatt'), t(`journey_card_fskatt_${fSkatt}`)])
   if (momsAnswer) rows.push([t('journey_card_vat'), momsAnswer])
   if (methodAnswer) rows.push([t('journey_card_method'), methodAnswer])
 
@@ -1758,8 +1761,9 @@ function DoneStep({
   if (s.is_first_fiscal_year && s.first_year_start && s.first_year_end) {
     notes.push(t('journey_note_first_year', { start: s.first_year_start, end: s.first_year_end }))
   }
-  if (s.f_skatt === false) notes.push(t('journey_note_fskatt'))
+  if (fSkatt === 'pending') notes.push(t('journey_note_fskatt'))
   if (state.ticLookup?.isCeased) notes.push(t('journey_note_ceased'))
+  else if (state.ticLookup?.lacksTaxRegistrations) notes.push(t('journey_note_unregistered'))
 
   const revealDelay = notes.length > 0 ? 1400 + notes.length * 260 : 1200
   const actions = (

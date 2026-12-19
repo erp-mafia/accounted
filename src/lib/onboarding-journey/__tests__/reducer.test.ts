@@ -1,5 +1,6 @@
 import { afterEach, describe, it, expect, vi } from 'vitest'
 import {
+  fSkattOnCard,
   initJourney,
   journeyBack,
   journeyReducer,
@@ -315,6 +316,79 @@ describe('journeyReducer: ceased company', () => {
     )
     expect(s.step).toBe('orgnr')
     expect(s.settings.org_number).toBeUndefined()
+  })
+})
+
+describe('journeyReducer: a company without F-skatt, moms and employer registration', () => {
+  it('is not stopped: moms is still asked, and F-skatt is a no, not an application to send', () => {
+    const s = run(
+      initJourney(),
+      { type: 'ORG_SUBMITTED', orgNumber: '556012-3456' },
+      {
+        type: 'LOOKUP_RESULT',
+        outcome: { status: 'found', result: lookup({ registration: { fTax: false, vat: false }, lacksTaxRegistrations: true }) },
+      },
+    )
+    expect(s.step).toBe('fy')
+    expect(fSkattOnCard(s)).toBe('no')
+    expect(journeyReducer(s, { type: 'FY_CALENDAR_CONFIRMED' }).step).toBe('momsyn')
+  })
+})
+
+describe('fSkattOnCard', () => {
+  const notYet = run(manualAbAtFy(), { type: 'BACK' }, { type: 'FSKATT_ANSWERED', fskatt: false })
+  const noFSkatt: JourneyAction = {
+    type: 'LOOKUP_RESULT',
+    outcome: { status: 'found', result: lookup({ registration: { fTax: false, vat: true } }) },
+  }
+
+  it('says nothing before F-skatt is known, yes when registered', () => {
+    expect(fSkattOnCard(initJourney())).toBeNull()
+    expect(fSkattOnCard(manualAbAtFy())).toBe('yes')
+    const found = run(
+      initJourney(),
+      { type: 'ORG_SUBMITTED', orgNumber: '556012-3456' },
+      { type: 'LOOKUP_RESULT', outcome: { status: 'found', result: lookup() } },
+    )
+    expect(fSkattOnCard(found)).toBe('yes')
+  })
+
+  it('has an application left for a person who answered "Inte än"', () => {
+    expect(fSkattOnCard(notYet)).toBe('pending')
+  })
+
+  it('still has it when the person went back past the question, which is then not asked again', () => {
+    const address = run(manualAbAtFy(), { type: 'BACK' }, { type: 'BACK' })
+    expect(address.step).toBe('address')
+    const s = run(
+      notYet,
+      { type: 'RESTORE', state: address },
+      { type: 'ADDRESS_SUBMITTED', addressLine1: 'Gatan 1', postalCode: '123 45', city: 'Lund' },
+    )
+    expect(s.step).toBe('fy')
+    expect(fSkattOnCard(s)).toBe('pending')
+  })
+
+  it('takes the register over an earlier "Inte än" for another number', () => {
+    const looked = run(
+      notYet,
+      { type: 'SUBMIT_FAILED', code: 'org_number_invalid' },
+      { type: 'ORG_SUBMITTED', orgNumber: '556012-3456' },
+      noFSkatt,
+    )
+    expect(fSkattOnCard(looked)).toBe('no')
+  })
+
+  it('keeps the register\'s no when the person goes back and the second lookup fails', () => {
+    const number = journeyReducer(initJourney(), { type: 'ORG_SUBMITTED', orgNumber: '556012-3456' })
+    const s = run(
+      number,
+      noFSkatt,
+      { type: 'RESTORE', state: number },
+      { type: 'ORG_SUBMITTED', orgNumber: '556012-3456' },
+      { type: 'LOOKUP_RESULT', outcome: { status: 'error' } },
+    )
+    expect(fSkattOnCard(s)).toBe('no')
   })
 })
 
@@ -937,6 +1011,18 @@ describe('registry hint after a TIC miss (SCB knew the org number)', () => {
     )
     expect(s.settings.f_skatt).toBe(true)
     expect(s.step).toBe('address')
+  })
+
+  it('takes a no from SCB as a fact: no F-skatt on the card, not an application to send', () => {
+    const s = run(
+      initJourney(),
+      { type: 'ORG_SUBMITTED', orgNumber: '802233-4455' },
+      {
+        type: 'LOOKUP_RESULT',
+        outcome: { status: 'not_found', registry: hint({ registration: { fTax: false, vat: null } }) },
+      },
+    )
+    expect(fSkattOnCard(s)).toBe('no')
   })
 
   it('stops on the planned form when SCB names one Accounted cannot create yet', () => {

@@ -246,6 +246,14 @@ describe('TIC company profile (fetchCompanyProfile service)', () => {
     expect(data.activityStatus).toBe('ceased')
   })
 
+  it('keeps the register\'s own state for a company that is inactive but not struck off', async () => {
+    mockSearch.mockResolvedValue({ ...mockDoc, isCeased: false, activityStatus: 'isNoLongerActive' })
+    mockKeptSupplementary()
+
+    const data = await fetchProfile('556036-0793')
+    expect(data.activityStatus).toBe('isNoLongerActive')
+  })
+
   it('keeps activityStatus when a stale isCeased disagrees with an active firm', async () => {
     mockSearch.mockResolvedValue({ ...mockDoc, isCeased: true, activityStatus: 'isActive' })
     mockKeptSupplementary()

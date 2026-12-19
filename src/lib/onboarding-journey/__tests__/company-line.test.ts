@@ -84,6 +84,12 @@ describe('companyLine', () => {
     expect(companyLine({})).toBe('')
   })
 
+  it('ends with what else the register says', () => {
+    const company = { legalEntityType: 'AB', orgNumber: AB, city: 'Lund' }
+    expect(companyLine({ ...company, note: 'Saknar registrering' })).toBe('Aktiebolag · 556036-0793 · Lund · Saknar registrering')
+    expect(companyLine({ ...company, note: null })).toBe('Aktiebolag · 556036-0793 · Lund')
+  })
+
   it('prints nothing for a value that is not a Swedish number', () => {
     expect(companyLine({ name: 'Björkdalen', orgNumber: 'SE802400000001' })).toBe('Björkdalen')
     expect(companyLine({ name: 'Björkdalen', orgNumber: '12345' })).toBe('Björkdalen')

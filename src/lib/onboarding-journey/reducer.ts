@@ -107,6 +107,8 @@ interface JourneySnapshot {
    */
   lookupNote: 'none' | 'error' | 'nomatch' | 'searcherror'
   addressAsked: boolean
+  /** F-skatt was read from a register, not answered by the user. */
+  fSkattFromRegister: boolean
   /** EF only: the verksamhetsnamn question was explicitly answered. */
   nameConfirmedForEf: boolean
   /**
@@ -186,6 +188,7 @@ function snapshotOf(s: JourneySnapshot): JourneySnapshot {
     lookupRan: s.lookupRan,
     lookupNote: s.lookupNote,
     addressAsked: s.addressAsked,
+    fSkattFromRegister: s.fSkattFromRegister,
     nameConfirmedForEf: s.nameConfirmedForEf,
     plannedForm: s.plannedForm,
   }
@@ -224,6 +227,7 @@ export function initJourney(init: JourneyInit = {}): JourneyState {
     lookupRan: false,
     lookupNote: 'none',
     addressAsked: false,
+    fSkattFromRegister: false,
     nameConfirmedForEf: false,
     plannedForm: null,
   }
@@ -327,6 +331,17 @@ function nextCompanyStep(state: JourneyState): JourneyStep {
   return 'fy'
 }
 
+/**
+ * F-skatt on the final card. "Inte än" is an application still to send; a
+ * register's no is only a no, since a dormant company has given its F-skatt
+ * up and a förening may never need one.
+ */
+export function fSkattOnCard(state: Pick<JourneyState, 'settings' | 'fSkattFromRegister'>): 'yes' | 'no' | 'pending' | null {
+  if (state.settings.f_skatt === undefined) return null
+  if (state.settings.f_skatt) return 'yes'
+  return state.fSkattFromRegister ? 'no' : 'pending'
+}
+
 /** After the fiscal-year station: skip the moms question only when the
  *  lookup POSITIVELY says the company is VAT registered. A negative or
  *  missing registration is always asked (never defaulted). */
@@ -379,6 +394,7 @@ function applyLookupFound(state: JourneyState, lookup: CompanyLookupResult): Jou
     settings,
     ticLookup: lookup,
     lookupRan: true,
+    fSkattFromRegister: true,
     lookupNote: 'none' as const,
     plannedForm: mapped ? null : plannedFormFor(lookup.legalEntityType),
   })
@@ -410,6 +426,7 @@ function applyRegistryHint(state: JourneyState, hint: RegistryHint): JourneyStat
     settings,
     lookupNote: 'none' as const,
     addressAsked: state.addressAsked || hasAddress,
+    ...(hint.registration.fTax === null ? {} : { fSkattFromRegister: true }),
     plannedForm: mapped ? null : plannedFormFor(hint.legalEntityType),
   })
   if (!settings.entity_type) return go(enriched, pickerStep(enriched))
@@ -418,15 +435,17 @@ function applyRegistryHint(state: JourneyState, hint: RegistryHint): JourneyStat
 
 export function journeyReducer(state: JourneyState, action: JourneyAction): JourneyState {
   switch (action.type) {
-    case 'RESTORE':
+    case 'RESTORE': {
+      const sameNumber = state.settings.org_number && state.settings.org_number === action.state.settings.org_number
       // Restoring a draft must never re-submit company creation or a lookup.
       return {
         ...action.state,
-        settings: state.settings.org_number && state.settings.org_number === action.state.settings.org_number
-          ? { ...action.state.settings, ...state.settings }
-          : action.state.settings,
+        settings: sameNumber ? { ...action.state.settings, ...state.settings } : action.state.settings,
+        // Follows the f_skatt it describes.
+        fSkattFromRegister: (sameNumber && state.settings.f_skatt !== undefined ? state : action.state).fSkattFromRegister,
         submitting: false, lookupPending: false, searchHits: [], serverError: null,
       }
+    }
     case 'DRAFT_SETTINGS':
       return { ...state, settings: { ...state.settings, ...action.settings } }
     case 'ORG_SUBMITTED': {
@@ -645,6 +664,7 @@ export function journeyReducer(state: JourneyState, action: JourneyAction): Jour
     case 'FSKATT_ANSWERED': {
       const patched = stay(state, {
         settings: { ...state.settings, f_skatt: action.fskatt },
+        fSkattFromRegister: false,
       })
       return go(patched, nextCompanyStep(patched))
     }
