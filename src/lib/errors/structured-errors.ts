@@ -7164,6 +7164,17 @@ const OPENING_BALANCE_IMPORT: Record<string, StructuredErrorEntry> = {
     message_sv: 'Räkenskapsperioden har redan ingående balanser.',
     message_en: 'Fiscal period already has opening balances set.',
   },
+  OB_LEAVES_ACCOUNTS_OUT: {
+    httpStatus: 409,
+    message_sv:
+      'Räkenskapsåret öppnar med saldon på konton som verifikationen inte har med, så den kan inte vara årets ingående balans. Bokför en händelse på årets första dag som en vanlig verifikation.',
+    message_en:
+      'The fiscal year opens on balances on accounts the voucher does not name, so it cannot be the opening balance of the year. Book an event on the first day as an ordinary voucher.',
+    remediation: {
+      description:
+        'Stage the voucher again without is_opening_balance when it is an event on the first day of the year. The balances of the year before carry over by themselves. When it is the whole opening balance from another system, set it with gnubok_set_opening_balances_manual.',
+    },
+  },
   OB_TOO_FEW_LINES: {
     httpStatus: 400,
     message_sv: 'Minst två rader med belopp krävs.',
