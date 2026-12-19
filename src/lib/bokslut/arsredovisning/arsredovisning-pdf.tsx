@@ -5,6 +5,7 @@ import { formatPdfKronor } from './pdf-format'
 import { FlerarsoversiktPdfTable } from './flerarsoversikt-pdf'
 import { pdfTextDeep } from '@/lib/pdf/number-text'
 import { formatOrgNumberDisplay } from '@/lib/invariants/org-number'
+import { writesArsredovisningUnderEfl } from '@/lib/company/entity-type'
 import { EquitySpecificationTable } from './equity-specification-pdf'
 import {
   type ArsredovisningPdfMode,
@@ -195,7 +196,7 @@ export function ArsredovisningPDF({
   // An ekonomisk förening adopts the statements at its ordinarie
   // föreningsstämma (EFL 6 kap. 9-10 §§), owns no share capital and must add
   // the ÅRL 6 kap. 3 § member disclosures to förvaltningsberättelsen.
-  const isForening = data.company.entity_type === 'ekonomisk_forening'
+  const isForening = writesArsredovisningUnderEfl(data.company.entity_type)
   const meeting = isForening ? 'föreningsstämman' : 'årsstämman'
   const meetingNoun = isForening ? 'föreningsstämma' : 'årsstämma'
   const entityNoun = isForening ? 'föreningens' : 'bolagets'

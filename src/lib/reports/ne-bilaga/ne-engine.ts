@@ -5,6 +5,7 @@ import { isAccountNumber } from '@/lib/invariants/account-number'
 import { formatCurrency } from '@/lib/utils'
 import { roundOre, truncateToWholeKronor } from '@/lib/money'
 import { companyIdentityFrom } from '@/lib/company/org-number'
+import { filesIncomeReturn, isEntityType } from '@/lib/company/entity-type'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { revenueMomskodIsMomsfri } from '@/lib/reports/vat-revenue-accounts'
 import {
@@ -455,7 +456,7 @@ export async function generateNEDeclaration(
 
   const { orgNumber, entityType } = await companyIdentityFrom(supabase, companyId, settings)
 
-  if (entityType !== 'enskild_firma') {
+  if (!isEntityType(entityType) || filesIncomeReturn(entityType) !== 'NE') {
     throw new Error('NE declaration is only for enskild firma (sole proprietorship)')
   }
 

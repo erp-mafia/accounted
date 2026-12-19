@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { booksCurrentTax, resolveCompanyEntityType } from '@/lib/company/entity-type'
+import { booksCurrentTax, isEntityType, resolveCompanyEntityType } from '@/lib/company/entity-type'
 import { fiscalPeriodForBooking } from '@/lib/bookkeeping/booking-period'
 import { CREATE_FISCAL_YEAR_SV, EXTEND_FIRST_FISCAL_YEAR_SV } from '@/lib/errors/missing-fiscal-year'
 import { getEarliestFiscalPeriodStart } from '@/lib/core/bookkeeping/period-service'
@@ -11,7 +11,7 @@ import {
   resolveSkattekontoAccount,
   type SkattekontoLedgerAccount,
 } from '@/lib/skatteverket/skattekonto-account'
-import { assertSkattekontoInBooks } from '@/lib/company/skattekonto-in-books'
+import { assertSkattekontoInBooks, skattekontoMayStayOutsideBooks } from '@/lib/company/skattekonto-in-books'
 import { KRONOFOGDEN_ROW_REFUSAL, isKronofogdenOnlyRow } from '@/lib/skatteverket/skattekonto-open-rows'
 import { resolvePrimaryBankAccount } from '@/lib/bookkeeping/settlement-account'
 import { createLogger } from '@/lib/logger'
@@ -645,7 +645,9 @@ type RuleMatchOutcome =
  */
 function ruleAppliesToForm(companyType: SkattekontoRuleRow['company_type'], entityType: EntityType): boolean {
   if (companyType === 'all' || companyType === entityType) return true
-  return companyType === 'aktiebolag' && booksCurrentTax(entityType)
+  return (
+    isEntityType(companyType) && booksCurrentTax(companyType) && isEntityType(entityType) && booksCurrentTax(entityType)
+  )
 }
 
 function matchSkattekontoRule(
@@ -675,19 +677,23 @@ function matchSkattekontoRule(
 
     if (!patterns.some(p => normalized.includes(p))) continue
 
+    // An enskild firma shares the owner's skattekonto, which also carries
+    // the owner's private taxes (skattekontoMayStayOutsideBooks says so).
+    const sharesOwnersSkattekonto = isEntityType(entityType) && skattekontoMayStayOutsideBooks(entityType)
+
     // Employer gate: the rule matched, but for a non-employer EF the safe
     // outcome is NO counter account (manual review or ignore), never 2710.
     // An AB, and an employer-registered EF, keep the rule's account.
     if (
       rule.requires_employer &&
-      entityType === 'enskild_firma' &&
+      sharesOwnersSkattekonto &&
       !employerRegistered
     ) {
       return { kind: 'employer_gated' }
     }
 
     const account =
-      entityType === 'enskild_firma' && rule.counter_account_ef
+      sharesOwnersSkattekonto && rule.counter_account_ef
         ? rule.counter_account_ef
         : rule.counter_account
 

@@ -226,7 +226,7 @@ function FocusedReportInner({
       : null
   const accountFilter = searchParams.get('account')
 
-  const isEnskildFirma = company?.entity_type === 'enskild_firma'
+  const isEnskildFirma = isEntityType(company?.entity_type) && filesIncomeReturn(company.entity_type) === 'NE'
   const filesInk2 = isEntityType(company?.entity_type) && usesInk2(company.entity_type)
   const filesInk3 = isEntityType(company?.entity_type) && filesIncomeReturn(company.entity_type) === 'INK3'
 

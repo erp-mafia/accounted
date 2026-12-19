@@ -22,6 +22,7 @@ import {
 } from '@/components/settings/SettingsRows'
 import { SettingsSaveBar } from '@/components/settings/SettingsFormWrapper'
 import type { FiscalPeriod } from '@/types'
+import { fiscalYearLockedToCalendar, isEntityType } from '@/lib/company/entity-type'
 import { getErrorMessage as getUserErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 
 function formatSwedishDate(dateStr: string): string {
@@ -55,7 +56,7 @@ export function FiscalPeriodEditor() {
   const [endDate, setEndDate] = useState('')
   const [isSaving, setIsSaving] = useState(false)
 
-  const isEF = company?.entity_type === 'enskild_firma'
+  const isEF = isEntityType(company?.entity_type) && fiscalYearLockedToCalendar(company.entity_type)
   const canEdit = role === 'owner' || role === 'admin'
 
   // Periods come from the session cache (lib/reference-data). The editor

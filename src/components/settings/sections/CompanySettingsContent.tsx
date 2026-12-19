@@ -25,6 +25,7 @@ import {
 } from '@/lib/company/registered-office-warning'
 import { WRONG_COMPANY_HASH } from '@/lib/company/wrong-company-route'
 import type { CompanySettings } from '@/types'
+import { isEntityType, keepsShareRegister } from '@/lib/company/entity-type'
 
 export function CompanySettingsContent() {
   const router = useRouter()
@@ -149,7 +150,7 @@ export function CompanySettingsContent() {
               : null
           }
         />
-        {settings.entity_type === 'aktiebolag' && (
+        {isEntityType(settings.entity_type) && keepsShareRegister(settings.entity_type) && (
           <ShareCapitalForm
             settings={{ aktiekapital: settings.aktiekapital, antal_aktier: settings.antal_aktier }}
           />
