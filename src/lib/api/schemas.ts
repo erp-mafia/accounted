@@ -7295,6 +7295,7 @@ export const BANK_FILE_FORMAT_IDS = [
   'pleo',
   'generic_csv',
   'camt053',
+  'bokio',
 ] as const satisfies readonly BankFileFormatId[]
 
 /**
