@@ -1,0 +1,78 @@
+name: Docs site
+
+# Every night: does docs.accounted.se show the text the app serves? The site
+# reads every page from app.accounted.se/docs/source and refreshes hourly. When
+# that refresh breaks it keeps showing the last good page, so nothing looks
+# wrong while it falls behind. scripts/check-docs-site.mjs compares them page
+# by page, and gives a page that lags 70 minutes to catch up.
+#
+# A run that fails opens an issue naming the pages, or rewrites the one that is
+# open, and the next green run closes it. Both sides are public, so the job
+# reads no secret.
+
+on:
+  schedule:
+    - cron: '23 3 * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: docs-site-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Docs site shows today's text
+    if: github.repository == 'erp-mafia/accounted' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    # 70 minutes of waiting at most, and the reading around it.
+    timeout-minutes: 90
+    permissions:
+      contents: read # the check script
+      issues: write # the issue a failed run opens
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      ISSUE_TITLE: docs.accounted.se is behind the API docs
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Compare every page
+        run: |
+          set -euo pipefail
+          node scripts/check-docs-site.mjs 2>&1 | tee report.txt
+
+      - name: Close the issue now that a run is green
+        if: success()
+        continue-on-error: true
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          open=$(gh api "repos/$GH_REPO/issues?state=open&creator=github-actions%5Bbot%5D&per_page=100" --jq 'map(select(.title == env.ISSUE_TITLE)) | .[0].number // empty')
+          if [ -n "$open" ]; then
+            gh issue close "$open" --comment "Every page is up to date again: $RUN_URL"
+          fi
+
+      - name: Open or update the issue when the check failed
+        if: failure()
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          {
+            echo "The nightly check found pages on docs.accounted.se that do not show the text the app serves: $RUN_URL"
+            echo
+            echo '```'
+            tail -n 100 report.txt 2>/dev/null || echo "The check did not start."
+            echo '```'
+            echo
+            echo "The site refreshes hourly from https://app.accounted.se/docs/source/index.json and keeps the last good page when that fails, so look at the website's logs first. Look again by hand with \`node scripts/check-docs-site.mjs --once\`. The next green run closes this issue."
+          } > body.md
+          open=$(gh api "repos/$GH_REPO/issues?state=open&creator=github-actions%5Bbot%5D&per_page=100" --jq 'map(select(.title == env.ISSUE_TITLE)) | .[0].number // empty')
+          if [ -n "$open" ]; then
+            gh issue edit "$open" --body-file body.md
+          else
+            gh issue create --title "$ISSUE_TITLE" --body-file body.md
+          fi
