@@ -240,11 +240,16 @@ export async function requestArsredovisningSignatures(
   const pairs = pairSigners(checked.slots, input.signers)
   if (!Array.isArray(pairs)) return pairs
 
+  // The signers are checked before an expired request is cancelled or the
+  // copy archived: a refused signer leaves both as they were. The preview
+  // checks them on the caller's client, the real call as createSigningRequest
+  // does.
+  const signers = await checkSigners(dryRun ? ctx.supabase : createServiceClient(), ctx.companyId, requestInput(input, '', pairs, checked).signers, { samePersonMaySignTwice: true })
+  if (!signers.ok) return signers
+
   if (dryRun) {
     // The e-signing copy does not exist before the real call: the preview
-    // checks the signers on the caller's client and answers the slots they fill.
-    const signers = await checkSigners(ctx.supabase, ctx.companyId, requestInput(input, '', pairs, checked).signers, { samePersonMaySignTwice: true })
-    if (!signers.ok) return signers
+    // answers the slots the signers fill.
     return {
       ok: true,
       dryRun: true,

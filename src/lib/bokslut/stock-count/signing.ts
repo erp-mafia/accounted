@@ -5,7 +5,7 @@ import { stockholmWallTimeToUtc, todayIsoStockholm } from '@/lib/dates/iso'
 import { createLogger } from '@/lib/logger'
 import { dbError } from '@/lib/errors/db-error'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
-import { createSigningRequest, signingStartRefusal, type CreatedSigningRequest } from '@/lib/signing/requests'
+import { checkSigners, createSigningRequest, signingStartRefusal, type CreatedSigningRequest } from '@/lib/signing/requests'
 import { createServiceClient } from '@/lib/supabase/server'
 import { StockCountError, stockCountErrorFromDb } from './errors'
 import {
@@ -165,6 +165,12 @@ export async function requestStockCountBankIdSignature(
   const rows = await loadStockCountRows(ctx.supabase, ctx.companyId, id)
   assertSignable(record, rows.length)
 
+  // The signer is checked before the list is archived: a refused signer
+  // leaves no archived PDF behind.
+  const signers = [{ name: input.signerName.trim(), email: input.email ?? null, roleLabel: null, userId: ctx.userId }]
+  const checked = await checkSigners(createServiceClient(), ctx.companyId, signers)
+  if (!checked.ok) return checked
+
   const view = buildStockCountView(record, rows)
   const pdf = await renderStockCountPdfFor(ctx.supabase, ctx.companyId, view)
   const { stockCountPdfFilename } = await import('./pdf')
@@ -181,7 +187,7 @@ export async function requestStockCountBankIdSignature(
     message: null,
     sendEmail: Boolean(input.email),
     createdVia: 'app',
-    signers: [{ name: input.signerName.trim(), email: input.email ?? null, roleLabel: null, userId: ctx.userId }],
+    signers,
   })
   if (!outcome.ok || outcome.dryRun) return outcome
 
