@@ -1003,6 +1003,9 @@ async function commitCategorizeTransaction(
     const attachParams = {
       transaction_id: txId,
       document_id: params.document_id,
+      // Staged with copy: a document another row or verifikat holds by now
+      // stays there, and this row is booked on a copy of it.
+      ...(params.copy != null ? { copy: params.copy } : {}),
       ...(params.mismatch_reason != null ? { mismatch_reason: params.mismatch_reason } : {}),
     }
     const attachInput = transactionsAttachDocument.input.safeParse(attachParams)
@@ -1042,6 +1045,7 @@ async function commitCategorizeTransaction(
       document_id: pin.data?.document_id ?? attachInput.data.document_id,
       previous_document_id: pin.data?.previous_document_id ?? null,
       moved_from_transaction_ids: pin.data?.moved_from_transaction_ids ?? [],
+      ...(pin.data?.copy_of_document_id ? { copy_of_document_id: pin.data.copy_of_document_id } : {}),
     }
   }
 

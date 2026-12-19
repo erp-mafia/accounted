@@ -5,9 +5,12 @@
  * document (BFL 5 kap 6-7 §§). The account the agent chose (account_override)
  * is the one booked. A row booked between staging and approval gets no
  * pin. A document that is another verifikat's underlag is refused at
- * staging, before anything waits for approval.
+ * staging, before anything waits for approval. With copy: true each row is
+ * booked on its own copy of one document, in whichever order they are approved.
  *
- * What is not real: the HTTP hop to PostgREST (tests/pg/postgrest-over-pg.ts).
+ * What is not real: the HTTP hop to PostgREST (tests/pg/postgrest-over-pg.ts),
+ * and the storage a copy's bytes are read from and written to: the copy's row
+ * is inserted here, its links and triggers are real.
  */
 import { randomUUID } from 'node:crypto'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -53,6 +56,20 @@ vi.mock('@/lib/supabase/server', async (importOriginal) => {
     },
   }
 })
+
+vi.mock('@/lib/documents/link-document', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/documents/link-document')>()),
+  archiveDocumentCopy: async (_supabase: unknown, _companyId: string, _userId: string, documentId: string) => {
+    const { rows } = await getPool().query(
+      `INSERT INTO public.document_attachments (id, user_id, company_id, storage_path, file_name, sha256_hash)
+       SELECT $2::uuid, user_id, company_id, 'test/' || $2 || '.pdf', file_name, sha256_hash
+         FROM public.document_attachments WHERE id = $1
+       RETURNING id::text, journal_entry_id::text`,
+      [documentId, randomUUID()],
+    )
+    return rows[0] ?? null
+  },
+}))
 
 const DATE = '2026-03-10'
 
@@ -186,6 +203,36 @@ describe('gnubok_categorize_transaction with document_id', () => {
     expect(row).toEqual({ document_id: null, journal_entry_id: elsewhere })
     const { rows: [document] } = await getPool().query(`SELECT journal_entry_id FROM public.document_attachments WHERE id = $1`, [s.doc])
     expect(document).toEqual({ journal_entry_id: null })
+  })
+
+  it('books two charges of one invoice, each on its own copy, in either order', async () => {
+    const s = await seed()
+    const { rows: [{ cash }] } = await getPool().query(`SELECT cash_account_id::text AS cash FROM public.transactions WHERE id = $1`, [s.tx])
+    const second = await insertTransaction({ companyId: s.companyId, userId: s.userId, amount: -125, date: DATE, description: 'CLOUDHOST DEL 2', cashAccountId: cash })
+    // Two real charges of the same amount on the same day: the user has confirmed them.
+    const args = { document_id: s.doc, copy: true, allow_duplicate: true, account_override: '6540', vat_treatment: 'standard_25' }
+    const first = await stage(s, args)
+    const other = await stage(s, { ...args, transaction_id: second })
+    if (!first.operation_id || !other.operation_id) throw new Error(`nothing staged: ${JSON.stringify([first, other]).slice(0, 800)}`)
+
+    // The one staged last is approved first.
+    expect((await approve(s, other.operation_id)).status).toBe('committed')
+    expect((await approve(s, first.operation_id)).status).toBe('committed')
+
+    const { rows } = await getPool().query<{ id: string; document_id: string; row_entry: string; document_entry: string; sha: string }>(
+      `SELECT t.id::text, t.document_id::text, t.journal_entry_id::text AS row_entry,
+              d.journal_entry_id::text AS document_entry, d.sha256_hash AS sha
+         FROM public.transactions t JOIN public.document_attachments d ON d.id = t.document_id
+        WHERE t.company_id = $1`,
+      [s.companyId],
+    )
+    expect(rows).toHaveLength(2)
+    // Each verifikat has an underlag of its own, with the same bytes.
+    for (const row of rows) expect(row.document_entry).toBe(row.row_entry)
+    expect(new Set(rows.map((row) => row.row_entry)).size).toBe(2)
+    expect(new Set(rows.map((row) => row.sha)).size).toBe(1)
+    expect(rows.find((row) => row.id === second)!.document_id).toBe(s.doc)
+    expect(rows.find((row) => row.id === s.tx)!.document_id).not.toBe(s.doc)
   })
 
   it('refuses at staging a document that is already another verifikat\'s underlag', async () => {
