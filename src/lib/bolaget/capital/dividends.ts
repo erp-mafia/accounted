@@ -42,6 +42,8 @@ import { generateTrialBalance } from '@/lib/reports/trial-balance'
 import { fetchEntryLines } from '@/lib/bookkeeping/entry-lines'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { roundOre, sumOre } from '@/lib/money'
+import { chunk } from '@/lib/utils'
+import { ID_READ_CHUNK } from '@/lib/supabase/read-in-slices'
 import { normalizeOrgNumber } from '@/lib/invariants/org-number'
 import type { OperationContext, OperationOutcome, OperationWarning } from '@/lib/operations/types'
 import { checkPartyRef, ensureRegisterParty, loadRegisterParties, loadRegisterPeople, matchRegisterPerson, PartyRefError, type PartyRef } from '../people'
@@ -695,6 +697,7 @@ interface PayoutLine {
   journal_entry_id: string
   account_number: string
   debit_amount: number | string
+  credit_amount: number | string
   journal_entries: { id: string; voucher_series: string | null; voucher_number: number | null; entry_date: string; description: string | null }
 }
 
@@ -711,7 +714,7 @@ async function payoutLines(
   return fetchEntryLines<PayoutLine>({
     supabase,
     entryColumns: 'id, voucher_series, voucher_number, entry_date, description',
-    lineColumns: 'journal_entry_id, account_number, debit_amount',
+    lineColumns: 'journal_entry_id, account_number, debit_amount, credit_amount',
     filterEntries: (q) => {
       const base = q.eq('company_id', companyId).eq('status', 'posted').neq('source_type', 'storno')
       return 'entryId' in filter ? base.eq('id', filter.entryId) : base.gte('entry_date', filter.from).lte('entry_date', filter.to)
@@ -765,12 +768,97 @@ function isEntryTakenError(error: { code?: string; message?: string } | null): b
   return error?.code === '23505'
 }
 
-/** Posted 2898 payouts between two days that no dividend in the register names yet, one per verifikat. */
+/** A verifikat that nets a credit on 2898, with that net credit: it undoes a payout when its lines mirror the payout's. */
+interface PayoutUndo {
+  journal_entry_id: string
+  entry_date: string
+  amount: number
+}
+
+type EntryLine = { journal_entry_id: string; account_number: string; debit_amount: number | string; credit_amount: number | string }
+
+/** Each account's net (debet less kredit) on a verifikat, accounts that net to zero left out. */
+function netByAccount(lines: readonly EntryLine[]): Map<string, number> {
+  const net = new Map<string, number>()
+  for (const line of lines) net.set(line.account_number, roundOre((net.get(line.account_number) ?? 0) + Number(line.debit_amount) - Number(line.credit_amount)))
+  for (const [account, amount] of net) if (amount === 0) net.delete(account)
+  return net
+}
+
+/** Whether one verifikat books exactly the other with debet and kredit swapped. */
+function mirrors(a: ReadonlyMap<string, number>, b: ReadonlyMap<string, number>): boolean {
+  return a.size > 0 && a.size === b.size && [...a].every(([account, amount]) => b.has(account) && roundOre(amount + (b.get(account) ?? 0)) === 0)
+}
+
+/** Every line of these verifikat, read in slices of ID_READ_CHUNK ids: the entry filter puts the ids in the request URL. */
+async function entryLinesOf(supabase: SupabaseClient, companyId: string, entryIds: readonly string[]): Promise<EntryLine[]> {
+  const lines: EntryLine[] = []
+  for (const ids of chunk([...entryIds], ID_READ_CHUNK)) {
+    lines.push(
+      ...(await fetchEntryLines<EntryLine>({
+        supabase,
+        lineColumns: 'journal_entry_id, account_number, debit_amount, credit_amount',
+        filterEntries: (q) => q.eq('company_id', companyId).in('id', ids),
+      })),
+    )
+  }
+  return lines
+}
+
+/**
+ * The verifikat of these payouts that a posted verifikat dated on or after
+ * them undoes line for line (the same accounts and amounts with debet and
+ * kredit swapped), and the undoing verifikat themselves. An annulment
+ * imported by SIE from another program ("Annullering av V77") looks like
+ * that: no storno links the two, so both stay posted, yet the payout never
+ * reached anyone. Each undoing verifikat takes one payout, the closest
+ * before it. A verifikat that credits 2898 but books anything else (a
+ * decision D 2098 / K 2898 of the same amount) undoes nothing. Payout and
+ * undo are paired by their net on 2898, so a verifikat that books 2898 on
+ * more than one line still pairs; the lines are read only when such a pair
+ * exists.
+ */
+async function undonePayouts(
+  supabase: SupabaseClient,
+  companyId: string,
+  payouts: readonly LedgerPayout[],
+  net2898: ReadonlyMap<string, number>,
+  undos: readonly PayoutUndo[],
+): Promise<Set<string>> {
+  const pairs = (u: PayoutUndo) =>
+    payouts.filter((p) => net2898.get(p.journal_entry_id) === u.amount && p.entry_date <= u.entry_date)
+  const involved = new Set(undos.flatMap((u) => pairs(u).map((p) => [p.journal_entry_id, u.journal_entry_id])).flat())
+  if (involved.size === 0) return new Set()
+  const byEntry = new Map<string, EntryLine[]>()
+  for (const line of await entryLinesOf(supabase, companyId, [...involved])) byEntry.set(line.journal_entry_id, [...(byEntry.get(line.journal_entry_id) ?? []), line])
+  const net = new Map([...byEntry].map(([id, entryLines]) => [id, netByAccount(entryLines)]))
+  const undone = new Set<string>()
+  for (const u of [...undos].sort((a, b) => a.entry_date.localeCompare(b.entry_date))) {
+    const undoNet = net.get(u.journal_entry_id)
+    if (!undoNet) continue
+    const payout = pairs(u)
+      .filter((p) => !undone.has(p.journal_entry_id) && mirrors(net.get(p.journal_entry_id) ?? new Map(), undoNet))
+      .at(-1)
+    if (!payout) continue
+    undone.add(payout.journal_entry_id)
+    // An undo that also debits 2898 on a line of its own is no payout either.
+    undone.add(u.journal_entry_id)
+  }
+  return undone
+}
+
+/**
+ * Posted 2898 payouts between two days that no dividend in the register
+ * names yet, one per verifikat, less a payout undone line for line in the
+ * same days (undonePayouts). Linked payouts take part in the matching, so
+ * an undo that takes a linked payout hides no other one.
+ */
 async function unlinkedPayouts(supabase: SupabaseClient, companyId: string, from: string, to: string): Promise<LedgerPayout[]> {
   const [lines, taken] = await Promise.all([payoutLines(supabase, companyId, { from, to }), linkedEntryIds(supabase, companyId)])
   const byEntry = new Map<string, LedgerPayout>()
+  // Each verifikat's net on 2898 (debet less kredit): what a payout and its undo are paired by.
+  const net2898 = new Map<string, number>()
   for (const line of lines) {
-    if (taken.has(line.journal_entry_id)) continue
     const entry = line.journal_entries
     const current = byEntry.get(line.journal_entry_id) ?? {
       journal_entry_id: line.journal_entry_id,
@@ -782,8 +870,17 @@ async function unlinkedPayouts(supabase: SupabaseClient, companyId: string, from
     }
     current.amount = roundOre(current.amount + Number(line.debit_amount))
     byEntry.set(line.journal_entry_id, current)
+    const lineNet = Number(line.debit_amount) - (Number(line.credit_amount) || 0)
+    net2898.set(line.journal_entry_id, roundOre((net2898.get(line.journal_entry_id) ?? 0) + lineNet))
   }
-  return [...byEntry.values()].filter((p) => p.amount > 0).sort((a, b) => a.entry_date.localeCompare(b.entry_date))
+  const entries = [...byEntry.values()].sort((a, b) => a.entry_date.localeCompare(b.entry_date))
+  const payouts = entries.filter((e) => e.amount > 0)
+  // A verifikat a dividend names is its decision, never an undo.
+  const undos = entries
+    .filter((e) => (net2898.get(e.journal_entry_id) ?? 0) < 0 && !taken.has(e.journal_entry_id))
+    .map((e) => ({ journal_entry_id: e.journal_entry_id, entry_date: e.entry_date, amount: roundOre(-(net2898.get(e.journal_entry_id) ?? 0)) }))
+  const undone = await undonePayouts(supabase, companyId, payouts, net2898, undos)
+  return payouts.filter((p) => !taken.has(p.journal_entry_id) && !undone.has(p.journal_entry_id))
 }
 
 /** The eget kapital accounts a dividend is taken from (DIVIDEND_SOURCE_ACCOUNTS). */

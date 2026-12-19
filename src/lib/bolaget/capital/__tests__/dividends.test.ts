@@ -467,6 +467,97 @@ describe('listLedgerDividendPayouts', () => {
     const payouts = await listLedgerDividendPayouts(ctx.supabase, COMPANY, 2026)
     expect(payouts.map((p) => [p.journal_entry_id, p.amount])).toEqual([['je-free', 50_000]])
   })
+
+  describe('a payout undone line for line by a later verifikat (an annulment imported by SIE: both posted, no storno links them)', () => {
+    /** A 2898 line as the year's read returns it. */
+    const line2898 = (id: string, debit: number, credit: number, date: string, voucher_number = 1) => ({
+      journal_entry_id: id,
+      account_number: '2898',
+      debit_amount: String(debit),
+      credit_amount: String(credit),
+      journal_entries: { id, voucher_series: 'V', voucher_number, entry_date: date, description: '' },
+    })
+    /** Every line of a verifikat, as the read of the payouts and their undos returns it. */
+    const lines = (id: string, rows: Array<[string, number, number]>) =>
+      rows.map(([account_number, debit_amount, credit_amount]) => ({ journal_entry_id: id, account_number, debit_amount, credit_amount }))
+    const payout = (id: string, amount: number) => lines(id, [['2898', amount, 0], ['1932', 0, amount]])
+    const annulment = (id: string, amount: number) => lines(id, [['1932', amount, 0], ['2898', 0, amount]])
+
+    beforeEach(() => {
+      mock.setTable('dividends', { data: [] })
+    })
+
+    it('leaves out the payout the annulment undoes, and keeps the others', async () => {
+      vi.mocked(fetchEntryLines)
+        .mockResolvedValueOnce([line2898('je-v77', 15_000, 0, '2026-03-02', 77), line2898('je-v110', 0, 15_000, '2026-03-02', 110), line2898('je-v80', 20_000, 0, '2026-03-05', 80)] as never)
+        .mockResolvedValueOnce([...payout('je-v77', 15_000), ...annulment('je-v110', 15_000)] as never)
+      const payouts = await listLedgerDividendPayouts(ctx.supabase, COMPANY, 2026)
+      expect(payouts.map((p) => [p.voucher, p.amount])).toEqual([['V80', 20_000]])
+    })
+
+    it('a decision of the same amount on the same day undoes nothing: it books 2098, not the bank the payout credited', async () => {
+      vi.mocked(fetchEntryLines)
+        .mockResolvedValueOnce([line2898('je-pay', 15_000, 0, '2026-03-02'), line2898('je-decision', 0, 15_000, '2026-03-02')] as never)
+        .mockResolvedValueOnce([...payout('je-pay', 15_000), ...lines('je-decision', [['2098', 15_000, 0], ['2898', 0, 15_000]])] as never)
+      const payouts = await listLedgerDividendPayouts(ctx.supabase, COMPANY, 2026)
+      expect(payouts.map((p) => p.journal_entry_id)).toEqual(['je-pay'])
+    })
+
+    it('one annulment undoes one payout, the closest before it: a second payout of the same amount stays', async () => {
+      vi.mocked(fetchEntryLines)
+        .mockResolvedValueOnce([line2898('je-first', 15_000, 0, '2026-03-01'), line2898('je-second', 15_000, 0, '2026-03-10'), line2898('je-annul', 0, 15_000, '2026-03-10')] as never)
+        .mockResolvedValueOnce([...payout('je-first', 15_000), ...payout('je-second', 15_000), ...annulment('je-annul', 15_000)] as never)
+      const payouts = await listLedgerDividendPayouts(ctx.supabase, COMPANY, 2026)
+      expect(payouts.map((p) => p.journal_entry_id)).toEqual(['je-first'])
+    })
+
+    it('a verifikat crediting 2898 before the payout undoes nothing, and no lines are read for it', async () => {
+      vi.mocked(fetchEntryLines).mockResolvedValueOnce([line2898('je-annul', 0, 15_000, '2026-02-28'), line2898('je-pay', 15_000, 0, '2026-03-01')] as never)
+      const payouts = await listLedgerDividendPayouts(ctx.supabase, COMPANY, 2026)
+      expect(payouts.map((p) => p.journal_entry_id)).toEqual(['je-pay'])
+      expect(fetchEntryLines).toHaveBeenCalledTimes(1)
+    })
+
+    it('pairs by the net on 2898: a payout booked on two 2898 lines is undone, and so is an undo that reverses it row for row', async () => {
+      // D 2898 16 000, K 2898 1 000, K 1932 15 000: nets 15 000 on 2898, as an SIE import keeps the rows.
+      const split = (id: string, date: string) => [line2898(id, 16_000, 0, date), line2898(id, 0, 1_000, date)]
+      const splitLines = (id: string) => lines(id, [['2898', 16_000, 0], ['2898', 0, 1_000], ['1932', 0, 15_000]])
+      vi.mocked(fetchEntryLines)
+        .mockResolvedValueOnce([...split('je-pay', '2026-03-02'), line2898('je-annul', 0, 15_000, '2026-03-02')] as never)
+        .mockResolvedValueOnce([...splitLines('je-pay'), ...annulment('je-annul', 15_000)] as never)
+      expect(await listLedgerDividendPayouts(ctx.supabase, COMPANY, 2026)).toEqual([])
+
+      // The annulment reverses each row, so it debits 2898 too: it is no payout of 1 000 kr either.
+      vi.mocked(fetchEntryLines)
+        .mockResolvedValueOnce([...split('je-pay', '2026-03-02'), line2898('je-annul', 1_000, 0, '2026-03-02'), line2898('je-annul', 0, 16_000, '2026-03-02')] as never)
+        .mockResolvedValueOnce([...splitLines('je-pay'), ...lines('je-annul', [['2898', 0, 16_000], ['2898', 1_000, 0], ['1932', 15_000, 0]])] as never)
+      expect(await listLedgerDividendPayouts(ctx.supabase, COMPANY, 2026)).toEqual([])
+    })
+
+    it('reads the lines of many payouts in slices of at most 100 verifikat, and matches across the slices', async () => {
+      const many = Array.from({ length: 120 }, (_, i) => `je-${String(i).padStart(3, '0')}`)
+      const sliceSizes: number[] = []
+      vi.mocked(fetchEntryLines).mockImplementation((async (args: { entryColumns?: string; filterEntries: (q: unknown) => unknown }) => {
+        if (String(args.entryColumns).includes('voucher_series')) return [...many.map((id) => line2898(id, 15_000, 0, '2026-03-01')), line2898('je-annul', 0, 15_000, '2026-03-10')]
+        let ids: string[] = []
+        const query: Record<string, (column: string, value: unknown) => unknown> = {}
+        for (const method of ['eq', 'in']) {
+          query[method] = (column, value) => {
+            if (method === 'in' && column === 'id') ids = value as string[]
+            return query
+          }
+        }
+        args.filterEntries(query)
+        sliceSizes.push(ids.length)
+        return ids.flatMap((id) => (id === 'je-annul' ? annulment(id, 15_000) : payout(id, 15_000)))
+      }) as never)
+      const payouts = await listLedgerDividendPayouts(ctx.supabase, COMPANY, 2026)
+      expect(sliceSizes).toEqual([100, 21])
+      // The annulment takes one payout: the last of those on the closest day before it.
+      expect(payouts).toHaveLength(119)
+      expect(payouts.map((p) => p.journal_entry_id)).not.toContain('je-119')
+    })
+  })
 })
 
 describe('listPayoutsAwaitingRecipients (who received, from the aktiebok)', () => {
@@ -662,10 +753,10 @@ describe('recordLedgerPayout (who received, by the payout verifikat)', () => {
     debit_amount: '50000.00',
     journal_entries: { id: 'je-pay', voucher_series: 'A', voucher_number: 7, entry_date: '2026-04-30', description: 'Utdelning' },
   }
-  /** The payout's 2898 lines for every read, and its bank credit for the "only eget kapital credited" check. */
+  /** The payout's 2898 lines for every read, and its bank credit for the "only eget kapital credited" check (the read without debit_amount). */
   function ledgerWithPayout(lines: unknown[] = [payoutLine]) {
     vi.mocked(fetchEntryLines).mockImplementation((async (args: { lineColumns?: string }) =>
-      String(args.lineColumns).includes('credit_amount') ? [{ journal_entry_id: 'je-pay', account_number: '1930' }] : lines) as never)
+      String(args.lineColumns).includes('debit_amount') ? lines : [{ journal_entry_id: 'je-pay', account_number: '1930' }]) as never)
   }
   /** The dividends table: `register` for the register's load, `linked` for the reads of verifikat dividends name, an id for the insert. */
   function dividends(register: unknown[] = [], linked: unknown[] = []) {
@@ -906,7 +997,7 @@ describe('recordLedgerPayout (who received, by the payout verifikat)', () => {
       }
       args.filterEntries(query)
       const found = id ? lines.filter((l) => l.journal_entry_id === id) : lines
-      return String(args.lineColumns).includes('credit_amount') ? found.map((l) => ({ journal_entry_id: l.journal_entry_id, account_number: '1930' })) : found
+      return String(args.lineColumns).includes('debit_amount') ? found : found.map((l) => ({ journal_entry_id: l.journal_entry_id, account_number: '1930' }))
     }) as never)
     // Paid, marked against Anna's transfer: the verifikat reads see it name je-anna only.
     const paid = decidedRow({ status: 'paid', decided_on: '2026-04-01', total_amount: '50000.00', decision_entry_id: 'je-d', payout_entry_id: 'je-anna', paid_on: '2026-04-30' })
