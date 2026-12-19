@@ -90,6 +90,21 @@ export function shownPlace(list: NextStepList, wanted: NextStepPlace | null): Ne
   return wanted !== null && places.includes(wanted) ? wanted : (places[0] ?? null)
 }
 
+/** Each place with how many wait there, in the list's order: what the menu's rows and the heading count. */
+export function placeCounts(list: NextStepList, proposalCount: number): Array<{ place: NextStepPlace; count: number }> {
+  return listPlaces(list).map((place) => ({
+    place,
+    count: place === 'pa_vag' ? list.onTheWay.length : groupCount(place, placeRows(list, place).length, proposalCount),
+  }))
+}
+
+/** The place after the shown one that still waits for the person (På väg never): the list's "Nästa". */
+export function nextPlace(list: NextStepList, shown: NextStepPlace | null): NextStepPlace | null {
+  const waiting = list.groups.map((entry) => entry.group)
+  const at = shown === null ? -1 : waiting.indexOf(shown as NextStepGroup)
+  return waiting[at + 1] ?? (at > 0 ? waiting[0] : null)
+}
+
 /** The rows of one place, in the list's order: what the keys step through while it is shown. */
 export function placeRows(list: NextStepList, place: NextStepPlace | null): NextStepRow[] {
   if (place === null) return []

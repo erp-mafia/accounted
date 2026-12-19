@@ -17,6 +17,7 @@ import { UnsavedArrivalsLine } from '@/components/inkorg/UnsavedArrivalsLine'
 import { useFocusActions } from '@/components/inkorg/use-focus-actions'
 import { SigningPromptDialog, type SigningPrompt } from '@/components/pending-operations/approval-outcome'
 import { usePublishInboxCount } from '@/components/dashboard/need-count'
+import { usePublishInboxPlaces } from '@/components/dashboard/inbox-places'
 import { useCompanyOptional } from '@/contexts/CompanyContext'
 import { usePreviousSystemRowsNotice } from '@/components/transactions/PreviousSystemRowsNotice'
 import { useBulkSelection } from '@/lib/hooks/use-bulk-selection'
@@ -35,6 +36,7 @@ import {
   decisionCount,
   fromSource,
   inboxKeyAction,
+  placeCounts,
   placeRows,
   removableItemId,
   rowKeyOfItem,
@@ -248,6 +250,8 @@ function DecisionInboxInner({ documentsOnDesk, questionsEnabled, startable, owne
   const selection = useBulkSelection(removableIds)
   // The menu's Inkorg row says what this list says (decisionCount), as the list stands.
   usePublishInboxCount(companyId, loading || failed ? null : decisionCount(list, proposalCount))
+  // The menu's rows under Inkorg: each group with its count as the page lists them, and the one shown.
+  usePublishInboxPlaces(companyId, loading || failed ? null : { places: placeCounts(shownList, proposalCount), shown })
 
   // The address names the open row, so a reload or a shared link opens it; no navigation, no server render.
   useEffect(() => {
@@ -367,7 +371,10 @@ function DecisionInboxInner({ documentsOnDesk, questionsEnabled, startable, owne
   }, [back, keys, openKey, step])
 
   // The menu's Inkorg row while the page is showing: the list, as arriving shows it.
-  useNavClickTo(DECISION_INBOX_PATH, () => {
+  // A group's row under it (?grupp=) shows that group.
+  useNavClickTo(DECISION_INBOX_PATH, (href) => {
+    const place = parsePlace(new URL(href, window.location.origin).searchParams.get(DECISION_INBOX_PLACE_PARAM))
+    if (place) setWantedPlace(place)
     setOpenKey(null)
     scrollContentTop()
   })
@@ -408,22 +415,29 @@ function DecisionInboxInner({ documentsOnDesk, questionsEnabled, startable, owne
     promptSigning: setSigningPrompt,
   })
 
+  const help = <HelpPopover>{t('help')}</HelpPopover>
+  // The page's news over the list: rows from before the imported books, and mailed files that
+  // were not saved, and why. Under the heading, whichever heads the page.
+  const notices = (
+    <>
+      {previousSystemNotice}
+      <UnsavedArrivalsLine
+        onOpenItem={(id) => {
+          const key = rowKeyOfItem(list, id)
+          if (key) open(key)
+        }}
+        canOpenItem={(id) => rowKeyOfItem(list, id) !== null}
+      />
+    </>
+  )
+
   return (
     <div className="space-y-4">
       {/* One inbox: what came in is here while it waits, and in Hanterat once it is handled. */}
-      <PageHeader title={t('title')} help={<HelpPopover>{t('help')}</HelpPopover>} />
+      {/* The list heads itself with its group (DecisionList); everywhere else the page is Inkorg. */}
+      {(loading || failed || empty || !shown || openRow) && <PageHeader title={t('title')} help={help} />}
 
-      {!loading && !failed && !openRow && previousSystemNotice}
-      {/* Mailed files that were not saved, and why: the inbox's own news, over the list. */}
-      {!loading && !failed && !openRow && (
-        <UnsavedArrivalsLine
-          onOpenItem={(id) => {
-            const key = rowKeyOfItem(list, id)
-            if (key) open(key)
-          }}
-          canOpenItem={(id) => rowKeyOfItem(list, id) !== null}
-        />
-      )}
+      {!loading && !failed && !openRow && (empty || !shown) && notices}
 
       {failed ? (
         <LoadError title={tGroups('load_error')} onRetry={() => void retry()} />
@@ -454,6 +468,8 @@ function DecisionInboxInner({ documentsOnDesk, questionsEnabled, startable, owne
           onOpen={open}
           proposalCount={proposalCount}
           proposalsRead={PROPOSALS_READ}
+          help={help}
+          notices={notices}
           exactCount={canWrite ? exact.length : 0}
           onPressExact={pressExact}
           sources={sources}

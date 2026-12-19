@@ -7,7 +7,9 @@ import {
   groupCount,
   inboxKeyAction,
   listPlaces,
+  nextPlace,
   ownWorkHref,
+  placeCounts,
   placeRows,
   removableItemId,
   rowInboxItemId,
@@ -158,6 +160,21 @@ describe('one place at a time', () => {
     expect(shownPlace(list, 'koppla')).toBe('svara')
     expect(shownPlace({ groups: [], onTheWay: list.onTheWay }, 'svara')).toBe('pa_vag')
     expect(shownPlace({ groups: [], onTheWay: [] }, 'svara')).toBeNull()
+  })
+
+  it('counts each place as the menu rows and the heading show it, På väg last', () => {
+    expect(placeCounts(list, 0)).toEqual([
+      { place: 'svara', count: 2 },
+      { place: 'betala', count: 1 },
+      { place: 'pa_vag', count: 1 },
+    ])
+  })
+
+  it('names the next group that waits, from the last back to the first, never På väg', () => {
+    expect(nextPlace(list, 'svara')).toBe('betala')
+    expect(nextPlace(list, 'betala')).toBe('svara')
+    expect(nextPlace(list, 'pa_vag')).toBe('svara')
+    expect(nextPlace({ groups: [list.groups[0]], onTheWay: [] }, 'svara')).toBeNull()
   })
 
   it("steps through the shown place's rows only", () => {

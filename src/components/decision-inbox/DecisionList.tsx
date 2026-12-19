@@ -1,13 +1,13 @@
 'use client'
 
-import { useRef } from 'react'
+import { useRef, type ReactNode } from 'react'
 import Link from 'next/link'
 import { useLocale, useTranslations } from 'next-intl'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { QUIET_LINK_CLASS } from '@/components/ui/dry-table'
 import { LIST_BLEED_CLASS } from '@/components/ui/dry-table-classes'
-import { SegmentedControl } from '@/components/ui/segmented-control'
+import { PageHeader } from '@/components/ui/page-header'
 import { RowSelectCheckbox } from '@/components/ui/dry-table'
 import { ContextPicker } from '@/components/common/ContextPicker'
 import { useDoorName, type MailProvider } from '@/components/inkorg/door-icon'
@@ -28,7 +28,7 @@ import { toBookAmountLabel, toBookIsMoneyIn } from '@/lib/bookkeeping/to-book'
 import { shortDate } from '@/lib/inkorg/dates'
 import { OVERDUE_CHIP } from '@/lib/status-display'
 import type { NextStepList, NextStepPlace } from '@/lib/worklist/next-step-list'
-import { groupCount, listPlaces, placeRows, removableItemId } from '@/lib/worklist/decision-inbox'
+import { nextPlace, placeCounts, placeRows, removableItemId } from '@/lib/worklist/decision-inbox'
 import type { BulkSelection } from '@/lib/hooks/use-bulk-selection'
 import type { IntakeSourceId } from '@/lib/intake/sources'
 import { cn, formatCurrency, formatDate } from '@/lib/utils'
@@ -125,13 +125,14 @@ function useAskText(): (ask: RowAsk) => string {
 }
 
 /**
- * The decision inbox's list, one place at a time: the places are its tabs
- * (each group's verb with its count, most urgent first, På väg last), and the
- * one shown lists its rows under one line that says what they share, with the
- * one press that starts on the first (for Koppla, the press that confirms the
- * exact matches comes first). A row is a button (the keys move the focus
- * between them, Enter opens one); pressing it opens the row (`onOpen`).
- * Nothing is decided here.
+ * The decision inbox's list, one place at a time: the shown group is the page
+ * (its name and count head it, its question and lead line under them, the one
+ * press that starts on the first beside the way-in picker), the menu's rows
+ * under Inkorg switch between the groups (DashboardNav, inbox-places.ts), and
+ * a phone, which has no menu beside the page, switches with a picker. A row
+ * is a button (the keys move the focus between them, Enter opens one);
+ * pressing it opens the row (`onOpen`). Under the list, the next group that
+ * waits. Nothing is decided here.
  */
 export function DecisionList({
   list,
@@ -149,6 +150,8 @@ export function DecisionList({
   mailProvider = null,
   selection,
   selectable,
+  help,
+  notices,
 }: {
   list: NextStepList
   /** The place whose rows are listed (shownPlace). */
@@ -175,6 +178,10 @@ export function DecisionList({
   selection?: BulkSelection
   /** The inbox items that may be picked for removing several at once. */
   selectable?: ReadonlySet<string>
+  /** The page's help, beside its heading. */
+  help?: ReactNode
+  /** The page's news, under its heading and over the list. */
+  notices?: ReactNode
 }) {
   const t = useTranslations('decision_inbox')
   const tGroups = useTranslations('att_gora_list')
@@ -186,8 +193,6 @@ export function DecisionList({
   // Whether shift was held on the box's press: it extends the selection over a range.
   const shiftHeld = useRef(false)
 
-  const placeCount = (place: NextStepPlace) =>
-    place === 'pa_vag' ? list.onTheWay.length : groupCount(place, placeRows(list, place).length, proposalCount)
   const quiet = shown === 'pa_vag'
   const faces = placeRows(list, shown).map((row) => {
     const face = rowFace(row, faceSources)
@@ -213,7 +218,8 @@ export function DecisionList({
             inside it, so a press on the box never opens the row. Every row of a tab that has one
             keeps the column, so the dates stay in line. */}
         {selectColumn && (
-          <span className="flex w-6 shrink-0 items-center justify-end">
+          // From a tablet up: a touch screen has no hover to show the box, so no room is kept for it.
+          <span className="hidden w-6 shrink-0 items-center justify-end md:flex">
             {pickable && selection && (
               <RowSelectCheckbox
                 checked={picked}
@@ -271,69 +277,90 @@ export function DecisionList({
   }
 
   const pressExact = shown === 'koppla' && exactCount > 0
+  const counts = placeCounts(list, proposalCount)
+  const countOf = (place: NextStepPlace) => counts.find((entry) => entry.place === place)?.count ?? 0
+  const next = nextPlace(list, shown)
+  const placePicker = (className?: string) => (
+    <ContextPicker
+      className={className}
+      ariaLabel={tGroups('places_label')}
+      value={shown}
+      onChange={(id) => {
+        const place = counts.find((entry) => entry.place === id)?.place
+        if (place) onShow(place)
+      }}
+      // The heading names the group already: the picker names what it does.
+      triggerLabel={tGroups('places_label')}
+      items={counts.map((entry) => ({ id: entry.place, label: groupLabel(entry.place), annotation: String(entry.count) }))}
+    />
+  )
   return (
-    <div className={cn(LIST_BLEED_CLASS, 'min-w-0')}>
-      <div className="px-2">
-        <div className="max-w-full overflow-x-auto rounded-lg">
-        <SegmentedControl<NextStepPlace>
-          aria-label={tGroups('places_label')}
-          className="whitespace-nowrap"
-          value={shown}
-          onChange={onShow}
-          options={listPlaces(list).map((place) => {
-            const Verb = GROUP_ICON[place]
-            return {
-              value: place,
-              label: (
-                <>
-                  <Verb aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
-                  {groupLabel(place)}
-                </>
-              ),
-              count: placeCount(place),
-            }
-          })}
-        />
-        </div>
-      </div>
-      <div className="flex flex-col gap-3 px-2 pb-3 pt-5 sm:flex-row sm:items-center">
-        <p className="min-w-0 flex-1 text-[13px] text-muted-foreground">
+    <>
+      {/* The group is the page: its name and count head it, as a mailbox's folder heads its list; the
+          menu's rows under Inkorg switch between the groups (a phone, without the menu, has the picker). */}
+      <PageHeader
+        title={
+          <>
+            {groupLabel(shown)}{' '}
+            <span data-ph-mask="" className="font-normal tabular-nums text-muted-foreground">
+              {countOf(shown)}
+            </span>
+          </>
+        }
+        help={help}
+        action={
+          <>
+            {/* Inkommande's door views, a filter over every group: the rows that came in one way. */}
+            {sources.length > 0 && (
+              <ContextPicker
+                ariaLabel={tInkorg('rail_mailboxes')}
+                value={source ?? ALL_SOURCES}
+                onChange={(id) => onSource(sources.find((entry) => entry.source === id)?.source ?? null)}
+                triggerLabel={source ? doorName(source) : tGroups('all_sources')}
+                items={[
+                  { id: ALL_SOURCES, label: tGroups('all_sources') },
+                  ...sources.map((entry) => ({ id: entry.source, label: doorName(entry.source), annotation: String(entry.rows) })),
+                ]}
+              />
+            )}
+            {pressExact && (
+              <Button size="toolbar" onClick={onPressExact}>
+                {tGroups('exact_press', { count: exactCount })}
+              </Button>
+            )}
+            {!quiet && first && (
+              <Button size="toolbar" variant={pressExact ? 'outline' : 'default'} onClick={() => onOpen(first)}>
+                {tGroups('start_first')}
+              </Button>
+            )}
+          </>
+        }
+      />
+      {notices}
+      <div className={cn(LIST_BLEED_CLASS, 'min-w-0')}>
+        {placePicker('mx-2 mb-3 md:hidden')}
+        <p className="px-2 pb-3 text-[13px] text-muted-foreground">
           {shared && <span className="font-medium text-strong">{`${shared} `}</span>}
           {tGroups(`lead_${shown}`)}
         </p>
-        {/* Inkommande's door views, a filter over every tab, beside the one press: the rows that came in one way. */}
-        {sources.length > 0 && (
-          <ContextPicker
-            className="shrink-0"
-            ariaLabel={tInkorg('rail_mailboxes')}
-            value={source ?? ALL_SOURCES}
-            onChange={(id) => onSource(sources.find((entry) => entry.source === id)?.source ?? null)}
-            triggerLabel={source ? doorName(source) : tGroups('all_sources')}
-            items={[
-              { id: ALL_SOURCES, label: tGroups('all_sources') },
-              ...sources.map((entry) => ({ id: entry.source, label: doorName(entry.source), annotation: String(entry.rows) })),
-            ]}
-          />
+        <ul className="stagger-enter border-t-hairline">{faces.map(renderRow)}</ul>
+        {shown === 'godkann' && proposalCount > proposalsRead && (
+          <p className="px-2 py-3">
+            <Link href="/pending" className={QUIET_LINK_CLASS}>
+              {tGroups('proposals_more', { count: proposalCount - proposalsRead })}
+            </Link>
+          </p>
         )}
-        {pressExact && (
-          <Button size="toolbar" onClick={onPressExact}>
-            {tGroups('exact_press', { count: exactCount })}
-          </Button>
-        )}
-        {!quiet && first && (
-          <Button size="toolbar" variant={pressExact ? 'outline' : 'default'} onClick={() => onOpen(first)}>
-            {tGroups('start_first')}
-          </Button>
+        {/* The way on once a group is done: the next one that waits, one press away. */}
+        {next && (
+          <p className="px-2 pt-4 text-[13px] text-muted-foreground">
+            {tGroups('next_lead')}{' '}
+            <button type="button" onClick={() => onShow(next)} className={QUIET_LINK_CLASS}>
+              {`${groupLabel(next)} ${countOf(next)}`}
+            </button>
+          </p>
         )}
       </div>
-      <ul className="stagger-enter border-t-hairline">{faces.map(renderRow)}</ul>
-      {shown === 'godkann' && proposalCount > proposalsRead && (
-        <p className="px-2 py-3">
-          <Link href="/pending" className={QUIET_LINK_CLASS}>
-            {tGroups('proposals_more', { count: proposalCount - proposalsRead })}
-          </Link>
-        </p>
-      )}
-    </div>
+    </>
   )
 }

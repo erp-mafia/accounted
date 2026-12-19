@@ -163,8 +163,9 @@ describe('the writes', () => {
 
   it("the menu's Inkorg row says what the list says", () => {
     expect(PAGE).toContain('usePublishInboxCount(companyId, loading || failed ? null : decisionCount(list, proposalCount))')
-    // Each tab's count is the group's own, as the menu counts it.
-    expect(LIST).toContain('place === \'pa_vag\' ? list.onTheWay.length : groupCount(place, placeRows(list, place).length, proposalCount)')
+    // Each group's count is the group's own, as the menu's rows under Inkorg count it.
+    expect(LIST).toContain('const counts = placeCounts(list, proposalCount)')
+    expect(PAGE).toContain('usePublishInboxPlaces(companyId, loading || failed ? null : { places: placeCounts(shownList, proposalCount), shown })')
   })
 
   it("the proposal stage commits and rejects through the queue's routes and nothing else", () => {
@@ -233,9 +234,18 @@ describe('the list', () => {
 })
 
 describe('the list, one place at a time', () => {
-  it("is the toolbar's segmented control, a tab per place with its count", () => {
-    expect(LIST).toContain('<SegmentedControl<NextStepPlace>')
-    expect(LIST).toContain('options={listPlaces(list).map((place) => {')
+  it("is headed by its group, switched from the menu's rows under Inkorg, or a picker on a phone", () => {
+    expect(LIST).toContain('<PageHeader')
+    expect(LIST).toContain('{groupLabel(shown)}')
+    expect(LIST).toContain("{placePicker('mx-2 mb-3 md:hidden')}")
+    expect(LIST).not.toContain('SegmentedControl')
+    // A group's row in the menu (?grupp=) shows that group.
+    expect(PAGE).toContain('const place = parsePlace(new URL(href, window.location.origin).searchParams.get(DECISION_INBOX_PLACE_PARAM))')
+  })
+
+  it('names the next group that waits under the list', () => {
+    expect(LIST).toContain('const next = nextPlace(list, shown)')
+    expect(LIST).toContain("{tGroups('next_lead')}")
   })
 
   it('says the ask the rows share once, over them, and a row only what differs', () => {
@@ -245,7 +255,8 @@ describe('the list, one place at a time', () => {
 
   it("is one inbox: no way to Inkommande from the page's head", () => {
     expect(PAGE).not.toContain("t('incoming_link')")
-    expect(PAGE).toContain("<PageHeader title={t('title')} help={<HelpPopover>{t('help')}</HelpPopover>} />")
+    expect(PAGE).toContain("<PageHeader title={t('title')} help={help} />")
+    expect(LIST).not.toContain('incoming_link')
   })
 })
 
@@ -278,5 +289,21 @@ describe('one inbox: what Inkommande did, in Inkorg', () => {
 
   it("says over the list which mailed files were not saved, as Inkommande did", () => {
     expect(PAGE).toContain('<UnsavedArrivalsLine')
+  })
+})
+
+describe("the inbox's groups in the menu", () => {
+  const NAV = read('../../dashboard/DashboardNav.tsx')
+  const SIDEBAR = read('../../dashboard/AreaSidebar.tsx')
+
+  it('draws them under Inkorg while it is open, from what the inbox published, the shown one lit', () => {
+    expect(NAV).toContain('if (!item.requiresDecisionInbox || cockpitMode || !isActive(item.href) || !inboxPlaces) return undefined')
+    expect(NAV).toContain('active: place === inboxPlaces.shown,')
+    expect(NAV).toContain('const active = isActive(item.href) && !children?.some((child) => child.active)')
+  })
+
+  it('as items of the same list after the row, so its star and focus stay its own', () => {
+    expect(SIDEBAR).toContain('if (!item.children?.length) return parent')
+    expect(SIDEBAR).toContain("className={cn(navRowClass(child.active, { quiet: child.quiet }), 'h-7 pl-[34px]')}")
   })
 })
