@@ -523,6 +523,13 @@ export const VoucherSequenceNextQuerySchema = z.object({
     .optional(),
 })
 
+/** The date a new typed verifikat opens on (lib/bookkeeping/suggested-voucher-date.ts). */
+export const SuggestedVoucherDateQuerySchema = z.object({
+  series: z.string().regex(/^[A-Z]$/, 'Verifikationsserie måste vara en bokstav A-Z'),
+  // The räkenskapsår picked in the sidebar; without it, the one holding today.
+  period_id: uuid.optional(),
+})
+
 // Mirrors chart_of_accounts_account_type_check. untaxed_reserves is the 21xx
 // group (obeskattade reserver); without it every 21xx account the Kontoplan
 // dialog derived was refused (#2514).
