@@ -876,6 +876,24 @@ describe('POST /api/v1/companies/:companyId/expense-claims/payouts', () => {
     expect((await res.json()).data.preview.verifikat.lines[0]).toEqual({ account_number: '2013', debit_amount: 500, credit_amount: 0 })
   })
 
+  it('a dry run debits each debt account with what is owed there (#3547)', async () => {
+    mockServiceClient.mockReturnValue(
+      makeClient({
+        company_members: MEMBER,
+        expense_claims: { data: [claimRow(), claimRow({ id: CLAIM_B, liability_account: '2845', amount_sek: 399 })], error: null },
+        salary_line_items: { data: [], error: null },
+        fiscal_periods: OPEN_YEAR,
+        chart_of_accounts: { data: { is_active: true }, error: null },
+      }),
+    )
+    const res = await post({ ...payout, claim_ids: [CLAIM_ID, CLAIM_B] }, '?dry_run=true')
+    expect((await res.json()).data.preview.verifikat.lines).toEqual([
+      { account_number: '2845', debit_amount: 399, credit_amount: 0 },
+      { account_number: '2893', debit_amount: 500, credit_amount: 0 },
+      { account_number: '1930', debit_amount: 0, credit_amount: 899 },
+    ])
+  })
+
   it.each([
     ['a paid claim', [claimRow({ status: 'paid' })], [], 'EXPENSE_PAYOUT_ALREADY_PAID', 409],
     ['two people', [claimRow(), claimRow({ id: CLAIM_B, claimant_name: 'Erik Berg' })], [], 'EXPENSE_PAYOUT_MIXED_CLAIMANTS', 400],

@@ -41,7 +41,9 @@
  *     the receivable or the skuld;
  *   - the inbox item it was booked from,
  *     invoice_inbox_items.created_journal_entry_id;
- *   - an utlägg, expense_claims.journal_entry_id.
+ *   - an utlägg, expense_claims.journal_entry_id. Its debt account follows
+ *     in the same write (trigger expense_claim_follows_new_entry), so the
+ *     payout debits the account the corrected verifikat credits.
  * correctEntry reverses that verifikat and posts the corrected one in its
  * place. Left behind, the record names the reversed original and the
  * corrected verifikat has no record: what reads the pointer from either side

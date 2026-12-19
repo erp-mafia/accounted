@@ -5211,7 +5211,7 @@ Books the bank row as the payout of the given registered claims: Debit their lia
 **Pitfalls:**
 - The sum of the picked claims must equal |amount| exactly: 400 EXPENSE_PAYOUT_MATCH_AMOUNT otherwise.
 - Only unbooked outgoing SEK rows: incoming returns EXPENSE_PAYOUT_MATCH_NOT_EXPENSE, another currency EXPENSE_PAYOUT_MATCH_CURRENCY, an already booked row EXPENSE_PAYOUT_MATCH_TX_ALREADY_LINKED.
-- All claims must belong to one person and one liability account.
+- All claims must belong to one person.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|

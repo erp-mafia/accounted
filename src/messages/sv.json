@@ -18755,7 +18755,7 @@
     "create_failed": "Kunde inte registrera utlägget",
     "payout_created": "Utbetalning bokförd",
     "payout_failed": "Kunde inte skapa utbetalningen",
-    "payout_selection_invalid": "En utbetalning kan bara avse en person med samma skuldkonto",
+    "payout_selection_invalid": "En utbetalning kan bara avse en person",
     "payout_action": "Betala ut {count} utlägg · {total}",
     "pay_via_bank_action": "Betala via banken",
     "payout_title": "Betala ut utlägg",

@@ -370,7 +370,7 @@ Books one repayment of N registered claims of ONE person: Debit the liability ac
 **Do not use for:** A repayment that is a bank transaction in Accounted: match it (POST /transactions/{id}/match-expense-payout), or the row gets booked twice. Repayment through salary is the payroll flow.
 
 **Pitfalls:**
-- All claims must belong to one person and one liability account (400 EXPENSE_PAYOUT_MIXED_CLAIMANTS / MIXED_LIABILITY).
+- All claims must belong to one person (400 EXPENSE_PAYOUT_MIXED_CLAIMANTS). Claims on different liability accounts are fine: each account is debited with what is owed there.
 - A paid claim returns 409 EXPENSE_PAYOUT_ALREADY_PAID; one on a payslip returns 409 EXPENSE_PAYOUT_ON_PAYSLIP.
 - cash_account is a STRING 19xx ("1930") that must be active in the chart.
 - Partial payouts are not supported: pay whole claims.

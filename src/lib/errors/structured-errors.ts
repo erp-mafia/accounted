@@ -2868,11 +2868,6 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
     message_sv: 'En utbetalning kan bara avse en person. Dela upp per person.',
     message_en: 'A payout covers one person only. Split it per person.',
   },
-  EXPENSE_PAYOUT_MIXED_LIABILITY: {
-    httpStatus: 400,
-    message_sv: 'Utläggen har olika skuldkonton och kan inte betalas ut tillsammans.',
-    message_en: 'The expense claims sit on different liability accounts and cannot be paid out together.',
-  },
   EXPENSE_PAYOUT_NO_FISCAL_PERIOD: {
     httpStatus: 400,
     message_sv: `Inget öppet räkenskapsår täcker utbetalningsdatumet. ${CREATE_FISCAL_YEAR_SV}. ${EXTEND_FIRST_FISCAL_YEAR_SV}`,
