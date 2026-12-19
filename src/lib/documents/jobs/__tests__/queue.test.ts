@@ -273,6 +273,37 @@ describe('runDocumentJobs', () => {
     expect(log.error).not.toHaveBeenCalled()
   })
 
+  it.each([
+    ['the provider refused the file', 'read_failed: 400 Could not process image'],
+    ['storage holds no object at the key', 'download_failed: StorageApiError 400 (404): Object not found'],
+  ])('ends the read job on its first attempt when %s: another attempt only spends a call', async (_case, reason) => {
+    claim(job({ kind: 'read', attempts: 1 }))
+    enqueue({ data: DOCUMENT })
+    mocked(readDocumentByPlan).mockResolvedValue({ plan: { lane: 'live', allowModel: true, maxModelPages: null }, outcome: { status: 'error', reason, final: true } })
+    enqueue({})
+    await expect(run()).resolves.toEqual({ claimed: 1, done: 0, failed: 1 })
+    expect(readDocumentByPlan).toHaveBeenCalledTimes(1)
+    expect(lastJobUpdate()).toEqual({ status: 'failed', attempts: 5, last_error: reason, locked_at: null, locked_by: null })
+    // The reader reported it; the job does not report it twice.
+    expect(log.error).not.toHaveBeenCalled()
+  })
+
+  it('retries a read that failed for a moment (throttled, a storage timeout) with backoff', async () => {
+    const t0 = Date.parse('2026-12-18T23:26:00Z')
+    for (const reason of ['reader_unavailable: 429 Too many requests', 'download_failed: StorageApiError 522: <none>']) {
+      reset()
+      claim(job({ kind: 'read', attempts: 1 }))
+      enqueue({ data: DOCUMENT })
+      mocked(readDocumentByPlan).mockResolvedValue({ plan: { lane: 'live', allowModel: true, maxModelPages: null }, outcome: { status: 'error', reason } })
+      enqueue({})
+      await run({ now: () => t0 })
+      const update = lastJobUpdate() as Record<string, unknown>
+      expect(update).toMatchObject({ status: 'failed', last_error: reason })
+      expect(update).not.toHaveProperty('attempts')
+      expect(Date.parse(update.run_after as string)).toBeGreaterThan(t0)
+    }
+  })
+
   it('reports the attempt that gives up as an error and a retry as a warning', async () => {
     claim(job({ kind: 'extract', attempts: 4 }), job({ id: 'job-2', kind: 'extract', attempts: 5 }))
     mocked(extractDocument).mockResolvedValue({ status: 'error', reason: 'model timeout' })

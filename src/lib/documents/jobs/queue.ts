@@ -192,6 +192,14 @@ async function runClaimed(
       log.warn('document job ended: the reader gave the document up', fields)
       return { kind: job.kind, error: reason }
     }
+    // No later attempt can end otherwise: storage holds no object at the key, or the provider refused the file (a
+    // 400 "Could not process image" was read five times, each a paid call, seen 2026-12-18). Ended at once, the
+    // same way: the document carries the reason, and the reader reported it.
+    if (err instanceof FinalReadError) {
+      await settleJob(supabase, job, { status: 'failed', attempts: Math.max(job.attempts, MAX_ATTEMPTS), last_error: reason })
+      log.warn('document job ended: no attempt can read the file', fields)
+      return { kind: job.kind, error: reason }
+    }
     // A call cut by the run's own stop is not the provider being down: the step did not fit in what was left of
     // the run (a job claimed late, a long scan). It is tried again on the short schedule, where the next run gives
     // it the whole run, instead of waiting half an hour for an outage that is not there. The attempt stays spent:
@@ -300,6 +308,14 @@ async function settleJob(supabase: SupabaseClient, job: ClaimedJob, patch: Recor
   if (error) log.error('document job update failed', { job: job.id, reason: error.message })
 }
 
+/** A read that failed for good (StoreOutcome's final): the job ends instead of retrying. */
+class FinalReadError extends Error {
+  constructor(reason: string) {
+    super(reason)
+    this.name = 'FinalReadError'
+  }
+}
+
 /** Run one step and queue the next. Returns a short outcome note; throws to fail the job and retry later. */
 function runStep(supabase: SupabaseClient, job: ClaimedJob, identities: Map<string, CompanyIdentity>): Promise<string> {
   switch (job.kind) {
@@ -327,7 +343,7 @@ async function runRead(supabase: SupabaseClient, job: ClaimedJob): Promise<strin
     await ensurePreview(supabase, { id: doc.id, company_id: job.company_id, mime: doc.mime_type, storage_path: doc.storage_path })
   }
   if (!plan || !out) return 'skipped: lane_done'
-  if (out.status === 'error') throw new Error(out.reason)
+  if (out.status === 'error') throw out.final ? new FinalReadError(out.reason) : new Error(out.reason)
   if (out.status === 'skipped') return `skipped: ${out.reason}`
   // A booked document is typed when someone opens it (goal: agents answer correctly when asked).
   if (!doc.doc_type && !isBooked(doc)) await enqueueDocumentJob(supabase, job.company_id, job.document_id, 'classify')
