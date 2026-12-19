@@ -49,9 +49,9 @@ export function voucherDateNotice(input: {
 
 /**
  * The month of the last verifikat booked on a date the person chose, per
- * company, for as long as the tab lives. Kept here and not in the form: the
- * form closes after each booking, so a value in its own state was gone before
- * the next verifikat could be compared with it.
+ * company, until the page is loaded anew (a company switch does that). Kept
+ * here and not in the form: the form closes after each booking, so a value in
+ * its own state was gone before the next verifikat could be compared with it.
  */
 const postedMonths = new Map<string, string>()
 
