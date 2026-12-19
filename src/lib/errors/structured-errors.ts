@@ -520,6 +520,12 @@ const BOOKKEEPING: Record<string, StructuredErrorEntry> = {
       resource: 'Accounted://period/active',
     },
   },
+  INVOICE_PAYEE_CHANGED: {
+    httpStatus: 409,
+    message_sv: 'Fakturans betalkonto ändrades eller togs bort medan fakturan skickades. Inget skickades och fakturan är kvar som utkast. Skicka igen så används det konto som gäller nu.',
+    message_en: "The invoice's payment account changed or was removed while it was being sent. Nothing was sent and the invoice is still a draft. Send it again to use the account that applies now.",
+    retryable: true,
+  },
   JOURNAL_ENTRY_NOT_FOUND: {
     httpStatus: 404,
     message_sv: 'Verifikationen kunde inte hittas.',
@@ -529,6 +535,12 @@ const BOOKKEEPING: Record<string, StructuredErrorEntry> = {
     httpStatus: 409,
     message_sv: 'Ett utkast har inget verifikationsnummer än. Bokför det, sedan kan verifikationen laddas ner som PDF.',
     message_en: 'A draft has no voucher number yet. Post it, then the entry can be downloaded as a PDF.',
+    retryable: false,
+  },
+  JOURNAL_ENTRY_STATUS_CHANGED: {
+    httpStatus: 409,
+    message_sv: 'Verifikationen har ändrats sedan du öppnade den (ett utkast kan ha bokförts). Inget raderades. Sidan läses in på nytt.',
+    message_en: 'The entry changed after you opened it (a draft may have been posted). Nothing was deleted. The page reloads it.',
     retryable: false,
   },
   CANNOT_REVERSE_NON_POSTED: {
@@ -6679,6 +6691,13 @@ const BANK_FILE: Record<string, StructuredErrorEntry> = {
       'Filen ser ut som ett skattekontoutdrag från Skatteverket. Använd Skattekonto-importen i stället.',
     message_en:
       'This file looks like a Skatteverket tax account statement. Use the skattekonto import instead.',
+  },
+  BANK_FILE_PDF_UNSUPPORTED: {
+    httpStatus: 400,
+    message_sv:
+      'PDF-filen är inget kontoutdrag som kan läsas. Som PDF läses bara Bokio Företagskontos kontoutdrag; exportera annars kontoutdraget som CSV, Excel eller camt.053 från banken.',
+    message_en:
+      'This PDF is not a statement that can be read. Only Bokio Företagskonto statements are read as PDF; otherwise export the statement as CSV, Excel or camt.053 from the bank.',
   },
   BANK_FILE_DEPOSIT_SPEC_DETECTED: {
     httpStatus: 400,
@@ -16008,6 +16027,11 @@ const PAYMENT_ORDERS: Record<string, StructuredErrorEntry> = {
     httpStatus: 400,
     message_sv: 'Välj minst en faktura eller betalning.',
     message_en: 'Select at least one invoice or payment.',
+  },
+  PAYMENT_ORDER_NOT_ARCHIVABLE: {
+    httpStatus: 409,
+    message_sv: 'Bara avbrutna betalningar kan tas bort från listan. Uppdatera sidan och försök igen.',
+    message_en: 'Only cancelled payments can be removed from the list. Refresh and try again.',
   },
   PAYMENT_ORDER_NOT_FOUND: {
     httpStatus: 404,

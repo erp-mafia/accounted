@@ -53,6 +53,8 @@ export interface VoucherRow {
    * both for a human to pick and does not read it.
    */
   status?: string | null
+  reversed_by_id?: string | null
+  import_batch_id?: string | null
   // Display-only, and fetched only by the reads that need them: the provider
   // sweep resolves thousands of entries and never renders any of this.
   description?: string | null
@@ -186,7 +188,8 @@ export function resolveDatedRef(
  * it behind: correction-column-policy.ts), so they never enter the index.
  */
 export function isLiveCopy(row: VoucherRow): boolean {
-  return row.status !== 'reversed'
+  // A reversed original can still read 'posted' while it carries reversed_by_id.
+  return row.status !== 'reversed' && !row.reversed_by_id
 }
 
 /** The live and the reversed copies, indexed apart (see isLiveCopy). */
@@ -294,17 +297,21 @@ const ATTACHABLE_STATUSES = ['posted', 'reversed']
 export async function fetchSourceRefVouchers(
   supabase: SupabaseClient,
   companyId: string,
+  includeImportDetails = false,
 ): Promise<VoucherRow[]> {
-  return fetchAllRows<VoucherRow>(({ from, to }) =>
-    supabase
+  return fetchAllRows<VoucherRow>(({ from, to }) => {
+    const query = supabase
       .from('journal_entries')
-      .select('id, fiscal_period_id, entry_date, source_voucher_series, source_voucher_number, status')
+      .select('id, fiscal_period_id, entry_date, source_voucher_series, source_voucher_number, status, reversed_by_id')
       .eq('company_id', companyId)
       .not('source_voucher_number', 'is', null)
       .in('status', ATTACHABLE_STATUSES)
       .order('id', { ascending: true })
-      .range(from, to),
-  )
+    if (includeImportDetails) return query
+      .select('id, fiscal_period_id, entry_date, source_voucher_series, source_voucher_number, status, reversed_by_id, import_batch_id, voucher_series, voucher_number')
+      .range(from, to)
+    return query.range(from, to)
+  })
 }
 
 /** PostgREST puts `.in()` lists in the URL, so the filter is chunked. */
@@ -340,7 +347,7 @@ export async function fetchVouchersForNumbers(
       let query = supabase
         .from('journal_entries')
         .select(
-          'id, fiscal_period_id, entry_date, description, voucher_series, voucher_number, source_voucher_series, source_voucher_number, status',
+          'id, fiscal_period_id, entry_date, description, voucher_series, voucher_number, source_voucher_series, source_voucher_number, status, reversed_by_id',
         )
         .eq('company_id', companyId)
         .in('source_voucher_number', chunk)

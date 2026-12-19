@@ -226,3 +226,45 @@ export async function resolveInvoicePaymentAccount(
     },
   }
 }
+
+export interface PrintedDefaultPayee {
+  /** The company default for the invoice's currency that the document was rendered with. */
+  cashAccountId: string
+  payee: InvoicePaymentAccount
+}
+
+/**
+ * The company default an invoice without a chosen account prints, read once
+ * before the final render, so the document and the issue name the same
+ * account: the issue pins it (payment_cash_account_id and payment_details)
+ * and the database refuses the issue when the default has moved on or was
+ * removed since (INVOICE_PAYEE_CHANGED, invoice_issue_holds_payee_default).
+ * null when the invoice chose an account, already holds its details, prints
+ * no payee, or the currency has no default account (a legacy entry prints as
+ * before).
+ */
+export async function readPrintedDefaultPayee(
+  supabase: SupabaseClient,
+  companyId: string,
+  invoice: Pick<Invoice, 'currency'>
+    & Partial<Pick<Invoice, 'payment_cash_account_id' | 'payment_details' | 'document_type' | 'credited_invoice_id' | 'total'>>,
+): Promise<PrintedDefaultPayee | null> {
+  if (invoice.payment_cash_account_id || invoice.payment_details) return null
+  if (!invoiceRequiresPaymentAccount({
+    credited_invoice_id: invoice.credited_invoice_id ?? null,
+    document_type: invoice.document_type ?? 'invoice',
+    total: invoice.total,
+  })) return null
+  const { data, error } = await supabase
+    .from('invoice_payee_defaults')
+    .select('cash_account_id')
+    .eq('company_id', companyId)
+    .eq('currency', invoice.currency)
+    .maybeSingle()
+  if (error) throw new Error(`invoice_payee_defaults lookup failed: ${error.message}`)
+  const cashAccountId = (data as { cash_account_id?: string } | null)?.cash_account_id
+  if (!cashAccountId) return null
+  const account = await loadPayeeAccount(supabase, companyId, cashAccountId)
+  if (!account || !isBankCashAccount(account) || !isUsableInvoicePayee(account, invoice.currency)) return null
+  return { cashAccountId, payee: cashAccountPayee(account) }
+}

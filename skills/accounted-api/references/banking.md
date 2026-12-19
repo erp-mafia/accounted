@@ -1048,7 +1048,7 @@ Accepts a bank statement file (CSV in UTF-8 / UTF-16 / Windows-1252, an Excel wo
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
 | `companyId` | path | `string` | yes |  |
-| `format` | query | `"nordea" \| "nordea_business" \| "seb" \| "swedbank" \| "handelsbanken" \| "lansforsakringar" \| "ica_banken" \| "skandia" \| "lunar" \| "northmill" \| "avanza" \| "wise" \| "wise_statement" \| "mynt" \| "paypal" \| "pleo" \| "generic_csv" \| "camt053"` | no | Force this bank file format instead of auto-detection. Omit to auto-detect. |
+| `format` | query | `"nordea" \| "nordea_business" \| "seb" \| "swedbank" \| "handelsbanken" \| "lansforsakringar" \| "ica_banken" \| "skandia" \| "lunar" \| "northmill" \| "avanza" \| "wise" \| "wise_statement" \| "mynt" \| "paypal" \| "pleo" \| "generic_csv" \| "camt053" \| "bokio"` | no | Force this bank file format instead of auto-detection. Omit to auto-detect. |
 | `currency_accounts` | query | `string` | no | Each currency's own cash account for a file in several currencies, as CODE:ledger pairs separated by commas, e.g. `USD:1933,EUR:1932,SEK:1935`. Required for a PayPal activity download, for every currency it holds. Each ledger must be an active 19xx account of the company in that currency (a cash account is created on it when it has none). |
 
 Response `200`:
@@ -2591,7 +2591,7 @@ Response `200`:
 ```ts
 {
   data: {
-    accounts: { account_key: string, kind: "bank" | "skattekonto" | "manual", account_number: string, name: string, currency: string, logo_url: string | null, source: { type: "psd2" | "bank_file" | "skatteverket_api" | "skatteverket_file" | "manual", synced_at: string | null, stale: boolean }, status: { state: "reconciled" | "open" | "stale" | "not_configured", as_of: string, unexplained_difference: number | null, open_counts: { proposed: number, unmatched_external: number, unmatched_ledger: number } } | null, superseded_by: string | null, signed_off_through?: string | null, balance?: number | null, balance_at?: string | null }[]
+    accounts: { account_key: string, kind: "bank" | "skattekonto" | "manual", account_number: string, name: string, currency: string, logo_url: string | null, source: { type: "psd2" | "bank_file" | "skatteverket_api" | "skatteverket_file" | "manual", synced_at: string | null, stale: boolean }, status: { state: "reconciled" | "open" | "stale" | "not_configured", as_of: string, unexplained_difference: number | null, open_counts: { proposed: number, unmatched_external: number, unmatched_ledger: number } } | null, superseded_by: string | null, signed_off_through?: string | null, balance?: number | null, balance_at?: string | null, booked_balance?: number | null, balance_with_unbooked?: number | null, archived?: boolean, transaction_count?: number, bank_connected?: boolean }[]
   },
   meta: {
     request_id: string,
