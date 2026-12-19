@@ -6,13 +6,37 @@ import Link from 'next/link'
 import { cn } from '@/lib/utils'
 import { POPOVER_ENTER_CLASS, POPOVER_SURFACE_CLASS } from '@/components/ui/popover-surface'
 import { CheckIcon, ChevronDownIcon } from '@/components/icons'
+import { BookedBalanceMark, type BookedComparison } from '@/components/common/BookedBalanceMark'
 
 export interface ContextPickerItem {
   id: string
   label: string
   /** Muted right-side note on the row, e.g. "stängt" for a closed fiscal year. */
   annotation?: string
+  /**
+   * Muted lines under the label, visible without hover (phones have none): an account's balances,
+   * one per line. A row with lines shows them instead of the annotation and booked mark.
+   */
+  lines?: string[]
+  /** An account row: its balance against the books (a check, or the booked amount when it differs). */
+  booked?: BookedComparison
   disabled?: boolean
+}
+
+/**
+ * A row's label, and its lines under it: shown as text, so a phone (no hover) sees them too. The
+ * lines wrap rather than truncate: on a phone the amount at the end of a line was cut off.
+ */
+export function ContextPickerItemLabel({ item }: { item: Pick<ContextPickerItem, 'label' | 'lines'> }) {
+  if (!item.lines?.length) return <span className="min-w-0 flex-1 truncate">{item.label}</span>
+  return (
+    <span className="min-w-0 flex-1">
+      <span className="block truncate">{item.label}</span>
+      {item.lines.map((line) => (
+        <span key={line} className="block text-[12px] font-normal text-muted-foreground">{line}</span>
+      ))}
+    </span>
+  )
 }
 
 interface ContextPickerProps {
@@ -65,6 +89,7 @@ export function ContextPicker({
   const [open, setOpen] = useState(false)
   const triggerRef = useRef<HTMLButtonElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
+  const scrollRef = useRef<HTMLDivElement>(null)
   const [pos, setPos] = useState({ top: 0, left: 0 })
 
   const updatePosition = useCallback(() => {
@@ -83,8 +108,35 @@ export function ContextPicker({
 
   useEffect(() => {
     if (!open) return
-    const raf = requestAnimationFrame(() => updatePosition())
+    const raf = requestAnimationFrame(() => {
+      updatePosition()
+      // Reopened on a source far down the list: show the chosen row, not the top.
+      const scroller = scrollRef.current
+      const chosen = scroller?.querySelector<HTMLElement>('[aria-selected="true"]')
+      if (scroller && chosen) {
+        const below = chosen.offsetTop + chosen.offsetHeight - scroller.clientHeight
+        if (below > 0) scroller.scrollTop = below + 4
+      }
+    })
     return () => cancelAnimationFrame(raf)
+  }, [open, updatePosition])
+
+  // The list is position: fixed: it follows the trigger when the page (or the panel the picker
+  // sits in) scrolls or the window resizes, instead of staying where it opened.
+  useEffect(() => {
+    if (!open) return
+    let raf = 0
+    const follow = () => {
+      cancelAnimationFrame(raf)
+      raf = requestAnimationFrame(() => updatePosition())
+    }
+    window.addEventListener('scroll', follow, { capture: true, passive: true })
+    window.addEventListener('resize', follow)
+    return () => {
+      cancelAnimationFrame(raf)
+      window.removeEventListener('scroll', follow, { capture: true })
+      window.removeEventListener('resize', follow)
+    }
   }, [open, updatePosition])
 
   useEffect(() => {
@@ -158,7 +210,9 @@ export function ContextPicker({
             )}
             style={{ top: pos.top, left: pos.left }}
           >
-            <div className="max-h-72 overflow-y-auto">
+            {/* Tall enough for a company's handful of accounts with their balance
+                lines, without a scroll; never taller than the screen. */}
+            <div ref={scrollRef} className="relative max-h-[min(36rem,calc(100dvh-5rem))] overflow-y-auto">
               {items.map((item) => (
                 <button
                   key={item.id}
@@ -172,19 +226,24 @@ export function ContextPicker({
                   }}
                   className={cn(
                     'flex min-h-7.5 w-full items-center gap-2 rounded-md px-2.5 text-left text-[13px] transition-colors duration-150',
+                    item.lines?.length && 'py-1',
                     item.disabled
                       ? 'text-muted-foreground/60 cursor-not-allowed'
                       : item.id === value
-                        ? 'font-medium text-strong hover:bg-secondary/60'
+                        ? // The chosen row carries a quiet fill, not only the check: with
+                          // balance lines under each name the check sat mid-row and read
+                          // as a checkbox on a phone.
+                          'bg-secondary/45 font-medium text-strong hover:bg-secondary/60'
                         : 'text-foreground hover:bg-secondary/60',
                   )}
                 >
-                  <span className="min-w-0 flex-1 truncate">{item.label}</span>
-                  {item.annotation && (
+                  <ContextPickerItemLabel item={item} />
+                  {item.annotation && !item.lines?.length && (
                     <span className="flex-shrink-0 text-[12px] text-muted-foreground">
                       {item.annotation}
                     </span>
                   )}
+                  {item.booked && !item.lines?.length && <BookedBalanceMark comparison={item.booked} />}
                   {item.id === value && (
                     <CheckIcon className="h-3.5 w-3.5 flex-shrink-0 text-strong" />
                   )}

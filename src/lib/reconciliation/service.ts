@@ -4,6 +4,8 @@ import { roundOre } from '@/lib/money'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { getReconciliationStatus as getBankReconciliationStatus } from './bank-reconciliation'
 import { checkBankBalance } from './bank-balance-check'
+import { readStatementBalance } from './statement-balance'
+import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
 import { getSkattekontoReconciliationStatus } from './skattekonto-reconciliation'
 import {
   bankAccountKey,
@@ -17,9 +19,14 @@ import {
 import { getLatestSignoff, getLatestSignoffs } from './signoff-store'
 import { bankLogoUrl } from '@/lib/cash-accounts/bank-logos'
 import { supersededTwins } from '@/lib/cash-accounts/twins'
-import { getManualReconciliationStatus, listManualAccounts, type BalanceSheetSnapshot } from './manual-reconciliation'
+import { isHeldByBank } from '@/lib/cash-accounts/held-by-bank'
+import { readUnbookedMovements, type UnbookedBalanceTarget } from './unbooked-balance'
+import { getManualReconciliationStatus, listManualAccounts, loadBalanceSheetSnapshot, type BalanceSheetSnapshot } from './manual-reconciliation'
 
 const log = createLogger('reconciliation/service')
+
+/** The most archived accounts one listing returns (each costs a row count). */
+export const MAX_ARCHIVED_LISTED = 100
 
 /**
  * The account-keyed reconciliation facade: one engine, three doors.
@@ -41,6 +48,15 @@ export interface ListAccountsOptions {
   today?: string
   /** Compute status per account (N reads). Default true; the rail needs it. */
   withStatus?: boolean
+  /** Include manually reconciled ledger accounts. Default true. */
+  includeManual?: boolean
+  /** Also list archived (disabled) bank accounts, marked archived, without status. Default false. */
+  includeArchived?: boolean
+  /**
+   * Add balance_with_unbooked (lib/reconciliation/unbooked-balance.ts) to the accounts that
+   * carry a booked balance: Konton's third figure. Off by default (more reads).
+   */
+  includeUnbooked?: boolean
   /** Window for the bank bridge ("i perioden"). Defaults to the calendar year of `today`. */
   windowFrom?: string
   windowTo?: string
@@ -62,6 +78,7 @@ interface CashAccountRow {
   is_primary: boolean
   source: string | null
   bank_connection_id: string | null
+  bank_name?: string | null
   balance: number | null
   available_balance: number | null
   balance_updated_at: string | null
@@ -306,7 +323,7 @@ export async function listReconciliationAccounts(
 
   const cashAccountsRead = supabase
     .from('cash_accounts')
-    .select('id, name, ledger_account, currency, iban, enabled, is_primary, source, bank_connection_id, balance, available_balance, balance_updated_at, balance_reference, created_at')
+    .select('id, name, ledger_account, currency, iban, enabled, is_primary, source, bank_connection_id, bank_name, balance, available_balance, balance_updated_at, balance_reference, created_at')
     .eq('company_id', companyId)
     .eq('enabled', true)
     .order('is_primary', { ascending: false })
@@ -376,13 +393,26 @@ export async function listReconciliationAccounts(
         syncedAt = null
       }
       const stale = isOutsideTruthStale(syncedAt, today)
+      // No balance from a bank connection: the saldo the imported rows themselves carry
+      // (statement files with a saldo column), dated by its day. Never stored, so a later PSD2 balance wins.
+      const statement = a.balance == null && !a.bank_connection_id
+        ? await readStatementBalance(supabase, companyId, a.id).catch((err) => {
+          // No statement saldo is shown as no balance; the account still lists.
+          log.warn('statement balance failed for account', {
+            companyId,
+            cashAccountId: a.id,
+            error: err instanceof Error ? err.message : String(err),
+          })
+          return null
+        })
+        : null
       return {
         account_key: bankAccountKey(a.id),
         kind: 'bank',
         account_number: a.ledger_account,
         name: a.name ?? `Bankkonto ${a.ledger_account}`,
         currency: a.currency ?? 'SEK',
-        logo_url: bankLogoUrl(a.bank_connection_id ? bankNameByConnection.get(a.bank_connection_id) : null, a.name),
+        logo_url: bankLogoUrl(a.bank_connection_id ? bankNameByConnection.get(a.bank_connection_id) : null, a.bank_name, a.name),
         source: {
           type: a.bank_connection_id ? 'psd2' : a.source === 'file' ? 'bank_file' : 'manual',
           synced_at: syncedAt,
@@ -391,8 +421,8 @@ export async function listReconciliationAccounts(
         status: stateOf(status),
         superseded_by: supersededBy.get(a.id) ?? null,
         signed_off_through: signoffs.get(bankAccountKey(a.id))?.through_date ?? null,
-        balance: a.balance ?? null,
-        balance_at: a.balance_updated_at ?? null,
+        balance: a.balance ?? statement?.balance ?? null,
+        balance_at: a.balance != null ? (a.balance_updated_at ?? null) : (statement?.date ?? null),
       }
     }),
   )
@@ -434,9 +464,18 @@ export async function listReconciliationAccounts(
   // A failed read costs only this group, never the bank or skattekonto rows.
   // The skattekonto's own account leaves the list once that read answers (it
   // carries no specification, so nothing else about the list depends on it).
-  const manualRead = listManualAccounts(supabase, companyId, {
+  // The books through today, once: the booked balance beside each bank and skattekonto row, and
+  // the manual accounts' balances when they are read through today as well.
+  const booksToday: Promise<BalanceSheetSnapshot | null> = (window.to === today && options.balanceSheet
+    ? options.balanceSheet
+    : loadBalanceSheetSnapshot(supabase, companyId, today)
+  ).catch((err) => {
+    log.warn('booked balances failed', { companyId, error: err instanceof Error ? err.message : String(err) })
+    return null
+  })
+  const manualRead = options.includeManual === false ? Promise.resolve([]) : listManualAccounts(supabase, companyId, {
     asOf: window.to,
-    balanceSheet: options.balanceSheet,
+    balanceSheet: options.balanceSheet ?? (window.to === today ? booksToday : undefined),
     exclude: new Set<string>(cashAccounts.map((a) => a.ledger_account)),
     signoffs,
     withStatus,
@@ -445,10 +484,105 @@ export async function listReconciliationAccounts(
     return []
   })
 
-  const [bankAccounts, skattekonto, manual] = await Promise.all([bankAccountsRead, skattekontoRead, manualRead])
-  const manualAccounts = skattekonto ? manual.filter((a) => a.account_number !== skattekonto.account_number) : manual
+  // Archived bank accounts (Konton's folded group): their identity and booked balance only. At
+  // most MAX_ARCHIVED_LISTED, so one listing never fans out into an unbounded set of counts.
+  const archivedRead: Promise<ReconciliationAccount[]> = !options.includeArchived ? Promise.resolve([]) : (async () => {
+    const { data: rows, error: archivedError } = await supabase
+      .from('cash_accounts')
+      .select('id, name, ledger_account, currency, bank_name, bank_connection_id, source, bank_connection:bank_connections(status)')
+      .eq('company_id', companyId)
+      .eq('enabled', false)
+      .order('ledger_account', { ascending: true })
+      .limit(MAX_ARCHIVED_LISTED)
+    if (archivedError) throw new Error(archivedError.message)
+    // How many bank rows each archived account keeps (they are never removed). A failed count
+    // stays unknown (no transaction_count), never 0: 0 is what offers removing the account.
+    const counts = new Map<string, number>()
+    await Promise.all(((rows ?? []) as Array<{ id: string }>).map(async (a) => {
+      const { count, error: countError } = await supabase.from('transactions').select('id', { count: 'exact', head: true })
+        .eq('company_id', companyId).eq('cash_account_id', a.id)
+      if (countError || count == null) {
+        log.warn('archived account row count failed', { companyId, error: countError?.message ?? 'no count' })
+        return
+      }
+      counts.set(a.id, count)
+    }))
+    return ((rows ?? []) as Array<{ id: string; name: string | null; ledger_account: string; currency: string | null; bank_name: string | null; bank_connection_id: string | null; source: string | null; bank_connection?: { status?: string | null } | null }>).map((a) => ({
+      account_key: bankAccountKey(a.id),
+      kind: 'bank' as const,
+      account_number: a.ledger_account,
+      name: a.name ?? `Bankkonto ${a.ledger_account}`,
+      currency: a.currency ?? 'SEK',
+      logo_url: bankLogoUrl(a.bank_name, a.name),
+      source: { type: a.source === 'file' ? 'bank_file' as const : 'manual' as const, synced_at: null, stale: false },
+      status: null,
+      superseded_by: null,
+      signed_off_through: null,
+      archived: true,
+      // A live connection holds it: it is turned back on from that connection, the server refuses a
+      // PATCH (CASH_ACCOUNT_ENABLED_BANK_MANAGED). A revoked one left on the row holds nothing (isHeldByBank).
+      ...(isHeldByBank(a) ? { bank_connected: true } : {}),
+      ...(counts.has(a.id) ? { transaction_count: counts.get(a.id) } : {}),
+    }))
+  })().catch((err): ReconciliationAccount[] => {
+    log.warn('archived accounts failed', { companyId, error: err instanceof Error ? err.message : String(err) })
+    return []
+  })
 
-  return [...bankAccounts, ...(skattekonto ? [skattekonto] : []), ...manualAccounts]
+  const [bankAccounts, skattekonto, manual, books, archived] = await Promise.all([bankAccountsRead, skattekontoRead, manualRead, booksToday, archivedRead])
+  const manualAccounts = skattekonto ? manual.filter((a) => a.account_number !== skattekonto.account_number) : manual
+  // An account without lines this year has booked 0 (its IB carried in or none at all). The books
+  // are in the ledger currency: an account in another currency gets no booked balance (its own currency's figure
+  // beside a SEK one would compare 100 EUR with 1 100 kr).
+  const booked = (a: ReconciliationAccount): ReconciliationAccount =>
+    books && isLedgerCurrency(a.currency) ? { ...a, booked_balance: books.rows.get(a.account_number)?.closing_balance ?? 0 } : a
+  const listed = [...bankAccounts.map(booked), ...(skattekonto ? [booked(skattekonto)] : []), ...archived.map(booked)]
+  const primaryCashAccountId = cashAccounts.find((a) => a.is_primary)?.id ?? null
+  const withUnbooked = options.includeUnbooked && books ? await addUnbooked(supabase, companyId, listed, today, primaryCashAccountId) : listed
+  // The manual accounts sit between the skattekonto and the archived accounts.
+  const live = bankAccounts.length + (skattekonto ? 1 : 0)
+  return [...withUnbooked.slice(0, live), ...manualAccounts, ...withUnbooked.slice(live)]
+}
+
+/**
+ * Each listed account's booked balance plus what is open on it (lib/reconciliation/unbooked-balance.ts),
+ * as balance_with_unbooked. A failed read leaves the field out: the page then shows two balances, never
+ * a third that misses rows.
+ */
+async function addUnbooked(
+  supabase: SupabaseClient,
+  companyId: string,
+  accounts: ReconciliationAccount[],
+  today: string,
+  /** The primary cash account: its reconciliation holds the unassigned bank rows, so its balance does too. */
+  primaryCashAccountId: string | null = null,
+): Promise<ReconciliationAccount[]> {
+  const targets = accounts.flatMap((a): UnbookedBalanceTarget[] => {
+    if (a.booked_balance == null) return []
+    if (a.account_key === SKATTEKONTO_ACCOUNT_KEY) return [{ cashAccountId: null, ledgerAccount: a.account_number, currency: a.currency }]
+    const key = parseAccountKey(a.account_key)
+    return key?.kind === 'bank'
+      ? [{ cashAccountId: key.cashAccountId, ledgerAccount: a.account_number, currency: a.currency, ...(key.cashAccountId === primaryCashAccountId ? { isPrimary: true } : {}) }]
+      : []
+  })
+  if (targets.length === 0) return accounts
+  try {
+    const moved = await readUnbookedMovements(supabase, companyId, targets, today)
+    return accounts.map((a) => {
+      if (a.booked_balance == null) return a
+      const key = parseAccountKey(a.account_key)
+      const delta =
+        a.account_key === SKATTEKONTO_ACCOUNT_KEY
+          ? moved.skattekonto
+          : key?.kind === 'bank'
+            ? (moved.byCashAccount.get(key.cashAccountId) ?? 0) + (moved.byCashAccount.get(`ledger:${a.account_number}`) ?? 0)
+            : null
+      return delta == null ? a : { ...a, balance_with_unbooked: roundOre(a.booked_balance + delta) }
+    })
+  } catch (err) {
+    log.warn('unbooked balances failed', { companyId, error: err instanceof Error ? err.message : String(err) })
+    return accounts
+  }
 }
 
 export interface GetAccountStatusOptions {
