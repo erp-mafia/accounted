@@ -58,9 +58,12 @@ const GROUP_ICON: Record<NextStepPlace, AppIcon> = {
 const ALL_SOURCES = '__all__'
 
 const ROW_LINE_CLASS = cn(
-  'flex min-h-11 w-full items-center gap-3 border-b-hairline px-2 py-2 text-left text-[13px] transition-colors duration-150',
-  'hover:bg-secondary/35 active:bg-secondary/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
+  'flex min-h-11 min-w-0 flex-1 items-center gap-3 px-2 py-2 text-left text-[13px]',
+  'active:bg-secondary/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
 )
+
+/** The row's frame: the hairline under it and the hover over all of it, the selection box's column included. */
+const ROW_FRAME_CLASS = 'group flex items-center border-b-hairline transition-colors duration-150 hover:bg-secondary/35'
 
 /** The id a row's element carries, so the keys can bring it into view. */
 export function rowElementId(key: string): string {
@@ -191,6 +194,11 @@ export function DecisionList({
     return { row, face, ask: face.ask ? askText(face.ask) : null }
   })
   const shared = sharedAsk(faces.map((entry) => entry.ask))
+  // The selection box's column: shown while any row of the tab can be picked.
+  const selectColumn = Boolean(selection) && faces.some(({ row }) => {
+    const id = removableItemId(row)
+    return id !== null && (selectable?.has(id) ?? false)
+  })
   const first = faces[0]?.row.key ?? null
 
   const renderRow = ({ row, face, ask }: (typeof faces)[number]) => {
@@ -200,29 +208,26 @@ export function DecisionList({
     const pickable = selection && itemId !== null && selectable?.has(itemId) ? itemId : null
     const picked = pickable !== null && (selection?.selectedIds.has(pickable) ?? false)
     return (
-      <li key={row.key} className="group relative">
-        {/* The lists' selection checkbox: it hangs in the left margin, beside the row and never
-            inside its button, so a press on the box never opens the row. */}
-        {pickable && selection && (
-          <RowSelectCheckbox
-            checked={picked}
-            revealed={selection.selectedIds.size > 0}
-            onClick={(event) => {
-              shiftHeld.current = event.shiftKey
-            }}
-            onCheckedChange={() => selection.toggle(pickable, shiftHeld.current)}
-            aria-label={tInkorg('bulk_select_row', { name: title })}
-            // In the list's bleed: the row starts 16px in from the panel's edge, the box sits in that gutter.
-            className="absolute -left-3.5 top-1/2 -translate-y-1/2"
-          />
+      <li key={row.key} className={cn(ROW_FRAME_CLASS, picked && 'bg-secondary/35')}>
+        {/* The lists' selection checkbox, in a column of its own beside the row's button and never
+            inside it, so a press on the box never opens the row. Every row of a tab that has one
+            keeps the column, so the dates stay in line. */}
+        {selectColumn && (
+          <span className="flex w-6 shrink-0 items-center justify-end">
+            {pickable && selection && (
+              <RowSelectCheckbox
+                checked={picked}
+                revealed={selection.selectedIds.size > 0}
+                onClick={(event) => {
+                  shiftHeld.current = event.shiftKey
+                }}
+                onCheckedChange={() => selection.toggle(pickable, shiftHeld.current)}
+                aria-label={tInkorg('bulk_select_row', { name: title })}
+              />
+            )}
+          </span>
         )}
-        <button
-          type="button"
-          id={rowElementId(row.key)}
-          data-inbox-row={row.key}
-          onClick={() => onOpen(row.key)}
-          className={cn(ROW_LINE_CLASS, picked && 'bg-secondary/35')}
-        >
+        <button type="button" id={rowElementId(row.key)} data-inbox-row={row.key} onClick={() => onOpen(row.key)} className={ROW_LINE_CLASS}>
           <span
             className={cn(
               'date-figures hidden w-[5.5rem] shrink-0 whitespace-nowrap text-xs sm:block',

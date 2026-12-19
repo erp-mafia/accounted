@@ -213,7 +213,8 @@ describe('each stage steers, and lets the person change course', () => {
 
 describe('the list', () => {
   it("draws a row on one line, as Hanterat's are: its date, the party's mark, the name, the amount", () => {
-    expect(LIST).toContain("'flex min-h-11 w-full items-center gap-3 border-b-hairline px-2 py-2 text-left text-[13px] transition-colors duration-150'")
+    expect(LIST).toContain("'flex min-h-11 min-w-0 flex-1 items-center gap-3 px-2 py-2 text-left text-[13px]'")
+    expect(LIST).toContain("const ROW_FRAME_CLASS = 'group flex items-center border-b-hairline transition-colors duration-150 hover:bg-secondary/35'")
     expect(LIST).toContain('<BrandMark name={face.counterpart.name} variant="mark" size={22} logoUrl={face.counterpart.logoUrl}')
     expect(LIST).toContain('<SkatteverketMark size={22} />')
     expect(LIST).toContain('const face = rowFace(row, faceSources)')
