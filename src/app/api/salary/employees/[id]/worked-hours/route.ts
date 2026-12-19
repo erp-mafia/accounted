@@ -15,8 +15,7 @@ import {
   listWorkedDays,
   replaceWorkedDay,
 } from '@/lib/salary/worked-days'
-
-const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/)
+import { isoDateSchema } from '@/lib/invariants/zod'
 
 /**
  * Render a shared-module failure as this route's legacy `{ error }` envelope.
@@ -126,9 +125,9 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
 
 // Two modes: ?date=YYYY-MM-DD (single row) or ?from=…&to=… (range).
 const DeleteQuerySchema = z.object({
-  from: isoDate.optional(),
-  to: isoDate.optional(),
-  date: isoDate.optional(),
+  from: isoDateSchema.optional(),
+  to: isoDateSchema.optional(),
+  date: isoDateSchema.optional(),
 })
 
 export const DELETE = withRouteContext<{ params: Promise<{ id: string }> }>(

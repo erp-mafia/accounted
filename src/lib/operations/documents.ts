@@ -50,10 +50,9 @@ import { createServiceClient } from '@/lib/supabase/server'
 import { requireCompanyWriter } from './access'
 import { defineOperation } from './types'
 import { stagedTitle } from '@/lib/pending-operations/staged-title'
+import { isoDateSchema } from '@/lib/invariants/zod'
 
 const META = { request_id: 'req_…', api_version: '2026-05-12' }
-
-const DATE = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Expected YYYY-MM-DD')
 
 const DocumentOut = z.object({
   document_id: z.string().uuid(),
@@ -142,8 +141,8 @@ export const documentsList = defineOperation({
       .uuid()
       .optional()
       .describe('Only the underlag of verifikat in this fiscal period (räkenskapsår, id from GET /fiscal-periods).'),
-    uploaded_from: DATE.optional().describe('Uploaded on or after this date (UTC).'),
-    uploaded_to: DATE.optional().describe('Uploaded on or before this date (UTC).'),
+    uploaded_from: isoDateSchema.optional().describe('Uploaded on or after this date (UTC).'),
+    uploaded_to: isoDateSchema.optional().describe('Uploaded on or before this date (UTC).'),
     current_only: z
       .enum(['true', 'false'])
       .optional()

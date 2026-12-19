@@ -159,7 +159,7 @@ export function ink3BasAccountTarget(accountNumber: string): Ink3AccountTarget |
  * Any other SRU code, such as the INK2R code BAS seeds, is ignored.
  */
 export function ink3AccountTarget(accountNumber: string, sruCode?: string | null): Ink3AccountTarget | null {
-  if (!/^\d{4}$/.test(accountNumber)) return null
+  if (!isAccountNumber(accountNumber)) return null
   if (!cache.has(accountNumber)) cache.set(accountNumber, resolveTarget(accountNumber))
   const target = cache.get(accountNumber) ?? null
   const coupled = sruCode?.trim()

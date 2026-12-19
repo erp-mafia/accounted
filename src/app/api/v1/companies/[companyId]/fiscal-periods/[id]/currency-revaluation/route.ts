@@ -20,9 +20,10 @@ import { ownsFiscalPeriod } from '@/lib/api/v1/owns-fiscal-period'
 import { startOperation, completeOperation, failOperation } from '@/lib/api/v1/operations'
 import { executeCurrencyRevaluation } from '@/lib/bookkeeping/currency-revaluation'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
+import { isoDateSchema } from '@/lib/invariants/zod'
 
 const Body = z
-  .object({ as_of_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional() })
+  .object({ as_of_date: isoDateSchema.optional() })
   .strict()
 
 const RevaluationAccepted = z.object({

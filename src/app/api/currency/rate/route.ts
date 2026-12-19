@@ -4,6 +4,7 @@ import { exchangeRateDate, fetchExchangeRate, readCachedRate } from '@/lib/curre
 import { createServiceClientNoCookies } from '@/lib/auth/api-keys'
 import { guardSandbox } from '@/lib/sandbox/guard'
 import { FOREIGN_CURRENCIES, type Currency } from '@/types'
+import { ISO_DATE_RE } from '@/lib/invariants/iso-date'
 
 const VALID_CURRENCIES: readonly Currency[] = FOREIGN_CURRENCIES
 
@@ -23,7 +24,7 @@ export const GET = withRouteContext('currency.rate', async (request, ctx) => {
 
   // Reject malformed dates up front: an Invalid Date would otherwise reach
   // the Riksbanken request as "NaN-NaN-NaN".
-  if (dateStr && !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+  if (dateStr && !ISO_DATE_RE.test(dateStr)) {
     return NextResponse.json({ error: 'Invalid date (expected YYYY-MM-DD)' }, { status: 400 })
   }
 

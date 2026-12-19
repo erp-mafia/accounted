@@ -11,6 +11,7 @@ import type { ReportSourceLine } from '@/lib/reports/source-lines'
 import type { VatDeclarationRutor, VatPeriodType } from '@/types'
 import { readReportPeriod } from '@/lib/reports/report-period'
 import { roundOre } from '@/lib/money'
+import { ISO_DATE_RE } from '@/lib/invariants/iso-date'
 
 /**
  * GET /api/reports/vat-declaration/ruta/[ruta]/sources
@@ -129,7 +130,7 @@ export const GET = withRouteContext<{ params: Promise<{ ruta: string }> }>(
       !validShape ||
       !validIds ||
       !cd ||
-      !/^\d{4}-\d{2}-\d{2}$/.test(cd) ||
+      !ISO_DATE_RE.test(cd) ||
       isNaN(cursorVoucherNum)
     ) {
       return NextResponse.json({ error: 'Invalid cursor' }, { status: 400 })

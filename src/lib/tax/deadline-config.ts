@@ -16,6 +16,7 @@ import {
   BOLAGSVERKET_FILING_MONTHS,
   lastDayMonthsAfterYearEnd,
 } from './annual-report-deadlines'
+import { ISO_DATE_RE } from '@/lib/invariants/iso-date'
 
 // Condition function type for determining if a deadline applies
 export type DeadlineCondition = (settings: CompanySettingsForDeadlines) => boolean
@@ -355,8 +356,6 @@ function fiscalYearEndMonthFor(settings: {
   return start === 1 ? 12 : start - 1
 }
 
-const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/
-
 function isoDate(year: number, month: number, day: number): string {
   return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`
 }
@@ -385,7 +384,7 @@ type FiscalCalendar = Pick<CompanySettingsForDeadlines, 'fiscal_years'> &
 
 function recordedFiscalYears(settings: FiscalCalendar): FiscalYearForDeadlines[] {
   return (settings.fiscal_years ?? [])
-    .filter((fy) => ISO_DATE.test(fy.start) && ISO_DATE.test(fy.end) && fy.start <= fy.end)
+    .filter((fy) => ISO_DATE_RE.test(fy.start) && ISO_DATE_RE.test(fy.end) && fy.start <= fy.end)
     .sort((a, b) => (a.start < b.start ? -1 : a.start > b.start ? 1 : 0))
 }
 

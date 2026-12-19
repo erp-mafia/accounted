@@ -24,6 +24,7 @@
  */
 import { isCalculatedLineType } from '@/lib/salary/calculated-line-items'
 import { isRunComputedTaxAccount } from '@/lib/salary/agi/run-tax-accounts'
+import { ACCOUNT_NUMBER_RE } from '@/lib/invariants/account-number'
 
 // 2710-2739, where the run books its own tax and avgifter: no payslip or
 // recurring row may name one, whatever its type. Re-exported so the line
@@ -55,7 +56,7 @@ export function lineAccountOverride(itemType: string): LineAccountOverride {
 
 /** Whether `account` is a number the row's override may name. */
 export function isAllowedOverrideAccount(itemType: string, account: string): boolean {
-  if (!/^\d{4}$/.test(account)) return false
+  if (!ACCOUNT_NUMBER_RE.test(account)) return false
   if (isRunComputedTaxAccount(account)) return false
   const rule = lineAccountOverride(itemType)
   if (rule === 'none') return false

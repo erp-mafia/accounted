@@ -14,8 +14,7 @@ import { toIsoDate } from '@/lib/dates/iso'
 import { ANNUAL_MEETING_MONTHS, deadlineAfterYearEnd } from '@/lib/tax/annual-report-deadlines'
 import { signatureDate } from './signature-pages'
 import { isAgmRecorded } from './workflow-steps'
-
-const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/
+import { ISO_DATE_RE } from '@/lib/invariants/iso-date'
 
 /**
  * A YYYY-MM-DD day (the first ten characters of the value) as midnight UTC;
@@ -25,7 +24,7 @@ const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/
 export function parseIsoDate(value: string | null | undefined): Date | null {
   if (!value) return null
   const datePart = value.slice(0, 10)
-  if (!ISO_DATE.test(datePart)) return null
+  if (!ISO_DATE_RE.test(datePart)) return null
   const parsed = new Date(`${datePart}T00:00:00.000Z`)
   return Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== datePart
     ? null

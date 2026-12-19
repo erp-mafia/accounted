@@ -29,15 +29,14 @@ import {
 } from '@/lib/salary/absence'
 import { CarriedToRunIdSchema } from '@/lib/salary/late-days'
 import { AbsenceDayResourceSchema, toAbsenceDayResource } from '@/lib/salary/register-day-resources'
-
-const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Expected YYYY-MM-DD date format')
+import { isoDateSchema } from '@/lib/invariants/zod'
 
 const AbsenceDay = AbsenceDayResourceSchema
 
 const RangeQuery = z
   .object({
-    from: isoDate.describe('YYYY-MM-DD. First day of the range (inclusive). Required.'),
-    to: isoDate.describe('YYYY-MM-DD. Last day of the range (inclusive), not before from. Required.'),
+    from: isoDateSchema.describe('YYYY-MM-DD. First day of the range (inclusive). Required.'),
+    to: isoDateSchema.describe('YYYY-MM-DD. Last day of the range (inclusive), not before from. Required.'),
     type: AbsenceTypeSchema.optional().describe('Only days of this absence type. Default: every type.'),
   })
   .refine((v) => v.from <= v.to, { message: 'from must be <= to', path: ['from'] })
@@ -137,8 +136,8 @@ export const GET = withApiV1<{ params: Promise<{ companyId: string; id: string }
 
 const UpsertRangeBody = z
   .object({
-    from: isoDate,
-    to: isoDate,
+    from: isoDateSchema,
+    to: isoDateSchema,
     absence_type: AbsenceTypeSchema,
     hours_per_day: z
       .number()

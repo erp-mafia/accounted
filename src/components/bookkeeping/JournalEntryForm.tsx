@@ -108,6 +108,7 @@ import type { BookedDuplicateCandidate } from '@/lib/transactions/booking-duplic
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { isSaneDateString } from '@/lib/invariants/iso-date'
 import { NEEDS_DOC_SOURCE_TYPES } from '@/lib/worklist/types'
+import { ACCOUNT_NUMBER_RE } from '@/lib/invariants/account-number'
 
 const CURRENCY_OPTIONS: { value: Currency; label: string }[] = CURRENCIES.map((c) => ({ value: c, label: c }))
 
@@ -745,7 +746,7 @@ export default function JournalEntryForm({
   const accountsKey = useMemo(
     () =>
       Array.from(
-        new Set(lines.map((l) => l.account_number).filter((a) => /^\d{4}$/.test(a)))
+        new Set(lines.map((l) => l.account_number).filter((a) => ACCOUNT_NUMBER_RE.test(a)))
       )
         .sort()
         .join(','),
@@ -826,7 +827,7 @@ export default function JournalEntryForm({
   const draftDeltas = useMemo(() => {
     const deltas: Record<string, number> = {}
     for (const l of lines) {
-      if (!/^\d{4}$/.test(l.account_number)) continue
+      if (!ACCOUNT_NUMBER_RE.test(l.account_number)) continue
       const delta = (parseFloat(l.debit_amount) || 0) - (parseFloat(l.credit_amount) || 0)
       if (delta === 0) continue
       deltas[l.account_number] = roundOre((deltas[l.account_number] ?? 0) + delta)
@@ -2231,7 +2232,7 @@ export default function JournalEntryForm({
           label: t('col_saldo'),
           render: (index) => {
             const accountNumber = lines[index].account_number
-            if (!/^\d{4}$/.test(accountNumber)) return null
+            if (!ACCOUNT_NUMBER_RE.test(accountNumber)) return null
             const bal = accountBalances[accountNumber]
             if (bal === null || bal === undefined) {
               return <Skeleton className="ml-auto h-4 w-20" />

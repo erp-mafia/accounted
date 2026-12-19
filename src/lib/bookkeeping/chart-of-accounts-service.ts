@@ -36,6 +36,7 @@ import type { DynamicVatAccountRow } from '@/lib/reports/vat-revenue-accounts'
 import type { OperationContext, OperationOutcome, OperationWarning } from '@/lib/operations/types'
 import type { z } from 'zod'
 import type { UpdateAccountSchema } from '@/lib/api/schemas'
+import { ACCOUNT_NUMBER_RE } from '@/lib/invariants/account-number'
 
 export const ACCOUNT_TYPES = ['asset', 'equity', 'liability', 'revenue', 'expense', 'untaxed_reserves'] as const
 export type ChartAccountType = (typeof ACCOUNT_TYPES)[number]
@@ -195,7 +196,7 @@ export async function createAccount(
 ): Promise<OperationOutcome<ChartAccountRow>> {
   const { supabase, companyId, userId, log } = ctx
   const accountNumber = input.account_number.trim()
-  if (!/^\d{4}$/.test(accountNumber)) {
+  if (!ACCOUNT_NUMBER_RE.test(accountNumber)) {
     return {
       ok: false,
       code: 'VALIDATION_ERROR',
