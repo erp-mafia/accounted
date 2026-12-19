@@ -13256,6 +13256,7 @@
     "create_synka_desc": "Fetches new transactions from your bank",
     "create_synka_desc_last": "Last synced {age}",
     "source_all_label": "All sources",
+    "source_balance_read_at": "updated {when}",
     "source_bank_label": "Bank",
     "source_bank_other": "Other bank items",
     "source_skatteverket_label": "Skattekonto",
