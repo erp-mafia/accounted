@@ -5742,6 +5742,7 @@
     "toast_failed_title": "Could not change the Peppol registration",
     "access_label": "Access",
     "access_none": "Not switched on. Peppol is an add-on at {price} a month. It includes {sends} sent e-invoices a month, then {sendPrice} each. Receiving is included.",
+    "access_none_included": "Not switched on.",
     "access_requested": "Peppol switches on within a few minutes.",
     "access_requested_addon": "Ordered. Peppol switches on once we have opened the add-on. An owner or administrator can open it directly here.",
     "access_requested_addon_open": "Ordered, but the add-on is not opened. It costs {price} a month, with {sends} sent e-invoices a month and then {sendPrice} each. Open it here and Peppol switches on.",

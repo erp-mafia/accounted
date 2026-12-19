@@ -5742,6 +5742,7 @@
     "toast_failed_title": "Kunde inte ändra Peppol-registreringen",
     "access_label": "Åtkomst",
     "access_none": "Inte påslaget. Peppol är ett tillägg för {price} i månaden. Det ingår {sends} skickade e-fakturor i månaden, därefter {sendPrice} st. Att ta emot ingår.",
+    "access_none_included": "Inte påslaget.",
     "access_requested": "Peppol slås på inom några minuter.",
     "access_requested_addon": "Beställt. Peppol slås på när vi har öppnat tillägget. En ägare eller administratör kan öppna det direkt här.",
     "access_requested_addon_open": "Beställt, men tillägget är inte öppnat. Det kostar {price} i månaden, med {sends} skickade e-fakturor i månaden och därefter {sendPrice} st. Öppna det här, så slås Peppol på.",
