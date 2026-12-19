@@ -5,6 +5,7 @@ import {
   fetchLinesByEntryIds,
   type EntryLinesQuery,
 } from '@/lib/bookkeeping/entry-lines'
+import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { addDaysIso } from '@/lib/dates/iso'
 import { createLogger } from '@/lib/logger'
 import type { SkattekontoLedgerAccount } from './skattekonto-account'
@@ -72,8 +73,8 @@ function escapeRegExp(value: string): string {
 
 /** Does `text` name the voucher (series + number, e.g. "A177") as a whole token? */
 function namesVoucher(text: string | null | undefined, entry: EntryForCancellation): boolean {
-  if (!text || entry.voucher_number == null) return false
-  const ref = `${entry.voucher_series ?? ''}${entry.voucher_number}`
+  if (!text || !entry.voucher_number) return false
+  const ref = formatVoucher(entry)
   return new RegExp(`(^|[^0-9A-Za-z])${escapeRegExp(ref)}($|[^0-9A-Za-z])`, 'i').test(text)
 }
 
