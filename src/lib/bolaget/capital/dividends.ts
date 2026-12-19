@@ -1234,6 +1234,31 @@ async function equityOnlyEntries(supabase: SupabaseClient, companyId: string, en
   return new Set([...credited].filter(([, accounts]) => accounts.length > 0 && accounts.every((a) => a.startsWith('20'))).map(([id]) => id))
 }
 
+/**
+ * The days between two days that a posted verifikat credits 2898, in order:
+ * each a dividend decided, in the register or only in the ledger. Never a
+ * storno (the storno of a payout credits 2898 too), an opening balance (it
+ * carries a dividend unpaid at year-end into the next year), a year-end
+ * entry or one the system books: none of them decides a dividend.
+ */
+async function liabilityCreditDays(supabase: SupabaseClient, companyId: string, from: string, to: string): Promise<string[]> {
+  const lines = await fetchEntryLines<{ credit_amount: number | string; journal_entries: { entry_date: string } | null }>({
+    supabase,
+    entryColumns: 'id, entry_date',
+    lineColumns: 'journal_entry_id, credit_amount',
+    filterEntries: (q) =>
+      q
+        .eq('company_id', companyId)
+        .eq('status', 'posted')
+        .not('source_type', 'in', '(storno,opening_balance,year_end,system)')
+        .gte('entry_date', from)
+        .lte('entry_date', to),
+    filterLines: (q) => q.eq('account_number', DIVIDEND_LIABILITY_ACCOUNT).gt('credit_amount', 0),
+  })
+  const days = lines.filter((l) => Number(l.credit_amount) > 0).map((l) => l.journal_entries?.entry_date ?? '')
+  return [...new Set(days.filter((day) => day !== ''))].sort()
+}
+
 /** The most payouts searched for a set that pays a dividend together; past it only a payout of the whole amount is matched. */
 const MAX_PAYOUTS_SEARCHED = 12
 
@@ -1273,7 +1298,11 @@ function payoutsPaying(candidates: readonly LedgerPayout[], amount: number): Set
  * it is paid) leaves of its amount is paid by the payouts that add up to it.
  * Those are matched from its decision day on, across the years since, so a
  * transfer that paid it in an earlier year is never matched again against
- * one of this year.
+ * one of this year. They are looked for first before the next dividend was
+ * decided on 2898: a later payout of the same amount pays that dividend, not
+ * this one, which transfers before it may have paid already. Only when
+ * nothing before it adds up are the payouts after it matched too, as for a
+ * dividend still being paid after the next was decided.
  *
  * A payout straight from eget kapital (equityPayoutsIn) is one of them too,
  * and is never matched against a dividend in the register: the register
@@ -1295,13 +1324,18 @@ export async function payoutsAwaitingRecipients(
   if (![...payouts, ...fromEquity].some((p) => p.entry_date >= from)) return []
   const undone = await equityOnlyEntries(supabase, companyId, payouts.map((p) => p.journal_entry_id))
   let left = [...payouts.filter((p) => !undone.has(p.journal_entry_id)), ...fromEquity].sort((a, b) => a.entry_date.localeCompare(b.entry_date))
+  let decisionDays: string[] | null = null
   for (const d of register) {
     const candidates = left.filter((p) => p.entry_date >= d.decided_on && p.account === DIVIDEND_LIABILITY_ACCOUNT)
     if (candidates.length === 0) continue
     const own = d.payout_entry_id ? await payoutEntry(supabase, companyId, d.payout_entry_id) : null
     const unpaid = roundOre(Number(d.total_amount) - (own?.debit ?? 0))
     if (unpaid <= 0) continue
-    const paying = payoutsPaying(candidates, unpaid)
+    decisionDays ??= await liabilityCreditDays(supabase, companyId, since, to)
+    const next = decisionDays.find((day) => day > d.decided_on)
+    const beforeNext = next === undefined ? candidates : candidates.filter((p) => p.entry_date < next)
+    let paying = payoutsPaying(beforeNext, unpaid)
+    if (paying.size === 0 && beforeNext.length < candidates.length) paying = payoutsPaying(candidates, unpaid)
     left = left.filter((p) => !paying.has(p.journal_entry_id))
   }
   return left.filter((p) => p.entry_date >= from)
