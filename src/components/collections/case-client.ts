@@ -67,6 +67,7 @@ async function fetchInvoiceCollection(invoiceId: string): Promise<InvoiceCollect
     if (!res.ok) return null
     return ((await res.json()) as { data: InvoiceCollectionData }).data
   } catch {
+    // null: the collection panel is supplementary and is left out
     return null
   }
 }
@@ -131,6 +132,7 @@ export async function fetchCaseEscalation(invoiceId: string): Promise<CaseEscala
   try {
     return (await fetchDialogChecks(invoiceId)).escalation
   } catch {
+    // null: the commit runs the same check on the server
     return null
   }
 }

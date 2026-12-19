@@ -24,6 +24,7 @@ export async function fetchConnections(signal: AbortSignal): Promise<AiConnectio
     const body = (await response.json()) as { data: AiClient[]; agentConnected?: boolean }
     return aiConnectionFromWire(body.data, body.agentConnected)
   } catch {
+    // null: unavailable, as the comment above says, never disconnected
     return null
   }
 }

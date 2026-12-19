@@ -26,6 +26,7 @@ export async function followCompanion(invoiceItemId: string, receiptItemId: stri
     const json = (await res.json()) as { data?: CompanionAnswer }
     return json.data ?? { status: 'already_done' }
   } catch {
+    // status failed: the caller shows the failure toast
     return { status: 'failed', message: '' }
   }
 }

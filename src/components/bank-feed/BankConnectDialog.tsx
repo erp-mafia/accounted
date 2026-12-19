@@ -61,6 +61,7 @@ function sessionBackend(): BankConnectBackend {
           const verification = await fetchCompanyVerification()
           return { offered: verification.status !== 'valid', verification }
         } catch {
+          // no verification read: verification is offered, the server checks it again
           return { offered: true, verification: null }
         }
       },
@@ -83,7 +84,7 @@ function sessionBackend(): BankConnectBackend {
         .then((availability) => {
           if (!cancelled && !overviewAnswered) onAnswer(availability.signer_known)
         })
-        .catch(() => {})
+        .catch(() => {}) // no answer from either read: signer_known stays as the dialog started
       return () => {
         cancelled = true
       }

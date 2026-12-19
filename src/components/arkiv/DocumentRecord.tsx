@@ -84,9 +84,11 @@ export function DocumentRecord({ documentId, initialPage = null }: { documentId:
         if (data) {
           setText(data)
           setTextOpen(true)
+        } else {
+          toast({ title: tCommon('load_error'), variant: 'destructive' })
         }
       })
-      .catch(() => undefined)
+      .catch(() => toast({ title: tCommon('load_error'), variant: 'destructive' }))
       .finally(() => setReading(false))
   }
 
@@ -129,7 +131,7 @@ export function DocumentRecord({ documentId, initialPage = null }: { documentId:
         cancelLabel: tCommon('cancel'),
       },
       async () => {
-        const res = await fetch(`/api/documents/${documentId}`, { method: 'DELETE' }).catch(() => null)
+        const res = await fetch(`/api/documents/${documentId}`, { method: 'DELETE' }).catch(() => null) // null: the toast below says the delete failed
         if (!res?.ok) {
           const body = res ? await res.json().catch(() => null) : null
           toast({ title: t('record_delete_failed'), description: body ? getErrorMessage(body, { locale: locale as ErrorLocale }) : undefined, variant: 'destructive' })

@@ -74,7 +74,7 @@ export function BulkHandoverDialog({ open, onOpenChange, invoices, displayName, 
     const worker = async () => {
       for (let id = queue.shift(); id !== undefined; id = queue.shift()) {
         const current = id
-        const next = await fetchCollectionReadiness(current).catch(() => null)
+        const next = await fetchCollectionReadiness(current).catch(() => null) // null: the row is held as unavailable (bulkRow), never handed over blind
         if (!cancelled) setReadiness((r) => ({ ...r, [current]: next }))
       }
     }

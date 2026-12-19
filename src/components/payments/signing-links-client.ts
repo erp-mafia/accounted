@@ -146,6 +146,7 @@ export function recallSigningLinkPersonalNumber(token: string): string | null {
   try {
     return window.sessionStorage.getItem(personalNumberKey(token))
   } catch {
+    // storage blocked: the person types the number again
     return null
   }
 }

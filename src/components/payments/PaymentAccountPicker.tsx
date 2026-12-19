@@ -19,6 +19,7 @@ export function rememberedPaymentAccount(): string | null {
   try {
     return window.localStorage.getItem(ACCOUNT_MEMORY_KEY)
   } catch {
+    // storage blocked: the picker chooses without a remembered account
     return null
   }
 }

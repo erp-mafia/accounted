@@ -195,6 +195,7 @@ export function TemplateForm({
     try {
       return applyTemplate(savedLines, 1000, (account) => accountNames.get(account))
     } catch {
+      // a preview only: the form saves without it
       return null
     }
   }, [perLine, savedLines, accountNames])

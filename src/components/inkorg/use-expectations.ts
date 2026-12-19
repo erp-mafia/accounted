@@ -19,6 +19,7 @@ async function readExpectations(): Promise<ExpectationsResponse | null> {
     const json = (await res.json()) as { data?: ExpectationsResponse }
     return json.data ?? null
   } catch {
+    // null: the Väntas senare fold is left out, as the type above says
     return null
   }
 }

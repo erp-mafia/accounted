@@ -75,7 +75,7 @@ export default function SalaryPage() {
   const tNav = useTranslations('nav')
 
   const load = useCallback(async () => {
-    const runsRes = await fetch('/api/salary/runs').catch(() => null)
+    const runsRes = await fetch('/api/salary/runs').catch(() => null) // null: the else branch below shows the runs as failed
     if (runsRes?.ok) {
       const { data, extra_runs: extraRunsOn } = await runsRes.json()
       setRuns(data || [])

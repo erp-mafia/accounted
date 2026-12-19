@@ -100,7 +100,7 @@ function useSheetPrefetch() {
     const warm = () => {
       // Swallow a failed prefetch: the real import on click will surface any
       // genuine problem, and warming must never produce an unhandled rejection.
-      void import('./AgentSheet').catch(() => {})
+      void import('./AgentSheet').catch(() => {}) // a warm-up only: the import on click surfaces a real failure
     }
     const w = window as Window & {
       requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number

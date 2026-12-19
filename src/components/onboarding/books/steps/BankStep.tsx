@@ -174,7 +174,7 @@ export function BankStep({ ctx }: { ctx: BooksCtx }) {
     outcomeRef.current = true
     stopPopupWatch()
     let target: URL
-    try { target = new URL(data.url, window.location.origin) } catch { return }
+    try { target = new URL(data.url, window.location.origin) } catch { setAttn(t('bank_connect_failed')); return }
     const id = target.searchParams.get('select_accounts')
     const bankError = target.searchParams.get('bank_error')
     if (id) {
@@ -370,7 +370,7 @@ export function BankStep({ ctx }: { ctx: BooksCtx }) {
       // Today's balance from the mirrored cash accounts, then the rows of the window.
       const [refreshedCashAccounts, txRes] = await Promise.all([
         refreshCashAccounts() as Promise<CashAccount[] | undefined>,
-        fetch(`/api/transactions?date_from=${lookback.fromDate}&date_to=${today}`).then((r) => r.json()).catch(() => null) as Promise<{ data?: { date: string; amount: number; amount_sek?: number | null; description: string | null }[] } | null>,
+        fetch(`/api/transactions?date_from=${lookback.fromDate}&date_to=${today}`).then((r) => r.json()).catch(() => null) as Promise<{ data?: { date: string; amount: number; amount_sek?: number | null; description: string | null }[] } | null>, // no rows read: the cash chart draws from today's balance alone
       ])
       const mine = (refreshedCashAccounts ?? cashAccounts).filter((c) => c.bank_connection_id === state.bankConnectionId && c.external_uid && enabledUids.includes(c.external_uid))
       const balanceToday = mine.reduce((s, c) => s + (c.balance ?? 0), 0)

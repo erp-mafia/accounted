@@ -49,7 +49,7 @@ export function useBankConnectResume(flow: BankConnectFlow, enabled: boolean, ba
       // Renew: the row names the bank; without it the bank list stays open.
       void fetchOpenPaymentsConnection(connectionId)
         .then((connection) => (connection.bank_name ? { bic: connection.bic ?? '', name: connection.bank_name } : null))
-        .catch(() => null)
+        .catch(() => null) // null: the bank list stays open, as the comment above says
         .then((bank) => {
           if (cancelled) return
           open('renew', { bank, replaceConnectionId: connectionId })

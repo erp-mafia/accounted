@@ -1596,7 +1596,7 @@ export default function TransactionsPage() {
             .eq('status', 'posted')
             .in('id', chunk)
             .eq('company_id', companyId),
-          countUnderlagForJournalEntries(supabase, companyId, chunk.filter((id) => UUID_RE.test(id))).catch(() => null),
+          countUnderlagForJournalEntries(supabase, companyId, chunk.filter((id) => UUID_RE.test(id))).catch(() => null), // soft-fail: this chunk gets no badge, as on a failed entries read above
         ])
         // Soft-fail: keep the chunks that already succeeded.
         if (entriesRes.error) break
@@ -1678,6 +1678,7 @@ export default function TransactionsPage() {
           if (cancelled || !body.data) return
           assistantReadsRef.current[tx.id] = body.data
         } catch {
+          // a warm-up only: the review opens without a prepared read
           return
         }
       }
@@ -4371,6 +4372,7 @@ export default function TransactionsPage() {
         const res = await undoCategorize(id)
         return res.ok
       } catch {
+        // counted as not undone: the report below names it
         return false
       }
     })

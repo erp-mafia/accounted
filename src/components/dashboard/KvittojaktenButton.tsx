@@ -39,6 +39,7 @@ function prereqSeen(): boolean {
   try {
     return window.localStorage.getItem(PREREQ_KEY) === 'seen'
   } catch {
+    // storage blocked: the prerequisite note shows again, which is harmless
     return false
   }
 }

@@ -494,7 +494,7 @@ export default function TemplatePicker({
   )
 
   const bumpLibraryMru = (libraryId: string) => {
-    fetch(`/api/settings/booking-templates/${libraryId}/touch`, { method: 'POST' }).catch(() => {})
+    fetch(`/api/settings/booking-templates/${libraryId}/touch`, { method: 'POST' }).catch(() => {}) // ordering only: the pick itself is not affected
   }
 
   const handleSelect = (template: BookingTemplate) => {

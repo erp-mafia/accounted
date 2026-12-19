@@ -36,7 +36,7 @@ export default async function InkorgRoute() {
   const [why, capabilities] = await Promise.all([
     whyNotNewInbox(reads),
     companyId && reads.inRollout && reads.extensionExists
-      ? loadCompanyCapabilities(supabase, companyId, { obligations: false }).catch(() => null)
+      ? loadCompanyCapabilities(supabase, companyId, { obligations: false }).catch(() => null) // null: no package is held back (packageStartable), the page still renders
       : null,
   ])
   if (why === 'no_extension') notFound()

@@ -116,7 +116,7 @@ export function createUnderlagController(initial: UnderlagControllerDeps): Under
         deps.onState?.(state())
       }
     })
-    tail = run.catch(() => undefined)
+    tail = run.catch(() => undefined) // the caller gets run's own rejection; the tail only keeps the queue moving
     return run
   }
 

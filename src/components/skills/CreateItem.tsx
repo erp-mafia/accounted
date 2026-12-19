@@ -58,6 +58,7 @@ function readDraft(companyId: string): Draft | null {
       knowledge: list(saved.knowledge), removedDefaults: list(saved.removedDefaults),
     }
   } catch {
+    // storage blocked or a draft that does not parse: the form starts empty
     return null
   }
 }

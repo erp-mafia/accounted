@@ -18,6 +18,7 @@ function read(): ClaudeTarget {
     const value = localStorage.getItem(KEY)
     return CLAUDE_TARGETS.includes(value as ClaudeTarget) ? value as ClaudeTarget : 'web'
   } catch {
+    // storage blocked: the web default, as the comment above says
     return 'web'
   }
 }

@@ -68,7 +68,7 @@ export default function ChatSidebar({ initialConversations, renderedAt }: Props)
   const toggleCollapsed = () => {
     setCollapsed(c => {
       const next = !c
-      try { localStorage.setItem('Accounted:chat-sidebar-collapsed', next ? 'true' : 'false') } catch {}
+      try { localStorage.setItem('Accounted:chat-sidebar-collapsed', next ? 'true' : 'false') } catch { /* localStorage blocked: the preference lasts until reload */ }
       return next
     })
   }
