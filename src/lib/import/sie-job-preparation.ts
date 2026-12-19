@@ -10,6 +10,7 @@ import { buildSIEMigrationAdjustmentEntry, buildSIEOpeningBalanceEntry, prepareS
 import { getEffectiveObjectOpeningBalances, getEffectiveOpeningBalances, hasOpeningBalanceVoucherCandidate, parseSIEFile,
   selectObjectOpeningBalances, type ObjectOpeningBalanceSource } from './sie-parser'
 import { dimensionBagKey } from '@/lib/bookkeeping/dimension-carry'
+import { isResultClosingDay } from '@/lib/bookkeeping/result-closing-day'
 import { dimensionValueSnapshot, emitDimensionValuesCreated, type DimensionValueRow } from '@/lib/dimensions/value-events'
 import { validateEntryDimensions } from '@/lib/bookkeeping/dimension-resolver'
 import { DimensionValidationError } from '@/lib/bookkeeping/dimension-errors'
@@ -431,9 +432,9 @@ export async function prepareSIEJob(supabase: SupabaseClient, job: SIEJob, deadl
     summary.movements = [...movements]
     // The resultatavslut among this group's vouchers, for the migration
     // adjustment's #RES comparison (resultClosingMovementsOf). The form's
-    // account is only resolved when a voucher falls on the year's last day.
+    // account is only resolved when a voucher falls on a day a closing can.
     const yearEnd = snapshot.parsed.stats.fiscalYearEnd ?? job.fiscal_year_end
-    if (entries.some(entry => entry.date === yearEnd)) {
+    if (entries.some(entry => isResultClosingDay(entry.date,yearEnd))) {
       const closing = resultClosingMovementsOf(entries,yearEnd,await differenceAccount())
       const recorded = new Map(totals.resultClosingMovements ?? [])
       for (const [account,amount] of closing) recorded.set(account,roundOre((recorded.get(account) ?? 0)+amount))

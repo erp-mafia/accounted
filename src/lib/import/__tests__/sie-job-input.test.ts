@@ -147,6 +147,12 @@ describe('SIE durable input boundaries', () => {
     expect(() => validateSIEJobInput(source, parseSIEFile(source), mappings, options)).not.toThrow()
   })
 
+  it('takes a verifikat dated 29 February when the file writes its leap-year end as 28 February', () => {
+    const source = '#RAR 0 20230301 20240228\n' +
+      '#VER "A" 1 20240229 "Skottdagen"\n{\n#TRANS 1930 {} 100\n#TRANS 3001 {} -100\n}'
+    expect(() => validateSIEJobInput(source, parseSIEFile(source), mappings, options)).not.toThrow()
+  })
+
   it('still names a voucher with lines that lies outside the fiscal year', () => {
     const source = '#RAR 0 20260101 20261231\n' + content +
       '\n#VER "LESSLIE" 3 20250102 "Fel år"\n{\n#TRANS 1930 {} 100\n#TRANS 3001 {} -100\n}'
