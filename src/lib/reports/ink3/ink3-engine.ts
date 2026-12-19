@@ -6,8 +6,10 @@ import {
   agreesInBooks,
   checkBalanceWarning,
   checkResultWarning,
+  class9Warning,
   closingAccountWarning,
   emptiedIncomeStatementWarning,
+  partialTransferWarning,
   resultLeftWarning,
   ROUNDING_TOLERANCE_KR,
 } from '@/lib/reports/declaration-tie'
@@ -205,7 +207,7 @@ export interface Ink3EngineResult {
   warnings: string[]
   blockers: string[]
   resultNotInEquity: number
-  /** The closing account does not hold årets resultat, or the income statement may be emptied: `equityVerifikat` say which. */
+  /** The closing account does not hold årets resultat, the income statement may be emptied, or 899x holds part of a transfer: `equityVerifikat` say which. */
   needsEquityVerifikat: boolean
 }
 
@@ -552,7 +554,11 @@ export function computeInk3Underlag(input: Ink3EngineInput): Ink3EngineResult {
   // A row as it is filed, with its öre: the books' amount and what a figure
   // the user entered changes it by. Entered in whole kronor, it changes no öre.
   const rowWithOre = (code: string): number => bookSum(code) + valueOf(code) - truncateToWholeKronor(bookSum(code))
-  const { unclosedResult, resultTransferred } = resultInEquity(input.closedRows, input.preClosingRows)
+  const { unclosedResult, resultTransferred, partTransferred, needsEquityVerifikat } = resultInEquity(
+    input.closedRows,
+    input.preClosingRows,
+    input.equityVerifikat,
+  )
   const resultClosedIntoEquity =
     Math.abs(unclosedResult) <= ROUNDING_TOLERANCE_KR && (resultTransferred || input.hasLinkedClosingEntry)
   const resultNotInEquity = resultTransferred ? unclosedResult : booksResultWithOre
@@ -562,7 +568,7 @@ export function computeInk3Underlag(input: Ink3EngineInput): Ink3EngineResult {
 
   if (!input.isClosed) {
     warnings.push('Räkenskapsåret är inte stängt; underlaget kan tas fram, men siffrorna kan ändras om fler bokföringar görs.')
-  } else {
+  } else if (partTransferred === null) {
     const resultLeft = resultLeftWarning(unclosedResult)
     if (resultLeft) warnings.push(resultLeft)
   }
@@ -573,11 +579,24 @@ export function computeInk3Underlag(input: Ink3EngineInput): Ink3EngineResult {
   const emptied = emptiedIncomeStatement(input.preClosingRows, input.equityVerifikat)
   const emptiedWarning = emptiedIncomeStatementWarning(emptied, input.closingAccount)
   if (emptiedWarning) warnings.push(emptiedWarning)
+  // A resultatavslut that moved another amount than the result: the balance
+  // sheet ties on what it left, so this says what is wrong, open year or not.
+  if (partTransferred !== null) {
+    const partialTransfer = partialTransferWarning(partTransferred, unclosedResult)
+    warnings.push(partialTransfer)
+    ink3rBlockers.push(partialTransfer)
+  }
   const balanceWarning = checkBalanceWarning(
     layout.assetCodes.reduce((sum, code) => sum + rowWithOre(code), 0),
     layout.equityLiabilityCodes.reduce((sum, code) => sum + rowWithOre(code), 0) + resultNotInEquity,
   )
   if (balanceWarning) {
+    // Only with the stop: a figure the user entered can have put right what class 9 holds.
+    const class9 = class9Warning(input.closedRows)
+    if (class9) {
+      warnings.push(class9)
+      ink3rBlockers.push(class9)
+    }
     warnings.push(balanceWarning)
     ink3rBlockers.push(balanceWarning)
   }
@@ -733,7 +752,7 @@ export function computeInk3Underlag(input: Ink3EngineInput): Ink3EngineResult {
     warnings: [...blockers, ...warnings.filter((warning) => !blockers.includes(warning))],
     blockers,
     resultNotInEquity: sumOre([resultNotInEquity]),
-    needsEquityVerifikat: resultWarning !== null || emptied !== null,
+    needsEquityVerifikat: resultWarning !== null || emptied !== null || needsEquityVerifikat,
   }
 }
 

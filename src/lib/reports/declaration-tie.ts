@@ -1,5 +1,6 @@
-import { isZeroOre, roundOre } from '@/lib/money'
+import { isZeroOre, roundOre, sumOre } from '@/lib/money'
 import { formatCurrency } from '@/lib/utils'
+import type { TrialBalanceRow } from '@/types'
 
 /** What the books themselves may be apart: a result moved to equity in whole kronor, by hand or by a previous system. */
 export const ROUNDING_TOLERANCE_KR = 2
@@ -66,6 +67,36 @@ export function closingAccountWarning(result: number, booked: number, account: s
 export function resultLeftWarning(unclosedResult: number): string | null {
   if (agreesInBooks(unclosedResult, 0)) return null
   return `Räkenskapsåret är stängt men ${comparedAmount(unclosedResult)} finns kvar på resultatkontona, så årets resultat är inte rätt fört till eget kapital. Kontrollera bokslutet innan deklarationen lämnas in.`
+}
+
+/**
+ * Why the form stops when 899x moved another amount to eget kapital than the
+ * year's result, in a verifikat that books something else too, such as the
+ * tax (resultInEquity's `partTransferred`, ./result-in-equity.ts). The balance
+ * sheet ties on what it left, so this says what is wrong in its place. Amounts
+ * with their öre, credit-positive.
+ */
+export function partialTransferWarning(moved: number, unclosedResult: number): string {
+  return `Årets resultat är ${comparedAmount(moved + unclosedResult)}, men ${comparedAmount(moved)} har förts till eget kapital genom konto 8990-8999, så ${comparedAmount(unclosedResult)} finns kvar på resultatkontona. Kontrollera omföringen av årets resultat innan deklarationen lämnas in.`
+}
+
+/**
+ * Why the balance sheet behind INK2R or INK3R lacks what BAS class 9 holds, or
+ * null when it lacks nothing. Class 9 is for internal accounting, which no row
+ * of the form takes: booked against one another its accounts net to zero, and
+ * the form is right without them. A balance against classes 1-8, such as a
+ * previous system's 9999 observation account imported before class 9 went to
+ * 2999, is missing from the form, and the balance sheet is off by it. Closed
+ * books, debit-positive.
+ */
+export function class9Warning(closedRows: readonly TrialBalanceRow[]): string | null {
+  const held = closedRows
+    .filter((row) => /^9\d{3}$/.test(row.account_number))
+    .map((row) => ({ row, balance: roundOre((Number(row.closing_debit) || 0) - (Number(row.closing_credit) || 0)) }))
+    .filter(({ balance }) => !isZeroOre(balance))
+  if (agreesInBooks(sumOre(held.map(({ balance }) => balance)), 0)) return null
+  const accounts = held.map(({ row, balance }) => `${row.account_number} ${row.account_name} (${comparedAmount(balance)})`)
+  return `${accounts.length === 1 ? 'Konto' : 'Kontona'} ${accounts.join(', ')} i klass 9 kommer inte med i deklarationen, så balansräkningen går inte ihop. Klass 9 är för intern redovisning: boka om beloppet till det konto där det hör hemma.`
 }
 
 /**
