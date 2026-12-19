@@ -109,6 +109,21 @@ describe('supplierInvoiceIngestMatcher, an invoice a person has turned down for 
     vi.unstubAllEnvs()
   })
 
+  it('leaves the other invoice with the same OCR number a suggestion, never a booking', async () => {
+    vi.stubEnv('SUPPLIER_PAYMENT_AUTO_BOOK_COMPANY_IDS', 'company-1')
+    mockTurnedDown.mockResolvedValue(new Map([['tx-1', new Set(['si-a'])]]))
+    const { batch, updates } = setup([
+      invoice('si-a', { payment_reference: '400123456789' }),
+      invoice('si-b', { payment_reference: '400123456789' }),
+    ])
+
+    expect(await supplierInvoiceIngestMatcher.match(batch, undefined, row('Bg-betalning', { reference: '400123456789' }, true))).toBe('explained')
+
+    expect(mockAutoBook).not.toHaveBeenCalled()
+    expect(updates).toEqual([{ potential_supplier_invoice_id: 'si-b' }])
+    vi.unstubAllEnvs()
+  })
+
   it('costs a new row no read: nothing has been turned down for it', async () => {
     const { batch } = setup([invoice('si-a')])
 

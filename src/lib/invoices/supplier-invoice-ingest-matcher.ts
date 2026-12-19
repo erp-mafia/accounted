@@ -57,7 +57,9 @@ export const supplierInvoiceIngestMatcher: IngestMatcher = {
     // is left on it: booked, where the company is switched on and the
     // booking takes it.
     if (match.matchMethod === 'payment_reference' && isSupplierPaymentAutoBookEnabled(batch.companyId)) {
-      const exact = supplierInvoiceNamedExactly(tx, candidates)
+      // Over every open invoice, the ones turned down for the row too: an OCR
+      // number two of them carry never books the one that is left.
+      const exact = supplierInvoiceNamedExactly(tx, batch.pools.supplierInvoices)
       if (exact && exact.id === invoiceId) {
         const booked = await autoBookSupplierPayment(
           { supabase: batch.supabase, companyId: batch.companyId, userId: batch.userId, log: batch.log },

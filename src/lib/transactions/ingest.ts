@@ -1326,8 +1326,8 @@ export async function ingestTransactions(
       customerInvoices: async () => (invoiceMatchPool ??= await OPEN_INVOICES.loadCustomerInvoicePool(supabase, companyId)),
       supplierInvoices: [],
     },
-    logMatch(transactionId, action, opts) {
-      return logMatchEvent(supabase, userId, transactionId, action, opts)
+    async logMatch(transactionId, action, opts) {
+      await logMatchEvent(supabase, userId, transactionId, action, opts)
     },
   }
   const matchers = startIngestMatchers(gateIngestMatchers(INGEST_MATCHERS, gate), batch, tallyPass)

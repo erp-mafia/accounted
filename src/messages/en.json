@@ -13343,6 +13343,7 @@
     "review_confirm_done_description": "Linked to existing vouchers. No new bookkeeping was created.",
     "review_confirm_done_skipped": "{count, plural, one {# was skipped} other {# were skipped}}: the suggestion had changed since it was created.",
     "review_reject_failed": "Could not reject the suggestion",
+    "suggestion_dismiss_changed": "The suggestion has changed. Look at the row again.",
     "suggestion_dismissed_title": "Suggestion dismissed",
     "suggestion_dismissed_description": "The supplier invoice is not suggested for this bank row again.",
     "review_rerun_failed": "Matching could not run",

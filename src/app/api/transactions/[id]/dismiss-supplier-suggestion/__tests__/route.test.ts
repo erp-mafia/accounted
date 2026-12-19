@@ -20,10 +20,19 @@ import { POST } from '../route'
 
 type Write = { table: string; method: string; row: unknown }
 
-/** The session's client over these rows; the guarded update answers the row only while it carries the suggestion. */
-function signIn(suggestion: string | null = SUGGESTED): Write[] {
+let findCalls: ReturnType<typeof createRowsMockSupabase>['findCalls']
+
+/**
+ * The session's client over these rows. `changedMeanwhile`: the row moves to
+ * another invoice between the read and the guarded update. `recordRefused`:
+ * the log row does not land.
+ */
+function signIn(
+  suggestion: string | null = SUGGESTED,
+  { changedMeanwhile = false, recordRefused = false }: { changedMeanwhile?: boolean; recordRefused?: boolean } = {},
+): Write[] {
   const writes: Write[] = []
-  const { supabase } = createRowsMockSupabase(
+  const { supabase, findCalls: calls } = createRowsMockSupabase(
     {
       transactions: [
         { id: TX, company_id: 'company-1', potential_supplier_invoice_id: suggestion },
@@ -33,10 +42,13 @@ function signIn(suggestion: string | null = SUGGESTED): Write[] {
     },
     writes,
     {
-      answerWrite: (write) =>
-        write.table === 'transactions' ? { data: suggestion === SUGGESTED ? [{ id: TX }] : [], error: null } : undefined,
+      answerWrite: (write) => {
+        if (write.table === 'transactions') return { data: changedMeanwhile ? [] : [{ id: TX }], error: null }
+        return recordRefused ? { data: null, error: { code: '42501', message: 'refused' } } : undefined
+      },
     },
   )
+  findCalls = calls
   requireAuthMock.mockResolvedValue({ user: { id: 'user-1', email: 'test@test.se' }, supabase })
   return writes
 }
@@ -86,13 +98,12 @@ describe('POST /api/transactions/[id]/dismiss-supplier-suggestion', () => {
     expect(writes).toEqual([])
   })
 
-  it('clears the suggestion and records the pair with its company, and books or links nothing', async () => {
+  it('records the pair with its company, then clears the suggestion, and books or links nothing', async () => {
     const writes = signIn()
     const { status, body } = await dismiss(TX)
     expect(status).toBe(200)
     expect(body).toEqual({ data: { cleared: true } })
     expect(writes).toEqual([
-      { table: 'transactions', method: 'update', row: { potential_supplier_invoice_id: null } },
       {
         table: 'payment_match_log',
         method: 'insert',
@@ -105,14 +116,32 @@ describe('POST /api/transactions/[id]/dismiss-supplier-suggestion', () => {
           previous_state: { potential_supplier_invoice_id: SUGGESTED },
         }),
       },
+      { table: 'transactions', method: 'update', row: { potential_supplier_invoice_id: null } },
     ])
   })
 
-  it('records nothing when the row points at another invoice by now', async () => {
-    const writes = signIn(NEWER)
+  it('writes nothing when the row points at another invoice by now, or at none', async () => {
+    for (const now of [NEWER, null]) {
+      const writes = signIn(now)
+      const { status, body } = await dismiss(TX)
+      expect(status).toBe(200)
+      expect(body).toEqual({ data: { cleared: false } })
+      expect(writes).toEqual([])
+    }
+  })
+
+  it('clears only the suggestion the person saw, when the row changes between the read and the write', async () => {
+    signIn(SUGGESTED, { changedMeanwhile: true })
     const { status, body } = await dismiss(TX)
     expect(status).toBe(200)
     expect(body).toEqual({ data: { cleared: false } })
-    expect(writes.filter((w) => w.table === 'payment_match_log')).toEqual([])
+    // The update's own filter: the read before it asks for the row by id alone.
+    expect(findCalls('transactions', 'eq')).toContainEqual(['potential_supplier_invoice_id', SUGGESTED])
+  })
+
+  it('fails with the suggestion still on the row when the pair could not be recorded', async () => {
+    const writes = signIn(SUGGESTED, { recordRefused: true })
+    expect((await dismiss(TX)).status).toBe(500)
+    expect(writes.filter((w) => w.table === 'transactions')).toEqual([])
   })
 })

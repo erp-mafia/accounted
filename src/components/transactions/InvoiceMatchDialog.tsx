@@ -772,7 +772,7 @@ export default function InvoiceMatchDialog({
                           expected_journal_entry_id: candidate.journal_entry_id,
                         })
                       }
-                      disabled={isConfirming || bankPayments.pending || !editor.validation.isValid}
+                      disabled={isConfirming || isDismissing || bankPayments.pending || !editor.validation.isValid}
                       className="-ml-2.5 text-muted-foreground"
                     >
                       {t('create_new_anyway')}
@@ -1170,7 +1170,7 @@ export default function InvoiceMatchDialog({
                 type="button"
                 className={cn(QUIET_LINK_CLASS, 'block text-left')}
                 onClick={onSplitAcrossInvoices}
-                disabled={isConfirming}
+                disabled={isConfirming || isDismissing}
               >
                 {t('split_across_invoices')}
               </button>
@@ -1183,7 +1183,7 @@ export default function InvoiceMatchDialog({
                 type="button"
                 className={cn(QUIET_LINK_CLASS, 'block text-left')}
                 onClick={onPickAnother}
-                disabled={isConfirming}
+                disabled={isConfirming || isDismissing}
               >
                 {t('pick_another')}
               </button>
@@ -1211,7 +1211,7 @@ export default function InvoiceMatchDialog({
 
         <DialogFooter>
           {consequence && <DialogConsequence>{consequence}</DialogConsequence>}
-          <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={isConfirming}>
+          <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={isConfirming || isDismissing}>
             {t('cancel')}
           </Button>
           <Button onClick={() => handleConfirm()} loading={isConfirming} disabled={confirmDisabled}>

@@ -123,8 +123,6 @@ export const paymentOrderIngestMatcher: IngestMatcher<PaymentOrderIngestState> =
     if (!invoiceId || batch.claims.has('supplier_invoice', invoiceId)) return 'none'
 
     const order = match.order
-    // One debit per order per batch, booked or suggested.
-    batch.claims.add('payment_order', order.id)
     const settled = await settleOrderWithDebit(batch.supabase, {
       order,
       transaction: tx,
@@ -132,6 +130,11 @@ export const paymentOrderIngestMatcher: IngestMatcher<PaymentOrderIngestState> =
       basis: match.basis,
       log: batch.log,
     })
+    // A person has said this row did not pay the invoice: the order is not
+    // claimed, so its own debit can still settle it in this batch.
+    if (!settled.ok && settled.reason === 'turned_down') return 'none'
+    // One debit per order per batch, booked or suggested.
+    batch.claims.add('payment_order', order.id)
     if (settled.ok) {
       batch.claims.add('supplier_invoice', invoiceId)
       batch.pools.supplierInvoices = batch.pools.supplierInvoices.filter((inv) => inv.id !== invoiceId)
@@ -143,8 +146,8 @@ export const paymentOrderIngestMatcher: IngestMatcher<PaymentOrderIngestState> =
       batch.claims.add('supplier_invoice', invoiceId)
       return 'explained'
     }
-    // Nothing booked, and a person has said this row did not pay the invoice:
-    // the suggestion they turned down is not written back.
+    // The bank names the order (its end-to-end id) but nothing was booked: the
+    // suggestion a person turned down is not written back.
     if (reread && (await readRejectedSupplierInvoices(batch.supabase, batch.companyId, [tx.id])).get(tx.id)?.has(invoiceId)) {
       return 'none'
     }

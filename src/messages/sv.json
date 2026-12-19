@@ -13343,6 +13343,7 @@
     "review_confirm_done_description": "Kopplade till befintliga verifikat. Ingen ny bokföring skapades.",
     "review_confirm_done_skipped": "{count, plural, one {# hoppades över} other {# hoppades över}}: förslaget hade ändrats sedan det skapades.",
     "review_reject_failed": "Kunde inte avvisa förslaget",
+    "suggestion_dismiss_changed": "Förslaget har ändrats. Titta på raden igen.",
     "suggestion_dismissed_title": "Förslaget är avvisat",
     "suggestion_dismissed_description": "Leverantörsfakturan föreslås inte igen för den här bankraden.",
     "review_rerun_failed": "Matchningen kunde inte köras",

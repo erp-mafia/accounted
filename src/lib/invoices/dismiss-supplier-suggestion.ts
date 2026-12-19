@@ -3,21 +3,25 @@ import { dbError } from '@/lib/errors/db-error'
 import { logMatchEvent } from './match-log'
 
 export type DismissSupplierSuggestionOutcome =
-  /** `cleared` is false when the row no longer carried the suggestion: nothing was written. */
+  /** `cleared` is false when the row no longer carried the suggestion: what it holds now stands. */
   | { ok: true; cleared: boolean }
   | { ok: false; code: 'TX_CATEGORIZE_TX_NOT_FOUND' }
 
 /**
  * A person says the suggested supplier invoice is not what this bank row
- * paid. Clears the suggestion (potential_supplier_invoice_id) and records the
- * pair, which the matchers that write suggestions read back
- * (readRejectedSupplierInvoices, lib/reconciliation/rejected-pairs.ts) so the
+ * paid. Records the pair and clears the suggestion
+ * (potential_supplier_invoice_id). Whatever writes that column, or books the
+ * row against the invoice without a person, reads the pair back
+ * (readRejectedSupplierInvoices, lib/reconciliation/rejected-pairs.ts), so the
  * same invoice is not suggested for the row again. Books nothing and links
  * nothing: the row stays open, the invoice stays unpaid, and the person can
  * still match the two by hand.
  *
  * Clears only the suggestion the person saw: when the row points at another
- * invoice by now, or at none, that stands. Throws on a failed read or write.
+ * invoice by now, or at none, that stands. Recorded before it is cleared: a
+ * record that is lost would let the invoice come back after the person was
+ * told it would not, so it throws with the suggestion still on the row, and
+ * they can try again. Throws on a failed read or write.
  */
 export async function dismissSupplierInvoiceSuggestion(
   supabase: SupabaseClient,
@@ -28,12 +32,21 @@ export async function dismissSupplierInvoiceSuggestion(
 ): Promise<DismissSupplierSuggestionOutcome> {
   const { data: row, error: readError } = await supabase
     .from('transactions')
-    .select('id')
+    .select('id, potential_supplier_invoice_id')
     .eq('id', transactionId)
     .eq('company_id', companyId)
     .maybeSingle()
   if (readError) throw dbError(readError, null)
   if (!row) return { ok: false, code: 'TX_CATEGORIZE_TX_NOT_FOUND' }
+  if (row.potential_supplier_invoice_id !== supplierInvoiceId) return { ok: true, cleared: false }
+
+  // With its company: readRejectedSupplierInvoices counts only those.
+  const recorded = await logMatchEvent(supabase, userId, transactionId, 'suggestion_cleared', {
+    companyId,
+    supplierInvoiceId,
+    previousState: { potential_supplier_invoice_id: supplierInvoiceId },
+  })
+  if (!recorded) throw new Error('the dismissed supplier invoice suggestion could not be recorded')
 
   const { data: cleared, error } = await supabase
     .from('transactions')
@@ -43,13 +56,5 @@ export async function dismissSupplierInvoiceSuggestion(
     .eq('potential_supplier_invoice_id', supplierInvoiceId)
     .select('id')
   if (error) throw dbError(error, null)
-  if (!cleared || cleared.length === 0) return { ok: true, cleared: false }
-
-  // With its company: readRejectedSupplierInvoices counts only those.
-  await logMatchEvent(supabase, userId, transactionId, 'suggestion_cleared', {
-    companyId,
-    supplierInvoiceId,
-    previousState: { potential_supplier_invoice_id: supplierInvoiceId },
-  })
-  return { ok: true, cleared: true }
+  return { ok: true, cleared: (cleared ?? []).length > 0 }
 }

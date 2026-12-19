@@ -3404,9 +3404,13 @@ export default function TransactionsPage() {
         ),
       )
       setMatchDialogOpen(false)
+      if (payload.data?.cleared === false) {
+        // Changed in another tab since the list was read: show what the row holds now.
+        toast({ title: t('suggestion_dismiss_changed') })
+        void refreshTransactions()
+        return
+      }
       toast({ title: t('suggestion_dismissed_title'), description: t('suggestion_dismissed_description') })
-      // Changed in another tab since the list was read: show what the row holds now.
-      if (payload.data?.cleared === false) await refreshTransactions()
     } catch (error) {
       toast({
         title: t('review_reject_failed'),
@@ -5267,6 +5271,8 @@ export default function TransactionsPage() {
         <InvoiceMatchDialog
           open
           onOpenChange={(open) => {
+            // The answer closes the dialog: closed before it, the answer would close the next row's.
+            if (isDismissingSuggestion) return
             setMatchDialogOpen(open)
             if (!open) setMatchAlreadyBooked(null)
           }}
