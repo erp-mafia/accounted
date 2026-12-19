@@ -35,6 +35,10 @@ The first stable release of the public REST API. Six phases of development cover
 - **Reads**: \`GET /accounts\`, \`GET /fiscal-periods\`.
 - All write surfaces honour strict-mode (commit fully or error with no side effects).
 
+### Company lookup: a dormant company is not ceased (2026-12)
+
+- **Fix: \`is_ceased\` is true only for a company struck off at Bolagsverket** (2026-12-19). Since 2026-09-24 \`POST /companies/{companyId}/company-lookup\` and the MCP tool \`gnubok_lookup_company\` also answered true for a company that is still registered there but has no F-skatt, moms or employer registration, and the MCP tool warned that it was deregistered. Such a company keeps books, and now answers false. The shape is unchanged; the API version date is unchanged.
+
 ### Skattekonto payments: a saldo below zero (2026-12)
 
 - **Changed** (2026-12-17): \`POST /payment-orders\` with \`skattekonto.source\` \`next_charge\` (the default) pays in a skattekonto that has stood below zero for three banking days, on the earliest day the bank takes. It answered \`SKATTEKONTO_PAYMENT_NOTHING_DUE\` once Skatteverket had drawn the charge, or added the debt to a later one. A charge drawn within three banking days still takes the debt with it. On a dry run, \`due.kind\` says which: \`charge\` or \`negative_balance\`. A payment to Skatteverket made outside Accounted counts against that debt by its bank row, until Skatteverket books the deposit.

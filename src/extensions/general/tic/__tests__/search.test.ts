@@ -99,6 +99,18 @@ describe('searchCompaniesForLookup', () => {
     ])
   })
 
+  it('sinks companies without tax registrations below active ones, not struck off', async () => {
+    mockSearch.mockResolvedValue([
+      doc({ companyId: 1, registrationNumber: '5560000019', activityStatus: 'isNoLongerActive' }),
+      doc({ companyId: 2, registrationNumber: '5560000027' }),
+    ])
+    const hits = await searchCompaniesForLookup('Testbrand')
+    expect(hits.map((h) => [h.orgNumber, h.result.isCeased])).toEqual([
+      ['5560000027', false],
+      ['5560000019', false],
+    ])
+  })
+
   it("reduces a sole trader's 16-digit Lens number to the 10-digit personnummer form", async () => {
     mockSearch.mockResolvedValue([
       doc({

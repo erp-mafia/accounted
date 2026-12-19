@@ -164,3 +164,30 @@ describe('a name search that finds nothing', () => {
     )
   })
 })
+
+describe('a company without F-skatt, moms and employer registration', () => {
+  // SCB calls such a company "ej verksam". Only Bolagsverket can strike a
+  // company off, so no line built on SCB's status says "avregistrerat".
+  it('is said to lack the registrations in the list, under the number and on the card', () => {
+    const step = stepSource('orgnr')
+    expect(step).toContain("s.active ? null : t('journey_fact_unregistered')")
+    expect(step).toContain("preview.result.lacksTaxRegistrations ? t('journey_fact_unregistered') : null")
+    expect(journey).toContain("notes.push(t('journey_note_unregistered'))")
+    expect(sv.onboarding.journey_fact_unregistered).toBe('Saknar registrering för F-skatt, moms och arbetsgivare')
+    for (const line of [sv.onboarding.journey_fact_unregistered, sv.onboarding.journey_note_unregistered]) {
+      expect(line).not.toMatch(/avregistrer/i)
+    }
+    expect(en.onboarding.journey_fact_unregistered).not.toMatch(/deregister/i)
+  })
+})
+
+describe('the F-skatt lines', () => {
+  it('promise no reminder: nothing in the app creates one', () => {
+    for (const messages of [sv.onboarding, en.onboarding]) {
+      expect(messages.journey_note_fskatt).toContain('verksamt.se')
+      for (const line of [messages.journey_note_fskatt, messages.journey_fskatt_info]) {
+        expect(line).not.toMatch(/påminn|remind/i)
+      }
+    }
+  })
+})

@@ -290,6 +290,55 @@ describe('TIC lookup route', () => {
     expect(data.isCeased).toBe(false)
   })
 
+  // SCB's "Är ej längre verksam": no F-skatt, no moms, not an employer. The
+  // company is still registered at Bolagsverket and still keeps books.
+  it.each(['isNoLongerActive', 'hasNeverBeenActive'])(
+    'says a company SCB marks %s lacks tax registrations, not that it is struck off',
+    async (activityStatus) => {
+      mockSearch.mockResolvedValue({
+        ...mockDoc,
+        isCeased: false,
+        activityStatus,
+        isRegisteredForFTax: false,
+        isRegisteredForVAT: false,
+        isRegisteredForPayroll: false,
+      })
+
+      const { data } = await (await lookupHandler(makeRequest('556036-0793'))).json()
+      expect(data.isCeased).toBe(false)
+      expect(data.lacksTaxRegistrations).toBe(true)
+    },
+  )
+
+  it('does not say a company lacks tax registrations next to one the register names', async () => {
+    mockSearch.mockResolvedValue({
+      ...mockDoc,
+      activityStatus: 'isNoLongerActive',
+      isRegisteredForFTax: false,
+      isRegisteredForVAT: false,
+      isRegisteredForPayroll: true,
+    })
+    const employer = await (await lookupHandler(makeRequest('556036-0793'))).json()
+    expect(employer.data.lacksTaxRegistrations).toBe(false)
+
+    mockSearch.mockResolvedValue(mockDoc)
+    const active = await (await lookupHandler(makeRequest('556036-0793'))).json()
+    expect(active.data.lacksTaxRegistrations).toBe(false)
+  })
+
+  it('claims neither when the register gives no state', async () => {
+    mockSearch.mockResolvedValue({
+      ...mockDoc,
+      isCeased: undefined,
+      activityStatus: undefined,
+      isRegisteredForFTax: undefined,
+      isRegisteredForVAT: undefined,
+    })
+    const { data } = await (await lookupHandler(makeRequest('556036-0793'))).json()
+    expect(data.isCeased).toBe(false)
+    expect(data.lacksTaxRegistrations).toBe(false)
+  })
+
   it('returns 503 when TIC is not configured', async () => {
     mockSearch.mockRejectedValue(
       new TICAPIError('TIC_API_PROXY_URL is not configured', undefined, 'NOT_CONFIGURED')

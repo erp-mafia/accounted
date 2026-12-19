@@ -1,7 +1,7 @@
 import type { RegisterFacts, RegisterFactsOutcome, RegisterPerson } from '@/lib/company-lookup/register-facts'
 import { stripPersonalNumbersDeep } from '@/lib/invariants/personal-number-strip'
 import { toTicCallPurpose } from '@/lib/tic-budget/budget'
-import { isLensDocumentCeased } from './lens-status'
+import { isLensDocumentInactive } from './lens-status'
 import { lensRegistrationToOrgNumber, pickCompanyName, unavailableReason } from './lookup'
 import { getBeneficialOwners, getCompanyStatus, getRepresentatives, searchCompanyByOrgNumber } from './tic-client'
 import {
@@ -81,7 +81,7 @@ export function mapRegisterFacts(
   return stripPersonalNumbersDeep<RegisterFacts>({
     name: pickCompanyName(doc.names),
     org_number: lensRegistrationToOrgNumber(doc.registrationNumber) ?? orgNumber,
-    active: !isLensDocumentCeased(doc),
+    active: !isLensDocumentInactive(doc),
     business: doc.mostRecentPurpose?.trim() || null,
     signatories: doc.mostRecentSignatory?.signatureDescription?.trim() || null,
     remarks: answers.statuses ? remarksOf(answers.statuses) : null,

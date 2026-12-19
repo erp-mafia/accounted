@@ -30,13 +30,15 @@ export interface CompanyLineInput {
   legalEntityType?: string | null
   orgNumber?: string | null
   city?: string | null
+  /** What else the register says that the pick should show, last on the line. */
+  note?: string | null
 }
 
-export function companyLine({ name, legalEntityType, orgNumber, city }: CompanyLineInput): string {
+export function companyLine({ name, legalEntityType, orgNumber, city, note }: CompanyLineInput): string {
   const form = isEntityType(legalEntityType) ? legalEntityType : mapEntityType(legalEntityType)
   const personOwned = form !== null && usesPersonnummerAsOrgNumber(form)
   const number = !personOwned && isLegalPersonOrgNumber(orgNumber) ? formatOrgNumberDisplay(orgNumber) : null
-  return [name?.trim(), form ? ENTITY_TYPE_LABELS_SV[form] : null, number, city?.trim()]
+  return [name?.trim(), form ? ENTITY_TYPE_LABELS_SV[form] : null, number, city?.trim(), note]
     .filter(Boolean)
     .join(' · ')
 }
