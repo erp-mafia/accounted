@@ -298,8 +298,25 @@ export async function attachRotRutPayoutVoucher(
   params: { requestId: string; journalEntryId: string; amount: number },
 ): Promise<
   | { ok: true; request: SettledRotRutPayoutRequest; fullyPaid: boolean }
-  | { ok: false; kind: 'code'; code: 'ROT_RUT_REQUEST_NOT_FOUND' | 'ROT_RUT_SETTLE_INVALID_STATE' | 'ROT_RUT_SETTLE_RACE' }
-  | { ok: false; kind: 'error'; error: unknown }
+  /**
+   * ROT_RUT_SETTLE_INVALID_STATE: another verifikat settles the begäran.
+   * ROT_RUT_REQUEST_CANCELLED_OR_REJECTED: it is cancelled or rejected.
+   */
+  | {
+      ok: false
+      kind: 'code'
+      code:
+        | 'ROT_RUT_REQUEST_NOT_FOUND'
+        | 'ROT_RUT_SETTLE_INVALID_STATE'
+        | 'ROT_RUT_REQUEST_CANCELLED_OR_REJECTED'
+        | 'ROT_RUT_SETTLE_RACE'
+    }
+  /**
+   * `previous` is set when the settle write itself failed: its answer may
+   * have been lost after it applied, so a caller that gives the verifikat up
+   * puts the begäran back first (releaseRotRutPayoutVoucher).
+   */
+  | { ok: false; kind: 'error'; error: unknown; previous?: PayoutRequestRow }
 > {
   const { data: request, error: fetchError } = await supabase
     .from('rot_rut_payout_requests')
@@ -310,18 +327,53 @@ export async function attachRotRutPayoutVoucher(
   if (fetchError) return { ok: false, kind: 'error', error: fetchError }
   if (!request) return { ok: false, kind: 'code', code: 'ROT_RUT_REQUEST_NOT_FOUND' }
   const row = request as PayoutRequestRow
-  if (!isSettleable(row)) return { ok: false, kind: 'code', code: 'ROT_RUT_SETTLE_INVALID_STATE' }
+  if (!isSettleable(row)) {
+    return {
+      ok: false,
+      kind: 'code',
+      code: row.settlement_journal_entry_id ? 'ROT_RUT_SETTLE_INVALID_STATE' : 'ROT_RUT_REQUEST_CANCELLED_OR_REJECTED',
+    }
+  }
 
   const amount = roundOre(params.amount)
   const fullyPaid = amount >= Number(row.requested_total)
   const { updated, error } = await attachSettlementVoucher(supabase, companyId, row, params.journalEntryId, amount, fullyPaid)
-  if (error) return { ok: false, kind: 'error', error }
+  if (error) return { ok: false, kind: 'error', error, previous: row }
   if (!updated) return { ok: false, kind: 'code', code: 'ROT_RUT_SETTLE_RACE' }
   if (fullyPaid) await mirrorDecidedAmounts(supabase, params.requestId)
   await clearSettledInvoiceSuggestions(supabase, companyId, 'rot_rut_payout_request', params.requestId, {
     exceptTransactionId: null,
   })
   return { ok: true, request: updated, fullyPaid }
+}
+
+/**
+ * Undo attachRotRutPayoutVoucher's settle write, for a caller that gives up
+ * the verifikat before it was posted (a draft it is about to cancel): the
+ * begäran gets back the columns that write set, as attach read them. The CAS
+ * on settlement_journal_entry_id = the verifikat touches only a begäran that
+ * this verifikat settled, so it is safe whether the settle write applied or
+ * not. Only for a write whose answer was lost (attach's `previous`): after a
+ * settle that answered, its decided_amount mirror and cleared hints follow,
+ * and those are not undone here.
+ */
+export async function releaseRotRutPayoutVoucher(
+  supabase: SupabaseClient,
+  companyId: string,
+  params: { previous: PayoutRequestRow; journalEntryId: string },
+): Promise<{ error: unknown }> {
+  const { error } = await supabase
+    .from('rot_rut_payout_requests')
+    .update({
+      settlement_journal_entry_id: null,
+      status: params.previous.status,
+      decided_total: params.previous.decided_total,
+      decided_at: params.previous.decided_at,
+    })
+    .eq('company_id', companyId)
+    .eq('id', params.previous.id)
+    .eq('settlement_journal_entry_id', params.journalEntryId)
+  return { error: error ?? null }
 }
 
 export async function settleRotRutPayoutRequest(

@@ -98,6 +98,7 @@ import {
   attachBookingSuggestions,
   bokforSkattekontoTransaction,
   bokforSkattekontoTransactionsBatch,
+  failedBeforeAnyBooking,
   buildSkattekontoEntry,
   counterLineOf,
   ledgerCoverMessage,
@@ -745,6 +746,17 @@ describe('bokforSkattekontoTransactionsBatch', () => {
       bokforSkattekontoTransactionsBatch(supabase as unknown as SupabaseClient, 'company-1', 'user-1', ['row-1']),
     ).rejects.toMatchObject({ code: '57014' })
     expect(vi.mocked(createDraftEntry)).not.toHaveBeenCalled()
+  })
+
+  it('marks a failed read before the first row as one that booked nothing', async () => {
+    const { supabase, enqueue } = makeSupabase()
+    enqueue({ data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } })
+    enqueue({ data: { entity_type: 'aktiebolag' } })
+    const err = await bokforSkattekontoTransactionsBatch(supabase as unknown as SupabaseClient, 'company-1', 'user-1', ['row-1']).catch(
+      (e: unknown) => e,
+    )
+    expect(failedBeforeAnyBooking(err)).toBe(true)
+    expect(failedBeforeAnyBooking(new Error('thrown elsewhere'))).toBe(false)
   })
 
   it('reports ALREADY_BOOKED and never commits when the backlink claim affects 0 rows', async () => {
