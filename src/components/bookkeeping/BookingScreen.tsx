@@ -14,6 +14,7 @@ import { DestructiveConfirmDialog } from '@/components/ui/destructive-confirm-di
 import useSWR from 'swr'
 import { BuildingLibraryIcon, CheckIcon, ChevronLeftIcon, ChevronRightIcon, InboxIcon, LightBulbIcon } from '@/components/icons'
 import JournalEntryForm from '@/components/bookkeeping/JournalEntryForm'
+import { useVoucherRun } from '@/components/bookkeeping/use-voucher-run'
 import DocumentViewerPane from '@/components/bookkeeping/DocumentViewerPane'
 import { DOCUMENT_SPLIT_GRID, DocumentSplitDivider, useDocumentSplit } from '@/components/bookkeeping/DocumentSplit'
 import { BookingChecksLine, useFigurePointing } from '@/components/bookkeeping/BookingFigures'
@@ -200,7 +201,7 @@ export function BookingScreen({ transaction, account, found, foundFailed = false
           onDone={walk.afterBooked}
         />
       ) : (
-        <VoucherBooking onDone={() => router.push(backHref)} />
+        <VoucherBooking />
       )}
     </div>
   )
@@ -704,8 +705,10 @@ function TransactionBooking({
   )
 }
 
-function VoucherBooking({ onDone }: { onDone: () => void }) {
+/** A new verifikat without a bank row: after each one the screen stays, on a blank one (useVoucherRun). */
+function VoucherBooking() {
   const t = useTranslations('booking_screen')
+  const { round, previous, next } = useVoucherRun()
   // The form keeps its own upload zone and inbox picks and links them after
   // posting (as in NewJournalEntryDialog); the screen shows the first one
   // beside it and lets a file dropped anywhere on it reach that zone.
@@ -742,9 +745,12 @@ function VoucherBooking({ onDone }: { onDone: () => void }) {
         kontering={
           <div {...pointing.handlers}>
             <JournalEntryForm
+              key={round}
               bare
               onPage
-              onEntryCreated={() => onDone()}
+              suggestDate
+              previousVoucher={previous}
+              onCreated={next}
               onUploadedFilesChange={setUploadedFiles}
               onPickedInboxDocsChange={setPickedInboxDocs}
               uploadDropSurfaceRef={dropSurfaceRef}

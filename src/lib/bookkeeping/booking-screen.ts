@@ -77,8 +77,8 @@ export function bookingScreenOrigin(back: string | null, hasTransaction: boolean
 }
 
 /**
- * The screen's address for a subject, with the page to return to after
- * booking when it is one the screen may return to (`tillbaka`).
+ * The screen's address for a subject, with the page to return to when it is
+ * one the screen may return to (`tillbaka`).
  */
 export function bookingScreenHref(subject: BookingScreenSubject, back?: string | null): string {
   const params = new URLSearchParams()
@@ -132,7 +132,7 @@ export function parseBookingScreenSubject(query: {
   }
 }
 
-/** The page to return to after booking, when the address names a safe one. */
+/** The page to return to, when the address names a safe one. */
 export function parseBookingScreenBack(query: { tillbaka?: QueryValue }): string | null {
   return safeReturnPath(first(query.tillbaka))
 }
