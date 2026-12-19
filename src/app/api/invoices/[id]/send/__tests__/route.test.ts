@@ -135,6 +135,15 @@ vi.mock('@/lib/invoices/issue-credit-note', async (importOriginal) => ({
   issueCreditNote: (...args: unknown[]) => mockIssueCreditNote(...args),
 }))
 
+// The default an invoice without a chosen account prints, read before the
+// final render (readPrintedDefaultPayee). null = no default row: the queued
+// mock-supabase stays shaped for the route's existing reads.
+const mockReadPrintedDefaultPayee = vi.fn().mockResolvedValue(null)
+vi.mock('@/lib/invoices/invoice-payee', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/invoices/invoice-payee')>()),
+  readPrintedDefaultPayee: (...args: unknown[]) => mockReadPrintedDefaultPayee(...args),
+}))
+
 const mockCreateSchedules = vi.fn()
 vi.mock('@/lib/bookkeeping/accruals/from-invoices', () => ({
   createSchedulesForCustomerInvoice: (...args: unknown[]) => mockCreateSchedules(...args),
