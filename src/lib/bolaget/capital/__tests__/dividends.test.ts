@@ -772,7 +772,7 @@ describe('recordLedgerDividend (who received)', () => {
     expect(await recordLedgerDividend(ctx, filed, { dryRun: true })).toMatchObject({ ok: true, dryRun: true })
     expect(completeCapitalDeadlines).not.toHaveBeenCalled()
     expect(await recordLedgerDividend(ctx, filed, { dryRun: false })).toMatchObject({ ok: true })
-    expect(vi.mocked(completeCapitalDeadlines).mock.calls).toEqual([[ctx, 'bolaget:ku31:2024']])
+    expect(vi.mocked(completeCapitalDeadlines).mock.calls).toEqual([[ctx, 'bolaget:ku31:2024', 'submitted']])
     // Raised first: a completed reminder is never raised again.
     expect(vi.mocked(syncKu31Deadline).mock.calls).toEqual([[ctx, 2024, 0]])
     expect(vi.mocked(syncKu31Deadline).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(completeCapitalDeadlines).mock.invocationCallOrder[0]!)

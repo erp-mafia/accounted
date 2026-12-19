@@ -23,7 +23,7 @@ vi.mock('../dividends', () => ({ ku31YearHasDividend: vi.fn() }))
 const { createServiceClient } = await import('@/lib/supabase/server')
 const { writeSystemDeadline } = await import('../../system-deadlines')
 const { ku31YearHasDividend } = await import('../dividends')
-const { raiseLedgerKu31Deadlines, ku31DeadlineDraft, dropEmptyKu31Deadline, syncKu31Deadline } = await import('../deadlines')
+const { raiseLedgerKu31Deadlines, ku31DeadlineDraft, dropEmptyKu31Deadline, syncKu31Deadline, completeCapitalDeadlines } = await import('../deadlines')
 
 const PAID = '00000000-0000-4000-8000-00000000c001'
 const REMINDED = '00000000-0000-4000-8000-00000000c002'
@@ -312,5 +312,14 @@ describe('syncKu31Deadline: whether the year of a dividend has its reminder', ()
       expect.objectContaining({ title, due_date: dueOn, notes, is_completed: false, completed_at: null, dismissed_at: null }),
     ])
     expect(filters).toEqual([['company_id', PAID], ['id', CLOSED.id]])
+  })
+
+  it('completes one as filed on a person\'s word, a registration as confirmed', async () => {
+    await completeCapitalDeadlines(opCtx, 'bolaget:ku31:2024', 'submitted')
+    await completeCapitalDeadlines(opCtx, 'bolaget:capital:c1:registration')
+    expect(mock.payloads('deadlines', 'update')).toEqual([
+      expect.objectContaining({ is_completed: true, status: 'submitted' }),
+      expect.objectContaining({ is_completed: true, status: 'confirmed' }),
+    ])
   })
 })

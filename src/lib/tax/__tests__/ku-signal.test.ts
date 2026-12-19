@@ -146,6 +146,7 @@ describe('kuSignalTriggers', () => {
 
     it('nor does one paid out of the opening debt, or an opening balance the wrong way round', () => {
       expect(ledgerDividendAmount([opening(0, 60000), line('p', '2898', 100000, 0), line('own', '2898', 0, 30000)], [other(100000, 'p')])).toBe(30000)
+      expect(ledgerDividendAmount([opening(0, 90000), line('part', '2898', 60000, 0)], [other(100000, 'part')])).toBe(30000)
       expect(ledgerDividendAmount([opening(20000, 0), line('own', '2898', 0, 30000)], [])).toBe(30000)
       expect(ledgerDividendAmount([opening(0, 100000), opening(20000, 0)], [])).toBe(80000)
     })

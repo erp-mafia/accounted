@@ -140,9 +140,9 @@ export type KuSignalTrigger =
  * less what the dividends of other years account for: the payout each one
  * names and the decision it names, up to its own amount, since one verifikat
  * can pay an old dividend and pay or decide this year's. One paid here but not
- * decided here came in with the opening balance, so it is taken off that debt
- * as well. The one rule behind the suggestion here and the KU31 reminder
- * (ku31YearHasDividend).
+ * decided here came in with the opening balance, so what its payout took is
+ * taken off that debt as well. The one rule behind the suggestion here and the
+ * KU31 reminder (ku31YearHasDividend).
  */
 export function ledgerDividendAmount(lines: readonly KuSignalLine[], otherYears: readonly OtherYearDividend[]): number {
   const paid = new Map<string, number>()
@@ -158,11 +158,13 @@ export function ledgerDividendAmount(lines: readonly KuSignalLine[], otherYears:
     decided.set(line.journal_entry_id, (decided.get(line.journal_entry_id) ?? 0) + line.credit_amount)
   }
   for (const { payout_entry_id, decision_entry_id, total_amount } of otherYears) {
-    const paidHere = payout_entry_id !== null && paid.has(payout_entry_id)
     const decidedHere = decision_entry_id !== null && decided.has(decision_entry_id)
-    if (paidHere) paid.set(payout_entry_id, Math.max(0, paid.get(payout_entry_id)! - total_amount))
     if (decidedHere) decided.set(decision_entry_id, Math.max(0, decided.get(decision_entry_id)! - total_amount))
-    if (paidHere && !decidedHere) carriedIn -= total_amount
+    if (payout_entry_id === null || !paid.has(payout_entry_id)) continue
+    const debit = paid.get(payout_entry_id)!
+    const own = Math.min(debit, total_amount)
+    paid.set(payout_entry_id, debit - own)
+    if (!decidedHere) carriedIn -= own
   }
   const paidOut = sumOre([...paid.values()])
   return paidOut > 0 ? paidOut : sumOre([...decided.values(), Math.max(0, carriedIn)])

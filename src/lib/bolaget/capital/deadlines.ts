@@ -97,12 +97,17 @@ export async function upsertCapitalDeadline(ctx: OperationContext, draft: Capita
   }
 }
 
-/** Complete the open deadlines under a key prefix (the event they reminded of is done). */
-export async function completeCapitalDeadlines(ctx: OperationContext, sourceKeyPrefix: string): Promise<void> {
+/**
+ * Complete the open deadlines under a key prefix (the event they reminded of
+ * is done). 'submitted' for a filing only a person says was made: 'confirmed'
+ * is the authority's word, and a machine door never puts such a one back
+ * (setDeadlineCompletion).
+ */
+export async function completeCapitalDeadlines(ctx: OperationContext, sourceKeyPrefix: string, status: 'submitted' | 'confirmed' = 'confirmed'): Promise<void> {
   try {
     const { error } = await createServiceClient()
       .from('deadlines')
-      .update({ is_completed: true, completed_at: new Date().toISOString(), status: 'confirmed', status_changed_at: new Date().toISOString() })
+      .update({ is_completed: true, completed_at: new Date().toISOString(), status, status_changed_at: new Date().toISOString() })
       .eq('company_id', ctx.companyId)
       .like('source_key', `${sourceKeyPrefix}%`)
       .eq('is_completed', false)

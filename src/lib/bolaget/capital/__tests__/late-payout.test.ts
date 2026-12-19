@@ -206,6 +206,8 @@ describe('a dividend decided in 2024 and paid out in 2026', () => {
     await dailyJob()
     expect(await record({ ku31_already_filed: true })).toMatchObject({ ok: true })
     expect([openYears(), closedYears()]).toEqual([[], [2024]])
+    // Filed on a person's word: an agent may put the reminder back, which 'confirmed' (Skatteverket's word) refuses.
+    expect(tables.deadlines!.at(-1)).toMatchObject({ source_key: 'bolaget:ku31:2024', status: 'submitted' })
     expect(await dailyJob()).toBe(0)
     expect(openYears()).toEqual([])
   })

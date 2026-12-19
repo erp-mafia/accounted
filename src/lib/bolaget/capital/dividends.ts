@@ -917,7 +917,7 @@ async function remindersOfPaidDividend(
   const payoutYear = ku31IncomeYear(payoutDay)
   const toReport = reported === false || (reported === null && payoutYear !== year)
   const reminded = await syncKu31Deadline(ctx, year, toReport ? dividend.since : 0)
-  if (reported && !besideOther) await completeCapitalDeadlines(ctx, ku31DeadlineKey(year))
+  if (reported && !besideOther) await completeCapitalDeadlines(ctx, ku31DeadlineKey(year), 'submitted')
   if (payoutYear !== year && (reminded || reported)) await dropEmptyKu31Deadline(ctx, payoutYear)
 }
 
