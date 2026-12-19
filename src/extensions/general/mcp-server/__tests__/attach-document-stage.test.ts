@@ -483,7 +483,12 @@ describe('gnubok_attach_document_to_transaction: staging', () => {
 
   it('stages a copy instead of refusing a document another verifikat holds', async () => {
     const { supabase } = db({
-      document_attachments: { data: { ...DOC_ROW, journal_entry_id: 'b0b0b0b0-0000-4000-8000-000000000002' } },
+      // The copy for this row is not made yet.
+      document_attachments: (chain: Chain) => ({
+        data: chain.some((c) => c.method === 'eq' && c.args[0] === 'id' && c.args[1] === DOC)
+          ? { ...DOC_ROW, journal_entry_id: 'b0b0b0b0-0000-4000-8000-000000000002' }
+          : null,
+      }),
       transaction_voucher_links: { data: [] },
     })
     const result = (await tool.execute(

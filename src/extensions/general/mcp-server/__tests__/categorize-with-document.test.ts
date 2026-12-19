@@ -204,7 +204,9 @@ describe('gnubok_categorize_transaction: document_id', () => {
     const refusal = await s.run().then(() => '', (e: unknown) => (e as Error).message)
 
     expect(refusal).toContain('copy of the document was moved to another unbooked transaction (33333333-3333-4333-8333-333333333333)')
-    expect(refusal).not.toContain('copy: true')
+    // The attach tool's call, with copy kept: without it the original would move.
+    expect(refusal).toContain('Stage gnubok_attach_document_to_transaction for it with copy: true')
+    expect(refusal).not.toContain('send this call again')
     expect(s.inserted()).toBeUndefined()
   })
 

@@ -59,6 +59,8 @@ function books(
     rowDocumentUnbooked?: boolean
     /** This row's copy, made already, is pinned on OTHER. */
     copyMovedAway?: string
+    /** This row's copy, made already, followed another row's booking onto HELD_BY. */
+    copyBookedAway?: string
     bookedHolder?: boolean
     /** A bulk booking's samlingsverifikat books the row through its link (bank_row_anchors). */
     voucherEntry?: string
@@ -118,6 +120,7 @@ function books(
       }
       // On a booked row the copy is archived onto the verifikat that books it.
       if (id === COPY) return { data: { id: COPY, file_name: 'kontoutdrag.pdf', mime_type: 'application/pdf', journal_entry_id: bookedOn } }
+      if (options.copyBookedAway && id === options.copyBookedAway) return { data: { journal_entry_id: HELD_BY } }
       if (options.rowDocumentUnbooked && id === options.rowDocument) {
         return { data: { id, file_name: 'kontoutdrag.pdf', mime_type: 'application/pdf', journal_entry_id: null, sha256_hash: HASH } }
       }
@@ -178,7 +181,40 @@ describe('attachDocumentToTransaction with copy', () => {
     expect(archive.copy).toHaveBeenCalledWith(supabase, 'company-1', 'user-1', DOC, `transaction:${TX}`)
     // Only this row's pin is written: the other row keeps its document.
     expect(findCalls('transactions', 'update')).toEqual([[{ document_id: COPY }]])
-    expect(findCalls('invoice_inbox_items', 'update')).not.toContainEqual([{ matched_transaction_id: null }])
+    expect(findCalls('invoice_inbox_items', 'in')).not.toContainEqual(['matched_transaction_id', [OTHER]])
+  })
+
+  it('releases the source\'s inbox item from this row when another row keeps the source, and only then', async () => {
+    // An item matched to this row would bring the source onto its verifikat
+    // beside the copy, and the row that keeps the source could not be booked on it.
+    const released = [{ matched_transaction_id: null }]
+    for (const rowEntry of [null, ROW_ENTRY]) {
+      const { supabase, findCalls } = books({ pinnedOn: [OTHER], rowDocument: DOC, rowEntry })
+      expect(await attachDocumentToTransaction(ctxOf(supabase), TX, DOC, { copy: true })).toMatchObject({ ok: true, data: { document_id: COPY } })
+      expect(findCalls('invoice_inbox_items', 'update')).toContainEqual(released)
+      expect(findCalls('invoice_inbox_items', 'in')).toContainEqual(['matched_transaction_id', [TX]])
+    }
+
+    const { supabase, findCalls } = books({ docEntry: HELD_BY })
+    expect(await attachDocumentToTransaction(ctxOf(supabase), TX, DOC, { copy: true })).toMatchObject({ ok: true, data: { document_id: COPY } })
+    expect(findCalls('invoice_inbox_items', 'update')).not.toContainEqual(released)
+  })
+
+  it('refuses, dry run and write alike, when this row\'s copy followed another row\'s booking', async () => {
+    const own = await scopedDocumentCopyId('company-1', DOC, HASH, `transaction:${TX}`)
+    for (const dryRun of [true, false]) {
+      const { supabase, findCalls } = books({ pinnedOn: [OTHER], copyBookedAway: own })
+      const result = await attachDocumentToTransaction(ctxOf(supabase), TX, DOC, { copy: true, dryRun })
+
+      expect(result).toMatchObject({
+        ok: false,
+        code: 'DOC_ATTACH_OTHER_VERIFIKAT',
+        // Booked first, then its verifikat gets the copy: copy: true here would answer the same.
+        details: { journal_entry_id: HELD_BY, next: { tool: 'gnubok_categorize_transaction', args: { transaction_id: TX } } },
+      })
+      expect(archive.copy).not.toHaveBeenCalled()
+      expect(findCalls('transactions', 'update')).toEqual([])
+    }
   })
 
   it('takes the copy an earlier attempt pinned as the row\'s own: nothing is replaced, and it converges on it', async () => {
@@ -216,6 +252,8 @@ describe('attachDocumentToTransaction with copy', () => {
     const preview = await attachDocumentToTransaction(ctxOf(supabase), TX, DOC, { copy: true, dryRun: true })
 
     expect(preview).toMatchObject({ ok: true, preview: { copy_of_document_id: DOC, moves_from_transaction_ids: [OTHER] } })
+    // The person approving reads it too, not only the agent.
+    expect((preview as { preview: Record<string, unknown> }).preview.shared_document_warning).toContain(`banktransaktion ${OTHER.slice(0, 8)}`)
   })
 
   it('archives the copy onto a booked row\'s own verifikat when the document is another verifikat\'s underlag', async () => {

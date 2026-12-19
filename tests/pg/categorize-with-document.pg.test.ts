@@ -18,6 +18,7 @@ import { tools } from '@/extensions/general/mcp-server/server'
 import { createServiceClientNoCookies } from '@/lib/auth/api-keys'
 import { runWithActor } from '@/lib/bookkeeping/actor-context-node'
 import { eventBus } from '@/lib/events/bus'
+import { matchInboxItemTransaction } from '@/lib/documents/inbox-match'
 import { createLogger } from '@/lib/logger'
 import { commitPendingOperation } from '@/lib/pending-operations/commit'
 import { attachDocumentToTransaction } from '@/lib/transactions/document-attach'
@@ -247,6 +248,39 @@ describe('gnubok_categorize_transaction with document_id', () => {
     expect(new Set(rows.map((row) => row.sha)).size).toBe(1)
     expect(rows.find((row) => row.id === second)!.document_id).toBe(s.doc)
     expect(rows.find((row) => row.id === s.tx)!.document_id).not.toBe(s.doc)
+  })
+
+  it('leaves the document to the other row when its inbox item was matched to both in turn', async () => {
+    const s = await seed()
+    const { rows: [{ cash }] } = await getPool().query(`SELECT cash_account_id::text AS cash FROM public.transactions WHERE id = $1`, [s.tx])
+    const second = await insertTransaction({ companyId: s.companyId, userId: s.userId, amount: -125, date: DATE, description: 'CLOUDHOST DEL 2', cashAccountId: cash })
+    const { rows: [item] } = await getPool().query<{ id: string }>(
+      `INSERT INTO public.invoice_inbox_items (company_id, user_id, source, status, document_id)
+       VALUES ($1, $2, 'upload', 'received', $3) RETURNING id::text`,
+      [s.companyId, s.userId, s.doc],
+    )
+    // Both rows then pin the document, and the item is matched to the second.
+    const ctx = { supabase: s.supabase, companyId: s.companyId, userId: s.userId, log: createLogger('pg-real') } as never
+    expect((await matchInboxItemTransaction(ctx, item!.id, s.tx)).ok).toBe(true)
+    expect((await matchInboxItemTransaction(ctx, item!.id, second)).ok).toBe(true)
+    const args = { document_id: s.doc, copy: true, allow_duplicate: true, account_override: '6540', vat_treatment: 'standard_25' }
+    const first = await stage(s, args)
+    const other = await stage(s, { ...args, transaction_id: second })
+    if (!first.operation_id || !other.operation_id) throw new Error(`nothing staged: ${JSON.stringify([first, other]).slice(0, 800)}`)
+
+    expect((await approve(s, other.operation_id)).status).toBe('committed')
+    expect((await approve(s, first.operation_id)).status).toBe('committed')
+
+    // One underlag on each verifikat, and the document itself on the first row's.
+    const { rows } = await getPool().query<{ id: string; pinned: string; on_it: string[] }>(
+      `SELECT t.id::text, t.document_id::text AS pinned,
+              ARRAY(SELECT d.id::text FROM public.document_attachments d WHERE d.journal_entry_id = t.journal_entry_id) AS on_it
+         FROM public.transactions t WHERE t.company_id = $1 AND t.journal_entry_id IS NOT NULL`,
+      [s.companyId],
+    )
+    expect(rows).toHaveLength(2)
+    for (const row of rows) expect(row.on_it).toEqual([row.pinned])
+    expect(rows.find((row) => row.id === s.tx)!.pinned).toBe(s.doc)
   })
 
   it('books a row on the copy an earlier approval pinned before its booking failed', async () => {

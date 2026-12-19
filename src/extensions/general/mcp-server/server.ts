@@ -10871,7 +10871,7 @@ export const tools: McpTool[] = [
                 ? `This transaction's copy of the document was moved to another unbooked transaction (${moves.join(', ')}). `
                 : `The document sits on another unbooked transaction (${moves.join(', ')}). If both need it (one invoice paid in parts), send this call again with copy: true. Otherwise: `
               : 'The transaction already holds another document. ') +
-              'Stage gnubok_attach_document_to_transaction for it, whose approval shows what it moves or replaces, then categorize without document_id.',
+              `Stage gnubok_attach_document_to_transaction for it${attachInput.copy ? ' with copy: true' : ''}, whose approval shows what it moves or replaces, then categorize without document_id.`,
           )
         }
         const attachStage = transactionsAttachDocument.mcp?.stage
