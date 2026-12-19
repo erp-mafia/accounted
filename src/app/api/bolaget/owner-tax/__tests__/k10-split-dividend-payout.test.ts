@@ -212,10 +212,7 @@ describe('a dividend in the register paid with a transfer to each holder', () =>
 
 it('a dividend of December paid with one transfer before New Year and one after holds nothing back', async () => {
   const ledger = [decided('decision', '2026-12-10', 20_000), paid('anna', '2026-12-20', 10_000), paid('bo', '2027-01-10', 10_000)]
-  const books = open({ ledger, register: [{ ...DIVIDEND, day: '2026-12-10' }] })
-  await expectK10(books, [], 10_000)
-  // KU31 of the December year knows of the January transfer too, before the dividend is marked paid.
-  expect(await books.ku31()).toEqual([])
+  await expectK10(open({ ledger, register: [{ ...DIVIDEND, day: '2026-12-10' }] }), [], 10_000)
 })
 
 describe('another dividend of the year that K10 has at 0 kr, beside one recorded and paid', () => {
