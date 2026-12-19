@@ -18755,7 +18755,7 @@
     "create_failed": "Could not register the expense claim",
     "payout_created": "Payout booked",
     "payout_failed": "Could not create the payout",
-    "payout_selection_invalid": "A payout can only cover one person with the same liability account",
+    "payout_selection_invalid": "A payout can only cover one person",
     "payout_action": "Pay out {count, plural, one {# claim} other {# claims}} · {total}",
     "pay_via_bank_action": "Pay via bank",
     "payout_title": "Pay out expense claims",
