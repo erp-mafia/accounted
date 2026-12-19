@@ -176,6 +176,8 @@ describe('proxy matcher and the static CSP rule partition the path space', () =>
     '/auth/callback',
     '/llms.txt',
     '/docs/api.md',
+    '/docs/source/pages/reference/invoices.md',
+    '/docs/source/llms-full.txt',
     '/robots.txt',
     '/robots.txt/x',
     '/sitemap.xml',
