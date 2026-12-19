@@ -860,6 +860,64 @@ describe('POST /api/bookkeeping/fiscal-periods/[id]/bokslutsdispositioner', () =
     expect(createJournalEntry).not.toHaveBeenCalled()
   })
 
+  describe('a tax the bokslut booked before the öre were dropped', () => {
+    // 90 460 x 20,6 % = 18 634,76: the tax is 18 634 kr, the bokslut booked 18 635 kr before.
+    const taxOn90460 = {
+      kind: 'bolagsskatt' as const,
+      label: 'Bolagsskatt 20,6 %',
+      description: 'Skatt på årets skattemässiga resultat.',
+      amount: 18_634,
+      lines: [
+        { account_number: '8910', debit_amount: 18_634, credit_amount: 0 },
+        { account_number: '2512', debit_amount: 0, credit_amount: 18_634 },
+      ],
+      warnings: [],
+      computation: { taxableResult: 90_460, taxableResultClamped: 90_460, taxAmount: 18_634 },
+    }
+
+    beforeEach(() => {
+      requireAuthMock.mockResolvedValue({
+        user: { id: 'user-1' },
+        supabase: periodClient({
+          id: 'period-1',
+          name: '2025',
+          period_start: '2025-01-01',
+          period_end: '2025-12-31',
+          opening_balance_entry_id: null,
+          is_closed: false,
+          locked_at: null,
+          closing_entry_id: null,
+        }),
+        error: null,
+      })
+      vi.mocked(calculateBolagsskatt).mockReturnValue(taxOn90460)
+    })
+
+    it('stands as booked: no refusal and nothing posted', async () => {
+      vi.mocked(getBookedBolagsskatt).mockResolvedValue(18_635)
+
+      const { status, body } = await parseJsonResponse<{ data: { created: unknown[] } }>(
+        await post({ items: [{ kind: 'bolagsskatt' }] }),
+      )
+
+      expect(status).toBe(200)
+      expect(body.data.created).toEqual([])
+      expect(createJournalEntry).not.toHaveBeenCalled()
+    })
+
+    it('still refuses a tax 1 kr above that', async () => {
+      vi.mocked(getBookedBolagsskatt).mockResolvedValue(18_636)
+
+      const { status, body } = await parseJsonResponse<{
+        error: { code: string; details: { bookedAmount: number; expectedAmount: number } }
+      }>(await post({ items: [{ kind: 'bolagsskatt' }] }))
+
+      expect(status).toBe(409)
+      expect(body.error.details).toEqual({ bookedAmount: 18_636, expectedAmount: 18_634 })
+      expect(createJournalEntry).not.toHaveBeenCalled()
+    })
+  })
+
   describe('legal-form gate', () => {
     const kinds = [
       { kind: 'bolagsskatt' },
