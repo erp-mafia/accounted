@@ -258,7 +258,7 @@ describe('loadKu31Status', () => {
       expect(codes).toContain('KU31_LEDGER_PAYOUT')
       expect(codes).not.toContain('KU31_NO_RECIPIENTS')
       expect(status.blockers.find((b) => b.code === 'KU31_LEDGER_PAYOUT')?.message_sv).toBe(
-        'En utbetalning på 2898 under 2026 saknar mottagare. Ange vem som fick den under Bolaget, Kapital, innan filen skapas.',
+        'En utbetalning på 2898 under 2026 saknar mottagare. Ange vem som fick den under Bolaget, Kapital, innan filen skapas. Ange inte en utdelning som redan finns i utdelningsregistret: då kommer den med två gånger.',
       )
       expect(status.ready).toBe(false)
     })

@@ -53,7 +53,7 @@ const { loadRegisterParties } = await import('@/lib/bolaget/people')
 const { loadPayrollCashPay } = await import('@/lib/bolaget/owner-tax/payroll')
 const { loadK10Year, k10PdfBlockedReason } = await import('@/lib/bolaget/owner-tax/k10')
 const { generateK10SruFile } = await import('@/lib/bolaget/owner-tax/k10-sru')
-const { payoutsAwaitingRecipients, dividendPayoutCandidates, payDividend, bookDividend, cancelDividend, loadDividends } = await import('@/lib/bolaget/capital/dividends')
+const { payoutsAwaitingRecipients, dividendPayoutCandidates, payDividend, bookDividend, cancelDividend, loadDividends, recordLedgerPayout } = await import('@/lib/bolaget/capital/dividends')
 const { GET: getK10Pdf } = await import('../k10/[year]/owners/[partyId]/pdf/route')
 
 const YEAR = 2026
@@ -111,6 +111,13 @@ function open({ ledger, register }: Books) {
     /** A new payout of a dividend, as the step previews it. */
     payNew: (id: string) => payDividend(ctx as never, { dividend_id: id, bank_account: '1930' } as never, { dryRun: true }),
     book: (id: string) => bookDividend(ctx as never, { dividend_id: id } as never, { dryRun: true }),
+    /** Who received a payout already in the ledger, all of it Anna, as the step previews it: what the preview warns about. */
+    recordWarns: async (payout_entry_id: string) => {
+      const amount = ledger.find((v) => v.id === payout_entry_id)!.lines.find(([account]) => account === '2898')![1]
+      const outcome = await recordLedgerPayout(ctx as never, { payout_entry_id, decided_by: 'arsstamma', recipients: [{ party_id: ANNA, amount }] } as never, { dryRun: true })
+      expect(outcome).toMatchObject({ ok: true, dryRun: true })
+      return (outcome as unknown as { preview: { warnings: string[] } }).preview.warnings
+    },
     cancel: (id: string) => cancelDividend(ctx as never, { dividend_id: id }, { dryRun: true }),
     /** A dividend marked paid with a payout already in the ledger, as the step previews it. */
     link: (id: string, journal_entry_id: string) => payDividend(ctx as never, { dividend_id: id, journal_entry_id } as never, { dryRun: true }),
@@ -213,6 +220,76 @@ describe('a dividend in the register paid with a transfer to each holder', () =>
 it('a dividend of December paid with one transfer before New Year and one after holds nothing back', async () => {
   const ledger = [decided('decision', '2026-12-10', 20_000), paid('anna', '2026-12-20', 10_000), paid('bo', '2027-01-10', 10_000)]
   await expectK10(open({ ledger, register: [{ ...DIVIDEND, day: '2026-12-10' }] }), [], 10_000)
+})
+
+describe('recipients entered for a 2898 payout that may pay a dividend in the register: KU31 and K10 would count it twice', () => {
+  const decision = decided('decision', '2026-12-10', 20_000)
+  const december: Registered = { ...DIVIDEND, day: '2026-12-10' }
+  const anna = paid('anna', '2026-12-20', 10_000)
+
+  it('one transfer in December and one in January: the preview names the dividend and the voucher to link to it', async () => {
+    const ledger = [decision, anna, paid('bo', '2027-01-10', 10_000)]
+    const books = open({ ledger, register: [december] })
+    expect(await books.ku31()).toEqual(['anna'])
+    expect(await books.recordWarns('anna')).toEqual([
+      'Under Kapital finns redan en utdelning som utbetalningen kan höra till: 20 000 kr beslutad 2026-12-10. Gör den det, ange inte mottagarna här: då kommer pengarna med två gånger i KU31 och K10. Koppla i stället verifikat A2 till den utdelningen under Markera utbetald.',
+    ])
+    expect(await books.offers('d')).toContain('anna')
+    const linked = open({ ledger, register: [{ ...december, status: 'paid', payout: 'anna' }] })
+    expect(await linked.ku31()).toEqual([])
+    await expectK10(linked, [], 10_000)
+  })
+
+  it.each<{ when: string; ledger: Verifikat[]; register?: Registered[]; payout?: string; names?: string[]; link?: string }>([
+    { when: 'two in December and one in January: the one in January is the one to link', ledger: [decision, paid('anna', '2026-12-20', 8_000), paid('bo', '2026-12-20', 7_000), paid('cia', '2027-01-10', 5_000)], link: 'cia' },
+    { when: 'one in December and two in January: the one in December is', ledger: [decision, paid('anna', '2026-12-20', 8_000), paid('bo', '2027-01-10', 7_000), paid('cia', '2027-01-10', 5_000)], link: 'anna' },
+    { when: 'two on each side of New Year: no link would settle it, so none is named', ledger: [decision, paid('anna', '2026-12-20', 8_000), paid('bo', '2026-12-20', 7_000), paid('cia', '2027-01-10', 2_000), paid('dan', '2027-01-10', 3_000)] },
+    { when: 'the rest is not paid yet', ledger: [decision, anna] },
+    { when: 'a later payout of the whole amount fits the dividend too', ledger: [decision, anna, paid('whole', '2027-01-15', 20_000)] },
+    { when: 'the dividend is only decided', ledger: [decision, anna, paid('bo', '2027-01-10', 10_000)], register: [{ ...december, status: 'decided', decision: undefined }] },
+    { when: 'the dividend is marked paid with another of its transfers', ledger: [decision, paid('own', '2026-12-20', 8_000), anna, paid('cia', '2027-01-10', 2_000)], register: [{ ...december, status: 'paid', payout: 'own' }] },
+    { when: 'the dividend was decided the same day', ledger: [decision, paid('anna', '2026-12-10', 10_000)] },
+    { when: 'the payout is the dividend rounded to a krona', ledger: [decision, paid('anna', '2026-12-20', 20_000.5)] },
+    {
+      when: 'one transfer pays two dividends', ledger: [decision, decided('second', '2026-12-12', 10_000), paid('anna', '2026-12-20', 30_000)],
+      register: [december, { ...december, id: 'e', day: '2026-12-12', total: 10_000, decision: 'second' }], names: ['20 000 kr beslutad 2026-12-10', '10 000 kr beslutad 2026-12-12'],
+    },
+    {
+      when: 'two open dividends have room for it: which one is for the person to say, so no voucher is named',
+      ledger: [decided('first', '2026-12-08', 30_000), decision, anna, paid('bo', '2027-01-10', 10_000)],
+      register: [{ ...december, id: 'e', day: '2026-12-08', total: 30_000, decision: 'first' }, december], names: ['20 000 kr beslutad 2026-12-10', '30 000 kr beslutad 2026-12-08'],
+    },
+    {
+      when: 'only one of two open dividends has room for it', ledger: [decision, decided('second', '2026-12-12', 3_000), anna, paid('bo', '2027-01-10', 10_000)],
+      register: [december, { ...december, id: 'e', day: '2026-12-12', total: 3_000, decision: 'second' }], link: 'anna',
+    },
+  ])('warns when $when', async ({ ledger, register = [december], payout = 'anna', names = ['20 000 kr beslutad 2026-12-10'], link }) => {
+    const books = open({ ledger, register })
+    expect(await books.ku31()).toContain(payout)
+    const [warning, ...more] = await books.recordWarns(payout)
+    expect(more).toEqual([])
+    expect(warning!.match(/[\d ]+ kr beslutad [\d-]+/g)!.map((m) => m.trim()).sort()).toEqual([...names].sort())
+    expect(/Koppla i stället verifikat (\S+) /.exec(warning!)?.[1]).toBe(link && `A${ledger.findIndex((v) => v.id === link) + 1}`)
+    if (!link) return
+    // The way out it names is offered by the payout step, and settles it.
+    expect(await books.offers('d')).toContain(link)
+    expect(await open({ ledger, register: register.map((d) => (d.id === 'd' ? { ...d, status: 'paid', payout: link } : d)) }).ku31()).toEqual([])
+  })
+
+  it.each<{ when: string; ledger?: Verifikat[]; register: Registered[] }>([
+    { when: 'the register has no dividend', register: [] },
+    { when: 'it is cancelled', register: [{ ...december, status: 'cancelled' }] },
+    { when: 'it was recorded from the ledger, with a payout of its own', ledger: [paid('own', '2026-12-11', 5_000)], register: [{ ...december, status: 'paid', payout: 'own', origin: 'ledger' }] },
+    { when: 'it was decided after the payout', ledger: [paid('later', '2026-12-22', 1_000)], register: [{ ...december, day: '2026-12-21' }] },
+    { when: 'the payout is a krona more than it', register: [{ ...december, total: 9_999 }] },
+    { when: 'its own payout leaves less than the payout', ledger: [paid('own', '2026-12-11', 12_000)], register: [{ ...december, status: 'paid', payout: 'own' }] },
+    { when: 'it is marked paid and another transfer pays the rest', ledger: [paid('own', '2026-12-11', 5_000), paid('rest', '2026-12-12', 15_000)], register: [{ ...december, status: 'paid', payout: 'own' }] },
+    { when: 'it is not marked paid but a payout of the year pays all of it', ledger: [paid('all', '2026-12-11', 20_000)], register: [december] },
+  ])('says nothing when $when', async ({ ledger = [], register }) => {
+    const books = open({ ledger: [...ledger, paid('payout', '2026-12-20', 10_000)], register })
+    expect(await books.ku31()).toContain('payout')
+    expect(await books.recordWarns('payout')).toEqual([])
+  })
 })
 
 describe('another dividend of the year that K10 has at 0 kr, beside one recorded and paid', () => {

@@ -219,7 +219,7 @@ export async function loadKu31Status(ctx: OperationContext, year: number): Promi
     const one = ledgerPayouts.length === 1
     blockers.push({
       code: 'KU31_LEDGER_PAYOUT',
-      message_sv: `${one ? 'En utbetalning' : `${ledgerPayouts.length} utbetalningar`} på 2898 under ${year} saknar mottagare. Ange vem som fick ${one ? 'den' : 'dem'} under Bolaget, Kapital, innan filen skapas.`,
+      message_sv: `${one ? 'En utbetalning' : `${ledgerPayouts.length} utbetalningar`} på 2898 under ${year} saknar mottagare. Ange vem som fick ${one ? 'den' : 'dem'} under Bolaget, Kapital, innan filen skapas. Ange inte en utdelning som redan finns i utdelningsregistret: då kommer den med två gånger.`,
     })
   } else if (!recipients.some((r) => r.reported) && !withdrawals.some((w) => !w.never_filed)) {
     blockers.push({ code: 'KU31_NO_RECIPIENTS', message_sv: `Ingen utdelning till fysiska personer är bokförd med betalningsdag ${year}.` })
