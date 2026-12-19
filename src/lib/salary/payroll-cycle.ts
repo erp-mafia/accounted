@@ -30,6 +30,7 @@ import { previousBankDayIso } from '@/lib/payments/bank-days'
 import { getAgiPaymentDueDate } from '@/lib/tax/deadline-config'
 import { runCalculationState, type RunCalculationState } from './calculation-state'
 import { defaultRunPaymentDate, nextRunPeriod, type RunPeriod } from './next-run-period'
+import { isPayslipSentStatus } from './payslips/delivery-status'
 
 export const CYCLE_STEP_KEYS = ['inputs', 'calculate', 'approve', 'payslips', 'pay', 'agi', 'book'] as const
 export type CycleStepKey = (typeof CYCLE_STEP_KEYS)[number]
@@ -312,7 +313,7 @@ export async function loadPayrollCycle(
       let sent = 0
       let failed = 0
       for (const s of latest.values()) {
-        if (s === 'sent' || s === 'delivered') sent++
+        if (isPayslipSentStatus(s)) sent++
         else if (s !== 'skipped') failed++
       }
       const filed = await agiPeriodFiled(supabase, companyId, agiPeriod, declaration.data as { status: string } | null)

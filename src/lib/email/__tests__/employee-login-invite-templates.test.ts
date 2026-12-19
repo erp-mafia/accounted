@@ -19,7 +19,7 @@ describe('employee login invite mail', () => {
     const text = generateEmployeeLoginInviteEmailText(data)
     expect(text).toContain('Bolaget & Co AB sköter lönen i Accounted')
     expect(text).toContain('Din arbetsgivare godkänner det du rapporterar innan det kommer med i lönen.')
-    expect(text).toContain('Du ser bara det du själv rapporterar, inget annat i företaget.')
+    expect(text).toContain('Du ser också dina egna lönebesked när din arbetsgivare har skickat dem, och inget annat i företaget.')
     expect(text).toContain('e-postadressen anna@example.se')
     expect(text).toContain(`Öppna inbjudan: ${data.inviteUrl}`)
     expect(text).toContain(`giltig i ${INVITE_TTL_HOURS} timmar`)

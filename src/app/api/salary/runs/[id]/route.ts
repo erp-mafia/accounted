@@ -8,6 +8,7 @@ import { foreignKeyRefusal } from '@/lib/errors/foreign-key-refusal'
 import { dbError } from '@/lib/errors/db-error'
 import { updateDraftSalaryRun, type SalaryRunHeaderPatch } from '@/lib/salary/update-run'
 import { deleteDraftSalaryRun } from '@/lib/salary/delete-run'
+import { isPayslipSentStatus } from '@/lib/salary/payslips/delivery-status'
 
 export const GET = withRouteContext<{ params: Promise<{ id: string }> }>(
   'salary.runs.get',
@@ -142,7 +143,7 @@ export const GET = withRouteContext<{ params: Promise<{ id: string }> }>(
       last_sent_at: deliveries?.[0]?.sent_at ?? null,
     }
     for (const status of latestByEmployee.values()) {
-      if (status === 'sent' || status === 'delivered') deliveriesSummary.sent++
+      if (isPayslipSentStatus(status)) deliveriesSummary.sent++
       else if (status === 'skipped') deliveriesSummary.skipped++
       else deliveriesSummary.failed++
     }
