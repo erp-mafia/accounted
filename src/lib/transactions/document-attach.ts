@@ -536,6 +536,14 @@ async function attachDocument(
     if (rowCopyError) return failed(rowCopyError)
     if (rowCopy?.journal_entry_id) return copyBookedElsewhere(transactionId, documentId, rowCopy.journal_entry_id as string)
   }
+  // Or moved by hand and still only pinned there. On a booked row it is that
+  // verifikat's even when the link never landed (a locked period); on an
+  // unbooked one it leaves that row like any document when pinned here.
+  const copyHolders = rowCopyId ? await otherRowsHolding(supabase, companyId, transactionId, rowCopyId) : []
+  if (copyHolders instanceof Error) return failed(copyHolders)
+  const bookedCopyHolder = copyHolders.find((holder) => holder.journalEntryId != null)
+  if (bookedCopyHolder?.journalEntryId) return copyBookedElsewhere(transactionId, documentId, bookedCopyHolder.journalEntryId)
+  const copyLeaves = copyHolders.map((holder) => holder.transactionId)
 
   if (options.dryRun) {
     // A verifikat in a closed or locked period takes no new underlag, so the
@@ -554,11 +562,6 @@ async function attachDocument(
       if (stands instanceof Error) return failed(stands)
       if (!stands) return bookingChanged(copyEntryId)
     }
-    // This row's copy may be made already and sit on another unbooked row,
-    // moved there by hand: pinned here, it leaves that row like any document.
-    const copyHolders = rowCopyId ? await otherRowsHolding(supabase, companyId, transactionId, rowCopyId) : []
-    if (copyHolders instanceof Error) return failed(copyHolders)
-    const copyLeaves = copyHolders.filter((holder) => holder.journalEntryId == null).map((holder) => holder.transactionId)
     // What the document says (the hints the pairing was chosen on), and who
     // else already holds it: one document backs one purchase.
     const replacesPin = previousDocumentId != null && previousDocumentId !== documentId && besidePinOn == null && !pinIsOwnCopy
@@ -769,7 +772,12 @@ function movedCopyWarning(rows: string[]): string | null {
   return `Kopian av underlaget sitter nu på en annan transaktion: ${where}. Godkänns det här flyttas kopian hit och den andra transaktionen blir utan.`
 }
 
-/** This row's copy followed another row's booking: the row is booked first, then its verifikat gets a copy of its own. */
+/**
+ * This row's copy followed another row's booking: the row is booked first,
+ * then its verifikat gets a copy of its own through the attach, which leaves
+ * the document to a row that only pins it. The voucher link does not: it
+ * copies only a document that is already on a verifikat.
+ */
 function copyBookedElsewhere(transactionId: string, documentId: string, journalEntryId: string): Failure {
   return {
     ok: false,
@@ -778,7 +786,7 @@ function copyBookedElsewhere(transactionId: string, documentId: string, journalE
       ...otherVerifikatDetails(documentId, journalEntryId, null),
       next: {
         description:
-          'The copy made for this transaction was moved to another one and is the underlag of its verifikat, so copy: true answers the same again. Categorize this transaction without document_id, then link a copy to its verifikat with gnubok_link_document_to_voucher (the same document_id, the new journal_entry_id, copy: true). Do not re-upload or alter the file.',
+          'The copy made for this transaction was moved to another one and is the underlag of its verifikat, so copy: true answers the same again. Categorize this transaction without document_id, then send gnubok_attach_document_to_transaction for it (the same document_id, copy: true): on a booked transaction the copy goes onto its verifikat and the original stays where it is. Do not re-upload or alter the file.',
         tool: 'gnubok_categorize_transaction',
         args: { transaction_id: transactionId },
       },

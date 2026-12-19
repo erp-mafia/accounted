@@ -61,6 +61,7 @@ function books(
     copyMovedAway?: string
     /** This row's copy, made already, followed another row's booking onto HELD_BY. */
     copyBookedAway?: string
+    /** OTHER is booked on HELD_BY. With copyMovedAway, the copy's link to that verifikat never landed. */
     bookedHolder?: boolean
     /** A bulk booking's samlingsverifikat books the row through its link (bank_row_anchors). */
     voucherEntry?: string
@@ -212,7 +213,34 @@ describe('attachDocumentToTransaction with copy', () => {
         // Booked first, then its verifikat gets the copy: copy: true here would answer the same.
         details: { journal_entry_id: HELD_BY, next: { tool: 'gnubok_categorize_transaction', args: { transaction_id: TX } } },
       })
+      // Then the attach, never the voucher link: that one copies only a
+      // document on a verifikat, and would take this one off the row that pins it.
+      const next = JSON.stringify(result.ok ? null : result.details?.next)
+      expect(next).toContain('gnubok_attach_document_to_transaction')
+      expect(next).not.toContain('gnubok_link_document_to_voucher')
       expect(archive.copy).not.toHaveBeenCalled()
+      expect(findCalls('transactions', 'update')).toEqual([])
+    }
+
+    // That next step, once the row is booked: a copy on its verifikat, the document left on the other row.
+    const { supabase, findCalls } = books({ pinnedOn: [OTHER], copyBookedAway: own, rowEntry: ROW_ENTRY })
+    expect(await attachDocumentToTransaction(ctxOf(supabase), TX, DOC, { copy: true })).toMatchObject({
+      ok: true,
+      data: { document_id: COPY, copy_of_document_id: DOC, journal_entry_id: ROW_ENTRY },
+    })
+    expect(findCalls('transactions', 'update')).toEqual([[{ document_id: COPY }]])
+  })
+
+  it('refuses, dry run and write alike, when this row\'s copy is pinned on a booked row its link never reached', async () => {
+    const own = await scopedDocumentCopyId('company-1', DOC, HASH, `transaction:${TX}`)
+    for (const dryRun of [true, false]) {
+      const { supabase, findCalls } = books({ pinnedOn: [OTHER], copyMovedAway: own, bookedHolder: true })
+      const result = await attachDocumentToTransaction(ctxOf(supabase), TX, DOC, { copy: true, dryRun })
+
+      expect(result).toMatchObject({ ok: false, code: 'DOC_ATTACH_OTHER_VERIFIKAT', details: { journal_entry_id: HELD_BY } })
+      // Refused before anything is written: the inbox item keeps its row.
+      expect(archive.copy).not.toHaveBeenCalled()
+      expect(findCalls('invoice_inbox_items', 'update')).toEqual([])
       expect(findCalls('transactions', 'update')).toEqual([])
     }
   })
