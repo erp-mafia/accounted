@@ -1503,22 +1503,40 @@ export async function readUnbookedSkattekontoRows(
     { dedupeBy: (r) => r.id, maxRows: maxRows + 1 },
   )
   if (open.length > maxRows) throw new Error(`more than ${maxRows} open skattekonto rows`)
-  // Due on (forfallodatum, else the transaction day) within [openingDate, today].
-  const dueWindow = (column: string) => (openingDate ? `${column}.gte.${openingDate},` : '') + `${column}.lte.${today}`
-  const upcoming = await fetchAllRows<SkattekontoBalanceRow>(
-    ({ from, to }) =>
-      supabase
-        .from('skattekonto_transactions')
-        .select('id, transaktionsdatum, forfallodatum, belopp_skatteverket')
-        .eq('company_id', companyId)
-        .eq('status', 'upcoming')
-        .is('journal_entry_id', null)
-        .eq('is_ignored', false)
-        .or(`and(${dueWindow('forfallodatum')}),and(forfallodatum.is.null,${dueWindow('transaktionsdatum')})`)
-        .order('id', { ascending: true })
-        .range(from, to),
-    { dedupeBy: (r) => r.id, maxRows: maxRows + 1 },
-  )
+  // Due on (forfallodatum, else the transaction day) within [openingDate, today]: two reads, one
+  // per due column (a NULL forfallodatum fails its lte), so every filter names a literal column.
+  const [upcomingWithDueDate, upcomingWithoutDueDate] = await Promise.all([
+    fetchAllRows<SkattekontoBalanceRow>(
+      ({ from, to }) => {
+        const due = supabase
+          .from('skattekonto_transactions')
+          .select('id, transaktionsdatum, forfallodatum, belopp_skatteverket')
+          .eq('company_id', companyId)
+          .eq('status', 'upcoming')
+          .is('journal_entry_id', null)
+          .eq('is_ignored', false)
+          .lte('forfallodatum', today)
+        return (openingDate ? due.gte('forfallodatum', openingDate) : due).order('id', { ascending: true }).range(from, to)
+      },
+      { dedupeBy: (r) => r.id, maxRows: maxRows + 1 },
+    ),
+    fetchAllRows<SkattekontoBalanceRow>(
+      ({ from, to }) => {
+        const undated = supabase
+          .from('skattekonto_transactions')
+          .select('id, transaktionsdatum, forfallodatum, belopp_skatteverket')
+          .eq('company_id', companyId)
+          .eq('status', 'upcoming')
+          .is('journal_entry_id', null)
+          .eq('is_ignored', false)
+          .is('forfallodatum', null)
+          .lte('transaktionsdatum', today)
+        return (openingDate ? undated.gte('transaktionsdatum', openingDate) : undated).order('id', { ascending: true }).range(from, to)
+      },
+      { dedupeBy: (r) => r.id, maxRows: maxRows + 1 },
+    ),
+  ])
+  const upcoming = [...upcomingWithDueDate, ...upcomingWithoutDueDate].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
   if (upcoming.length > maxRows) throw new Error(`more than ${maxRows} upcoming skattekonto rows`)
   return { open, upcoming }
 }

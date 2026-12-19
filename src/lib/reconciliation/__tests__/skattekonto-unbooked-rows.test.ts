@@ -47,7 +47,18 @@ describe('readUnbookedSkattekontoRows', () => {
     const out = await readUnbookedSkattekontoRows(supabase as never, COMPANY, TODAY, { openingDate: '2025-01-01', maxRows: 100 })
     expect(out.upcoming.map((r) => r.id).sort()).toEqual(['due-today', 'no-due-past'])
     // The window is in the query, not applied afterwards.
-    expect(findCalls('skattekonto_transactions', 'or')).toHaveLength(1)
+    expect(findCalls('skattekonto_transactions', 'lte')).toEqual(
+      expect.arrayContaining([
+        ['forfallodatum', TODAY],
+        ['transaktionsdatum', TODAY],
+      ]),
+    )
+    expect(findCalls('skattekonto_transactions', 'gte')).toEqual(
+      expect.arrayContaining([
+        ['forfallodatum', '2025-01-01'],
+        ['transaktionsdatum', '2025-01-01'],
+      ]),
+    )
   })
 
   it('without an IB bounds the reads by today alone', async () => {
