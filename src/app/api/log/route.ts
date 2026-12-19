@@ -34,7 +34,11 @@ async function readBodyCapped(request: Request, maxBytes: number): Promise<strin
     if (done) break
     total += value.byteLength
     if (total > maxBytes) {
-      await reader.cancel().catch(() => undefined)
+      // The 413 answer does not depend on the cancel succeeding; log it so a
+      // stream that will not release is still visible.
+      await reader.cancel().catch((error: unknown) => {
+        log.warn('client log body stream cancel failed', { message: error instanceof Error ? error.message : String(error) })
+      })
       return null
     }
     text += decoder.decode(value, { stream: true })
@@ -113,9 +117,17 @@ export async function POST(request: Request) {
     else log.warn('client onboarding error', { clientMessage: message, extra })
 
     return NextResponse.json({ ok: true })
-  } catch {
-    // Client telemetry only: a body that is not JSON is refused without a
-    // line of its own, so client input cannot add to the log beyond the warn above.
+  } catch (error) {
+    // A body that is not JSON is the caller's mistake, answered with 400 and
+    // deliberately not logged: an unauthenticated caller must not be able to
+    // turn junk bodies into log lines.
+    if (error instanceof SyntaxError) return NextResponse.json({ ok: false }, { status: 400 })
+    // Anything else (an aborted upload, a failing rate limiter) is logged;
+    // warn rather than error, since most of it is still client-driven.
+    log.warn('client log request rejected', {
+      name: error instanceof Error ? error.name : typeof error,
+      message: error instanceof Error ? error.message.slice(0, 200) : String(error).slice(0, 200),
+    })
     return NextResponse.json({ ok: false }, { status: 400 })
   }
 }

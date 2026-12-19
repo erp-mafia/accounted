@@ -56,6 +56,14 @@ describe('POST /api/log', () => {
     expect(warn).not.toHaveBeenCalled()
   })
 
+  it('answers 400 to an unexpected failure and leaves a warning naming it', async () => {
+    rateLimitMock.mockRejectedValueOnce(new Error('rate limiter down'))
+    const response = await post(JSON.stringify({ message: 'step failed' }))
+    expect(response.status).toBe(400)
+    expect(warn).toHaveBeenCalledWith('client log request rejected', { name: 'Error', message: 'rate limiter down' })
+    expect(error).not.toHaveBeenCalled()
+  })
+
   it('admits ordinary reports after a burst of translation reports has used up its own allowance', async () => {
     // A stateful sliding-window stand-in: every prefix is its own bucket.
     const used = new Map<string, number>()

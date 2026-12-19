@@ -31,7 +31,10 @@ export function reportIntlError(error: IntlError): void {
     void fetch('/api/log?kind=i18n', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body,
       keepalive: true, referrerPolicy: 'no-referrer',
-    }).catch(() => undefined)
+    }).catch(() => {
+      // Safe to ignore: fire-and-forget telemetry. The console.warn above already left the trace,
+      // and reporting the failed report (to /api/log or via console.error) could loop or spam.
+    })
   } catch { /* Telemetry is best-effort. */ }
 }
 
