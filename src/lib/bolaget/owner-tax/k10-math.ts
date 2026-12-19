@@ -35,7 +35,7 @@
  *
  * We produce the underlag; the owner files K10 with their own declaration.
  */
-import { roundOre } from '@/lib/money'
+import { multiplyDivideOre, multiplyOre, roundOre } from '@/lib/money'
 import {
   BASIC_AMOUNT_IBB,
   COST_BASIS_THRESHOLD,
@@ -73,7 +73,7 @@ export interface K10HoldingPayroll {
  */
 export function payrollShareOf(args: { shares: number; total_shares: number; payroll_base: number; periods?: readonly K10HoldingPayroll[] | null }): number {
   if (args.total_shares <= 0 || args.shares <= 0) return 0
-  if (!args.periods || args.periods.length === 0) return roundOre((Math.max(0, args.payroll_base) * args.shares) / args.total_shares)
+  if (!args.periods || args.periods.length === 0) return multiplyDivideOre(Math.max(0, args.payroll_base), args.shares, args.total_shares)
   return roundOre(args.periods.reduce((n, g) => n + Math.max(0, g.shares) * Math.max(0, g.payroll), 0) / args.total_shares)
 }
 
@@ -215,14 +215,14 @@ export function computeK10(input: K10Input): K10Result {
   const spouseShare = spouse ? roundOre(Math.max(0, spouse.payroll_share)) : 0
   const jointShare = roundOre(payrollOwnerShare + spouseShare)
   const jointBeforeCap = roundOre(Math.max(0, PAYROLL_SHARE * (jointShare - deduction)))
-  const beforeCap = spouse ? roundOre((jointBeforeCap * input.shares_at_start) / (input.shares_at_start + spouse.shares_at_start)) : jointBeforeCap
+  const beforeCap = spouse ? multiplyDivideOre(jointBeforeCap, input.shares_at_start, input.shares_at_start + spouse.shares_at_start) : jointBeforeCap
   const ownPay = roundOre(Math.max(0, input.own_pay.amount))
-  const cap = roundOre(OWN_PAY_CAP_MULTIPLE * ownPay)
+  const cap = multiplyOre(OWN_PAY_CAP_MULTIPLE, ownPay)
   const wageSpace = Math.min(beforeCap, cap)
 
   const costBasis = roundOre(Math.max(0, input.cost_basis.amount))
   const ratePct = roundOre(p.slr_percent + INTEREST_MARGIN_PP)
-  const interest = roundOre(Math.max(0, costBasis - COST_BASIS_THRESHOLD) * (ratePct / 100))
+  const interest = multiplyDivideOre(roundOre(Math.max(0, costBasis - COST_BASIS_THRESHOLD)), ratePct, 100)
 
   const annual = roundOre(basic + wageSpace + interest)
   const saved = roundOre(Math.max(0, input.saved_dividend_space.amount))

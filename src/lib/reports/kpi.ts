@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { roundOre } from '@/lib/money'
 import type { IncomeStatementReport, TrialBalanceRow } from '@/types'
 import { VAT_INPUT_ACCOUNTS, VAT_OUTPUT_ACCOUNTS } from '@/lib/reports/vat-declaration'
 import { resolveSekAmount } from '@/lib/bookkeeping/currency-utils'
@@ -34,7 +35,7 @@ export function calculateCashPosition(rows: TrialBalanceRow[], accounts?: string
     (sum, r) => sum + (r.closing_debit - r.closing_credit),
     0
   )
-  return Math.round(total * 100) / 100
+  return roundOre(total)
 }
 
 /**
@@ -88,7 +89,7 @@ export function calculateVatLiability(
     )
     .reduce((sum, r) => sum + (r.closing_debit - r.closing_credit), 0)
 
-  return Math.round((outputVat - inputVat) * 100) / 100
+  return roundOre(outputVat - inputVat)
 }
 
 /**
@@ -215,7 +216,7 @@ export function aggregateTopSuppliers(
     .map(([supplier_id, v]) => ({
       supplier_id,
       supplier_name: v.name,
-      total: Math.round(v.total * 100) / 100,
+      total: roundOre(v.total),
     }))
     .sort((a, b) => b.total - a.total)
     .slice(0, limit)

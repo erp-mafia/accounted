@@ -416,7 +416,8 @@ export async function unapproveSalaryRun(
 
   if (runError && runError.code !== '22P02') {
     log.error('salary run unapprove: run read failed', dbError(runError, 'Salary run'))
-    return { ok: false, code: 'SALARY_RUN_UNAPPROVE_FAILED' }
+    // Nothing is written yet: at approval the proposal stays pending.
+    return { ok: false, code: 'SALARY_RUN_UNAPPROVE_FAILED', returnToPending: true }
   }
   if (!run) return { ok: false, code: 'SALARY_RUN_NOT_FOUND' }
   const runRow = run as {

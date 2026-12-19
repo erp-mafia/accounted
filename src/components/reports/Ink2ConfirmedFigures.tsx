@@ -117,7 +117,15 @@ export function Ink2ConfirmedFigures({
               {t('ink2_confirm_without_plan', { count: figure.withoutPlan.length, names: list(figure.withoutPlan) })}
             </p>
           )}
-          <div className="flex items-center gap-2">
+          <div
+            className="flex items-center gap-2"
+            // An emptied field is no amount to save: the one that applies comes
+            // back, but not on the way to the button, which would confirm it.
+            onBlur={({ currentTarget, relatedTarget }) => {
+              if (typed(figure) !== '' || currentTarget.contains(relatedTarget)) return
+              setDrafts((prev) => ({ ...prev, [figure.code]: undefined }))
+            }}
+          >
             <Input
               inputMode="numeric"
               className="w-40 tabular-nums"
@@ -125,13 +133,14 @@ export function Ink2ConfirmedFigures({
               value={drafts[figure.code] ?? String(savedAmount(figure) ?? '')}
               disabled={!canWrite || saving !== null}
               onChange={(event) => setDrafts((prev) => ({ ...prev, [figure.code]: event.target.value }))}
-              // An emptied field is no amount to save: the one that applies comes back.
-              onBlur={() => typed(figure) === '' && setDrafts((prev) => ({ ...prev, [figure.code]: undefined }))}
             />
             <Button
               type="button"
               size="toolbar"
               disabled={!canWrite || saving !== null}
+              // Safari gives a clicked button no focus, so the field would be
+              // left for nothing: a click leaves the focus where it is.
+              onMouseDown={(event) => event.preventDefault()}
               onClick={() => void save(figure)}
             >
               {figure.confirmed === null ? t('ink2_confirm_save') : t('ink2_confirm_update')}

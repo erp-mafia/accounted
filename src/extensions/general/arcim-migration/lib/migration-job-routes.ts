@@ -125,7 +125,12 @@ function finite(value: unknown): number | null {
  */
 function labelFromSnapshot(resource: MigrationResource, payload: string): MigrationIssueLabel | null {
   let dto: MigrationDto & { migrationError?: string }
-  try { dto = openMigrationPayload<MigrationDto & { migrationError?: string }>(payload) } catch { return null }
+  try {
+    dto = openMigrationPayload<MigrationDto & { migrationError?: string }>(payload)
+  } catch {
+    // A snapshot that cannot be opened names nothing (docstring): display only.
+    return null
+  }
   if (resource === 'customers' || resource === 'suppliers') {
     const party = dto as CustomerDto | SupplierDto
     const number = resource === 'customers' ? (party as CustomerDto).customerNumber : (party as SupplierDto).supplierNumber

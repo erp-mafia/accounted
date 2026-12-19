@@ -120,3 +120,25 @@ describe('commitPendingOperation(bulk_book_transactions): the link target cannot
     ])
   })
 })
+
+describe('commitPendingOperation(bulk_book_transactions): the booking template cannot be read at approval', () => {
+  it('puts the proposal back to pending instead of rejecting it, and writes nothing else', async () => {
+    const db = database()
+    db.setTable('journal_entries', { data: [] })
+    db.setTable('booking_template_library', { data: null, error: TIMEOUT })
+    const op = stagedLink()
+    op.params = { tx_ids: [TX], template_id: '33333333-3333-4333-8333-333333333333', mode: 'sum_per_account', entry_description: 'Bankavgifter' }
+
+    const result = await commitPendingOperation(db.supabase as never, 'user-1', COMPANY, op, {
+      commitMethod: 'api_key',
+      actor: { type: 'api_key', label: 'Bokföringsrobot', unattendedCommitLimit: null },
+    })
+
+    expect(result).toMatchObject({ status: 'failed', code: 'UNKNOWN_ERROR', operation_status: 'pending' })
+    expect(writes(db)).toEqual([
+      { table: 'pending_operations', update: { status: 'committing' } },
+      { table: 'pending_operations', update: { status: 'pending' } },
+    ])
+    expect(db.supabase.rpc).not.toHaveBeenCalled()
+  })
+})

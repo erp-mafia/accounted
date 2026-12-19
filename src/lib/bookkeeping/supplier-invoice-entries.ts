@@ -348,13 +348,19 @@ export function buildSupplierInvoicePaymentLines(
     oreDiffSek = clearing.oreDiffSek
   } else if (exchangeRateDifference && exchangeRateDifference !== 0) {
     // Foreign currency with exchange rate difference
-    const originalSekAmount = paymentAmount
-    const actualSekPaid = paymentAmount - exchangeRateDifference
+    const originalSekAmount = roundOre(paymentAmount)
+    // The bank leg is the stated payment, as the mark-paid preview shows it.
+    const actualSekPaid = roundOre(paymentAmount - exchangeRateDifference)
+    // The exchange rate difference is the residual of the two rounded legs,
+    // so the entry balances whatever precision the difference arrives with:
+    // rounding it on its own put an exact half öre on both sides of the bank
+    // leg. Paid less than booked is a gain (Cr 3960), more a loss (Dr 7960).
+    const fxSek = roundOre(originalSekAmount - actualSekPaid)
 
     // Debit: Clear leverantörsskulder at original booked SEK amount
     lines.push({
       account_number: '2440',
-      debit_amount: Math.round(originalSekAmount * 100) / 100,
+      debit_amount: originalSekAmount,
       credit_amount: 0,
       line_description: desc,
     })
@@ -363,18 +369,16 @@ export function buildSupplierInvoicePaymentLines(
     lines.push({
       account_number: creditAccount,
       debit_amount: 0,
-      credit_amount: Math.round(actualSekPaid * 100) / 100,
+      credit_amount: actualSekPaid,
       line_description: desc,
     })
 
-    // Exchange rate difference: paid less than booked is a gain (Cr 3960),
-    // more a loss (Dr 7960).
-    lines.push(fxDifferenceLine(exchangeRateDifference))
+    if (fxSek !== 0) lines.push(fxDifferenceLine(fxSek))
   } else {
     // Standard SEK payment
     lines.push({
       account_number: '2440',
-      debit_amount: Math.round(paymentAmount * 100) / 100,
+      debit_amount: roundOre(paymentAmount),
       credit_amount: 0,
       line_description: desc,
     })
@@ -382,7 +386,7 @@ export function buildSupplierInvoicePaymentLines(
     lines.push({
       account_number: creditAccount,
       debit_amount: 0,
-      credit_amount: Math.round(paymentAmount * 100) / 100,
+      credit_amount: roundOre(paymentAmount),
       line_description: desc,
     })
   }

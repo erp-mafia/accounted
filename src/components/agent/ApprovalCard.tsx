@@ -231,6 +231,7 @@ export default function ApprovalCard({
         setErrorMessage(getUserErrorMessage(body, { statusCode: res.status }))
         return
       }
+      void invalidateReferenceData('ref:accounts')
       setAccountsToActivate(null)
       await handleCommit()
     } catch (err) {

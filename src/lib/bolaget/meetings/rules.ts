@@ -28,7 +28,7 @@
  * Where the law is uncertain the rule warns rather than blocks.
  */
 import { addDaysIso, addMonthsIso } from '@/lib/dates/iso'
-import { roundOre } from '@/lib/money'
+import { multiplyOre, roundOre } from '@/lib/money'
 import { BOARD_MEMBER_ROLES, ROLE_LABELS_SV, type CompanyRoleKind } from '../types'
 import { AUDITOR_ELECTION_ROLES, BOARD_ELECTION_ROLES, parseDecisionPayload } from './payloads'
 import {
@@ -521,7 +521,7 @@ export interface MeetingWarning {
 export function dividendPerShare(total: number, shares: number): { per_share: number; exact: boolean } {
   if (shares <= 0) return { per_share: 0, exact: total === 0 }
   const perShare = roundOre(total / shares)
-  return { per_share: perShare, exact: roundOre(perShare * shares) === roundOre(total) }
+  return { per_share: perShare, exact: multiplyOre(perShare, shares) === roundOre(total) }
 }
 
 /**
@@ -585,7 +585,7 @@ export function meetingWarnings(
           message_en: 'The dividend decision has no payment date. It states the amount per share and, outside an avstämningsbolag, a payment date (ABL 18:3).',
         })
       }
-      if (parsed.ok && roundOre(parsed.payload.amount_per_share * parsed.payload.share_count) !== roundOre(parsed.payload.total_amount)) {
+      if (parsed.ok && multiplyOre(parsed.payload.amount_per_share, parsed.payload.share_count) !== roundOre(parsed.payload.total_amount)) {
         out.push({
           code: 'DIVIDEND_TOTAL_MISMATCH',
           message_sv: 'Belopp per aktie gånger antal aktier blir inte totalbeloppet. Kontrollera utdelningen.',

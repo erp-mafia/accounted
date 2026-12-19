@@ -421,8 +421,8 @@ export const lansforsakringarFormat: BankFileFormat = {
         total_rows: transactions.length + skippedRows,
         parsed_rows: transactions.length,
         skipped_rows: skippedRows,
-        total_income: Math.round(transactions.filter((t) => t.amount > 0).reduce((s, t) => s + t.amount, 0) * 100) / 100,
-        total_expenses: Math.round(transactions.filter((t) => t.amount < 0).reduce((s, t) => s + t.amount, 0) * 100) / 100,
+        total_income: roundOre(transactions.filter((t) => t.amount > 0).reduce((s, t) => s + t.amount, 0)),
+        total_expenses: roundOre(transactions.filter((t) => t.amount < 0).reduce((s, t) => s + t.amount, 0)),
       },
     }
   },

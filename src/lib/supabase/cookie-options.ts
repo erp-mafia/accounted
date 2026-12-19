@@ -61,6 +61,8 @@ function isHttpsUrl(value: string | undefined): boolean {
   try {
     return new URL(value).protocol === 'https:'
   } catch {
+    // The docstring's sentinel, or a value that does not parse: not https.
+    // A request served over https still gets Secure (below).
     return false
   }
 }

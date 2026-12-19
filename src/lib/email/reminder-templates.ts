@@ -1,3 +1,5 @@
+import { roundOre } from '@/lib/money'
+
 /**
  * Amounts for invoice reminders. The automatic reminder sender, its cron and
  * its email templates were removed (Plan 2 step 18): sending had been off since
@@ -44,7 +46,7 @@ export function calculateReminderAmounts(input: {
 }): ReminderAmounts {
   const currency = (input.currency || REMINDER_FEE_CURRENCY).toUpperCase()
   const feeSharesInvoiceCurrency = currency === REMINDER_FEE_CURRENCY
-  const fee = input.reminderFee > 0 ? Math.round(input.reminderFee * 100) / 100 : 0
+  const fee = input.reminderFee > 0 ? roundOre(input.reminderFee) : 0
 
   const totalDue =
     Math.round(

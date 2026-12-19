@@ -48,6 +48,8 @@ export async function signNoVerifiedFactor(
     const signature = await crypto.subtle.sign('HMAC', await importKey(env), message(args.userId, args.sessionId, expiresAt))
     return `${expiresAt}.${bytesToBase64Url(new Uint8Array(signature))}`
   } catch {
+    // No verdict is sent, so the route asks listFactors() itself: the check
+    // is made, only not skipped.
     return null
   }
 }
@@ -73,6 +75,8 @@ export async function verifyNoVerifiedFactor(
   try {
     return await crypto.subtle.verify('HMAC', await importKey(env), signature, message(expected.userId, expected.sessionId, expiresAt))
   } catch {
+    // Fails closed: an unverifiable verdict is no verdict, and the route
+    // falls back to listFactors().
     return false
   }
 }

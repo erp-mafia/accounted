@@ -187,6 +187,7 @@ import {
   type InvoiceMailboxView,
   type MailboxSendBlock,
 } from '@/lib/invoices/digital-mailbox-view'
+import { roundOre } from '@/lib/money'
 
 /** Minimized Peppol delivery projection from GET /api/invoices/[id]/peppol/deliveries. */
 interface PeppolDeliveryView {
@@ -3371,7 +3372,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
                     <span>{t('amount_to_pay')}</span>
                     <span className="font-display text-xl">
                       {formatCurrency(
-                        Math.round((amountToPay.toPay + Math.abs(invoice.deduction_reclaimed_total ?? 0)) * 100) / 100,
+                        roundOre(amountToPay.toPay + Math.abs(invoice.deduction_reclaimed_total ?? 0)),
                         invoice.currency,
                       )}
                     </span>

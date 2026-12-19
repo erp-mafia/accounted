@@ -808,7 +808,7 @@ describe('createDraftEntry: date/period cross-validation', () => {
                 eq: vi.fn().mockReturnValue({
                   single: vi.fn().mockResolvedValue({
                     data: periodData,
-                    error: periodData ? null : { message: 'Not found' },
+                    error: periodData ? null : { code: 'PGRST116', message: 'Not found' },
                   }),
                 }),
               }),

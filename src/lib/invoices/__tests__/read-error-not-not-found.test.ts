@@ -32,6 +32,8 @@ import { fetchPeppolRecordRows } from '../peppol-document'
 import { listInvoicePeppolDeliveries } from '../peppol-send-service'
 import { resendInvoiceEmail } from '../resend-invoice'
 import { resolveSelfBilledSaleDraft } from '../self-billed-sale'
+import { renderStoredInvoicePdf } from '../stored-invoice-pdf'
+import { bulkBookInvoices } from '../book-service'
 
 const TIMEOUT = { code: '57014', message: 'canceling statement due to statement timeout' }
 const log = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn(), child: () => log } as unknown as Logger
@@ -132,5 +134,51 @@ describe('invoice doors: a failed read is not "not found"', () => {
     expect(await sendInvoicePaymentConfirmation(ctx(s), 'inv-1')).toMatchObject({ code: 'INVOICE_PAID_NOT_FOUND' })
     expect(await fetchPeppolRecordRows(s, 'company-1', 'inv-1')).toMatchObject({ code: 'INVOICE_NOT_FOUND' })
     expect(await listInvoicePeppolDeliveries(ctx(s), 'inv-1')).toMatchObject({ code: 'INVOICE_NOT_FOUND' })
+  })
+})
+
+describe('invoice doors: a failed company settings read is not "settings missing"', () => {
+  const CUSTOMER = { id: 'cust-1', name: 'Kund AB', email: 'kund@example.se' }
+  const INVOICE = { id: 'inv-1', status: 'paid', customer_id: 'cust-1', customer: CUSTOMER, items: [], currency: 'SEK', total: 1250 }
+  /** The invoice is there; the company_settings read answers `settings`. */
+  function withSettings(settings: { data: unknown; error?: unknown }) {
+    const mock = createTableMockSupabase({ invoices: { data: INVOICE }, company_settings: settings as never })
+    const writes = () => mock.calls.filter((c) => ['insert', 'update', 'upsert', 'delete'].includes(c.method))
+    return { supabase: mock.supabase, writes }
+  }
+
+  it('sendInvoicePaymentConfirmation throws the read error and sends nothing', async () => {
+    const { supabase } = withSettings({ data: null, error: TIMEOUT })
+    await expect(sendInvoicePaymentConfirmation(ctx(supabase), 'inv-1')).rejects.toMatchObject({ code: '57014' })
+    expect(sendEmail).not.toHaveBeenCalled()
+  })
+
+  it('fetchPeppolRecordRows throws the read error', async () => {
+    const { supabase } = withSettings({ data: null, error: TIMEOUT })
+    await expect(fetchPeppolRecordRows(supabase as never, 'company-1', 'inv-1')).rejects.toMatchObject({ code: '57014' })
+  })
+
+  it('renderStoredInvoicePdf answers DB_ERROR, which its callers map as a database error', async () => {
+    const { supabase } = withSettings({ data: null, error: TIMEOUT })
+    expect(await renderStoredInvoicePdf(supabase as never, 'company-1', 'inv-1', log)).toMatchObject({
+      ok: false,
+      code: 'DB_ERROR',
+      error: TIMEOUT,
+    })
+  })
+
+  it('bulkBookInvoices answers INTERNAL_ERROR and books nothing', async () => {
+    const { supabase, writes } = withSettings({ data: null, error: TIMEOUT })
+    expect(await bulkBookInvoices(ctx(supabase), ['inv-1'])).toMatchObject({ ok: false, code: 'INTERNAL_ERROR' })
+    expect(writes()).toEqual([])
+  })
+
+  it('a company with no settings row is still "settings missing"', async () => {
+    const { supabase } = withSettings({ data: null })
+    const s = supabase as never
+    expect(await sendInvoicePaymentConfirmation(ctx(s), 'inv-1')).toMatchObject({ code: 'INVOICE_SEND_COMPANY_SETTINGS_MISSING' })
+    expect(await fetchPeppolRecordRows(s, 'company-1', 'inv-1')).toMatchObject({ code: 'INVOICE_SEND_COMPANY_SETTINGS_MISSING' })
+    expect(await renderStoredInvoicePdf(s, 'company-1', 'inv-1', log)).toMatchObject({ code: 'INVOICE_SEND_COMPANY_SETTINGS_MISSING' })
+    expect(await bulkBookInvoices(ctx(s), ['inv-1'])).toMatchObject({ code: 'INVOICE_SEND_COMPANY_SETTINGS_MISSING' })
   })
 })

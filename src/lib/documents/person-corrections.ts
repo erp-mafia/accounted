@@ -15,6 +15,7 @@
  * has not.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { createLogger } from '@/lib/logger'
 import { keepPersonPurchaseCategory } from '@/lib/categories/purchase-category-override'
 import { ownSalesReading } from '@/lib/documents/inbox-kind'
 
@@ -175,10 +176,18 @@ export async function keepStoredPersonChoices<T extends object>(
       .eq('id', itemId)
       .eq('company_id', companyId)
       .maybeSingle()
-    if (error) return { reading: next, carriedFields: false }
+    if (error) throw error
     const previous = (data as { extracted_data?: unknown } | null)?.extracted_data
     return { reading: keepPersonChoices(previous, next), carriedFields: carriedPersonFields(previous) }
-  } catch {
+  } catch (err) {
+    // The documented choice above: the extraction goes through without the
+    // person's choices rather than failing. Logged with the item, so a
+    // correction that did not carry over can be found and made again.
+    createLogger('documents/person-corrections').warn('person choices not read; the new reading replaces the old without them', {
+      itemId,
+      companyId,
+      error: err instanceof Error ? err.message : String(err),
+    })
     return { reading: next, carriedFields: false }
   }
 }

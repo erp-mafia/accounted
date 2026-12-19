@@ -7,7 +7,7 @@
  */
 import { describe, it, expect } from 'vitest'
 import { createQueuedMockSupabase } from '@/tests/helpers'
-import { linkToJournalEntry } from '../document-service'
+import { deleteDocument, linkToJournalEntry } from '../document-service'
 import { getStructuredError } from '@/lib/errors/get-structured-error'
 import type { SupabaseClient } from '@supabase/supabase-js'
 
@@ -85,5 +85,48 @@ describe('linkToJournalEntry: a year an SIE import holds for a moment (55P03)', 
 
     expect(thrown).toMatchObject({ code: '55P03', message: expect.stringMatching(/^Failed to link document: could not obtain lock/) })
     expect(getStructuredError(thrown)).toMatchObject({ code: 'TRANSIENT_ERROR', retryable: true })
+  })
+})
+
+describe('document-service: a failed read is not "not found"', () => {
+  const TIMEOUT = { code: '57014', message: 'canceling statement due to statement timeout' }
+  const BASIS = { link_basis: 'user_confirmed', link_evidence: null } as const
+
+  it('linkToJournalEntry throws the verifikat read with its SQLSTATE, not "journal entry not found", and links nothing', async () => {
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    enqueue({ data: null, error: TIMEOUT })
+    const err = await linkToJournalEntry(supabase as unknown as SupabaseClient, 'company-1', 'doc-1', 'je-1', BASIS).catch((e: unknown) => e)
+    expect(err).toMatchObject({ code: '57014' })
+    expect((err as Error).message).not.toMatch(/not found/)
+    expect(findCalls('document_attachments', 'update')).toHaveLength(0)
+  })
+
+  it('linkToJournalEntry throws the line read with its SQLSTATE, not "line not found"', async () => {
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'je-1' } })
+    enqueue({ data: null, error: TIMEOUT })
+    const err = await linkToJournalEntry(supabase as unknown as SupabaseClient, 'company-1', 'doc-1', 'je-1', BASIS, 'line-1').catch((e: unknown) => e)
+    expect(err).toMatchObject({ code: '57014' })
+    expect((err as Error).message).not.toMatch(/not found/)
+    expect(findCalls('document_attachments', 'update')).toHaveLength(0)
+  })
+
+  it('linkToJournalEntry still answers a verifikat id that is no uuid as not found', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: null, error: { code: '22P02', message: 'invalid input syntax for type uuid' } })
+    await expect(linkToJournalEntry(supabase as unknown as SupabaseClient, 'company-1', 'doc-1', 'x', BASIS)).rejects.toThrow(/journal entry not found/)
+  })
+
+  it('deleteDocument throws a failed read instead of answering not_found, and deletes nothing', async () => {
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    enqueue({ data: null, error: TIMEOUT })
+    await expect(deleteDocument(supabase as unknown as SupabaseClient, 'company-1', 'doc-1')).rejects.toMatchObject({ code: '57014' })
+    expect(findCalls('document_attachments', 'delete')).toHaveLength(0)
+  })
+
+  it('deleteDocument still answers a document that is not there as not_found', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: null })
+    expect(await deleteDocument(supabase as unknown as SupabaseClient, 'company-1', 'doc-1')).toMatchObject({ ok: false, reason: 'not_found' })
   })
 })

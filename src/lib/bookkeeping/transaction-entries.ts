@@ -241,7 +241,7 @@ export function buildTransactionEntryLines(
       // left a refund's 26x1 debit on top of the gross (crm#1136).
       const vatDebit = vatBesideBusinessLine(mappingResult.vat_lines, 'debit')
       // Round to 2 decimal places to avoid floating point issues
-      const netAmount = Math.round((absAmount - vatDebit) * 100) / 100
+      const netAmount = roundOre(absAmount - vatDebit)
 
       lines.push(businessLine({
         account_number: debitAccount,
@@ -280,7 +280,7 @@ export function buildTransactionEntryLines(
       // Ordinary output-VAT lines are credit-only (debit_amount 0), so the
       // net equals the old credit-sum for every non-RC path.
       const vatCredit = vatBesideBusinessLine(mappingResult.vat_lines, 'credit')
-      const netAmount = Math.round((absAmount - vatCredit) * 100) / 100
+      const netAmount = roundOre(absAmount - vatCredit)
 
       // Debit bank for gross amount
       lines.push({

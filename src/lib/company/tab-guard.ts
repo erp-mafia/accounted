@@ -181,6 +181,7 @@ export function decodeStorageValue(raw: string | null): string | null {
     const parsed = JSON.parse(raw) as { companyId?: unknown }
     return typeof parsed.companyId === 'string' ? parsed.companyId : null
   } catch {
+    // Malformed: "unknown", as the docstring says.
     return null
   }
 }
@@ -254,6 +255,8 @@ export function shouldBlockMutation(opts: {
   try {
     parsed = new URL(opts.url, opts.pageOrigin)
   } catch {
+    // A URL that does not resolve against the page cannot be fetched either
+    // (fetch rejects it the same way), so there is no write to block.
     return false
   }
   if (parsed.origin !== opts.pageOrigin) return false

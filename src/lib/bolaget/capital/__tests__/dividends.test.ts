@@ -1054,7 +1054,7 @@ describe('recordLedgerPayout (who received, by the payout verifikat)', () => {
     vi.mocked(fetchEntryLines).mockImplementation((async (args: { lineColumns?: string; filterEntries: (q: unknown) => unknown }) => {
       let id: string | null = null
       const query: Record<string, (column: string, value: unknown) => unknown> = {}
-      for (const method of ['eq', 'neq', 'gte', 'lte', 'in']) {
+      for (const method of ['eq', 'neq', 'not', 'gte', 'lte', 'in']) {
         query[method] = (column, value) => {
           if (method === 'eq' && column === 'id') id = String(value)
           return query

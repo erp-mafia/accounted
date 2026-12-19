@@ -15,6 +15,7 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { stockholmWallTimeToUtc, todayIsoStockholm } from '@/lib/dates/iso'
+import { isSelfHosted } from '@/lib/env/public-flags'
 import { consentCovers, readOpenConsents } from '@/lib/usage/consent'
 import { billedUsageKinds, unitPriceOreFor, USAGE_PRICES } from '@/lib/usage/kinds'
 import { readCompanyPays } from '@/lib/usage/paying'
@@ -44,9 +45,13 @@ export interface PeppolAccessRow {
   updated_at: string
 }
 
-/** Whether Peppol is part of the company's plan; a row read before the column exists is. */
+/**
+ * Whether Peppol is part of the company's plan; a row read before the column
+ * exists is. On a self-hosted installation it always is: the add-on is a
+ * charge on a subscription at Accounted, and a company there has none.
+ */
 export function peppolIncludedInPlan(row: Pick<PeppolAccessRow, 'included_in_plan'> | null | undefined): boolean {
-  return row?.included_in_plan !== false
+  return isSelfHosted() || row?.included_in_plan !== false
 }
 
 /**
@@ -63,7 +68,7 @@ export interface PeppolAccessSummary {
   remaining_sends: number | null
   requested_at: string | null
   enabled_at: string | null
-  /** Peppol is part of the plan, not the add-on; false for a company that has no row yet. */
+  /** Peppol is part of the plan, not the add-on; false for a hosted company that has no row yet. */
   included_in_plan: boolean
 }
 
@@ -137,7 +142,7 @@ export function summarizePeppolAccess(row: PeppolAccessRow | null, sentCount: nu
     remaining_sends: maxSends === null ? null : Math.max(0, maxSends - sentCount),
     requested_at: row?.requested_at ?? null,
     enabled_at: row?.enabled_at ?? null,
-    included_in_plan: row ? peppolIncludedInPlan(row) : false,
+    included_in_plan: row ? peppolIncludedInPlan(row) : isSelfHosted(),
   }
 }
 

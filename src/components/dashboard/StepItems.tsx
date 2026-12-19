@@ -32,6 +32,7 @@ import { bookingScreenHref } from '@/lib/bookkeeping/booking-screen'
 import { buildToBookRows, toBookListHref, toBookScreenSubject, TO_BOOK_RETURN_PARAM, type ToBookBankRow } from '@/lib/bookkeeping/to-book'
 import { readInboxItems, toBookDocuments } from '@/components/bookkeeping/to-book-documents'
 import { readInSlices } from '@/lib/supabase/read-in-slices'
+import { roundOre } from '@/lib/money'
 
 /**
  * What stands behind a count row, inside its Börja step: the first few items
@@ -572,7 +573,7 @@ export function summarize(items: readonly StepItem[], total: number): StepItemsS
   const currencies = new Set(items.map((item) => item.currency ?? 'SEK'))
   const sum =
     complete && currencies.size === 1 && items.every((item) => item.amount != null)
-      ? { value: Math.round(items.reduce((acc, item) => acc + (item.amount as number), 0) * 100) / 100, currency: [...currencies][0] }
+      ? { value: roundOre(items.reduce((acc, item) => acc + (item.amount as number), 0)), currency: [...currencies][0] }
       : null
   return { earliest, sum }
 }

@@ -35,7 +35,10 @@ export function fortnoxApiErrorCode(error: unknown): string | undefined {
     const parsed = JSON.parse(error.body);
     const code = parsed?.ErrorInformation?.code ?? parsed?.ErrorInformation?.Code;
     return typeof code === 'number' || (typeof code === 'string' && /^\d+$/.test(code)) ? String(code) : undefined;
-  } catch { return undefined; }
+  } catch {
+    // Not JSON: no code. The caller still has the HTTP status.
+    return undefined;
+  }
 }
 
 /**

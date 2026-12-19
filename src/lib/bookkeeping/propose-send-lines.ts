@@ -46,7 +46,7 @@ export interface ProposeSendLinesInput {
 }
 
 function toFormAmount(n: number): string {
-  const rounded = Math.round(n * 100) / 100
+  const rounded = roundOre(n)
   return rounded === 0 ? '' : rounded.toString()
 }
 

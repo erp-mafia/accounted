@@ -17,6 +17,7 @@ import {
   calculateMerchantSimilarity,
   normalizeForMatch,
 } from '@/lib/documents/core-receipt-matcher'
+import { roundOre } from '@/lib/money'
 
 /**
  * Confidence a candidate must reach to be proposed unattended.
@@ -388,7 +389,7 @@ export function receiptIdentity(doc: {
   const vendor = normalizeForMatch(doc.vendor ?? '').trim()
   if (vendor && doc.amount != null) {
     // Öre, not floating point: 0.1 + 0.2 must not read as a different total.
-    const amount = Math.round(doc.amount * 100) / 100
+    const amount = roundOre(doc.amount)
     return `v1::${vendor}::${amount}::${(doc.currency ?? 'SEK').toLowerCase()}::${doc.date ?? ''}`
   }
   return `v1::file::${(doc.messageId ?? '').toLowerCase()}::${(doc.attachmentName ?? '').toLowerCase()}`

@@ -202,8 +202,10 @@ async function loadPreviewCustomer(
     .select('*')
     .eq('id', customerId)
     .eq('company_id', companyId)
-    .single()
-  if (error || !data) return { ok: false, code: 'INVOICE_CUSTOMER_NOT_FOUND' }
+    .maybeSingle()
+  // A failed read is not a missing customer; an id that is no uuid (22P02) is.
+  if (error && error.code !== '22P02') return { ok: false, code: 'UNKNOWN_ERROR' }
+  if (!data) return { ok: false, code: 'INVOICE_CUSTOMER_NOT_FOUND' }
   return { ok: true, customer: data as Customer }
 }
 
@@ -285,8 +287,9 @@ export async function buildInvoicePreviewDraft(params: {
     .from('company_settings')
     .select('*')
     .eq('company_id', companyId)
-    .single()
-  if (companyError || !companyRow) return { ok: false, code: 'INVOICE_SEND_COMPANY_SETTINGS_MISSING' }
+    .maybeSingle()
+  if (companyError) return { ok: false, code: 'UNKNOWN_ERROR' }
+  if (!companyRow) return { ok: false, code: 'INVOICE_SEND_COMPANY_SETTINGS_MISSING' }
   const company = companyRow as CompanySettings
 
   return params.input.credited_invoice_id
@@ -309,8 +312,9 @@ async function buildCreditNotePreview(params: {
     .select('*, items:invoice_items(*)')
     .eq('id', params.creditedInvoiceId)
     .eq('company_id', companyId)
-    .single()
-  if (error || !data) return { ok: false, code: 'INVOICE_CREDIT_ORIGINAL_NOT_FOUND' }
+    .maybeSingle()
+  if (error && error.code !== '22P02') return { ok: false, code: 'UNKNOWN_ERROR' }
+  if (!data) return { ok: false, code: 'INVOICE_CREDIT_ORIGINAL_NOT_FOUND' }
   const original = data as Invoice & { items?: InvoiceItem[] | null }
 
   // The same refusals as creating it: only a real faktura with a number can

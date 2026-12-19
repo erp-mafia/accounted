@@ -1,4 +1,5 @@
 import { formatAmount } from '@/lib/utils'
+import { roundOre } from '@/lib/money'
 import type {
   KontantmetodCutoffVatFacts,
   VatAccountWithoutRuta,
@@ -541,7 +542,7 @@ function reverseChargeInputVat(accountTotals: VatCheckAccountTotals): number {
     const t = accountTotals.get(account)
     if (t) sum += t.debit - t.credit
   }
-  return Math.round(sum * 100) / 100
+  return roundOre(sum)
 }
 
 /**

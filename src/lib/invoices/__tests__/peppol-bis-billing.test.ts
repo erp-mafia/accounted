@@ -681,6 +681,27 @@ describe('generatePeppolBisBillingInvoice', () => {
     expect(result.xml).toContain('<cbc:PriceAmount currencyID="SEK">100</cbc:PriceAmount>')
   })
 
+  it('accepts a line total rounded on the decimals of quantity and price', () => {
+    const input = makeValidInput()
+    // 11,5 × 33,33 is exactly 383,295 kr: the stored 383,30 is right. The
+    // float product 383,29499… expected 383,29 and refused the line.
+    input.items = [makeItem({ quantity: 11.5, unit_price: 33.33, line_total: 383.3, vat_amount: 95.83 })]
+    input.invoice = makeInvoice({
+      ...input.invoice,
+      subtotal: 383.3,
+      vat_amount: 95.83,
+      total: 479.13,
+      remaining_amount: 479.13,
+    })
+
+    const result = generatePeppolBisBillingInvoice(input)
+
+    expect(result.ok ? [] : result.issues.map(({ code }) => code)).not.toContain('LINE_TOTAL_MISMATCH')
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.xml).toContain('<cbc:LineExtensionAmount currencyID="SEK">383.30</cbc:LineExtensionAmount>')
+  })
+
   it('rejects a discounted line whose stored total is not net of the discount', () => {
     const input = makeValidInput()
     input.items = [makeItem({ discount_percent: 10, line_total: 200, vat_amount: 50 })]

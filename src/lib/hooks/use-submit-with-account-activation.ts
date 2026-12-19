@@ -1,6 +1,7 @@
 'use client'
 
 import { useCallback, useState } from 'react'
+import { invalidateReferenceData } from '@/lib/reference-data/invalidate'
 
 /**
  * Wraps an async submit function so that responses of the form
@@ -75,6 +76,8 @@ export function useSubmitWithAccountActivation<T>(
       if (!res.ok) {
         throw Object.assign(new Error('Kunde inte aktivera konton'), { body, status: res.status })
       }
+      // The account pickers read the chart from a shared list: refresh it now.
+      void invalidateReferenceData('ref:accounts')
       // Retry the original submit
       const result = await submit()
       setDialog({ open: false, accountNumbers: [] })

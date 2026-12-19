@@ -683,7 +683,7 @@ export async function matchOpenRows(
   const periodIdsByRow = new Map<string, Set<string> | null>()
 
   for (const row of ordered) {
-    const amount = Math.round(Math.abs(Number(row.belopp_skatteverket)) * 100) / 100
+    const amount = roundOre(Math.abs(Number(row.belopp_skatteverket)))
     const side = expectedSide(Number(row.belopp_skatteverket))
     const rowFrom = addDays(row.transaktionsdatum, -DATE_WINDOW_DAYS)
     const rowTo = addDays(row.transaktionsdatum, DATE_WINDOW_DAYS)
@@ -1371,7 +1371,7 @@ async function searchLedgerTwinWindow(
 
   for (const p of probes) {
     const belopp = Number(p.belopp_skatteverket)
-    const amount = Math.round(Math.abs(belopp) * 100) / 100
+    const amount = roundOre(Math.abs(belopp))
     const side = expectedSide(belopp)
     const singleFrom = addDays(p.transaktionsdatum, -DATE_WINDOW_DAYS)
     const singleTo = addDays(p.transaktionsdatum, DATE_WINDOW_DAYS)

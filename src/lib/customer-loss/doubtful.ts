@@ -17,7 +17,7 @@
  */
 import { isOwedInvoiceStatus } from '@/lib/bookkeeping/matchable-statuses'
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { roundOre, sumOre } from '@/lib/money'
+import { multiplyDivideOre, roundOre, sumOre } from '@/lib/money'
 import { createLogger } from '@/lib/logger'
 import {
   doubtfulLines,
@@ -73,7 +73,7 @@ export function planDoubtful(state: CustomerLossState): { ok: true; plan: Doubtf
     toBook === target
       ? fullShares
       : fullShares
-          .map((s) => ({ ...s, vat: roundOre((s.vat * toBook) / target), base: roundOre((s.base * toBook) / target) }))
+          .map((s) => ({ ...s, vat: multiplyDivideOre(s.vat, toBook, target), base: multiplyDivideOre(s.base, toBook, target) }))
           .filter((s) => s.vat > 0)
   const vat = totalVat(shares)
   return {

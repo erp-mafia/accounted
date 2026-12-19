@@ -35,13 +35,21 @@ async function mockSelectReturning(row: unknown) {
 
 describe('getTokens', () => {
   it('returns null when no row exists (NOT_CONNECTED state)', async () => {
-    await mockSelectReturning({ data: null, error: { message: 'no rows' } })
+    await mockSelectReturning({ data: null, error: null })
     // Module-level _serviceClient cache means we need a fresh import after
     // mock changes. Use vitest's resetModules to force re-import.
     vi.resetModules()
     const { getTokens: fresh } = await import('../lib/token-store')
     const result = await fresh(fakeSupabase, 'user-1', 'comp-1')
     expect(result).toBeNull()
+  })
+
+  it('throws a failed read with its SQLSTATE instead of answering not connected', async () => {
+    await mockSelectReturning({ data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } })
+    vi.resetModules()
+    const { getTokens: fresh, getTokenHealth } = await import('../lib/token-store')
+    await expect(fresh(fakeSupabase, 'user-1', 'comp-1')).rejects.toMatchObject({ code: '57014' })
+    await expect(getTokenHealth(fakeSupabase, 'user-1', 'comp-1')).rejects.toMatchObject({ code: '57014' })
   })
 
   it('throws TOKEN_CORRUPTED when stored ciphertext cannot be decrypted', async () => {

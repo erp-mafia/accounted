@@ -50,7 +50,7 @@ import {
 } from '@/lib/bank-sync/persist-sync-result'
 import { sweepAfterOverlappingSync } from '@/lib/bank-sync/post-sync-sweep'
 import { SYNC_COOLDOWN_MS, type TriggerSyncInput, type TriggerSyncLogger, type TriggerSyncResult } from '@/lib/bank-sync/trigger-sync-contract'
-import type { Logger } from '@/lib/logger'
+import { createLogger, type Logger } from '@/lib/logger'
 import { eventBus } from '@/lib/events/bus'
 import { announceSyncedTransactions } from '@/lib/transactions/announce-synced'
 import { stableExternalIdHead } from '@/lib/transactions/external-id'
@@ -201,6 +201,8 @@ export interface BankHistoryLimits {
   extendedWindowMinutes: number
 }
 
+const moduleLog = createLogger('bank-feed/feed')
+
 export const DEFAULT_BANK_HISTORY_LIMITS: BankHistoryLimits = { maxDays: DEFAULT_TRANSACTION_HISTORY_MAX_DAYS, extendedWindowMinutes: DEFAULT_EXTENDED_HISTORY_WINDOW_MINUTES }
 
 /**
@@ -226,7 +228,14 @@ export async function bankHistoryLimits(connect: BankFeedConnect, companyId: str
       maxDays: Math.min(UNATTENDED_MAX_LOOKBACK_DAYS, bank.transactionHistoryMaxDays && bank.transactionHistoryMaxDays > 0 ? bank.transactionHistoryMaxDays : DEFAULT_TRANSACTION_HISTORY_MAX_DAYS),
       extendedWindowMinutes: bank.extendedTransactionHistoryAvailableWindowMinutes ?? DEFAULT_EXTENDED_HISTORY_WINDOW_MINUTES,
     })
-  } catch {
+  } catch (error) {
+    // The defaults, as the docstring says: they only size the window asked
+    // for, and rows outside it are read by a later sync.
+    moduleLog.warn('bank details not read; the default history limits apply', {
+      companyId,
+      bic,
+      error: error instanceof Error ? error.message : String(error),
+    })
     return capExtendedWindow(bic, DEFAULT_BANK_HISTORY_LIMITS)
   }
 }
@@ -778,6 +787,11 @@ export async function runOpenPaymentsSync(supabase: SupabaseClient, input: RunOp
       window_enriched: windowEnriched,
     }
   } catch (error) {
+    const errorText = (value: unknown) => (value instanceof Error ? value.message : String(value))
+    // A hold not written only lets the next window read sooner: the sync has
+    // already failed and answers so.
+    const logHoldNotSet = (holdError: unknown, until: number) =>
+      log.warn('open payments sync: the hold after a failed read was not set', { connectionId, until: new Date(until).toISOString(), message: errorText(holdError) })
     // Rows stored before the failure are in the inbox: without the event,
     // matching and the forecast never see them, and the next read only finds
     // them as duplicates. announceSyncedTransactions never throws.
@@ -799,7 +813,9 @@ export async function runOpenPaymentsSync(supabase: SupabaseClient, input: RunOp
         if (input.unattended === true && await endTakenOverConnection(supabase, { companyId, userId, connectionId, log }, connection)) {
           return { ok: false, code: 'BANK_SYNC_NOT_ACTIVE', connection_id: connectionId, status: 'revoked' }
         }
-        await persistBankRouteNeedsConfiguration(supabase, { companyId, connectionId }).catch(() => {})
+        await persistBankRouteNeedsConfiguration(supabase, { companyId, connectionId }).catch((persistError: unknown) => {
+          log.warn('open payments sync: the routing conflict was not recorded on the connection', { connectionId, message: errorText(persistError) })
+        })
       }
       log.warn('open payments sync stopped on a routing change', { connectionId })
       return { ok: false, code: 'BANK_SYNC_FAILED', connection_id: connectionId }
@@ -808,11 +824,11 @@ export async function runOpenPaymentsSync(supabase: SupabaseClient, input: RunOp
     let status = connection.status
     // A person's read that took a hold over and failed puts the hold back:
     // the unattended budget it guards is still spent or still failing.
-    if (passHold && rateLimitedUntil !== null) await holdBankFeedLease(supabase, connectionId, rateLimitedUntil).catch(() => {})
+    if (passHold && rateLimitedUntil !== null) await holdBankFeedLease(supabase, connectionId, rateLimitedUntil).catch((holdError: unknown) => logHoldNotSet(holdError, rateLimitedUntil))
     if (failure.errorClass === 'rate_limited') {
       const cooldownMs = rateLimitCooldownMs((error as RateLimitedError).retryAfterSeconds)
       const until = now + cooldownMs
-      await holdBankFeedLease(supabase, connectionId, until).catch(() => {})
+      await holdBankFeedLease(supabase, connectionId, until).catch((holdError: unknown) => logHoldNotSet(holdError, until))
       await emitSyncFailed(connection, trigger, failure.errorClass, status, error, Math.round(cooldownMs / 1000))
       log.warn('open payments sync: the consent\'s daily read budget is spent', { connectionId, cooldownMs })
       return {
@@ -825,7 +841,7 @@ export async function runOpenPaymentsSync(supabase: SupabaseClient, input: RunOp
     if (failure.errorClass === 'throttled') {
       const cooldownMs = throttleCooldownMs((error as BankThrottledError).retryAfterSeconds)
       const until = now + cooldownMs
-      await holdBankFeedLease(supabase, connectionId, until).catch(() => {})
+      await holdBankFeedLease(supabase, connectionId, until).catch((holdError: unknown) => logHoldNotSet(holdError, until))
       await emitSyncFailed(connection, trigger, failure.errorClass, status, error, Math.round(cooldownMs / 1000))
       log.info('open payments sync: the bank is busy, trying again shortly', { connectionId, cooldownMs })
       return {
@@ -841,7 +857,12 @@ export async function runOpenPaymentsSync(supabase: SupabaseClient, input: RunOp
           ? consentRefusedMessage(error instanceof BankFeedError ? error.providerCode : null)
           : isUnknownToBank(error) ? UNKNOWN_TO_BANK_MESSAGE
             : failure.status === 'expired' ? CONSENT_EXPIRED_MESSAGE : SYNC_FAILED_MESSAGE,
-      }).catch(() => false)
+      }).catch((persistError: unknown) => {
+        // The connection keeps its status and the answer says so (status
+        // below); the next sync meets the same failure and records it then.
+        log.warn('open payments sync: the failure was not recorded on the connection', { connectionId, status: failure.status, message: errorText(persistError) })
+        return false
+      })
       if (persisted) status = failure.status
     }
     const logMeta = {
@@ -858,7 +879,7 @@ export async function runOpenPaymentsSync(supabase: SupabaseClient, input: RunOp
     // refusal) is not tried again in the next cron window: every attempt
     // counts against the consent's four reads a day (UNATTENDED_FAILURE_HOLD_MS).
     if (trigger === 'cron' && (failure.errorClass === 'bank_unavailable' || failure.errorClass === 'unknown')) {
-      await holdBankFeedLease(supabase, connectionId, now + UNATTENDED_FAILURE_HOLD_MS).catch(() => {})
+      await holdBankFeedLease(supabase, connectionId, now + UNATTENDED_FAILURE_HOLD_MS).catch((holdError: unknown) => logHoldNotSet(holdError, now + UNATTENDED_FAILURE_HOLD_MS))
     }
     await emitSyncFailed(connection, trigger, failure.errorClass, status, error)
     return { ok: false, code: failure.code, connection_id: connectionId, status }

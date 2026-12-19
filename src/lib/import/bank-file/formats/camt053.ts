@@ -25,7 +25,7 @@
 import type { BankFileAccountIdentity, BankFileFormat, BankFileParseResult, ParsedBankTransaction, BankFileParseIssue } from '../types'
 import { prepareContent } from '../../shared/encoding'
 import { ISO_DATE_RE } from '@/lib/invariants'
-import { parseSwedishAmount } from '@/lib/money'
+import { parseSwedishAmount, roundOre } from '@/lib/money'
 import { accountIdentity, sharedAccountIdentity } from '../account-identity'
 import {
   extractElements,
@@ -211,8 +211,8 @@ export const camt053Format: BankFileFormat = {
         total_rows: entries.length,
         parsed_rows: transactions.length,
         skipped_rows: entries.length - transactions.length,
-        total_income: Math.round(transactions.filter((t) => t.amount > 0).reduce((s, t) => s + t.amount, 0) * 100) / 100,
-        total_expenses: Math.round(transactions.filter((t) => t.amount < 0).reduce((s, t) => s + t.amount, 0) * 100) / 100,
+        total_income: roundOre(transactions.filter((t) => t.amount > 0).reduce((s, t) => s + t.amount, 0)),
+        total_expenses: roundOre(transactions.filter((t) => t.amount < 0).reduce((s, t) => s + t.amount, 0)),
       },
     }
   },

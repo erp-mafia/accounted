@@ -8,7 +8,7 @@ vi.mock('@/lib/auth/bankid', () => ({
   decryptStoredPersonalNumber: (v: string) => v.replace(/^enc:/, ''),
 }))
 
-import { hasSignerOnFile, rememberSignerPersonalNumber, signerPersonalNumberOnFile } from '../bankid-signer'
+import { hasBankIdLogin, hasSignerOnFile, rememberSignerPersonalNumber, signerPersonalNumberOnFile } from '../bankid-signer'
 
 let db: ReturnType<typeof createTableMockSupabase>
 beforeEach(() => {
@@ -37,5 +37,21 @@ describe('the signer on file', () => {
     db.reset()
     await rememberSignerPersonalNumber('u1', 'not-a-number')
     expect(db.findCall('payment_signers', 'upsert')).toBeUndefined()
+  })
+})
+
+describe('a BankID login that cannot be read', () => {
+  const failed = { data: null, error: { message: 'statement timeout' } }
+
+  it('throws, so a member-locked signature is never left unlocked by a failed read', async () => {
+    db.setTable('bankid_identities', failed)
+    await expect(hasBankIdLogin('u1')).rejects.toMatchObject({ message: 'statement timeout' })
+  })
+
+  it('reads as no signer on file for display, and the number is asked for', async () => {
+    db.setTable('bankid_identities', failed)
+    db.setTable('payment_signers', failed)
+    expect(await hasSignerOnFile('u1')).toBe(false)
+    expect(await signerPersonalNumberOnFile('u1')).toBeNull()
   })
 })

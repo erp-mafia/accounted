@@ -915,9 +915,9 @@ export async function buildInvoiceWriteData(params: {
     // creation path, blanking SEK-reporting readers (KPI, AR ledger, full
     // archive export). A failed Riksbanken fetch on a foreign-currency
     // invoice still stores NULL above: that is a genuinely unknown value.
-    subtotalSek = Math.round(subtotal * 100) / 100
-    vatAmountSek = Math.round(vatAmount * 100) / 100
-    totalSek = Math.round(total * 100) / 100
+    subtotalSek = roundOre(subtotal)
+    vatAmountSek = roundOre(vatAmount)
+    totalSek = roundOre(total)
   }
 
   // A quote has no due date, only an expiry. due_date is NOT NULL on the

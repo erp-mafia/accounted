@@ -331,6 +331,17 @@ describe('POST /api/v1/companies/:companyId/peppol/registration', () => {
     expect(transport.registerRecipient).not.toHaveBeenCalled()
   })
 
+  it('answers a failed company settings read as a failure, not as settings missing, and publishes nothing', async () => {
+    const client = ownerClient({ company_settings: { data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } } })
+    mockServiceClient.mockReturnValue(client)
+    const res = await post()
+    const body = await res.json()
+    expect(body.error.code).not.toBe('INVOICE_SEND_COMPANY_SETTINGS_MISSING')
+    expect(res.status).toBeGreaterThanOrEqual(500)
+    expect(transport.registerRecipient).not.toHaveBeenCalled()
+    expect(wrote(client)).toBe(false)
+  })
+
   it('422 PEPPOL_REGISTRATION_PERSONAL_NUMBER for a personnummer, on the dry run already', async () => {
     const client = ownerClient({ company_settings: { data: { org_number: '800101-1234', company_name: 'Firma', country: 'SE' }, error: null } })
     mockServiceClient.mockReturnValue(client)

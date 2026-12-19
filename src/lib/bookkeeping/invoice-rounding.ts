@@ -58,7 +58,7 @@ export function getDisplayTotal(
   }
   return {
     displayed: rounded,
-    roundingDelta: Math.round((rounded - invoice.total) * 100) / 100,
+    roundingDelta: roundOre(rounded - invoice.total),
     applies: true,
   }
 }
@@ -177,7 +177,7 @@ export function getAmountToPay(
   const rounding = getDisplayTotal(invoice, company)
   const deductionApplies = !isCreditNoteDocument(invoice) && (invoice.deduction_total ?? 0) > 0
   const toPay = deductionApplies
-    ? Math.round((rounding.displayed - (invoice.deduction_total ?? 0)) * 100) / 100
+    ? roundOre(rounding.displayed - (invoice.deduction_total ?? 0))
     : rounding.displayed
   return { rounding, deductionApplies, toPay }
 }

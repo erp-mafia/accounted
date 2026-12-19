@@ -4,6 +4,7 @@ import type { ScopeFreeLinkBasis } from '@/lib/links/link-basis'
 
 import { eventBus } from '@/lib/events'
 import { createLogger } from '@/lib/logger'
+import { roundOre } from '@/lib/money'
 import { lineBalance, storedLineValues } from './line-balance'
 import { withBankLegCurrency } from './bank-booking-context'
 import { isCashAccountBusy, retryWhileCashAccountBusy } from './cash-account-busy'
@@ -327,6 +328,15 @@ async function resolveSeriesFromSettings(
 }
 
 /**
+ * A `.single()` read's error that only says the row is not there: no row
+ * (PGRST116) or an id that is no uuid (22P02). Any other error is a failed
+ * read, which says nothing about the row.
+ */
+function isReadMiss(error: { code?: string | null }): boolean {
+  return error.code === 'PGRST116' || error.code === '22P02'
+}
+
+/**
  * Find the fiscal period for a given date
  */
 export async function findFiscalPeriod(
@@ -347,7 +357,10 @@ export async function findFiscalPeriod(
     .order('period_start', { ascending: false })
     .limit(1)
 
-  if (error || !data || data.length === 0) {
+  // A failed read is not "no open period": a caller would refuse the date or
+  // open a new fiscal year for it.
+  if (error) throw new BookkeepingDatabaseError('find_fiscal_period', error.message, error.code)
+  if (!data || data.length === 0) {
     return null
   }
 
@@ -539,7 +552,11 @@ export async function createDraftEntry(
     .eq('company_id', companyId)
     .single()
 
-  if (periodError || !period) {
+  // No such row (or an id that is no uuid) is a miss; any other failure is the read's.
+  if (periodError && !isReadMiss(periodError)) {
+    throw new BookkeepingDatabaseError('load_fiscal_period', periodError.message, periodError.code)
+  }
+  if (!period) {
     throw new FiscalPeriodNotFoundError()
   }
 
@@ -724,7 +741,10 @@ export async function updateDraftEntry(
     .eq('company_id', companyId)
     .single()
 
-  if (loadError || !existing) {
+  if (loadError && !isReadMiss(loadError)) {
+    throw new BookkeepingDatabaseError('load_draft_entry', loadError.message, loadError.code)
+  }
+  if (!existing) {
     throw new JournalEntryNotFoundError()
   }
   if (existing.status !== 'draft') {
@@ -763,7 +783,10 @@ export async function updateDraftEntry(
     .eq('company_id', companyId)
     .single()
 
-  if (periodError || !period) {
+  if (periodError && !isReadMiss(periodError)) {
+    throw new BookkeepingDatabaseError('load_fiscal_period', periodError.message, periodError.code)
+  }
+  if (!period) {
     throw new FiscalPeriodNotFoundError()
   }
   if (input.entry_date < period.period_start || input.entry_date > period.period_end) {
@@ -3473,7 +3496,7 @@ export async function releaseBankRowsOfReversedEntry(
               const rows = remainingByTx.get(tx.id) ?? []
               if (!rows.every((r) => r.role === 'bank_line')) continue
               const anchored = rows.reduce((sum, r) => sum + r.allocated_amount, 0)
-              if (Math.abs(Math.round((anchored - Number(tx.amount ?? 0)) * 100) / 100) > 0.005) {
+              if (Math.abs(roundOre(anchored - Number(tx.amount ?? 0))) > 0.005) {
                 partialSplitIds.push(tx.id)
               }
             }
@@ -3594,7 +3617,11 @@ export async function reverseEntry(
     .eq('company_id', companyId)
     .single()
 
-  if (error || !found) {
+  // A failed read is not a missing verifikat: told that, a caller stops a storno that is due.
+  if (error && !isReadMiss(error)) {
+    throw new BookkeepingDatabaseError('load_reversal_original', error.message, error.code)
+  }
+  if (!found) {
     throw new JournalEntryNotFoundError()
   }
 

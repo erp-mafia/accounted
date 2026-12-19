@@ -1025,7 +1025,7 @@ export default function JournalEntryForm({
       const others = lines.filter((_, i) => i !== excludeIndex)
       const d = others.reduce((sum, l) => sum + (parseFloat(l.debit_amount) || 0), 0)
       const c = others.reduce((sum, l) => sum + (parseFloat(l.credit_amount) || 0), 0)
-      return Math.round((c - d) * 100) / 100
+      return roundOre(c - d)
     },
     [lines]
   )
@@ -1211,7 +1211,7 @@ export default function JournalEntryForm({
   const computedForeignAmount = isForeign && rate > 0
     ? (parsedForeignInput > 0
       ? parsedForeignInput
-      : (totalDebit > 0 ? Math.round(totalDebit / rate * 100) / 100 : 0))
+      : (totalDebit > 0 ? roundOre(totalDebit / rate) : 0))
     : 0
   // The expected SEK equivalent based on foreign amount × rate
   const computedSekAmount = isForeign && rate > 0 && computedForeignAmount > 0

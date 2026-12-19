@@ -94,6 +94,7 @@ export function shouldReseal(ciphertext: string): boolean {
   try {
     return dedicatedKey() !== null
   } catch {
+    // A malformed key: false, as the docstring says; nothing better to seal with.
     return false
   }
 }
@@ -178,6 +179,8 @@ export function verifyOAuthState(
       origin: payload.o ?? null,
     }
   } catch {
+    // Fails closed: a state that does not decrypt is no state, and the
+    // callback answers expired.
     return null
   }
 }

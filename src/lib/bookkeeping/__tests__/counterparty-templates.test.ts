@@ -2300,6 +2300,32 @@ describe('line-pattern rounding diff on 3740 (issue #1898)', () => {
     expect(debits).toBe(credits)
   })
 
+  it('rounds an exact half öre up even where its double sits below the half', () => {
+    const template = makeCategorizationTemplate({
+      debit_account: '6110',
+      credit_account: '1930',
+      line_pattern: [
+        { account: '6110', type: 'business', side: 'debit', ratio: 0.5 },
+        { account: '6212', type: 'business', side: 'debit', ratio: 0.5 },
+      ],
+    })
+    const match = { template, matchMethod: 'exact_alias' as const, confidence: 0.9 }
+    const tx = makeTransaction({ amount: -2.01 })
+
+    const result = buildMappingResultFromCounterpartyTemplate(match, tx, 'enskild_firma')
+
+    // Half of 2.01 is 1.005, stored as 1.00499999…: a naive Math.round(x * 100) / 100
+    // gave 1.00 twice. roundOre gives 1.01 twice, like 50.015 above, and 3740 offsets.
+    expect(result.vat_lines.find((l) => l.account_number === '6110')?.debit_amount).toBe(1.01)
+    expect(result.vat_lines.find((l) => l.account_number === '6212')?.debit_amount).toBe(1.01)
+    const rounding = result.vat_lines.find((l) => l.account_number === '3740')
+    expect(rounding?.credit_amount).toBe(0.01)
+    expect(rounding?.debit_amount).toBe(0)
+    const { debits, credits } = entrySums(tx, result)
+    expect(debits).toBe(2.02)
+    expect(credits).toBe(2.02)
+  })
+
   it('keeps an under-allocating diff on the business side', () => {
     const template = makeCategorizationTemplate({
       debit_account: '6110',

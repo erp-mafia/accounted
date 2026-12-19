@@ -267,6 +267,16 @@ describe('savedUnderlagState', () => {
     expect(savedUnderlagState(sent, since(null, LATER))).toBe('unknown')
   })
 
+  it('stays filed when a later status names no day, which cannot tell about an underlag sent since', () => {
+    const since: StoredIncomeTaxStatus = {
+      ...asked(FILED, null, '2026-05-20T06:00:00.000Z'),
+      filedBefore: { statusDatum: '2026-05-05', checkedAt: LATER },
+    }
+    expect(savedUnderlagState(sent, since)).toBe('filed')
+    const correction: SentUnderlag = { sentAt: '2026-05-10T10:00:00.000Z', saved: true, earlierAt: sent.sentAt }
+    expect(savedUnderlagState(correction, since)).toBe('unknown')
+  })
+
   it('reads the day it was sent in Sweden: 22:30 UTC on 4 May is 5 May', () => {
     const lateEvening: SentUnderlag = { ...sent, sentAt: '2026-05-04T22:30:00.000Z' }
     expect(savedUnderlagState(lateEvening, asked(FILED, '2026-05-04'))).toBe('waiting')

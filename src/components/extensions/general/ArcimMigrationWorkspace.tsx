@@ -50,7 +50,7 @@ import {
 import type { WorkspaceComponentProps } from '@/lib/extensions/workspace-registry'
 import { supportsUnderlagImport } from '@/lib/providers/underlag-import'
 import { previewCountsForSelection, type ProviderPreviewCounts } from '@/lib/providers/preview-counts'
-import { defaultFiscalYearSelection, fiscalYearSelectionProblem, needsSeveralRuns, toggleFiscalYear } from '@/lib/providers/year-selection'
+import { defaultFiscalYearSelection, fiscalYearPickerKey, fiscalYearSelectionProblem, needsSeveralRuns, toggleFiscalYear } from '@/lib/providers/year-selection'
 import {
   ARCIM_DOCUMENT_OAUTH_RESUME_KEY,
   INITIAL_ARCIM_DOCUMENT_IMPORT_STATE,
@@ -3917,6 +3917,8 @@ export default function ArcimMigrationWorkspace({
   // Fiscal years (start years) ticked in the preview step's picker. Set from
   // the preview's default selection on load; sent to /sie-data as `years`.
   const [selectedYears, setSelectedYears] = useState<number[]>([])
+  /** What those ticks were set for (fiscalYearPickerKey). */
+  const yearPickerKeyRef = useRef<string | null>(null)
   // Set when a preview/sync fails because the provider connection expired
   // (dead refresh token → PROVIDER_AUTH_EXPIRED). Drives the "Återanslut"
   // affordance so the user can re-authorize in place instead of disconnecting.
@@ -4126,9 +4128,13 @@ export default function ArcimMigrationWorkspace({
 
       const data = await res.json() as PreviewData
       setPreview(data)
-      setSelectedYears(
-        defaultFiscalYearSelection(data.sourceYears ?? [], data.maxSelectedYears, data.importedFiscalYears),
-      )
+      const yearPickerKey = fiscalYearPickerKey(cId, data.sourceYears ?? [], data.importedFiscalYears)
+      if (yearPickerKeyRef.current !== yearPickerKey) {
+        yearPickerKeyRef.current = yearPickerKey
+        setSelectedYears(
+          defaultFiscalYearSelection(data.sourceYears ?? [], data.maxSelectedYears, data.importedFiscalYears),
+        )
+      }
       const previewProvider = data?.consent?.provider
       if (ARCIM_PROVIDERS.some((provider) => provider.id === previewProvider)) {
         setSelectedProvider(previewProvider as ArcimProvider)
@@ -5078,6 +5084,8 @@ export default function ArcimMigrationWorkspace({
     setAuthUrl(null)
     setAuthType(null)
     setPreview(null)
+    // The next run opens on the default, not on the ticks of this one.
+    yearPickerKeyRef.current = null
     setSieData(null)
     setMigrationOptions(DEFAULT_OPTIONS)
     setMigrationResults(null)
