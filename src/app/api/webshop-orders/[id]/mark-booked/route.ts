@@ -71,7 +71,7 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
       }
       const outcome = await markOrderBooked(
         supabase,
-        { companyId, userId: user.id },
+        { companyId, userId: user.id, markedAt: new Date().toISOString() },
         order,
         journal_entry_id ?? null,
       )

@@ -129,7 +129,10 @@ export default function MarkOrderBookedDialog({
         if (!res.ok) throw new Error(`list failed: ${res.status}`)
         const json = (await res.json()) as { data: EntryCandidate[] }
         if (signal.cancelled) return
-        setCandidates(json.data ?? [])
+        const found = json.data ?? []
+        setCandidates(found)
+        // Only a verifikat the list shows is linked, never one a new search hid.
+        setSelected((id) => (found.some((entry) => entry.id === id) ? id : ''))
         setLoadFailed(false)
       } catch {
         if (signal.cancelled) return
@@ -321,6 +324,9 @@ export default function MarkOrderBookedDialog({
               ? t('mark_link_capped', { count: CANDIDATE_LIMIT })
               : t('mark_link_optional_hint')}
           </p>
+          {several && selected && (
+            <p className="text-sm">{t('mark_bulk_link', { count: orders.length })}</p>
+          )}
         </div>
 
         </>

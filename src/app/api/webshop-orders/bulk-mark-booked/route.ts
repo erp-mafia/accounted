@@ -67,6 +67,7 @@ export const POST = withRouteContext(
       }
     }
 
+    const mark = { companyId, userId: user.id, markedAt: new Date().toISOString() }
     const results: BulkMarkOrderResult[] = []
     for (const id of ids) {
       const order = orderById.get(id)
@@ -81,12 +82,7 @@ export const POST = withRouteContext(
       }
       const row = { order_id: id, order_number: order.order_number }
       try {
-        const outcome = await markOrderBooked(
-          supabase,
-          { companyId, userId: user.id },
-          order,
-          journalEntryId,
-        )
+        const outcome = await markOrderBooked(supabase, mark, order, journalEntryId)
         results.push(
           outcome.ok
             ? { ...row, success: true, ...(outcome.alreadyMarked ? { already_marked: true } : {}) }

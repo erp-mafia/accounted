@@ -139,13 +139,15 @@ describe('POST /api/webshop-orders/bulk-mark-booked', () => {
       expect(payload.manually_booked_by).toBe('user-1')
       expect(payload.manually_booked_journal_entry_id).toBeNull()
     }
-    // Each claim leaves out a row booked, invoiced, marked or hidden meanwhile.
+    // Each claim leaves out a row booked, invoiced, marked, hidden or linked
+    // to a legacy twin meanwhile.
     expect(findCalls('webshop_orders', 'is')).toEqual(
       [1, 2].flatMap(() => [
         ['journal_entry_id', null],
         ['invoice_id', null],
         ['manually_booked_at', null],
         ['hidden_at', null],
+        ['legacy_transaction_id', null],
       ]),
     )
     expect(findCalls('webshop_orders', 'eq')).toEqual([
@@ -156,6 +158,24 @@ describe('POST /api/webshop-orders/bulk-mark-booked', () => {
       ['company_id', 'company-1'],
     ])
     expect(findCall('journal_entries', 'select')).toBeUndefined()
+  })
+
+  it('marks the selection at one moment, so no row of it counts as marked first (same-order.ts)', async () => {
+    let tick = 0
+    const clock = vi
+      .spyOn(Date.prototype, 'toISOString')
+      .mockImplementation(() => `2026-12-19T12:00:00.${String(tick++).padStart(3, '0')}Z`)
+    try {
+      enqueue({ data: [makeOrderRow(1), makeOrderRow(2)] })
+      enqueue({ data: [{ id: orderId(1) }] })
+      enqueue({ data: [{ id: orderId(2) }] })
+      const { body } = await post({ order_ids: [orderId(1), orderId(2)] })
+      expect(body.data.marked_count).toBe(2)
+    } finally {
+      clock.mockRestore()
+    }
+    const updates = findCalls('webshop_orders', 'update') as Array<[{ manually_booked_at: string }]>
+    expect(updates[1][0].manually_booked_at).toBe(updates[0][0].manually_booked_at)
   })
 
   it('reports each order that cannot be marked and marks the rest', async () => {
@@ -181,7 +201,7 @@ describe('POST /api/webshop-orders/bulk-mark-booked', () => {
       'WEBSHOP_ORDER_HIDDEN',
       'WEBSHOP_ORDER_VOIDED',
       'WEBSHOP_ORDER_LEGACY_TRANSACTION_OPEN',
-      'WEBSHOP_ORDER_ALREADY_BOOKED',
+      'WEBSHOP_ORDER_MARK_RACED',
       'marked',
       'WEBSHOP_ORDER_NOT_FOUND', // another company's order, or none
     ])
@@ -232,6 +252,17 @@ describe('POST /api/webshop-orders/bulk-mark-booked', () => {
       { order_id: orderId(1), order_number: '#1', success: true, already_marked: true },
     ])
     expect(findCall('webshop_orders', 'update')).toBeUndefined()
+  })
+
+  it('reports an order whose mark was undone before its verifikat link was written', async () => {
+    const marked = { manually_booked_at: '2026-12-01T00:00:00Z' }
+    enqueue({ data: [makeOrderRow(1, marked), makeOrderRow(2, marked)] })
+    enqueue({ data: { id: ENTRY_UUID, status: 'posted' } })
+    enqueue({ data: [{ id: orderId(1) }] }) // order 1: still marked, linked
+    enqueue({ data: [] }) // order 2: unmarked in another tab since the read
+    const { body } = await post({ order_ids: [orderId(1), orderId(2)], journal_entry_id: ENTRY_UUID })
+    expect(body.data.results.map((r) => r.error?.code ?? 'linked')).toEqual(['linked', 'WEBSHOP_ORDER_MARK_RACED'])
+    expect(body.data.marked_count).toBe(1)
   })
 
   it('a database error fails its own order, and an open-twin check that cannot be read marks nothing', async () => {

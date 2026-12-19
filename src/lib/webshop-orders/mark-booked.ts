@@ -88,12 +88,16 @@ export async function markLinkRefusal(
 }
 
 /**
- * Mark one order/refund row as booked outside the integration. `journalEntryId` is the verifikat that covers it, already
- * checked with markLinkRefusal, or null. Throws when the database fails.
+ * Mark one order/refund row as booked outside the integration.
+ * `journalEntryId` is the verifikat that covers it, already checked with
+ * markLinkRefusal, or null. `markedAt` is the moment the person marked: rows
+ * marked in one go share it, since which of an order's two sources was marked
+ * first decides where its later rows book (same-order.ts). Throws when the
+ * database fails.
  */
 export async function markOrderBooked(
   supabase: SupabaseClient,
-  { companyId, userId }: { companyId: string; userId: string },
+  { companyId, userId, markedAt }: { companyId: string; userId: string; markedAt: string },
   order: MarkCandidate,
   journalEntryId: string | null,
 ): Promise<MarkOutcome> {
@@ -132,23 +136,28 @@ export async function markOrderBooked(
     // instead of silently dropping it (skeptic finding): the row is only
     // marked, not booked, so refining the informational link is safe.
     if (!journalEntryId) return { ok: true, alreadyMarked: true, linkUpdated: false }
-    const { error: linkError } = await supabase
+    const { data: linked, error: linkError } = await supabase
       .from('webshop_orders')
       .update({ manually_booked_journal_entry_id: journalEntryId })
       .eq('id', order.id)
       .eq('company_id', companyId)
       .is('journal_entry_id', null)
       .is('invoice_id', null)
+      // Still marked: a mark undone since the read must not get a verifikat.
+      .not('manually_booked_at', 'is', null)
+      .eq('manually_voided', false)
+      .select('id')
     if (linkError) throw dbError(linkError, 'webshop order mark: verifikat link')
+    if (!linked || linked.length === 0) return { ok: false, refusal: { code: 'WEBSHOP_ORDER_MARK_RACED' } }
     return { ok: true, alreadyMarked: true, linkUpdated: true }
   }
 
   // Conditional claim: a concurrent book/create-invoice between the read
   // and this update must win cleanly (zero rows matched here).
-  const { data: marked, error: markError } = await supabase
+  const claim = supabase
     .from('webshop_orders')
     .update({
-      manually_booked_at: new Date().toISOString(),
+      manually_booked_at: markedAt,
       manually_booked_by: userId,
       manually_booked_journal_entry_id: journalEntryId,
     })
@@ -158,11 +167,15 @@ export async function markOrderBooked(
     .is('invoice_id', null)
     .is('manually_booked_at', null)
     .is('hidden_at', null)
-    .select('id')
+  // A legacy twin the sync linked since the read has not been through the
+  // open-twin gate above, so the claim leaves the row alone.
+  const { data: marked, error: markError } = await (
+    order.legacy_transaction_id ? claim : claim.is('legacy_transaction_id', null)
+  ).select('id')
   if (markError) throw dbError(markError, 'webshop order mark')
-  // Raced: the row was booked, invoiced or marked concurrently.
+  // Raced: booked, invoiced, marked, hidden or linked to a legacy twin since the read.
   if (!marked || marked.length === 0) {
-    return { ok: false, refusal: { code: 'WEBSHOP_ORDER_ALREADY_BOOKED' } }
+    return { ok: false, refusal: { code: 'WEBSHOP_ORDER_MARK_RACED' } }
   }
   return { ok: true, alreadyMarked: false, linkUpdated: false }
 }

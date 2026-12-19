@@ -165,7 +165,11 @@ export default function OrdersPage() {
   // keep showing its per-order report.
   const [bulkOrders, setBulkOrders] = useState<WebshopOrder[] | null>(null)
 
+  // A response is applied only while its request is the latest: one that
+  // arrives after a filter change must not fill or turn the new view's page.
+  const requestSeq = useRef(0)
   const load = useCallback(async () => {
+    const seq = ++requestSeq.current
     setLoading(true)
     try {
       const storeParam = storeScope ? `&store_scope=${encodeURIComponent(storeScope)}` : ''
@@ -178,6 +182,7 @@ export default function OrdersPage() {
         count: number | null
         stores: StoreFacet[]
       }
+      if (seq !== requestSeq.current) return
       // A bulk action emptied the last page: show the last one that still
       // holds orders, not "no orders in this view".
       if (json.data.length === 0 && page > 0) {
@@ -189,11 +194,12 @@ export default function OrdersPage() {
       setStores(json.stores)
       setLoadFailed(false)
     } catch {
+      if (seq !== requestSeq.current) return
       setRows([])
       setCount(0)
       setLoadFailed(true)
     } finally {
-      setLoading(false)
+      if (seq === requestSeq.current) setLoading(false)
     }
   }, [tab, storeScope, page])
 
@@ -252,12 +258,12 @@ export default function OrdersPage() {
           })
           return
         }
-        void load()
+        void loadRef.current()
       } catch {
         toast({ title: t('unmark_failed'), variant: 'destructive' })
       }
     },
-    [load, t, toast, errorLocale],
+    [t, toast, errorLocale],
   )
 
   // Markera som makulerad: an order the store cancelled leaves Att bokföra
@@ -591,7 +597,7 @@ export default function OrdersPage() {
           storeSettings={settingsFor(bookingOrder)}
           onBooked={() => {
             setBookingOrder(null)
-            void load()
+            void loadRef.current()
           }}
           onSettingsSaved={(updated) => {
             setSettings((prev) => {
@@ -613,7 +619,7 @@ export default function OrdersPage() {
           settingsFor={settingsFor}
           onBooked={() => {
             selection.clear()
-            void load()
+            void loadRef.current()
           }}
         />
       )}
@@ -627,7 +633,7 @@ export default function OrdersPage() {
           paidAtIssue={invoicingPaid}
           onCreated={() => {
             setInvoicingOrder(null)
-            void load()
+            void loadRef.current()
           }}
         />
       )}
