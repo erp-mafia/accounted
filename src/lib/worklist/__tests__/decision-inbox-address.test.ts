@@ -1,7 +1,17 @@
 import { describe, expect, it } from 'vitest'
+import { INKORG_FOCUS_FIRST, INKORG_FOCUS_QUERY, INKORG_VIEW_QUERY } from '@/lib/inkorg/flag'
+import { INTAKE_SOURCE_IDS } from '@/lib/intake/sources'
+import { NEXT_STEP_GROUPS } from '../next-step-list'
 import {
+  DECISION_INBOX_ITEM_PARAM,
   DECISION_INBOX_PATH,
+  DECISION_INBOX_PLACE_PARAM,
+  DECISION_INBOX_SOURCE_PARAM,
   decisionInboxHref,
+  decisionInboxHrefFromInkorg,
+  parseItemId,
+  parsePlace,
+  parseSource,
   parseRowKey,
   proposalInInboxHref,
   proposalReviewHref,
@@ -11,6 +21,36 @@ import {
 } from '../decision-inbox-address'
 
 describe('the inbox address', () => {
+  it('names the way in as ?kalla= and an inbox item to open as ?dokument=', () => {
+    expect(DECISION_INBOX_SOURCE_PARAM).toBe('kalla')
+    expect(DECISION_INBOX_ITEM_PARAM).toBe('dokument')
+    for (const source of INTAKE_SOURCE_IDS) expect(parseSource(source)).toBe(source)
+    for (const raw of [null, undefined, '', 'Gmail', 'door:mailbox', 'mailbox;']) expect(parseSource(raw)).toBeNull()
+    expect(parseItemId('6f1c0a52-9b44-4c40-9a4e-2f6f1e0c9a11')).toBe('6f1c0a52-9b44-4c40-9a4e-2f6f1e0c9a11')
+    for (const raw of [null, '', 'a/b', '<x>', 'a'.repeat(65)]) expect(parseItemId(raw)).toBeNull()
+  })
+
+  it("leads an Inkommande address to the row, tab or way in it named, and drops the rest", () => {
+    // The Inkommande parameters it reads are the ones its own links write.
+    expect([INKORG_FOCUS_QUERY, INKORG_FOCUS_FIRST, INKORG_VIEW_QUERY]).toEqual(['fokus', 'forsta', 'view'])
+    expect(decisionInboxHrefFromInkorg({})).toBe('/att-gora')
+    expect(decisionInboxHrefFromInkorg({ fokus: 'item-1' })).toBe('/att-gora?dokument=item-1')
+    expect(decisionInboxHrefFromInkorg({ fokus: ['item-1', 'item-2'] })).toBe('/att-gora?dokument=item-1')
+    expect(decisionInboxHrefFromInkorg({ fokus: 'forsta' })).toBe('/att-gora')
+    expect(decisionInboxHrefFromInkorg({ fokus: '../x' })).toBe('/att-gora')
+    expect(decisionInboxHrefFromInkorg({ view: 'missing' })).toBe('/att-gora?grupp=hitta')
+    expect(decisionInboxHrefFromInkorg({ view: 'portal:Telia' })).toBe('/att-gora?grupp=hitta')
+    expect(decisionInboxHrefFromInkorg({ view: 'door:kivra', fokus: 'item-1' })).toBe('/att-gora?dokument=item-1&kalla=kivra')
+    expect(decisionInboxHrefFromInkorg({ view: 'door:nope', tillbaka: '/att-bokfora', utm_source: 'mail' })).toBe('/att-gora')
+  })
+
+  it('names the shown tab as ?grupp=, one of the list places and nothing else', () => {
+    expect(DECISION_INBOX_PLACE_PARAM).toBe('grupp')
+    for (const place of [...NEXT_STEP_GROUPS, 'pa_vag']) expect(parsePlace(place)).toBe(place)
+    expect(parsePlace(['bokfor', 'svara'])).toBe('bokfor')
+    for (const raw of [null, undefined, '', 'Bokfor', 'gjort', 'svara;', '<b>']) expect(parsePlace(raw)).toBeNull()
+  })
+
   it('is /att-gora, with the open row as ?rad=', () => {
     expect(DECISION_INBOX_PATH).toBe('/att-gora')
     expect(decisionInboxHref()).toBe('/att-gora')

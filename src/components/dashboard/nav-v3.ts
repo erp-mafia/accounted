@@ -278,8 +278,11 @@ export const NAV_V3_AREAS: NavV3Area[] = [
       {
         items: [
           // Inkommande is the company's one inbox: the new Inkorg page inside
-          // its rollout, the Underlag workspace outside it. Never both.
-          { href: '/inkorg', module: 'inbox', labelKey: 'v3_incoming', icon: InboxIcon, requiresInkorgV2: true },
+          // its rollout, the Underlag workspace outside it. Never both. Where
+          // the decision inbox is on, Inkorg under Att göra is that inbox
+          // (what waits there, what is handled in Hanterat) and /inkorg leads
+          // there, so the row goes.
+          { href: '/inkorg', module: 'inbox', labelKey: 'v3_incoming', icon: InboxIcon, requiresInkorgV2: true, hiddenWithDecisionInbox: true },
           { href: '/e/general/invoice-inbox', module: 'inbox', labelKey: 'v3_incoming', icon: InboxIcon, hiddenWithInkorgV2: true },
           { href: '/arkiv', module: 'inbox', labelKey: 'v3_archive', icon: ArchiveBoxIcon, requiresArkiv: true },
           { href: '/arkiv/historik', module: 'inbox', labelKey: 'arkiv_history', icon: ClockIcon, requiresArkiv: true },
