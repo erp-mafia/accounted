@@ -50,9 +50,8 @@
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import { roundOre } from '@/lib/money'
 import { loadContributions } from '../capital/contributions'
-import { listLedgerDividendPayouts, loadDistributions, loadDividends, type LedgerPayout } from '../capital/dividends'
+import { countedAsReceivedIn, loadDistributions, loadDividends, payoutsNotCountedAsReceived, type LedgerPayout } from '../capital/dividends'
 import { deriveFamansforetag } from '../capital/famans'
-import { ku31IncomeYear } from '../capital/filing-year'
 import { loadKu31Settings } from '../capital/ku31'
 import { loadRegisteredRepayments, registeredRepaymentSv } from '../capital/repayment-reporting'
 import { loadRegisterParties } from '../people'
@@ -151,7 +150,7 @@ export interface K10YearView {
    */
   payroll_ledger: { salary_cost: number | null; group_shares: number | null }
   owners: K10OwnerView[]
-  /** Payouts on 2898 in the year with no dividend in the register: their recipients count 0 kr until they are linked. */
+  /** Payouts on 2898 in the year that no dividend in the register accounts for (payoutsNotCountedAsReceived): the K10 underlag waits for them. */
   unlinked_dividend_payouts: LedgerPayout[]
   /** Company holders at the start of the year: no K10 for them. */
   company_holders: Array<{ party_id: string; name: string; shares: number }>
@@ -236,20 +235,23 @@ function payrollDetail(payroll: PayrollYear): string {
 export async function loadK10Year(ctx: OperationContext, year: number): Promise<K10YearView> {
   const params = k10Parameters(year)
   const startDate = `${year - 1}-12-31`
+  const dividendsRead = loadDividends(ctx.supabase, ctx.companyId)
   const [register, dividends, inputs, payroll, contributions, ku31, unlinkedPayouts, repayments] = await Promise.all([
     // Who owned the shares at the start of the year, by the day each event happened (IL 57:11).
     loadShareRegisterData(ctx, startDate, { days: 'event' }),
-    loadDividends(ctx.supabase, ctx.companyId),
+    dividendsRead,
     loadK10Inputs(ctx, year),
     loadPayrollCashPay(ctx.supabase, ctx.companyId, year - 1),
     loadContributions(ctx),
     loadKu31Settings(ctx, year),
-    listLedgerDividendPayouts(ctx.supabase, ctx.companyId, year),
+    // The 2898 payouts no dividend accounts for, matched as KU31 matches them: a dividend
+    // paid with a transfer to each holder is no unlinked money, one only decided is.
+    dividendsRead.then((all) => payoutsNotCountedAsReceived(ctx.supabase, ctx.companyId, year, all)),
     // A minskning för återbetalning registered in the year: not in the underlag yet (OWNER-08).
     loadRegisteredRepayments(ctx, year),
   ])
 
-  const ofYear = dividends.filter((d) => (d.status === 'booked' || d.status === 'paid') && ku31IncomeYear(d.payment_date) === year)
+  const ofYear = dividends.filter((d) => countedAsReceivedIn(d, year))
   const distributions = await loadDistributions(ctx.supabase, ctx.companyId, ofYear.map((d) => d.id))
   const received = new Map<string, number>()
   for (const list of distributions.values()) for (const row of list) received.set(row.party_id, roundOre((received.get(row.party_id) ?? 0) + row.amount))
@@ -512,7 +514,7 @@ export function k10PdfBlockedReason(view: Pick<K10YearView, 'income_year' | 'unl
   const payouts = view.unlinked_dividend_payouts
   if (payouts.length === 0) return null
   const list = payouts.map((p) => `${p.voucher} ${p.entry_date} (${new Intl.NumberFormat('sv-SE', { maximumFractionDigits: 2 }).format(p.amount).replace(/\u00a0/g, ' ')} kr)`).join(', ')
-  return `Utdelning på 2898 under ${view.income_year} saknar mottagare: ${list}. Ange vem som fick utdelningen under Kapital innan K10-underlaget skrivs ut.`
+  return `K10-underlaget kan inte skrivas ut än: utbetalningar på 2898 under ${view.income_year} är inte kopplade till någon utdelning (${list}). Finns utdelningen redan under Kapital, bokför beslutet om det inte är bokfört och koppla verifikatet under Markera utbetald. Är den redan markerad som utbetald, kontrollera dess belopp, betalningsdag och verifikat. Finns den inte där, ange vem som fick den under Kapital, Mer, Utdelning som redan är bokförd.`
 }
 
 // ── The owner's inputs ───────────────────────────────────────────────

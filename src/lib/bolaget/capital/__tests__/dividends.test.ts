@@ -5,7 +5,7 @@
  * The aktiebok and the fritt eget kapital check are mocked to fixed answers.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { createTableMockSupabase } from '@/tests/helpers'
+import { createPagedMockSupabase, createTableMockSupabase } from '@/tests/helpers'
 import type { OperationContext } from '@/lib/operations/types'
 
 vi.mock('@/lib/posting/port', () => ({ postingPort: { postJournalEntry: vi.fn(), reverseJournalEntry: vi.fn() } }))
@@ -51,7 +51,7 @@ const { loadShareRegisterData } = await import('@/lib/bolaget/share-register')
 const { loadRegisterParties, loadRegisterPeople, ensureRegisterParty } = await import('@/lib/bolaget/people')
 const { checkFreeEquity } = await import('../free-equity')
 const { syncKu31Deadline, upsertCapitalDeadline, completeCapitalDeadlines, settleKu31Deadline } = await import('../deadlines')
-const { createDividend, bookDividend, payDividend, cancelDividend, recordLedgerDividend, recordLedgerPayout, listLedgerDividendPayouts, listPayoutsAwaitingRecipients, dividendsOfOtherYears } = await import('../dividends')
+const { createDividend, bookDividend, payDividend, cancelDividend, recordLedgerDividend, recordLedgerPayout, loadDistributions, payoutsNotCountedAsReceived, listLedgerDividendPayouts, listPayoutsAwaitingRecipients, dividendsOfOtherYears } = await import('../dividends')
 const { linesBalance } = await import('../postings')
 
 const COMPANY = '00000000-0000-4000-8000-00000000c001'
@@ -133,7 +133,14 @@ function decidedRow(over: Record<string, unknown> = {}) {
 /** The dividends table: `row` for a load, `others` for the reads of the verifikat dividends already name, the claim for an update. */
 function dividendsTable(row: unknown, others: unknown[] = [], claim: unknown = [{ id: DIVIDEND }]) {
   return (chain: Array<{ method: string }>) =>
-    chain.some((c) => c.method === 'update') ? { data: claim } : chain.some((c) => c.method === 'or') ? { data: others } : { data: row }
+    chain.some((c) => c.method === 'update')
+      ? { data: claim }
+      : chain.some((c) => c.method === 'or')
+        ? { data: others }
+        : // The register as loadDividends reads it (the payout step matches its payouts against it).
+          chain.some((c) => c.method === 'order')
+          ? { data: [row] }
+          : { data: row }
 }
 
 let mock: ReturnType<typeof createTableMockSupabase>
@@ -474,6 +481,39 @@ describe('payDividend', () => {
       )
       expect(await payDividend(ctx, { dividend_id: DIVIDEND, journal_entry_id: 'je-bank' }, { dryRun: false })).toMatchObject({ ok: false, code: 'DIVIDEND_ENTRY_TAKEN' })
     })
+  })
+})
+
+describe('payoutsNotCountedAsReceived', () => {
+  it('with no payout open on 2898, as nearly every company, reads the year once and matches nothing', async () => {
+    mock.setTable('dividends', { data: [{ id: 'd1', status: 'paid', decision_entry_id: 'je-d1', payout_entry_id: 'je-linked' }] })
+    vi.mocked(fetchEntryLines).mockResolvedValue([
+      { journal_entry_id: 'je-linked', account_number: '2898', debit_amount: '70000.00', journal_entries: { id: 'je-linked', voucher_series: 'A', voucher_number: 4, entry_date: '2026-05-30', description: 'Utdelning' } },
+    ] as never)
+    expect(await payoutsNotCountedAsReceived(ctx.supabase, COMPANY, 2026, [])).toEqual([])
+    expect(fetchEntryLines).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('past one page of 1 000 rows', () => {
+  const ids = Array.from({ length: 1_200 }, (_, i) => String(i).padStart(4, '0'))
+
+  it('a dividend to 1 200 holders: every holder is read, so KU31 and K10 lack none', async () => {
+    const dividend_distributions = ids.map((i) => ({ id: `row-${i}`, dividend_id: DIVIDEND, party_id: `holder-${i}`, share_count: 1, amount: '10.00', by_class: [] }))
+    const { supabase } = createPagedMockSupabase({ dividend_distributions }, { sortLikePostgres: true })
+    const holders = (await loadDistributions(supabase as never, COMPANY, [DIVIDEND])).get(DIVIDEND) ?? []
+    expect(holders.map((h) => h.party_id).sort()).toEqual(ids.map((i) => `holder-${i}`))
+  })
+
+  it('a payout named by any of 1 200 dividends is no payout without recipients', async () => {
+    const dividends = ids.map((i) => ({ id: `d-${i}`, status: 'paid', decision_entry_id: null, payout_entry_id: `je-${i}` }))
+    const { supabase } = createPagedMockSupabase({ dividends }, { sortLikePostgres: true })
+    vi.mocked(fetchEntryLines).mockResolvedValueOnce(
+      [...ids.map((i) => `je-${i}`), 'je-free'].map((id) => ({
+        journal_entry_id: id, account_number: '2898', debit_amount: '10.00', journal_entries: { id, voucher_series: 'A', voucher_number: 1, entry_date: '2026-05-01', description: '' },
+      })) as never,
+    )
+    expect((await listLedgerDividendPayouts(supabase as never, COMPANY, 2026)).map((p) => p.journal_entry_id)).toEqual(['je-free'])
   })
 })
 
