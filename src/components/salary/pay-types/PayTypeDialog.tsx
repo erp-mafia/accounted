@@ -16,6 +16,7 @@ import {
   PAY_TYPE_ITEM_TYPES,
   type PayTypeItemType,
 } from '@/lib/salary/pay-type-item-types'
+import { ACCOUNT_NUMBER_RE } from '@/lib/invariants/account-number'
 
 /** The form as typed: strings until saved. */
 export interface PayTypeDraft {
@@ -38,7 +39,6 @@ export const EMPTY_PAY_TYPE_DRAFT: PayTypeDraft = {
 }
 
 const CODE_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,19}$/
-const ACCOUNT_RE = /^[0-9]{4}$/
 
 type DraftField = 'code' | 'name' | 'account_number' | 'default_unit_price' | 'reportable_price'
 
@@ -52,7 +52,7 @@ export function payTypeDraftErrors(draft: PayTypeDraft): DraftField[] {
   const errors: DraftField[] = []
   if (!CODE_RE.test(draft.code.trim())) errors.push('code')
   if (draft.name.trim().length === 0 || draft.name.trim().length > 80) errors.push('name')
-  if (draft.account_number.trim() !== '' && !ACCOUNT_RE.test(draft.account_number.trim())) errors.push('account_number')
+  if (draft.account_number.trim() !== '' && !ACCOUNT_NUMBER_RE.test(draft.account_number.trim())) errors.push('account_number')
   if (draft.default_unit_price.trim() !== '' && parseDecimalInput(draft.default_unit_price) === null) {
     errors.push('default_unit_price')
   }

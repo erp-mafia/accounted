@@ -35,6 +35,7 @@ import {
 } from './k2-fixed-asset-note'
 import { STATED_EQUITY_KINDS, STATED_EQUITY_POSTS, statedEquityAmountIssue } from './balance-file-equity'
 import { COMPARISON_FIGURE_LIMIT, comparisonFigureAmountIssue } from './comparison-figure-amount'
+import { ISO_DATE_MESSAGE, ISO_DATE_RE } from '@/lib/invariants/iso-date'
 
 /** Every requirement id of the disclosure matrix (disclosures/index.ts). */
 const DISCLOSURE_IDS = DISCLOSURE_REQUIREMENTS.map((requirement) => requirement.id) as [string, ...string[]]
@@ -78,7 +79,7 @@ export const narrativeShape = {
   // calendar date (not just regex) so '2024-13-99' is a 400, not a 500.
   agm_date: z
     .string()
-    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .regex(ISO_DATE_RE, ISO_DATE_MESSAGE)
     .refine(
       (s) => {
         const d = new Date(`${s}T00:00:00Z`)

@@ -52,6 +52,7 @@ import { loadOpenPaymentInstructions } from '@/lib/supplier-invoices/lifecycle-s
 import { SETTLED_SUPPLIER_INVOICE_STATUSES } from '@/lib/supplier-invoices/stages'
 import { filterSupplierInvoicesByReportedStatus } from '@/lib/supplier-invoices/reported-status'
 import { PAYMENT_ORDER_STATUSES } from '@/lib/payments/orders/status'
+import { ISO_DATE_MESSAGE, ISO_DATE_RE } from '@/lib/invariants/iso-date'
 
 const SupplierInvoiceStatus = z.enum([
   'registered',
@@ -154,12 +155,12 @@ const ListFilters = z.object({
     .describe('3-letter ISO 4217 code, uppercase (e.g. SEK, EUR).'),
   date_from: z
     .string()
-    .regex(/^\d{4}-\d{2}-\d{2}$/, 'date_from must be ISO YYYY-MM-DD')
+    .regex(ISO_DATE_RE, ISO_DATE_MESSAGE)
     .optional()
     .describe('YYYY-MM-DD. Invoices with invoice_date on or after this date.'),
   date_to: z
     .string()
-    .regex(/^\d{4}-\d{2}-\d{2}$/, 'date_to must be ISO YYYY-MM-DD')
+    .regex(ISO_DATE_RE, ISO_DATE_MESSAGE)
     .optional()
     .describe('YYYY-MM-DD. Invoices with invoice_date on or before this date.'),
 })

@@ -40,6 +40,7 @@ import { findUnresolvableAccounts } from '@/lib/bookkeeping/account-validation'
 import { DIM_COST_CENTER, DIM_PROJECT, normalizeLineDimensions } from '@/lib/bookkeeping/dimension-resolver'
 import { chartAccountNamesLoader, chartVatTreatmentsLoader } from '@/lib/bookkeeping/chart-vat-treatments'
 import { expandVoucherLineVatCodes } from '@/lib/bookkeeping/voucher-line-vat-code'
+import { ISO_DATE_MESSAGE, ISO_DATE_RE } from '@/lib/invariants/iso-date'
 
 // `dimensions` is the line's whole SIE tag bag; cost_center/project only
 // mirror keys '1'/'6', so a read without the bag hid dims 2, 7-9 and 20+.
@@ -107,12 +108,12 @@ const ListFilters = z.object({
   ),
   date_from: z
     .string()
-    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .regex(ISO_DATE_RE, ISO_DATE_MESSAGE)
     .optional()
     .describe('YYYY-MM-DD. Entries whose entry_date (verifikationsdatum) is on or after this date.'),
   date_to: z
     .string()
-    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .regex(ISO_DATE_RE, ISO_DATE_MESSAGE)
     .optional()
     .describe('YYYY-MM-DD. Entries whose entry_date is on or before this date.'),
   include: z

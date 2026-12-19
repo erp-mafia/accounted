@@ -22,13 +22,12 @@ import {
 import { getVacationYearBasis } from '@/lib/salary/vacation-ledger'
 import { getClosableYearStart } from '@/lib/salary/vacation-year'
 import { todayIsoStockholm } from '@/lib/dates/iso'
-
-const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Expected YYYY-MM-DD date format')
+import { isoDateSchema } from '@/lib/invariants/zod'
 
 const CloseBody = z.object({
   /** Defaults to the most recently ENDED vacation year per the company's
    * basis setting. */
-  vacation_year_start: isoDate.optional(),
+  vacation_year_start: isoDateSchema.optional(),
   /** Book the 2920/2940 drift adjustment (default true). False = roll the
    * days but leave the SEK reconcile for a manual verifikat. */
   book_adjustment: z.boolean().default(true),

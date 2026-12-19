@@ -1,4 +1,5 @@
 import { stockholmYearMonth } from '@/lib/dates/iso'
+import { ISO_DATE_RE } from '@/lib/invariants/iso-date'
 /**
  * The balance date of the AR and AP ledgers (kundreskontra and
  * leverantörsreskontra), checked once for every door: the dashboard's JSON,
@@ -23,7 +24,7 @@ export type LedgerAsOfDate =
  */
 export function parseLedgerAsOfDate(value: unknown, now: Date = new Date()): LedgerAsOfDate {
   if (value === undefined || value === null || value === '') return { ok: true, asOfDate: undefined }
-  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+  if (typeof value !== 'string' || !ISO_DATE_RE.test(value)) {
     return { ok: false, message: 'Expected YYYY-MM-DD.', messageSv: 'Ange datumet som ÅÅÅÅ-MM-DD.' }
   }
   // The regex accepts 2026-13-45; the Date round trip does not.

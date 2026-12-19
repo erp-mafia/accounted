@@ -17,9 +17,9 @@
  * the two write paths cannot drift.
  */
 import { z } from 'zod'
+import { ISO_DATE_RE } from '@/lib/invariants/iso-date'
 
 const FORTNOX_CODE_RE = /^[A-Za-z0-9ÅÄÖåäö_+\-]{1,20}$/
-const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/
 
 /** Trim strings; normalise empty/null to undefined before the inner schema. */
 function optString(inner: z.ZodTypeAny) {

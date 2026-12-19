@@ -16,6 +16,7 @@
 import { parseAmountInput, roundOre } from '@/lib/money'
 import { lineBalance } from '@/lib/bookkeeping/line-balance'
 import { withLineDimensions, type LineDimensions } from './payment-line-dimensions'
+import { ACCOUNT_NUMBER_RE } from '@/lib/invariants/account-number'
 
 /** A row as the preview route returns it; amounts are SEK. */
 export interface PaymentPreviewLine {
@@ -101,7 +102,7 @@ export function validateEditableLines(lines: readonly EditablePaymentLine[]): Pa
   const { totalDebit, totalCredit, difference, balanced: isBalanced } = lineBalance(
     lines.map((l) => (l.side === 'debit' ? { debit_amount: amountOf(l) } : { credit_amount: amountOf(l) })),
   )
-  const accountInvalid = lines.some((l) => !/^\d{4}$/.test(l.account_number.trim()))
+  const accountInvalid = lines.some((l) => !ACCOUNT_NUMBER_RE.test(l.account_number.trim()))
   return {
     isBalanced,
     accountInvalid,

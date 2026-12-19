@@ -95,7 +95,7 @@ export const camt053Format: BankFileFormat = {
         const valueDate = extractEntryDate(entry, 'ValDt')
         const date = bookingDate || valueDate
 
-        if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+        if (!date || !ISO_DATE_RE.test(date)) {
           issues.push({ row: i + 1, message: `Ogiltigt eller saknat datum i post ${i + 1}`, severity: 'warning' })
           continue
         }

@@ -1,3 +1,5 @@
+import { ISO_DATE_RE } from '@/lib/invariants/iso-date'
+
 /**
  * Parses Swedish (and a few mixed Swedish/English) date-range patterns out
  * of free-text invoice descriptions / line items so the periodisering wizard
@@ -166,7 +168,7 @@ export function parseInvoiceDateRange(description: string | null | undefined): P
 }
 
 function isValidIso(s: string): boolean {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false
+  if (!ISO_DATE_RE.test(s)) return false
   const [yStr, mStr, dStr] = s.split('-')
   const year = parseInt(yStr, 10)
   const monthZero = parseInt(mStr, 10) - 1
