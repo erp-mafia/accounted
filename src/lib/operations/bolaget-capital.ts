@@ -385,11 +385,11 @@ export const dividendsPay = defineOperation({
   docs: {
     summary: 'Mark a booked dividend paid: book D 2898 / K bank, or link the payout verifikat already booked from the bank.',
     description:
-      'With journal_entry_id, links a posted verifikat that debits 2898 (what the bank feed books as Utbetald utdelning) instead of booking a second one; otherwise posts the payout through the engine on paid_on (the betalningsdag when omitted). Booking is refused while unlinked verifikat already pay the dividend\'s amount on 2898, one or several adding up to it, unless book_new is true. A verifikat belongs to one dividend only. The KU31 deadline for the year is raised. Dry-runnable.',
+      'With journal_entry_id, links a posted verifikat that debits 2898 (what the bank feed books as Utbetald utdelning) instead of booking a second one; otherwise posts the payout through the engine on paid_on (the betalningsdag when omitted). Booking is refused while unlinked verifikat already pay the dividend\'s amount on 2898, one or several adding up to it give or take less than a krona for each, unless book_new is true. A verifikat belongs to one dividend only. The KU31 deadline for the year is raised. Dry-runnable.',
     useWhen: 'The dividend left the bank.',
     doNotUseFor: 'A dividend not yet booked (POST /dividends/{id}/book first).',
     pitfalls: [
-      'DIVIDEND_PAYOUT_ALREADY_BOOKED: details.candidates lists the payout verifikat already in the ledger; link one with journal_entry_id.',
+      'DIVIDEND_PAYOUT_ALREADY_BOOKED: details.candidates lists the payout verifikat already in the ledger; link one with journal_entry_id. When several pay it with rounded amounts, KU31 and K10 still ask about the others afterwards: record no recipients for those, or the dividend is counted twice.',
       'DIVIDEND_PAYOUT_ENTRY_INVALID: the linked verifikat is not posted or does not debit 2898.',
       'DIVIDEND_ENTRY_TAKEN: another dividend already names that verifikat.',
     ],

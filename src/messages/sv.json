@@ -25532,6 +25532,7 @@
     "pay_saved": "Utbetalningen är bokförd",
     "pay_failed": "Kunde inte bokföra utbetalningen",
     "pay_existing": "Utbetalningen finns redan bokförd från banken. Koppla verifikatet så bokförs den inte två gånger. Betalades utdelningen i flera verifikat räcker det att koppla ett av dem.",
+    "pay_existing_rounded": "Utbetalningen finns redan bokförd från banken i flera verifikat med avrundade belopp. Koppla ett av dem så bokförs den inte två gånger. KU31 och K10 frågar efteråt fortfarande om de andra. Ange inga mottagare för dem om de betalar den här utdelningen: då räknas den två gånger.",
     "field_payout_entry": "Utbetalning",
     "payout_book_new": "Bokför en ny utbetalning",
     "pay_link_confirm": "Koppla verifikatet",

@@ -33,7 +33,7 @@ export const DividendPayBody = z
     book_new: z
       .boolean()
       .nullish()
-      .describe('Book a new payout although posted verifikat no dividend names already pay the amount on 2898, one or several adding up to it; refused without it (DIVIDEND_PAYOUT_ALREADY_BOOKED).'),
+      .describe('Book a new payout although posted verifikat no dividend names already pay the amount on 2898, one or several adding up to it give or take less than a krona for each; refused without it (DIVIDEND_PAYOUT_ALREADY_BOOKED).'),
   })
   .strict()
 

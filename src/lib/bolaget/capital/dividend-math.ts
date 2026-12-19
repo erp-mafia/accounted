@@ -108,3 +108,14 @@ export function splitDividend(
     rows,
   }
 }
+
+/**
+ * Whether these payouts, offered as the ones that pay a dividend
+ * (dividendPayoutCandidates), do it together but for their rounding. Then one
+ * link does not settle them: KU31 and K10 match to the öre and still ask about
+ * the others.
+ */
+export function paidByRoundedTransfers(payouts: ReadonlyArray<{ amount: number }>, total: number): boolean {
+  const off = Math.abs(roundOre(sumOre(payouts.map((p) => p.amount)) - total))
+  return payouts.length > 1 && off > 0 && off < payouts.length
+}

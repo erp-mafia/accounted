@@ -28,6 +28,7 @@ import type { CapitalView } from '@/lib/bolaget/capital/view'
 import type { Ku31Status } from '@/lib/bolaget/capital/ku31'
 import type { LedgerPayout, LedgerPayoutAwaiting } from '@/lib/bolaget/capital/dividends'
 import { todayIsoStockholm } from '@/lib/dates/iso'
+import { paidByRoundedTransfers } from '@/lib/bolaget/capital/dividend-math'
 import { incomeYearToFile, ku31YearAlreadyDue, ledgerPaymentDay } from '@/lib/bolaget/capital/filing-year'
 import { filingGapList, filingGaps, KU31_GAP_KEYS } from './filing-gaps'
 import { KuWithdrawals } from './KuWithdrawals'
@@ -1099,7 +1100,7 @@ export function CapitalEvents() {
                 <div className="grid gap-4 sm:grid-cols-2">
                   {(action.payouts ?? []).length > 0 && (
                     <div className="space-y-1 sm:col-span-2">
-                      <p className="text-[13px] text-muted-foreground">{t('pay_existing')}</p>
+                      <p className="text-[13px] text-muted-foreground">{t(paidByRoundedTransfers(action.payouts ?? [], action.dividend.total_amount) ? 'pay_existing_rounded' : 'pay_existing')}</p>
                       <Label htmlFor="cap-pay-payout">{t('field_payout_entry')}</Label>
                       <SettingsSelect
                         id="cap-pay-payout"

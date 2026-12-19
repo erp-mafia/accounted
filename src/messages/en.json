@@ -25532,6 +25532,7 @@
     "pay_saved": "The payout is booked",
     "pay_failed": "Could not book the payout",
     "pay_existing": "The payout is already booked from the bank. Link the voucher so it is not booked twice. If the dividend was paid in several vouchers, linking one of them is enough.",
+    "pay_existing_rounded": "The payout is already booked from the bank in several vouchers with rounded amounts. Link one of them so it is not booked twice. KU31 and K10 still ask about the others afterwards. Do not enter recipients for them if they pay this dividend: it would then be counted twice.",
     "field_payout_entry": "Payout",
     "payout_book_new": "Book a new payout",
     "pay_link_confirm": "Link the voucher",
