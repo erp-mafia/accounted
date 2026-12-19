@@ -129,13 +129,16 @@ export function FocusDocumentPreview({
   )
   // A received e-invoice with no PDF: its XML drawn as an invoice, on the
   // theme's own card (not white paper), from the reading taken at receipt.
+  // An XML no invoice is drawn from sits in the same frame, sized and
+  // scrolled as the sheet, on the same card.
   if ((meta.mime === 'application/xml' || meta.mime === 'text/xml') && meta.documentId) {
+    const eInvoiceSheet = cn(frame, 'block overflow-y-auto', paper && 'shadow-[var(--shadow-lg)]')
     return (
       <EInvoicePreview
         documentId={meta.documentId}
         fileUrl={meta.url}
-        fallback={<EInvoiceXmlOnly fileUrl={meta.url} />}
-        className={cn(frame, 'block overflow-y-auto', paper && 'shadow-[var(--shadow-lg)]')}
+        fallback={<EInvoiceXmlOnly fileUrl={meta.url} className={cn(eInvoiceSheet, 'bg-card')} />}
+        className={eInvoiceSheet}
       />
     )
   }

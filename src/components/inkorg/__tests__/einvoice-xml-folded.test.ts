@@ -56,8 +56,22 @@ describe('the e-invoice XML is folded away', () => {
 
   it('the new Inkorg falls back to the folded XML, not the framed file', () => {
     const branch = between(focus, "meta.mime === 'application/xml'", 'return kind ===')
-    expect(branch).toContain('fallback={<EInvoiceXmlOnly fileUrl={meta.url} />}')
+    expect(branch).toMatch(/fallback=\{<EInvoiceXmlOnly fileUrl=\{meta\.url\}/)
     expect(branch).not.toContain('fallback={file}')
+  })
+
+  it('the new Inkorg sizes and scrolls the XML-only fallback as the sheet', () => {
+    const branch = between(focus, "meta.mime === 'application/xml'", 'return kind ===')
+    const sheet = branch.match(/const (\w+) = cn\(frame, 'block overflow-y-auto'/)
+    expect(sheet, 'the sheet class is held once').not.toBeNull()
+    const name = sheet![1]
+    expect(branch).toContain(`className={${name}}`)
+    expect(branch).toMatch(new RegExp(`<EInvoiceXmlOnly fileUrl=\\{meta\\.url\\} className=\\{cn\\(${name}, 'bg-card'\\)\\} />`))
+  })
+
+  it('the XML-only fallback takes the caller\'s classes', () => {
+    const only = preview.slice(preview.indexOf('export function EInvoiceXmlOnly'))
+    expect(only).toMatch(/className=\{cn\([^)]*, className\)\}/)
   })
 
   it('the Underlag workspace draws a received e-invoice instead of framing it', () => {
