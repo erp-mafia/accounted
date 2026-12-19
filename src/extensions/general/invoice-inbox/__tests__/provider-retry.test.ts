@@ -334,6 +334,19 @@ describe('retryProviderUnavailableReadings: never retries anything else', () => 
     expect(selects.map(stampAsked)).not.toContain('failed:no_raw_text')
   })
 
+  it('ends the retries on a file the provider refused, stamped with that reason', async () => {
+    vi.mocked(readForInbox).mockResolvedValue(read({ extracted: emptyResult(), rawText: null, model: null, failure: 'input_refused' }))
+    const { supabase, calls, selects } = setup({ due: { 'failed:provider_unavailable': [candidate('1')] } })
+
+    const summary = await retryProviderUnavailableReadings(supabase, NOW)
+
+    expect(summary).toEqual({ attempted: 1, read: 0, unavailable: 0 })
+    const [, restamp] = chains(calls, 'document_attachments', 'update')
+    expect(restamp[0].args[0]).toMatchObject({ extraction_model: 'failed:input_refused' })
+    expect(chains(calls, 'invoice_inbox_items', 'update')).toHaveLength(0)
+    expect(selects.map(stampAsked)).not.toContain('failed:input_refused')
+  })
+
   it('stamps a skip with its reason', async () => {
     vi.mocked(readForInbox).mockResolvedValue(read({ extracted: emptyResult(), rawText: null, model: null, extractionSkipped: true, skipReason: 'too_many_pages' }))
     const { supabase, calls } = setup({ due: { 'failed:provider_unavailable': [candidate('1')] } })
