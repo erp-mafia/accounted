@@ -1,5 +1,4 @@
 import { describe, expect, it, vi } from 'vitest'
-// @ts-expect-error: a plain .mjs script without types
 import { pagesBehind, shownHash } from '../check-docs-site.mjs'
 
 const hash = (digit: string) => digit.repeat(64)
@@ -13,7 +12,8 @@ interface World {
 function run(world: World, opts: { waits?: number[]; onSleep?: (round: number) => void } = {}) {
   let round = 0
   const sleepImpl = vi.fn(async () => opts.onSleep?.(++round))
-  const fetchImpl = async (url: string) => {
+  const fetchImpl = async (input: string | URL | Request) => {
+    const url = String(input)
     if (url === 'https://app/index.json') {
       return Response.json({ pages: Object.entries(world.index).map(([path, sha256]) => ({ path, sha256 })) })
     }
