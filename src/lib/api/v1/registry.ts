@@ -24,6 +24,7 @@ import { MODULES, type ModuleId } from '@/lib/modules/manifest'
 import { getModule, moduleForV1Path } from '@/lib/modules/resolve'
 import { handleDeclarationFor, STAGED_PENDING_OPERATION_HANDLES, withHandleSchema } from './handles'
 import { API_V1_VERSION } from './version'
+import { V1ErrorBodySchema } from './errors'
 
 /**
  * The audit block surfaced inline on write responses (see `AuditBlock` in
@@ -514,7 +515,11 @@ interface OpenApiSpec {
   openapi: '3.1.0'
   info: { title: string; version: string; description: string }
   servers: Array<{ url: string }>
-  components: { schemas: Record<string, unknown>; securitySchemes: Record<string, unknown> }
+  components: {
+    schemas: Record<string, unknown>
+    responses: Record<string, unknown>
+    securitySchemes: Record<string, unknown>
+  }
   security: Array<Record<string, unknown[]>>
   tags: OpenApiTag[]
   paths: Record<string, Record<string, unknown>>
@@ -523,6 +528,10 @@ interface OpenApiSpec {
 const SCHEME_NAME = 'ApiKey'
 /** components.schemas entry for the 202 a staged write answers. */
 const STAGED_SCHEMA_NAME = 'StagedPendingOperation'
+/** components.schemas entry for the error envelope (lib/api/v1/errors.ts). */
+const ERROR_SCHEMA_NAME = 'Error'
+/** components.responses entry every operation's 4xx and 5xx refer to. */
+const ERROR_RESPONSE_NAME = 'Error'
 
 export interface QueryParameter {
   name: string
@@ -705,12 +714,12 @@ export function generateOpenApiSpec(serverUrl: string): OpenApiSpec {
       responses: {
         ...successResponse,
         ...stagedResponse,
-        '400': { description: 'Validation error', $ref: '#/components/responses/Error' },
-        '401': { description: 'Unauthorized', $ref: '#/components/responses/Error' },
-        '403': { description: 'Insufficient scope', $ref: '#/components/responses/Error' },
-        '404': { description: 'Not found', $ref: '#/components/responses/Error' },
-        '429': { description: 'Rate limited', $ref: '#/components/responses/Error' },
-        '500': { description: 'Internal error', $ref: '#/components/responses/Error' },
+        '400': { description: 'Validation error', $ref: `#/components/responses/${ERROR_RESPONSE_NAME}` },
+        '401': { description: 'Unauthorized', $ref: `#/components/responses/${ERROR_RESPONSE_NAME}` },
+        '403': { description: 'Insufficient scope', $ref: `#/components/responses/${ERROR_RESPONSE_NAME}` },
+        '404': { description: 'Not found', $ref: `#/components/responses/${ERROR_RESPONSE_NAME}` },
+        '429': { description: 'Rate limited', $ref: `#/components/responses/${ERROR_RESPONSE_NAME}` },
+        '500': { description: 'Internal error', $ref: `#/components/responses/${ERROR_RESPONSE_NAME}` },
       },
     }
 
@@ -735,6 +744,13 @@ export function generateOpenApiSpec(serverUrl: string): OpenApiSpec {
           zodToJsonSchema(dataEnvelope(PendingOperationView)),
           STAGED_PENDING_OPERATION_HANDLES,
         ),
+        [ERROR_SCHEMA_NAME]: zodToJsonSchema(V1ErrorBodySchema),
+      },
+      responses: {
+        [ERROR_RESPONSE_NAME]: {
+          description: 'Error envelope: code, Swedish and English message, recovery hint and request id.',
+          content: { 'application/json': { schema: { $ref: `#/components/schemas/${ERROR_SCHEMA_NAME}` } } },
+        },
       },
       securitySchemes: {
         [SCHEME_NAME]: {
