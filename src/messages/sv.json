@@ -11634,6 +11634,7 @@
     "toast_open_entry": "Öppna verifikatet",
     "fill_balance_tooltip": "Balanserande belopp föreslås automatiskt. Dubbelklicka för att fylla i det igen.",
     "keyboard_hint": "Enter hoppar till nästa fält: när verifikatet balanserar öppnar Enter granskningen.",
+    "date_other_year": "Datumet ligger i räkenskapsår {year}, men du arbetar i {working}.",
     "review_month_changed": "Obs: annan månad än föregående verifikat ({prev} → {current}).",
     "review_period_locked": "Perioden är stängd eller låst: bokföring kan nekas.",
     "add_dimensions": "Dimensioner",
