@@ -3266,6 +3266,16 @@ export const MarkWebshopOrderBookedSchema = z
     path: ['journal_entry_id'],
   })
 
+/**
+ * Mark several webshop orders as booked outside the integration, with an
+ * optional reference to the one posted verifikat that covers them all. Max 50
+ * = one orders-page of selection, like the bulk booking.
+ */
+export const BulkMarkWebshopOrdersBookedSchema = z.object({
+  order_ids: z.array(uuid).min(1).max(50),
+  journal_entry_id: uuid.optional(),
+})
+
 /** Hide an open webshop order row from the Orders page (Dölj), or show it again. */
 export const SetWebshopOrderHiddenSchema = z.object({
   hidden: z.boolean(),

@@ -30,6 +30,7 @@ import { getCountryName } from '@/lib/vat/country-codes'
 import {
   isCancelledWithoutRefund,
   isHideable,
+  isMarkable,
   isVoidable,
   isVoidOutdated,
   webshopOrderBookingStatus,
@@ -77,7 +78,7 @@ function bookingOf(order: OrderListRow): { booked: boolean; namesVerifikat: bool
 }
 
 /**
- * A row can join the bulk sweep exactly when its single-row Bokför button
+ * A row can join the booking sweep exactly when its single-row Bokför button
  * would render: unbooked, uninvoiced, not marked as booked outside the
  * integration, and either a refund or a paid order. Legacy-overlap rows stay
  * selectable on purpose: the server guard decides and the per-order failure
@@ -96,6 +97,14 @@ function isBulkBookable(order: OrderListRow, canWrite: boolean): boolean {
     (order.row_type === 'refund' || order.is_paid) &&
     !isCancelledWithoutRefund(order)
   )
+}
+
+/**
+ * Markera som bokförd, on a row and on the selection. It also takes rows that
+ * do not book from here: an unpaid order, one the store cancelled.
+ */
+function canMark(order: OrderListRow, canWrite: boolean): boolean {
+  return canWrite && isMarkable(order)
 }
 
 interface StoreFacet {
@@ -148,7 +157,9 @@ export default function OrdersPage() {
   const [invoicingOrder, setInvoicingOrder] = useState<WebshopOrder | null>(null)
   // Skapa kontantfaktura (crm#2322) opens the same dialog for a cash invoice.
   const [invoicingPaid, setInvoicingPaid] = useState(false)
-  const [markingOrder, setMarkingOrder] = useState<WebshopOrder | null>(null)
+  // Markera som bokförd: one row from its menu, or the selection. A snapshot
+  // like bulkOrders below, since the dialog may stay open on its report.
+  const [markingOrders, setMarkingOrders] = useState<WebshopOrder[] | null>(null)
   // Snapshot of the selection the bulk dialog opened with: the list refresh
   // after a partial failure clears the live selection, but the dialog must
   // keep showing its per-order report.
@@ -166,6 +177,12 @@ export default function OrdersPage() {
         data: OrderListRow[]
         count: number | null
         stores: StoreFacet[]
+      }
+      // A bulk action emptied the last page: show the last one that still
+      // holds orders, not "no orders in this view".
+      if (json.data.length === 0 && page > 0) {
+        setPage(Math.max(0, Math.min(page, Math.ceil((json.count ?? 0) / PAGE_SIZE)) - 1))
+        return
       }
       setRows(json.data)
       setCount(json.count ?? json.data.length)
@@ -368,18 +385,18 @@ export default function OrdersPage() {
     [t, toast, errorLocale],
   )
 
-  const selectableIds = visibleRows
-    .filter((o) => isBulkBookable(o, canWrite))
-    .map((o) => o.id)
+  // Every row a bulk action takes can be selected, and each action acts on
+  // the selected rows it takes, which its button counts.
+  const isSelectable = (o: OrderListRow) => isBulkBookable(o, canWrite) || canMark(o, canWrite)
+  const selectableIds = visibleRows.filter(isSelectable).map((o) => o.id)
 
-  // A tab, page or store switch, or a sweep that books rows, changes which
-  // rows are bookable: the selection follows (useBulkSelection prunes).
+  // A tab, page or store switch, or a sweep that books or marks rows, changes
+  // which rows can be selected: the selection follows (useBulkSelection prunes).
   const selection = useBulkSelection(selectableIds)
   const { selectedIds, toggle: toggleSelect } = selection
-
-  const openBulkBooking = useCallback(() => {
-    setBulkOrders(rows.filter((o) => selectedIds.has(o.id)))
-  }, [rows, selectedIds])
+  const selectedRows = visibleRows.filter((o) => selectedIds.has(o.id))
+  const selectedBookable = selectedRows.filter((o) => isBulkBookable(o, canWrite))
+  const selectedMarkable = selectedRows.filter((o) => canMark(o, canWrite))
 
   const tabs: Array<{ key: StatusTab; label: string }> = [
     { key: 'all', label: t('tab_all') },
@@ -461,7 +478,7 @@ export default function OrdersPage() {
       ) : (
         <div className="stagger-enter">
           {/* Bulkbar (transactions-page pattern): hidden until at least one
-              bookable order is selected via the hover checkboxes. */}
+              order is selected via the hover checkboxes. */}
           <BulkSelectionBar
             selection={selection}
             selectableCount={selectableIds.length}
@@ -469,9 +486,19 @@ export default function OrdersPage() {
             selectAllLabel={t('bulk_select_all', { count: selectableIds.length })}
             clearLabel={t('bulk_clear')}
           >
-            <Button onClick={openBulkBooking}>
-              {t('bulk_book_selected')}
-            </Button>
+            {selectedBookable.length > 0 && (
+              <Button onClick={() => setBulkOrders(selectedBookable)}>
+                {t('bulk_confirm', { count: selectedBookable.length })}
+              </Button>
+            )}
+            {selectedMarkable.length > 0 && (
+              <Button
+                variant={selectedBookable.length > 0 ? 'outline' : 'default'}
+                onClick={() => setMarkingOrders(selectedMarkable)}
+              >
+                {t('bulk_mark_action', { count: selectedMarkable.length })}
+              </Button>
+            )}
           </BulkSelectionBar>
           {/* Negative margin: the list bleeds 8px past the gutter, and the
               scroller reaches exactly the panel padding. The scroller clips
@@ -500,7 +527,7 @@ export default function OrdersPage() {
                   order={order}
                   multiStore={multiStore}
                   canWrite={canWrite}
-                  selectable={isBulkBookable(order, canWrite)}
+                  selectable={isSelectable(order)}
                   isSelected={selectedIds.has(order.id)}
                   onToggleSelect={toggleSelect}
                   onBook={() => setBookingOrder(order)}
@@ -512,7 +539,7 @@ export default function OrdersPage() {
                     setInvoicingPaid(true)
                     setInvoicingOrder(order)
                   }}
-                  onMarkBooked={() => setMarkingOrder(order)}
+                  onMarkBooked={() => setMarkingOrders([order])}
                   onVoid={() => void voidOrder(order)}
                   onHide={() => void setOrderHidden(order, true)}
                   onShow={() => void setOrderHidden(order, false)}
@@ -604,17 +631,14 @@ export default function OrdersPage() {
           }}
         />
       )}
-      {markingOrder && (
+      {markingOrders && (
         <MarkOrderBookedDialog
-          open={!!markingOrder}
+          open={!!markingOrders}
           onOpenChange={(open) => {
-            if (!open) setMarkingOrder(null)
+            if (!open) setMarkingOrders(null)
           }}
-          order={markingOrder}
-          onMarked={() => {
-            setMarkingOrder(null)
-            void load()
-          }}
+          orders={markingOrders}
+          onMarked={() => void load()}
         />
       )}
     </div>
@@ -677,7 +701,7 @@ function OrderRow({
     canWrite && !hidden && !isRefund && !namesVerifikat && !invoiced && !manuallyMarked
   // Secondary actions live in the overflow menu so the cell keeps one text
   // button (the two-button layout used to overflow the panel width).
-  const markable = canWrite && !hidden && !namesVerifikat && !invoiced && !manuallyMarked
+  const markable = canMark(order, canWrite)
   const unmarkable = canWrite && manuallyMarked
   // Dölj: an open row that will never be booked leaves Att bokföra without
   // being marked as booked.

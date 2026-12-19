@@ -841,6 +841,7 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'PUT /api/webshop-orders/:id/hidden': gap('P3', 'hide an open order from the Orders page (Dölj) or show it again'),
   'POST /api/webshop-orders/:id/underlag': gap('P3', 'retry the orderunderlag PDF on a booked order'),
   'POST /api/webshop-orders/bulk-book': gap('P3'),
+  'POST /api/webshop-orders/bulk-mark-booked': gap('P3', 'the single mark for several selected orders'),
   'POST /api/webshop-orders/kustom-settlement': gap('P3', 'read a Kustom settlement report (CSV) onto the Orders page'),
   'PUT /api/webshop-orders/settings': gap('P3', 'payment-method mapping and accounts per country'),
   // Payment feeds (payment providers via Accounted Connect): lib/webshop-orders/payment-feeds
@@ -1453,5 +1454,7 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
  * 178 -> 180: the WhatsApp link a company gives a customer without a login,
  * and disconnecting that number (POST .../whatsapp-inbox/company-link/start
  * and .../revoke), dashboard first like the inbox address's rotate.
+ * 180 -> 181: Markera som bokförd for several selected webshop orders, a gap
+ * like the single mark and the bulk booking beside it.
  */
-export const GAP_CEILING = 180
+export const GAP_CEILING = 181
