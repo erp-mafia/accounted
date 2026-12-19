@@ -57,6 +57,31 @@ export function computeLineAmounts(
   return { gross, discount, net: roundOre(gross - discount) }
 }
 
+/**
+ * The amounts of a STORED line: the ones whose net is its line_total, for a
+ * reader that checks or renders a row already saved (the Peppol line check
+ * and its BG-27 allowance). A row saved before the products were taken on
+ * their decimals holds gross = roundOre(quantity × unit_price) and discount =
+ * roundOre(gross × percent ÷ 100): on an exact half öre where the float
+ * product fell just below it, its line_total is one öre under
+ * computeLineAmounts. Such a row is read by the rule it was written with, so
+ * it is not refused; a total neither rule gives reads as computeLineAmounts.
+ * New rows are always written with computeLineAmounts.
+ */
+export function storedLineAmounts(
+  lineTotal: number,
+  quantity: number,
+  unitPrice: number,
+  discountPercent?: number | null,
+): LineAmounts {
+  const current = computeLineAmounts(quantity, unitPrice, discountPercent)
+  if (equalOre(current.net, lineTotal)) return current
+  const gross = roundOre((quantity || 0) * (unitPrice || 0))
+  const discount = hasLineDiscount(discountPercent) ? roundOre((gross * (discountPercent as number)) / 100) : 0
+  const earlier = { gross, discount, net: roundOre(gross - discount) }
+  return equalOre(earlier.net, lineTotal) ? earlier : current
+}
+
 /** Convenience: the net line total (what invoice_items.line_total stores). */
 export function computeLineNet(
   quantity: number,
