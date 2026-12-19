@@ -14,7 +14,9 @@ import { isStrongMatch } from '@/lib/reconciliation/match-strength'
  * Map the endpoint's 0-1 match confidence (attached only when candidates are
  * ranked for a specific transaction) to a strength label, so the user can tell
  * an exact-amount hit from a fuzzy guess before vouching for an immutable
- * verifikat. Returns null when no confidence was attached.
+ * verifikat. Returns null when no confidence was attached, and for 0: the
+ * endpoint's answer for a verifikat no match rule picked, listed so it can be
+ * picked by hand. That is no hit, not a weak one.
  *
  * Chips mark exceptions (convention 5): a strong hit is the normal,
  * auto-selected case and renders as muted text; only the fuzzy guesses that
@@ -22,11 +24,10 @@ import { isStrongMatch } from '@/lib/reconciliation/match-strength'
  */
 function confidenceMark(
   confidence: number | undefined,
-): { label: string; variant: 'secondary' | 'outline' | null } | null {
-  if (confidence == null) return null
+): { label: string; variant: 'secondary' | null } | null {
+  if (!confidence) return null
   if (isStrongMatch(confidence)) return { label: 'Stark träff', variant: null }
-  if (confidence >= 0.6) return { label: 'Trolig träff', variant: 'secondary' }
-  return { label: 'Svag träff', variant: 'outline' }
+  return { label: 'Trolig träff', variant: 'secondary' }
 }
 
 /**
