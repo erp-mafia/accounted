@@ -75,15 +75,24 @@ export type DebtorResolution =
 const ALANDSBANKEN_BIC = 'AABASESS'
 
 /**
+ * Northmill (2026-12-19, crm#2774): every payment from it so far, to
+ * suppliers, salaries and the skattekonto alike, was refused by the bank or
+ * the provider (SERVICE_INVALID) after the person approved it. None has gone
+ * through. Reading the account works and is not affected.
+ */
+const NORTHMILL_BIC = 'NOHLSESS'
+
+/**
  * Banks, by 8-character BIC, that the payment provider does not pay from.
  * Svea Bank (2026-10-25, crm#1424): Open Payments hides it from its bank
  * catalogue, so the bank lookup that comes before every payment answers 404
  * PRODUCT_UNKNOWN and the person met the refusal only after approving.
  * Connect carries Svea by hand for reading, not for payments, and payments
- * from it are unconfirmed. Ålandsbanken: see ALANDSBANKEN_BIC. An account at
- * such a bank is refused here, so every list says why and no prepare starts.
+ * from it are unconfirmed. Ålandsbanken: see ALANDSBANKEN_BIC. Northmill: see
+ * NORTHMILL_BIC. An account at such a bank is refused here, so every list says
+ * why and no prepare starts.
  */
-const PAYMENT_PROVIDER_UNREACHED_BICS: ReadonlySet<string> = new Set([...SVEA_BANK_BICS, ALANDSBANKEN_BIC])
+const PAYMENT_PROVIDER_UNREACHED_BICS: ReadonlySet<string> = new Set([...SVEA_BANK_BICS, ALANDSBANKEN_BIC, NORTHMILL_BIC])
 
 /** BIC for a Swedish IBAN from its bank code, or null when the code is not confidently known. */
 export function bicFromSwedishIban(iban: string): string | null {
