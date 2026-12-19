@@ -528,6 +528,9 @@ export function scaleDeductionItems(deductionItems: InvoiceItem[], paidSek: numb
   const total = sumOre(amounts)
   const paid = roundOre(Math.max(0, paidSek))
   if (paid >= total) return deductionItems
+  // roundOre on the float share, not multiplyDivideOre: a credit note
+  // reverses exactly what the payout booked by calling this again
+  // (creditNoteDeductionSplit), so it must split as the posted payout did.
   const shares = amounts.map((amount) => (total > 0 ? roundOre((amount * paid) / total) : 0))
   const residual = roundOre(paid - sumOre(shares))
   if (residual !== 0 && shares.length > 0) {
@@ -1344,6 +1347,10 @@ function cumulativeCashRecognition(
 ): number[] {
   if (paid <= 0) return amounts.map(() => 0)
   if (paid >= total) return [...amounts]
+  // roundOre on the float share, not multiplyDivideOre: the installments
+  // already posted were split this way, and checkPriorCashRecognition compares
+  // the `before` of the next installment with them per account. Another
+  // rounding here would refuse every part payment after one booked under it.
   const shares = amounts.map((amount) => roundOre((amount * paid) / total))
   const residual = roundOre(paid - sumOre(shares))
   shares[anchor] = roundOre(shares[anchor] + residual)

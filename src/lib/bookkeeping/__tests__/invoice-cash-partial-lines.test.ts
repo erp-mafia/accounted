@@ -139,6 +139,22 @@ describe('buildInvoiceCashPartialLines', () => {
     expect(last.recognisedBefore).toEqual({ '3001': 720, '2611': 180 })
   })
 
+  it('expects of a later installment exactly what an installment already posted booked', () => {
+    // 1 360 at 25 % and 765 at 12 %: 2 556,80. A first installment of 1 410 kr
+    // posted 3001 750,01, 3002 421,87 and 2621 50,62 (each share rounded from
+    // its float quotient). checkPriorCashRecognition compares the next
+    // installment's recognisedBefore with the posted lines per account, so it
+    // must split the same way or every later part payment is refused.
+    const invoice = invoiceWith([
+      item({ id: 'a', line_total: 1360, unit_price: 1360, vat_rate: 25, vat_amount: 340 }),
+      item({ id: 'b', line_total: 765, unit_price: 765, vat_rate: 12, vat_amount: 91.8 }),
+    ])
+    const [first, second] = payInInstallments(invoice, [1410, 500])
+    const posted = Object.fromEntries(first.lines.filter((l) => l.credit_amount > 0).map((l) => [l.account_number, l.credit_amount]))
+    expect(posted).toMatchObject({ '3001': 750.01, '3002': 421.87, '2621': 50.62 })
+    expect(second.recognisedBefore).toEqual(posted)
+  })
+
   it('reports nothing recognised before the first installment', () => {
     const [first] = payInInstallments(singleRate(), [500])
     expect(first.recognisedBefore).toEqual({ '3001': 0, '2611': 0 })

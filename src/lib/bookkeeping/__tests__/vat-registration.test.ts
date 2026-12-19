@@ -88,6 +88,14 @@ describe('foldSellerVatIntoCost', () => {
     const { lines } = foldSellerVatIntoCost([{ ...line, unit_price: -100, line_total: -100, vat_amount: -25 }])
     expect(lines[0]).toMatchObject({ unit_price: -125, line_total: -125, vat_rate: 0, vat_amount: 0 })
   })
+
+  it('scales the unit price on its decimals, a credit row mirroring the debit: 10,06 x 50,30 / 40,24 is 12,575', () => {
+    const debit = { ...line, quantity: 4, unit_price: 10.06, line_total: 40.24, vat_amount: 10.06 }
+    const credit = { ...line, quantity: 4, unit_price: -10.06, line_total: -40.24, vat_amount: -10.06 }
+    const { lines } = foldSellerVatIntoCost([debit, credit])
+    expect(lines[0]).toMatchObject({ unit_price: 12.58, line_total: 50.3 })
+    expect(lines[1]).toMatchObject({ unit_price: -12.58, line_total: -50.3 })
+  })
 })
 
 describe('sellerVatAsCostNote', () => {

@@ -5,7 +5,7 @@ import { fetchEntriesWithAccountLines, fetchLinesByEntryIds } from '@/lib/bookke
 import { netVat } from '@/lib/bookkeeping/gross-split'
 import { fetchEcbEuroRate, type EcbRateLookup } from '@/lib/currency/ecb'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
-import { roundOre } from '@/lib/money'
+import { multiplyDivideOre, roundOre, sumOre } from '@/lib/money'
 import type { OperationContext, OperationOutcome, OperationWarning } from '@/lib/operations/types'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { isVatBoxAccount } from '@/lib/vat/account-vat-box'
@@ -536,13 +536,17 @@ type LedgerPlacementResult =
  * proportion: the last one takes the line, and the rate check marks its row.
  */
 function shareVatLine(placements: LedgerPlacement[], lineSek: number): void {
-  const weights = placements.map((placement) => Math.abs(placement.net_sek) * placement.vat_rate)
-  const total = weights.reduce((sum, weight) => sum + weight, 0)
+  // Net (öre) times rate (a percent to two decimals) has at most four
+  // decimals, so taken ÷ 0,01 it is whole öre and multiplyDivideOre returns
+  // it exactly: the weights and their sum are the decimal figures, not float
+  // products that can tip a share across a half öre.
+  const weights = placements.map((placement) => multiplyDivideOre(Math.abs(placement.net_sek), placement.vat_rate, 0.01))
+  const total = sumOre(weights)
   let left = lineSek
   placements.forEach((placement, i) => {
     // The last one takes what is left, so the shares sum to the line.
     const last = i === placements.length - 1
-    const share = last ? left : total === 0 ? 0 : roundOre((lineSek * weights[i]) / total)
+    const share = last ? left : total === 0 ? 0 : multiplyDivideOre(lineSek, weights[i], total)
     placement.vat_sek = roundOre(placement.vat_sek + share)
     left = roundOre(left - share)
   })

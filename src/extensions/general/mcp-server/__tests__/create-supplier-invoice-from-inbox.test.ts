@@ -896,6 +896,33 @@ describe('gnubok_create_supplier_invoice_from_inbox: execute', () => {
     expect(lines.find((l) => l.account_number === '2440')?.credit_amount).toBe(1715)
   })
 
+  it('scales the unit price with the foreign VAT on its decimals: 10,18 x 24,23 / 20,36 is 12,115', async () => {
+    // 2 x 10,18 + 19 % foreign VAT 3,87 = 24,23: the unit price is half of it, 12,115, so 12,12.
+    const foreign = {
+      ...baseExtracted,
+      totals: { subtotal: 20.36, vat: 3.87, total: 24.23 },
+      lineItems: [{ description: 'Utländsk tjänst', quantity: 2, unitPrice: 10.18, lineTotal: 20.36, vatRate: 19 }],
+    }
+    const inserts: Array<Record<string, unknown>> = []
+    const supabase = makeMock({
+      inbox: {
+        id: 'inbox-vat-3',
+        status: 'received',
+        extracted_data: foreign,
+        matched_supplier_id: 'supplier-1',
+        created_supplier_invoice_id: null,
+        document_id: 'doc-vat-3',
+      },
+      inserts,
+    })
+    const tool = tools.find((t) => t.name === 'gnubok_create_supplier_invoice_from_inbox')!
+    const result = (await tool.execute({ inbox_item_id: 'inbox-vat-3' }, 'company-1', 'user-1', supabase)) as { staged: boolean }
+
+    expect(result.staged).toBe(true)
+    const params = inserts[0].params as { items: Array<{ line_total: number; unit_price: number }> }
+    expect(params.items[0]).toMatchObject({ line_total: 24.23, unit_price: 12.12 })
+  })
+
   it('rejects apply_slp when the line resolves to a non-741x account (staging-time guard)', async () => {
     // The executor (commitCreateSupplierInvoiceFromInbox) refuses the same
     // combination at commit time; rejecting at staging means the agent learns

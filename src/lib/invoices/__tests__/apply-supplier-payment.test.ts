@@ -109,6 +109,11 @@ describe('splitSupplierBankFee', () => {
     expect(r).toEqual({ paymentAmount: 100, bankSek: null, feeSek: 110 })
   })
 
+  it('takes the fee as its exact share of the bank SEK: 500,40 x 3 / 48 is 31,275, so 31,28', () => {
+    const r = splitSupplierBankFee({ paymentAmount: 48, remaining: 45, bankSek: 500.4, invoiceRate: 10.4 })
+    expect(r).toEqual({ paymentAmount: 45, bankSek: 469.12, feeSek: 31.28 })
+  })
+
   it('leaves an exact or short payment untouched', () => {
     const args = { remaining: 1000, bankSek: 1000, invoiceRate: 1 }
     expect(splitSupplierBankFee({ ...args, paymentAmount: 1000 }).feeSek).toBe(0)
