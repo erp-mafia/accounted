@@ -6,6 +6,7 @@ import {
   ruleCategoryAccount,
   ruleDirection,
   asksOnEveryHit,
+  autopilotHindrance,
   ruleOneClick,
   ruleOrigin,
   ruleStep,
@@ -137,6 +138,19 @@ describe('ruleOneClick: the Ett klick column (accounted#130)', () => {
     expect(ruleOneClick({ ...invoiced, mode: 'auto' }, ON)).toEqual({ kind: 'always_review' })
     expect(ruleOneClick({ ...invoiced, source: 'sie_import' }, ON)).toEqual({ kind: 'always_review' })
     expect(ruleOneClick(invoiced, { enabled: false })).toEqual({ kind: 'company_off' })
+  })
+
+  it('names what keeps a rule from booking on its own whatever it has earned, and nothing else', () => {
+    expect(autopilotHindrance(rule, ON)).toBeNull()
+    // The count is the gate's to judge, not a hindrance.
+    expect(autopilotHindrance({ ...rule, occurrence_count: 0 }, ON)).toBeNull()
+    expect(autopilotHindrance({ ...rule, mode: 'auto' }, ON)).toBeNull()
+    expect(autopilotHindrance(rule, { enabled: false })).toBe('company_off')
+    expect(autopilotHindrance({ ...rule, always_review: true }, ON)).toBe('always_review')
+    expect(autopilotHindrance({ ...rule, source: 'sie_import' }, ON)).toBe('import')
+    expect(autopilotHindrance({ ...rule, vat_treatment: 'unknown' }, ON)).toBe('vat_unknown')
+    expect(autopilotHindrance({ ...rule, vat_treatment: 'reverse_charge', reverse_charge_kind: 'non_eu_services' }, ON)).toBe('always_review')
+    expect(autopilotHindrance({ ...rule, credit_account: '2440' }, ON)).toBe('always_review')
   })
 
   it('agrees with the 3 the transactions page books after, not the 5 the old help text said', () => {

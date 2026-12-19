@@ -22,6 +22,13 @@ export type RuleMode = 'proposed' | 'propose' | 'auto' | 'paused'
 /** The steps of the trust ladder, in order. Paused sits beside step 2. */
 export const RULE_LADDER: readonly RuleMode[] = ['proposed', 'propose', 'auto'] as const
 
+/**
+ * The label the system actor commits a rule's own booking under
+ * (lib/rules/autopilot.ts): what the verifikat says booked it, and how the
+ * rule's page knows a match it booked itself.
+ */
+export const RULE_AUTOPILOT_ACTOR_LABEL = 'Regel som bokför själv'
+
 /** Hits without a correction before a rule may book on its own. */
 export const AUTO_THRESHOLD = 5
 
@@ -185,8 +192,35 @@ export function asksOnEveryHit(
   return row.vat_treatment === 'unknown' || rememberedReverseChargeKind(row) !== null || invoicePairLedger(row) !== null
 }
 
-/** Modes a user may set from the UI today. 'auto' waits for the autopilot tier. */
+/**
+ * Why a rule asks on every hit, so that booking on its own is nothing to
+ * offer it whatever it has earned: the row's one-click answer read as if the
+ * rule were on 'auto' already. The company's switch, a rule set to always
+ * ask, an import nobody confirmed here, moms of no one rate, a remembered
+ * reverse-charge box and a pair learned from invoices. Null: nothing but the
+ * gate (lib/rules/autopilot-gate.ts) stands in the way.
+ */
+export function autopilotHindrance(
+  row: Parameters<typeof ruleOneClick>[0],
+  settings: DirectBookingSettings,
+): Exclude<RuleOneClick['kind'], 'yes'> | null {
+  const { kind } = ruleOneClick({ ...row, mode: 'auto' }, settings)
+  return kind === 'yes' ? null : kind
+}
+
+/**
+ * Modes an agent or an API client may set (the counterparty-templates.update
+ * operation). Booking on its own ('auto') is not among them: like a grant
+ * (lib/grants), it is a person's yes in the app.
+ */
 export const USER_SETTABLE_MODES: readonly RuleMode[] = ['propose', 'paused'] as const
+
+/**
+ * Modes a person may set on the rule's page (PATCH /api/rules/[id]). 'auto'
+ * only by an owner or admin, only from propose, and only while the rule has
+ * earned it (lib/rules/autopilot-gate.ts); the route checks all three.
+ */
+export const APP_SETTABLE_MODES: readonly RuleMode[] = ['propose', 'paused', 'auto'] as const
 
 /** The longest reason a pause takes, in characters; the table's CHECK holds the same. */
 export const PAUSED_REASON_MAX = 200
