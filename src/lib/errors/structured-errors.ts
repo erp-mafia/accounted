@@ -10032,6 +10032,12 @@ const SALARY: Record<string, StructuredErrorEntry> = {
     message_sv: 'Inloggningen finns inte längre.',
     message_en: 'This login no longer exists.',
   },
+  // The employee's own page: not sent to them yet, pulled back, or replaced by a correction.
+  EMPLOYEE_PAYSLIP_NOT_FOUND: {
+    httpStatus: 404,
+    message_sv: 'Lönebeskedet finns inte här längre. Din arbetsgivare kan ha ersatt det med ett nytt.',
+    message_en: 'This payslip is no longer here. Your employer may have replaced it with a new one.',
+  },
   EMPLOYEE_ABSENCE_CLOSED: {
     httpStatus: 409,
     message_sv: 'Din arbetsgivare tar inte emot frånvaro här just nu.',
