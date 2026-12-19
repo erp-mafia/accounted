@@ -249,6 +249,12 @@ describe('fitLineToNet', () => {
     expect(multipliesOut(-2, -68.53, fitLineToNet(-2, 34.26, -68.53))).toBe(true)
   })
 
+  it('reads no discount off a price the source did not give', () => {
+    expect(fitLineToNet(3, undefined, 1350)).toEqual({ unitPrice: 450, discountPercent: 0 })
+    expect(fitLineToNet(3, undefined, 1080, 20)).toEqual({ unitPrice: 450, discountPercent: 20 })
+    expect(fitLineToNet(0, undefined, 0)).toEqual({ unitPrice: 0, discountPercent: 0 })
+  })
+
   it('returns the source figures when nothing can reproduce the net (a zero quantity beside an amount)', () => {
     expect(fitLineToNet(0, 100, 100)).toEqual({ unitPrice: 100, discountPercent: 0 })
   })

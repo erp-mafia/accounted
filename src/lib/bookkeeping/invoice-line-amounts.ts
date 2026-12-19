@@ -154,18 +154,27 @@ function discountForNet(quantity: number, unitPrice: number, net: number): numbe
  *   3. the stated price with the discount the net implies (a discount stated
  *      as an amount, or not carried; a zero net at a price is 100 %);
  *   4. no discount and the price the net implies.
+ * A source that states no price (`unitPrice` undefined) states no discount
+ * either beyond its own percentage: the price is the one the net implies at
+ * that percentage, or the net itself when nothing does (a zero quantity). A
+ * discount is never read off a price the source did not give.
  * When none does (a zero quantity beside a net), the source's figures are
  * returned as they are.
  */
 export function fitLineToNet(
   quantity: number,
-  unitPrice: number,
+  unitPrice: number | undefined,
   net: number,
   statedDiscountPercent?: number | null,
 ): FittedLinePrice {
   const stated = hasLineDiscount(statedDiscountPercent) && (statedDiscountPercent as number) <= 100
     ? statedDiscountPercent as number
     : 0
+  if (unitPrice === undefined) {
+    const atStated = stated > 0 ? priceForNet(quantity, net, stated) : undefined
+    if (atStated !== undefined) return { unitPrice: atStated, discountPercent: stated }
+    return { unitPrice: priceForNet(quantity, net, 0) ?? net, discountPercent: 0 }
+  }
   if (reproducesNet(quantity, unitPrice, stated, net)) return { unitPrice, discountPercent: stated }
 
   const refined = priceForNet(quantity, net, stated, unitPrice)

@@ -1189,9 +1189,11 @@ function mapSalesInvoiceLine(
   // the invoice code and Peppol compute it: the source's price as it states
   // it (not rounded to öre), its percentage discount, and a discount stated as
   // an amount or not carried read off the net (a zero net at a price is 100 %).
+  // A row with no price of its own (Visma without UnitPrice, Briox with a
+  // null price) gets the price its net implies, never a discount read off it.
   const fitted = fitLineToNet(
     quantity,
-    line.unitPrice?.value ?? line.lineExtensionAmount.value,
+    line.unitPrice?.value,
     sign(lineTotal),
     line.discountPercent,
   )

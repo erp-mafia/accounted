@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { mapFortnoxToSalesInvoice } from '@/lib/providers/fortnox/mapper'
 import { mapVismaToSalesInvoice } from '@/lib/providers/visma/mapper'
+import { mapBrioxToSalesInvoice } from '@/lib/providers/briox/mapper'
 import { computeLineNet } from '@/lib/bookkeeping/invoice-line-amounts'
 import { equalOre } from '@/lib/money'
 import { mapSalesInvoice } from '../entity-mapper'
@@ -43,6 +44,20 @@ function vismaItems(rows: Record<string, unknown>[], header: Record<string, unkn
     InvoiceCustomerName: 'Kund AB',
     Rows: rows,
     ...header,
+  })
+  return mapSalesInvoice(dto, 'user-1', 'company-1', 'customer-1').items
+}
+
+function brioxItems(rows: Record<string, unknown>[]): Item[] {
+  const dto = mapBrioxToSalesInvoice({
+    id: 'b-1',
+    invoice_number: '9001',
+    invoice_date: '2026-11-02',
+    due_date: '2026-12-02',
+    currency_code: 'SEK',
+    total_amount: 0,
+    balance: 0,
+    rows,
   })
   return mapSalesInvoice(dto, 'user-1', 'company-1', 'customer-1').items
 }
@@ -181,6 +196,27 @@ describe('mapSalesInvoice: a Visma row', () => {
     expectMultipliesOut(item)
   })
 
+  it('gives a row without UnitPrice the price its net implies, and no discount', () => {
+    const [item] = vismaItems([
+      { LineNumber: 1, Text: 'Konsulttid', Quantity: 3, AmountNoVat: 1350, PercentVat: 0.25 },
+    ])
+
+    expect(item).toMatchObject({ quantity: 3, unit_price: 450, line_total: 1350, vat_amount: 337.5 })
+    expect(item.discount_percent).toBeUndefined()
+    expectMultipliesOut(item)
+  })
+
+  it('books the net excluding VAT when prices include VAT and AmountNoVat is absent', () => {
+    // 3 x 125 kr including 25 % is 300 kr net and 75 kr VAT, not 375 kr net.
+    const [item] = vismaItems(
+      [{ LineNumber: 1, Text: 'Städning', Quantity: 3, UnitPrice: 125, PercentVat: 0.25 }],
+      { IncludesVat: true },
+    )
+
+    expect(item).toMatchObject({ quantity: 3, unit_price: 100, line_total: 300, vat_amount: 75 })
+    expectMultipliesOut(item)
+  })
+
   it('keeps a foreign four-decimal unit price as stated', () => {
     const [item] = vismaItems(
       [{ LineNumber: 1, Text: 'Licens', Quantity: 10, UnitPrice: 12.3456, AmountNoVat: 123.46, PercentVat: 0 }],
@@ -188,6 +224,18 @@ describe('mapSalesInvoice: a Visma row', () => {
     )
 
     expect(item).toMatchObject({ quantity: 10, unit_price: 12.3456, line_total: 123.46 })
+    expectMultipliesOut(item)
+  })
+})
+
+describe('mapSalesInvoice: a Briox row', () => {
+  it('gives a row with a null price the price its net implies, and no discount', () => {
+    const [item] = brioxItems([
+      { id: 1, description: 'Konsulttid', quantity: 3, unit: 'h', price: null, total: 1350, vat_rate: 25 },
+    ])
+
+    expect(item).toMatchObject({ quantity: 3, unit_price: 450, line_total: 1350, vat_amount: 337.5 })
+    expect(item.discount_percent).toBeUndefined()
     expectMultipliesOut(item)
   })
 })
