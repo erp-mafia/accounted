@@ -298,7 +298,19 @@ export async function attachRotRutPayoutVoucher(
   params: { requestId: string; journalEntryId: string; amount: number },
 ): Promise<
   | { ok: true; request: SettledRotRutPayoutRequest; fullyPaid: boolean }
-  | { ok: false; kind: 'code'; code: 'ROT_RUT_REQUEST_NOT_FOUND' | 'ROT_RUT_SETTLE_INVALID_STATE' | 'ROT_RUT_SETTLE_RACE' }
+  /**
+   * ROT_RUT_SETTLE_INVALID_STATE: another verifikat settles the begäran.
+   * ROT_RUT_REQUEST_CANCELLED_OR_REJECTED: it is cancelled or rejected.
+   */
+  | {
+      ok: false
+      kind: 'code'
+      code:
+        | 'ROT_RUT_REQUEST_NOT_FOUND'
+        | 'ROT_RUT_SETTLE_INVALID_STATE'
+        | 'ROT_RUT_REQUEST_CANCELLED_OR_REJECTED'
+        | 'ROT_RUT_SETTLE_RACE'
+    }
   /**
    * `previous` is set when the settle write itself failed: its answer may
    * have been lost after it applied, so a caller that gives the verifikat up
@@ -315,7 +327,13 @@ export async function attachRotRutPayoutVoucher(
   if (fetchError) return { ok: false, kind: 'error', error: fetchError }
   if (!request) return { ok: false, kind: 'code', code: 'ROT_RUT_REQUEST_NOT_FOUND' }
   const row = request as PayoutRequestRow
-  if (!isSettleable(row)) return { ok: false, kind: 'code', code: 'ROT_RUT_SETTLE_INVALID_STATE' }
+  if (!isSettleable(row)) {
+    return {
+      ok: false,
+      kind: 'code',
+      code: row.settlement_journal_entry_id ? 'ROT_RUT_SETTLE_INVALID_STATE' : 'ROT_RUT_REQUEST_CANCELLED_OR_REJECTED',
+    }
+  }
 
   const amount = roundOre(params.amount)
   const fullyPaid = amount >= Number(row.requested_total)

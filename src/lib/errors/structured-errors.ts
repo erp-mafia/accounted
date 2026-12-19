@@ -2644,6 +2644,11 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
     message_sv: 'Utbetalningen kan bara bokföras för en inskickad begäran som inte redan är bokförd.',
     message_en: 'The payout can only be booked for a submitted request that is not already settled.',
   },
+  ROT_RUT_REQUEST_CANCELLED_OR_REJECTED: {
+    httpStatus: 409,
+    message_sv: 'Begäran om utbetalning är makulerad eller avslagen, så ingen utbetalning kan bokföras mot den.',
+    message_en: 'The payout request is cancelled or rejected, so no payout can be booked against it.',
+  },
   ROT_RUT_SETTLE_AMOUNT_EXCEEDS: {
     httpStatus: 400,
     message_sv:

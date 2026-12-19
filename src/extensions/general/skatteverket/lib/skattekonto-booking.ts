@@ -1986,6 +1986,13 @@ export async function bokforSkattekontoTransaction(
           'ROT_RUT_REQUEST_NOT_FOUND',
         )
       }
+      if (attached.code === 'ROT_RUT_REQUEST_CANCELLED_OR_REJECTED') {
+        throw new SkattekontoBookingError(
+          `Rot/rut-begäran ${guess.rotRutPayout.requestName} som händelsen matchade är makulerad eller avslagen. ` +
+            'Bokför raden på annat sätt.',
+          'ROT_RUT_REQUEST_CANCELLED_OR_REJECTED',
+        )
+      }
       throw new SkattekontoBookingError(
         `Rot/rut-begäran ${guess.rotRutPayout.requestName} har redan bokförts som utbetald. ` +
           'Ladda om och försök igen.',

@@ -347,6 +347,30 @@ describe('a rot/rut set-off under kontantmetoden is its begäran\'s payout', () 
     expect(cancelOrphanedEntry).toHaveBeenCalledWith(supabase, 'company-1', 'user-1', 'je-draft-1')
   })
 
+  it('a begäran cancelled or rejected meanwhile is not called paid: the row is given back to be booked another way', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: row })
+    enqueue({ data: RULES })
+    enqueue({ data: { entity_type: 'aktiebolag' } })
+    enqueue({ data: { accounting_method: 'cash' } })
+    enqueue({ data: [{ id: row.id }] }) // claim
+    enqueue({ data: null, error: null }) // unlink
+    attachVoucher.mockResolvedValueOnce({ ok: false, kind: 'code', code: 'ROT_RUT_REQUEST_CANCELLED_OR_REJECTED' })
+
+    const err = await bokforSkattekontoTransaction(
+      supabase as unknown as SupabaseClient,
+      'company-1',
+      'user-1',
+      row.id,
+    ).catch((e: unknown) => e)
+
+    expect(err).toBeInstanceOf(SkattekontoBookingError)
+    expect((err as SkattekontoBookingError).code).toBe('ROT_RUT_REQUEST_CANCELLED_OR_REJECTED')
+    expect((err as SkattekontoBookingError).message).toMatch(/makulerad eller avslagen/)
+    expect((err as SkattekontoBookingError).message).not.toMatch(/redan bokförts/)
+    expect(cancelOrphanedEntry).toHaveBeenCalledWith(supabase, 'company-1', 'user-1', 'je-draft-1')
+  })
+
   it('a failed claim write settles no begäran and cancels the draft, so a retry books the row', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: row })

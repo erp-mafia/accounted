@@ -814,6 +814,21 @@ describe('attachRotRutPayoutVoucher', () => {
     expect(mockCreatePayoutEntry).not.toHaveBeenCalled()
   })
 
+  it('tells a cancelled or rejected begäran from one another verifikat settled', async () => {
+    for (const status of ['cancelled', 'rejected']) {
+      enqueue({ data: makeRequestRow({ status }) })
+      expect(
+        await attachRotRutPayoutVoucher(supabase, 'company-1', { requestId: REQUEST_ID, journalEntryId: 'je-skv', amount: 3000 }),
+      ).toEqual({ ok: false, kind: 'code', code: 'ROT_RUT_REQUEST_CANCELLED_OR_REJECTED' })
+    }
+    // Settled by another verifikat: that stays the answer, whatever the status.
+    enqueue({ data: makeRequestRow({ status: 'cancelled', settlement_journal_entry_id: 'je-bank' }) })
+    expect(
+      await attachRotRutPayoutVoucher(supabase, 'company-1', { requestId: REQUEST_ID, journalEntryId: 'je-skv', amount: 3000 }),
+    ).toEqual({ ok: false, kind: 'code', code: 'ROT_RUT_SETTLE_INVALID_STATE' })
+    expect(findCall('rot_rut_payout_requests', 'update')).toBeUndefined()
+  })
+
   it('a failed settle write names the begäran as it was read, so a caller can put it back', async () => {
     const timeout = { code: '57014', message: 'canceling statement due to statement timeout' }
     enqueue({ data: makeRequestRow() })
