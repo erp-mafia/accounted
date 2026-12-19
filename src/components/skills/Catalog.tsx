@@ -24,6 +24,7 @@ import { Button } from '@/components/ui/button'
 import { SegmentedControl } from '@/components/ui/segmented-control'
 import { ToolbarSearch, TOOLBAR_SEARCH_END_CLASS } from '@/components/ui/toolbar-search'
 import { LIST_BLEED_CLASS, TD_CLASS, TH_CLASS } from '@/components/ui/dry-table'
+import { pressRowLink } from '@/components/ui/row-press'
 import { useBranding } from '@/lib/branding/brand-context'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { ItemSymbol } from './ItemSymbol'
@@ -386,10 +387,10 @@ function CatalogList({ kind, items }: { kind: ItemKind; items: Item[] }) {
         </thead>
         <tbody className="stagger-enter">
           {items.map((item) => (
-            <tr key={item.key} className="group relative hover:bg-secondary/35">
+            <tr key={item.key} className="group cursor-pointer hover:bg-secondary/35" onClick={pressRowLink}>
               <td className={cn(TD_CLASS, 'truncate py-0 align-middle')}>
-                {/* The link covers the row, so a click anywhere on it opens the item. */}
-                <Link href={item.href} className="font-medium text-strong after:absolute after:inset-0 focus-visible:outline-none focus-visible:after:rounded-md focus-visible:after:ring-2 focus-visible:after:ring-ring/70" data-ph-mask={item.source === 'own' ? '' : undefined}>{item.title}</Link>
+                {/* A press anywhere on the row presses the link (pressRowLink). */}
+                <Link href={item.href} className="rounded-sm font-medium text-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/70" data-row-link="" data-ph-mask={item.source === 'own' ? '' : undefined}>{item.title}</Link>
                 {item.desc && <span className="text-muted-foreground" data-ph-mask={item.source === 'own' ? '' : undefined}> · {item.desc}</span>}
               </td>
               <td className={cn(TD_CLASS, 'hidden truncate py-0 align-middle text-muted-foreground md:table-cell')}>
