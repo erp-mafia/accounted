@@ -116,3 +116,32 @@ export function classifyExtractionError(
   if (opts.deadlineReached) return 'provider_unavailable'
   return looksUnavailable(err, 0) ? 'provider_unavailable' : 'error'
 }
+
+// A request the provider will not take for this input: 400 (Anthropic's
+// "Could not process image"), 413 too large, 415 unsupported media, 422.
+const INPUT_REFUSAL_STATUSES = new Set([400, 413, 415, 422])
+
+// 400s about the deployment, not the input: an empty Anthropic credit
+// balance, a Bedrock model id that does not exist. Every input fails the same
+// way until someone fixes the account, so they say nothing about the file.
+const DEPLOYMENT_REFUSAL = /credit balance|model identifier is invalid/i
+
+function looksRefused(err: unknown, depth: number): boolean {
+  if (depth > 4 || !isRecord(err)) return false
+  // A status is decisive, as in looksUnavailable: a 408, 429 or 5xx is never a refusal.
+  const status = statusOf(err)
+  if (status != null) return INPUT_REFUSAL_STATUSES.has(status) && !(typeof err.message === 'string' && DEPLOYMENT_REFUSAL.test(err.message))
+  if ('lastError' in err && looksRefused(err.lastError, depth + 1)) return true
+  return looksRefused(err.cause, depth + 1)
+}
+
+/**
+ * True when the provider refused this input for good: the same file gets the
+ * same refusal on every attempt, so trying again only spends a call (seen
+ * 2026-12-18: a PNG answered "400 Could not process image" five times).
+ * Throttling, timeouts and every 5xx are never a refusal: those are
+ * classifyExtractionError's 'provider_unavailable'.
+ */
+export function isInputRefusal(err: unknown): boolean {
+  return looksRefused(err, 0)
+}
