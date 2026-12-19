@@ -245,6 +245,7 @@ describe('bookDividend', () => {
       chain.some((c) => c.method === 'update') ? { data: [{ id: DIVIDEND }] } : { data: decidedRow() },
     )
     mock.setTable('dividend_distributions', { data: [] })
+    mock.setTable('rpc:claim_dividend_booking', { data: true })
   })
 
   it('posts D 2098 / K 2898 on the decision day through the port, freezes the split and marks it booked', async () => {
@@ -257,12 +258,23 @@ describe('bookDividend', () => {
       ['2898', 0, 100_000],
     ])
     expect(linesBalance(call.input.lines)).toBe(true)
-    // Claimed before posting, the verifikat id written after.
-    expect(mock.payloads('dividends', 'update')).toEqual([
-      { status: 'booked', source_account: '2098', total_amount: 100_000, prudence_confirmed: true, equity_check: expect.objectContaining({ exceeds: false }) },
-      { decision_entry_id: 'je-1' },
+    // Claimed before posting, with the split in the same call; the verifikat id written after.
+    expect(mock.payloads('rpc:claim_dividend_booking', 'rpc')).toEqual([
+      {
+        p_company_id: COMPANY,
+        p_dividend_id: DIVIDEND,
+        p_source_account: '2098',
+        p_total_amount: 100_000,
+        p_prudence_confirmed: true,
+        p_equity_check: expect.objectContaining({ exceeds: false }),
+        p_distributions: [
+          { party_id: ANNA, share_count: 600, amount: 60_000, by_class: [{ share_class_id: CLASS_A, code: 'A', shares: 600 }] },
+          { party_id: BO, share_count: 400, amount: 40_000, by_class: [{ share_class_id: CLASS_A, code: 'A', shares: 400 }] },
+        ],
+      },
     ])
-    expect(mock.payloads('dividend_distributions', 'insert')).toHaveLength(2)
+    expect(mock.payloads('dividends', 'update')).toEqual([{ decision_entry_id: 'je-1' }])
+    expect(mock.calls.filter((c) => c.table === 'dividend_distributions' && (c.method === 'insert' || c.method === 'delete'))).toEqual([])
     // Open also when somebody closed it before: the KU31 filed then did not have this dividend.
     expect(vi.mocked(syncKu31Deadline).mock.calls).toEqual([[ctx, 2026, Infinity]])
   })
@@ -278,7 +290,7 @@ describe('bookDividend', () => {
     const outcome = await bookDividend(ctx, { dividend_id: DIVIDEND }, { dryRun: false })
     expect(outcome).toMatchObject({ ok: false, code: 'DIVIDEND_EXCEEDS_FREE_EQUITY', details: { available: 99_999.99 } })
     expect(postingPort.postJournalEntry).not.toHaveBeenCalled()
-    expect(mock.payloads('dividends', 'update')).toEqual([])
+    expect(mock.findCall('rpc:claim_dividend_booking', 'rpc')).toBeUndefined()
   })
 
   it('refuses to book with no balance sheet before the decision instead of booking on a warning', async () => {
@@ -292,16 +304,21 @@ describe('bookDividend', () => {
     const locked = Object.assign(new Error('Perioden är låst'), { code: 'PERIOD_LOCKED' })
     vi.mocked(postingPort.postJournalEntry).mockRejectedValue(locked)
     await expect(bookDividend(ctx, { dividend_id: DIVIDEND }, { dryRun: false })).rejects.toBe(locked)
-    const updates = mock.payloads('dividends', 'update')
-    expect(updates).toHaveLength(2)
-    expect(updates[1]).toEqual({ status: 'decided' })
-    expect(updates.some((u) => (u as Record<string, unknown>).decision_entry_id)).toBe(false)
+    expect(mock.payloads('rpc:claim_dividend_booking', 'rpc')).toHaveLength(1)
+    expect(mock.payloads('dividends', 'update')).toEqual([{ status: 'decided' }])
   })
 
   it('posts nothing when another approval claimed the dividend first', async () => {
-    mock.setTable('dividends', (chain) => (chain.some((c) => c.method === 'update') ? { data: [] } : { data: decidedRow() }))
+    mock.setTable('rpc:claim_dividend_booking', { data: false })
     expect(await bookDividend(ctx, { dividend_id: DIVIDEND }, { dryRun: false })).toMatchObject({ ok: false, code: 'DIVIDEND_STATUS_INVALID' })
     expect(postingPort.postJournalEntry).not.toHaveBeenCalled()
+  })
+
+  it('posts nothing when the claim fails', async () => {
+    mock.setTable('rpc:claim_dividend_booking', { error: { message: 'canceling statement due to lock timeout' } })
+    await expect(bookDividend(ctx, { dividend_id: DIVIDEND }, { dryRun: false })).rejects.toThrow('claim_dividend_booking failed: canceling statement due to lock timeout')
+    expect(postingPort.postJournalEntry).not.toHaveBeenCalled()
+    expect(mock.payloads('dividends', 'update')).toEqual([])
   })
 
   it('refuses when no open fiscal year holds the decision day', async () => {

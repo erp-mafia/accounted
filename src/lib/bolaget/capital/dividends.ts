@@ -347,9 +347,8 @@ function equitySummary(check: FreeEquityCheck) {
   }
 }
 
-async function replaceDistributions(ctx: OperationContext, dividendId: string, rows: readonly DistributionRecord[]): Promise<void> {
-  const { error: deleteError } = await ctx.supabase.from('dividend_distributions').delete().eq('company_id', ctx.companyId).eq('dividend_id', dividendId)
-  if (deleteError) throw new Error(`dividend_distributions delete failed: ${deleteError.message}`)
+/** The split of a dividend just recorded. Booking replaces it in the same transaction as it claims the dividend (claim_dividend_booking). */
+async function insertDistributions(ctx: OperationContext, dividendId: string, rows: readonly DistributionRecord[]): Promise<void> {
   // One insert per holder, as a literal row the schema guard can check (a company has few holders).
   for (const r of rows) {
     const { error } = await ctx.supabase.from('dividend_distributions').insert({
@@ -505,7 +504,7 @@ export async function createDividend(ctx: OperationContext, input: DividendInput
     .single()
   if (error) throw new Error(`dividends insert failed: ${error.message}`)
   const dividendId = (data as { id: string }).id
-  await replaceDistributions(ctx, dividendId, split.rows)
+  await insertDistributions(ctx, dividendId, split.rows)
 
   if (input.decided_by === 'extra_stamma') {
     await upsertCapitalDeadline(ctx, {
@@ -625,17 +624,19 @@ export async function bookDividend(ctx: OperationContext, input: BookDividendInp
     }
   }
 
-  // The split as booked: refreshed from the register while the dividend is still decided.
-  await replaceDistributions(ctx, dividend.id, rows)
-  // Claim the step before posting, so two approvals racing each other cannot both post.
-  const booking = await ctx.supabase
-    .from('dividends')
-    .update({ status: 'booked', source_account: source, total_amount: total, prudence_confirmed: prudence, equity_check: equitySummary(check) })
-    .eq('company_id', ctx.companyId)
-    .eq('id', dividend.id)
-    .eq('status', 'decided')
-    .select('id')
-  if (!claimed(booking)) return { ok: false, code: 'DIVIDEND_STATUS_INVALID' }
+  // Claim the step before posting, with the split as booked in the same transaction: of two
+  // approvals racing each other one posts, and the other leaves the dividend as it is.
+  const booking = await ctx.supabase.rpc('claim_dividend_booking', {
+    p_company_id: ctx.companyId,
+    p_dividend_id: dividend.id,
+    p_source_account: source,
+    p_total_amount: total,
+    p_prudence_confirmed: prudence,
+    p_equity_check: equitySummary(check),
+    p_distributions: rows.map((r) => ({ party_id: r.party_id, share_count: r.share_count, amount: r.amount, by_class: r.by_class })),
+  })
+  if (booking.error) throw new Error(`claim_dividend_booking failed: ${booking.error.message}`)
+  if (booking.data !== true) return { ok: false, code: 'DIVIDEND_STATUS_INVALID' }
   let entry: { id: string }
   try {
     entry = await postCapitalEntry({
@@ -2088,7 +2089,7 @@ export async function recordLedgerDividend(
   if (error) throw new Error(`dividends insert failed: ${error.message}`)
   const dividendId = (data as { id: string }).id
   const rows = input.recipients.map((r, i) => ({ party_id: partyIds[i]!, share_count: r.share_count ?? 0, amount: roundOre(r.amount), by_class: [] }))
-  await replaceDistributions(ctx, dividendId, rows)
+  await insertDistributions(ctx, dividendId, rows)
   const { error: paidError } = await ctx.supabase
     .from('dividends')
     .update({ status: 'paid', paid_on: input.paid_on })
