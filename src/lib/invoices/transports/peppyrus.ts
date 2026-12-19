@@ -175,7 +175,11 @@ export function peppyrusXmlToUblJson(xml: string): Record<string, unknown> {
   try {
     const parsed: unknown = ublXmlParser.parse(xml)
     return isRecord(parsed) ? parsed : {}
-  } catch {
+  } catch (error) {
+    log.warn('Peppyrus received XML could not be parsed as UBL', {
+      error: error instanceof Error ? error.message : String(error),
+      bytes: xml.length,
+    })
     return {}
   }
 }
