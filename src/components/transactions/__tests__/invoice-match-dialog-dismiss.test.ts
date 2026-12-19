@@ -27,6 +27,11 @@ describe('InvoiceMatchDialog: a wrong supplier invoice suggestion', () => {
     expect(PAGE).toContain('potential_supplier_invoice_id: null, potential_supplier_invoice: undefined')
   })
 
+  it('drops the read Att bokföra holds, which would still offer the pair with a one-press confirm', () => {
+    const handler = PAGE.slice(PAGE.indexOf('async function handleDismissSupplierSuggestion()'))
+    expect(handler.slice(0, handler.indexOf('setTransactions('))).toContain('forgetToBookRows()')
+  })
+
   it('says it is dismissed only when it was, and keeps the dialog open until the answer', () => {
     expect(PAGE).toMatch(/cleared === false\) \{[^}]*t\('suggestion_dismiss_changed'\)[^}]*\}\)[^}]*refreshTransactions\(\)\s*return\s*\}\s*toast\(\{ title: t\('suggestion_dismissed_title'\)/)
     expect(PAGE).toContain('if (isDismissingSuggestion) return')

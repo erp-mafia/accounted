@@ -31,7 +31,7 @@
 import { readRejectedSupplierInvoices } from '@/lib/reconciliation/rejected-pairs'
 import type { IngestMatcher } from '@/lib/transactions/ingest-matcher'
 import { isSupplierPaymentAutoBookEnabled } from '@/lib/env/supplier-payment-auto-book-switch'
-import { findSupplierInvoiceMatch } from './supplier-invoice-matching'
+import { findSupplierInvoiceMatch, paysByReference } from './supplier-invoice-matching'
 import { autoBookSupplierPayment, supplierInvoiceNamedExactly } from './supplier-payment-auto-book'
 
 export const supplierInvoiceIngestMatcher: IngestMatcher = {
@@ -57,9 +57,12 @@ export const supplierInvoiceIngestMatcher: IngestMatcher = {
     // is left on it: booked, where the company is switched on and the
     // booking takes it.
     if (match.matchMethod === 'payment_reference' && isSupplierPaymentAutoBookEnabled(batch.companyId)) {
-      // Over every open invoice, the ones turned down for the row too: an OCR
-      // number two of them carry never books the one that is left.
-      const exact = supplierInvoiceNamedExactly(tx, batch.pools.supplierInvoices)
+      // An OCR number that an invoice turned down for the row carries too, in
+      // any spelling (paysByReference), never books the one that is left.
+      const sharedWithTurnedDown = batch.pools.supplierInvoices.some(
+        (inv) => turnedDown?.has(inv.id) && paysByReference(tx.reference, inv),
+      )
+      const exact = sharedWithTurnedDown ? null : supplierInvoiceNamedExactly(tx, batch.pools.supplierInvoices)
       if (exact && exact.id === invoiceId) {
         const booked = await autoBookSupplierPayment(
           { supabase: batch.supabase, companyId: batch.companyId, userId: batch.userId, log: batch.log },

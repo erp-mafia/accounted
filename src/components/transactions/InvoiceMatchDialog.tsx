@@ -701,7 +701,7 @@ export default function InvoiceMatchDialog({
                     <Button
                       variant="outline"
                       onClick={() => handleConfirm({ storno_existing: true })}
-                      disabled={isConfirming || bankPayments.pending || !editor.validation.isValid}
+                      disabled={isConfirming || isDismissing || bankPayments.pending || !editor.validation.isValid}
                     >
                       {t('already_booked_storno_and_match', { label: alreadyBooked.voucher })}
                     </Button>
@@ -784,7 +784,7 @@ export default function InvoiceMatchDialog({
                     <Button
                       variant="outline"
                       onClick={() => onLinkToExisting(candidate.journal_entry_id)}
-                      disabled={isConfirming}
+                      disabled={isConfirming || isDismissing}
                     >
                       {t('link_to_existing', { label: candidate.voucher_label })}
                     </Button>
@@ -796,7 +796,7 @@ export default function InvoiceMatchDialog({
                           expected_journal_entry_id: candidate.journal_entry_id,
                         })
                       }
-                      disabled={isConfirming}
+                      disabled={isConfirming || isDismissing}
                     >
                       {t('create_new_anyway')}
                     </Button>

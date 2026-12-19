@@ -39,6 +39,7 @@ function signIn(
         { id: TX_OTHER_COMPANY, company_id: 'company-2', potential_supplier_invoice_id: SUGGESTED },
       ],
       payment_match_log: [],
+      bank_transaction_parts: [{ id: 'part-1', company_id: 'company-1', transaction_id: TX, suggested_supplier_invoice_id: suggestion }],
     },
     writes,
     {
@@ -116,7 +117,18 @@ describe('POST /api/transactions/[id]/dismiss-supplier-suggestion', () => {
           previous_state: { potential_supplier_invoice_id: SUGGESTED },
         }),
       },
+      {
+        table: 'bank_transaction_parts',
+        method: 'update',
+        row: { suggested_supplier_invoice_id: null, suggestion_reason: null },
+      },
       { table: 'transactions', method: 'update', row: { potential_supplier_invoice_id: null } },
+    ])
+    // Only the part that suggests this invoice, on this row of this company.
+    expect(findCalls('bank_transaction_parts', 'eq')).toEqual([
+      ['company_id', 'company-1'],
+      ['transaction_id', TX],
+      ['suggested_supplier_invoice_id', SUGGESTED],
     ])
   })
 

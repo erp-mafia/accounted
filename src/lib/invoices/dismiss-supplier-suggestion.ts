@@ -10,12 +10,14 @@ export type DismissSupplierSuggestionOutcome =
 /**
  * A person says the suggested supplier invoice is not what this bank row
  * paid. Records the pair and clears the suggestion
- * (potential_supplier_invoice_id). Whatever writes that column, or books the
- * row against the invoice without a person, reads the pair back
- * (readRejectedSupplierInvoices, lib/reconciliation/rejected-pairs.ts), so the
- * same invoice is not suggested for the row again. Books nothing and links
- * nothing: the row stays open, the invoice stays unpaid, and the person can
- * still match the two by hand.
+ * (potential_supplier_invoice_id, and the same invoice on a part of the row's
+ * Bankgirot split). Whatever writes a suggestion, or books the row against the
+ * invoice without a person, reads the pair back (readRejectedSupplierInvoices,
+ * lib/reconciliation/rejected-pairs.ts), so the same invoice is not suggested
+ * for the row again. One thing outweighs the answer: a payment order's own
+ * end-to-end id on the debit, where the bank itself names the payment
+ * (settleOrderWithDebit). Books nothing and links nothing: the row stays open,
+ * the invoice stays unpaid, and the person can still match the two by hand.
  *
  * Clears only the suggestion the person saw: when the row points at another
  * invoice by now, or at none, that stands. Recorded before it is cleared: a
@@ -47,6 +49,15 @@ export async function dismissSupplierInvoiceSuggestion(
     previousState: { potential_supplier_invoice_id: supplierInvoiceId },
   })
   if (!recorded) throw new Error('the dismissed supplier invoice suggestion could not be recorded')
+
+  // A part of the row's split can carry the same suggestion.
+  const { error: partsError } = await supabase
+    .from('bank_transaction_parts')
+    .update({ suggested_supplier_invoice_id: null, suggestion_reason: null })
+    .eq('company_id', companyId)
+    .eq('transaction_id', transactionId)
+    .eq('suggested_supplier_invoice_id', supplierInvoiceId)
+  if (partsError) throw dbError(partsError, null)
 
   const { data: cleared, error } = await supabase
     .from('transactions')

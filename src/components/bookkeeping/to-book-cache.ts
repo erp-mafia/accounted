@@ -19,7 +19,8 @@ export function isToBookCacheKey(key: unknown): boolean {
  * rows as they are now. Bankrader books, matches and ignores bank rows
  * without that read, so each of its doors into the booking screen drops it
  * first: the screen then steps through the rows open now, never the ones
- * that were open when Att bokföra was last read.
+ * that were open when Att bokföra was last read. A dismissed supplier invoice
+ * suggestion drops it too: the cached read would still offer the pair.
  *
  * With SWR's default revalidate the drop also clears the markers of a read
  * still running or just finished. Kept, they would make the next screen skip

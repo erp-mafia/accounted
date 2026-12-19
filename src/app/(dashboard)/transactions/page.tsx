@@ -3396,6 +3396,8 @@ export default function TransactionsPage() {
         })
         return
       }
+      // Att bokföra's cached read still offers the pair, with a one-press confirm.
+      forgetToBookRows()
       setTransactions((prev) =>
         prev.map((row) =>
           row.id === tx.id && row.potential_supplier_invoice_id === supplierInvoiceId
