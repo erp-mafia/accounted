@@ -14,16 +14,15 @@ vi.mock('@/lib/company/context', () => ({ getActiveCompanyId: vi.fn(async () => 
 vi.mock('@/lib/auth/require-write', () => ({ requireWritePermission: vi.fn(async () => ({ ok: true })) }))
 vi.mock('@/lib/bolaget/gate', () => ({ bolagetGate: vi.fn(async () => null) }))
 vi.mock('@/lib/bolaget/capital/deadlines', () => ({
-  syncKu31Deadline: vi.fn(),
+  syncKu31Deadline: vi.fn(async () => true),
   upsertCapitalDeadline: vi.fn(),
   completeCapitalDeadlines: vi.fn(),
   dropEmptyKu31Deadline: vi.fn(),
-  reopenKu31Deadline: vi.fn(),
   ku31DeadlineKey: (year: number) => `bolaget:ku31:${year}`,
 }))
 
 import { requireAuth } from '@/lib/auth/require-auth'
-import { completeCapitalDeadlines, dropEmptyKu31Deadline, reopenKu31Deadline, syncKu31Deadline } from '@/lib/bolaget/capital/deadlines'
+import { completeCapitalDeadlines, dropEmptyKu31Deadline, syncKu31Deadline } from '@/lib/bolaget/capital/deadlines'
 import { POST } from '../route'
 
 const PAYOUT = '11111111-1111-4111-8111-111111111111'
@@ -123,21 +122,16 @@ describe('POST /api/bolaget/capital/dividends/ledger', () => {
       expect(completeCapitalDeadlines).not.toHaveBeenCalled()
     })
 
-    it('has that reminder marked done when its KU31 was filed already', async () => {
+    it('has that reminder marked done when a KU31 has it already', async () => {
       expect((await post({ ...in2024, ku31_already_filed: true })).status).toBe(201)
       expect(vi.mocked(completeCapitalDeadlines).mock.calls.map((c) => c[1])).toEqual(['bolaget:ku31:2024'])
-      expect(reopenKu31Deadline).not.toHaveBeenCalled()
+      // One somebody closed stays closed.
+      expect(vi.mocked(syncKu31Deadline).mock.calls.map((c) => c[2])).toEqual([0])
     })
 
-    it('has it put back when its KU31 was not filed and an earlier answer closed it', async () => {
-      expect((await post({ ...in2024, ku31_already_filed: false })).status).toBe(201)
-      expect(vi.mocked(reopenKu31Deadline).mock.calls.map((c) => c[1])).toEqual([2024])
-      expect(completeCapitalDeadlines).not.toHaveBeenCalled()
-    })
-
-    it('has it left as it is when nobody was asked', async () => {
-      expect((await post({ ...in2024, ku31_already_filed: null })).status).toBe(201)
-      expect(reopenKu31Deadline).not.toHaveBeenCalled()
+    it.each([{ answer: false }, { answer: null }])('has it open, also when somebody closed it, when the answer is $answer', async ({ answer }) => {
+      expect((await post({ ...in2024, ku31_already_filed: answer })).status).toBe(201)
+      expect(vi.mocked(syncKu31Deadline).mock.calls.map((c) => c.slice(1))).toEqual([[2024, Infinity]])
       expect(completeCapitalDeadlines).not.toHaveBeenCalled()
     })
 

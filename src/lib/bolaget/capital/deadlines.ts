@@ -43,23 +43,57 @@ import { KU31_INCOME_YEAR } from './ku31-xml'
 
 export type CapitalDeadlineDraft = SystemDeadlineDraft
 
-export async function upsertCapitalDeadline(ctx: OperationContext, draft: CapitalDeadlineDraft): Promise<void> {
+/** When a reminder was closed, in ms: the later of its tick and its removal, 0 for a tick without a time. */
+function closedAt(row: { completed_at: string | null; dismissed_at: string | null }): number {
+  return Math.max(Date.parse(row.completed_at ?? '') || 0, Date.parse(row.dismissed_at ?? '') || 0)
+}
+
+/**
+ * The event's reminder, raised or kept in step. One a person completed or
+ * dismissed stands, but for one closed before `reopenIfClosedBefore` (ms):
+ * that one is opened again. False after a failed read or write, which is
+ * logged.
+ */
+export async function upsertCapitalDeadline(ctx: OperationContext, draft: CapitalDeadlineDraft, reopenIfClosedBefore = 0): Promise<boolean> {
   try {
     const service = createServiceClient()
     const { data, error } = await service
       .from('deadlines')
-      .select('id, due_date, title, is_completed, dismissed_at, status')
+      .select('id, due_date, title, is_completed, completed_at, dismissed_at, status')
       .eq('company_id', ctx.companyId)
       .eq('source_key', draft.sourceKey)
       .maybeSingle()
     if (error) throw new Error(error.message)
-    await writeSystemDeadline(service, ctx.companyId, draft, data as SystemDeadlineRow | null, todayIsoStockholm(), new Date().toISOString())
+    const row = data as (SystemDeadlineRow & { completed_at: string | null }) | null
+    const today = todayIsoStockholm()
+    const now = new Date().toISOString()
+    if (row && (row.is_completed || row.dismissed_at) && closedAt(row) < reopenIfClosedBefore) {
+      const { error: reopenError } = await service
+        .from('deadlines')
+        .update({
+          title: draft.title,
+          due_date: draft.dueOn,
+          notes: draft.notes,
+          is_completed: false,
+          completed_at: null,
+          dismissed_at: null,
+          status: initialDeadlineStatus(draft.dueOn, today),
+          status_changed_at: now,
+        })
+        .eq('company_id', ctx.companyId)
+        .eq('id', row.id)
+      if (reopenError) throw new Error(reopenError.message)
+    } else {
+      await writeSystemDeadline(service, ctx.companyId, draft, row, today, now)
+    }
+    return true
   } catch (error) {
     ctx.log.warn('[bolaget] capital deadline write failed', {
       companyId: ctx.companyId,
       sourceKey: draft.sourceKey,
       error: error instanceof Error ? error.message : String(error),
     })
+    return false
   }
 }
 
@@ -87,8 +121,9 @@ export function ku31DeadlineKey(year: number): string {
 }
 
 /**
- * The KU31 reminder for an inkomstår in which a dividend could be drawn (its payment_date): 31 January
- * the year after (SFL 24:1), moved to the next banking day like the
+ * The KU31 reminder for an inkomstår in which a dividend could be drawn, or
+ * was paid out with nobody having said when it was decided: 31 January the
+ * year after (SFL 24:1), moved to the next banking day like the
  * kontrolluppgifter row (getKontrolluppgifterLastDay).
  */
 export function ku31DeadlineDraft(year: number): CapitalDeadlineDraft {
@@ -100,21 +135,27 @@ export function ku31DeadlineDraft(year: number): CapitalDeadlineDraft {
     dueOn,
     priority: 'important',
     notes:
-      `En utdelning har betalningsdag under ${year}, det år den kunde lyftas. Kontrolluppgift KU31 för varje fysisk person och dödsbo som fått utdelning ` +
+      `Utdelning har betalats ut eller kunnat lyftas under ${year}. Kontrolluppgift KU31 för varje fysisk person och dödsbo som fått utdelning ` +
       `ska lämnas till Skatteverket senast den ${dueDay} ${swedishMonthName(dueMonth)} ${dueYear} (24 kap. 1 § skatteförfarandelagen` +
       (dueDay === 31 ? '). ' : '; den 31 januari infaller på en helg, så sista dagen är nästa vardag enligt lagen (1930:173) om beräkning av lagstadgad tid). ') +
       // The file exists for one inkomstår only (buildKu31Xml); a dividend recorded late has an earlier one.
       (year === KU31_INCOME_YEAR
         ? 'Filen skapas under Företaget, Kapital, och lämnas i Skatteverkets e-tjänst Lämna kontrolluppgifter.'
-        : 'Den lämnas i Skatteverkets e-tjänst Lämna kontrolluppgifter.'),
+        : 'Den lämnas i Skatteverkets e-tjänst Lämna kontrolluppgifter.') +
+      ' Beslutades utdelningen ett tidigare år hör den normalt till KU31 för det året: ange beslutsdagen under Företaget, Kapital.',
   }
 }
 
 /**
  * The KU31 reminder for a dividend in the register. Left to the existing
  * kontrolluppgifter deadline when the company has turned it on.
+ *
+ * A reminder somebody completed or dismissed answers for the dividends the
+ * register had then. `dividendSince` (ms) is when it got this one, Infinity
+ * for one it gets now: a reminder closed before that is opened again. False
+ * when the reminder could not be written.
  */
-export async function syncKu31Deadline(ctx: OperationContext, year: number): Promise<void> {
+export async function syncKu31Deadline(ctx: OperationContext, year: number, dividendSince = 0): Promise<boolean> {
   const { data, error } = await ctx.supabase
     .from('company_settings')
     .select('kontrolluppgifter_enabled')
@@ -124,86 +165,46 @@ export async function syncKu31Deadline(ctx: OperationContext, year: number): Pro
   // the reminder is written, as when the setting is off (a second reminder
   // beside the kontrolluppgifter one is better than none).
   if (error) ctx.log.warn('KU31 reminder: kontrolluppgifter setting unread, the reminder is written', { message: error.message })
-  if (!error && (data as { kontrolluppgifter_enabled: boolean | null } | null)?.kontrolluppgifter_enabled) return
-  await upsertCapitalDeadline(ctx, ku31DeadlineDraft(year))
+  if (!error && (data as { kontrolluppgifter_enabled: boolean | null } | null)?.kontrolluppgifter_enabled) return true
+  return upsertCapitalDeadline(ctx, ku31DeadlineDraft(year), dividendSince)
 }
 
 /**
  * Remove an inkomstår's open KU31 reminder when its KU31 has no dividend
- * (ku31YearHasDividend): the payout that raised it pays a dividend that
- * could be drawn an earlier year, or the dividend was cancelled. Removed, not
- * completed, so a dividend the year gets later raises it again
- * (syncKu31Deadline, raiseLedgerKu31Deadlines): a completed row is never
- * reopened (writeSystemDeadline). Left as it is when a KU31 file was ever
- * made for the year, since the next file may owe Skatteverket a borttag of
- * what it carried (ku-file-identifiers.ts), and when a person completed or
- * dismissed it or is working on it. Whether it removed one; throws on a
- * failed read or write.
+ * (ku31YearHasDividend). Only a person's own step calls it: one that says a
+ * payout belongs to an earlier year, or that cancels a dividend. The daily job
+ * never removes a reminder.
+ *
+ * Removed, not completed, so a dividend the year gets later raises it again
+ * (syncKu31Deadline, raiseLedgerKu31Deadlines). Left as it is when a KU31 file
+ * was ever made for the year, since the next file may owe Skatteverket a
+ * borttag of what it carried (ku-file-identifiers.ts), and when a person
+ * completed or dismissed it or is working on it. A failure is logged.
  */
-export async function removeEmptyKu31Deadline(service: SupabaseClient, companyId: string, year: number): Promise<boolean> {
-  if (await ku31YearHasDividend(service, companyId, year)) return false
-  const { data, error } = await service
-    .from('ku31_filings')
-    .select('last_generated_at')
-    .eq('company_id', companyId)
-    .eq('income_year', year)
-    .maybeSingle()
-  if (error) throw new Error(`ku31_filings read failed: ${error.message}`)
-  if ((data as { last_generated_at: string | null } | null)?.last_generated_at) return false
-  const { data: gone, error: deleteError } = await service
-    .from('deadlines')
-    .delete()
-    .eq('company_id', companyId)
-    .eq('source_key', ku31DeadlineKey(year))
-    .eq('is_completed', false)
-    .is('dismissed_at', null)
-    .in('status', [...DATED_DEADLINE_STATUSES])
-    .select('id')
-  if (deleteError) throw new Error(`deadline delete failed: ${deleteError.message}`)
-  if ((gone ?? []).length === 0) return false
-  // A dividend booked between the check and the delete found its reminder in place and raised none: put it back.
-  if (!(await ku31YearHasDividend(service, companyId, year))) return true
-  await writeSystemDeadline(service, companyId, ku31DeadlineDraft(year), null, todayIsoStockholm(), new Date().toISOString())
-  return false
-}
-
-/**
- * Put back an inkomstår's KU31 reminder that was closed because a person
- * answered that its KU31 was filed already (completeCapitalDeadlines, the
- * only writer of 'confirmed' on these rows), when they answer that it is not:
- * another dividend of the year, or the first answer taken back. One ticked
- * off under Deadlines keeps its own status (lib/deadlines/completion.ts) and
- * stands, as does one dismissed.
- */
-export async function reopenKu31Deadline(ctx: OperationContext, year: number): Promise<void> {
-  try {
-    const { error } = await createServiceClient()
-      .from('deadlines')
-      .update({
-        is_completed: false,
-        completed_at: null,
-        status: initialDeadlineStatus(ku31DeadlineDraft(year).dueOn, todayIsoStockholm()),
-        status_changed_at: new Date().toISOString(),
-      })
-      .eq('company_id', ctx.companyId)
-      .eq('source_key', ku31DeadlineKey(year))
-      .eq('is_completed', true)
-      .eq('status', 'confirmed')
-      .is('dismissed_at', null)
-    if (error) throw new Error(error.message)
-  } catch (error) {
-    ctx.log.warn('[bolaget] KU31 reminder not put back', {
-      companyId: ctx.companyId,
-      year,
-      error: error instanceof Error ? error.message : String(error),
-    })
-  }
-}
-
-/** removeEmptyKu31Deadline from an operation: a failure is logged and the reminder left as it is. */
 export async function dropEmptyKu31Deadline(ctx: OperationContext, year: number): Promise<void> {
   try {
-    await removeEmptyKu31Deadline(createServiceClient(), ctx.companyId, year)
+    const service = createServiceClient()
+    if (await ku31YearHasDividend(service, ctx.companyId, year)) return
+    const { data, error } = await service
+      .from('ku31_filings')
+      .select('last_generated_at')
+      .eq('company_id', ctx.companyId)
+      .eq('income_year', year)
+      .maybeSingle()
+    if (error) throw new Error(`ku31_filings read failed: ${error.message}`)
+    if ((data as { last_generated_at: string | null } | null)?.last_generated_at) return
+    const { data: gone, error: deleteError } = await service
+      .from('deadlines')
+      .delete()
+      .eq('company_id', ctx.companyId)
+      .eq('source_key', ku31DeadlineKey(year))
+      .eq('is_completed', false)
+      .is('dismissed_at', null)
+      .in('status', [...DATED_DEADLINE_STATUSES])
+      .select('id')
+    if (deleteError) throw new Error(`deadline delete failed: ${deleteError.message}`)
+    // A dividend booked between the check and the delete found its reminder in place and raised none: put it back.
+    if ((gone ?? []).length > 0 && (await ku31YearHasDividend(service, ctx.companyId, year))) await upsertCapitalDeadline(ctx, ku31DeadlineDraft(year))
   } catch (error) {
     ctx.log.warn('[bolaget] empty KU31 reminder check failed', {
       companyId: ctx.companyId,
@@ -231,15 +232,22 @@ async function readIn<T>(
 }
 
 /**
- * Of these companies, the ones with any dividend in the register. Only it can
- * say that a payout belongs to another year's KU31, so only their year is
- * looked into: the others keep the reminder the ledger gave them, and the
- * daily run stays one read per slice of companies, not several per company.
+ * Of these companies, the ones whose register has a dividend of an inkomstår
+ * before `year` that names its payout. Only such a one can account for a
+ * payout of `year` (dividendsOfOtherYears), so only their books are read:
+ * for every other company the daily run stays one read per slice.
  */
-async function companiesWithRegisterDividends(service: SupabaseClient, companyIds: readonly string[]): Promise<Set<string>> {
+async function companiesWithEarlierDividendsPaid(service: SupabaseClient, companyIds: readonly string[], year: number): Promise<Set<string>> {
   const { data, error } = await readInSlices<{ company_id: string }>(companyIds, async (slice) => ({
     data: await fetchAllRows<{ company_id: string }>(({ from, to }) =>
-      service.from('dividends').select('company_id').in('company_id', slice).order('id').range(from, to),
+      service
+        .from('dividends')
+        .select('company_id')
+        .in('company_id', slice)
+        .lt('payment_date', `${year}-01-01`)
+        .not('payout_entry_id', 'is', null)
+        .order('id')
+        .range(from, to),
     ),
     error: null,
   }))
@@ -253,56 +261,46 @@ async function companiesWithRegisterDividends(service: SupabaseClient, companyId
  * that is not a storno (companies_with_dividend_payouts), in the register or
  * not yet. The daily deadline run calls it, so a dividend paid before the
  * aktiebok existed gets the reminder too. Inserted where the company has
- * none for the year, unless the register has every payout of the year in an
- * earlier one and the year decides none of its own (ku31YearHasDividend): a
- * dividend paid out late raises none.
- * One that exists, open, completed or dismissed, is not inserted again. Left
- * out: a company with the kontrolluppgifter deadline turned on (as in
- * syncKu31Deadline), an archived one, and one outside the Bolaget rollout or
- * of a legal form without an aktiebok.
+ * none for the year; one that exists, open, completed or dismissed, is not
+ * inserted again. Left out: a company whose payouts of the year all belong to
+ * dividends of earlier years (ku31YearHasDividend), one with the
+ * kontrolluppgifter deadline turned on (as in syncKu31Deadline), an archived
+ * one, and one outside the Bolaget rollout or of a legal form without an
+ * aktiebok.
  *
- * First every open reminder the register leaves without a dividend is
- * removed (removeEmptyKu31Deadline: one raised for a late payout before
- * this rule, or for a dividend since cancelled), and every other one is
- * kept in step with the draft (its date moved to the banking day, say)
- * through writeSystemDeadline, whether the ledger pays yet or not: a
- * dividend booked in the register raises its reminder before the payout
- * (syncKu31Deadline), so the payout list does not hold it. A completed or
- * dismissed one is left as it is, and so is one outside the Bolaget
- * rollout. A failed read or write is counted and the run goes on.
+ * First every open reminder of the year is kept in step with the draft
+ * (its date moved to the banking day, say) through writeSystemDeadline,
+ * whether the ledger pays yet or not: a dividend booked in the register
+ * raises its reminder before the payout (syncKu31Deadline), so the payout
+ * list does not hold it. A completed or dismissed one is left as it is, and
+ * so is one outside the Bolaget rollout. A failed write is counted and the
+ * run goes on.
  */
 export async function raiseLedgerKu31Deadlines(
   service: SupabaseClient,
   today: string,
-): Promise<{ year: number; raised: number; moved: number; removed: number; failed: number }> {
+): Promise<{ year: number; raised: number; moved: number; failed: number }> {
   const year = incomeYearToFile(today)
   const key = ku31DeadlineKey(year)
   const draft = ku31DeadlineDraft(year)
   const now = new Date().toISOString()
   let moved = 0
-  let removed = 0
   let failed = 0
 
-  const open = (
-    await fetchAllRows<SystemDeadlineRow & { company_id: string }>(({ from, to }) =>
-      service
-        .from('deadlines')
-        .select('id, company_id, due_date, title, is_completed, dismissed_at, status')
-        .eq('source_key', key)
-        .eq('is_completed', false)
-        .is('dismissed_at', null)
-        .order('id')
-        .range(from, to),
-    )
-  ).filter((d) => isBolagetEnabled(d.company_id))
-  const openInRegister = await companiesWithRegisterDividends(service, open.map((d) => d.company_id))
+  const open = await fetchAllRows<SystemDeadlineRow & { company_id: string }>(({ from, to }) =>
+    service
+      .from('deadlines')
+      .select('id, company_id, due_date, title, is_completed, dismissed_at, status')
+      .eq('source_key', key)
+      .eq('is_completed', false)
+      .is('dismissed_at', null)
+      .order('id')
+      .range(from, to),
+  )
   for (const { company_id: companyId, ...row } of open) {
+    if (!isBolagetEnabled(companyId)) continue
+    if (row.due_date === draft.dueOn && row.title === draft.title) continue
     try {
-      if (openInRegister.has(companyId) && (await removeEmptyKu31Deadline(service, companyId, year))) {
-        removed += 1
-        continue
-      }
-      if (row.due_date === draft.dueOn && row.title === draft.title) continue
       await writeSystemDeadline(service, companyId, draft, row, today, now)
       moved += 1
     } catch {
@@ -313,13 +311,13 @@ export async function raiseLedgerKu31Deadlines(
   const { data, error } = await service.rpc('companies_with_dividend_payouts', { p_from: `${year}-01-01`, p_to: `${year}-12-31` })
   if (error) throw new Error(`companies_with_dividend_payouts failed: ${error.message}`)
   const paying = [...new Set(((data ?? []) as Array<{ company_id: string }>).map((r) => r.company_id))].filter((id) => isBolagetEnabled(id))
-  if (paying.length === 0) return { year, raised: 0, moved, removed, failed }
+  if (paying.length === 0) return { year, raised: 0, moved, failed }
 
-  const [companies, settings, existing, inRegister] = await Promise.all([
+  const [companies, settings, existing, paidLate] = await Promise.all([
     readIn<{ id: string; entity_type: string | null; archived_at: string | null }>(service, 'companies', 'id, entity_type, archived_at', 'id', paying),
     readIn<{ company_id: string; kontrolluppgifter_enabled: boolean | null }>(service, 'company_settings', 'company_id, kontrolluppgifter_enabled', 'company_id', paying),
     readIn<{ company_id: string }>(service, 'deadlines', 'company_id', 'company_id', paying, { column: 'source_key', value: key }),
-    companiesWithRegisterDividends(service, paying),
+    companiesWithEarlierDividendsPaid(service, paying, year),
   ])
   const keepsRegister = new Set(companies.filter((c) => !c.archived_at && keepsShareRegister(parseEntityType(c.entity_type))).map((c) => c.id))
   const ownKuDeadline = new Set(settings.filter((s) => s.kontrolluppgifter_enabled).map((s) => s.company_id))
@@ -329,12 +327,12 @@ export async function raiseLedgerKu31Deadlines(
   for (const companyId of paying) {
     if (!keepsRegister.has(companyId) || ownKuDeadline.has(companyId) || reminded.has(companyId)) continue
     try {
-      if (inRegister.has(companyId) && !(await ku31YearHasDividend(service, companyId, year))) continue
+      if (paidLate.has(companyId) && !(await ku31YearHasDividend(service, companyId, year))) continue
       await writeSystemDeadline(service, companyId, draft, null, today, now)
       raised += 1
     } catch {
       failed += 1
     }
   }
-  return { year, raised, moved, removed, failed }
+  return { year, raised, moved, failed }
 }

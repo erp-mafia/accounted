@@ -1,17 +1,20 @@
 import { NextResponse } from 'next/server'
 import { withRouteContext } from '@/lib/api/with-route-context'
 import { fetchEntryLines, type EntryLinesQuery } from '@/lib/bookkeeping/entry-lines'
-import { dividendsOfEarlierYears, loadDividends } from '@/lib/bolaget/capital/dividends'
+import { dividendsOfOtherYears, loadDividends } from '@/lib/bolaget/capital/dividends'
 import { isEntityType, keepsShareRegister, usesInk2 } from '@/lib/company/entity-type'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { isBolagetEnabled } from '@/lib/env/bolaget-switch'
 import {
+  booksStartBefore,
   DIVIDEND_ACCOUNT,
   isOwnerLoanInterestAccount,
+  kuSignalLines,
   kuSignalTriggers,
+  openingDebtDay,
   OWNER_LOAN_ACCOUNTS,
-  type EarlierYearDividend,
-  type KuSignalLine,
+  type KuLedgerRow,
+  type OtherYearDividend,
 } from '@/lib/tax/ku-signal'
 
 /**
@@ -59,13 +62,7 @@ export const GET = withRouteContext(
     const since = `${currentYear - 1}-01-01`
 
     const [rows, closing] = await Promise.all([
-      fetchEntryLines<{
-        journal_entry_id: string
-        account_number: string
-        debit_amount: number | string
-        credit_amount: number | string
-        journal_entries: { entry_date: string; source_type: string | null }
-      }>({
+      fetchEntryLines<KuLedgerRow>({
         supabase,
         entryColumns: 'id, entry_date, source_type',
         lineColumns: 'journal_entry_id, account_number, debit_amount, credit_amount',
@@ -93,59 +90,38 @@ export const GET = withRouteContext(
       log.warn('ku-signal: fiscal_periods lookup failed', { code: closing.error.code })
     }
 
-    // An opening balance on 2898 carries the debt of a decision before its
-    // day. Where the books go further back that decision is in them, and
-    // counted by itself. Only the opening balance they start with says more,
-    // and only inside the window: on its first day the debt is older.
-    const isOpening = (r: (typeof rows)[number]) => r.journal_entries.source_type === 'opening_balance'
-    const [firstDebtDay] = rows
-      .filter((r) => isOpening(r) && r.account_number === DIVIDEND_ACCOUNT && r.journal_entries.entry_date > since)
-      .map((r) => r.journal_entries.entry_date)
-      .sort()
-    let startsWithDebt = firstDebtDay !== undefined
-    if (startsWithDebt) {
-      const first = await supabase
-        .from('journal_entries')
-        .select('entry_date')
-        .eq('company_id', companyId)
-        .eq('status', 'posted')
-        .order('entry_date', { ascending: true })
-        .limit(1)
-        .maybeSingle()
-      // Unread, the books are taken to start there: a suggestion too many, never one too few.
-      if (first.error) log.warn('ku-signal: first verifikat lookup failed', { code: first.error.code })
-      else startsWithDebt = first.data?.entry_date === firstDebtDay
+    let debtDay = openingDebtDay(rows, since)
+    if (debtDay) {
+      try {
+        if (await booksStartBefore(supabase, companyId, since)) debtDay = null
+      } catch (error) {
+        // Unread, the books are taken to start inside the window: a suggestion too many, never one too few.
+        log.warn('ku-signal: older verifikat lookup failed', { message: error instanceof Error ? error.message : String(error) })
+      }
     }
 
-    const lines: KuSignalLine[] = rows
-      .filter((r) => r.account_number === DIVIDEND_ACCOUNT
+    const lines = kuSignalLines(
+      rows.filter((r) => r.account_number === DIVIDEND_ACCOUNT
         || (OWNER_LOAN_ACCOUNTS as readonly string[]).includes(r.account_number)
-        || isOwnerLoanInterestAccount(r.account_number))
-      .filter((r) => !isOpening(r) || (startsWithDebt && r.journal_entries.entry_date === firstDebtDay))
-      .map((r) => ({
-        journal_entry_id: r.journal_entry_id,
-        account_number: r.account_number,
-        debit_amount: Number(r.debit_amount) || 0,
-        credit_amount: Number(r.credit_amount) || 0,
-        entry_date: r.journal_entries.entry_date,
-        is_opening_balance: isOpening(r),
-      }))
+        || isOwnerLoanInterestAccount(r.account_number)),
+      debtDay,
+    )
     const closingIds = new Set(
       ((closing.data ?? []) as Array<{ closing_entry_id: string | null }>)
         .map((r) => r.closing_entry_id)
         .filter((id): id is string => !!id),
     )
     const hasRegister = keepsShareRegister(settings.entity_type) && isBolagetEnabled(companyId)
-    let earlierYearDividends: EarlierYearDividend[] = []
+    let otherYearDividends: OtherYearDividend[] = []
     if (hasRegister && lines.some((l) => l.account_number === DIVIDEND_ACCOUNT)) {
       try {
-        earlierYearDividends = dividendsOfEarlierYears(await loadDividends(supabase, companyId), currentYear - 1)
+        otherYearDividends = dividendsOfOtherYears(await loadDividends(supabase, companyId), currentYear - 1)
       } catch (error) {
         // Unread, the dividend still triggers: a suggestion too many, never one too few.
         log.warn('ku-signal: dividend register lookup failed', { message: error instanceof Error ? error.message : String(error) })
       }
     }
-    const triggers = kuSignalTriggers(lines, { excludedEntryIds: closingIds, earlierYearDividends, hasRegister })
+    const triggers = kuSignalTriggers(lines, { excludedEntryIds: closingIds, otherYearDividends, hasRegister })
 
     return NextResponse.json({ data: { has_ku_signal: triggers.length > 0, triggers } })
   },

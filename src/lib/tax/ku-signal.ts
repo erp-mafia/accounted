@@ -22,16 +22,18 @@
  *     only decided so far. KU31 belongs to the year the dividend could be
  *     drawn, not the year it was paid out (IL 42 kap. 12 §; ku31IncomeYear),
  *     so what a dividend the register has in a year before these lines moves
- *     here is taken out (dividendsOfEarlierYears): on the verifikat it names,
- *     up to its own amount. A payout nobody has given a decision day counts:
- *     the ledger does not say which year it belongs to.
+ *     here is taken out (dividendsOfOtherYears): on the verifikat it names, up
+ *     to its own amount. A payout nobody has given a decision day counts: the
+ *     ledger does not say which year it belongs to.
  *
  * Interest is summed per calendar year (the inkomstår a kontrolluppgift
  * covers). The caller passes posted verifikat only, without stornos: a
  * reversed verifikat and its storno are no event. An opening balance is
- * passed only where the books start with it (is_opening_balance). A year
- * whose interest nets to nothing (booked, then corrected away) is no trigger.
+ * passed only where it alone says there is a dividend (openingDebtDay). A
+ * year whose interest nets to nothing (booked, then corrected away) is no
+ * trigger.
  */
+import type { SupabaseClient } from '@supabase/supabase-js'
 import { roundOre, sumOre } from '@/lib/money'
 
 /** Lån från närstående personer: långfristig and kortfristig del. */
@@ -52,12 +54,66 @@ export interface KuSignalLine {
   credit_amount: number
   /** entry_date of the verifikat, YYYY-MM-DD. */
   entry_date: string
-  /** The opening balance the books start with: on 2898 the debt of a dividend decided before them, in a year they do not say. */
+  /** The opening balance of openingDebtDay: on 2898 the debt of a dividend decided before the books began, in a year they do not say. */
   is_opening_balance?: boolean
 }
 
-/** A dividend the register has in an inkomstår before these lines, and the verifikat it names (a DividendRow). */
-export interface EarlierYearDividend {
+/** A posted line as it is read, with its verifikat. */
+export interface KuLedgerRow {
+  journal_entry_id: string
+  account_number: string
+  debit_amount: number | string
+  credit_amount: number | string
+  journal_entries: { entry_date: string; source_type: string | null }
+}
+
+const isOpening = (row: KuLedgerRow) => row.journal_entries.source_type === 'opening_balance'
+
+/**
+ * The day of the opening balance that alone says there is a dividend on 2898
+ * in these rows, which start at `from`. It carries the debt of a decision
+ * before its day. On `from` itself that decision is older than the rows, and
+ * after another posting on 2898 it is in them, counted by itself: null for
+ * both. Null too, for the caller to ask, when the books go back past `from`
+ * (booksStartBefore).
+ */
+export function openingDebtDay(rows: readonly KuLedgerRow[], from: string): string | null {
+  const onAccount = rows.filter((r) => r.account_number === DIVIDEND_ACCOUNT)
+  const [first] = onAccount.map((r) => r.journal_entries.entry_date).sort()
+  const opens = first !== undefined && first > from && onAccount.some((r) => isOpening(r) && r.journal_entries.entry_date === first)
+  return opens ? first : null
+}
+
+/** Whether the company has a posted verifikat before `day`. Throws on a failed read. */
+export async function booksStartBefore(supabase: SupabaseClient, companyId: string, day: string): Promise<boolean> {
+  const { data, error } = await supabase
+    .from('journal_entries')
+    .select('id')
+    .eq('company_id', companyId)
+    .eq('status', 'posted')
+    .lt('entry_date', day)
+    .limit(1)
+    .maybeSingle()
+  if (error) throw new Error(`journal_entries read failed: ${error.message}`)
+  return data !== null
+}
+
+/** The rows as the rule reads them: no opening balance but the one of `debtDay` (openingDebtDay). */
+export function kuSignalLines(rows: readonly KuLedgerRow[], debtDay: string | null): KuSignalLine[] {
+  return rows
+    .filter((r) => !isOpening(r) || r.journal_entries.entry_date === debtDay)
+    .map((r) => ({
+      journal_entry_id: r.journal_entry_id,
+      account_number: r.account_number,
+      debit_amount: Number(r.debit_amount) || 0,
+      credit_amount: Number(r.credit_amount) || 0,
+      entry_date: r.journal_entries.entry_date,
+      is_opening_balance: isOpening(r),
+    }))
+}
+
+/** A dividend of another inkomstår than these lines' and the verifikat it accounts for (dividendsOfOtherYears). */
+export interface OtherYearDividend {
   total_amount: number
   decision_entry_id: string | null
   payout_entry_id: string | null
@@ -80,13 +136,15 @@ export type KuSignalTrigger =
     }
 
 /**
- * The utdelning these lines paid out, or decided when they paid none, less
- * what the dividends of earlier years account for: the payout each one names
- * and the decision it names, up to its own amount, since one verifikat can pay
- * an old dividend and pay or decide this year's. One paid here but not decided
- * here came in with the opening balance, so it is taken off that debt as well.
+ * The utdelning these lines paid out on 2898, or decided when they paid none,
+ * less what the dividends of other years account for: the payout each one
+ * names and the decision it names, up to its own amount, since one verifikat
+ * can pay an old dividend and pay or decide this year's. One paid here but not
+ * decided here came in with the opening balance, so it is taken off that debt
+ * as well. The one rule behind the suggestion here and the KU31 reminder
+ * (ku31YearHasDividend).
  */
-function dividendAmount(lines: readonly KuSignalLine[], earlier: readonly EarlierYearDividend[]): number {
+export function ledgerDividendAmount(lines: readonly KuSignalLine[], otherYears: readonly OtherYearDividend[]): number {
   const paid = new Map<string, number>()
   const decided = new Map<string, number>()
   let carriedIn = 0
@@ -99,7 +157,7 @@ function dividendAmount(lines: readonly KuSignalLine[], earlier: readonly Earlie
     paid.set(line.journal_entry_id, (paid.get(line.journal_entry_id) ?? 0) + line.debit_amount)
     decided.set(line.journal_entry_id, (decided.get(line.journal_entry_id) ?? 0) + line.credit_amount)
   }
-  for (const { payout_entry_id, decision_entry_id, total_amount } of earlier) {
+  for (const { payout_entry_id, decision_entry_id, total_amount } of otherYears) {
     const paidHere = payout_entry_id !== null && paid.has(payout_entry_id)
     const decidedHere = decision_entry_id !== null && decided.has(decision_entry_id)
     if (paidHere) paid.set(payout_entry_id, Math.max(0, paid.get(payout_entry_id)! - total_amount))
@@ -118,9 +176,9 @@ function dividendAmount(lines: readonly KuSignalLine[], earlier: readonly Earlie
  */
 export function kuSignalTriggers(
   lines: KuSignalLine[],
-  { excludedEntryIds = new Set(), earlierYearDividends = [], hasRegister = false }: {
+  { excludedEntryIds = new Set(), otherYearDividends = [], hasRegister = false }: {
     excludedEntryIds?: ReadonlySet<string>
-    earlierYearDividends?: readonly EarlierYearDividend[]
+    otherYearDividends?: readonly OtherYearDividend[]
     hasRegister?: boolean
   } = {},
 ): KuSignalTrigger[] {
@@ -160,7 +218,7 @@ export function kuSignalTriggers(
       loan_accounts: [...bucket.loans].sort(),
     })
   }
-  const dividend = dividendAmount([...byEntry.values()].flat(), earlierYearDividends)
+  const dividend = ledgerDividendAmount([...byEntry.values()].flat(), otherYearDividends)
   if (dividend > 0) triggers.push({ kind: 'dividend', account_number: DIVIDEND_ACCOUNT, amount: dividend, has_register: hasRegister })
   return triggers
 }

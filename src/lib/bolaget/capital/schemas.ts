@@ -68,7 +68,7 @@ export const LedgerDividendBody = z
       .min(1)
       .max(200),
     note: z.string().trim().max(2000).nullish(),
-    ku31_already_filed: z.boolean().nullish().describe("Whether KU31 for the payment day's year was filed already: true keeps its reminder as done, false puts back one an earlier answer closed."),
+    ku31_already_filed: z.boolean().nullish().describe("Whether a KU31 filed already has this dividend: true keeps the reminder of the payment day's year as done, false has it open."),
   })
   .strict()
 

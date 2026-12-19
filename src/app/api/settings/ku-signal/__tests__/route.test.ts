@@ -248,9 +248,31 @@ describe('GET /api/settings/ku-signal', () => {
         expect(await get()).toEqual(none)
       })
 
-      it("is taken for the books' own start when the first verifikat cannot be read", async () => {
+      it('counts once when the books start with it last year and carry it on to this one', async () => {
+        on2898('ib-first', `${thisYear - 1}-07-01`, 0, 100000, 'opening_balance')
+        opening(thisYear)
+        expect(await get()).toEqual(dividend(100000))
+      })
+
+      it('signals when a stray verifikat comes before the opening balance the books start with', async () => {
+        tables.journal_entries!.push({ id: 'stray', company_id: 'company-1', entry_date: `${thisYear - 1}-12-30`, status: 'posted', source_type: 'manual' })
+        opening(thisYear)
+        expect(await get()).toEqual(dividend(100000))
+      })
+
+      it("is the books' own start beside another company's older books, and a draft of its own", async () => {
+        tables.journal_entries!.push(
+          { id: 'other', company_id: 'company-2', entry_date: `${twoYearsAgo}-05-20`, status: 'posted', source_type: 'manual' },
+          { id: 'draft', company_id: 'company-1', entry_date: `${twoYearsAgo}-05-20`, status: 'draft', source_type: 'manual' },
+        )
+        opening(thisYear)
+        expect(await get()).toEqual(dividend(100000))
+      })
+
+      it("is taken for the books' own start when the older verifikat cannot be read", async () => {
         on2898('decision', `${twoYearsAgo}-05-20`, 0, 100000)
         opening(thisYear)
+        expect(await get()).toEqual(none)
         const rows = createRowsMockSupabase(tables).supabase as unknown as { from: (table: string) => unknown }
         let entryReads = 0
         requireAuthMock.mockResolvedValue({
@@ -258,14 +280,15 @@ describe('GET /api/settings/ku-signal', () => {
           supabase: {
             from: (table: string) => {
               if (table !== 'journal_entries' || ++entryReads === 1) return rows.from(table)
-              const failed: Record<string, unknown> = { maybeSingle: async () => ({ data: null, error: { code: '57014' } }) }
-              for (const m of ['select', 'eq', 'order', 'limit']) failed[m] = () => failed
+              const failed: Record<string, unknown> = { maybeSingle: async () => ({ data: null, error: { code: '57014', message: 'statement timeout' } }) }
+              for (const m of ['select', 'eq', 'lt', 'limit']) failed[m] = () => failed
               return failed
             },
           },
           error: null,
         })
         expect(await get()).toEqual(dividend(100000))
+        expect(entryReads).toBe(2)
       })
     })
   })
