@@ -19,6 +19,7 @@ export function readNavigationDraft<S>(raw: string | null, now: number): Navigat
         !draft.entries.every((entry) => typeof entry?.step === 'string' && entry.state && typeof entry.state === 'object')) return null
     return draft
   } catch {
+    // Malformed JSON in storage: no draft, the flow starts fresh.
     return null
   }
 }

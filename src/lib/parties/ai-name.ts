@@ -17,6 +17,9 @@
  */
 import { z } from 'zod'
 import { getAiService, getAiStatus } from '@/lib/ai'
+import { createLogger } from '@/lib/logger'
+
+const log = createLogger('parties.ai-name')
 
 export interface AiNameReading {
   /** The counterpart as the model reads it, or null when the text names none. */
@@ -99,7 +102,9 @@ export async function readCounterpartName(texts: string[]): Promise<AiNameReadin
       confidence: parsed.data.confidence,
       model: result.model,
     }
-  } catch {
+  } catch (error) {
+    // An optional reading: the party keeps the name the rules gave it.
+    log.warn('AI party name reading failed', { error })
     return null
   }
 }

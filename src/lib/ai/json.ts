@@ -44,6 +44,7 @@ export function extractJsonObject(raw: string): string {
             JSON.parse(candidate)
             return candidate
           } catch {
+            // Balanced braces that are not JSON: try the next "{" as the start.
             break
           }
         }

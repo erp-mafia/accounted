@@ -142,6 +142,7 @@ function readCursorPayload(cursor: string | null | undefined): Record<string, un
     const parsed: unknown = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8'))
     return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : null
   } catch {
+    // A stale or tampered client cursor means "start over" (see above).
     return null
   }
 }

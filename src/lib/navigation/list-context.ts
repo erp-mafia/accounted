@@ -42,6 +42,7 @@ function defaultStorage(): StorageLike | null {
     if (typeof window === 'undefined') return null
     return window.sessionStorage
   } catch {
+    // sessionStorage refused: no list context, the record page shows without its position.
     return null
   }
 }

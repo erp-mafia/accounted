@@ -58,6 +58,16 @@ describe('isReservedSenderDomain', () => {
       process.env.NEXT_PUBLIC_APP_URL = saved.app
     }
   })
+
+  it('reserves every domain while the app URL cannot be read', () => {
+    const saved = process.env.NEXT_PUBLIC_APP_URL
+    process.env.NEXT_PUBLIC_APP_URL = 'not a url'
+    try {
+      expect(isReservedSenderDomain('hansbolag.example')).toBe(true)
+    } finally {
+      process.env.NEXT_PUBLIC_APP_URL = saved
+    }
+  })
 })
 
 describe('isValidHostname', () => {
