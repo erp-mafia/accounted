@@ -1,7 +1,21 @@
 import { describe, expect, it } from 'vitest'
 import type { ToBookRow } from '@/lib/bookkeeping/to-book'
 import type { FocusKeyInput } from '@/lib/inkorg/focus'
-import { decisionCount, groupCount, inboxKeyAction, ownWorkHref, rowInboxItemId, rowKeyOfItem, rowKeys, rowsByKey, stageOf, withoutItems } from '../decision-inbox'
+import {
+  decisionCount,
+  groupCount,
+  inboxKeyAction,
+  listPlaces,
+  ownWorkHref,
+  placeRows,
+  rowInboxItemId,
+  rowKeyOfItem,
+  rowKeys,
+  rowsByKey,
+  shownPlace,
+  stageOf,
+  withoutItems,
+} from '../decision-inbox'
 import type { NextStepList, NextStepPlace, NextStepRow, NextStepSubject } from '../next-step-list'
 
 function toBookRow(overrides: Partial<ToBookRow> = {}): ToBookRow {
@@ -116,6 +130,38 @@ describe('the order the keys step through', () => {
 
   it('finds every row by its key, På väg included', () => {
     expect([...rowsByKey(list).keys()]).toEqual(['q:1', 'si:2', 'reading:3'])
+  })
+})
+
+describe('one place at a time', () => {
+  const list: NextStepList = {
+    groups: [
+      { group: 'svara', rows: [row('q:1', 'svara', { kind: 'question', questionId: '1' }), row('q:4', 'svara', { kind: 'question', questionId: '4' })] },
+      { group: 'betala', rows: [row('si:2', 'betala', { kind: 'supplier_invoice', supplierInvoiceId: '2' })] },
+    ],
+    onTheWay: [row('reading:3', 'pa_vag', { kind: 'reading', inboxItemId: '3' })],
+  }
+
+  it('has a tab per group that holds rows, in the list order, and På väg last', () => {
+    expect(listPlaces(list)).toEqual(['svara', 'betala', 'pa_vag'])
+    expect(listPlaces({ groups: list.groups, onTheWay: [] })).toEqual(['svara', 'betala'])
+  })
+
+  it('shows the place asked for while it holds rows, else the most urgent one', () => {
+    expect(shownPlace(list, 'betala')).toBe('betala')
+    expect(shownPlace(list, 'pa_vag')).toBe('pa_vag')
+    expect(shownPlace(list, null)).toBe('svara')
+    // Its last row decided, the group is gone: the first that still waits is shown.
+    expect(shownPlace(list, 'koppla')).toBe('svara')
+    expect(shownPlace({ groups: [], onTheWay: list.onTheWay }, 'svara')).toBe('pa_vag')
+    expect(shownPlace({ groups: [], onTheWay: [] }, 'svara')).toBeNull()
+  })
+
+  it("steps through the shown place's rows only", () => {
+    expect(placeRows(list, 'svara').map((r) => r.key)).toEqual(['q:1', 'q:4'])
+    expect(placeRows(list, 'pa_vag').map((r) => r.key)).toEqual(['reading:3'])
+    expect(placeRows(list, 'bokfor')).toEqual([])
+    expect(placeRows(list, null)).toEqual([])
   })
 })
 

@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest'
+import { NEXT_STEP_GROUPS } from '../next-step-list'
 import {
   DECISION_INBOX_PATH,
+  DECISION_INBOX_PLACE_PARAM,
   decisionInboxHref,
+  parsePlace,
   parseRowKey,
   proposalInInboxHref,
   proposalReviewHref,
@@ -11,6 +14,13 @@ import {
 } from '../decision-inbox-address'
 
 describe('the inbox address', () => {
+  it('names the shown tab as ?grupp=, one of the list places and nothing else', () => {
+    expect(DECISION_INBOX_PLACE_PARAM).toBe('grupp')
+    for (const place of [...NEXT_STEP_GROUPS, 'pa_vag']) expect(parsePlace(place)).toBe(place)
+    expect(parsePlace(['bokfor', 'svara'])).toBe('bokfor')
+    for (const raw of [null, undefined, '', 'Bokfor', 'gjort', 'svara;', '<b>']) expect(parsePlace(raw)).toBeNull()
+  })
+
   it('is /att-gora, with the open row as ?rad=', () => {
     expect(DECISION_INBOX_PATH).toBe('/att-gora')
     expect(decisionInboxHref()).toBe('/att-gora')

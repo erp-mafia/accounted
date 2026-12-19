@@ -8,7 +8,7 @@ import { FocusDesk } from '@/components/inkorg/FocusDesk'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { formatCurrency, formatDate } from '@/lib/utils'
 import type { StageContext } from '../stage-context'
-import { PaneHead, RecordLine, RecordSheet, STAGE_ACTION_WIDTH, StageActions, StageEvidence, StageLink, StageLinks, StageQuestion } from '../stage-parts'
+import { PaneHead, STAGE_ACTION_WIDTH, StageActions, StageEvidence, StageLink, StageLinks, StageQuestion } from '../stage-parts'
 
 // The dialogs Att bokföra opens a skattekonto event in, loaded when one is opened.
 const SkattekontoBookDialog = dynamic(() => import('@/components/skattekonto/SkattekontoBookDialog'))
@@ -16,7 +16,8 @@ const SkattekontoMatchDialog = dynamic(() => import('@/components/skattekonto/Sk
 
 /**
  * A skattekonto event Skatteverket carried out and no verifikat holds yet:
- * Skatteverket's own record on the left; on the right the step the
+ * its head says all Skatteverket's record holds (the day, the text, the
+ * amount), so no sheet repeats it beside the answers; under it the step the
  * skattekonto's own read steers to, named for its outcome: Koppla to the
  * verifikat that already books it (its match suggestion), else Bokför
  * against the account its rule names, each in the skattekonto's own dialog,
@@ -37,16 +38,13 @@ export default function SkattekontoStage({ skattekontoId, ctx }: { skattekontoId
   const voucher = match ? formatVoucher(match) : null
   const ruleAccount = rule ? [rule.account, rule.account_name].filter(Boolean).join(' ') : null
   return (
-    <FocusDesk
-      sheet={
-        <RecordSheet label={t('record_skattekonto')}>
-          <RecordLine label={t('record_date')} value={formatDate(event.transaktionsdatum)} />
-          <RecordLine label={t('record_text')} value={event.transaktionstext} />
-          <RecordLine label={t('record_amount')} value={amount} strong />
-        </RecordSheet>
-      }
-    >
-      <PaneHead name={event.transaktionstext || tList('unnamed')} meta={[formatDate(event.transaktionsdatum), tList('payment_skattekonto')].join(' · ')} amount={amount} />
+    <FocusDesk sheet={null}>
+      <PaneHead
+        skatteverket
+        name={event.transaktionstext || tList('unnamed')}
+        meta={[formatDate(event.transaktionsdatum), tList('payment_skattekonto')].join(' · ')}
+        amount={amount}
+      />
       <StageQuestion id={ctx.row.key} question={t('q_skattekonto')} evidence={<StageEvidence>{t('ev_skattekonto')}</StageEvidence>}>
         <StageActions>
           {voucher ? (

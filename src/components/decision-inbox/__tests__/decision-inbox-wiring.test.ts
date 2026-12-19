@@ -28,9 +28,12 @@ const HOOK = read('../../bookkeeping/use-next-step-rows.ts')
  * inbox writes nothing of its own.
  */
 describe("a row opens as Inkommande opens an item", () => {
-  it('in place of the list, in the focus view Inkommande uses, back to Inkorg', () => {
+  it("in place of the list, in the focus view Inkommande uses, back to the row's group, the keys said in the help", () => {
     expect(FOCUS).toContain("import { InkorgFocus, type FocusMotion } from '@/components/inkorg/InkorgFocus'")
-    expect(FOCUS).toContain("viewLabel={t('title')}")
+    expect(FOCUS).toContain("viewLabel={open ? groupLabel(open.place) : t('title')}")
+    expect(FOCUS).toContain('keysHint={false}')
+    // The keys step through the shown place's rows: "3 av 20" counts the group, not the whole list.
+    expect(PAGE).toContain('const keys = useMemo(() => placeRows(list, shown).map((row) => row.key), [list, shown])')
     expect(PAGE).toContain(') : openRow && openKey ? (')
     expect(PAGE).toContain("const DecisionFocus = dynamic(() => import('./DecisionFocus'), { ssr: false })")
   })
@@ -160,7 +163,8 @@ describe('the writes', () => {
 
   it("the menu's Inkorg row says what the list says", () => {
     expect(PAGE).toContain('usePublishInboxCount(companyId, loading || failed ? null : decisionCount(list, proposalCount))')
-    expect(LIST).toContain('{heading(group, groupCount(group, rows.length, proposalCount))}')
+    // Each tab's count is the group's own, as the menu counts it.
+    expect(LIST).toContain('place === \'pa_vag\' ? list.onTheWay.length : groupCount(place, placeRows(list, place).length, proposalCount)')
   })
 
   it("the proposal stage commits and rejects through the queue's routes and nothing else", () => {
@@ -208,18 +212,12 @@ describe('each stage steers, and lets the person change course', () => {
 })
 
 describe('the list', () => {
-  it("draws Inkommande's row: the party's mark, the name over what the row asks, the amount over the date", () => {
-    expect(LIST).toContain("import { ROW_CLASS, RowChevron, RowTitle } from '@/components/inkorg/row-parts'")
-    expect(LIST).toContain('<BrandMark name={face.counterpart.name} variant="mark" size={28} logoUrl={face.counterpart.logoUrl}')
-    expect(LIST).toContain('<RowTitle name={title} meta={face.ask ? askText(face.ask) : undefined} muted={quiet} />')
+  it("draws a row on one line, as Hanterat's are: its date, the party's mark, the name, the amount", () => {
+    expect(LIST).toContain("'flex min-h-11 w-full items-center gap-3 border-b-hairline px-2 py-2 text-left text-[13px] transition-colors duration-150'")
+    expect(LIST).toContain('<BrandMark name={face.counterpart.name} variant="mark" size={22} logoUrl={face.counterpart.logoUrl}')
+    expect(LIST).toContain('<SkatteverketMark size={22} />')
     expect(LIST).toContain('const face = rowFace(row, faceSources)')
     expect(LIST).not.toMatch(/<Card\b/)
-  })
-
-  it('heads each group with its verb, its icon and its count, with the air between the groups', () => {
-    expect(LIST).toContain("const HEADING_CLASS = 'flex min-h-8 items-center gap-2 px-2 pb-2 text-[15px] font-medium leading-[22px]'")
-    expect(LIST).toContain("const GROUP_CLASS = 'pt-8 first:pt-2'")
-    expect(LIST).toContain('<CountTile value={count} />')
   })
 
   it('marks a row late with money left in red, as the founders asked', () => {
@@ -227,8 +225,33 @@ describe('the list', () => {
     expect(LIST).toContain("row.overdue ? 'text-destructive' : 'text-muted-foreground'")
   })
 
-  it('folds På väg at the foot, closed until opened', () => {
-    expect(PAGE).toContain('const [onTheWayOpen, setOnTheWayOpen] = useState(false)')
-    expect(LIST).toContain('{onTheWayOpen && <ul className="border-t-hairline">{list.onTheWay.map((row) => renderRow(row, true))}</ul>}')
+  it('keeps På väg as the last tab, in the muted ink, with nothing to start', () => {
+    expect(LIST).toContain("const quiet = shown === 'pa_vag'")
+    expect(LIST).toContain('{!quiet && first && (')
+  })
+})
+
+describe('the list, one place at a time', () => {
+  it("is the toolbar's segmented control, a tab per place with its count", () => {
+    expect(LIST).toContain('<SegmentedControl<NextStepPlace>')
+    expect(LIST).toContain('options={listPlaces(list).map((place) => {')
+  })
+
+  it('says the ask the rows share once, over them, and a row only what differs', () => {
+    expect(LIST).toContain('const shared = sharedAsk(faces.map((entry) => entry.ask))')
+    expect(LIST).toContain('{ask && ask !== shared && ')
+  })
+
+  it("is one inbox: no way to Inkommande from the page's head", () => {
+    expect(PAGE).not.toContain("t('incoming_link')")
+    expect(PAGE).toContain("<PageHeader title={t('title')} help={<HelpPopover>{t('help')}</HelpPopover>} />")
+  })
+})
+
+describe('a skattekonto event in focus', () => {
+  it("carries Skatteverket's mark, with no sheet repeating its head", () => {
+    expect(STAGES.skattekonto).toContain('<FocusDesk sheet={null}>')
+    expect(STAGES.skattekonto).toContain('skatteverket\n')
+    expect(STAGES.skattekonto).not.toContain('<RecordSheet')
   })
 })
