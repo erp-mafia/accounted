@@ -58,6 +58,7 @@ function ink3(overrides: Partial<Ink3EngineInput>) {
     periodEnd: '2026-12-31',
     isClosed: true,
     hasLinkedClosingEntry: true,
+    equityVerifikat: null,
     ...overrides,
   })
   const { isClosed = true } = overrides

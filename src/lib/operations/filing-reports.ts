@@ -214,7 +214,7 @@ export const reportsInk2 = defineOperation({
       }),
       resultWithOre: z
         .number()
-        .describe('Årets resultat in the books, with its öre: what konto 2099 must hold in a closed year. It lacks an account that no row takes, which sruBlockers then names. totals.aretsResultat is the filed figure, whose rows each drop their öre.'),
+        .describe('Årets resultat in the books, with its öre: what the resultatavslut of a closed year must have put into fritt eget kapital (2090-2099). It lacks an account that no row takes, which sruBlockers then names. totals.aretsResultat is the filed figure, whose rows each drop their öre.'),
       resultNotInEquity: z
         .number()
         .describe('How much of årets resultat is not moved to equity: all of it before the bokslut, 0 after. INK2R lacks it, totals.totalEquityLiabilities has it added.'),

@@ -1,4 +1,4 @@
-import { roundOre } from '@/lib/money'
+import { isZeroOre, roundOre } from '@/lib/money'
 import { formatCurrency } from '@/lib/utils'
 
 /** What the books themselves may be apart: a result moved to equity in whole kronor, by hand or by a previous system. */
@@ -45,6 +45,18 @@ export function checkResultWarning(result: number, booked: number, account: stri
 }
 
 /**
+ * What to say in place of checkResultWarning when the resultatavslut did put
+ * the whole result into equity (resultMovedToEquity, ./result-in-equity.ts):
+ * the account is worth a look, and does not stop the form. Amounts with their öre.
+ */
+export function closingAccountWarning(result: number, booked: number, account: string): string {
+  const movedOn = isZeroOre(booked)
+  return `Konto ${account} står på ${comparedAmount(booked)}, men årets resultat är ${comparedAmount(result)}. Bokslutet har fört hela resultatet till ${
+    movedOn ? 'ett annat konto för eget kapital' : 'eget kapital'
+  }, så det hindrar inte deklarationen.${movedOn ? '' : ' Skillnaden kan vara förra årets resultat som står kvar på kontot, eller en omföring inom eget kapital.'}`
+}
+
+/**
  * Why a closed year's balance sheet does not have årets resultat right: its
  * resultatavslut moved some of it into equity, or none (a year closed in a
  * previous system), or moved it twice. `unclosedResult` is what is left on the
@@ -54,4 +66,17 @@ export function checkResultWarning(result: number, booked: number, account: stri
 export function resultLeftWarning(unclosedResult: number): string | null {
   if (agreesInBooks(unclosedResult, 0)) return null
   return `Räkenskapsåret är stängt men ${comparedAmount(unclosedResult)} finns kvar på resultatkontona, så årets resultat är inte rätt fört till eget kapital. Kontrollera bokslutet innan deklarationen lämnas in.`
+}
+
+/**
+ * The text for a year whose income statement was emptied (emptiedIncomeStatement,
+ * ./result-in-equity.ts), or null. The balance sheet and the result tie on what
+ * is left, so no other check says so.
+ */
+export function emptiedIncomeStatementWarning(
+  emptied: { booked: number; left: number } | null,
+  closingAccount: string,
+): string | null {
+  if (!emptied) return null
+  return `Resultatkonton med ${comparedAmount(emptied.booked)} bokfört under året står på noll, och de övriga har ${comparedAmount(emptied.left)} kvar. Deklarationen får då inga belopp från de tömda kontona. Det händer bland annat när ett bokslutsverifikat tömmer kontona mot något annat än bara konto ${closingAccount}. Kontrollera bokslutet innan deklarationen lämnas in.`
 }

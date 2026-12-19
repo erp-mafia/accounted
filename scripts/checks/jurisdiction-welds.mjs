@@ -88,6 +88,9 @@ export const SE_PACK_TERRITORY = [
   'lib/reports/ne-bilaga/',
   'lib/reports/sru/',
   'lib/reports/sru-encoding.ts',
+  // What a bokslut moved into eget kapital, for INK2R and INK3R: BAS 2000-2099,
+  // 8990-8999 and 2898, with every line of the verifikat on them.
+  'lib/reports/result-in-equity.ts',
   // The tax adjustments INK2S and the NE-bilaga both read: which BAS accounts
   // the chart names as not deductible or not taxable (IL), moved out of
   // lib/bokslut into the kernel so the NE engine can read them.

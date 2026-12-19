@@ -17,6 +17,7 @@
  * closed-year-statements.test.ts. That is the point: the list is the checklist.
  */
 import { roundOre } from '@/lib/money'
+import type { EquityVerifikat } from '@/lib/reports/result-in-equity'
 import type { TrialBalanceRow } from '@/types'
 
 /** Build a trial balance row from a debit-positive balance. */
@@ -37,6 +38,30 @@ export function tbRow(
     period_credit: credit,
     closing_debit: debit,
     closing_credit: credit,
+  }
+}
+
+/** A verifikat as loadEquityVerifikat reads it, from its debit-positive balances per account: in both views, unless `head` says otherwise. */
+export function verifikat(balances: Record<string, number>, head: Partial<EquityVerifikat> = {}): EquityVerifikat {
+  return {
+    id: 'verifikat-1',
+    voucher_series: 'A',
+    voucher_number: 1,
+    entry_date: '2025-12-31',
+    description: 'Verifikat',
+    status: 'posted',
+    source_type: 'import',
+    source_id: null,
+    reverses_id: null,
+    correction_of_id: null,
+    leftOutOfPreClosing: false,
+    ...head,
+    lines: Object.entries(balances).map(([account_number, balance]) => ({
+      id: `line-${account_number}`,
+      account_number,
+      debit_amount: Math.max(balance, 0),
+      credit_amount: Math.max(-balance, 0),
+    })),
   }
 }
 
