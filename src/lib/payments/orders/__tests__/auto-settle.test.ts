@@ -371,7 +371,7 @@ describe('the debit of an order in a bank ingest a person started (their session
   let service: ReturnType<typeof createTableMockSupabase>
 
   /** A poll or a file import: the batch's client is the person's session. */
-  async function ingestDebit(tx: Transaction = debit) {
+  async function ingestDebit(tx: Transaction = debit, reread = false) {
     const batch: IngestBatch = {
       supabase: db.supabase as unknown as SupabaseClient,
       companyId: ARCIM.companyId,
@@ -383,7 +383,7 @@ describe('the debit of an order in a bank ingest a person started (their session
       pools: { customerInvoices: vi.fn(), supplierInvoices: [] },
       logMatch: vi.fn(),
     }
-    const outcome = await paymentOrderIngestMatcher.match(batch, { orders: [arcimOrder(accepted)] }, { tx, raw, reread: false })
+    const outcome = await paymentOrderIngestMatcher.match(batch, { orders: [arcimOrder(accepted)] }, { tx, raw, reread })
     return { batch, outcome }
   }
 
@@ -391,6 +391,27 @@ describe('the debit of an order in a bank ingest a person started (their session
     seed({ order: accepted, linkedAfter: false, debit, session: true })
     service = createTableMockSupabase({ payment_orders: { data: [{ id: ARCIM.orderId }] }, payment_order_events: { data: null } })
     mock.writer = service.supabase
+  })
+
+  it('a refused booking does not write back the suggestion a person turned down for the row', async () => {
+    const dismissed = { transaction_id: ARCIM.transactionId, supplier_invoice_id: ARCIM.invoiceId, previous_state: null }
+    // Turning it down emptied the row's hint.
+    const unhinted = { ...debit, potential_supplier_invoice_id: null }
+    mockCreateJournalEntry.mockRejectedValue(new Error('booking refused'))
+
+    // Turned down, then the bank's re-read of the row: nothing is suggested.
+    db.setTable('payment_match_log', { data: [dismissed] })
+    const again = await ingestDebit(unhinted, true)
+    expect(again.outcome).toBe('none')
+    expect(again.batch.logMatch).not.toHaveBeenCalled()
+    expect(db.findCalls('transactions', 'update')).not.toContainEqual([{ potential_supplier_invoice_id: ARCIM.invoiceId }])
+
+    // Nothing turned down: the refused booking leaves the suggestion, as before.
+    seed({ order: accepted, linkedAfter: false, debit, session: true })
+    db.setTable('payment_match_log', { data: [] })
+    const first = await ingestDebit(unhinted, true)
+    expect(first.outcome).toBe('explained')
+    expect(db.findCalls('transactions', 'update')).toContainEqual([{ potential_supplier_invoice_id: ARCIM.invoiceId }])
   })
 
   it("books the debit with the session, as before, and links the order with the service writer, filtered to the order and the company it was read from", async () => {

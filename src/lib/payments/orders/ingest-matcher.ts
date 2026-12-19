@@ -30,6 +30,7 @@
  * links with their own client, as before.
  */
 import { EXPENSE_PAYOUT_DEBIT } from '@/lib/composition/expense-payout-debit'
+import { readRejectedSupplierInvoices } from '@/lib/reconciliation/rejected-pairs'
 import type { IngestBatch, IngestMatcher } from '@/lib/transactions/ingest-matcher'
 import type { RawTransaction, Transaction } from '@/types'
 import { findLinkableOrderForDebit, findOrderForDebit, type OrderDebit } from './debit-match'
@@ -141,6 +142,11 @@ export const paymentOrderIngestMatcher: IngestMatcher<PaymentOrderIngestState> =
       // The row already points at this invoice: nothing new to say.
       batch.claims.add('supplier_invoice', invoiceId)
       return 'explained'
+    }
+    // Nothing booked, and a person has said this row did not pay the invoice:
+    // the suggestion they turned down is not written back.
+    if (reread && (await readRejectedSupplierInvoices(batch.supabase, batch.companyId, [tx.id])).get(tx.id)?.has(invoiceId)) {
+      return 'none'
     }
     const { error: hintError } = await batch.supabase
       .from('transactions')

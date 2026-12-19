@@ -433,6 +433,7 @@ export default function TransactionsPage() {
   const [matchDialogOpen, setMatchDialogOpen] = useState(false)
   const [selectedTransaction, setSelectedTransaction] = useState<TransactionWithInvoice | null>(null)
   const [isConfirmingMatch, setIsConfirmingMatch] = useState(false)
+  const [isDismissingSuggestion, setIsDismissingSuggestion] = useState(false)
   // The match refused a booked row (MATCH_SI_TX_ALREADY_BOOKED,
   // MATCH_INVOICE_TX_ALREADY_BOOKED): the dialog's soft block, for the row it
   // was refused for.
@@ -3363,6 +3364,60 @@ export default function TransactionsPage() {
     openInvoiceMatchPicker(tx)
   }
 
+  // The row pays no registered invoice: the category picker, as from the
+  // row's Kategori cell. The suggestion stays until it is dismissed.
+  function handleBookWithoutMatch() {
+    const tx = selectedTransaction
+    if (!tx) return
+    setMatchDialogOpen(false)
+    setMatchAlreadyBooked(null)
+    openCategoryDialog(tx)
+  }
+
+  // The suggested supplier invoice is not what the row paid: clear it, and it
+  // is not suggested for the row again. The row stays to be booked.
+  async function handleDismissSupplierSuggestion() {
+    const tx = selectedTransaction
+    const supplierInvoiceId = tx?.potential_supplier_invoice_id
+    if (!tx || !supplierInvoiceId) return
+    setIsDismissingSuggestion(true)
+    try {
+      const response = await fetch(`/api/transactions/${tx.id}/dismiss-supplier-suggestion`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ supplier_invoice_id: supplierInvoiceId }),
+      })
+      const payload = await response.json()
+      if (!response.ok) {
+        toast({
+          title: t('review_reject_failed'),
+          description: getErrorMessage(payload, { context: 'transaction' }),
+          variant: 'destructive',
+        })
+        return
+      }
+      setTransactions((prev) =>
+        prev.map((row) =>
+          row.id === tx.id && row.potential_supplier_invoice_id === supplierInvoiceId
+            ? { ...row, potential_supplier_invoice_id: null, potential_supplier_invoice: undefined }
+            : row,
+        ),
+      )
+      setMatchDialogOpen(false)
+      toast({ title: t('suggestion_dismissed_title'), description: t('suggestion_dismissed_description') })
+      // Changed in another tab since the list was read: show what the row holds now.
+      if (payload.data?.cleared === false) await refreshTransactions()
+    } catch (error) {
+      toast({
+        title: t('review_reject_failed'),
+        description: getErrorMessage(error, { context: 'transaction' }),
+        variant: 'destructive',
+      })
+    } finally {
+      setIsDismissingSuggestion(false)
+    }
+  }
+
   function openInvoiceMatchPicker(transaction: TransactionWithInvoice) {
     if (transaction.amount >= 0) {
       setInvoicePickerTransaction(transaction)
@@ -5221,6 +5276,9 @@ export default function TransactionsPage() {
           onLinkToExisting={handleLinkToExistingVoucher}
           onSplitAcrossInvoices={handleSplitFromMatchDialog}
           onPickAnother={handlePickAnotherFromMatchDialog}
+          onDismissSuggestion={() => void handleDismissSupplierSuggestion()}
+          isDismissing={isDismissingSuggestion}
+          onBookWithoutMatch={handleBookWithoutMatch}
           alreadyBooked={matchAlreadyBooked && matchAlreadyBooked.transactionId === selectedTransaction?.id ? matchAlreadyBooked : null}
         />
       )}
