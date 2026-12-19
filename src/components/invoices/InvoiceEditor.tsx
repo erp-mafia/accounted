@@ -125,7 +125,7 @@ import {
   type PriorYearDeductions,
 } from '@/lib/bookkeeping/rot-rut-rules'
 import { UNDECRYPTABLE_PERSONAL_NUMBER_MASK } from '@/lib/customers/mask-personal-number'
-import { ORE_ROUNDING_ACCOUNT, roundOre } from '@/lib/money'
+import { multiplyOre, ORE_ROUNDING_ACCOUNT, roundOre } from '@/lib/money'
 import { oreRoundingAccountOff } from '@/lib/bookkeeping/ledger-carried-sek'
 import { selfBilledSaleAmounts } from '@/lib/invoices/self-billed-amounts'
 import { selfBilledDocumentVoucherId } from '@/lib/invoices/self-billed-document'
@@ -5572,7 +5572,7 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
                                   {hasLineDiscount(item?.discount_percent) && (
                                     <span className="text-xs tabular-nums text-muted-foreground">
                                       &minus;{formatCurrency(
-                                        roundOre((item?.quantity || 0) * (item?.unit_price || 0)) - lineTotal,
+                                        multiplyOre(item?.quantity || 0, item?.unit_price || 0) - lineTotal,
                                         watchCurrency,
                                       )}
                                     </span>

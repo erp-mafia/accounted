@@ -33,7 +33,7 @@ import {
   type LineDimensions,
 } from './dimension-resolver'
 import { netVat } from './gross-split'
-import { roundOre } from '@/lib/money'
+import { multiplyDivideOre, roundOre } from '@/lib/money'
 import { creditNatural, debitNatural } from './line-side'
 import { isSupplierInvoiceRoundingItem } from '@/lib/bookkeeping/supplier-invoice-rounding-item'
 import { reverseChargeAccountConflict, type ReverseChargeAccountConflict } from './voucher-line-vat-code'
@@ -451,7 +451,7 @@ export function reverseChargeNonDeductibleVat<T>(
     // its moms on either side (a rabatt row's moms is negative).
     const limited = rows.flatMap((row) => {
       if (row.share === null) return []
-      const shareOre = Math.round(roundOre((row.vatOre / 100) * row.share) * 100)
+      const shareOre = Math.round(multiplyDivideOre(row.vatOre, row.share, 100) * 100)
       const deductedOre = row.vatOre >= 0
         ? Math.min(Math.max(shareOre, 0), row.vatOre)
         : Math.max(Math.min(shareOre, 0), row.vatOre)

@@ -17,7 +17,7 @@
  * holder without shares in them gets nothing; a holder whose part rounds to
  * 0 öre is left out (a distribution row is always a positive amount).
  */
-import { roundOre, sumOre } from '@/lib/money'
+import { multiplyOre, roundOre, sumOre } from '@/lib/money'
 
 export interface DividendHolder {
   party_id: string
@@ -67,7 +67,7 @@ export function splitDividend(
 
   if (amount.kind === 'per_share') {
     const rows = counted
-      .map((h) => ({ ...h, amount: roundOre(amount.amount_per_share * h.share_count) }))
+      .map((h) => ({ ...h, amount: multiplyOre(amount.amount_per_share, h.share_count) }))
       .filter((r) => r.amount > 0)
     return {
       total: sumOre(rows.map((r) => r.amount)),

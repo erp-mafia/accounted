@@ -15,6 +15,14 @@ describe('computeLineAmounts', () => {
     expect(computeLineAmounts(2, 100, 0)).toEqual({ gross: 200, discount: 0, net: 200 })
   })
 
+  it('rounds qty * price on the decimals they are written with', () => {
+    // 11,5 × 33,33 is exactly 383,295 kr: 383,30, as round(a * b, 2) in
+    // PostgreSQL answers. The float product is 383,29499…, which rounded to
+    // 383,29.
+    expect(computeLineAmounts(11.5, 33.33)).toEqual({ gross: 383.3, discount: 0, net: 383.3 })
+    expect(computeLineNet(-11.5, 33.33)).toBe(-383.3)
+  })
+
   it('computes discount and net in exact ore arithmetic', () => {
     expect(computeLineAmounts(2, 100, 10)).toEqual({ gross: 200, discount: 20, net: 180 })
     // 1 * 99.99 at 33%: gross 99.99, discount round(32.9967) = 33.00, net 66.99.

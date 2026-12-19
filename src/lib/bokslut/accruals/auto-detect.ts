@@ -2,7 +2,7 @@ import { belowAccrualLimit } from '@/lib/bookkeeping/accruals/stated-period'
 import { OWED_INVOICE_STATUSES } from '@/lib/bookkeeping/matchable-statuses'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { EntityType } from '@/types'
-import { roundOre } from '@/lib/money'
+import { multiplyDivideOre } from '@/lib/money'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { parseInvoiceDateRange } from './date-range-parser'
 import {
@@ -167,8 +167,7 @@ function buildSuggestion(args: {
   const daysAfterPeriodEnd = daysBetweenInclusive(periodisationStart, parsed.endDate)
   if (daysAfterPeriodEnd <= 0) return null
 
-  const ratio = daysAfterPeriodEnd / totalDays
-  const periodisationAmount = roundOre(netAmount * ratio)
+  const periodisationAmount = multiplyDivideOre(netAmount, daysAfterPeriodEnd, totalDays)
 
   if (periodisationAmount <= 0) return null
 

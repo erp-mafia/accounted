@@ -61,7 +61,7 @@ import {
 import { SLP_RATE, isSlpPensionAccount } from '@/lib/bookkeeping/slp-lines'
 import { netVat } from '@/lib/bookkeeping/gross-split'
 import { PERSONBIL_HIRE_VAT_SHARE } from '@/lib/bookkeeping/personbil-hire-vat'
-import { roundOre, parseAmountInput } from '@/lib/money'
+import { multiplyOre, parseAmountInput, roundOre } from '@/lib/money'
 import {
   buildSupplierInvoicePayload,
   statedVatFromInvoiceField,
@@ -1250,7 +1250,7 @@ export default function NewSupplierInvoiceForm({
   function renderSlpPanel(index: number) {
     const item = watchedItems?.[index]
     if (!item) return null
-    const slpAmount = roundOre((item.amount || 0) * SLP_RATE)
+    const slpAmount = multiplyOre(item.amount || 0, SLP_RATE)
     if (item.apply_slp) {
       return (
         <div className="flex items-center justify-between gap-2">

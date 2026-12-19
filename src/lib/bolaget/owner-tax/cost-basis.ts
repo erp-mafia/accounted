@@ -17,7 +17,7 @@
  * year are added (SKV 292: an ovillkorat tillskott adds to the
  * omkostnadsbelopp, a villkorat one does not). Pure: no I/O.
  */
-import { roundOre } from '@/lib/money'
+import { multiplyDivideOre, roundOre } from '@/lib/money'
 import { compareEvents, voidedEventIds } from '../register-state'
 import type { HoldingRange, ShareEvent, TransferReason } from '../types'
 
@@ -116,7 +116,7 @@ export function costBasisFromRegister(args: {
     } else if (e.price_total === null || e.price_total === undefined) {
       gaps.add('price_missing')
     } else {
-      amount = roundOre((Number(e.price_total) * shares) / size)
+      amount = multiplyDivideOre(Number(e.price_total), shares, size)
     }
     parts.push({ event_number: e.event_number, event_date: e.event_date, kind: e.kind, shares, amount })
   }

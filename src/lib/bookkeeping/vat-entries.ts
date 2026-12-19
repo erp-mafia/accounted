@@ -5,7 +5,7 @@ import {
   resolveVatTreatmentRuta,
 } from '@/lib/vat/account-vat-treatment'
 import { rcBasisAccountRate } from '@/lib/reports/vat-filing-gate'
-import { roundOre } from '@/lib/money'
+import { multiplyOre, roundOre } from '@/lib/money'
 import { bookingVatRole, importBasisAccounts, reverseChargeBasisAccounts, vatBasisAccount } from '@/lib/vat/moms-box-mapping'
 import { grossVat, netVat } from '@/lib/bookkeeping/gross-split'
 import { PINNED_JURISDICTION, resolveAccountRole } from '@/lib/bookkeeping/account-roles'
@@ -680,7 +680,7 @@ export function bankRowVatLines({ treatment, absSek, nature, reversal, vatAmount
  * moms itself when no share below 1 is given.
  */
 export function inputVatAtShare(vat: number, share: number | undefined): number {
-  return share === undefined || share >= 1 ? vat : roundOre(vat * share)
+  return share === undefined || share >= 1 ? vat : multiplyOre(vat, share)
 }
 
 /** What a moms line booked at part of its moms says after its own text. */

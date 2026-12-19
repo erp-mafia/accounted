@@ -84,7 +84,7 @@ import { allocateDocumentVat } from '@/lib/vat/document-vat'
 import { rateForStoredRowVat, reverseChargeDeductionShareOf } from '@/lib/bookkeeping/supplier-invoice-registration-lines'
 import { isValidBalanceAccount, suggestExpenseBalanceAccount } from '@/lib/bookkeeping/accruals/account-suggestions'
 import { netVat } from '@/lib/bookkeeping/gross-split'
-import { roundOre } from '@/lib/money'
+import { multiplyOre, roundOre } from '@/lib/money'
 import { renderChannelContextNotes } from '@/lib/documents/channel-context-notes'
 import { booksInvoicesOnIssue, supplierInvoiceBooksOnRegistration, supplierInvoiceRegistrationDate } from '@/lib/bookkeeping/booking-mode'
 import { foldSellerVatIntoCost, sellerVatAsCostNote, sellerVatIsCost } from '@/lib/bookkeeping/vat-registration'
@@ -190,7 +190,7 @@ async function documentReading(supabase: OperationContext['supabase'], companyId
 }
 
 function convertLineTotal(line: ConvertInboxItemInput['items'][number]): number {
-  return line.amount != null ? roundOre(line.amount) : roundOre((line.quantity ?? 1) * (line.unit_price ?? 0))
+  return line.amount != null ? roundOre(line.amount) : multiplyOre(line.quantity ?? 1, line.unit_price ?? 0)
 }
 
 /** A staged conversion as the service takes it, or why it cannot be. */
@@ -294,7 +294,7 @@ export function stagedConversion(params: Record<string, unknown>): StagedConvers
     const deductionShare = finite(item.reverse_charge_deduction_share)
     return {
       description: String(item.description || `Position ${index + 1}`),
-      ...(roundOre(quantity * unitPrice) === roundOre(lineTotal)
+      ...(multiplyOre(quantity, unitPrice) === roundOre(lineTotal)
         ? { quantity, unit: (item.unit as string | undefined) ?? 'st', unit_price: unitPrice }
         : { amount: lineTotal }),
       account_number: item.account_number as string,

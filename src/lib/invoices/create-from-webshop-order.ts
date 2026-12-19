@@ -4,7 +4,7 @@ import type { CreateInvoiceFromWebshopOrderSchema } from '@/lib/api/schemas'
 import { buildInvoiceWriteData, type InvoiceWriteInput } from '@/lib/invoices/build-invoice-write'
 import { customerInvoiceReference } from '@/lib/customers/invoice-reference'
 import { customerInvoiceMarking } from '@/lib/customers/invoice-marking'
-import { roundOre } from '@/lib/money'
+import { multiplyOre, roundOre } from '@/lib/money'
 import { escapeLikePattern } from '@/lib/supabase/like-pattern'
 import { EU_COUNTRIES } from '@/lib/vat/eu-countries'
 import { normalizeCountryCode } from '@/lib/vat/country-codes'
@@ -327,7 +327,7 @@ export async function createInvoiceFromWebshopOrder(
           const unitPrice =
             item.quantity > 0 ? roundOre(item.total / item.quantity) : item.total
           const dividesEvenly =
-            item.quantity > 0 && roundOre(unitPrice * item.quantity) === item.total
+            item.quantity > 0 && multiplyOre(unitPrice, item.quantity) === item.total
           return dividesEvenly
             ? {
                 description: item.name,

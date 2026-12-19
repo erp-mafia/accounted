@@ -61,7 +61,7 @@ import {
   supplierInvoiceSekAmounts,
 } from '@/lib/currency/supplier-invoice-rate'
 import { netVat } from '@/lib/bookkeeping/gross-split'
-import { roundOre, sumOre } from '@/lib/money'
+import { multiplyOre, roundOre, sumOre } from '@/lib/money'
 import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
 import {
   defaultVatRateForTreatment,
@@ -668,7 +668,7 @@ export async function createSupplierInvoice(
     const vatRate = item.vat_rate ?? (vatRegistered ? defaultVatRateForTreatment(vatTreatment) : 0)
     const lineTotal = item.amount != null
       ? roundOre(item.amount)
-      : roundOre((item.quantity ?? 1) * (item.unit_price ?? 0))
+      : multiplyOre(item.quantity ?? 1, item.unit_price ?? 0)
     // A manual VAT override (partial deduction, foreign-currency rounding,
     // supplier-side POS rounding) wins; the other lines get their share of
     // the document's VAT per rate below (allocateDocumentVat).

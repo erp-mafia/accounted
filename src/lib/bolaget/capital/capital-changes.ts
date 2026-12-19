@@ -27,7 +27,7 @@
 import { resolvePrimaryBankAccount } from '@/lib/bookkeeping/settlement-account'
 import { addDaysIso, addMonthsIso, todayIsoStockholm } from '@/lib/dates/iso'
 import { dbError } from '@/lib/errors/db-error'
-import { roundOre } from '@/lib/money'
+import { multiplyOre, roundOre } from '@/lib/money'
 import type { OperationContext, OperationOutcome, OperationWarning } from '@/lib/operations/types'
 import { checkPartyRef, type PartyRef } from '../people'
 import { registerShareEvent } from '../share-register'
@@ -224,7 +224,7 @@ export async function createCapitalChange(
   if (input.kind === 'nyemission') {
     if (input.share_count < 1) return { ok: false, code: 'VALIDATION_ERROR', messageSv: 'En nyemission ger ut minst en aktie.' }
     if (!(input.price_per_share && input.price_per_share > 0)) return { ok: false, code: 'VALIDATION_ERROR', messageSv: 'Ange teckningskursen per aktie.' }
-    const paid = roundOre(input.price_per_share * input.share_count)
+    const paid = multiplyOre(input.price_per_share, input.share_count)
     if (paid < capital) {
       return { ok: false, code: 'VALIDATION_ERROR', messageSv: 'Teckningskursen kan inte vara lägre än kvotvärdet.' }
     }
@@ -287,7 +287,7 @@ export async function createCapitalChange(
   if (approvedOn && allotments.length > 0 && allottedOn < approvedOn && approvedOn > input.decided_on) {
     return { ok: false, code: 'CAPITAL_BOARD_APPROVAL_MISSING', messageSv: `Aktierna kan inte föras in i aktieboken före stämmans godkännande ${approvedOn} (13 kap. 32 § ABL).` }
   }
-  const priceTotal = (count: number) => roundOre((input.price_per_share ?? 0) * count)
+  const priceTotal = (count: number) => multiplyOre(input.price_per_share ?? 0, count)
   for (const a of allotments) {
     const check = await registerShareEvent(
       ctx,

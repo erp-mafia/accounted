@@ -14,7 +14,7 @@
  * of an earlier copy behind. Accounts without actuals are left alone, and so
  * is årets resultat (8990-8999).
  */
-import { roundOre } from '@/lib/money'
+import { multiplyDivideOre } from '@/lib/money'
 import { isAretsResultatAccount } from '@/lib/bookkeeping/bas-data/result-accounts'
 import { calendarMonthOf } from './months'
 import { profileFromActuals, type MonthAmount } from './spread'
@@ -31,7 +31,6 @@ export function copyActualsToMonths(
   budgetMonths: readonly string[],
   percentChange = 0,
 ): AccountMonthAmount[] {
-  const factor = 1 + percentChange / 100
   const byAccount = new Map<string, MonthAmount[]>()
   for (const a of actuals) {
     // Årets resultat (8990-8999) is the omföring of last year's result to
@@ -48,7 +47,7 @@ export function copyActualsToMonths(
     const profile = profileFromActuals(byAccount.get(account)!)
     for (const month of budgetMonths) {
       const source = profile.get(calendarMonthOf(month)) ?? 0
-      out.push({ account_number: account, month, amount: roundOre(source * factor) })
+      out.push({ account_number: account, month, amount: multiplyDivideOre(source, 100 + percentChange, 100) })
     }
   }
   return out

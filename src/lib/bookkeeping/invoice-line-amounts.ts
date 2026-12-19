@@ -1,5 +1,5 @@
 import { netVat } from '@/lib/bookkeeping/gross-split'
-import { equalOre, roundDecimals, roundOre } from '@/lib/money'
+import { equalOre, multiplyDivideOre, multiplyOre, roundDecimals, roundOre } from '@/lib/money'
 
 /**
  * Shared per-line amount math for invoice items with an optional percentage
@@ -9,19 +9,22 @@ import { equalOre, roundDecimals, roundOre } from '@/lib/money'
  * preview, build-invoice-write, staged-operation commit, PDF, Peppol BG-27
  * line allowance) agrees to the öre:
  *
- *   gross    = roundOre(quantity * unit_price)
- *   discount = roundOre(gross * discount_percent / 100)
+ *   gross    = multiplyOre(quantity, unit_price)
+ *   discount = multiplyDivideOre(gross, discount_percent, 100)
  *   net      = roundOre(gross - discount)
  *   vat      = netVat(net, vat_rate / 100)           (computeLineVat)
  *
  * `net` is what is stored as invoice_items.line_total and what VAT is
  * computed on (the discount reduces the beskattningsunderlag, ML 8 kap 13 §).
+ * Both products are taken on the decimals the numbers are written with, as
+ * PostgreSQL's round(a * b, 2) would: the float product of 33,33 × 11,5 is
+ * 383,29499…, while the line is exactly 383,295 kr and rounds to 383,30.
  * Because `discount` is rounded before the subtraction, gross - discount is
  * exact 2-decimal arithmetic and the UBL line check
  * LineExtensionAmount = base - allowance holds without a tolerance.
  *
  * A line with no discount is rounded to öre the same way: net =
- * roundOre(quantity * unit_price). It used to keep the raw product, so a
+ * multiplyOre(quantity, unit_price). It used to keep the raw product, so a
  * three-decimal unit price stored a line_total with a third decimal and a
  * header total a fraction of an öre off, which no payment could match
  * (agent feedback seq 965009). The Peppol LINE_TOTAL_MISMATCH check compares öre-rounded values,
@@ -46,11 +49,11 @@ export function computeLineAmounts(
   unitPrice: number,
   discountPercent?: number | null,
 ): LineAmounts {
-  const gross = roundOre((quantity || 0) * (unitPrice || 0))
+  const gross = multiplyOre(quantity || 0, unitPrice || 0)
   if (!hasLineDiscount(discountPercent)) {
     return { gross, discount: 0, net: gross }
   }
-  const discount = roundOre((gross * (discountPercent as number)) / 100)
+  const discount = multiplyDivideOre(gross, discountPercent as number, 100)
   return { gross, discount, net: roundOre(gross - discount) }
 }
 

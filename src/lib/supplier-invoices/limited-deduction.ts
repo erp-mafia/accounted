@@ -30,7 +30,7 @@
 
 import { isPersonbilLeaseOrHireAccount } from '@/lib/bookkeeping/personbil-accounts'
 import { netVat } from '@/lib/bookkeeping/gross-split'
-import { roundOre } from '@/lib/money'
+import { multiplyOre, roundOre } from '@/lib/money'
 import { reverseChargeRateOf } from './reverse-charge-rate'
 
 export interface LimitedDeductionRow {
@@ -64,7 +64,7 @@ export function invoicedRowVat(row: Pick<LimitedDeductionRow, 'amount' | 'vat_ra
 /** The moms deducted on a row at a share of its moms, in whole öre. */
 export function deductibleRowVat(row: Pick<LimitedDeductionRow, 'amount' | 'vat_rate' | 'invoiced_vat'>, share: number): number {
   const full = invoicedRowVat(row)
-  const deducted = roundOre(full * share)
+  const deducted = multiplyOre(full, share)
   // Between 0 and the row's moms on either side: a reverse-charge rabatt
   // row's moms is negative (reverseChargeDeductionRow).
   const held = full >= 0 ? Math.min(Math.max(deducted, 0), full) : Math.max(Math.min(deducted, 0), full)
