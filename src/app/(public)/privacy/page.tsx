@@ -185,7 +185,7 @@ export default function PrivacyPolicyPage() {
 
       <LegalSection title="5. Kopplade e-postbrevlådor (Gmail)">
         <p>
-          Du kan själv koppla en Gmail-brevlåda under Inställningar, Vägar in. Kopplingen görs via
+          Du kan själv koppla en Gmail-brevlåda under Inställningar, Källor. Kopplingen görs via
           Googles medgivandeskärm och ger tjänsten enbart läsbehörighet (behörigheten{' '}
           <code>gmail.readonly</code>). Tjänsten kan aldrig skicka, ändra, märka eller radera e-post.
           Ingen brevlåda kopplas utan att dess ägare själv godkänt det. Kopplingen används på två
@@ -208,7 +208,7 @@ export default function PrivacyPolicyPage() {
           <strong>Automatisk läsning, när den är påslagen.</strong> Den slås på när du kopplar en ny
           brevlåda, vilket står bredvid knappen innan du kopplar, och du slår av eller på den när som
           helst med valet Läs nya kvitton och fakturor automatiskt under brevlådan i Inställningar,
-          Vägar in. Bara den som kopplade brevlådan kan slå på den, och läsningen upphör om den
+          Källor. Bara den som kopplade brevlådan kan slå på den, och läsningen upphör om den
           personen inte längre är medlem i företaget. En brevlåda som kopplades innan
           den automatiska läsningen fanns läses inte automatiskt förrän dess ägare slår på den. När
           läsningen är påslagen läser tjänsten nya meddelanden regelbundet, upp till var 15:e minut,
@@ -283,7 +283,7 @@ export default function PrivacyPolicyPage() {
         />
         <p>
           Du kan när som helst slå av den automatiska läsningen under brevlådan i Inställningar,
-          Vägar in; då läses inget mer automatiskt, och sökningar görs bara när du ber om dem. Du kan
+          Källor; då läses inget mer automatiskt, och sökningar görs bara när du ber om dem. Du kan
           också koppla från brevlådan i tjänsten, eller återkalla åtkomsten direkt hos Google på{' '}
           <a href="https://myaccount.google.com/permissions" className={link}>
             myaccount.google.com/permissions
