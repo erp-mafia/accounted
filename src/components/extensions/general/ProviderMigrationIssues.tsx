@@ -1,5 +1,8 @@
 'use client'
 
+import MigrationRecordActions from './MigrationRecordActions'
+import type { ProviderMigrationStatus } from '@/lib/providers/migration-contract'
+import MigrationDifferenceTable from './MigrationDifferenceTable'
 import { useState } from 'react'
 import Link from 'next/link'
 import { useTranslations } from 'next-intl'
@@ -48,7 +51,9 @@ function groupByReason(issues: ProviderMigrationIssue[]): ReasonGroup[] {
  * acceptance and by the result after it, so a finished import keeps listing
  * exactly what it noted.
  */
-export default function ProviderMigrationIssues({ issues, provider, missing, noted, truncated }: {
+export default function ProviderMigrationIssues({ issues, provider, missing, noted, truncated, jobId, onUpdated }: {
+  jobId?: string
+  onUpdated?: (status: ProviderMigrationStatus) => void
   issues: ProviderMigrationIssue[]
   provider: string | null | undefined
   /** Records in the whole job that did not come in, listed or not (migrationNotedCounts). */
@@ -65,7 +70,7 @@ export default function ProviderMigrationIssues({ issues, provider, missing, not
       {missing > 0 && <section className="space-y-3">
         <h3 className="text-sm font-medium">{t('ext_arcim_review_section_missing', { count: missing })}</h3>
         {groupByReason(issues.filter(issue => !issue.imported))
-          .map(group => <ReasonBlock key={group.key} group={group} provider={providerName} />)}
+          .map(group => <ReasonBlock key={group.key} group={group} provider={providerName} jobId={jobId} onUpdated={onUpdated} />)}
       </section>}
       {noted > 0 && <section className="space-y-3">
         <div className="space-y-1">
@@ -73,7 +78,7 @@ export default function ProviderMigrationIssues({ issues, provider, missing, not
           <p className="text-[13px] text-muted-foreground">{t('ext_arcim_review_section_noted_note', { count: noted })}</p>
         </div>
         {groupByReason(issues.filter(issue => issue.imported))
-          .map(group => <ReasonBlock key={group.key} group={group} provider={providerName} />)}
+          .map(group => <ReasonBlock key={group.key} group={group} provider={providerName} jobId={jobId} onUpdated={onUpdated} />)}
       </section>}
       {truncated && <p className="text-[13px] text-muted-foreground">
         {t('ext_arcim_review_truncated', { shown: issues.length, total: missing + noted })}
@@ -82,7 +87,7 @@ export default function ProviderMigrationIssues({ issues, provider, missing, not
   )
 }
 
-function ReasonBlock({ group, provider }: { group: ReasonGroup; provider: string }) {
+function ReasonBlock({ group, provider, jobId, onUpdated }: { group: ReasonGroup; provider: string; jobId?: string; onUpdated?: (status: ProviderMigrationStatus) => void }) {
   const t = useTranslations('extensions')
   const [expanded, setExpanded] = useState(false)
   const shown = expanded ? group.issues : group.issues.slice(0, VISIBLE_PER_REASON)
@@ -96,7 +101,7 @@ function ReasonBlock({ group, provider }: { group: ReasonGroup; provider: string
         </HelpPopover>}
       </div>
       <ul className="divide-y divide-border border-y border-border">
-        {shown.map(issue => <IssueLine key={issue.id} issue={issue} />)}
+        {shown.map(issue => <IssueLine key={issue.id} issue={issue} jobId={jobId} onUpdated={onUpdated} />)}
       </ul>
       {hidden > 0 && <Button variant="ghost" onClick={() => setExpanded(true)}>
         {t('ext_arcim_review_more', { count: hidden })}
@@ -105,7 +110,7 @@ function ReasonBlock({ group, provider }: { group: ReasonGroup; provider: string
   )
 }
 
-function IssueLine({ issue }: { issue: ProviderMigrationIssue }) {
+function IssueLine({ issue, jobId, onUpdated }: { issue: ProviderMigrationIssue; jobId?: string; onUpdated?: (status: ProviderMigrationStatus) => void }) {
   const t = useTranslations('extensions')
   const label = issue.label
   const kind = t(`ext_arcim_review_record_${issue.resource}`)
@@ -144,6 +149,8 @@ function IssueLine({ issue }: { issue: ProviderMigrationIssue }) {
         {facts && <span className="tabular-nums text-muted-foreground">{facts}</span>}
       </div>
       {detail && <p className="mt-1 text-xs tabular-nums text-muted-foreground">{detail}</p>}
-    </li>
+    {issue.error_code === 'MIGRATION_SOURCE_CHANGED' && <MigrationDifferenceTable resource={issue.resource} differences={issue.differences} unavailable={issue.comparisonUnavailable} />}
+      {jobId && onUpdated && <MigrationRecordActions jobId={jobId} issue={issue} onUpdated={onUpdated} />}
+      </li>
   )
 }
