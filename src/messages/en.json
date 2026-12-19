@@ -11634,6 +11634,7 @@
     "toast_open_entry": "Open the entry",
     "fill_balance_tooltip": "The balancing amount is proposed automatically. Double-click to fill it again.",
     "keyboard_hint": "Enter jumps to the next field: once the entry balances, Enter opens the review.",
+    "date_other_year": "The date is in fiscal year {year}, but you are working in {working}.",
     "review_month_changed": "Note: different month than the previous voucher ({prev} → {current}).",
     "review_period_locked": "This period is closed or locked: posting may be rejected.",
     "add_dimensions": "Dimensions",

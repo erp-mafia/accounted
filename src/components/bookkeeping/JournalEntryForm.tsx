@@ -78,6 +78,8 @@ import {
   type VoucherEnterAction,
 } from '@/lib/bookkeeping/voucher-enter-key'
 import { fiscalYearShortName } from '@/lib/bookkeeping/suggest-fiscal-period'
+import { lastPostedMonth, rememberPostedMonth, voucherDateNotice } from '@/lib/bookkeeping/voucher-date-notice'
+import { useFiscalScope } from '@/components/providers/FiscalScopeProvider'
 import {
   foldGeneratedVatLines,
   groupVoucherLinesWithVatCodes,
@@ -297,6 +299,9 @@ export default function JournalEntryForm({
   // settings-driven defaults render populated on the first paint instead of
   // after four round trips, and re-opening the dialog costs no requests.
   const { periods } = useFiscalPeriods()
+  // The year picked in the sidebar: what the date is held against, never what
+  // decides the period (the date does).
+  const { period: workingPeriod } = useFiscalScope()
   const { settings: companySettings } = useCompanySettings()
   const [selectedPeriod, setSelectedPeriod] = useState('')
   const [entryDate, setEntryDate] = useState(initialDate ?? todayIsoStockholm())
@@ -453,10 +458,9 @@ export default function JournalEntryForm({
   // hand it to the shared TemplateForm (create mode). Amounts become ratios/VAT
   // rates so the mall re-computes when applied to a fresh amount later.
   const [showSaveTemplate, setShowSaveTemplate] = useState(false)
-  // Month (YYYY-MM) of the most recently posted voucher this session. Used to
-  // flag, at the review step, when the user is about to book into a different
-  // month: guards against accidentally posting to the wrong month.
-  const [lastPostedMonth, setLastPostedMonth] = useState<string | null>(null)
+  // Month (YYYY-MM) of the voucher booked before this one, read when the form
+  // opens: it closes after each booking, so the form cannot hold it itself.
+  const [previousMonth, setPreviousMonth] = useState(() => lastPostedMonth(company?.id))
   // Per-account saldo as of entryDate, keyed by account_number.
   // undefined = not fetched, null = fetch in flight, 'unknown' = no balance
   // could be read (shown as no figure, never as 0).
@@ -1231,10 +1235,23 @@ export default function JournalEntryForm({
     },
     [locale]
   )
-  const entryMonth = entryDate.slice(0, 7)
-  const monthChanged = lastPostedMonth != null && entryMonth !== lastPostedMonth
   const selectedPeriodObj = periods.find((p) => p.id === selectedPeriod)
   const selectedPeriodLocked = !!(selectedPeriodObj?.locked_at || selectedPeriodObj?.is_closed)
+  const dateIsStated = !showHeaderDate || (!!initialDate && entryDate === initialDate)
+  const dateNotice = voucherDateNotice({
+    entryDate,
+    dateIsStated,
+    datePeriod: periodMismatch ? null : selectedPeriodObj,
+    workingPeriod,
+    previousMonth,
+  })
+  const dateNoticeLine = dateNotice && (
+    <AttnLine>
+      {dateNotice.kind === 'other_year'
+        ? t('date_other_year', { year: dateNotice.year, working: dateNotice.working })
+        : t('review_month_changed', { prev: monthLabel(dateNotice.previous), current: monthLabel(dateNotice.current) })}
+    </AttnLine>
+  )
 
   const handleTemplateApply = (
     templateLines: FormLine[],
@@ -1641,7 +1658,10 @@ export default function JournalEntryForm({
           description: t('toast_created_description', { voucher }),
         })
       }
-      setLastPostedMonth(entryDate.slice(0, 7))
+      if (!dateIsStated) {
+        rememberPostedMonth(company?.id, entryDate)
+        setPreviousMonth(lastPostedMonth(company?.id))
+      }
       setShowReview(false)
       setOpenedWith(BLANK_FORM_CONTENT)
       // A new entry: its underlag moves the series default again.
@@ -1887,11 +1907,7 @@ export default function JournalEntryForm({
       </div>
 
       {/* Attention as ochre sentences (convention 6), not boxed banners. */}
-      {monthChanged && (
-        <AttnLine>
-          {t('review_month_changed', { prev: monthLabel(lastPostedMonth as string), current: monthLabel(entryMonth) })}
-        </AttnLine>
-      )}
+      {dateNoticeLine}
       {selectedPeriodLocked && <AttnLine>{t('review_period_locked')}</AttnLine>}
       {attachedUnderlagCount === 0 && (
         <AttnLine>{t('no_doc_attn')}</AttnLine>
@@ -2122,6 +2138,9 @@ export default function JournalEntryForm({
             />
           </div>
         )}
+
+        {/* The month is said in the review step only: the date may not be typed yet. */}
+        {dateNotice?.kind === 'other_year' && dateNoticeLine}
 
         {periodMismatch === 'no_period' && (
           <div className="flex items-start gap-3 rounded-lg p-3 bg-control shadow-raised">
@@ -2562,16 +2581,9 @@ export default function JournalEntryForm({
         }
         warningText={embedded ? '' : t('review_warning')}
       >
-        {(monthChanged || selectedPeriodLocked) && (
+        {(dateNoticeLine || selectedPeriodLocked) && (
           <div className="mb-4 space-y-1">
-            {monthChanged && (
-              <AttnLine>
-                {t('review_month_changed', {
-                  prev: monthLabel(lastPostedMonth as string),
-                  current: monthLabel(entryMonth),
-                })}
-              </AttnLine>
-            )}
+            {dateNoticeLine}
             {selectedPeriodLocked && <AttnLine>{t('review_period_locked')}</AttnLine>}
           </div>
         )}

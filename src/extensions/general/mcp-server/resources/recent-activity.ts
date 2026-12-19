@@ -1,4 +1,5 @@
 import type { McpResource } from './types'
+import { dbError } from '@/lib/errors/db-error'
 
 export const recentActivityResource: McpResource = {
   uri: 'Accounted://recent-activity',
@@ -34,13 +35,13 @@ export const recentActivityResource: McpResource = {
     // Never report an empty list when the query failed: an agent that is told
     // "zero invoices" reasons from false state, which is worse than an error.
     if (journalEntries.error) {
-      throw new Error(`Failed to read recent journal entries: ${journalEntries.error.message}`)
+      throw dbError(journalEntries.error, 'Failed to read recent journal entries')
     }
     if (invoices.error) {
-      throw new Error(`Failed to read recent invoices: ${invoices.error.message}`)
+      throw dbError(invoices.error, 'Failed to read recent invoices')
     }
     if (transactions.error) {
-      throw new Error(`Failed to read recent transactions: ${transactions.error.message}`)
+      throw dbError(transactions.error, 'Failed to read recent transactions')
     }
 
     // Unbooked as lib/transactions/unbooked.ts defines it, the count every
@@ -54,7 +55,7 @@ export const recentActivityResource: McpResource = {
           .in('id', recentTx.map((t) => t.id as string))
       : { count: 0, error: null }
     if (open.error) {
-      throw new Error(`Failed to count recent unbooked transactions: ${open.error.message}`)
+      throw dbError(open.error, 'Failed to count recent unbooked transactions')
     }
 
     return {

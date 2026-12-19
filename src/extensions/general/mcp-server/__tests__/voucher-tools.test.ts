@@ -326,7 +326,7 @@ describe('gnubok_create_voucher: staging gates', () => {
         'user-1',
         supabase as never,
       ),
-    ).rejects.toThrow(/utanför/i)
+    ).rejects.toMatchObject({ code: 'ENTRY_DATE_OUTSIDE_FISCAL_PERIOD', message: expect.stringMatching(/outside/i) })
   })
 
   it('rejects an account that is neither in the chart nor in BAS 2026', async () => {

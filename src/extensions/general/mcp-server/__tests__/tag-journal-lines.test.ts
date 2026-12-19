@@ -14,6 +14,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { createQueuedMockSupabase } from '@/tests/helpers'
 import { TOOL_SCOPE_MAP } from '@/lib/auth/api-keys'
 import { tools, deriveToolMeta } from '../server'
+import { toToolError } from '../tool-result'
 
 const tagJournalLines = tools.find((t) => t.name === 'gnubok_tag_journal_lines')!
 
@@ -139,6 +140,26 @@ describe('gnubok_tag_journal_lines: filter gates', () => {
     expect(supabase.from).not.toHaveBeenCalled()
   })
 
+  it('a failed match query keeps its SQLSTATE but not the driver text', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { dimensions_enabled: false }, error: null }) // resolveDimensionBags passthrough
+    enqueue({ data: null, error: { message: 'canceling statement due to statement timeout on relation "journal_entries"', code: '57014' } })
+
+    const thrown = await tagJournalLines
+      .execute(
+        { dimensions: { '6': 'P01' }, reason: 'Retro-taggning', filters: { accounts: ['4010'] } },
+        'company-1',
+        'user-1',
+        supabase as never,
+      )
+      .then(() => null, (err: unknown) => err)
+    const error = toToolError(thrown).error
+    expect(error.code).toBe('TRANSIENT_ERROR')
+    expect(error.retryable).toBe(true)
+    expect(error.message_en).toBe('Database error while matching journal lines')
+    expect(JSON.stringify(error)).not.toMatch(/journal_entries|canceling statement/)
+  })
+
   it('throws a helpful error when no posted lines match', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: { dimensions_enabled: false }, error: null }) // resolveDimensionBags passthrough
@@ -151,7 +172,7 @@ describe('gnubok_tag_journal_lines: filter gates', () => {
         'user-1',
         supabase as never,
       ),
-    ).rejects.toThrow(/Inga bokförda rader matchade filtret[\s\S]*gnubok_query_journal/)
+    ).rejects.toMatchObject({ code: 'VALIDATION_ERROR', message: expect.stringMatching(/No posted lines matched the filter[\s\S]*gnubok_query_journal/) })
   })
 
   it('rejects non-account filter values instead of silently widening the retag scope', async () => {
@@ -188,7 +209,7 @@ describe('gnubok_tag_journal_lines: filter gates', () => {
         'user-1',
         supabase as never,
       ),
-    ).rejects.toThrow(/Inga bokförda rader matchade filtret/)
+    ).rejects.toMatchObject({ code: 'VALIDATION_ERROR', message: expect.stringMatching(/No posted lines matched the filter/) })
   })
 
   it('throws asking to narrow the filter when more than 500 lines match', async () => {
@@ -203,7 +224,7 @@ describe('gnubok_tag_journal_lines: filter gates', () => {
         'user-1',
         supabase as never,
       ),
-    ).rejects.toThrow(/fler än 500 rader/)
+    ).rejects.toMatchObject({ code: 'VALIDATION_ERROR', message: expect.stringMatching(/more than 500 lines/) })
 
     const insertCalls = (supabase.from as ReturnType<typeof vi.fn>).mock.calls
     expect(insertCalls.some((args) => args[0] === 'pending_operations')).toBe(false)
@@ -244,7 +265,7 @@ describe('gnubok_tag_journal_lines: filter gates', () => {
         'user-1',
         supabase as never,
       ),
-    ).rejects.toThrow(/fler än 500 rader/)
+    ).rejects.toMatchObject({ code: 'VALIDATION_ERROR', message: expect.stringMatching(/more than 500 lines/) })
 
     const fromCalls = (supabase.from as ReturnType<typeof vi.fn>).mock.calls
     // Exactly one journal_entry_lines query ran: the overflow short-circuits

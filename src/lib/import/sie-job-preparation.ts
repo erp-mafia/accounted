@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
-import type { CreateJournalEntryInput } from '@/types'
+import type { CreateJournalEntryInput, EntityType } from '@/types'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { ORE_ROUNDING_ACCOUNT, roundOre } from '@/lib/money'
 import { buildSIEAccountRows } from './account-sync'
@@ -226,13 +226,14 @@ async function snapshotSource(supabase: SupabaseClient, job: SIEJob, deadline: n
   return snapshot
 }
 
-async function createMetadata(supabase: SupabaseClient, job: SIEJob, snapshot: Snapshot, deadline: number, differenceAccount: string): Promise<boolean> {
+async function createMetadata(supabase: SupabaseClient, job: SIEJob, snapshot: Snapshot, deadline: number, entityType: EntityType): Promise<boolean> {
   const input = jobInput(job)
   // The öresutjämning account (BAS 3740) takes the migration adjustment's öre;
   // the difference account takes the IB imbalance. Both must exist in the
   // chart before the entries post.
-  const extras = [ORE_ROUNDING_ACCOUNT,differenceAccount].map(number => ({ sourceAccount:number,targetAccount:number,sourceName:'',targetName:'',confidence:1,matchType:'exact' as const,isOverride:false }))
-  const rows = buildSIEAccountRows(job.company_id,job.user_id,[...extras,...input.mappings])
+  const extras = [ORE_ROUNDING_ACCOUNT,resultClosingAccounts(entityType).closing].map(number => ({ sourceAccount:number,targetAccount:number,sourceName:'',targetName:'',confidence:1,matchType:'exact' as const,isOverride:false }))
+  // An account outside BAS keeps the file's #SRU code, so the INK2 can file it.
+  const rows = buildSIEAccountRows(job.company_id,job.user_id,[...extras,...input.mappings],{accounts:snapshot.parsed.accounts,entityType})
   for (let n = Number(job.manifest.accountsThrough ?? 0); n < rows.length; n += 100) {
     if (Date.now() > deadline) return false
     await applyMetadata(supabase,job,'accounts',SIE_CHECKPOINTS.accounts+n/100,rows.slice(n,n+100))
@@ -372,13 +373,13 @@ export async function prepareSIEJob(supabase: SupabaseClient, job: SIEJob, deadl
   const accountMap = mappingsToMap(input.mappings)
   validateSIEReportingMappings(snapshot.parsed,accountMap,input.options)
   // The IB difference lands on the form's result-closing account (2099 AB,
-  // 2010 EF, 2069 ideell förening): resolved at most once per preparation,
-  // only when the chart extras or the IB entry need it, and sealed in the
-  // manifest so finalize names the account that was actually used.
-  let resolvedDifferenceAccount: Promise<string> | null = null
-  const differenceAccount = () => (resolvedDifferenceAccount ??= resolveCompanyEntityType(supabase,job.company_id)
-    .then(form => resultClosingAccounts(form).closing))
-  if (!job.manifest.metadataComplete && !await createMetadata(supabase,job,snapshot,deadline,await differenceAccount())) return false
+  // 2010 EF, 2069 ideell förening). The form is resolved at most once per
+  // preparation, only when the chart step or the IB entry needs it; the
+  // account is sealed in the manifest so finalize names the one actually used.
+  let resolvedEntityType: Promise<EntityType> | null = null
+  const entityType = () => (resolvedEntityType ??= resolveCompanyEntityType(supabase,job.company_id))
+  const differenceAccount = () => entityType().then(form => resultClosingAccounts(form).closing)
+  if (!job.manifest.metadataComplete && !await createMetadata(supabase,job,snapshot,deadline,await entityType())) return false
   const accountIds = await jobAccountIds(supabase,job)
   const totals: PreparationTotals = job.manifest.preparationTotals as PreparationTotals ?? {
     entries:0,movements:[],skippedSample:[],skippedCounts:{empty:0,unbalanced:0,unmapped:0,singleLine:0,total:0},

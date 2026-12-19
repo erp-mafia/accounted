@@ -45,6 +45,8 @@ vi.mock('../prior-year-deficit', async (importOriginal) => {
 })
 
 import { generateINK2Declaration } from '../ink2-engine'
+import { buildSIEAccountRows } from '@/lib/import/account-sync'
+import { parseSIEFile } from '@/lib/import/sie-parser'
 import { priorYearDeficit } from '../prior-year-deficit'
 import { loadBookedShareSales, loadShareLossBroughtForward } from '../share-sales'
 import { generateSRUSubmission } from '../sru-generator'
@@ -367,6 +369,26 @@ describe('generateINK2Declaration: saved account SRU codes', () => {
     const result = await generateINK2Declaration(anySupabase(makeSupabase({ accountSruCodes })), COMPANY_ID, PERIOD_ID)
 
     expect(result.warnings.some((w) => /klass 9|inte i balans/.test(w))).toBe(false)
+    expect(result.sruBlockers).toEqual([])
+  })
+
+  it('files an account outside BAS that an SIE import created on the field the file named, and makes the file', async () => {
+    const parsed = parseSIEFile(['#FLAGGA 0', '#SIETYP 4', '#RAR 0 20250101 20251231',
+      '#KONTO 1400 "Lager"', '#SRU 1400 7241'].join('\n'))
+    const [created] = buildSIEAccountRows(COMPANY_ID, 'user-1', [{ sourceAccount: '1400', sourceName: 'Lager',
+      targetAccount: '1400', targetName: 'Lager', confidence: 1, matchType: 'exact', isOverride: false }],
+    { accounts: parsed.accounts, entityType: 'aktiebolag' })
+    const extraRows = [row('1400', 'Lager', 80_000), row('2899', 'Övriga skulder', -80_000)]
+    stubTrialBalances([...CLOSED_ROWS, ...extraRows], [...PRE_CLOSING_ROWS, ...extraRows])
+
+    const result = await generateINK2Declaration(
+      anySupabase(makeSupabase({ accountSruCodes: { '1400': created.sru_code } })),
+      COMPANY_ID,
+      PERIOD_ID,
+    )
+
+    expect(result.ink2r['7241']).toBe(80_000)
+    expect(result.warnings.some((w) => w.includes('kunde inte mappas'))).toBe(false)
     expect(result.sruBlockers).toEqual([])
   })
 })
@@ -1830,7 +1852,7 @@ describe('generateINK2Declaration: the booked tax against the declared överskot
     // The fixture books 60 000 kr on an överskott of 506 000 kr (tax 104 236 kr).
     const result = await generateINK2Declaration(anySupabase(makeSupabase()), COMPANY_ID, PERIOD_ID)
     expect(result.warnings).toContainEqual(expect.stringContaining(TAX_WARNING))
-    expect(result.warnings).toContainEqual(expect.stringContaining('(konto 8910) är 60000 kr'))
+    expect(result.warnings).toContainEqual(expect.stringContaining('(konto 8900 och 8910-8919) är 60000 kr'))
     expect(result.warnings).toContainEqual(expect.stringContaining('är 104236 kr'))
   })
 
@@ -1850,6 +1872,38 @@ describe('generateINK2Declaration: the booked tax against the declared överskot
     const result = await generateINK2Declaration(anySupabase(makeSupabase()), COMPANY_ID, PERIOD_ID)
 
     expect(result.ink2r['7528']).toBe(104_236)
+    expect(result.warnings.some((w) => w.includes(TAX_WARNING))).toBe(false)
+  })
+
+  it('reads the tax booked on an underkonto of 8910 as the year\'s tax', async () => {
+    const onUnderkonto = (rows: TrialBalanceRow[]) =>
+      rows.map((r) => {
+        if (r.account_number === '8910' && r.closing_debit > 0) return row('8911', r.account_name, 104_236)
+        if (r.account_number === '2512') return row('2512', r.account_name, -104_236)
+        if (r.account_number === '2099' && r.closing_credit > 0) return row('2099', r.account_name, -397_764)
+        return r
+      })
+    stubTrialBalances(onUnderkonto(CLOSED_ROWS), onUnderkonto(PRE_CLOSING_ROWS))
+
+    const result = await generateINK2Declaration(anySupabase(makeSupabase()), COMPANY_ID, PERIOD_ID)
+
+    expect(result.ink2r['7528']).toBe(104_236)
+    expect(result.warnings.some((w) => w.includes(TAX_WARNING))).toBe(false)
+  })
+
+  it('does not read an earlier year\'s tax on 8920 as the year\'s tax', async () => {
+    const consistent = (rows: TrialBalanceRow[]) =>
+      rows.map((r) => {
+        if (r.account_number === '8910' && r.closing_debit > 0) return row('8910', r.account_name, 104_236)
+        if (r.account_number === '2512') return row('2512', r.account_name, -104_236)
+        return r
+      })
+    const earlierYearTax = [row('8920', 'Skatt på grund av ändrad beskattning', 5_000), row('2510', 'Skatteskulder', -5_000)]
+    stubTrialBalances(consistent(CLOSED_ROWS), [...consistent(PRE_CLOSING_ROWS), ...earlierYearTax])
+
+    const result = await generateINK2Declaration(anySupabase(makeSupabase()), COMPANY_ID, PERIOD_ID)
+
+    expect(result.ink2r['7528']).toBe(109_236)
     expect(result.warnings.some((w) => w.includes(TAX_WARNING))).toBe(false)
   })
 

@@ -218,7 +218,7 @@ describe('gnubok_import_sie: stage-time validation', () => {
         supabase as never,
         { type: 'api_key' },
       ),
-    ).rejects.toThrow(/ogiltig/i)
+    ).rejects.toMatchObject({ code: 'SIE_PARSE_VALIDATION_FAILED', message: expect.stringMatching(/invalid/i) })
   })
 
   it('rejects required-field gaps before parsing', async () => {

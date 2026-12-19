@@ -7,6 +7,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { DOCUMENT_TEXT_NOTICE, fenceDocumentText, fenceNullable } from '@/lib/arkiv/untrusted'
 import { dbError } from '@/lib/errors/db-error'
 import { codedRefusal } from '@/lib/errors/refusal'
+import { storageFailure } from './storage-failure'
 import { toSameOriginStorageRequest } from '@/lib/core/documents/storage-proxy'
 import { signDocumentObject } from '@/lib/core/documents/storage-key'
 import { documentAppUrl } from './file-links'
@@ -1190,7 +1191,7 @@ export function createArkivTools(deps: Deps): McpTool[] {
         }
         const ttlSeconds = 300
         const { data: signed, error: signError } = await signDocumentObject(supabase, d.storage_path, companyId, ttlSeconds)
-        if (signError || !signed) throw new Error(`Failed to create signed URL: ${signError?.message ?? 'unknown error'}`)
+        if (signError || !signed) throw storageFailure(signError, 'Failed to create signed URL')
         // The token travels in signed_url_headers, never in signed_url.
         const file = toSameOriginStorageRequest(signed.signedUrl)
         return {

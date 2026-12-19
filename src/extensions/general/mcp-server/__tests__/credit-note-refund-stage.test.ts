@@ -14,18 +14,19 @@ vi.mock('@/lib/invoices/refund-credit-note', async (importOriginal) => ({
 }))
 
 import { tools } from '../server'
+import { toToolError } from '../tool-result'
 
 const markPaid = tools.find((t) => t.name === 'gnubok_mark_invoice_as_paid')!
 const CREDIT_NOTE_ID = '55555555-5555-4555-8555-555555555555'
 const ACTOR = { type: 'api_key' } as never
 
-function setup() {
+function setup(status = 'sent') {
   return createTableMockSupabase({
     invoices: {
       data: {
         id: CREDIT_NOTE_ID,
         invoice_number: 'KR-1001',
-        status: 'sent',
+        status,
         document_type: 'invoice',
         credited_invoice_id: '66666666-6666-4666-8666-666666666666',
         journal_entry_id: 'je-credit',
@@ -49,6 +50,26 @@ beforeEach(() => {
 })
 
 describe('gnubok_mark_invoice_as_paid staging: a kreditfaktura', () => {
+  it('refuses a draft kreditfaktura as CREDIT_NOTE_REFUND_UNSUPPORTED, naming details.reason', async () => {
+    const { supabase } = setup('draft')
+    const thrown = await markPaid
+      .execute({ invoice_id: CREDIT_NOTE_ID, payment_date: '2026-10-20' }, 'company-1', 'user-1', supabase as never, ACTOR)
+      .then(() => null, (err: unknown) => err)
+    const error = toToolError(thrown).error as { code: string; details?: Record<string, unknown> }
+    expect(error.code).toBe('CREDIT_NOTE_REFUND_UNSUPPORTED')
+    expect(error.details).toMatchObject({ reason: 'not_issued', current_status: 'draft' })
+    expect(mockRefund).not.toHaveBeenCalled()
+  })
+
+  it('refuses a paid kreditfaktura as CREDIT_NOTE_REFUND_NOTHING_OWED', async () => {
+    const { supabase } = setup('paid')
+    const thrown = await markPaid
+      .execute({ invoice_id: CREDIT_NOTE_ID, payment_date: '2026-10-20' }, 'company-1', 'user-1', supabase as never, ACTOR)
+      .then(() => null, (err: unknown) => err)
+    expect(toToolError(thrown).error.code).toBe('CREDIT_NOTE_REFUND_NOTHING_OWED')
+    expect(mockRefund).not.toHaveBeenCalled()
+  })
+
   it('stages the refund with its lines and never a payment', async () => {
     const { supabase, findCall } = setup()
     mockRefund.mockResolvedValue({

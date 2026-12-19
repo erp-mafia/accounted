@@ -795,6 +795,9 @@ export function parseSIEFile(content: string): ParsedSIEFile {
           const account = accounts.find((a) => a.number === accountNum)
           if (account) {
             account.sruCode = sruCode
+            // Some programs quote the code ("7241").
+            const code = parseStringField(sruCode)
+            if (code) (account.sruCodes ??= []).push(code)
           }
           break
         }

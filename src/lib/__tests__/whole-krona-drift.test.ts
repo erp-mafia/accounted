@@ -114,17 +114,18 @@ describe('whole-krona rounding survives double drift (#2597)', () => {
 
     const computation = proposal.computation as { taxableResultClamped: number } | undefined
     expect(computation?.taxableResultClamped).toBe(56_110)
-    expect(proposal.amount).toBe(11_559)
+    // 56 110 x 20,6 % = 11 558,66, öre dropped.
+    expect(proposal.amount).toBe(11_558)
     expect(proposal.lines).toEqual([
-      expect.objectContaining({ account_number: '8910', debit_amount: 11_559, credit_amount: 0 }),
-      expect.objectContaining({ account_number: '2512', debit_amount: 0, credit_amount: 11_559 }),
+      expect.objectContaining({ account_number: '8910', debit_amount: 11_558, credit_amount: 0 }),
+      expect.objectContaining({ account_number: '2512', debit_amount: 0, credit_amount: 11_558 }),
     ])
   })
 
   it.each([
-    { result: 56_110, base: 56_110, tax: 11_559 },
-    { result: 56_109.99, base: 56_100, tax: 11_557 },
-    { result: 56_119.99, base: 56_110, tax: 11_559 },
+    { result: 56_110, base: 56_110, tax: 11_558 },
+    { result: 56_109.99, base: 56_100, tax: 11_556 },
+    { result: 56_119.99, base: 56_110, tax: 11_558 },
     { result: 0, base: 0, tax: 0 },
     { result: -56_110, base: 0, tax: 0 },
   ])('preserves tax $tax on non-drifting result $result', ({ result, base, tax }) => {
