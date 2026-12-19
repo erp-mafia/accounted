@@ -2,10 +2,8 @@
 
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import dynamic from 'next/dynamic'
-import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { useTranslations } from 'next-intl'
-import { Button } from '@/components/ui/button'
 import { EmptyState, LoadError } from '@/components/ui/empty-state'
 import { HelpPopover } from '@/components/ui/help-popover'
 import { PageHeader } from '@/components/ui/page-header'
@@ -22,22 +20,23 @@ import { useCanWrite } from '@/lib/hooks/use-can-write'
 import { isEditableTarget, isOverlayBlocking } from '@/lib/hooks/detail-pager-guards'
 import { refreshWorklistBadges } from '@/lib/hooks/use-worklist-badges'
 import type { InkorgStartable } from '@/lib/inkorg/decision'
-import { INKORG_HREF, LEGACY_INBOX_HREF } from '@/lib/inkorg/flag'
 import { focusAfterChange, focusKeyAction, neighbour } from '@/lib/inkorg/focus'
 import type { InkorgPaymentAccount } from '@/lib/inkorg/payment-accounts'
 import { IGNORED_ROWS_HREF } from '@/lib/transactions/history-filter'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import type { ReadyMatch } from '@/lib/transactions/ready-matches'
-import { decisionCount, inboxKeyAction, rowKeyOfItem, rowKeys, rowsByKey, withoutItems, type DecisionStage } from '@/lib/worklist/decision-inbox'
+import { decisionCount, inboxKeyAction, placeRows, rowKeyOfItem, rowsByKey, shownPlace, withoutItems, type DecisionStage } from '@/lib/worklist/decision-inbox'
 import {
   DECISION_INBOX_NEXT_PARAM,
   DECISION_INBOX_PATH,
+  DECISION_INBOX_PLACE_PARAM,
   DECISION_INBOX_ROW_PARAM,
   decisionInboxHref,
+  parsePlace,
   parseRowKey,
   proposalReviewHref,
 } from '@/lib/worklist/decision-inbox-address'
-import { exactTransactionIds, type NextStepRow } from '@/lib/worklist/next-step-list'
+import { exactTransactionIds, type NextStepPlace, type NextStepRow } from '@/lib/worklist/next-step-list'
 import { DecisionList, rowElementId } from './DecisionList'
 import type { RowFaceSources } from './row-face'
 import type { StageContext } from './stage-context'
@@ -109,7 +108,6 @@ function DecisionInboxInner({ documentsOnDesk, questionsEnabled, startable, owne
   const companyId = useCompanyOptional()?.company?.id ?? null
   const read = useNextStepRows({ questionsEnabled })
   const { toBook, proposalCount, loading, failed, retry } = read
-  const inboxBase = documentsOnDesk ? INKORG_HREF : LEGACY_INBOX_HREF
   const items = useMemo(() => new Map(toBook.inboxItems.map((item) => [item.id, item])), [toBook.inboxItems])
   // What the rows show before they open: read from what the list already read, nothing more.
   const faceSources = useMemo<RowFaceSources>(
@@ -141,7 +139,8 @@ function DecisionInboxInner({ documentsOnDesk, questionsEnabled, startable, owne
 
   const [openKey, setOpenKey] = useState<string | null>(() => parseRowKey(searchParams.get(DECISION_INBOX_ROW_PARAM)))
   const [motion, setMotion] = useState<FocusMotion>({ direction: 0, completed: false })
-  const [onTheWayOpen, setOnTheWayOpen] = useState(false)
+  // The tab the person chose (or the address named); shownPlace falls back to the first that holds rows.
+  const [wantedPlace, setWantedPlace] = useState<NextStepPlace | null>(() => parsePlace(searchParams.get(DECISION_INBOX_PLACE_PARAM)))
   // A filing approved here that is filed only once it is signed: the dialog outlives its row.
   const [signingPrompt, setSigningPrompt] = useState<SigningPrompt | null>(null)
 
@@ -183,9 +182,14 @@ function DecisionInboxInner({ documentsOnDesk, questionsEnabled, startable, owne
   // A row's way off the list reads the list again as a decision does, with the menu's counts.
   const rowActions = useRowActions({ refreshBankRows: () => handled('bank'), refreshDocuments: () => handled('task') })
 
-  const keys = useMemo(() => rowKeys(list, onTheWayOpen), [list, onTheWayOpen])
   const byKey = useMemo(() => rowsByKey(list), [list])
   const openRow = openKey ? (byKey.get(openKey) ?? null) : null
+  // An open row shows its own place: the keys step through its group, and back lands on its tab.
+  const shown = shownPlace(list, openRow?.place ?? wantedPlace)
+  const keys = useMemo(() => placeRows(list, shown).map((row) => row.key), [list, shown])
+  useEffect(() => {
+    if (openRow && openRow.place !== wantedPlace) setWantedPlace(openRow.place)
+  }, [openRow, wantedPlace])
   const empty = list.groups.length === 0 && list.onTheWay.length === 0
   // The menu's Inkorg row says what this list says (decisionCount), as the list stands.
   usePublishInboxCount(companyId, loading || failed ? null : decisionCount(list, proposalCount))
@@ -195,9 +199,11 @@ function DecisionInboxInner({ documentsOnDesk, questionsEnabled, startable, owne
     const url = new URL(window.location.href)
     if (openKey) url.searchParams.set(DECISION_INBOX_ROW_PARAM, openKey)
     else url.searchParams.delete(DECISION_INBOX_ROW_PARAM)
+    if (wantedPlace) url.searchParams.set(DECISION_INBOX_PLACE_PARAM, wantedPlace)
+    else url.searchParams.delete(DECISION_INBOX_PLACE_PARAM)
     url.searchParams.delete(DECISION_INBOX_NEXT_PARAM)
     if (url.href !== window.location.href) window.history.replaceState(null, '', url)
-  }, [openKey])
+  }, [openKey, wantedPlace])
 
   // Once the list has loaded, the row the address asked for. Where it waits no more: the row
   // after it when the address names one (back from the booking screen, booked: the next one
@@ -209,10 +215,7 @@ function DecisionInboxInner({ documentsOnDesk, questionsEnabled, startable, owne
     settled.current = true
     const asked = openKey
     if (!asked) return
-    if (byKey.has(asked)) {
-      if (list.onTheWay.some((row) => row.key === asked)) setOnTheWayOpen(true)
-      return
-    }
+    if (byKey.has(asked)) return
     if (asked.startsWith('op:')) {
       router.replace(proposalReviewHref(asked.slice(3)))
       return
@@ -228,7 +231,7 @@ function DecisionInboxInner({ documentsOnDesk, questionsEnabled, startable, owne
       return
     }
     setOpenKey(null)
-  }, [loading, failed, openKey, byKey, list.onTheWay, router, questionsEnabled])
+  }, [loading, failed, openKey, byKey, router, questionsEnabled])
 
   // A decided row leaves the list: the next one opens by itself (the one after it, else the
   // one before), arriving as a finished one leaves; with none left, back to the list.
@@ -343,16 +346,8 @@ function DecisionInboxInner({ documentsOnDesk, questionsEnabled, startable, owne
 
   return (
     <div className="space-y-4">
-      <PageHeader
-        title={t('title')}
-        help={<HelpPopover>{t('help')}</HelpPopover>}
-        // What came in, newest first, is Inkommande's: one press away.
-        action={
-          <Button asChild variant="outline" size="toolbar">
-            <Link href={inboxBase}>{t('incoming_link')}</Link>
-          </Button>
-        }
-      />
+      {/* One inbox: what came in is here while it waits, and in Hanterat once it is handled. */}
+      <PageHeader title={t('title')} help={<HelpPopover>{t('help')}</HelpPopover>} />
 
       {!loading && !failed && !openRow && previousSystemNotice}
 
@@ -370,19 +365,22 @@ function DecisionInboxInner({ documentsOnDesk, questionsEnabled, startable, owne
           onStep={step}
           onBack={back}
         />
-      ) : empty ? (
+      ) : empty || !shown ? (
         <EmptyState tone="done" title={tGroups('empty_title')} description={tGroups('empty_description')} />
       ) : (
         <DecisionList
           list={list}
+          shown={shown}
+          onShow={(place) => {
+            setWantedPlace(place)
+            scrollContentTop()
+          }}
           faceSources={faceSources}
           onOpen={open}
           proposalCount={proposalCount}
           proposalsRead={PROPOSALS_READ}
           exactCount={canWrite ? exact.length : 0}
           onPressExact={pressExact}
-          onTheWayOpen={onTheWayOpen}
-          onToggleOnTheWay={() => setOnTheWayOpen((was) => !was)}
         />
       )}
 
