@@ -7,6 +7,7 @@ import { dbError } from '@/lib/errors/db-error'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import { checkSigners, createSigningRequest, signingStartRefusal, type CreatedSigningRequest } from '@/lib/signing/requests'
 import { createServiceClient } from '@/lib/supabase/server'
+import { usageGateRefusal } from '@/lib/usage/gate'
 import { StockCountError, stockCountErrorFromDb } from './errors'
 import {
   buildStockCountView,
@@ -165,8 +166,10 @@ export async function requestStockCountBankIdSignature(
   const rows = await loadStockCountRows(ctx.supabase, ctx.companyId, id)
   assertSignable(record, rows.length)
 
-  // The signer is checked before the list is archived: a refused signer
-  // leaves no archived PDF behind.
+  // The month's signing quota and the signer are checked before the list is
+  // archived: a refusal leaves no archived PDF behind.
+  const usageGate = await usageGateRefusal(createServiceClient(), ctx.companyId, 'signing')
+  if (usageGate) return usageGate
   const signers = [{ name: input.signerName.trim(), email: input.email ?? null, roleLabel: null, userId: ctx.userId }]
   const checked = await checkSigners(createServiceClient(), ctx.companyId, signers)
   if (!checked.ok) return checked

@@ -1,6 +1,7 @@
 /**
- * Sending the inventeringslista for BankID signing: the signer is checked
- * before the list is archived, so a refused signer leaves no archived PDF.
+ * Sending the inventeringslista for BankID signing: the month's signing quota
+ * and the signer are checked before the list is archived, so a refusal
+ * leaves no archived PDF.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createTableMockSupabase } from '@/tests/helpers'
@@ -10,6 +11,7 @@ import type { StockCountRecord } from '../register'
 const mocks = vi.hoisted(() => ({
   service: null as unknown,
   uploadDocument: vi.fn(),
+  usageGateRefusal: vi.fn(),
   createSigningRequest: vi.fn(),
   signingStartRefusal: vi.fn(),
   loadStockCountRecord: vi.fn(),
@@ -18,6 +20,7 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('@/lib/supabase/server', () => ({ createServiceClient: () => mocks.service }))
+vi.mock('@/lib/usage/gate', () => ({ usageGateRefusal: mocks.usageGateRefusal }))
 vi.mock('@/lib/core/documents/document-service', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/core/documents/document-service')>()),
   uploadDocument: mocks.uploadDocument,
@@ -84,6 +87,7 @@ beforeEach(() => {
   mocks.loadStockCountRows.mockResolvedValue([ROW])
   mocks.loadFiscalPeriod.mockResolvedValue({ id: 'period-1', period_start: '2026-01-01', period_end: '2026-12-31' })
   mocks.uploadDocument.mockResolvedValue({ id: 'document-1' })
+  mocks.usageGateRefusal.mockResolvedValue(null)
   // What the real call answers for a signer who is not a member of the company.
   mocks.createSigningRequest.mockResolvedValue({ ok: false, code: 'SIGNING_SIGNERS_INVALID', details: { reason: 'not_a_member' } })
 })
@@ -92,6 +96,19 @@ describe('requestStockCountBankIdSignature', () => {
   it('refuses a signer who is not a member before the list is archived', async () => {
     const outcome = await requestStockCountBankIdSignature(ctx, 'count-1', { signerName: 'Anna Svensson', email: 'anna@example.se' })
     expect(outcome).toEqual({ ok: false, code: 'SIGNING_SIGNERS_INVALID', details: { reason: 'not_a_member' } })
+    expect(mocks.uploadDocument).not.toHaveBeenCalled()
+    expect(mocks.createSigningRequest).not.toHaveBeenCalled()
+  })
+
+  it("refuses past the month's signing quota before the list is archived", async () => {
+    const quota = { ok: false, code: 'USAGE_SUBSCRIPTION_REQUIRED', details: { kind: 'signing' } }
+    mocks.usageGateRefusal.mockResolvedValue(quota)
+    mocks.createSigningRequest.mockResolvedValue(quota)
+    service.setTable('company_members', { data: [{ user_id: USER }] })
+    service.setTable('bankid_identities', { data: null })
+    const outcome = await requestStockCountBankIdSignature(ctx, 'count-1', { signerName: 'Anna Svensson' })
+    expect(outcome).toEqual(quota)
+    expect(mocks.usageGateRefusal).toHaveBeenCalledWith(expect.anything(), COMPANY, 'signing')
     expect(mocks.uploadDocument).not.toHaveBeenCalled()
     expect(mocks.createSigningRequest).not.toHaveBeenCalled()
   })

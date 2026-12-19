@@ -18,6 +18,7 @@ import { stockholmWallTimeToUtc, todayIsoStockholm } from '@/lib/dates/iso'
 import type { OperationContext, OperationOutcome, OperationWarning } from '@/lib/operations/types'
 import { checkSigners, createSigningRequest, signingStartRefusal, type CreatedSigningRequest } from '@/lib/signing/requests'
 import { createServiceClient } from '@/lib/supabase/server'
+import { usageGateRefusal } from '@/lib/usage/gate'
 import { loadFullPersonnummer, loadRegisterParties } from '../people'
 import { buildAktiebokPdfData } from '../pdf-data'
 import { loadRoles } from '../roles'
@@ -78,8 +79,10 @@ export async function requestMeetingSignatures(ctx: OperationContext, id: string
     const view = await buildMeetingView(ctx, record, decisionRecords)
     if (view.signers.length === 0) throw new MeetingError('CORPORATE_MEETING_SIGNERS_MISSING')
 
-    // The signers are checked before the minutes are archived: a refused
-    // signer leaves no archived PDF behind.
+    // The month's signing quota and the signers are checked before the
+    // minutes are archived: a refusal leaves no archived PDF behind.
+    const usageGate = await usageGateRefusal(createServiceClient(), ctx.companyId, 'signing')
+    if (usageGate) return usageGate
     const parties = await loadRegisterParties(ctx.companyId, view.signers.map((s) => s.party_id))
     const signers = view.signers.map((s) => ({ name: s.name, email: parties.get(s.party_id)?.email ?? null, roleLabel: s.role_label }))
     const checked = await checkSigners(createServiceClient(), ctx.companyId, signers)
