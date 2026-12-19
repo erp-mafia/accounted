@@ -1269,7 +1269,10 @@ export const invoiceInboxExtension: Extension = {
       handler: async (_request: Request, ctx: ExtensionContext) => {
         const domain = process.env.RESEND_INBOUND_DOMAIN
         if (!domain) {
-          return NextResponse.json({ error: 'RESEND_INBOUND_DOMAIN not configured' }, { status: 503 })
+          // An install without inbound email is a setting, not an outage: a
+          // 503 here counted every page view as a server error. No address
+          // exists and none can be created, so callers offer neither.
+          return NextResponse.json({ data: { address: null, configured: false } })
         }
 
         try {

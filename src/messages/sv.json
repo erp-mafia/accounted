@@ -23927,6 +23927,7 @@
     "address_create": "Skapa adress",
     "address_create_failed": "Adressen kunde inte skapas",
     "address_load_failed": "Adressen kunde inte läsas just nu.",
+    "address_unconfigured": "Den här installationen tar inte emot e-post.",
     "address_old_name": "Adressen har bolagets tidigare namn.",
     "address_rename": "Skapa en med nuvarande namn",
     "address_renaming": "Skapar adressen…",
