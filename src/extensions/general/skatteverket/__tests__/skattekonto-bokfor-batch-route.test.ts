@@ -8,11 +8,12 @@ vi.mock('../lib/skattekonto-booking', async (importOriginal) => {
   return {
     ...actual,
     bokforSkattekontoTransactionsBatch: vi.fn(),
+    failedBeforeAnyBooking: vi.fn(actual.failedBeforeAnyBooking),
   }
 })
 
 import { skatteverketExtension } from '../index'
-import { bokforSkattekontoTransactionsBatch } from '../lib/skattekonto-booking'
+import { bokforSkattekontoTransactionsBatch, failedBeforeAnyBooking } from '../lib/skattekonto-booking'
 import type { ExtensionContext } from '@/lib/extensions/types'
 import type { SkattekontoBatchResult } from '@/types/skatteverket'
 import { testRoutes } from '@/tests/helpers'
@@ -273,6 +274,51 @@ describe('commitBookSkattekontoRows (approved MCP op): ledger-twin override', ()
     expect(vi.mocked(bokforSkattekontoTransactionsBatch)).toHaveBeenCalledWith(
       {}, 'company-1', 'user-1', [UUID_A], { allowDuplicateIds: [UUID_A] },
     )
+  })
+})
+
+describe('commitBookSkattekontoRows (approved MCP op): a failed read', () => {
+  const service = () =>
+    (skatteverketExtension.services as {
+      commitBookSkattekontoRows: (s: unknown, u: string, c: string, p: Record<string, unknown>) => Promise<unknown>
+    }).commitBookSkattekontoRows
+  const timeout = () =>
+    Object.assign(new Error('skattekonto_rules read failed: canceling statement due to statement timeout'), { code: '57014' })
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.stubEnv('SKATTEVERKET_ENABLED', 'true')
+  })
+
+  afterEach(() => {
+    vi.unstubAllEnvs()
+  })
+
+  it('keeps the operation pending when a read failed for a moment before any row was booked', async () => {
+    vi.mocked(bokforSkattekontoTransactionsBatch).mockRejectedValueOnce(timeout())
+    vi.mocked(failedBeforeAnyBooking).mockReturnValueOnce(true)
+    const outcome = await service()({}, 'user-1', 'company-1', { ids: [UUID_A] })
+    expect(outcome).toMatchObject({ ok: false, code: 'TRANSIENT_ERROR', http_status: 503, recoverable: true })
+  })
+
+  it('uses the operation up when the failure was not before the first row, or not transient', async () => {
+    vi.mocked(bokforSkattekontoTransactionsBatch).mockRejectedValueOnce(timeout())
+    vi.mocked(failedBeforeAnyBooking).mockReturnValueOnce(false)
+    expect(await service()({}, 'user-1', 'company-1', { ids: [UUID_A] })).toMatchObject({
+      ok: false,
+      code: 'SKATTEKONTO_BOOKING_FAILED',
+      recoverable: false,
+    })
+
+    vi.mocked(bokforSkattekontoTransactionsBatch).mockRejectedValueOnce(
+      Object.assign(new Error('column does not exist'), { code: '42703' }),
+    )
+    vi.mocked(failedBeforeAnyBooking).mockReturnValueOnce(true)
+    expect(await service()({}, 'user-1', 'company-1', { ids: [UUID_A] })).toMatchObject({
+      ok: false,
+      code: 'SKATTEKONTO_BOOKING_FAILED',
+      recoverable: false,
+    })
   })
 })
 

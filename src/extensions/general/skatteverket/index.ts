@@ -126,6 +126,7 @@ import {
   attachBookingSuggestions,
   bokforSkattekontoTransaction,
   bokforSkattekontoTransactionsBatch,
+  failedBeforeAnyBooking,
   DUPLICATE_REASON_MAX_LENGTH,
   findSkattekontoLedgerHolding,
   ledgerHoldOfRows,
@@ -3998,6 +3999,21 @@ async function commitBookSkattekontoRows(
         recoverable: false,
         error: entry?.message_sv ?? (err as Error).message,
       }
+    }
+    // A read that failed for a moment (a statement timeout, a dropped
+    // connection) before the first row: nothing was booked, so the operation
+    // is kept and approved again instead of used up.
+    if (
+      failedBeforeAnyBooking(err) &&
+      isTransientFailure(err, err instanceof Error ? err.message : String(err))
+    ) {
+      const transient = getErrorEntry('TRANSIENT_ERROR')!
+      log.warn('a transient read stopped the skattekonto booking before any row; the operation stays pending', {
+        companyId,
+        rowCount: ids.length,
+        error: err instanceof Error ? err.message : String(err),
+      })
+      return { ok: false, code: 'TRANSIENT_ERROR', http_status: transient.httpStatus, recoverable: true, error: transient.message_sv }
     }
     // bokforSkattekontoTransactionsBatch catches per-row errors itself; a
     // throw here is a batch-level failure (e.g. rule-context load): internal,
