@@ -89,6 +89,22 @@ export interface BookingWhyDecisions {
   total: number
 }
 
+/**
+ * Where the booked record came from when an integration made it, e.g. an utlägg registered from
+ * a receipt the Hallon fetch downloaded (expense_claims.metadata.source = 'hallon').
+ */
+export interface BookingWhyOrigin {
+  source: string
+  /** The source's own reference, e.g. the receipt number. */
+  reference: string | null
+  /**
+   * claim: the integration registered the booked record itself (the summary names it);
+   * document: only the underlag came from it (e.g. a voucher imported from Bokio with a Hallon
+   * receipt), so the summary stays as it is and only the Källa row names it.
+   */
+  kind?: 'claim' | 'document'
+}
+
 export interface BookingWhyData {
   entry: BookingWhyEntry
   /** Null when the receipts could not be read: unknown, not "none". */
@@ -105,6 +121,8 @@ export interface BookingWhyData {
    * recorded, or not readable.
    */
   same_request?: BookingWhySameRequest | null
+  /** Absent for anything not made by an integration that records itself. */
+  origin?: BookingWhyOrigin | null
 }
 
 export interface BookingWhyRule {
@@ -123,6 +141,9 @@ export interface BookingWhySameRequest {
   total: number
 }
 
+/** Integrations "Därför bokades den så" names; any other source stays unnamed. */
+export const BOOKING_WHY_ORIGINS = ['hallon'] as const
+
 export interface BookingWhyOptions {
   t: BookingWhyTranslate
   formatWhen: (iso: string) => string
@@ -136,6 +157,7 @@ export type EvidenceLevel = 'exact' | 'strong' | 'likely' | 'your_choice'
 
 export type BookingWhyRowId =
   | 'decision'
+  | 'origin'
   | 'proposal'
   | 'rule'
   | 'reason'
@@ -314,9 +336,27 @@ function summaryText(how: How, who: Who, whoText: string, r: ReceiptLike | null,
       return who.kind === 'person' && who.userId && text(data.people[who.userId]?.name)
         ? o.t('summary_imported_by', { who: whoText })
         : o.t('summary_imported')
-    case 'booked':
-      return o.t('summary_booked', { who: whoText })
+    case 'booked': {
+      const origin = originName(data.origin, o)
+      return origin ? o.t('summary_booked_via', { who: whoText, origin }) : o.t('summary_booked', { who: whoText })
+    }
   }
+}
+
+function knownOrigin(origin: BookingWhyOrigin | null | undefined): origin is BookingWhyOrigin {
+  return Boolean(origin && (BOOKING_WHY_ORIGINS as readonly string[]).includes(origin.source))
+}
+
+/** The integration that booked the record, for the summary: claim origins only. */
+function originName(origin: BookingWhyOrigin | null | undefined, o: BookingWhyOptions): string | null {
+  if (!knownOrigin(origin) || origin.kind === 'document') return null
+  return o.t(`origin_${origin.source}`)
+}
+
+function originRow(origin: BookingWhyOrigin | null | undefined, o: BookingWhyOptions): string | null {
+  if (!knownOrigin(origin)) return null
+  const name = o.t(origin.kind === 'document' ? `origin_document_${origin.source}` : `origin_${origin.source}`)
+  return origin.reference ? o.t('origin_with_reference', { origin: name, reference: origin.reference }) : name
 }
 
 // ── Grounds ─────────────────────────────────────────────────────────
@@ -400,6 +440,8 @@ const KNOWN_CHECKS = new Set<string>([
 ])
 
 function upperFirst(s: string): string {
+  // A line that starts with an e-mail address (a person without a name) keeps it as written.
+  if (/^[^\s@·,]+@[^\s@·,]+/.test(s)) return s
   return s ? s.charAt(0).toLocaleUpperCase() + s.slice(1) : s
 }
 
@@ -531,6 +573,7 @@ export function bookingWhy(data: BookingWhyData, o: BookingWhyOptions): BookingW
   }
 
   push('decision', upperFirst([whoText, viaText(who, r?.decided_by.commit_method ?? entry.commit_method, o, how, r), when].filter(Boolean).join(' · ')))
+  push('origin', originRow(data.origin, o))
   if (r) {
     push('proposal', proposalRow(r, data, o))
     if (data.rule) rows.push({ id: 'rule', label: o.t('row_rule'), value: data.rule.name, href: `/rules/${data.rule.id}` })

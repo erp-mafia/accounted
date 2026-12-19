@@ -9,6 +9,7 @@ import { useToast } from '@/components/ui/use-toast'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { cn, formatCurrency } from '@/lib/utils'
 import { approvePaymentOrders, orderInvoiceLabel, payeeLabel, PaymentsClientError, type PaymentOrder } from './payments-client'
+import { NorthmillTransferReview } from './NorthmillTransferReview'
 import { RequestSigningLinkButton } from './RequestSigningLinkDialog'
 import { DocumentCheckLine, InvoiceDocumentButton, InvoiceDocumentSheet, PaymentBesideDocument, paymentFromOrder } from './InvoiceDocumentPreview'
 
@@ -35,6 +36,7 @@ function confirmKey(order: Pick<PaymentOrder, 'id' | 'supplier_invoice_id'>): st
  */
 export function ApprovePaymentOrdersDialog({ orders, onOpenChange, onApproved, onRequestSignature }: ApprovePaymentOrdersDialogProps) {
   const t = useTranslations('bank_payments')
+  const tTransfer = useTranslations('northmill_transfers')
   const locale = useLocale() as ErrorLocale
   const { toast } = useToast()
   const [confirmed, setConfirmed] = useState<Set<string>>(new Set())
@@ -43,7 +45,7 @@ export function ApprovePaymentOrdersDialog({ orders, onOpenChange, onApproved, o
   const [documentKey, setDocumentKey] = useState<string | null>(null)
   const payments = useMemo(() => orders.map(paymentFromOrder), [orders])
 
-  const toConfirm = useMemo(() => orders.filter((o) => o.payee_check === 'new' || o.payee_check === 'changed'), [orders])
+  const toConfirm = useMemo(() => orders.filter((o) => o.purpose === 'account_transfer' || o.payee_check === 'new' || o.payee_check === 'changed'), [orders])
   const total = useMemo(() => orders.reduce((sum, o) => sum + Number(o.amount), 0), [orders])
   const allConfirmed = toConfirm.every((o) => confirmed.has(confirmKey(o)))
 
@@ -51,8 +53,9 @@ export function ApprovePaymentOrdersDialog({ orders, onOpenChange, onApproved, o
   function confirmPayee(order: PaymentOrder) {
     const key = confirmKey(order)
     // A manual payment has no supplier: the sentence names the payee it goes to.
-    const text =
-      order.payee_source === 'manual'
+    const text = order.purpose === 'account_transfer'
+      ? tTransfer('confirm_transfer')
+      : order.payee_source === 'manual'
         ? t('confirm_new_manual_payee', { payee: payeeLabel(order), name: order.payee_name })
         : t(order.payee_check === 'changed' ? 'confirm_changed_payee' : 'confirm_new_payee', { payee: payeeLabel(order) })
     return (
@@ -83,7 +86,8 @@ export function ApprovePaymentOrdersDialog({ orders, onOpenChange, onApproved, o
       const { approved } = await approvePaymentOrders({
         orderIds: orders.map((o) => o.id),
         confirmedPayeeInvoiceIds: confirmedOrders.flatMap((o) => (o.supplier_invoice_id ? [o.supplier_invoice_id] : [])),
-        confirmedPayeeOrderIds: confirmedOrders.flatMap((o) => (o.supplier_invoice_id ? [] : [o.id])),
+        confirmedPayeeOrderIds: confirmedOrders.flatMap((o) => (o.supplier_invoice_id || o.purpose === 'account_transfer' ? [] : [o.id])),
+        confirmedTransferDigests: Object.fromEntries(confirmedOrders.flatMap((o) => (o.transfer_snapshot ? [[o.id, o.transfer_snapshot.digest]] : []))),
       })
       onApproved()
       onOpenChange(false)
@@ -115,7 +119,7 @@ export function ApprovePaymentOrdersDialog({ orders, onOpenChange, onApproved, o
         </DialogHeader>
         {payments.length === 1 ? (
           <>
-            <PaymentBesideDocument payment={payments[0]} />
+            {orders[0].transfer_snapshot ? <NorthmillTransferReview plan={orders[0].transfer_snapshot} /> : <PaymentBesideDocument payment={payments[0]} />}
             {orders[0]?.counter_account && (
               <p className="text-xs text-muted-foreground">{t('manual_booked_against', { account: orders[0].counter_account })}</p>
             )}
@@ -134,6 +138,7 @@ export function ApprovePaymentOrdersDialog({ orders, onOpenChange, onApproved, o
                       {formatCurrency(Number(o.amount), o.currency)}
                     </span>
                   </div>
+                  {o.transfer_snapshot && <NorthmillTransferReview plan={o.transfer_snapshot} />}
                   {needsConfirmation ? (
                     <>
                       {confirmPayee(o)}
@@ -154,7 +159,7 @@ export function ApprovePaymentOrdersDialog({ orders, onOpenChange, onApproved, o
           <Button variant="outline" onClick={() => onOpenChange(false)} disabled={busy}>
             {t('cancel')}
           </Button>
-          {onRequestSignature && (
+          {onRequestSignature && !orders.some(o => o.provider === 'northmill') && (
             <RequestSigningLinkButton label="approve_and_request" onClick={() => approve('request')} loading={busy && then === 'request'} disabled={busy || !allConfirmed} />
           )}
           <Button onClick={() => approve()} loading={busy && then === 'close'} disabled={busy || !allConfirmed}>

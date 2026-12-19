@@ -327,6 +327,9 @@ export function createConnectPaymentsProvider(upstream: ConnectorUpstream, deps:
     },
 
     async createPayment(ctx, instruction) {
+      if (instruction.payee.type === 'own_account' || instruction.northmillTransfer) {
+        throw new PaymentProviderError('Native transfers require the Northmill provider', 'PAYMENT_RAIL_UNSUPPORTED', false)
+      }
       // The attempt number keys the create; the wire instruction is the contract's alone.
       const { attempt: _attempt, ...wire } = instruction
       const created = await call('createPayment', ctx.companyId, {

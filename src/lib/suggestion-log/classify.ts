@@ -118,6 +118,8 @@ const SOURCE: Record<ProposalSource, SuggestionLogSource | null> = {
   precedent: 'precedent',
   memory: 'memory',
   transfer: 'transfer',
+  // The mapping engine's own-account pairing by IBAN (own-account-detector.ts), offered in the list.
+  own_account: 'rule',
 }
 
 function sameBooking(a: ProposalBooking, b: ProposalBooking): boolean {

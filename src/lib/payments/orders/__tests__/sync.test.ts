@@ -61,6 +61,7 @@ function order(id: string, overrides: Partial<PaymentOrderRow> = {}): PaymentOrd
     batch_id: 'batch-1',
     status: 'awaiting_signature',
     debtor_snapshot: { iban: 'SE3550000000054910000003', bban: null, bic: 'ESSESESS', name: 'Konto', currency: 'SEK', bank_name: null },
+    provider: 'open_payments',
     provider_payment_id: `pay-${id}`,
     provider_payment_product: 'swedish-giro',
     ...overrides,
@@ -68,6 +69,7 @@ function order(id: string, overrides: Partial<PaymentOrderRow> = {}): PaymentOrd
 }
 
 const SIGNING = {
+  provider: 'open_payments',
   id: 'batch-1',
   company_id: COMPANY,
   status: 'awaiting_signature',
@@ -120,6 +122,17 @@ const UNPAID = { company_id: COMPANY, status: 'approved', is_credit_note: false,
 const PAID = { company_id: COMPANY, status: 'paid', is_credit_note: false, remaining_amount: 0 }
 
 describe('syncPaymentOrderStatuses', () => {
+  it('reads a Northmill order with its recorded provider when Open Payments was registered first', async () => {
+    const openPaymentsRead = vi.fn(), northmillRead = vi.fn().mockResolvedValue({ providerStatus: 'Pending', status: 'accepted', messages: [] })
+    registerPaymentInitiationProvider(provider(openPaymentsRead))
+    registerPaymentInitiationProvider({ ...provider(northmillRead), id: 'northmill' })
+    db.setTable('payment_orders', [{ data: [order('native', { provider: 'northmill', status: 'accepted' })] }, { data: [{ id: 'native' }] }])
+    const result = await run()
+    expect(result.checked).toBe(1)
+    expect(northmillRead).toHaveBeenCalledOnce()
+    expect(openPaymentsRead).not.toHaveBeenCalled()
+  })
+
   it('reads a status with the sparbank and the account context the paying account was connected with', async () => {
     const getPaymentState = vi.fn().mockResolvedValue({ providerStatus: 'RCVD', status: 'submitted', messages: [] })
     registerPaymentInitiationProvider(provider(getPaymentState))
@@ -812,7 +825,7 @@ describe('syncPaymentOrderStatuses: the debit sweep', () => {
       ]),
     )
     expect(db.findCalls('open_bank_rows', 'is')).toEqual([['supplier_invoice_id', null]])
-    expect(db.findCalls('open_bank_rows', 'in')).toContainEqual(['import_source', ['open_payments', 'enable_banking']])
+    expect(db.findCalls('open_bank_rows', 'in')).toContainEqual(['import_source', ['open_payments', 'enable_banking', 'csv_northmill']])
     // Booked as the user who approved the order: Dr 2440 / Cr 1930, 10,00 on 2026-10-13.
     expect(mockCreateJournalEntry).toHaveBeenCalledTimes(1)
     const [, companyId, userId, input] = mockCreateJournalEntry.mock.calls[0] as [unknown, string, string, CreateJournalEntryInput]

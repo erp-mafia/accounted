@@ -400,7 +400,12 @@ const KNOWN_STALE_ON_CONFLICT: Record<string, string> = {}
 // .or() is MAY_PAY_SKATTEVERKET, kept beside isSkatteverketPayment so the two
 // are tested against each other. Its four columns are literals in the select of
 // the same query, which the scanner does read.
-const UNRESOLVED_CEILING = 477
+// 480 (2026-12-11): +2 for the payout recipients route
+// (app/api/payments/northmill/recipients/route.ts): one account object both
+// looks the recipient up and is stored with it, so the two cannot differ; +1
+// for the Northmill sync (lib/payments/northmill/sync.ts), which stores the
+// bank payment as the instruction it read.
+const UNRESOLVED_CEILING = 480
 
 /**
  * Floor on statically resolved column references. Guards the guard: if a change

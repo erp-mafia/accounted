@@ -170,6 +170,14 @@ export function TransactionDrawer({
   const counterpartyIban = transaction.counterparty_iban
     ? transaction.counterparty_iban.replace(/\s+/g, '').replace(/(.{4})/g, '$1 ').trim()
     : null
+  // Who the bank says the money went to or came from, and their account (a bank sync's
+  // recipient: the payee and its bankgiro for a payment whose text is only its OCR).
+  const counterpartyAccount = transaction.counterparty_account?.trim() || null
+  const accountText = !counterpartyAccount ? null
+    : /^0*\d{3,4}-\d{4}$/.test(counterpartyAccount) ? t('drawer_counterparty_bankgiro', { giro: counterpartyAccount })
+      : /^0*\d{1,7}-\d$/.test(counterpartyAccount) ? t('drawer_counterparty_plusgiro', { giro: counterpartyAccount })
+        : counterpartyAccount
+  const namedCounterparty = [transaction.merchant_name?.trim(), accountText].filter(Boolean).join(' · ') || null
 
   const fact = (label: string, value: ReactNode) =>
     value == null || value === '' ? null : (
@@ -346,7 +354,7 @@ export function TransactionDrawer({
 
         {/* Only when there is a fact to show: a heading over nothing reads as
             something missing. */}
-        {(accountLabel || originalName || transaction.original_description || giroCounterparty || counterpartyIban || methodLabel || booked || skvCounterpartDate || isPreMigration || extra || orgNumber || billingCountry || cardCountry || transaction.stripe_managed_payments || instructed || balanceAfter || (transaction.currency !== 'SEK' && transaction.amount_sek != null)) && (
+        {(accountLabel || originalName || transaction.original_description || giroCounterparty || namedCounterparty || counterpartyIban || methodLabel || booked || skvCounterpartDate || isPreMigration || extra || orgNumber || billingCountry || cardCountry || transaction.stripe_managed_payments || instructed || balanceAfter || (transaction.currency !== 'SEK' && transaction.amount_sek != null)) && (
         <div className="px-5 py-3">
           <p className="mb-1.5 text-xs font-semibold text-muted-foreground">{t('drawer_details')}</p>
           <dl className="grid grid-cols-[110px_1fr] gap-x-3 gap-y-1.5 text-xs">
@@ -363,7 +371,7 @@ export function TransactionDrawer({
               ) : null,
             )}
             {fact(t('drawer_bank_text'), originalName ?? transaction.original_description ?? null)}
-            {fact(t('drawer_counterparty'), giroCounterparty ? giroText.sentence(giroCounterparty) : null)}
+            {fact(t('drawer_counterparty'), giroCounterparty ? giroText.sentence(giroCounterparty) : namedCounterparty)}
             {fact(t('drawer_counterparty_iban'), counterpartyIban ? <span className="tabular-nums">{counterpartyIban}</span> : null)}
             {fact(t('drawer_method'), methodLabel)}
             {transaction.currency !== 'SEK' && transaction.amount_sek != null

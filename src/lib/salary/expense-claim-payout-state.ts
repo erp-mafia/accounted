@@ -200,6 +200,7 @@ export interface ExpenseClaimAwaitingPayout {
   expense_date: string
   amount_sek: number | string
   liability_account: string
+  journal_entry_id?: string | null
 }
 
 /**
@@ -216,7 +217,7 @@ export async function listExpenseClaimsAwaitingPayout(
   const registered = await fetchAllRows<ExpenseClaimAwaitingPayout>(({ from, to }) => {
     let query = supabase
       .from('expense_claims')
-      .select('id, employee_id, claimant_name, description, expense_date, amount_sek, liability_account')
+      .select('id, employee_id, claimant_name, description, expense_date, amount_sek, liability_account, journal_entry_id')
       .eq('company_id', companyId)
       .eq('status', 'registered')
     if (options.employeeId) query = query.eq('employee_id', options.employeeId)

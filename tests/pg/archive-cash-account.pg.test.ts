@@ -6,8 +6,8 @@ import { insertAuthUser, insertCompanyMember, seedCompany } from './fixtures'
 
 /**
  * archive_cash_account (20261027051317, PH 222): a bank account that removal
- * must keep (booked, ignored, match history, in use, ledger history) is
- * turned off instead, with every row kept. Refused with a reason for a
+ * must keep (booked, ignored, match history, in use) is turned off
+ * instead, with every row kept. Refused with a reason for a
  * connected or primary account, an invoice payee, one that can simply be
  * removed, and one already off. Every test runs inside one client
  * transaction that is rolled back.
@@ -158,18 +158,6 @@ async function expectArchived(cashAccountId: string, keptBecause: string, openTr
 }
 
 describe('archive_cash_account: what is archived, rows kept', () => {
-  it('ledger history: a mistaken account on a ledger with the company own history (PH 222)', async () => {
-    await cashAccount('1931', { is_primary: true, iban: null, source: 'manual' })
-    const wrong = await cashAccount('1930')
-    await postedEntry([
-      ['1930', 500, 0],
-      ['2081', 0, 500],
-    ])
-    await transaction(wrong)
-    await transaction(wrong, { amount: 250 })
-    await expectArchived(wrong, 'ledger_history', 2)
-  })
-
   it('booked: a row booked by mistake keeps its verifikat and its row', async () => {
     await cashAccount('1930', { is_primary: true, iban: null, source: 'manual' })
     const wrong = await cashAccount('1931')
@@ -201,6 +189,18 @@ describe('archive_cash_account: what is archived, rows kept', () => {
 })
 
 describe('archive_cash_account: refusals change nothing', () => {
+  it('ledger history alone: removable since 20261204100000, the verifikat stay (PH 222)', async () => {
+    await cashAccount('1931', { is_primary: true, iban: null, source: 'manual' })
+    const wrong = await cashAccount('1930')
+    await postedEntry([
+      ['1930', 500, 0],
+      ['2081', 0, 500],
+    ])
+    await transaction(wrong)
+    await transaction(wrong, { amount: 250 })
+    await expectRefused(wrong, 'removable')
+  })
+
   it('the primary is refused: make another account primary first', async () => {
     const primary = await cashAccount('1930', { is_primary: true })
     await postedEntry([

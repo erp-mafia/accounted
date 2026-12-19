@@ -529,6 +529,8 @@ export interface ExpensePayoutDue {
   claim_count: number
   /** The registered claims behind the total, in expense_date order. */
   claim_ids: string[]
+  /** The same claims with what a person needs to recognise them (step view lists them). */
+  claims?: { id: string; description: string; expense_date: string; amount_sek: number; journal_entry_id: string | null }[]
   total_sek: number
   /** ISO date of the oldest unpaid claim. */
   oldest_expense_date: string

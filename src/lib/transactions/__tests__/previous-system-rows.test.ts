@@ -168,12 +168,12 @@ describe('findPreviousSystemRows', () => {
     const { client } = seed({
       rows: [
         tx('n1', '2026-05-04', { cash_account_id: 'acct-northmill' }),
-        tx('a1', '2026-06-04', { cash_account_id: 'acct-savings' }),
-        tx('a2', '2026-07-04', { cash_account_id: 'acct-savings' }),
+        tx('a1', '2026-06-04', { cash_account_id: 'acct-avanza' }),
+        tx('a2', '2026-07-04', { cash_account_id: 'acct-avanza' }),
       ],
       cashAccounts: [
         { id: 'acct-northmill', company_id: COMPANY, ledger_account: '1931' },
-        { id: 'acct-savings', company_id: COMPANY, ledger_account: '1932' },
+        { id: 'acct-avanza', company_id: COMPANY, ledger_account: '1932' },
       ],
       lines: [
         { id: 'l-n', journal_entry_id: 'e-2', account_number: '1931' },
@@ -181,7 +181,7 @@ describe('findPreviousSystemRows', () => {
       ],
     })
     const all = await findPreviousSystemRows(client, COMPANY)
-    expect(all.accounts).toEqual([{ cash_account_id: 'acct-savings', count: 2 }, { cash_account_id: 'acct-northmill', count: 1 }])
+    expect(all.accounts).toEqual([{ cash_account_id: 'acct-avanza', count: 2 }, { cash_account_id: 'acct-northmill', count: 1 }])
     const one = await findPreviousSystemRows(client, COMPANY, { cashAccountId: 'acct-northmill' })
     expect(one.ids).toEqual(['n1'])
     expect(one.accounts).toEqual([{ cash_account_id: 'acct-northmill', count: 1 }])
@@ -234,14 +234,14 @@ describe('markPreviousSystemRows', () => {
   it('marks only the chosen bank account\'s rows when the line was narrowed to it', async () => {
     const rows = [
       tx('n1', '2026-05-04', { cash_account_id: 'acct-northmill' }),
-      tx('a1', '2026-06-04', { cash_account_id: 'acct-savings' }),
-      tx('a2', CUTOFF, { cash_account_id: 'acct-savings' }),
+      tx('a1', '2026-06-04', { cash_account_id: 'acct-avanza' }),
+      tx('a2', CUTOFF, { cash_account_id: 'acct-avanza' }),
     ]
     const { client } = seed({
       rows,
       cashAccounts: [
         { id: 'acct-northmill', company_id: COMPANY, ledger_account: '1931' },
-        { id: 'acct-savings', company_id: COMPANY, ledger_account: '1932' },
+        { id: 'acct-avanza', company_id: COMPANY, ledger_account: '1932' },
       ],
       lines: [
         { id: 'l-n', journal_entry_id: 'e-2', account_number: '1931' },
@@ -249,7 +249,7 @@ describe('markPreviousSystemRows', () => {
       ],
     })
 
-    await expect(markPreviousSystemRows(client, COMPANY, CUTOFF, { cashAccountId: 'acct-savings', userId: 'user-1' })).resolves.toEqual({
+    await expect(markPreviousSystemRows(client, COMPANY, CUTOFF, { cashAccountId: 'acct-avanza', userId: 'user-1' })).resolves.toEqual({
       ok: true,
       cutoff: CUTOFF,
       transaction_ids: ['a1', 'a2'],

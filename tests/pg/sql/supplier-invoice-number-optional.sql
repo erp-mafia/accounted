@@ -74,9 +74,9 @@ BEGIN
   ASSERT n=2,'a repeated commit inserted the number-less invoice again';
 
   -- 4. A numbered invoice imports with its number, and another record with
-  -- the same number and date but another amount is named, not stored. (The
-  -- same number on another date is covered by
-  -- provider-migration-reused-supplier-number.sql, 20261006184512.)
+  -- the same number and date but another amount is its own invoice: supplier
+  -- numbers are not unique per supplier (20261107192606). (The same number on
+  -- another date is covered by provider-migration-reused-supplier-number.sql.)
   rec:=jsonb_build_object('id',ch_c,'party_source_id','sup-1','party',party,
     'row',sup_row||jsonb_build_object('supplier_invoice_number','AG-1234'),'items','[]'::jsonb);
   PERFORM commit_provider_migration_records(j.id,worker,j.attempt,jsonb_build_array(rec));
@@ -86,10 +86,11 @@ BEGIN
       'subtotal',1300,'subtotal_sek',1300,'remaining_amount',1300),
     'items','[]'::jsonb);
   PERFORM commit_provider_migration_records(j.id,worker,j.attempt,jsonb_build_array(rec));
-  ASSERT (SELECT state='needs_attention' AND error_code='MIGRATION_INVOICE_NUMBER_TAKEN' FROM migration_job_chunks
-    WHERE id=ch_d),'the same supplier number and date is no longer named MIGRATION_INVOICE_NUMBER_TAKEN';
+  ASSERT (SELECT c.state='imported' AND c.error_code IS NULL AND si.supplier_invoice_number='AG-1234'
+    FROM migration_job_chunks c JOIN supplier_invoices si ON si.id=c.target_id
+    WHERE c.id=ch_d),'the same supplier number and date on another amount was not stored as its own invoice';
   SELECT count(*) INTO n FROM supplier_invoices WHERE company_id=company;
-  ASSERT n=3,'supplier invoices were duplicated or dropped';
+  ASSERT n=4,'supplier invoices were duplicated or dropped';
   RESET ROLE;
 END $$;
 SELECT 'supplier invoice number optional assertions passed' AS result;

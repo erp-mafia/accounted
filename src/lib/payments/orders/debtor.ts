@@ -14,6 +14,7 @@
  * bank cannot be named confidently is refused, never guessed.
  */
 
+import type { TransferAccountSnapshot } from '@/lib/payments/northmill/transfer-plan'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { dbError } from '@/lib/errors/db-error'
 import { normalizeIban } from '@/lib/cash-accounts/ledger-slots'
@@ -39,6 +40,8 @@ export interface DebtorConnectionSource {
 }
 
 export interface DebtorSnapshot {
+  northmill?: TransferAccountSnapshot
+
   iban: string
   bban: string | null
   bic: string

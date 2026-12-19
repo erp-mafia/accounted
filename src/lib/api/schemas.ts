@@ -174,7 +174,7 @@ export const SIEJobOptionsSchema = z.object({
   onlyUsedAccounts: z.boolean().optional(),
   // 'append' adds only the file's vouchers the year's import does not hold,
   // as their own batch (issue #108, lib/import/sie-append.ts).
-  onExistingPeriod: z.enum(['block','replace','append']).default('block'),
+  onExistingPeriod: z.enum(['block','replace','append','incremental']).default('block'),
   supersedesImportId: z.string().uuid().optional(),
   // Append only: also book the vouchers that match a posted entry's date and
   // lines but carry no matching source number (skipped by default).
@@ -4124,7 +4124,13 @@ export const CreateCashAccountSchema = z.object({
   currency: CurrencySchema,
   ledger_account: z.string().regex(/^19[2-9]\d$/, 'Bankkonton bokförs på 1920-1999').optional(),
   invoice_payee: z.boolean().optional(),
-  payee: InvoicePaymentAccountSchema.optional(),
+  // An account that is never shown on invoices may carry a bank's own shorter number (an Avanza
+  // kapitalförsäkring has five digits); one customers pay to keeps 6-12, checked below.
+  payee: InvoicePaymentAccountSchema.extend({
+    account_number: z.string().regex(/^\d{4,12}$/, 'Kontonummer måste vara 4-12 siffror').nullable().optional().or(z.literal('')),
+  }).optional(),
+  /** The bank's reference for an account without an account number (an OCR, digits). */
+  external_reference: z.string().regex(/^\d{4,25}$/, 'Referensen ska vara 4-25 siffror').optional(),
 }).strict()
 
 const CARD_LEDGER_MESSAGE = `Ett företagskort bokförs på ${CARD_LEDGER_RANGE_TEXT}`
@@ -4183,6 +4189,9 @@ export const CreateCashAccountRequestSchema = CreateCashAccountSchema.extend({
   if (value.ledger_account !== undefined && !/^19[2-9]\d$/.test(value.ledger_account)) {
     issue('ledger_account', 'Bankkonton bokförs på 1920-1999')
   }
+  if (value.invoice_payee !== false && value.payee?.account_number && !/^\d{6,12}$/.test(value.payee.account_number)) {
+    issue('payee', 'Kontonummer måste vara 6-12 siffror för ett konto som visas på fakturor')
+  }
   if (value.card_issuer !== undefined) issue('card_issuer', 'Bara ett företagskort har kortutgivare')
   if (value.card_last4 !== undefined) issue('card_last4', 'Bara ett företagskort har kortsiffror')
   if (value.voucher_series !== undefined) issue('voucher_series', 'Sätt verifikationsserien på kontot efteråt')
@@ -4219,6 +4228,7 @@ export function splitCreateCashAccountRequest(
       ...(request.ledger_account !== undefined ? { ledger_account: request.ledger_account } : {}),
       ...(request.invoice_payee !== undefined ? { invoice_payee: request.invoice_payee } : {}),
       ...(request.payee !== undefined ? { payee: request.payee } : {}),
+      ...(request.external_reference !== undefined ? { external_reference: request.external_reference } : {}),
     },
   }
 }
@@ -7295,6 +7305,7 @@ export const BANK_FILE_FORMAT_IDS = [
   'pleo',
   'generic_csv',
   'camt053',
+  'bokio',
 ] as const satisfies readonly BankFileFormatId[]
 
 /**

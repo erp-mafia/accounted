@@ -1186,6 +1186,10 @@ describe('listExpensePayoutsDue', () => {
         liability_account: '2820',
         claim_count: 2,
         claim_ids: ['c2', 'c3'],
+        claims: [
+          { id: 'c2', description: '', expense_date: '2026-09-02', amount_sek: 1196, journal_entry_id: null },
+          { id: 'c3', description: '', expense_date: '2026-09-06', amount_sek: 400, journal_entry_id: null },
+        ],
         total_sek: 1596,
         oldest_expense_date: '2026-09-02',
       },
@@ -1196,6 +1200,10 @@ describe('listExpensePayoutsDue', () => {
         liability_account: '2893',
         claim_count: 2,
         claim_ids: ['c1', 'c4'],
+        claims: [
+          { id: 'c1', description: '', expense_date: '2026-09-03', amount_sek: 1240, journal_entry_id: null },
+          { id: 'c4', description: '', expense_date: '2026-09-07', amount_sek: 0.1, journal_entry_id: null },
+        ],
         // 1240 + 0.1 in öre-safe arithmetic, never 1240.1000000000001.
         total_sek: 1240.1,
         oldest_expense_date: '2026-09-03',
@@ -1229,6 +1237,7 @@ describe('listExpensePayoutsDue', () => {
         liability_account: '2820',
         claim_count: 1,
         claim_ids: ['c2'],
+        claims: [{ id: 'c2', description: '', expense_date: '2026-09-06', amount_sek: 400, journal_entry_id: null }],
         total_sek: 400,
         oldest_expense_date: '2026-09-06',
       },

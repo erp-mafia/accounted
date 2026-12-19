@@ -10,6 +10,7 @@ import { companyOrgNumber } from '@/lib/company/org-number'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import {
   getPaymentInitiationProvider,
+  getPaymentInitiationProviderById,
   PaymentProviderError,
   type PaymentInitiationProvider,
   type PaymentPartyContext,
@@ -52,12 +53,15 @@ async function openAvailability(ctx: OperationContext): Promise<{ availability: 
     availability: { available: false, reason, provider: null, accounts: [], signer_known: false, cross_border: false },
     provider: null,
   })
-  if (!(await getPaymentInitiationProvider(ctx.companyId))) return unavailable('no_provider')
+  const defaultProvider = await getPaymentInitiationProvider(ctx.companyId)
+  const native = !defaultProvider ? await getPaymentInitiationProviderById('northmill') : null
+  const preferred = native?.isAvailableFor(ctx.companyId) ? 'northmill' as const : undefined
+  if (!defaultProvider && !preferred) return unavailable('no_provider')
   // Sandbox before the plan: a demo visitor is refused, never upsold.
   if (await isSandboxCompany(ctx.supabase, ctx.companyId)) return unavailable('sandbox')
-  const door = await openPaymentsDoor(ctx)
+  const door = await openPaymentsDoor(ctx, preferred)
   if (!door.ok) return unavailable(door.reason)
-  const accounts = await withOwnerSigns(ctx, await readPaymentAccounts(ctx.supabase, ctx.companyId))
+  const accounts = await withOwnerSigns(ctx, await readPaymentAccounts(ctx.supabase, ctx.companyId, door.provider.id))
   return {
     availability: {
       available: true,
@@ -85,7 +89,9 @@ async function openAvailability(ctx: OperationContext): Promise<{ availability: 
  * Anywhere else nothing is read and the accounts are returned as they are.
  */
 export async function withOwnerSigns(ctx: Pick<OperationContext, 'supabase' | 'companyId' | 'userId' | 'log'>, accounts: PayableAccount[]): Promise<PayableAccount[]> {
-  if (!accounts.some((account) => ownerSignsAccount(account.account_context))) return accounts
+  // A Northmill account signs with the bank's own BankID login, never through the connector.
+  const ownerSigns = (account: PayableAccount) => account.provider !== 'northmill' && ownerSignsAccount(account.account_context)
+  if (!accounts.some(ownerSigns)) return accounts
   let ownerKey: string | null
   let certain: string | null
   try {
@@ -98,7 +104,7 @@ export async function withOwnerSigns(ctx: Pick<OperationContext, 'supabase' | 'c
   }
   if (!ownerKey) return accounts
   return accounts.map((account) =>
-    ownerSignsAccount(account.account_context) ? { ...account, owner_must_sign: true as const, ...(certain ? { owner_signs: true as const } : {}) } : account,
+    ownerSigns(account) ? { ...account, owner_must_sign: true as const, ...(certain ? { owner_signs: true as const } : {}) } : account,
   )
 }
 
@@ -123,7 +129,7 @@ export interface PaymentsReadinessView extends PaymentsAvailability {
 export async function getPaymentsReadiness(ctx: OperationContext): Promise<PaymentsReadinessView> {
   const { availability, provider } = await openAvailability(ctx)
   let verification: CompanyVerificationView | null = null
-  if (provider) {
+  if (provider && provider.id !== 'northmill') {
     try {
       const outcome = await readCompanyVerification(ctx, provider)
       if (outcome.ok && !outcome.dryRun) verification = outcome.data
