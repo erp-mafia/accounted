@@ -3372,6 +3372,7 @@ export const skatteverketExtension: Extension = {
               : err.code === 'NO_COUNTER_ACCOUNT' ? 422
               : err.code === 'SKATTEKONTO_LEDGER_READ_FAILED' ? 503
               : err.code === 'CLAIM_FAILED' ? 503
+              : err.code === 'ROT_RUT_REQUEST_NOT_FOUND' ? 409
               : 400
             return NextResponse.json(
               {

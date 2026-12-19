@@ -1979,6 +1979,13 @@ export async function bokforSkattekontoTransaction(
         throw new Error(`Rot/rut-begäran ${guess.rotRutPayout.requestName} kunde inte markeras som utbetald.`)
       }
       await releaseRowAndDraft()
+      if (attached.code === 'ROT_RUT_REQUEST_NOT_FOUND') {
+        throw new SkattekontoBookingError(
+          `Rot/rut-begäran ${guess.rotRutPayout.requestName} som händelsen matchade finns inte längre. ` +
+            'Bokför raden på annat sätt.',
+          'ROT_RUT_REQUEST_NOT_FOUND',
+        )
+      }
       throw new SkattekontoBookingError(
         `Rot/rut-begäran ${guess.rotRutPayout.requestName} har redan bokförts som utbetald. ` +
           'Ladda om och försök igen.',
