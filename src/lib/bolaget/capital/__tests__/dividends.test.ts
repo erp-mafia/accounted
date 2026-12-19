@@ -31,7 +31,13 @@ vi.mock('@/lib/bolaget/people', async (importOriginal) => ({
   },
 }))
 vi.mock('../free-equity', () => ({ checkFreeEquity: vi.fn() }))
-vi.mock('../deadlines', () => ({ syncKu31Deadline: vi.fn(), upsertCapitalDeadline: vi.fn(), completeCapitalDeadlines: vi.fn() }))
+vi.mock('../deadlines', () => ({
+  syncKu31Deadline: vi.fn(),
+  upsertCapitalDeadline: vi.fn(),
+  completeCapitalDeadlines: vi.fn(),
+  dropEmptyKu31Deadline: vi.fn(),
+  ku31DeadlineKey: (year: number) => `bolaget:ku31:${year}`,
+}))
 vi.mock('@/lib/dates/iso', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/dates/iso')>()),
   todayIsoStockholm: () => '2026-10-29',
@@ -44,8 +50,8 @@ const { fetchEntryLines } = await import('@/lib/bookkeeping/entry-lines')
 const { loadShareRegisterData } = await import('@/lib/bolaget/share-register')
 const { loadRegisterParties, loadRegisterPeople, ensureRegisterParty } = await import('@/lib/bolaget/people')
 const { checkFreeEquity } = await import('../free-equity')
-const { syncKu31Deadline, upsertCapitalDeadline } = await import('../deadlines')
-const { createDividend, bookDividend, payDividend, cancelDividend, recordLedgerDividend, recordLedgerPayout, listLedgerDividendPayouts, listPayoutsAwaitingRecipients } = await import('../dividends')
+const { syncKu31Deadline, upsertCapitalDeadline, completeCapitalDeadlines, dropEmptyKu31Deadline } = await import('../deadlines')
+const { createDividend, bookDividend, payDividend, cancelDividend, recordLedgerDividend, recordLedgerPayout, listLedgerDividendPayouts, listPayoutsAwaitingRecipients, dividendsOfOtherYears } = await import('../dividends')
 const { linesBalance } = await import('../postings')
 
 const COMPANY = '00000000-0000-4000-8000-00000000c001'
@@ -135,6 +141,7 @@ let ctx: OperationContext
 
 beforeEach(() => {
   vi.clearAllMocks()
+  vi.mocked(syncKu31Deadline).mockResolvedValue(true)
   mock = createTableMockSupabase({
     dividends: { data: { id: DIVIDEND } },
     dividend_distributions: { data: null },
@@ -387,6 +394,19 @@ describe('payDividend', () => {
       ['1930', 0, 100_000],
     ])
     expect(mock.payloads('dividends', 'update')).toEqual([{ status: 'paid', paid_on: '2026-05-15' }, { payout_entry_id: 'je-1' }])
+    expect(vi.mocked(syncKu31Deadline).mock.calls).toEqual([[ctx, 2026, 0]])
+    expect(dropEmptyKu31Deadline).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    { how: 'booked here', input: { paid_on: '2026-01-10' } },
+    { how: 'linked, and said to be paid on the betalningsdag', input: { journal_entry_id: 'je-bank', paid_on: '2025-12-20' } },
+  ])('a payout the year after the betalningsdag ($how) moves the reminder to the betalningsdag\'s year, open if it was closed before the dividend was registered', async ({ input }) => {
+    mock.setTable('dividends', dividendsTable(decidedRow({ status: 'booked', decision_entry_id: 'je-0', source_account: '2098', decided_on: '2025-12-15', payment_date: '2025-12-20', created_at: '2025-12-16T10:00:00Z' })))
+    if (input.journal_entry_id) vi.mocked(fetchEntryLines).mockResolvedValue([{ journal_entry_id: 'je-bank', account_number: '2898', debit_amount: '100000.00', journal_entries: { entry_date: '2026-01-10' } }] as never)
+    expect(await payDividend(ctx, { dividend_id: DIVIDEND, ...input }, { dryRun: false })).toMatchObject({ ok: true })
+    expect(vi.mocked(syncKu31Deadline).mock.calls).toEqual([[ctx, 2025, Date.parse('2025-12-16T10:00:00Z')]])
+    expect(vi.mocked(dropEmptyKu31Deadline).mock.calls).toEqual([[ctx, 2026]])
   })
 
   it('with no account named the payout leaves the primary bank account', async () => {
@@ -521,6 +541,20 @@ describe('listPayoutsAwaitingRecipients (who received, from the aktiebok)', () =
   })
 })
 
+describe('dividendsOfOtherYears (the year a dividend could be drawn, whenever it was paid out)', () => {
+  const row = (id: string, payment_date: string, status: 'decided' | 'booked' | 'paid' | 'cancelled' = 'paid') => ({ id, status, payment_date, total_amount: 100, decision_entry_id: `d-${id}`, payout_entry_id: `p-${id}` })
+  const rows = [row('late', '2024-05-20'), row('own', '2025-01-01', 'booked'), row('last-day', '2025-12-31'), row('next', '2026-01-01', 'booked'), row('cancelled', '2024-05-20', 'cancelled'), row('half-saved', '2024-05-20', 'decided')]
+
+  it('takes the payment day, not the day the money left, and neither a cancelled dividend nor one saved by half', () => {
+    expect(dividendsOfOtherYears(rows, 2025)).toEqual([rows[0]])
+    expect(dividendsOfOtherYears(rows, 2024)).toEqual([])
+  })
+
+  it("a later year's accounts for its decision only", () => {
+    expect(dividendsOfOtherYears(rows, 2025, 2025)).toEqual([rows[0], { ...rows[3], payout_entry_id: null }])
+  })
+})
+
 describe('cancelDividend', () => {
   const entries = (rows: unknown[]) => mock.setTable('journal_entries', (chain) => (chain.some((c) => c.method === 'eq' && c.args[0] === 'correction_of_id') ? { data: [] } : { data: rows }))
   const posted = (id: string, voucher_number: number, entry_date: string) => ({ id, status: 'posted', reversed_by_id: null, voucher_series: 'A', voucher_number, entry_date })
@@ -542,6 +576,8 @@ describe('cancelDividend', () => {
     expect(vi.mocked(postingPort.reverseJournalEntry).mock.calls[0]![0]).toMatchObject({ role: 'reversal', entryId: 'je-0' })
     expect(mock.payloads('dividends', 'update')).toEqual([{ status: 'cancelled', decision_reversal_entry_id: 'je-storno', payout_reversal_entry_id: null }])
     expect(syncKu31Deadline).toHaveBeenCalledWith(ctx, 2026)
+    // An inkomstår this empties keeps no reminder: the daily job only looks at the one to file.
+    expect(vi.mocked(dropEmptyKu31Deadline).mock.calls).toEqual([[ctx, 2026]])
   })
 
   it('refuses a paid dividend while its payout verifikat stands: the money has left the company', async () => {
@@ -601,6 +637,52 @@ describe('cancelDividend', () => {
     expect(postingPort.reverseJournalEntry).not.toHaveBeenCalled()
     expect(mock.payloads('dividends', 'update')).toEqual([{ status: 'cancelled' }])
   })
+
+  describe("the reminder after a ledger record is withdrawn: the payout waits for its recipients in its own year again", () => {
+    const paidOutOn = (entry_date: string) =>
+      vi.mocked(fetchEntryLines).mockResolvedValue([{ journal_entry_id: 'je-bank', account_number: '2898', debit_amount: '100000.00', journal_entries: { entry_date } }] as never)
+    const recordedFor = (payment_date: string) =>
+      mock.setTable('dividends', dividendsTable(decidedRow({ origin: 'ledger', status: 'paid', payout_entry_id: 'je-bank', payment_date, paid_on: payment_date })))
+
+    it("recorded for an earlier year: the payout's year gets its reminder back, the earlier one loses its own when empty", async () => {
+      recordedFor('2024-05-20')
+      paidOutOn('2026-03-10')
+      expect(await cancelDividend(ctx, { dividend_id: DIVIDEND }, { dryRun: false })).toMatchObject({ ok: true })
+      expect(vi.mocked(syncKu31Deadline).mock.calls).toEqual([[ctx, 2026, Infinity]])
+      expect(vi.mocked(dropEmptyKu31Deadline).mock.calls).toEqual([[ctx, 2024]])
+    })
+
+    it("recorded for an earlier year, which keeps its own when the payout's year could not get one", async () => {
+      recordedFor('2024-05-20')
+      paidOutOn('2026-03-10')
+      vi.mocked(syncKu31Deadline).mockResolvedValue(false)
+      expect(await cancelDividend(ctx, { dividend_id: DIVIDEND }, { dryRun: false })).toMatchObject({ ok: true })
+      expect(dropEmptyKu31Deadline).not.toHaveBeenCalled()
+    })
+
+    it('recorded for the year it was paid out: that year only, and one somebody closed stays closed', async () => {
+      recordedFor('2026-04-30')
+      paidOutOn('2026-04-30')
+      expect(await cancelDividend(ctx, { dividend_id: DIVIDEND }, { dryRun: false })).toMatchObject({ ok: true })
+      expect(vi.mocked(syncKu31Deadline).mock.calls).toEqual([[ctx, 2026, 0]])
+      expect(vi.mocked(dropEmptyKu31Deadline).mock.calls).toEqual([[ctx, 2026]])
+    })
+
+    it('recorded for a payout since reversed: nothing waits for recipients, so no reminder is raised', async () => {
+      recordedFor('2024-05-20')
+      vi.mocked(fetchEntryLines).mockResolvedValue([] as never)
+      expect(await cancelDividend(ctx, { dividend_id: DIVIDEND }, { dryRun: false })).toMatchObject({ ok: true })
+      expect(syncKu31Deadline).not.toHaveBeenCalled()
+      expect(vi.mocked(dropEmptyKu31Deadline).mock.calls).toEqual([[ctx, 2024]])
+    })
+
+    it('withdraws nothing when the payout cannot be read', async () => {
+      recordedFor('2024-05-20')
+      vi.mocked(fetchEntryLines).mockRejectedValue(new Error('timeout'))
+      await expect(cancelDividend(ctx, { dividend_id: DIVIDEND }, { dryRun: false })).rejects.toThrow('timeout')
+      expect(mock.payloads('dividends', 'update')).toEqual([])
+    })
+  })
 })
 
 describe('recordLedgerDividend (who received)', () => {
@@ -615,12 +697,16 @@ describe('recordLedgerDividend (who received)', () => {
     ],
   }
 
+  /** The payout verifikat's 2898 line, posted on `entryDate`. */
+  const payoutOn = (debit_amount: number, entryDate = '2026-04-30') => [{ journal_entry_id: 'je-2898', account_number: '2898', debit_amount, journal_entries: { entry_date: entryDate } }]
+
   beforeEach(() => {
-    mock.setTable('dividends', (chain) => (chain.some((c) => c.method === 'or') ? { data: [] } : { data: { id: DIVIDEND } }))
+    // Empty for the register's load and the verifikat taken; an id for the insert.
+    mock.setTable('dividends', (chain) => (chain.some((c) => c.method === 'or' || c.method === 'order') ? { data: [] } : { data: { id: DIVIDEND } }))
   })
 
   it('records recipients against the 2898 payout already booked, and books nothing', async () => {
-    vi.mocked(fetchEntryLines).mockResolvedValue([{ journal_entry_id: 'je-2898', account_number: '2898', debit_amount: 50_000, journal_entries: {} }] as never)
+    vi.mocked(fetchEntryLines).mockResolvedValue(payoutOn(50_000) as never)
     const { ensureRegisterParty } = await import('@/lib/bolaget/people')
     vi.mocked(ensureRegisterParty).mockImplementation(async (_ctx, ref) => (ref.party_id ?? BO) as string)
     const outcome = await recordLedgerDividend(ctx, input, { dryRun: false })
@@ -628,23 +714,24 @@ describe('recordLedgerDividend (who received)', () => {
     expect(mock.payloads('dividends', 'insert')[0]).toMatchObject({ origin: 'ledger', total_amount: 50_000, payment_date: '2026-04-30', payout_entry_id: 'je-2898' })
     expect(mock.payloads('dividends', 'update')[0]).toEqual({ status: 'paid', paid_on: '2026-04-30' })
     expect(postingPort.postJournalEntry).not.toHaveBeenCalled()
-    expect(syncKu31Deadline).toHaveBeenCalledWith(ctx, 2026)
+    expect(vi.mocked(syncKu31Deadline).mock.calls).toEqual([[ctx, 2026, 0]])
+    expect(dropEmptyKu31Deadline).not.toHaveBeenCalled()
   })
 
   it('refuses recipients that do not add up to the payout', async () => {
-    vi.mocked(fetchEntryLines).mockResolvedValue([{ journal_entry_id: 'je-2898', account_number: '2898', debit_amount: 60_000, journal_entries: {} }] as never)
+    vi.mocked(fetchEntryLines).mockResolvedValue(payoutOn(60_000) as never)
     expect(await recordLedgerDividend(ctx, input, { dryRun: true })).toMatchObject({ ok: false, code: 'DIVIDEND_RECIPIENTS_MISMATCH' })
   })
 
   it('refuses the same payout verifikat recorded a second time', async () => {
-    vi.mocked(fetchEntryLines).mockResolvedValue([{ journal_entry_id: 'je-2898', account_number: '2898', debit_amount: 50_000, journal_entries: {} }] as never)
+    vi.mocked(fetchEntryLines).mockResolvedValue(payoutOn(50_000) as never)
     mock.setTable('dividends', (chain) => (chain.some((c) => c.method === 'or') ? { data: [{ id: 'd-first', status: 'paid' }] } : { data: { id: DIVIDEND } }))
     expect(await recordLedgerDividend(ctx, input, { dryRun: false })).toMatchObject({ ok: false, code: 'DIVIDEND_ENTRY_TAKEN' })
     expect(mock.payloads('dividends', 'insert')).toEqual([])
   })
 
   it('answers a payout taken between the check and the insert (the unique index) as taken', async () => {
-    vi.mocked(fetchEntryLines).mockResolvedValue([{ journal_entry_id: 'je-2898', account_number: '2898', debit_amount: 50_000, journal_entries: {} }] as never)
+    vi.mocked(fetchEntryLines).mockResolvedValue(payoutOn(50_000) as never)
     const { ensureRegisterParty } = await import('@/lib/bolaget/people')
     vi.mocked(ensureRegisterParty).mockImplementation(async (_ctx, ref) => (ref.party_id ?? BO) as string)
     mock.setTable('dividends', (chain) =>
@@ -652,6 +739,74 @@ describe('recordLedgerDividend (who received)', () => {
     )
     expect(await recordLedgerDividend(ctx, input, { dryRun: false })).toMatchObject({ ok: false, code: 'DIVIDEND_ENTRY_TAKEN' })
     expect(mock.payloads('dividend_distributions', 'insert')).toEqual([])
+  })
+
+  it('takes a payment day years before the payout: a dividend decided at the 2024 stämma and paid out in 2026 goes on KU31 for 2024', async () => {
+    // Skatteverket, KU31: "Skyldighet att redovisa utdelning på KU31 följer normalt det år som utdelningen ska beskattas hos mottagaren"
+    // and "För kupongbolag är utdelningen disponibel på bolagsstämmodagen om inget annat har beslutats" (IL 42 kap. 12 §).
+    vi.mocked(fetchEntryLines).mockResolvedValue(payoutOn(50_000, '2026-03-10') as never)
+    vi.mocked(ensureRegisterParty).mockImplementation(async (_ctx, ref) => (ref.party_id ?? BO) as string)
+    const outcome = await recordLedgerDividend(ctx, { ...input, decided_on: '2024-05-20', paid_on: '2024-05-20' }, { dryRun: false })
+    expect(outcome).toMatchObject({ ok: true, data: { payment_date: '2024-05-20' } })
+    expect(mock.payloads('dividends', 'insert')[0]).toMatchObject({ decided_on: '2024-05-20', payment_date: '2024-05-20', payout_entry_id: 'je-2898' })
+    // The register gets it now, so a KU31 ticked off before is one without it.
+    expect(vi.mocked(syncKu31Deadline).mock.calls).toEqual([[ctx, 2024, Infinity]])
+    // The 2026 reminder the payout raised while it waited for its recipients is removed if 2026 has nothing left.
+    expect(vi.mocked(dropEmptyKu31Deadline).mock.calls).toEqual([[ctx, 2026]])
+    expect(completeCapitalDeadlines).not.toHaveBeenCalled()
+  })
+
+  it("keeps the payout year's reminder when the dividend's own could not be written", async () => {
+    vi.mocked(fetchEntryLines).mockResolvedValue(payoutOn(50_000, '2026-03-10') as never)
+    vi.mocked(ensureRegisterParty).mockImplementation(async (_ctx, ref) => (ref.party_id ?? BO) as string)
+    vi.mocked(syncKu31Deadline).mockResolvedValue(false)
+    const late = { ...input, decided_on: '2024-05-20', paid_on: '2024-05-20' }
+    expect(await recordLedgerDividend(ctx, late, { dryRun: false })).toMatchObject({ ok: true })
+    expect(dropEmptyKu31Deadline).not.toHaveBeenCalled()
+  })
+
+  it('keeps the reminder of the dividend\'s year as done when a KU31 has it already', async () => {
+    vi.mocked(fetchEntryLines).mockResolvedValue(payoutOn(50_000, '2026-03-10') as never)
+    vi.mocked(ensureRegisterParty).mockImplementation(async (_ctx, ref) => (ref.party_id ?? BO) as string)
+    const filed = { ...input, decided_on: '2024-05-20', paid_on: '2024-05-20', ku31_already_filed: true }
+    expect(await recordLedgerDividend(ctx, filed, { dryRun: true })).toMatchObject({ ok: true, dryRun: true })
+    expect(completeCapitalDeadlines).not.toHaveBeenCalled()
+    expect(await recordLedgerDividend(ctx, filed, { dryRun: false })).toMatchObject({ ok: true })
+    expect(vi.mocked(completeCapitalDeadlines).mock.calls).toEqual([[ctx, 'bolaget:ku31:2024', 'submitted']])
+    // Raised first: a completed reminder is never raised again.
+    expect(vi.mocked(syncKu31Deadline).mock.calls).toEqual([[ctx, 2024, 0]])
+    expect(vi.mocked(syncKu31Deadline).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(completeCapitalDeadlines).mock.invocationCallOrder[0]!)
+    expect(vi.mocked(dropEmptyKu31Deadline).mock.calls).toEqual([[ctx, 2026]])
+  })
+
+  it('records nothing when the register cannot be read for the other dividends of that year', async () => {
+    vi.mocked(fetchEntryLines).mockResolvedValue(payoutOn(50_000, '2026-03-10') as never)
+    mock.setTable('dividends', (chain) => (chain.some((c) => c.method === 'order') ? { data: null, error: { message: 'timeout' } } : { data: [] }))
+    await expect(recordLedgerDividend(ctx, { ...input, decided_on: '2024-05-20', paid_on: '2024-05-20', ku31_already_filed: true }, { dryRun: false })).rejects.toThrow(/timeout/)
+    expect(mock.payloads('dividends', 'insert')).toEqual([])
+    expect(ensureRegisterParty).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    { answer: false, payoutDay: '2026-03-10', since: Infinity, said: 'it is on none, paid out a later year' },
+    { answer: null, payoutDay: '2026-03-10', since: Infinity, said: 'nobody was asked, paid out a later year' },
+    { answer: undefined, payoutDay: '2026-03-10', since: Infinity, said: 'nothing, paid out a later year' },
+    { answer: false, payoutDay: '2024-06-01', since: Infinity, said: 'it is on none, paid out the same year' },
+    { answer: null, payoutDay: '2024-06-01', since: 0, said: 'nobody was asked, paid out the same year' },
+    { answer: true, payoutDay: '2024-06-01', since: 0, said: 'it is on one, paid out the same year' },
+  ])('opens a closed reminder of its year unless KU31 has it or had its payout to ask about ($said)', async ({ answer, payoutDay, since }) => {
+    vi.mocked(fetchEntryLines).mockResolvedValue(payoutOn(50_000, payoutDay) as never)
+    vi.mocked(ensureRegisterParty).mockImplementation(async (_ctx, ref) => (ref.party_id ?? BO) as string)
+    expect(await recordLedgerDividend(ctx, { ...input, decided_on: '2024-05-20', paid_on: '2024-05-20', ku31_already_filed: answer }, { dryRun: false })).toMatchObject({ ok: true })
+    expect(vi.mocked(syncKu31Deadline).mock.calls).toEqual([[ctx, 2024, since]])
+    expect(completeCapitalDeadlines).toHaveBeenCalledTimes(answer ? 1 : 0)
+  })
+
+  it('refuses a payment day in a year after the payout verifikat, which would move the dividend to a later KU31', async () => {
+    vi.mocked(fetchEntryLines).mockResolvedValue(payoutOn(50_000, '2025-12-20') as never)
+    const outcome = await recordLedgerDividend(ctx, { ...input, decided_on: '2025-12-01', paid_on: '2026-01-10' }, { dryRun: true })
+    expect(outcome).toMatchObject({ ok: false, code: 'BOLAGET_DATES_INVALID', details: { paid_on: '2026-01-10', payout_entry_date: '2025-12-20' } })
+    expect(mock.payloads('dividends', 'insert')).toEqual([])
   })
 })
 
@@ -665,7 +820,7 @@ describe('recordLedgerPayout (who received, by the payout verifikat)', () => {
   /** The payout's 2898 lines for every read, and its bank credit for the "only eget kapital credited" check. */
   function ledgerWithPayout(lines: unknown[] = [payoutLine]) {
     vi.mocked(fetchEntryLines).mockImplementation((async (args: { lineColumns?: string }) =>
-      String(args.lineColumns).includes('credit_amount') ? [{ journal_entry_id: 'je-pay', account_number: '1930' }] : lines) as never)
+      !String(args.lineColumns).includes('debit_amount') ? [{ journal_entry_id: 'je-pay', account_number: '1930' }] : lines) as never)
   }
   /** The dividends table: `register` for the register's load, `linked` for the reads of verifikat dividends name, an id for the insert. */
   function dividends(register: unknown[] = [], linked: unknown[] = []) {
@@ -696,7 +851,7 @@ describe('recordLedgerPayout (who received, by the payout verifikat)', () => {
     expect(mock.payloads('dividends', 'insert')).toEqual([])
   })
 
-  it('records the recipients given against the payout, and books nothing', async () => {
+  it('records the recipients given against the payout, and books nothing; the payment day is the decision day when none is given', async () => {
     ledgerWithPayout()
     dividends()
     vi.mocked(ensureRegisterParty).mockImplementation(async (_ctx, ref) => ref.party_id as string)
@@ -705,13 +860,14 @@ describe('recordLedgerPayout (who received, by the payout verifikat)', () => {
       { payout_entry_id: 'je-pay', decided_by: 'extra_stamma', decided_on: '2026-04-20', recipients: [{ party_id: ANNA, amount: 50_000 }] },
       { dryRun: false },
     )
-    expect(outcome).toMatchObject({ ok: true, data: { status: 'paid', total_amount: 50_000, payment_date: '2026-04-30' } })
+    // Skatteverket, KU31: "För kupongbolag är utdelningen disponibel på bolagsstämmodagen om inget annat har beslutats".
+    expect(outcome).toMatchObject({ ok: true, data: { status: 'paid', total_amount: 50_000, payment_date: '2026-04-20' } })
     expect(mock.payloads('dividends', 'insert')[0]).toMatchObject({
       origin: 'ledger',
       decided_on: '2026-04-20',
       decided_by: 'extra_stamma',
       payout_entry_id: 'je-pay',
-      payment_date: '2026-04-30',
+      payment_date: '2026-04-20',
     })
     expect(postingPort.postJournalEntry).not.toHaveBeenCalled()
   })
@@ -906,7 +1062,7 @@ describe('recordLedgerPayout (who received, by the payout verifikat)', () => {
       }
       args.filterEntries(query)
       const found = id ? lines.filter((l) => l.journal_entry_id === id) : lines
-      return String(args.lineColumns).includes('credit_amount') ? found.map((l) => ({ journal_entry_id: l.journal_entry_id, account_number: '1930' })) : found
+      return !String(args.lineColumns).includes('debit_amount') ? found.map((l) => ({ journal_entry_id: l.journal_entry_id, account_number: '1930' })) : found
     }) as never)
     // Paid, marked against Anna's transfer: the verifikat reads see it name je-anna only.
     const paid = decidedRow({ status: 'paid', decided_on: '2026-04-01', total_amount: '50000.00', decision_entry_id: 'je-d', payout_entry_id: 'je-anna', paid_on: '2026-04-30' })
