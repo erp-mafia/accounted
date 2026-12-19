@@ -68,7 +68,7 @@ import {
 import { linkBasisColumns } from '@/lib/links/stamp'
 import type { LinkEvidence } from '@/lib/links/link-basis'
 import { documentFitGate, type DocumentFitDeps } from '@/lib/documents/bank-match/fit'
-import { archiveDocumentCopy, linkDocumentCopyToVoucher } from '@/lib/documents/link-document'
+import { archiveDocumentCopy, linkDocumentCopyToVoucher, scopedDocumentCopyId } from '@/lib/documents/link-document'
 import { modelReadingToKeep, type DocumentReadingRow } from '@/lib/documents/model-reading'
 import { carriedPersonFields } from '@/lib/documents/person-corrections'
 import { isAgentReading } from '@/lib/documents/reading/resolve'
@@ -374,6 +374,11 @@ async function attachDocument(
   // The verifikat the row is booked on, when its pinned document is already
   // that verifikat's underlag: the new document joins it beside the pin.
   let besidePinOn: string | null = null
+  // With copy, the unbooked row's pin is the copy of this document an earlier
+  // attempt gave it (an approval whose booking then failed, or the attach
+  // tool's): it is the underlag asked for, so nothing is replaced, and
+  // attachCopy converges on it.
+  let pinIsOwnCopy = false
 
   // The pinned document is räkenskapsinformation and is never replaced (the
   // transactions trigger refuses moving it). On the row's own verifikat the
@@ -385,7 +390,7 @@ async function attachDocument(
   if (previousDocumentId && previousDocumentId !== documentId) {
     const { data: existing, error: existingError } = await supabase
       .from('document_attachments')
-      .select('journal_entry_id, file_name')
+      .select('journal_entry_id, file_name, sha256_hash')
       .eq('id', previousDocumentId)
       .eq('company_id', companyId)
       .maybeSingle()
@@ -401,13 +406,17 @@ async function attachDocument(
         return { ok: false, code: 'DOC_ATTACH_REPLACES_POSTED', details: { previous_document_id: previousDocumentId } }
       }
       besidePinOn = pinEntryId
+    } else if (options.copy === true && existing && !tx.journal_entry_id && !anchoredOn) {
+      pinIsOwnCopy =
+        previousDocumentId ===
+        (await scopedDocumentCopyId(companyId, documentId, existing.sha256_hash as string, rowCopyScope(transactionId)))
     }
     previousFileName = (existing?.file_name as string | null) ?? null
   }
 
   const { data: document, error: docError } = await supabase
     .from('document_attachments')
-    .select('id, file_name, mime_type, journal_entry_id')
+    .select('id, file_name, mime_type, journal_entry_id, sha256_hash')
     .eq('id', documentId)
     .eq('company_id', companyId)
     .maybeSingle()
@@ -456,7 +465,7 @@ async function attachDocument(
   // The two sides are compared before anything is written (crm#1479): once
   // the row is booked the document is underlag for good. Re-attaching the
   // document already pinned changes nothing and is not judged again.
-  if (options.checkFit && previousDocumentId !== documentId) {
+  if (options.checkFit && previousDocumentId !== documentId && !pinIsOwnCopy) {
     const refusal = await documentFitGate(supabase, companyId, options.mismatchReason, options.fitDeps)(documentId, tx)
     if (refusal) return { ok: false, ...refusal }
   }
@@ -484,7 +493,7 @@ async function attachDocument(
   const holders = alreadyHere ? [] : found
   // Held elsewhere and a copy asked for: nothing moves and nothing is
   // refused; this row gets a copy of its own (attachCopy).
-  const asCopy = options.copy === true && !alreadyHere && (heldByOtherVerifikat || holders.length > 0)
+  const asCopy = options.copy === true && !alreadyHere && (pinIsOwnCopy || heldByOtherVerifikat || holders.length > 0)
   const bookedHolder = asCopy ? undefined : holders.find((holder) => holder.journalEntryId != null)
   if (bookedHolder?.journalEntryId) {
     const rowEntryId =
@@ -530,9 +539,21 @@ async function attachDocument(
       if (stands instanceof Error) return failed(stands)
       if (!stands) return bookingChanged(copyEntryId)
     }
+    // This row's copy may be made already and sit on another unbooked row,
+    // moved there by hand: pinned here, it leaves that row like any document.
+    const copyHolders = asCopy && !copyEntryId
+      ? await otherRowsHolding(
+          supabase,
+          companyId,
+          transactionId,
+          await scopedDocumentCopyId(companyId, documentId, document.sha256_hash as string, rowCopyScope(transactionId)),
+        )
+      : []
+    if (copyHolders instanceof Error) return failed(copyHolders)
+    const copyLeaves = copyHolders.filter((holder) => holder.journalEntryId == null).map((holder) => holder.transactionId)
     // What the document says (the hints the pairing was chosen on), and who
     // else already holds it: one document backs one purchase.
-    const replacesPin = previousDocumentId != null && previousDocumentId !== documentId && besidePinOn == null
+    const replacesPin = previousDocumentId != null && previousDocumentId !== documentId && besidePinOn == null && !pinIsOwnCopy
     // read-error-ignored: the inbox item only fills the dry-run preview's document hints (seller, amount, date); unread, they are left empty
     const [{ data: inbox }, claims, previousStays] = await Promise.all([
       supabase
@@ -597,8 +618,8 @@ async function attachDocument(
         adds_to_verifikat: besidePinOn != null,
         transaction_booked: ((tx.journal_entry_id as string | null) ?? bookedOn) != null,
         journal_entry_id: (tx.journal_entry_id as string | null) ?? bookedOn ?? null,
-        // The unbooked rows the document leaves when this is approved.
-        moves_from_transaction_ids: movedFrom,
+        // The unbooked rows the document, or this row's copy of it, leaves when this is approved.
+        moves_from_transaction_ids: asCopy ? copyLeaves : movedFrom,
         // Held elsewhere: approval pins a byte-identical copy here instead.
         copy_of_document_id: asCopy ? documentId : null,
         shared_document_warning: sharedWarning,
@@ -729,6 +750,9 @@ async function attachDocument(
   }
 }
 
+/** archiveDocumentCopy's scope for an unbooked row's copy: one per source and row. */
+const rowCopyScope = (transactionId: string) => `transaction:${transactionId}`
+
 /**
  * The same underlag on a second bank row (crm#1207 for bank rows): a
  * statement covering several fees, an agreement behind several deposits. A
@@ -794,7 +818,7 @@ async function attachCopy(
       // A document of these bytes already on the verifikat keeps its own reading.
       reading = { onlyIfUnread: true }
     } else {
-      const copy = await archiveDocumentCopy(supabase, companyId, userId, documentId, `transaction:${transactionId}`)
+      const copy = await archiveDocumentCopy(supabase, companyId, userId, documentId, rowCopyScope(transactionId))
       if (!copy) return DOC_NOT_FOUND
       copyId = copy.id
       // This row's copy is only ever read from its source, so it takes the

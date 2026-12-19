@@ -6,6 +6,7 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { createTableMockSupabase } from '@/tests/helpers'
+import { scopedDocumentCopyId } from '@/lib/documents/link-document'
 
 const archive = vi.hoisted(() => ({ copy: vi.fn(), link: vi.fn() }))
 vi.mock('@/lib/documents/link-document', async (importOriginal) => ({
@@ -24,6 +25,7 @@ const HELD_BY = 'b0b0b0b0-0000-4000-8000-000000000002'
 const ROW_ENTRY = 'd0d0d0d0-0000-4000-8000-000000000004'
 const SECOND_ENTRY = 'e0e0e0e0-0000-4000-8000-000000000005'
 const CORRECTION = 'f0f0f0f0-0000-4000-8000-000000000006'
+const HASH = 'a'.repeat(64)
 const READING = { supplier: { name: 'Banken AB' }, totals: { total: 29, vatAmount: 0 } }
 
 type Chain = Array<{ method: string; args: unknown[] }>
@@ -53,6 +55,10 @@ function books(
     pinnedOn?: string[]
     locked?: boolean
     rowDocument?: string
+    /** The row's pin (rowDocument) is a document on no verifikat with the source's bytes. */
+    rowDocumentUnbooked?: boolean
+    /** This row's copy, made already, is pinned on OTHER. */
+    copyMovedAway?: string
     bookedHolder?: boolean
     /** A bulk booking's samlingsverifikat books the row through its link (bank_row_anchors). */
     voucherEntry?: string
@@ -89,7 +95,10 @@ function books(
     transactions: (chain: Chain) => {
       if (has(chain, 'update')) return options.pinFails ? { data: null, error: { message: 'write failed' } } : { data: { journal_entry_id: rowEntry } }
       // Which other rows pin the document: the source on `pinnedOn`, the copy on none.
-      if (has(chain, 'neq')) return { data: eqArg(chain, 'document_id') === DOC ? (options.pinnedOn ?? []).map((id) => ({ id })) : [] }
+      if (has(chain, 'neq')) {
+        if (options.copyMovedAway && eqArg(chain, 'document_id') === options.copyMovedAway) return { data: [{ id: OTHER }] }
+        return { data: eqArg(chain, 'document_id') === DOC ? (options.pinnedOn ?? []).map((id) => ({ id })) : [] }
+      }
       // Who holds the document, for the dry run's claims: read, not needed here.
       if (has(chain, 'in')) return { data: [] }
       return { data: { ...TX_ROW, journal_entry_id: rowEntry, document_id: options.rowDocument ?? null } }
@@ -101,7 +110,7 @@ function books(
       if (id === DOC) {
         return {
           data: {
-            id: DOC, file_name: 'kontoutdrag.pdf', mime_type: 'application/pdf', journal_entry_id: options.docEntry ?? null,
+            id: DOC, file_name: 'kontoutdrag.pdf', mime_type: 'application/pdf', journal_entry_id: options.docEntry ?? null, sha256_hash: HASH,
             extracted_data: options.reading ?? null, extracted_at: options.reading ? '2026-12-01T10:00:00Z' : null,
             extraction_model: options.reading ? 'model-1' : null, model_reading: null,
           },
@@ -109,6 +118,9 @@ function books(
       }
       // On a booked row the copy is archived onto the verifikat that books it.
       if (id === COPY) return { data: { id: COPY, file_name: 'kontoutdrag.pdf', mime_type: 'application/pdf', journal_entry_id: bookedOn } }
+      if (options.rowDocumentUnbooked && id === options.rowDocument) {
+        return { data: { id, file_name: 'kontoutdrag.pdf', mime_type: 'application/pdf', journal_entry_id: null, sha256_hash: HASH } }
+      }
       return { data: null }
     },
     invoice_inbox_items: (chain: Chain) => {
@@ -167,6 +179,43 @@ describe('attachDocumentToTransaction with copy', () => {
     // Only this row's pin is written: the other row keeps its document.
     expect(findCalls('transactions', 'update')).toEqual([[{ document_id: COPY }]])
     expect(findCalls('invoice_inbox_items', 'update')).not.toContainEqual([{ matched_transaction_id: null }])
+  })
+
+  it('takes the copy an earlier attempt pinned as the row\'s own: nothing is replaced, and it converges on it', async () => {
+    // An approval pinned the copy and its booking then failed. Whoever holds
+    // the document now (a verifikat, another row, nobody), the retry keeps it.
+    const own = await scopedDocumentCopyId('company-1', DOC, HASH, `transaction:${TX}`)
+    archive.copy.mockResolvedValue({ id: own })
+    for (const held of [{ docEntry: HELD_BY }, { pinnedOn: [OTHER] }, {}]) {
+      const { supabase: dry } = books({ ...held, rowDocument: own, rowDocumentUnbooked: true })
+      const preview = await attachDocumentToTransaction(ctxOf(dry), TX, DOC, { copy: true, dryRun: true })
+      expect(preview).toMatchObject({
+        ok: true,
+        preview: { replaces_document: false, adds_to_verifikat: false, moves_from_transaction_ids: [], copy_of_document_id: DOC },
+      })
+
+      const { supabase, findCalls } = books({ ...held, rowDocument: own, rowDocumentUnbooked: true })
+      const result = await attachDocumentToTransaction(ctxOf(supabase), TX, DOC, { copy: true })
+      expect(result).toMatchObject({ ok: true, data: { document_id: own, copy_of_document_id: DOC } })
+      expect(findCalls('transactions', 'update')).toEqual([[{ document_id: own }]])
+    }
+  })
+
+  it('still says it replaces a pin that is not this row\'s copy of the document', async () => {
+    // The same bytes, but the copy made for another row.
+    const others = await scopedDocumentCopyId('company-1', DOC, HASH, `transaction:${OTHER}`)
+    const { supabase } = books({ docEntry: HELD_BY, rowDocument: others, rowDocumentUnbooked: true })
+    const preview = await attachDocumentToTransaction(ctxOf(supabase), TX, DOC, { copy: true, dryRun: true })
+
+    expect(preview).toMatchObject({ ok: true, preview: { replaces_document: true, previous_document_id: others } })
+  })
+
+  it('names in the dry run the unbooked row this row\'s copy was moved to by hand: the attach takes it back', async () => {
+    const own = await scopedDocumentCopyId('company-1', DOC, HASH, `transaction:${TX}`)
+    const { supabase } = books({ docEntry: HELD_BY, copyMovedAway: own })
+    const preview = await attachDocumentToTransaction(ctxOf(supabase), TX, DOC, { copy: true, dryRun: true })
+
+    expect(preview).toMatchObject({ ok: true, preview: { copy_of_document_id: DOC, moves_from_transaction_ids: [OTHER] } })
   })
 
   it('archives the copy onto a booked row\'s own verifikat when the document is another verifikat\'s underlag', async () => {

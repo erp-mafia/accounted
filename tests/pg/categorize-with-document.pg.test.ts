@@ -18,7 +18,9 @@ import { tools } from '@/extensions/general/mcp-server/server'
 import { createServiceClientNoCookies } from '@/lib/auth/api-keys'
 import { runWithActor } from '@/lib/bookkeeping/actor-context-node'
 import { eventBus } from '@/lib/events/bus'
+import { createLogger } from '@/lib/logger'
 import { commitPendingOperation } from '@/lib/pending-operations/commit'
+import { attachDocumentToTransaction } from '@/lib/transactions/document-attach'
 import type { PendingOperation } from '@/types'
 import { insertCashAccount, insertPostedBankJournalEntry, insertPostedJournalEntry, insertTransaction, seedCompany } from './fixtures'
 import { getPool } from './setup'
@@ -59,13 +61,25 @@ vi.mock('@/lib/supabase/server', async (importOriginal) => {
 
 vi.mock('@/lib/documents/link-document', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/documents/link-document')>()),
-  archiveDocumentCopy: async (_supabase: unknown, _companyId: string, _userId: string, documentId: string) => {
-    const { rows } = await getPool().query(
+  // The id is the one uploadDocument derives, so asked again it answers with the same row.
+  archiveDocumentCopy: async (_supabase: unknown, companyId: string, _userId: string, documentId: string, scope: string) => {
+    const { deterministicDocumentId } = await import('@/lib/core/documents/document-service')
+    const { rows: [source] } = await getPool().query<{ sha: string }>(
+      `SELECT sha256_hash AS sha FROM public.document_attachments WHERE id = $1`,
+      [documentId],
+    )
+    if (!source) return null
+    const copyId = await deterministicDocumentId(companyId, `document-copy:${documentId}:${scope}`, source.sha)
+    await getPool().query(
       `INSERT INTO public.document_attachments (id, user_id, company_id, storage_path, file_name, sha256_hash)
        SELECT $2::uuid, user_id, company_id, 'test/' || $2 || '.pdf', file_name, sha256_hash
          FROM public.document_attachments WHERE id = $1
-       RETURNING id::text, journal_entry_id::text`,
-      [documentId, randomUUID()],
+       ON CONFLICT (id) DO NOTHING`,
+      [documentId, copyId],
+    )
+    const { rows } = await getPool().query(
+      `SELECT id::text, journal_entry_id::text FROM public.document_attachments WHERE id = $1`,
+      [copyId],
     )
     return rows[0] ?? null
   },
@@ -233,6 +247,65 @@ describe('gnubok_categorize_transaction with document_id', () => {
     expect(new Set(rows.map((row) => row.sha)).size).toBe(1)
     expect(rows.find((row) => row.id === second)!.document_id).toBe(s.doc)
     expect(rows.find((row) => row.id === s.tx)!.document_id).not.toBe(s.doc)
+  })
+
+  it('books a row on the copy an earlier approval pinned before its booking failed', async () => {
+    const s = await seed()
+    const { rows: [{ cash }] } = await getPool().query(`SELECT cash_account_id::text AS cash FROM public.transactions WHERE id = $1`, [s.tx])
+    const second = await insertTransaction({ companyId: s.companyId, userId: s.userId, amount: -125, date: DATE, description: 'CLOUDHOST DEL 2', cashAccountId: cash })
+    const args = { document_id: s.doc, copy: true, allow_duplicate: true, account_override: '6540', vat_treatment: 'standard_25' }
+    const first = await stage(s, args)
+    const other = await stage(s, { ...args, transaction_id: second })
+    if (!first.operation_id || !other.operation_id) throw new Error(`nothing staged: ${JSON.stringify([first, other]).slice(0, 800)}`)
+    expect((await approve(s, other.operation_id)).status).toBe('committed')
+
+    // What a booking that fails after the pin leaves: the copy on the unbooked row, the proposal still waiting.
+    const ctx = { supabase: s.supabase, companyId: s.companyId, userId: s.userId, log: createLogger('pg-real') }
+    const pinned = await attachDocumentToTransaction(ctx as never, s.tx, s.doc, { copy: true })
+    if (!pinned.ok || pinned.dryRun) throw new Error(`not pinned: ${JSON.stringify(pinned)}`)
+    const copy = pinned.data.document_id
+    expect(copy).not.toBe(s.doc)
+
+    expect((await approve(s, first.operation_id)).status).toBe('committed')
+
+    const { rows: [row] } = await getPool().query(
+      `SELECT t.document_id::text, d.journal_entry_id = t.journal_entry_id AS underlag_of_its_own
+         FROM public.transactions t JOIN public.document_attachments d ON d.id = t.document_id
+        WHERE t.id = $1`,
+      [s.tx],
+    )
+    expect(row).toEqual({ document_id: copy, underlag_of_its_own: true })
+    // The retry made no second copy.
+    const { rows: [count] } = await getPool().query(`SELECT count(*)::int AS n FROM public.document_attachments WHERE company_id = $1`, [s.companyId])
+    expect(count).toEqual({ n: 2 })
+  })
+
+  it('never takes a row\'s copy back from the unbooked row it was moved to', async () => {
+    const s = await seed()
+    const { rows: [{ cash }] } = await getPool().query(`SELECT cash_account_id::text AS cash FROM public.transactions WHERE id = $1`, [s.tx])
+    const row = (description: string) => insertTransaction({ companyId: s.companyId, userId: s.userId, amount: -125, date: DATE, description, cashAccountId: cash })
+    const holder = await row('CLOUDHOST DEL 2')
+    const movedTo = await row('CLOUDHOST DEL 3')
+    const ctx = { supabase: s.supabase, companyId: s.companyId, userId: s.userId, log: createLogger('pg-real') } as never
+    const args = { document_id: s.doc, copy: true, allow_duplicate: true, account_override: '6540', vat_treatment: 'standard_25' }
+    // Staged while the copy does not exist yet; the copy is then made here and moved by hand.
+    expect((await attachDocumentToTransaction(ctx, holder, s.doc)).ok).toBe(true)
+    const staged = await stage(s, args)
+    if (!staged.operation_id) throw new Error(`nothing staged: ${JSON.stringify(staged).slice(0, 800)}`)
+    const pinned = await attachDocumentToTransaction(ctx, s.tx, s.doc, { copy: true })
+    if (!pinned.ok || pinned.dryRun) throw new Error(`not pinned: ${JSON.stringify(pinned)}`)
+    expect((await attachDocumentToTransaction(ctx, movedTo, pinned.data.document_id)).ok).toBe(true)
+
+    // Neither the waiting proposal nor a new one empties the other row.
+    expect((await approve(s, staged.operation_id)).status).not.toBe('committed')
+    await expect(stage(s, args)).rejects.toThrow(/was moved to another unbooked transaction/)
+    const { rows } = await getPool().query(
+      `SELECT id::text, document_id::text, journal_entry_id FROM public.transactions WHERE id = ANY($1::uuid[])`,
+      [[s.tx, movedTo]],
+    )
+    expect(rows).toHaveLength(2)
+    expect(rows).toContainEqual({ id: s.tx, document_id: null, journal_entry_id: null })
+    expect(rows).toContainEqual({ id: movedTo, document_id: pinned.data.document_id, journal_entry_id: null })
   })
 
   it('refuses at staging a document that is already another verifikat\'s underlag', async () => {

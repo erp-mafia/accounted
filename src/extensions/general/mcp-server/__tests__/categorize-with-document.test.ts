@@ -182,7 +182,7 @@ describe('gnubok_categorize_transaction: document_id', () => {
     // The whole call, so the account the agent chose is not lost on the retry.
     expect(refusal!.details.next).toMatchObject({
       tool: 'gnubok_categorize_transaction',
-      args: { transaction_id: TX, category: 'expense_software', account_override: '6910', document_id: DOC, copy: true },
+      args: { transaction_id: TX, category: 'expense_software', account_override: '6910', document_id: DOC, copy: true, company_id: expect.any(String) },
     })
     expect((refusal!.details.next as { args: object }).args).not.toHaveProperty('__keyScopes')
     expect(s.inserted()).toBeUndefined()
@@ -192,6 +192,20 @@ describe('gnubok_categorize_transaction: document_id', () => {
     attach.mockResolvedValue({ ok: true, dryRun: true, preview: { ...ATTACH_PREVIEW, moves_from_transaction_ids: ['33333333-3333-4333-8333-333333333333'] } })
 
     await expect(stage({ document_id: DOC }).run()).rejects.toThrow(/copy: true/)
+  })
+
+  it('never takes this row\'s copy off the row it was moved to, nor answers with the call just sent', async () => {
+    attach.mockResolvedValue({
+      ok: true,
+      dryRun: true,
+      preview: { ...ATTACH_PREVIEW, copy_of_document_id: DOC, moves_from_transaction_ids: ['33333333-3333-4333-8333-333333333333'] },
+    })
+    const s = stage({ document_id: DOC, copy: true })
+    const refusal = await s.run().then(() => '', (e: unknown) => (e as Error).message)
+
+    expect(refusal).toContain('copy of the document was moved to another unbooked transaction (33333333-3333-4333-8333-333333333333)')
+    expect(refusal).not.toContain('copy: true')
+    expect(s.inserted()).toBeUndefined()
   })
 
   it('refuses copy without document_id', async () => {

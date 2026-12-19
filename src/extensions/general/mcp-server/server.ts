@@ -10849,12 +10849,12 @@ export const tools: McpTool[] = [
             ...attached,
             details: {
               ...attached.details,
-              next: {
+              next: addCompanyToNextHint({
                 description:
                   'If this row needs the same underlag too (one statement or invoice covering several payments), send this call again with copy: true: approval pins a byte-identical copy to this row and books it, and the original stays where it is. Do not re-upload or alter the file.',
                 tool: 'gnubok_categorize_transaction',
                 args: { ...Object.fromEntries(Object.entries(args).filter(([key]) => !key.startsWith('__'))), copy: true },
-              },
+              }, companyId),
             },
           })
         }
@@ -10867,7 +10867,9 @@ export const tools: McpTool[] = [
           throw badArgument(
             'document_id',
             (moves.length > 0
-              ? `The document sits on another unbooked transaction (${moves.join(', ')}). If both need it (one invoice paid in parts), send this call again with copy: true. Otherwise: `
+              ? attachInput.copy
+                ? `This transaction's copy of the document was moved to another unbooked transaction (${moves.join(', ')}). `
+                : `The document sits on another unbooked transaction (${moves.join(', ')}). If both need it (one invoice paid in parts), send this call again with copy: true. Otherwise: `
               : 'The transaction already holds another document. ') +
               'Stage gnubok_attach_document_to_transaction for it, whose approval shows what it moves or replaces, then categorize without document_id.',
           )
