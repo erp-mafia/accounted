@@ -1326,17 +1326,19 @@ type ClosingLineLike = { account_number: string; debit_amount: number; credit_am
  * the vouchers the import books: dated on the fiscal year's last day, every
  * line on a result account (BAS class 3-8) or on the form's årets resultat
  * account, at least one of each. The shape result_closing_entry_ids reads in
- * the books.
+ * the books. `statedEnd` is the end the file wrote when the parser read it as
+ * another day (stats.fiscalYearStatedEnd): the file dates its closing then.
  */
 export function resultClosingMovementsOf(
   entries: ReadonlyArray<{ date: string; lines: ReadonlyArray<ClosingLineLike> }>,
   fiscalYearEnd: string | null,
   resultAccount: string,
+  statedEnd?: string | null,
 ): Map<string, number> {
   const net = new Map<string, number>()
   if (!fiscalYearEnd) return net
   for (const entry of entries) {
-    if (entry.date !== fiscalYearEnd) continue
+    if (entry.date !== fiscalYearEnd && entry.date !== statedEnd) continue
     const accounts = entry.lines.map((line) => line.account_number)
     const closingShaped = accounts.every((a) => a === resultAccount || isResultatkonto(a))
       && accounts.some((a) => a === resultAccount) && accounts.some(isResultatkonto)

@@ -432,8 +432,9 @@ export async function prepareSIEJob(supabase: SupabaseClient, job: SIEJob, deadl
     // adjustment's #RES comparison (resultClosingMovementsOf). The form's
     // account is only resolved when a voucher falls on the year's last day.
     const yearEnd = snapshot.parsed.stats.fiscalYearEnd ?? job.fiscal_year_end
-    if (entries.some(entry => entry.date === yearEnd)) {
-      const closing = resultClosingMovementsOf(entries,yearEnd,await differenceAccount())
+    const statedEnd = snapshot.parsed.stats.fiscalYearStatedEnd
+    if (entries.some(entry => entry.date === yearEnd || entry.date === statedEnd)) {
+      const closing = resultClosingMovementsOf(entries,yearEnd,await differenceAccount(),statedEnd)
       const recorded = new Map(totals.resultClosingMovements ?? [])
       for (const [account,amount] of closing) recorded.set(account,roundOre((recorded.get(account) ?? 0)+amount))
       totals.resultClosingMovements = [...recorded]

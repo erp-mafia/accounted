@@ -53,6 +53,7 @@ export interface FiscalYearInfo {
   yearIndex: number                // 0 = current, -1 = previous, etc.
   start: string                    // "YYYY-MM-DD"
   end: string                      // "YYYY-MM-DD"
+  statedEnd?: string               // the end as written, when the parser read it as another day
 }
 
 /**
@@ -233,6 +234,12 @@ export interface ParsedSIEFile {
     totalTransactionLines: number
     fiscalYearStart: string | null   // "YYYY-MM-DD"
     fiscalYearEnd: string | null     // "YYYY-MM-DD"
+    /**
+     * The end #RAR 0 wrote when the parser read it as another day: 28
+     * February of a leap year, read as the 29th. The file's resultatavslut
+     * is dated this day (resultClosingMovementsOf).
+     */
+    fiscalYearStatedEnd?: string
   }
 }
 
