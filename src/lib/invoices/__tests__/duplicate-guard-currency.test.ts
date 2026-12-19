@@ -165,6 +165,13 @@ describe('invoiceAmountSek', () => {
     ).toBe(4600)
   })
 
+  it('foreign invoice: pro-rates total_sek on the decimals, not on the float share', () => {
+    // 35 x 1 087,30 / 100 and 5 x 1 150,10 / 100 are exactly 380,555 and
+    // 57,505 kr; the float share lands just below the half öre (380,55, 57,50).
+    expect(invoiceAmountSek({ amount: 35, currency: 'EUR', total: 100, totalSek: 1087.3 })).toBe(380.56)
+    expect(invoiceAmountSek({ amount: -5, currency: 'EUR', total: 100, totalSek: 1150.1 })).toBe(57.51)
+  })
+
   it('foreign invoice: falls back to the stored exchange rate', () => {
     expect(
       invoiceAmountSek({ amount: 1000, currency: 'EUR', total: 1000, totalSek: null, exchangeRate: 11.5 }),

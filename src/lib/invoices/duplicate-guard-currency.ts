@@ -44,7 +44,7 @@
  */
 
 import { sekOfForeign } from '@/lib/bookkeeping/currency-utils'
-import { roundOre } from '@/lib/money'
+import { multiplyDivideOre, roundOre } from '@/lib/money'
 
 /**
  * Currency codes compare case-insensitively, and a missing code means SEK:
@@ -225,7 +225,7 @@ export function invoiceAmountSek(args: {
     total !== null && Number.isFinite(total) && total !== 0 &&
     totalSek !== null && Number.isFinite(totalSek) && totalSek !== 0
   ) {
-    return roundOre(Math.abs((amount / total) * totalSek))
+    return Math.abs(multiplyDivideOre(amount, totalSek, total))
   }
 
   const rate = args.exchangeRate == null ? null : Number(args.exchangeRate)

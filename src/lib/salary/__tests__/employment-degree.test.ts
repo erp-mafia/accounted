@@ -32,6 +32,13 @@ describe('degreeAdjustedMonthlySalary', () => {
     expect(degreeAdjustedMonthlySalary(35000, 75)).toBe(26250)
   })
 
+  it('takes the degree on the decimals, not on the float share', () => {
+    // Exactly 17 250,575 and 19 258,025 kr; the float share (0,575, 0,425)
+    // lands just below the half öre and gave 17 250,57 and 19 258,02.
+    expect(degreeAdjustedMonthlySalary(30001, 57.5)).toBe(17250.58)
+    expect(degreeAdjustedMonthlySalary(45313, 42.5)).toBe(19258.03)
+  })
+
   it('is the identity at 100 % and when the degree is missing', () => {
     expect(degreeAdjustedMonthlySalary(30000, 100)).toBe(30000)
     expect(degreeAdjustedMonthlySalary(30000, null)).toBe(30000)

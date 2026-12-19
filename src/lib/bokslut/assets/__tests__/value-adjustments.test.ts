@@ -330,6 +330,27 @@ describe('previewValueAdjustment', () => {
     ])
   })
 
+  it('takes the plan without the write-down on the decimals, not on the float share of the life', async () => {
+    // 48 of 320 months of 1 000 000,10 kr is exactly 150 000,015 kr: 150 000,02
+    // charged by the unimpaired plan. The float share of the life gives
+    // 150 000,01499..., one öre less, and a reversal one öre too large.
+    const asset = building({ acquisition_cost: 1_000_000.1, useful_life_months: 320, value_adjustments: [adjustment({})] })
+    const schedules = [
+      ...yearly(37_500, ['2024', '2025', '2026']),
+      { id: 's-2027', fiscal_period_id: 'fp-2027', planned_depreciation: 27_359, journal_entry_id: 'je-2027' },
+    ]
+    const { supabase } = context(asset, schedules)
+    const preview = await previewValueAdjustment(supabase as never, COMPANY, 'asset-1', {
+      kind: 'impairment_reversal',
+      fiscal_period_id: 'fp-2027',
+      recoverable_amount: 1_000_000,
+      reason: 'Marknaden har återhämtat sig.',
+    })
+    // Without the write-down: 1 000 000,10 - 150 000,02 = 850 000,08; carried
+    // at 1 000 000,10 - 3 x 37 500 - 27 359 - 240 000 = 620 141,10.
+    expect(preview.amount).toBe(229_858.98)
+  })
+
   it('never reverses a goodwill write-down', async () => {
     const goodwill = building({
       category: 'immaterial',

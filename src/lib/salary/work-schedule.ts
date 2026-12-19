@@ -19,7 +19,7 @@
  * fiscal-year boundary with release notes.
  */
 
-import { roundOre } from '@/lib/money'
+import { multiplyDivideOre, roundOre } from '@/lib/money'
 
 /** Legacy CBA convention: 52 weeks x 40 hours / 12 months, truncated. */
 export const LEGACY_HOURLY_DIVISOR = 173
@@ -80,7 +80,7 @@ export function degreeAdjustedMonthlySalary(
   employmentDegree: number | null | undefined,
 ): number {
   const degree = employmentDegree ?? 100
-  return roundOre((monthlySalary || 0) * (degree / 100))
+  return multiplyDivideOre(monthlySalary || 0, degree, 100)
 }
 
 /** Upper bound of salary_absence_days.hours / salary_worked_days.hours. */

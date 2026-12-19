@@ -1,4 +1,4 @@
-import { roundOre } from '@/lib/money'
+import { multiplyDivideOre, roundOre, sumOre } from '@/lib/money'
 
 /**
  * A salary run whose pay lines come finished from another system
@@ -198,17 +198,23 @@ export function splitGivenLeaveAtVacationCap<T extends { item_type: string; amou
   sent: T[],
   derived: ReadonlyArray<{ item_type: string; amount: number; is_vacation_basis: boolean }>,
 ): T[] {
-  const pastCapShare = new Map<string, number>()
+  const pastCapShare = new Map<string, { pastCap: number; total: number }>()
   for (const type of CAPPED_LEAVE_TYPES) {
     const ofType = derived.filter((row) => row.item_type === type)
-    const total = ofType.reduce((sum, row) => sum + row.amount, 0)
-    const pastCap = ofType.filter((row) => row.is_vacation_basis).reduce((sum, row) => sum + row.amount, 0)
-    if (total !== 0 && pastCap !== 0) pastCapShare.set(type, Math.min(1, Math.max(0, pastCap / total)))
+    const total = sumOre(ofType.map((row) => row.amount))
+    const pastCap = sumOre(ofType.filter((row) => row.is_vacation_basis).map((row) => row.amount))
+    if (total === 0 || pastCap === 0) continue
+    const share = pastCap / total
+    // A share outside 0..1 is clamped; inside it the part is taken on the
+    // decimals (multiplyDivideOre), not on the float quotient.
+    if (share >= 1) pastCapShare.set(type, { pastCap: 1, total: 1 })
+    else if (share > 0) pastCapShare.set(type, { pastCap, total })
+    else pastCapShare.set(type, { pastCap: 0, total: 1 })
   }
   return sent.flatMap((row) => {
     const share = pastCapShare.get(row.item_type)
     if (share === undefined || row.is_vacation_basis) return [row]
-    const pastCapAmount = roundOre(row.amount * share)
+    const pastCapAmount = multiplyDivideOre(row.amount, share.pastCap, share.total)
     const withinCapAmount = roundOre(row.amount - pastCapAmount)
     return [
       ...(withinCapAmount !== 0 ? [{ ...row, amount: withinCapAmount }] : []),

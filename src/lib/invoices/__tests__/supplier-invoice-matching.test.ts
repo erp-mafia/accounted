@@ -476,6 +476,19 @@ describe('findSupplierInvoiceMatch', () => {
       ).toBeNull()
     })
 
+    it('pro-rates the SEK total on the decimals: 35 of 100 EUR at 1 087,30 kr is 380,56 kr', () => {
+      // 35 x 1 087,30 / 100 is exactly 380,555 kr. The float share 0,35 gives
+      // 380,5549..., one öre less, and the bank row paying 380,56 kr was not
+      // read as the exact amount.
+      const tx = makeTransaction({ amount: -380.56, currency: 'SEK', date: '2026-06-08' })
+
+      const result = findSupplierInvoiceMatch(tx, [
+        eurInvoice({ total: 100, subtotal: 80, vat_amount: 20, total_sek: 1087.3, paid_amount: 65, remaining_amount: 35 }),
+      ])
+
+      expect(result).toMatchObject({ confidence: 0.85, matchMethod: 'amount_date' })
+    })
+
     it('never offers a rate-less foreign invoice as a confident match', () => {
       // Description carries the supplier name and the bankgiro, and the date is
       // in-window: every amount-based pass would fire if the raw numbers were

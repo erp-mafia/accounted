@@ -583,7 +583,7 @@ export async function setRunEmployeeSalary(
   // and reporting failure for an applied change is worse than a briefly stale
   // display row (matches the pre-refactor route behavior).
   if (hasMonthly) {
-    const baseAmount = roundOre(monthly * (data.employment_degree / 100))
+    const baseAmount = degreeAdjustedMonthlySalary(monthly, data.employment_degree)
     await whileRunOpen(
       supabase
         .from('salary_line_items')

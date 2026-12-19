@@ -904,6 +904,33 @@ describe('setRunEmployeeSalary', () => {
     expect(mock.findCall('salary_line_items', 'update')?.[0]).toEqual({ amount: 36000 })
   })
 
+  it('shows the Grundlön at its degree on the decimals: 30 001 kr at 57,5 % is 17 250,58', async () => {
+    // 30 001 x 57,5 % is exactly 17 250,575 kr; the float share 0,575 gives
+    // 17 250,574999..., one öre less than the engine's base salary.
+    mock.enqueue({ data: { id: RUN_ID, status: 'draft', period_year: 2026, period_month: 3, corrects_run_id: 'run-paid' } })
+    mock.enqueue({
+      data: {
+        ...SRE_ROW,
+        hours_worked: null,
+        priced_hourly_rate: null,
+        priced_employment_degree: 57.5,
+        employee: { salary_type: 'monthly', employment_type: 'employee', employment_degree: 57.5 },
+      },
+    })
+    mock.enqueue({ data: null }) // sre update
+    mock.enqueue({ data: null }) // Grundlön line amount update
+
+    const result = await setRunEmployeeSalary(supabase, {
+      companyId: COMPANY_ID,
+      salaryRunId: RUN_ID,
+      employeeId: EMPLOYEE_ID,
+      monthlySalary: 30001,
+    })
+
+    expect(result).toMatchObject({ ok: true, data: { employment_degree: 57.5 } })
+    expect(mock.findCall('salary_line_items', 'update')?.[0]).toEqual({ amount: 17250.58 })
+  })
+
   it("refuses hours on a correction's payslip paid monthly, the employee paid by the hour since", async () => {
     mock.enqueue({ data: { id: RUN_ID, status: 'draft', period_year: 2026, period_month: 3, corrects_run_id: 'run-paid' } })
     mock.enqueue({ data: { ...SRE_ROW, hours_worked: null, employee: { salary_type: 'hourly', employment_type: 'employee' } } })
