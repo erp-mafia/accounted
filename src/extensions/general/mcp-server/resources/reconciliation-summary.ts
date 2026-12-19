@@ -1,6 +1,7 @@
 import type { McpResource } from './types'
 import { listReconciliationAccounts } from '@/lib/reconciliation/service'
 import { ISO_DATE_RE } from '@/lib/invariants'
+import { badArgument } from '@/lib/errors/refusal'
 
 /**
  * Accounted://reconciliation/summary
@@ -25,7 +26,7 @@ export const reconciliationSummaryResource: McpResource = {
     const dateFrom = query?.get('date_from') ?? undefined
     const dateTo = query?.get('date_to') ?? undefined
     if ((dateFrom && !ISO_DATE_RE.test(dateFrom)) || (dateTo && !ISO_DATE_RE.test(dateTo))) {
-      throw new Error('date_from / date_to must be YYYY-MM-DD')
+      throw badArgument(dateFrom && !ISO_DATE_RE.test(dateFrom) ? 'date_from' : 'date_to', 'date_from / date_to must be YYYY-MM-DD')
     }
     const accounts = await listReconciliationAccounts(supabase, companyId, {
       withStatus: true,

@@ -30,6 +30,7 @@ import {
   SEARCH_ONLY_WRITE_NOTE,
   type ToolCallableVia,
 } from './tool-reach'
+import { codedRefusal } from '@/lib/errors/refusal'
 
 export interface WorkflowLoadout {
   /** Stable snake_case workflow key (e.g. "categorize_month"). */
@@ -295,20 +296,23 @@ export function assertRecommendedLoadoutsValid(knownToolNames: ReadonlySet<strin
   const seenWorkflows = new Set<string>()
   for (const loadout of RECOMMENDED_WORKFLOW_LOADOUTS) {
     if (seenWorkflows.has(loadout.workflow)) {
-      throw new Error(
+      throw codedRefusal(
+        'INTERNAL_ERROR',
         `recommended_tools: duplicate workflow key "${loadout.workflow}" in RECOMMENDED_WORKFLOW_LOADOUTS.`
       )
     }
     seenWorkflows.add(loadout.workflow)
     if (!knownSkillSlugs.has(loadout.skill)) {
-      throw new Error(
+      throw codedRefusal(
+        'INTERNAL_ERROR',
         `recommended_tools: workflow "${loadout.workflow}" references unknown skill slug "${loadout.skill}". ` +
           'Update RECOMMENDED_WORKFLOW_LOADOUTS in recommended-tools.ts.'
       )
     }
     for (const toolName of loadout.tools) {
       if (!knownToolNames.has(toolName)) {
-        throw new Error(
+        throw codedRefusal(
+          'INTERNAL_ERROR',
           `recommended_tools: workflow "${loadout.workflow}" references unknown tool "${toolName}". ` +
             'Update RECOMMENDED_WORKFLOW_LOADOUTS in recommended-tools.ts when renaming or removing tools.'
         )

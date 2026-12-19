@@ -5,6 +5,7 @@ import { TOOL_SCOPE_MAP } from '@/lib/auth/scope-catalog'
 import { createLogger } from '@/lib/logger'
 import { dbError } from '@/lib/errors/db-error'
 import { resolveMcpCompanyContext } from './company-routing'
+import { codedRefusal } from '@/lib/errors/refusal'
 
 const log = createLogger('mcp-server/tasks')
 
@@ -114,9 +115,8 @@ export async function createMcpTask(
     })
     .select('*')
     .single()
-  if (error || !data) {
-    throw new Error(`Failed to create MCP task: ${error?.message ?? 'no row returned'}`)
-  }
+  if (error) throw dbError(error, 'Failed to create MCP task')
+  if (!data) throw codedRefusal('INTERNAL_ERROR', 'Failed to create MCP task: no row returned')
   return data as McpTaskRow
 }
 

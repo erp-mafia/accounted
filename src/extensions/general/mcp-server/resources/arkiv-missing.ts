@@ -2,6 +2,7 @@ import type { McpResource } from './types'
 import { isArkivBrainEnabled } from '@/lib/arkiv/flag'
 import { EXPECTATION_RULES } from '@/lib/arkiv/lint/checks'
 import { resolveInboxAddress } from '@/lib/documents/inbox-address'
+import { dbError } from '@/lib/errors/db-error'
 
 /**
  * Arkiv phase 9, the agent door. What the books say should exist in the
@@ -38,7 +39,7 @@ export const arkivMissingResource: McpResource = {
         .limit(50),
       resolveInboxAddress(supabase, companyId),
     ])
-    if (findings.error) throw new Error(`findings fetch failed: ${findings.error.message}`)
+    if (findings.error) throw dbError(findings.error, 'findings fetch failed')
     const rows = (findings.data ?? []) as ExpectedRow[]
     return {
       company: { record_ref: `company:${companyId}` },
