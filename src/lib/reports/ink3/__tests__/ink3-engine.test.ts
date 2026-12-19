@@ -326,6 +326,20 @@ describe('INK3 checks', () => {
     )
   })
 
+  it.each([
+    ['skulder', { '8742': 12_000 }],
+    ['kassa och bank', { '8730': 50_500 }],
+  ])('names nothing for class 9 when the user has put the balance sheet right with their own figure on %s', (_row, fieldOverrides) => {
+    const observation = { '9999': 500, '2440': -12_500 }
+    const r = run({
+      inputs: { ...NO_INPUTS, fieldOverrides },
+      closedRows: tb({ ...CLOSED, ...observation }),
+      preClosingRows: tb({ ...PRE_CLOSING, ...observation }),
+    })
+    expect(r.totals.totalEquityLiabilities).toBe(r.totals.totalAssets)
+    expect([...r.warnings, ...r.blockers].join(' ')).not.toMatch(/klass 9|inte i balans/)
+  })
+
   it('names nothing for class 9 accounts that net to zero', () => {
     const internal = { '9010': 300, '9090': -300 }
     const r = run({ closedRows: tb({ ...CLOSED, ...internal }), preClosingRows: tb({ ...PRE_CLOSING, ...internal }) })

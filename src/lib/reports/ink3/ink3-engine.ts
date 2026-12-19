@@ -260,11 +260,6 @@ export function computeInk3Underlag(input: Ink3EngineInput): Ink3EngineResult {
       `Konton utan ruta på INK3R enligt BAS kopplingstabell: ${unmapped.join(', ')}. Saldona finns inte med i underlaget; flytta dem till ett konto med ruta eller ange rutans belopp själv.`,
     )
   }
-  const class9 = class9Warning(input.closedRows)
-  if (class9) {
-    warnings.push(class9)
-    ink3rBlockers.push(class9)
-  }
 
   // Shared sign reclassification: a credit 1630 is a skatteskuld, a debit
   // 25xx or 26xx a fordran. Whole account rows move.
@@ -596,6 +591,12 @@ export function computeInk3Underlag(input: Ink3EngineInput): Ink3EngineResult {
     layout.equityLiabilityCodes.reduce((sum, code) => sum + rowWithOre(code), 0) + resultNotInEquity,
   )
   if (balanceWarning) {
+    // Only with the stop: a figure the user entered can have put right what class 9 holds.
+    const class9 = class9Warning(input.closedRows)
+    if (class9) {
+      warnings.push(class9)
+      ink3rBlockers.push(class9)
+    }
     warnings.push(balanceWarning)
     ink3rBlockers.push(balanceWarning)
   }
