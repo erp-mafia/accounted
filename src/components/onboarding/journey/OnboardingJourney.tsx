@@ -170,7 +170,7 @@ function logError(message: string, extra?: Record<string, unknown>) {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ message: `onboarding-journey: ${message}`, extra }),
-  }).catch(() => {})
+  }).catch(() => {}) // the line is already in the console; the report to /api/log is best effort
 }
 
 interface OnboardingJourneyProps {
@@ -331,7 +331,7 @@ export default function OnboardingJourney({
         const { data } = await res.json()
         setDupMatch(canonical ? existingCompanyMatch(canonical, data?.companies) : null)
       })
-      .catch(() => {})
+      .catch(() => {}) // no answer: no duplicate notice; the company is created as asked
   }, [])
 
   // A restored draft (Back/refresh) lands past the orgnr step without the

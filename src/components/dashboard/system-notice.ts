@@ -44,6 +44,7 @@ export function isSystemNoticeDismissed(
   try {
     return storage?.getItem(SYSTEM_NOTICE_STORAGE_KEY) === String(until)
   } catch {
+    // storage blocked: the notice shows again, which is harmless
     return false
   }
 }

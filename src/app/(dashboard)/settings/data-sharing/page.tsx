@@ -46,7 +46,7 @@ export default async function DataSharingSettingsPage() {
   const [{ supabase }, companyId] = await Promise.all([getDashboardAuthContext(), getDashboardCompanyId(), redirectInvoicerOffPage()])
   const [choices, agentQuestions] = companyId
     ? await Promise.all([
-        readCompanyDataChoices(supabase, companyId).catch(() => null),
+        readCompanyDataChoices(supabase, companyId).catch(() => null), // null renders the retry state, never a guessed switch
         readAgentQuestionsAnswer(supabase, companyId),
       ])
     : [null, null]

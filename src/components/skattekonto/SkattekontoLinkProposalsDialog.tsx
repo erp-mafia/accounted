@@ -102,7 +102,7 @@ export function SkattekontoLinkProposalsDialog({
   async function undo(ids: string[]) {
     let failed = 0
     for (const id of ids) {
-      const res = await fetch(`${BASE}/links/${id}`, { method: 'DELETE' }).catch(() => null)
+      const res = await fetch(`${BASE}/links/${id}`, { method: 'DELETE' }).catch(() => null) // null: counted as failed, and the toast below names the count
       if (!res?.ok) failed++
     }
     toast(

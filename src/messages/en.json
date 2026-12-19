@@ -13919,6 +13919,7 @@
     "mapping_intro": "Chooses the account and voucher series for the payment method, both when an order is booked and when it becomes a cash invoice. The account can always be changed before booking; nothing is booked automatically.",
     "mapping_saved": "Account mapping saved",
     "mapping_save_failed": "Could not save the account mapping",
+    "mapping_load_failed": "Could not load the account mapping.",
     "mapping_mode_aria": "Handling for {method}",
     "mapping_mode_unmapped": "Default (1686)",
     "mapping_mode_book": "Book to account",

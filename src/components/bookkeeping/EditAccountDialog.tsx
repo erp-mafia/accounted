@@ -148,7 +148,7 @@ export function EditAccountDialog({ open, onOpenChange, account, onSaved }: Edit
             ?.values.find((v) => v.code === code)?.id ?? null
         valueId = findValueId(dims)
         if (!valueId) {
-          const refreshed = await fetchDimensions().catch(() => null)
+          const refreshed = await fetchDimensions().catch(() => null) // null: the value is not found, and the toast below says so
           if (refreshed) {
             // Hand the fresh registry to the shared cache as well.
             void invalidateReferenceData('ref:dimensions')
@@ -206,7 +206,7 @@ export function EditAccountDialog({ open, onOpenChange, account, onSaved }: Edit
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ is_active: checked }),
-    }).catch(() => null)
+    }).catch(() => null) // null: the switch reverts and the toast below says so
     const json = await res?.json().catch(() => null)
     if (!res?.ok) {
       setRules((prev) =>
@@ -233,7 +233,7 @@ export function EditAccountDialog({ open, onOpenChange, account, onSaved }: Edit
     const ruleId = rule.account_dimension_rule_id
     const res = await fetch(`/api/dimensions/rules/${ruleId}`, {
       method: 'DELETE',
-    }).catch(() => null)
+    }).catch(() => null) // null: the toast below says the delete failed
     if (!res?.ok) {
       const json = await res?.json().catch(() => null)
       toast({

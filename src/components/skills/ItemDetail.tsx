@@ -152,6 +152,7 @@ function Detail({ companyId, companyName, segment, backHref }: { companyId: stri
       await catalog.mutate()
       return true
     } catch {
+      // false: ShareBox shows the failure
       return false
     }
   }
@@ -172,6 +173,7 @@ function Detail({ companyId, companyName, segment, backHref }: { companyId: stri
       router.push(`${catalogHref(backHref, item?.kind ?? 'rules')}${item?.kind === 'workflow' ? '?' : '&'}vy=egna`)
       return true
     } catch {
+      // false: DeleteOwn shows the failure
       return false
     }
   }
@@ -403,6 +405,7 @@ async function sendFeedback(payload: { slug: string; vote: boolean }): Promise<b
     const response = await fetch('/api/agents/community/feedback', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })
     return response.ok
   } catch {
+    // false: Vote undoes the vote on screen
     return false
   }
 }

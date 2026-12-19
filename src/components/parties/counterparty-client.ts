@@ -12,6 +12,7 @@ export async function fetchCounterpartyOpenItems(partyId: string): Promise<Count
     if (!res.ok) return null
     return ((await res.json()) as { data: CounterpartyOpenItems }).data
   } catch {
+    // null: the dossier leaves the open items out, as the comment above says
     return null
   }
 }

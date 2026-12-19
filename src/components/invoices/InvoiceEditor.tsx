@@ -521,7 +521,7 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
       .then((data) => {
         if (!cancelled && data?.connection?.status === 'active') setStripeConnected(true)
       })
-      .catch(() => {})
+      .catch(() => {}) // no status read: the automatic payment link toggle stays hidden, as without Stripe
     return () => {
       cancelled = true
     }
@@ -540,7 +540,7 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
       .then((payload: { data?: { deduction_personnummer_masked?: string | null } } | null) => {
         if (!cancelled) setStoredPersonnummerMasked(payload?.data?.deduction_personnummer_masked ?? null)
       })
-      .catch(() => {})
+      .catch(() => {}) // no mask read: the hint shows without the number, never the digits
     return () => {
       cancelled = true
     }
@@ -712,6 +712,7 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
             try {
               return new URL(v).protocol === 'https:'
             } catch {
+              // not a URL: refused like any link that is not https
               return false
             }
           },
@@ -3832,6 +3833,7 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
     try {
       return new URL(url).protocol === 'https:' ? url : null
     } catch {
+      // not a URL: no link is printed, and the form refuses it on save
       return null
     }
   })()

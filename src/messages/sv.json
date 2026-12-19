@@ -13919,6 +13919,7 @@
     "mapping_intro": "Väljer konto och verifikationsserie för betalsättet, både när en order bokförs och när den blir en kontantfaktura. Kontot kan alltid ändras innan bokföring; inget bokförs automatiskt.",
     "mapping_saved": "Kontomappning sparad",
     "mapping_save_failed": "Kunde inte spara kontomappningen",
+    "mapping_load_failed": "Kunde inte läsa kontomappningen.",
     "mapping_mode_aria": "Hantering för {method}",
     "mapping_mode_unmapped": "Standard (1686)",
     "mapping_mode_book": "Bokför mot konto",

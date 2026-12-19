@@ -181,7 +181,7 @@ export default function DeadlinesPage() {
     try {
       const response = await fetch('/api/tax-deadlines/generate', {
         method: 'POST',
-      }).catch(() => null)
+      }).catch(() => null) // null: the request never completed; the toast below says so
 
       // The request never reached the route (offline, connection reset), so
       // point at the connection rather than the data.
@@ -240,7 +240,7 @@ export default function DeadlinesPage() {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(data),
-    }).catch(() => null)
+    }).catch(() => null) // null: the request never completed; the toast below says so
 
     if (!response) {
       // The request never reached the route (offline, connection reset), so
@@ -284,7 +284,7 @@ export default function DeadlinesPage() {
         // The target state, not a toggle: clicking undo twice, or undoing a row
         // something else already un-ticked, must not re-complete the deadline.
         body: JSON.stringify({ is_completed: false }),
-      }).catch(() => null)
+      }).catch(() => null) // null: the request never completed; the toast below says so
 
       // null: the request never completed (offline, connection reset). Nothing
       // was undone, so point at the connection rather than the data.
@@ -328,7 +328,7 @@ export default function DeadlinesPage() {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ is_completed: newCompleted, ...(doneOn ? { done_on: doneOn } : {}) }),
-    }).catch(() => null)
+    }).catch(() => null) // null: the request never completed; the toast below says so
 
     if (!response) {
       toast({
@@ -379,7 +379,7 @@ export default function DeadlinesPage() {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(data),
-    }).catch(() => null)
+    }).catch(() => null) // null: the request never completed; the toast below says so
 
     if (!response) {
       toast({
@@ -411,7 +411,7 @@ export default function DeadlinesPage() {
   const handleDeadlineDelete = async (deadline: Deadline) => {
     const response = await fetch(`/api/deadlines/${deadline.id}`, {
       method: 'DELETE',
-    }).catch(() => null)
+    }).catch(() => null) // null: the request never completed; the toast below says so
 
     if (!response) {
       toast({

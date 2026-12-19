@@ -94,6 +94,7 @@ export function recallSignatoryPersonalNumber(token: string, connectionId: strin
     if (value) window.sessionStorage.removeItem(key)
     return value ? normalizePersonalNumber(value) : null
   } catch {
+    // storage blocked: the person types the number again if the bank asks
     return null
   }
 }

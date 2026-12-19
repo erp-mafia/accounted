@@ -479,6 +479,7 @@ export default async function DashboardLayout({
     try {
       return new URL(getBranding().appUrl).hostname
     } catch {
+      // an app URL that does not parse: the cockpit link is resolved without a canonical domain
       return ''
     }
   })()

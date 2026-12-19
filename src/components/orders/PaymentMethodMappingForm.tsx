@@ -66,6 +66,9 @@ export function PaymentMethodMappingForm({
   const [saved, setSaved] = useState<Record<string, WebshopPaymentMethodPolicy>>({})
   const [draft, setDraft] = useState<Record<string, DraftPolicy>>({})
   const [loading, setLoading] = useState(true)
+  // A failed read of the stored mapping is not "nothing mapped": no rows and
+  // no save until a read succeeds, so a save never overwrites what is stored.
+  const [loadFailed, setLoadFailed] = useState(false)
   const [saving, setSaving] = useState(false)
   const [derivedMethods, setDerivedMethods] = useState<
     Array<{ method: string; title: string | null }>
@@ -82,7 +85,7 @@ export function PaymentMethodMappingForm({
         if (cancelled) return
         setDerivedMethods(paymentMethodsSeen(json.data ?? []))
       })
-      .catch(() => undefined)
+      .catch(() => undefined) // no methods seen: the form lists none, so nothing is saved over
     return () => {
       cancelled = true
     }
@@ -93,14 +96,16 @@ export function PaymentMethodMappingForm({
     fetch(
       `/api/webshop-orders/settings?platform=${platform}&store_scope=${encodeURIComponent(storeScope)}`,
     )
-      .then((r) => (r.ok ? r.json() : { data: [] }))
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`mapping read failed: ${r.status}`))))
       .then((json: { data: WebshopStoreSettings[] }) => {
         if (cancelled) return
         const map = json.data[0]?.payment_method_account_map ?? {}
         setSaved(map)
         setDraft(map as Record<string, DraftPolicy>)
       })
-      .catch(() => undefined)
+      .catch(() => {
+        if (!cancelled) setLoadFailed(true)
+      })
       .finally(() => {
         if (!cancelled) setLoading(false)
       })
@@ -186,6 +191,14 @@ export function PaymentMethodMappingForm({
   }
 
   if (loading || rows.length === 0) return null
+
+  if (loadFailed) {
+    return (
+      <SettingsGroup label={t('mapping_title')}>
+        <p className="px-1 py-3 text-sm text-destructive" role="alert">{t('mapping_load_failed')}</p>
+      </SettingsGroup>
+    )
+  }
 
   return (
     <SettingsGroup label={t('mapping_title')}>

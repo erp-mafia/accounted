@@ -123,7 +123,7 @@ export function useCollectionsAvailability(): CollectionsAvailability | null {
       .then((body: { data?: CollectionsAvailability } | null) => {
         if (active && body?.data) setAvailability(body.data)
       })
-      .catch(() => {})
+      .catch(() => {}) // no availability: the entry points stay hidden, as before the read lands
     return () => {
       active = false
     }

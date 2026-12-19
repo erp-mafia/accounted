@@ -24,7 +24,7 @@ export default async function AnpassaSettingsPage({ searchParams }: { searchPara
   const capabilities = companyId
     ? await loadCompanyCapabilities(supabase, companyId, {
         loadObligations: (ids) => getDashboardOpenObligations(ids.join(',')),
-      }).catch(() => null)
+      }).catch(() => null) // null renders the settings load error with a retry
     : null
   if (!capabilities) return <AnpassaSettingsContent profileNameSv="" profileName="" packages={null} />
 

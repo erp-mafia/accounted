@@ -123,6 +123,7 @@ export async function runReceiptHunt({
     }
     return { kind: 'finished', fetched, proposed, remaining }
   } catch {
+    // kind failed: the caller shows the run as failed
     return { kind: 'failed', fetched, proposed }
   }
 }

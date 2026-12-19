@@ -120,6 +120,8 @@ function Detail({ companyId, companyName, agentId, backHref }: { companyId: stri
   const [editing, setEditing] = useState(false)
   // The failed-save notice shows the first time the knowledge opens, not every time after.
   const [knowledgeNotice, setKnowledgeNotice] = useState(knowledgeFailed)
+  // A draft flow that could not be added says so under its button.
+  const [addFailed, setAddFailed] = useState(false)
 
   // An own flow lives in the catalog: a catalog that could not be read says
   // so, with a retry, instead of a page with no name and no steps.
@@ -193,6 +195,7 @@ function Detail({ companyId, companyName, agentId, backHref }: { companyId: stri
       }, { optimisticData: optimistic, rollbackOnError: true, populateCache: false, revalidate: true })
       return true
     } catch {
+      // false: the optimistic change rolls back, so the list shows it unsaved
       return false
     }
   }
@@ -204,6 +207,7 @@ function Detail({ companyId, companyName, agentId, backHref }: { companyId: stri
       await catalog.mutate()
       return true
     } catch {
+      // false: every caller shows the failure
       return false
     }
   }
@@ -216,6 +220,7 @@ function Detail({ companyId, companyName, agentId, backHref }: { companyId: stri
       router.push(backHref)
       return true
     } catch {
+      // false: DeleteOwn shows the failure
       return false
     }
   }
@@ -291,7 +296,7 @@ function Detail({ companyId, companyName, agentId, backHref }: { companyId: stri
               </Field>
 
               {own?.draft && (
-                <div><Button disabled={!canWrite} onClick={() => { trackInstructions('instructions_draft_added', { kind: 'workflow' }); void patchOwn({ action: 'add' }) }}><PlusIcon className="h-4 w-4" aria-hidden />{t('add_draft_workflow')}</Button></div>
+                <div><Button disabled={!canWrite} onClick={() => { trackInstructions('instructions_draft_added', { kind: 'workflow' }); setAddFailed(false); void patchOwn({ action: 'add' }).then((ok) => setAddFailed(!ok)) }}><PlusIcon className="h-4 w-4" aria-hidden />{t('add_draft_workflow')}</Button>{addFailed && <span role="alert" className={styles.arowAlert}>{t('save_failed')}</span>}</div>
               )}
 
               <div className={styles.rows}>

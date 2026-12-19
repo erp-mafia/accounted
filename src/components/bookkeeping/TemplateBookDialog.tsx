@@ -271,7 +271,7 @@ export default function TemplateBookDialog({ open, onOpenChange, onCreated }: Pr
       if (selected.kind === 'library') {
         void fetch(`/api/settings/booking-templates/${selected.raw.id}/touch`, {
           method: 'POST',
-        }).catch(() => {})
+        }).catch(() => {}) // ordering only: the booking already landed
       }
       if (!asDraft && result.no_document_required === false) {
         // Posted, but "Inget underlag krävs" did not stick: the verifikat

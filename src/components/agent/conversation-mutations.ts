@@ -59,6 +59,7 @@ export async function patchConversation(
     })
     return res.ok
   } catch {
+    // false: every caller shows a failed change
     return false
   }
 }

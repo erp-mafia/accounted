@@ -108,6 +108,7 @@ async function lookupRegisteredNames(list: PaymentOrder[]): Promise<Map<string, 
         })
         return [o.id, result] as const
       } catch {
+        // no lookup: the order is shown without a registered name
         return null
       }
     }),

@@ -101,6 +101,7 @@ export default function AttachmentPreviewSheet({
               ? { ...doc, download_url: detail.download_url as string }
               : doc
           } catch {
+            // no signed link: the document shows through the inline proxy, without "open in new tab"
             return doc
           }
         })
@@ -148,6 +149,7 @@ export default function AttachmentPreviewSheet({
             const state: IntegrityState = data?.valid === false ? 'invalid' : 'valid'
             return [doc.id, state, true] as const
           } catch {
+            // 'error', as for a non-2xx: the sheet says the check could not complete
             return [doc.id, 'error' as const, false] as const
           }
         })
