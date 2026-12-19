@@ -45,6 +45,21 @@ export const PUBLIC_SECURITY_HEADERS: Record<string, string> = {
 export const WRAPPED_RESPONSE_HEADERS: Record<string, string> = {
   ...PUBLIC_SECURITY_HEADERS,
   'X-Robots-Tag': 'noai, noimageai',
+  // An authenticated answer carries a company's books. Without a header of
+  // its own the host answers `public, max-age=0, must-revalidate`, which lets
+  // a client's HTTP cache (iOS URLCache, for one) write it to disk. A route
+  // that sets its own Cache-Control keeps it.
+  'Cache-Control': 'no-store',
+}
+
+/**
+ * For a response that carries a credential: RFC 6749 section 5.1 requires
+ * `Cache-Control: no-store` and `Pragma: no-cache` on every response holding
+ * a token, so neither a client, a proxy nor a CDN keeps it.
+ */
+export const CREDENTIAL_NO_STORE_HEADERS: Record<string, string> = {
+  'Cache-Control': 'no-store',
+  Pragma: 'no-cache',
 }
 
 /**
