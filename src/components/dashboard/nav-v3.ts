@@ -43,6 +43,7 @@ import {
   QueueListIcon,
   ReceiptRefundIcon,
   RectangleGroupIcon,
+  ShieldCheckIcon,
   ShoppingBagIcon,
   ShoppingCartIcon,
   SparklesIcon,
@@ -515,6 +516,8 @@ export const NAV_V3_AREAS: NavV3Area[] = [
         items: [
           { href: '/byra', module: 'byra', labelKey: 'home', icon: HomeIcon },
           { href: '/clients', module: 'byra', labelKey: 'clients', icon: FolderOpenIcon },
+          { href: '/byra/activity', module: 'byra', labelKey: 'byra_activity', icon: QueueListIcon },
+          { href: '/byra/access', module: 'byra', labelKey: 'byra_access', icon: ShieldCheckIcon, byraManagersOnly: true },
           { href: '/byra/tasks', module: 'byra', labelKey: 'tasks', icon: ClipboardDocumentCheckIcon },
           { href: '/byra/automations', module: 'byra', labelKey: 'automations', icon: BoltIcon },
           { href: '/byra/kpi', module: 'byra', labelKey: 'kpi', icon: ArrowTrendingUpIcon },

@@ -242,7 +242,7 @@ export default function DashboardNav({ navGate, isSandbox = false, extensionNavI
     : null
   // Byrå-scope surfaces, not company surfaces: they must stay reachable even
   // when the active company is unresolved.
-  const ALWAYS_ENABLED = new Set(['/settings', '/clients', '/byra', '/byra/tasks', '/byra/automations', '/byra/kpi'])
+  const ALWAYS_ENABLED = new Set(['/settings', '/clients', '/byra', '/byra/activity', '/byra/access', '/byra/tasks', '/byra/automations', '/byra/kpi'])
   const isItemEnabled = (href: string) => {
     // The back-to-clients link may be absolute (cross-host cockpit); judge
     // it by its path so it stays as reachable as the relative form.
@@ -323,6 +323,7 @@ export default function DashboardNav({ navGate, isSandbox = false, extensionNavI
     capabilities,
     hiddenNavHrefs,
     role,
+    byraRole: byraTeam?.role ?? null,
   }
   const passesGates = (item: NavGateFlags) => passesNavGates(item, gateContext)
 

@@ -39,6 +39,8 @@ exports[`every dashboard route belongs to an area > places each route as the cov
   "/bookkeeping/year-end/periodisering": "ledger > /bookkeeping/year-end",
   "/budget": "reports > /budget",
   "/byra": "byra > /byra",
+  "/byra/access": "byra > /byra/access",
+  "/byra/activity": "byra > /byra/activity",
   "/byra/automations": "byra > /byra/automations",
   "/byra/kpi": "byra > /byra/kpi",
   "/byra/tasks": "byra > /byra/tasks",
