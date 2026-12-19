@@ -29,7 +29,7 @@ import {
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { useFormat } from '@/lib/hooks/use-format'
 import { formatDate } from '@/lib/utils'
-import { ChoiceTrack, CompanyRow, KycRow, OwnersRow, RowAction } from './ClientKycRows'
+import { BooksRow, ChoiceTrack, CompanyRow, KycRow, OwnersRow, RowAction } from './ClientKycRows'
 
 const CELL_BUTTON_CLASS =
   '-mx-1 flex items-center gap-2 whitespace-nowrap rounded-sm px-1 text-left transition-colors duration-150 hover:bg-secondary/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2'
@@ -279,9 +279,10 @@ export function ClientKycDrawer({ target, onOpenChange, onSaved, readOnlyNote, a
   const current = view?.records[0] ?? null
   const facts = view?.register_check?.facts ?? null
   const answeredBy = view?.client_answer?.pep === false ? view.client_answer.name : null
+  const books = view && view.books !== 'none' ? view.books : null
   const writtenReason = useMemo(
-    () => reasonSentences({ facts, pep: form.pep, answeredBy }).map((s) => t(s.key, 'values' in s ? s.values : undefined)).join(' '),
-    [facts, form.pep, answeredBy, t],
+    () => reasonSentences({ facts, pep: form.pep, answeredBy, books }).map((s) => t(s.key, 'values' in s ? s.values : undefined)).join(' '),
+    [facts, form.pep, answeredBy, books, t],
   )
   const reason = form.risk_reason ?? writtenReason
   const complete = factsComplete(form) && form.risk_level !== '' && reason.trim() !== ''
@@ -461,7 +462,8 @@ function KycAssessment({ view, form, onChange, reason, registerRead, onReadRegis
   const toggle = (row: keyof typeof editing) => setEditing((e) => ({ ...e, [row]: !e[row] }))
   const change = { open: t('kyc_change'), close: t('kyc_change_done') }
   const facts = view.register_check?.facts ?? null
-  const attention = drawsAttention({ facts, pep: form.pep })
+  const books = view.books === 'none' ? null : view.books
+  const attention = drawsAttention({ facts, pep: form.pep, books })
   const hint = !factsComplete(form)
     ? t('kyc_hint_fill')
     : form.risk_level === 'high' && form.risk_reason === null
@@ -469,7 +471,7 @@ function KycAssessment({ view, form, onChange, reason, registerRead, onReadRegis
       : attention
         ? t(`kyc_hint_${attention}`)
         : facts
-          ? t('kyc_hint_nothing')
+          ? t(books ? 'kyc_hint_nothing_books' : 'kyc_hint_nothing')
           : t('kyc_hint_unread')
 
   return (
@@ -547,6 +549,7 @@ function KycAssessment({ view, form, onChange, reason, registerRead, onReadRegis
           )}
         </KycRow>
         {facts && <CompanyRow facts={facts} />}
+        {view.books && <BooksRow books={view.books} />}
         <KycRow
           label={t('kyc_row_assignment')}
           value={editing.purpose ? undefined : form.purpose}
