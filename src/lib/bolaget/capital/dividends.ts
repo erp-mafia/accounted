@@ -1474,13 +1474,18 @@ type PaidWith<D> = Array<{ dividend: D; payouts: LedgerPayout[] }>
  * The matching payoutsAwaitingRecipients describes, for the payouts between
  * two days: those no dividend in the register pays (read from the earliest
  * decision day on, a decision undone by hand dropped), the payouts each
- * dividend is paid with, and the rest of those undone line for line
- * (ledgerDividendPayouts, `undoneBy` and `undone` with it). A payout undone
- * pays nothing, but a transfer of several that came back leaves the others
- * short of the dividend: when nothing else before the next decision adds up to
- * it, they are matched with that one. Payouts undone alone do not pay a
- * dividend only decided: they may be all that says another one is missing. One
- * matching for KU31, K10 and the payout step.
+ * dividend is paid with, the rest of those undone line for line
+ * (ledgerDividendPayouts, `undoneBy` and `undone` with it), and the dividends
+ * still `open`: those with payouts to look at since their decision that do not
+ * add up to what is unpaid of them. A payout undone pays nothing, but a
+ * transfer of several that came back leaves the others short of the dividend:
+ * when nothing else before the next decision adds up to it, they are matched
+ * with that one, and the dividend is open for what came back, the payout it
+ * names included. Payouts undone alone do not pay a dividend only decided: they
+ * may be all that says another one is missing. A payout one of these dividends
+ * names is never matched, so a link can be tried before it is saved
+ * (voucherThatSettles). One matching for KU31, K10, the payout step and the
+ * "who received" step.
  */
 async function matchLedgerPayouts<D extends MatchedDividend>(
   supabase: SupabaseClient,
@@ -1489,16 +1494,18 @@ async function matchLedgerPayouts<D extends MatchedDividend>(
   to: string,
   dividends: ReadonlyArray<D>,
   undoneBy = to,
-): Promise<{ left: LedgerPayout[]; paying: PaidWith<D>; annulled: LedgerPayout[]; undone: LiabilityDays['undone'] }> {
+): Promise<{ left: LedgerPayout[]; paying: PaidWith<D>; open: Array<{ dividend: D; unpaid: number }>; annulled: LedgerPayout[]; undone: LiabilityDays['undone'] }> {
   // A record from the ledger names its own payout and no other.
   const register = dividends.filter((d) => d.status !== 'cancelled' && d.origin !== 'ledger' && d.decided_on <= to)
   const since = register.reduce((earliest, d) => (d.decided_on < earliest ? d.decided_on : earliest), from)
   const [{ unlinked, annulled, undone }, fromEquity] = await Promise.all([ledgerDividendPayouts(supabase, companyId, since, to, undoneBy), unlinkedEquityPayouts(supabase, companyId, since, to)])
-  if (![...unlinked, ...annulled, ...fromEquity].some((p) => p.entry_date >= from)) return { left: [], paying: [], annulled: [], undone }
+  if (![...unlinked, ...annulled, ...fromEquity].some((p) => p.entry_date >= from)) return { left: [], paying: [], open: [], annulled: [], undone }
   const takenBack = await equityOnlyEntries(supabase, companyId, unlinked.map((p) => p.journal_entry_id))
-  let left = [...unlinked.filter((p) => !takenBack.has(p.journal_entry_id)), ...fromEquity].sort((a, b) => a.entry_date.localeCompare(b.entry_date))
-  let cameBack = annulled
+  const linked = new Set(register.map((d) => d.payout_entry_id))
+  let left = [...unlinked.filter((p) => !takenBack.has(p.journal_entry_id) && !linked.has(p.journal_entry_id)), ...fromEquity].sort((a, b) => a.entry_date.localeCompare(b.entry_date))
+  let cameBack = annulled.filter((p) => !linked.has(p.journal_entry_id))
   const paying: PaidWith<D> = []
+  const open: Array<{ dividend: D; unpaid: number }> = []
   let decisionDays: string[] | null = null
   for (const d of register) {
     const candidates = left.filter((p) => p.entry_date >= d.decided_on && p.account === DIVIDEND_LIABILITY_ACCOUNT)
@@ -1507,19 +1514,30 @@ async function matchLedgerPayouts<D extends MatchedDividend>(
     if (withCameBack.length === 0) continue
     const own = d.payout_entry_id ? await payoutEntry(supabase, companyId, d.payout_entry_id) : null
     const unpaid = roundOre(Number(d.total_amount) - (own?.debit ?? 0))
-    if (unpaid <= 0) continue
+    // Paid with a transfer that came back since: that much is unpaid as well.
+    const ownBack = own && undone.has(d.payout_entry_id!) ? own.debit : 0
+    if (unpaid <= 0) {
+      if (ownBack > 0) open.push({ dividend: d, unpaid: ownBack })
+      continue
+    }
     decisionDays ??= await liabilityCreditDays(supabase, companyId, since, to, undone)
     const next = decisionDays.find((day) => day > d.decided_on)
     const beforeNext = (payouts: LedgerPayout[]) => (next === undefined ? payouts : payouts.filter((p) => p.entry_date < next))
     const matched = [beforeNext(candidates), beforeNext(withCameBack), candidates, withCameBack]
       .map((payouts) => payoutsPaying(payouts, unpaid))
       .find((ids) => ids.size > 0 && (d.status !== 'decided' || candidates.some((p) => ids.has(p.journal_entry_id))))
-    if (!matched) continue
-    paying.push({ dividend: d, payouts: withCameBack.filter((p) => matched.has(p.journal_entry_id)) })
+    if (!matched) {
+      open.push({ dividend: d, unpaid: sumOre([unpaid, ownBack]) })
+      continue
+    }
+    const payouts = withCameBack.filter((p) => matched.has(p.journal_entry_id))
+    paying.push({ dividend: d, payouts })
+    const returned = sumOre([ownBack, ...payouts.filter((p) => undone.has(p.journal_entry_id)).map((p) => p.amount)])
+    if (returned > 0) open.push({ dividend: d, unpaid: returned })
     left = left.filter((p) => !matched.has(p.journal_entry_id))
     cameBack = cameBack.filter((p) => !matched.has(p.journal_entry_id))
   }
-  return { left, paying, annulled: cameBack, undone }
+  return { left, paying, open, annulled: cameBack, undone }
 }
 
 /**
@@ -1740,10 +1758,12 @@ export function unbookedDividendsSv(year: number, count: number): { which: strin
   }
 }
 
+const krSv = (amount: number) => `${new Intl.NumberFormat('sv-SE', { maximumFractionDigits: 2 }).format(amount).replace(/\u00a0/g, ' ')} kr`
+
 /** What KU31 and K10 say about such payouts, each by its verifikat. `joins` is what recording the recipients takes it into. */
 export function equityPayoutsSv(year: number, payouts: readonly LedgerPayout[], joins: string): string {
   const list = payouts
-    .map((p) => `${p.voucher} ${p.entry_date} (${new Intl.NumberFormat('sv-SE', { maximumFractionDigits: 2 }).format(p.amount).replace(/\u00a0/g, ' ')} kr från ${p.account})`)
+    .map((p) => `${p.voucher} ${p.entry_date} (${krSv(p.amount)} från ${p.account})`)
     .join(', ')
   return `${payouts.length === 1 ? 'Ett verifikat' : `${payouts.length} verifikat`} under ${year} minskar eget kapital mot en tillgång utan att någon mottagare finns i utdelningsregistret: ${list}. Är det en utdelning som inte redan finns i registret, ange vem som fick den under Bolaget, Kapital, så kommer den med i ${joins}.`
 }
@@ -1897,6 +1917,84 @@ async function sameYearDividends(ctx: OperationContext, paidOn: string): Promise
 }
 
 /**
+ * What the preview of a 2898 payout says when it may be part of a dividend
+ * already in the register: one decided by then that the payouts up to the end
+ * of the year, matched as KU31 matches them, do not add up to (one transfer in
+ * December and the rest in January, say). Amounts cannot tell whose the money
+ * is, only the person can, and recorded here too it is in KU31 and K10 twice.
+ * One payout can pay several dividends, so when none has room for it alone,
+ * those that have it together are named. A krona is allowed for rounding. One
+ * that came back after the end of the year stands in KU31 of that year beside
+ * what was sent instead, so every dividend it can have been a part of is named.
+ */
+async function registeredDividendsItMayPay(ctx: OperationContext, payout: { id: string; entry_date: string; debit: number }): Promise<string[]> {
+  const year = payout.entry_date.slice(0, 4)
+  const dividends = await loadDividends(ctx.supabase, ctx.companyId)
+  const inRegister = dividends.filter((d) => d.status !== 'cancelled' && d.origin !== 'ledger' && d.decided_on <= payout.entry_date)
+  if (inRegister.length === 0) return []
+  const { open, undone } = await matchLedgerPayouts(ctx.supabase, ctx.companyId, `${year}-01-01`, `${year}-12-31`, dividends)
+  const cameBackLater = async () =>
+    !undone.has(payout.id) && (await ledgerDividendPayouts(ctx.supabase, ctx.companyId, `${year}-01-01`, todayIsoStockholm())).undone.has(payout.id)
+  const since = open.filter((o) => inRegister.includes(o.dividend))
+  const fits = (unpaid: number) => roundOre(payout.debit - unpaid) < 1
+  const alone = since.filter((o) => fits(o.unpaid))
+  let named = (alone.length > 0 ? alone : fits(sumOre(since.map((o) => o.unpaid))) ? since : []).map((o) => o.dividend)
+  if (named.length === 0 && (await cameBackLater())) named = inRegister.filter((d) => fits(d.total_amount))
+  if (named.length === 0) return []
+  const voucher = named.length === 1 ? await voucherThatSettles(ctx, named[0]!, payout, dividends) : null
+  return [
+    `Under Kapital finns redan ${named.length === 1 ? 'en utdelning' : `${named.length} utdelningar`} som utbetalningen kan höra till: ${named.map((d) => `${krSv(d.total_amount)} beslutad ${d.decided_on}`).join(', ')}. Gör den det, ange inte mottagarna här: då kommer pengarna med två gånger i KU31 och K10.${voucher ? ` Koppla i stället verifikat ${voucher} till den utdelningen under Markera utbetald.` : ''}`,
+  ]
+}
+
+/**
+ * The voucher, with its day, that linked to this booked dividend in its payout
+ * step has KU31 count every payout of it as the dividend's: one of those the
+ * matching to today gives the dividend (what the step offers,
+ * dividendPayoutCandidates). KU31 reads to the end of the year, so it is the
+ * only one on its side of New Year. The link is tried on KU31 and K10 first,
+ * for every year from its decision to today: an unrelated payout of
+ * just the rest can take the place of the dividend's own. One that came back is
+ * never named: the step does not offer it. Null when every link would leave one
+ * of them waiting, or have KU31 or K10 ask about a payout it did not.
+ */
+async function voucherThatSettles(
+  ctx: OperationContext,
+  dividend: DividendRow,
+  payout: { id: string; entry_date: string },
+  dividends: readonly DividendRow[],
+): Promise<string | null> {
+  if (dividend.status !== 'booked') return null
+  const today = todayIsoStockholm()
+  const { paying, undone } = await matchLedgerPayouts(ctx.supabase, ctx.companyId, payout.entry_date, today, dividends)
+  const payouts = (paying.find((m) => m.dividend.id === dividend.id)?.payouts ?? []).filter((p) => !undone.has(p.journal_entry_id))
+  if (!payouts.some((p) => p.journal_entry_id === payout.id)) return null
+  const inYear = payouts.filter((p) => p.entry_date.slice(0, 4) <= payout.entry_date.slice(0, 4))
+  const later = payouts.filter((p) => !inYear.includes(p))
+  const links = [inYear, later].filter((side) => side.length === 1).map((side) => side[0]!)
+  if (links.length === 0) return null
+  const own = new Set(payouts.map((p) => p.journal_entry_id))
+  const decidedIn = Number(dividend.decided_on.slice(0, 4))
+  const years = Array.from({ length: Number(today.slice(0, 4)) - decidedIn + 1 }, (_, i) => decidedIn + i)
+  const waiting = (register: readonly DividendRow[]) =>
+    Promise.all(
+      years.map(async (year) => {
+        const [ku31, k10] = await Promise.all([payoutsAwaitingRecipients(ctx.supabase, ctx.companyId, year, register), payoutsNotCountedAsReceived(ctx.supabase, ctx.companyId, year, register)])
+        return { ku31: ku31.map((p) => p.journal_entry_id), k10: k10.map((p) => p.journal_entry_id) }
+      }),
+    )
+  const before = await waiting(dividends)
+  for (const link of links) {
+    const after = await waiting(dividends.map((d) => (d.id === dividend.id ? { ...d, status: 'paid' as const, payout_entry_id: link.journal_entry_id } : d)))
+    const settled = after.every(
+      ({ ku31, k10 }, i) => ku31.every((id) => !own.has(id) && before[i]!.ku31.includes(id)) && k10.every((id) => id === link.journal_entry_id || before[i]!.k10.includes(id)),
+    )
+    if (settled) return `${link.voucher} (${link.entry_date})`
+  }
+  return null
+}
+
+/**
  * Record who received a dividend the ledger already holds: the recipients
  * and their amounts are entered by hand (names here; personnummer in the
  * app's person form). Nothing is booked: the decision and the payout are
@@ -1952,7 +2050,10 @@ export async function recordLedgerDividend(
         payout_entry_id: input.payout_entry_id,
         total_amount: total,
         recipients: input.recipients.map((r) => ({ party_id: r.party_id ?? null, name: r.name ?? null, amount: roundOre(r.amount) })),
-        warnings: payout.account === DIVIDEND_LIABILITY_ACCOUNT ? [] : await sameYearDividends(ctx, input.paid_on),
+        warnings:
+          payout.account === DIVIDEND_LIABILITY_ACCOUNT
+            ? await registeredDividendsItMayPay(ctx, { id: input.payout_entry_id, entry_date: payout.entry_date, debit })
+            : await sameYearDividends(ctx, input.paid_on),
       },
     }
   }

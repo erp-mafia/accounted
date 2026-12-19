@@ -25552,7 +25552,7 @@
     "party_new": "Ny person",
     "party_name": "Namn",
     "ledger_title": "Vem fick utdelningen",
-    "ledger_intro": "Utbetalningar under {year} som ännu inte har mottagare, på 2898 eller direkt från eget kapital (2091, 2098). Ange vem som fick utdelningen och hur mycket, så kan KU31 lämnas. En utdelning som betalades i flera verifikat anges för vart och ett.",
+    "ledger_intro": "Utbetalningar under {year} som ännu inte har mottagare, på 2898 eller direkt från eget kapital (2091, 2098). Ange vem som fick utdelningen och hur mycket, så kan KU31 lämnas. En utdelning som betalades i flera verifikat anges för vart och ett. Ange inte en utdelning som är registrerad med Ny utdelning: då räknas den två gånger.",
     "ledger_none": "Det finns inga utbetalningar utan mottagare det året.",
     "ledger_from_account": "direkt från {account}",
     "field_payout": "Utbetalning i bokföringen",
