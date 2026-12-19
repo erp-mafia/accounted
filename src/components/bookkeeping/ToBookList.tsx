@@ -9,6 +9,7 @@ import { PageHeader } from '@/components/ui/page-header'
 import { HelpPopover } from '@/components/ui/help-popover'
 import { SegmentedControl } from '@/components/ui/segmented-control'
 import { Badge } from '@/components/ui/badge'
+import { pressRowLink } from '@/components/ui/row-press'
 import { AttnLine } from '@/components/ui/attn-line'
 import { EmptyState, LoadError } from '@/components/ui/empty-state'
 import { TableSkeleton } from '@/components/ui/table-skeleton'
@@ -246,18 +247,19 @@ export function ToBookList({ inkorgV2Enabled }: { inkorgV2Enabled: boolean }) {
             </thead>
             <tbody className="stagger-enter">
               {shown.map((row) => (
-                <tr key={row.key} className="group relative hover:bg-secondary/35">
+                <tr key={row.key} className="group cursor-pointer hover:bg-secondary/35" onClick={pressRowLink}>
                   <td className={cn(TD_CLASS, 'date-figures whitespace-nowrap text-muted-foreground')}>
                     {row.date ? formatDate(row.date) : ''}
                   </td>
                   <td className={cn(TD_CLASS, 'max-w-0')}>
                     <div className="flex min-w-0 items-center gap-2">
-                      {/* The whole row is the way in: the name carries it, stretched over the row. */}
+                      {/* The whole row is the way in: a press anywhere on it presses the name (pressRowLink). */}
                       {row.kind === 'skattekonto' || toBookRowDoor(row) === 'match_voucher' ? (
                         <button
                           type="button"
                           onClick={() => (row.kind === 'skattekonto' ? openSkattekonto(row.skattekontoId) : openMatcher(row))}
-                          className="min-w-0 truncate text-left text-strong after:absolute after:inset-0"
+                          className="min-w-0 truncate text-left text-strong"
+                          data-row-link=""
                           data-ph-mask=""
                         >
                           {row.name || t('unnamed')}
@@ -265,7 +267,8 @@ export function ToBookList({ inkorgV2Enabled }: { inkorgV2Enabled: boolean }) {
                       ) : (
                         <Link
                           href={hrefOf(row)}
-                          className="min-w-0 truncate text-strong after:absolute after:inset-0"
+                          className="min-w-0 truncate text-strong"
+                          data-row-link=""
                           data-ph-mask=""
                         >
                           {row.name || t('unnamed')}
