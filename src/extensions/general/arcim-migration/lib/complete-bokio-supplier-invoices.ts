@@ -270,7 +270,11 @@ export async function completeBokioSupplierInvoices(options: CompleteBokioOption
     summary.partial = true; return summary
   } finally {
     if (claimed) await withExecutionDeadline(Date.now() + 3000, 'bokio-release', () =>
-      queryInExecutionBudget(supabase.rpc('claim_bokio_supplier_completion', { ...claimArgs, p_release: true }))).catch(() => {})
+      queryInExecutionBudget(supabase.rpc('claim_bokio_supplier_completion', { ...claimArgs, p_release: true }))).catch((error: unknown) => {
+      // After the writes: logged, never thrown. An unreleased claim runs out
+      // on its own and the next run takes the company then.
+      createLogger('bokio-supplier-completion').warn('completion claim not released', { companyId, error: error instanceof Error ? error.message : String(error) })
+    })
   }
 }
 

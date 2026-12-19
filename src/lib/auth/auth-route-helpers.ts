@@ -181,6 +181,8 @@ export function accessTokenAal(accessToken: string | null | undefined): string |
     const claims = JSON.parse(json) as { aal?: unknown }
     return typeof claims.aal === 'string' ? claims.aal : null
   } catch {
+    // Not a token GoTrue issues: no aal, so stepUpOwed answers that a step-up
+    // is owed (fails closed) and the next request's gate verifies anyway.
     return null
   }
 }

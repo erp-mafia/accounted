@@ -86,7 +86,7 @@ export async function generateARReconciliation(
     // degrades to "no explanation offered" (the helper returns false on
     // failure), which leaves the red badge standing unqualified rather than
     // excused.
-    hasPreRegisterArInPeriod(supabase, companyId, periodId).catch(() => false),
+    hasPreRegisterArInPeriod(supabase, companyId, periodId).catch(() => false), // no excuse offered: the difference stands
   ])
 
   const difference = roundOre(ledger.total_outstanding - account1510Balance)

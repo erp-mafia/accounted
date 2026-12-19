@@ -168,6 +168,8 @@ export function billoPartnerCustomerId(token: string): string | null {
     const id = claims.partner_customer_id
     return typeof id === 'string' && id.trim() ? id.trim() : null
   } catch {
+    // A token that does not decode names no partner customer, and the
+    // caller then refuses with an auth error (partnerCustomerId).
     return null
   }
 }

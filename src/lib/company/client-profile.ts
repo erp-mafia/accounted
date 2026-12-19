@@ -64,6 +64,8 @@ export async function readClientProfileChoice(
     const suggested = isProfileId(company.suggested_profile_id) ? company.suggested_profile_id : null
     return { current, preselected: current ?? suggested ?? STANDARD_PROFILE_ID }
   } catch {
+    // Null on any failed read, as the docstring says: the invite then offers
+    // no byrå profile choice, and nothing is stored from it.
     return null
   }
 }
@@ -115,6 +117,8 @@ export async function readPreparedProfile(
     if (!(await isByraMemberOf(serviceClient, company.team_id, invitedBy))) return null
     return { id: profile.id, name: profile.name, name_sv: profile.nameSv }
   } catch {
+    // Null on any failed read, as the docstring says, so the invite page
+    // never says "your byrå" about anyone it could not check.
     return null
   }
 }

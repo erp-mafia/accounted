@@ -85,6 +85,7 @@ export async function fetchAccountDisplayName(stripeAccountId: string): Promise<
       null
     )
   } catch {
+    // Never throws, as the docstring says: the panel shows no name.
     return null
   }
 }

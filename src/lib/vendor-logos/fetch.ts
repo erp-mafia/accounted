@@ -115,7 +115,7 @@ export async function readCapped(res: Response, max: number, overflow: 'truncate
     if (done) break
     total += value.byteLength
     if (total > max) {
-      await reader.cancel().catch(() => undefined)
+      await reader.cancel().catch(() => undefined) // freeing the stream only: the cap below decides
       if (overflow === 'refuse') return null
       chunks.push(Buffer.from(value.subarray(0, value.byteLength - (total - max))))
       return Buffer.concat(chunks)
@@ -257,6 +257,7 @@ export function decodeDataUrl(url: string): Buffer | null {
     const bytes = base64 ? Buffer.from(payload, 'base64') : Buffer.from(decodeURIComponent(payload), 'utf8')
     return bytes.byteLength <= MAX_ICON_BYTES ? bytes : null
   } catch {
+    // A data: URL that does not decode is no icon.
     return null
   }
 }

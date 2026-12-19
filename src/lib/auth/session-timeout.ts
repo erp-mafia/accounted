@@ -205,6 +205,8 @@ function base64UrlToBytes(value: string): Uint8Array<ArrayBuffer> | null {
     }
     return bytes
   } catch {
+    // Not base64url: the cookie does not verify, and the proxy signs out a
+    // session whose timeout cookie does not verify (fails closed).
     return null
   }
 }
@@ -220,6 +222,8 @@ function decodePayload(payload: string): unknown {
   try {
     return JSON.parse(new TextDecoder().decode(bytes))
   } catch {
+    // Signed but not JSON: no valid state, which the proxy treats as a
+    // cookie that does not verify (fails closed).
     return null
   }
 }
@@ -316,6 +320,8 @@ export async function verifySessionTimeoutState(
     )
     if (!valid) return null
   } catch {
+    // Fails closed: a cookie that cannot be verified (no secret, a broken
+    // key) is not a state, and the proxy signs out a session that sent one.
     return null
   }
 

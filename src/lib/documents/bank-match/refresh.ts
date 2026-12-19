@@ -145,6 +145,8 @@ async function readPaymentCard(supabase: SupabaseClient, companyId: string, item
     if (pairing?.role !== 'invoice') return null
     return cardOf(items.find((other) => other.id === pairing.receipt_item_id)?.extracted_data)
   } catch {
+    // Best effort, as the docstring says: no card is read, so matching does
+    // not lean on one; it never makes a row fit that would not.
     return null
   }
 }
@@ -290,6 +292,8 @@ async function rivalsFor(
     try {
       read = await itemFacts(supabase, companyId, other, rules, deps, today)
     } catch {
+      // A rival that cannot be read: null, so no late claim is proposed
+      // (the docstring); nothing is decided on a partial view.
       return null
     }
     if (read) rivals.push(read)

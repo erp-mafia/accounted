@@ -97,6 +97,8 @@ export function skillSlugFromUri(uri: string): string | null {
   try {
     return decodeURIComponent(raw)
   } catch {
+    // Not percent-encoded as skillUri writes it: the raw slug, which the
+    // lookup then finds or does not.
     return raw
   }
 }

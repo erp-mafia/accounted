@@ -304,7 +304,15 @@ export async function runOpenPaymentsCron(
       marked = await persistBankSyncFailure(supabase, {
         companyId: connection.company_id, connectionId: connection.id, sessionId: connection.session_id,
         startedAt, status: 'expired', message: CONSENT_EXPIRED_MESSAGE,
-      }).catch(() => false)
+      }).catch((error: unknown) => {
+        // Not marked: the connection stays as it was, no expiry mail goes
+        // out, and the next run tries the mark again.
+        log.warn('open payments cron: an expired consent was not marked expired', {
+          connectionId: connection.id,
+          error: error instanceof Error ? error.message : String(error),
+        })
+        return false
+      })
     }
     if (marked) {
       result.expired++

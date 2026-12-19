@@ -709,6 +709,7 @@ export const bolagsverketExtension: Extension = {
         try {
           message = (await request.json()) as HandelseMeddelande
         } catch {
+          // Not JSON: refused as such, before anything is read or written.
           return NextResponse.json({ ok: false, reason: 'invalid json' }, { status: 400 })
         }
         const serviceClient = createServiceClientNoCookies()

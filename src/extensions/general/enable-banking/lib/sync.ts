@@ -154,6 +154,7 @@ function pageOfEachRow(rawPages: string[], rowCount: number): number[] | null {
       for (let i = 0; i < (Array.isArray(rows) ? rows.length : 0); i++) pages.push(index)
     })
   } catch {
+    // A page that is not JSON: null, so no row links to a wrong page (docstring).
     return null
   }
   return pages.length === rowCount ? pages : null

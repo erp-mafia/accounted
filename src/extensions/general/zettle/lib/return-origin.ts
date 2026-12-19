@@ -18,6 +18,7 @@ export async function validateReturnOrigin(
   try {
     url = new URL(stored)
   } catch {
+    // Not a URL: the app origin, never the stored value (docstring).
     return appOrigin
   }
   if (url.origin === new URL(appOrigin).origin) return appOrigin

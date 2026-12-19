@@ -163,6 +163,7 @@ async function submitViaTicket({ message, subject, newTicket }: SubmitFeedbackIn
       : await conversations.sendMessage(body)
     return res ? 'ok' : 'failed'
   } catch {
+    // 'failed', so email takes over, as for a null answer above.
     return 'failed'
   }
 }

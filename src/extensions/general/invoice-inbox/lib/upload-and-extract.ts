@@ -84,6 +84,7 @@ export async function countPdfPages(buffer: ArrayBuffer): Promise<number | null>
     const pdf = await PDFDocument.load(buffer, { updateMetadata: false })
     return pdf.getPageCount()
   } catch {
+    // Unknown page count, read as "small enough" (the comment above).
     return null
   }
 }
@@ -117,6 +118,7 @@ export async function slicePdfForExtraction(
     new Uint8Array(out).set(bytes)
     return out
   } catch {
+    // Encrypted or malformed: null, and the caller falls back to the old skip (above).
     return null
   }
 }

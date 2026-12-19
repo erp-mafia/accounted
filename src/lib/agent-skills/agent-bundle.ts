@@ -306,7 +306,10 @@ export interface AgentBundle {
 async function loadCompanyKnowledge(supabase: SupabaseClient, companyId: string, def: { facts: readonly string[] | null; agreements: boolean }): Promise<CompanyKnowledge> {
   const [map, memory] = await Promise.all([
     // The map is best-effort: an archive that cannot be read never blocks the agent.
-    buildArkivMap(supabase, companyId).catch(() => null),
+    buildArkivMap(supabase, companyId).catch((error: unknown) => {
+      log.warn('Arkiv map unavailable; the workflow starts without it', { companyId, error: error instanceof Error ? error.message : String(error) })
+      return null
+    }),
     // Every remembered fact, not a ranked few (lib/agent-context/remembered-facts);
     // a memory that a newer one replaced never reaches the agent. Best-effort:
     // the workflow starts without them, and the log says why.
