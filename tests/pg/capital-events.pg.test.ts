@@ -237,6 +237,18 @@ describe('dividends: booked together with the split (20261219203000)', () => {
     expect((await recipients(id)).map((r) => r.party_id)).toEqual([anna])
   })
 
+  it('refuses a split that is empty or does not add up to the total, and changes nothing', async () => {
+    const id = await dividend(a)
+    const anna = await party(a, 'Anna Hel')
+    await distribution(a, id, anna)
+    const before = await recipients(id)
+    for (const rows of [split(), null, split([anna, 1000, 99999.99])]) {
+      await expect(getPool().query(CLAIM, [a.companyId, id, rows])).rejects.toMatchObject({ code: '23514', message: expect.stringContaining('DIVIDEND_SPLIT_MISMATCH') })
+    }
+    expect(await statusOf(id)).toMatchObject({ status: 'decided' })
+    expect(await recipients(id)).toEqual(before)
+  })
+
   it('books nothing for another company, a viewer or a visitor', async () => {
     const id = await dividend(a)
     const anna = await party(a, 'Anna Skyddad')

@@ -12,8 +12,9 @@
 --
 -- claim_dividend_booking does both in one transaction, with the dividend's
 -- row locked first: a second call waits for the lock, finds the dividend no
--- longer decided, changes nothing and answers false. The lock is the one the
--- update takes (NO KEY): a FOR UPDATE would also hold back the foreign key
+-- longer decided, changes nothing and answers false. A split that is empty or
+-- does not add up to the total is refused, whoever calls. The lock is the one
+-- the update takes (NO KEY): a FOR UPDATE would also hold back the foreign key
 -- check of a split being recorded beside it, and the two could deadlock. The
 -- guards of 20261030020000 and 20261130161100 are as they were and run
 -- inside it.
@@ -51,6 +52,13 @@ BEGIN
   INSERT INTO public.dividend_distributions (company_id, dividend_id, party_id, share_count, amount, by_class)
   SELECT p_company_id, p_dividend_id, holder.party_id, holder.share_count, holder.amount, holder.by_class
     FROM jsonb_to_recordset(p_distributions) AS holder (party_id uuid, share_count bigint, amount numeric, by_class jsonb);
+  IF (SELECT sum(amount)
+        FROM public.dividend_distributions
+       WHERE dividend_id = p_dividend_id
+         AND company_id = p_company_id) IS DISTINCT FROM p_total_amount THEN
+    RAISE EXCEPTION 'DIVIDEND_SPLIT_MISMATCH: the split does not add up to the dividend total'
+      USING ERRCODE = 'check_violation';
+  END IF;
 
   UPDATE public.dividends
      SET status = 'booked',
