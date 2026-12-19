@@ -41,6 +41,7 @@ import type {
   PartyDto,
 } from '@/lib/providers/dto'
 import { multiplyOre, roundOre } from '@/lib/money'
+import { fitLineToNet } from '@/lib/bookkeeping/invoice-line-amounts'
 import { rowText } from './voucher-row-names'
 
 // ── Helpers ─────────────────────────────────────────────────────────
@@ -1179,14 +1180,35 @@ function mapSalesInvoiceLine(
     }
   }
 
+  // A row the source states as nothing delivered and nothing charged keeps
+  // its 0: read as 1 it stood as one unit at full price beside a 0 amount.
+  // Otherwise an absent or zero quantity beside an amount is one unit of it.
+  const quantity = sign(line.quantity === 0 && lineTotal === 0 ? 0 : (line.quantity || 1))
+  // line_total is the source's own net, the booked figure, and never moves.
+  // The price and discount are fitted to it, so the row multiplies out the way
+  // the invoice code and Peppol compute it: the source's price as it states
+  // it (not rounded to öre), its percentage discount, and a discount stated as
+  // an amount or not carried read off the net (a zero net at a price is 100 %).
+  // A row with no price of its own (Visma without UnitPrice, Briox with a
+  // null price) gets the price its net implies, never a discount read off it.
+  const fitted = fitLineToNet(
+    quantity,
+    line.unitPrice?.value,
+    sign(lineTotal),
+    line.discountPercent,
+  )
+
   return {
     sort_order: index + 1,
     description: rowText(line),
-    quantity: sign(line.quantity || 1),
+    quantity,
     // The source's unit, empty included ("unspecified" in Bokio is no unit,
     // not "st"); the default only when the source said nothing.
     unit: line.unitCode ?? 'st',
-    unit_price: roundOre(line.unitPrice?.value ?? line.lineExtensionAmount.value),
+    unit_price: fitted.unitPrice,
+    // Sent only when there is one: complete_invoice_rows refuses a column it
+    // does not know, and before 20261219090000 it did not know this one.
+    ...(fitted.discountPercent > 0 ? { discount_percent: fitted.discountPercent } : {}),
     line_total: sign(lineTotal),
     // 0 rather than the old hardcoded 25 when nothing established a rate: a
     // 0 % line beside 0 kr of VAT is at least internally consistent.
