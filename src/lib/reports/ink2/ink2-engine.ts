@@ -8,8 +8,22 @@ import {
 import { generateTrialBalance } from '@/lib/reports/trial-balance'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { roundOre, truncateToWholeKronor } from '@/lib/money'
-import { checkBalanceWarning, checkResultWarning, resultLeftWarning, ROUNDING_TOLERANCE_KR } from '@/lib/reports/declaration-tie'
-import { resultInEquity } from '@/lib/reports/result-in-equity'
+import {
+  agreesInBooks,
+  checkBalanceWarning,
+  checkResultWarning,
+  closingAccountWarning,
+  emptiedIncomeStatementWarning,
+  resultLeftWarning,
+  ROUNDING_TOLERANCE_KR,
+} from '@/lib/reports/declaration-tie'
+import {
+  BAS_EQUITY_ACCOUNTS,
+  emptiedIncomeStatement,
+  loadEquityVerifikat,
+  resultInEquity,
+  resultMovedToEquity,
+} from '@/lib/reports/result-in-equity'
 import {
   SIGN_RECLASSIFICATION_RULES,
   selectReclassifiedAccounts,
@@ -108,6 +122,9 @@ export { INK2R_ACCOUNT_MAPPINGS, isAccountInMapping }
 const MAPPING_BY_CODE = new Map<INK2RSRUCode, INK2AccountMapping>(
   INK2R_ACCOUNT_MAPPINGS.map((mapping) => [mapping.sruCode, mapping]),
 )
+
+/** The accounts of 2.28 Fritt eget kapital, the row årets resultat belongs on. */
+const FREE_EQUITY_ACCOUNTS = BAS_EQUITY_ACCOUNTS.filter((account) => findMappingForAccount(account)?.sruCode === '7302')
 
 /**
  * INK2R posts each shared sign-reclassification rule moves between. The rules
@@ -345,11 +362,7 @@ export async function generateINK2Declaration(
   // as an amount, not a closed/open flag: a partial transfer (an öresutjämning
   // against 2099 in an open year) then moves exactly its own amount instead of
   // switching the whole add-back off.
-  const { unclosedResult, resultTransferred } = resultInEquity(
-    closedTrialBalance.rows,
-    preClosingTrialBalance.rows,
-    resultClosingAccounts(entityType).closing,
-  )
+  const { unclosedResult, resultTransferred } = resultInEquity(closedTrialBalance.rows, preClosingTrialBalance.rows)
   // Fully closed: nothing left on the result accounts, and either a transfer
   // was found or our own year-end run linked one. The link keeps the
   // declared-versus-2099 alarm below alive when the pre-closing view fails to
@@ -720,11 +733,30 @@ export async function generateINK2Declaration(
   // This is the alarm that was missing: when INK2R reported 0 kr against a
   // booked result of 469 542 kr, nothing warned, because the balance sheet
   // still tied out on its own. A customer found it instead.
-  if (resultClosedIntoEquity) {
-    const bookedResult = -(balanceSheetBalances.get('2099') ?? 0)
-    const mismatch = checkResultWarning(withOre.aretsResultat, bookedResult, '2099')
-    if (mismatch) {
-      const resultWarning = `${mismatch} Deklarationen stämmer då inte med det fastställda bokslutet.`
+  //
+  // 2099 can also hold last year's result, or have passed this year's on to
+  // 2091. INK2R has one row for 2090-2099, so the form is right when the
+  // resultatavslut put the result it reports there. The verifikat say so, and
+  // are read only in a year where 2099 differs or the income statement may
+  // have been emptied: that one lacks amounts, wherever the result went.
+  const bookedResult = -(balanceSheetBalances.get('2099') ?? 0)
+  const mismatch = resultClosedIntoEquity ? checkResultWarning(withOre.aretsResultat, bookedResult, '2099') : null
+  const verifikat =
+    mismatch || emptiedIncomeStatement(preClosingTrialBalance.rows)
+      ? await loadEquityVerifikat(supabase, companyId, period)
+      : null
+  const emptied = emptiedIncomeStatement(preClosingTrialBalance.rows, verifikat)
+  const emptiedWarning = emptiedIncomeStatementWarning(emptied, resultClosingAccounts(entityType).closing)
+  if (emptiedWarning) warnings.push(emptiedWarning)
+  if (mismatch) {
+    const moved =
+      verifikat && !emptied
+        ? resultMovedToEquity(verifikat, { closingAccount: '2099', equityAccounts: FREE_EQUITY_ACCOUNTS })
+        : null
+    if (moved !== null && agreesInBooks(withOre.aretsResultat, moved)) {
+      warnings.push(closingAccountWarning(withOre.aretsResultat, bookedResult, '2099'))
+    } else {
+      const resultWarning = `${mismatch} Årets resultat ska stå på konto 2099: kontrollera bokslutet innan deklarationen lämnas in.`
       warnings.push(resultWarning)
       sruBlockers.push(resultWarning)
     }
