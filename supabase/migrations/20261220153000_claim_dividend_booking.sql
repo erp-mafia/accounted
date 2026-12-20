@@ -68,6 +68,12 @@ BEGIN
          equity_check = p_equity_check
    WHERE id = p_dividend_id
      AND company_id = p_company_id;
+  -- Each statement reads who the caller is anew: one who lost the company since
+  -- the lock updates no row. The split goes back with it, and nothing is posted.
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'DIVIDEND_NOT_CLAIMED: the caller may no longer write this dividend'
+      USING ERRCODE = 'insufficient_privilege';
+  END IF;
   RETURN true;
 END;
 $$;

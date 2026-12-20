@@ -249,6 +249,25 @@ describe('dividends: booked together with the split (20261220153000)', () => {
     expect(await recipients(id)).toEqual(before)
   })
 
+  it('keeps no split when the caller may no longer write the dividend once the split is in', async () => {
+    const id = await dividend(a)
+    const anna = await party(a, 'Anna Utan Behörighet')
+    // Stands in for a membership taken away between the split and the claim: row security then leaves the dividend out of the update.
+    await expect(
+      withUserContext(a.userId, async (client) => {
+        await client.query('RESET ROLE')
+        await client.query(
+          `CREATE POLICY test_lost_access ON public.dividends AS RESTRICTIVE FOR UPDATE
+             USING (NOT EXISTS (SELECT 1 FROM public.dividend_distributions d WHERE d.dividend_id = dividends.id))`,
+        )
+        await client.query('SET LOCAL ROLE authenticated')
+        return client.query(CLAIM, [a.companyId, id, split([anna, 1000, 100000])])
+      }),
+    ).rejects.toMatchObject({ code: '42501', message: expect.stringContaining('DIVIDEND_NOT_CLAIMED') })
+    expect(await statusOf(id)).toMatchObject({ status: 'decided' })
+    expect(await recipients(id)).toEqual([])
+  })
+
   it('books nothing for another company, a viewer or a visitor', async () => {
     const id = await dividend(a)
     const anna = await party(a, 'Anna Skyddad')
