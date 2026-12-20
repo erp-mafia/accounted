@@ -65,6 +65,8 @@ const CONNECTION_SHARE_MS = 30_000
 /** The longest one payout may take of it: one too large to list in this time goes on after the last connection's turn. */
 const PAYOUT_SHARE_MS = 10_000
 const PAGE_SIZE = 100
+/** The longest one page may take, so a request that hangs never uses up what the other payouts have left. */
+const PAGE_SHARE_MS = 20_000
 /** Days on either side of a payout in which another of the same amount makes the matcher's link to its verifikat a guess. */
 const TWIN_DAYS = 14
 
@@ -89,8 +91,8 @@ interface PayoutAmountRow {
 
 /**
  * Every item of a paged Stripe list; null when the deadline came before its
- * end. A page gets the time that is left and no retry, so a slow answer ends
- * at the deadline too: it throws. What was read stays in `items`, and a later
+ * end. A page gets the time that is left, at most its own share, and no
+ * retry, so a slow answer ends at the deadline too: it throws. What was read stays in `items`, and a later
  * call given the same `items` goes on from there.
  */
 async function listAll<T extends { id: string }>(
@@ -102,7 +104,7 @@ async function listAll<T extends { id: string }>(
   items: T[] = [],
 ): Promise<T[] | null> {
   for (let leftMs = deadlineMs - Date.now(); leftMs > 0; leftMs = deadlineMs - Date.now()) {
-    const { data, has_more: hasMore } = await fetchPage(items.at(-1)?.id, { timeout: leftMs, maxNetworkRetries: 0 })
+    const { data, has_more: hasMore } = await fetchPage(items.at(-1)?.id, { timeout: Math.min(leftMs, PAGE_SHARE_MS), maxNetworkRetries: 0 })
     items.push(...data)
     if (!hasMore || data.length === 0) return items
   }

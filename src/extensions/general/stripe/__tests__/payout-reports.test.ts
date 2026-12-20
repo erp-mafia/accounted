@@ -330,8 +330,46 @@ describe('archiveStripePayoutReports', () => {
 
     expect(pins).toEqual([pin('row-2'), pin('row-1')])
     expect(readsOf('po_1')).toEqual([undefined, 'txn_1_0', 'txn_1_1', 'txn_1_2'])
+    // The share, what is left of it, and then no page the whole run.
+    expect(balanceTransactionsList.mock.calls.filter(([params]) => params.payout === 'po_1').map(([, bounds]) => bounds.timeout))
+      .toEqual([10_000, 4_000, 20_000, 20_000])
     expect(warn).not.toHaveBeenCalled()
     expect(error).not.toHaveBeenCalled()
+  })
+
+  it('gives every connection its turn before a payout that needs longer, and keeps that one to its own company', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    payoutsList.mockResolvedValue({ data: [payout(1), payout(2)], has_more: false })
+    answerPerPayout({ po_1: slowPayout(1, 4, 6), po_2: slowPayout(2, 1, 1) })
+
+    await run([payoutRow(1), payoutRow(2, { company_id: 'company-2', external_id: 'stripe_acct_2_txn_po_2' })], {
+      stripe_connections: [CONNECTION, { ...CONNECTION, id: 'conn-2', company_id: 'company-2', user_id: 'user-2', stripe_account_id: 'acct_2' }],
+    })
+
+    expect(vi.mocked(uploadDocument).mock.calls.map(([, userId, companyId, file]) => [userId, companyId, file.name])).toEqual([
+      ['user-2', 'company-2', 'Stripe-utbetalning_2026-12-08_po_2.pdf'],
+      ['user-1', 'company-1', 'Stripe-utbetalning_2026-12-08_po_1.pdf'],
+    ])
+    expect(balanceTransactionsList.mock.calls.at(-1)).toMatchObject([{ payout: 'po_1' }, { stripeAccount: 'acct_1' }])
+  })
+
+  it('goes on to the next waiting payout when Stripe refuses one', async () => {
+    // Of two waiting, the first goes first on this day.
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-21T03:30:00Z') })
+    payoutsList.mockResolvedValue({ data: [payout(1), payout(2)], has_more: false })
+    const first = slowPayout(1, 4, 6)
+    answerPerPayout({
+      po_1: (startingAfter) => {
+        if (startingAfter === 'txn_1_1') throw new Error('stripe boom')
+        return first(startingAfter)
+      },
+      po_2: slowPayout(2, 4, 6),
+    })
+
+    expect(await run([payoutRow(1), payoutRow(2)])).toEqual([pin('row-2')])
+    expect(error).toHaveBeenCalledExactlyOnceWith(
+      'stripe payout report could not be archived', expect.any(Error), expect.objectContaining({ payoutId: 'po_1' }),
+    )
   })
 
   it('leaves a payout too large for a whole run without a report, and lets another go first the next night', async () => {
