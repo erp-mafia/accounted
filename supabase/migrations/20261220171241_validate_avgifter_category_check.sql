@@ -1,4 +1,4 @@
--- Validate the avgifter_category CHECK re-added in 20261220153000.
+-- Validate the avgifter_category CHECK re-added in 20261220171137.
 -- Separate transaction: the scan runs under SHARE UPDATE EXCLUSIVE, not under
 -- the ACCESS EXCLUSIVE lock of the preceding migration. VALIDATE CONSTRAINT
 -- only reads the rows; nothing is rewritten.

@@ -5802,7 +5802,7 @@ const EmployeeSchemaBase = z.object({
   // while the company's salary_regional_support is on. No default here: left
   // out, the database says false.
   regional_support: z.boolean().optional(),
-  // Idrottsersättning (migration 20261220153000, lib/salary/sports-compensation.ts):
+  // Idrottsersättning (migration 20261220171137, lib/salary/sports-compensation.ts):
   // no skatteavdrag and no avgifter, declared in FK131. Only an ideell
   // förening; the form is checked in employee-commands.ts. No default here
   // either.
