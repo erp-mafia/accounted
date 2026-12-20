@@ -167,6 +167,7 @@ export function BulkSendInvoicesDialog({ open, onOpenChange, invoices, booksAtIs
         ? t('bulk_send_skip_already_emailed', { date: formatDate(step.lastSentOn) })
         : t('bulk_send_skip_already_sent', { way: step.way ? wayLabel(step.way) : '' })
     }
+    if (step.reason === 'maybe_sent') return t('bulk_send_skip_maybe_sent')
     if (step.reason === 'not_found') return t('bulk_send_skip_not_found')
     if (step.reason === 'not_sendable') return t('bulk_send_skip_not_sendable')
     if (step.reason === 'no_copy') return t('bulk_send_skip_no_copy')

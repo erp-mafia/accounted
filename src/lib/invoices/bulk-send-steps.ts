@@ -24,6 +24,8 @@ export type BulkSendSkipReason =
   | 'no_way'
   /** An issued invoice Accounted already delivered (by email, e-faktura or a mailbox). */
   | 'already_sent'
+  /** An issued invoice whose email got no clear answer from the mail provider: the customer may have it. */
+  | 'maybe_sent'
   /**
    * An issued invoice whose way is e-post but whose copy the copy send
    * refuses (invoiceCopyEmail): Accounted emailed no file of it, and it was
@@ -44,7 +46,7 @@ export type BulkSendStep =
       id: string
       action: 'skip'
       reason: BulkSendSkipReason
-      /** already_sent: the way it went; else null. */
+      /** already_sent and maybe_sent: the way it went; else null. */
       way: BulkSendWay | null
       /** already_sent by email: the day the latest email went out. */
       lastSentOn?: string | null

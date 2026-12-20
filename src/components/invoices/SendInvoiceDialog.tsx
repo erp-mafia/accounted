@@ -1386,6 +1386,7 @@ export default function SendInvoiceDialog({
             loading={isSubmitting}
             disabled={
               !isInitialized ||
+              sendUnclear ||
               (editable && (!isBalanced || hasOrphanAmounts)) ||
               (mode === 'email' && (isSandbox || !canEmail || !!recipientError || attachmentsBusy)) ||
               payeeGap ||

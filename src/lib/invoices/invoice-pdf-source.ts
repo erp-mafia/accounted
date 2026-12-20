@@ -247,9 +247,13 @@ export function resolveInvoicePdfSource(input: {
   }
 
   const latestCompleted = latestCompletedDelivery(input.deliveries)
-  const archived = findArchivedInvoiceDelivery(input.deliveries)
+  // Nothing completed, but an email the provider gave no clear answer to:
+  // its file is the one the customer may hold, so a render made now must not
+  // go out beside it under the same number.
+  const unconfirmed = latestCompleted ? undefined : input.deliveries.find((d) => d.status === 'pending' && d.document_attachment_id)
+  const archived = findArchivedInvoiceDelivery(input.deliveries) ?? unconfirmed
 
-  if (archived) {
+  if (archived?.document_attachment_id) {
     return {
       kind: 'archived',
       url: input.archivedThroughInvoice

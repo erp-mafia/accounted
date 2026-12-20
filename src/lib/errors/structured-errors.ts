@@ -3309,8 +3309,8 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
   // "Ångra kreditering" (lib/invoices/uncredit-invoice.ts).
   INVOICE_UNCREDIT_DELIVERED: {
     httpStatus: 409,
-    message_sv: 'Kreditfakturan har skickats till kunden och kan inte ångras. Skapa en ny faktura som kopia av originalet i stället.',
-    message_en: 'The credit note reached the customer, so the credit cannot be undone. Create a new invoice as a copy of the original instead.',
+    message_sv: 'Kreditfakturan har skickats, eller kan ha skickats, till kunden och kan inte ångras. Skapa en ny faktura som kopia av originalet i stället.',
+    message_en: 'The credit note reached the customer, or may have, so the credit cannot be undone. Create a new invoice as a copy of the original instead.',
   },
   INVOICE_UNCREDIT_ATTESTATION_REQUIRED: {
     httpStatus: 400,
