@@ -63,6 +63,11 @@ describe('docs source', () => {
     }
   })
 
+  it('names no support ticket: the pages are public and the tickets are not', () => {
+    const texts = [...source.buildSourcePages().map((p) => [p.path, p.markdown]), ['index.json', JSON.stringify(source.buildSourceIndex())]]
+    expect(texts.flatMap(([path, text]) => [...text.matchAll(/\bcrm#\d+/gi)].map((m) => `${path}: ${m[0]}`))).toEqual([])
+  })
+
   it('keeps every page under the 2 MB the docs site can cache', () => {
     const tooBig = source.buildSourcePages().filter((p) => new TextEncoder().encode(p.markdown).length > 1_900_000)
     expect(tooBig.map((p) => p.path)).toEqual([])
