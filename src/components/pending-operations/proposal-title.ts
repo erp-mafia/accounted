@@ -1,6 +1,6 @@
 import { useLocale, useTranslations } from 'next-intl'
 import { renderTitleMessage, type TitleTranslator } from '@/lib/pending-operations/staged-title'
-import { categorizeTitleShown } from '@/lib/pending-operations/walk-streak'
+import { categorizeTitleShown } from '@/lib/pending-operations/categorize-title'
 
 /** What a proposal's title is read from: the stored Swedish text and its message. */
 export interface ProposalTitleSource {

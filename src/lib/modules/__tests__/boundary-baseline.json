@@ -81,6 +81,7 @@
       "lib/composition/closing-reconciliation.ts -> lib/reconciliation/manual-reconciliation",
       "lib/composition/closing-reconciliation.ts -> lib/reconciliation/service",
       "lib/composition/deposit-split-booking.ts -> lib/invoices/customer-payment-auto-book",
+      "lib/composition/event-consumers.ts -> lib/analytics/outcome-events",
       "lib/composition/event-consumers.ts -> lib/bookkeeping/handlers/cancel-accruals-on-origin-reversal",
       "lib/composition/event-consumers.ts -> lib/bookkeeping/handlers/unlearn-on-reversal",
       "lib/composition/event-consumers.ts -> lib/composition/async-event-consumers",

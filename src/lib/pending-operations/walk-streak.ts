@@ -17,6 +17,7 @@
  * list in memory for the tab (walk-decisions-store.ts) and reads the streak
  * back here.
  */
+import { CATEGORIZE_AMOUNT_SUFFIX } from './categorize-title'
 import type { PendingOperation } from '@/types'
 import { TRANSACTION_FALLBACK_DESCRIPTION } from '@/types'
 import { AUTO_THRESHOLD, ruleCategoryAccount } from '@/lib/rules/model'
@@ -51,9 +52,8 @@ export interface WalkDecision {
 }
 
 const CATEGORIZE_PREFIX = 'Kategorisera: '
-// The amount and the currency the title ends with: the transaction's amount
-// as a number, and its currency (the word null for a row stored without one).
-const AMOUNT_SUFFIX = /\s+-?\d+(?:\.\d+)?\s+(?:[A-Z]{3}|null)$/
+// The amount and the currency the title ends with (./categorize-title.ts).
+const AMOUNT_SUFFIX = CATEGORIZE_AMOUNT_SUFFIX
 // The text a title carries for a row that named no one.
 const NAMELESS = new Set(['transaktion', TRANSACTION_FALLBACK_DESCRIPTION.toLowerCase()])
 
@@ -81,18 +81,6 @@ export function walkPartyOf(op: Pick<PendingOperation, 'operation_type' | 'title
   const credit = text(preview.credit_account)
   const account = debit && credit ? ruleCategoryAccount({ debit_account: debit, credit_account: credit }) : null
   return { key, name, account }
-}
-
-/**
- * A categorisation's title as a person reads it: without the raw amount and
- * currency it ends with ("-2255.4 SEK"), which every screen that shows the
- * title already shows beside it, formatted. The stored title keeps them
- * (agents, the API and walkPartyOf read it); this is for display only, and
- * works on the title in either language, since the values are the same.
- */
-export function categorizeTitleShown(title: string): string {
-  const shown = title.replace(AMOUNT_SUFFIX, '').trimEnd()
-  return shown.length > 0 ? shown : title
 }
 
 /** Approvals of the party on its account, newest first, back to the first decision about it that was not one. */
