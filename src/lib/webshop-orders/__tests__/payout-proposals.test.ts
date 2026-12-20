@@ -201,10 +201,13 @@ describe('webshopPayoutProposer.propose', () => {
     expect((await webshopPayoutProposer.propose(cash.client as never, COMPANY, [bankRow()], noBank)).size).toBe(0)
   })
 
-  it('proposes nothing for a store whose payment method is invoiced: the orders are receivables, not on a clearing account', async () => {
+  it.each([
+    ['invoiced: the orders are receivables, not on a clearing account', 'invoice'],
+    ['Bokförs inte här: the sales are booked some other way, on an account the store does not name', 'not_booked'],
+  ])('proposes nothing for a store whose payment method is %s', async (_name, mode) => {
     const db = createFakeDb({
       webshop_payouts: [payout()],
-      webshop_store_settings: [{ company_id: COMPANY, platform: 'kustom', store_scope: 'M100', payment_method_account_map: { kustom: { mode: 'invoice' } } }],
+      webshop_store_settings: [{ company_id: COMPANY, platform: 'kustom', store_scope: 'M100', payment_method_account_map: { kustom: { mode } } }],
       company_settings: [],
     })
     expect((await webshopPayoutProposer.propose(db.client as never, COMPANY, [bankRow()], noBank)).size).toBe(0)

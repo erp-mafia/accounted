@@ -21,10 +21,10 @@ import {
   bookingBreakdown,
   buildOrderBooking,
   orderDialogVoucherSeries,
-  rememberPaymentAccount,
   resolveBookingWarnings,
   resolvePaymentAccount,
 } from '@/lib/webshop-orders/booking-lines'
+import { saveRememberedPaymentAccount } from '@/lib/webshop-orders/payment-method-map'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { formatCurrency, formatDate } from '@/lib/utils'
 import { getCountryName } from '@/lib/vat/country-codes'
@@ -119,31 +119,10 @@ export default function OrderBookingDialog({
 
   const methodLabel = order.payment_method_title || order.payment_method || ''
 
+  // Best-effort: the booking itself already succeeded.
   async function persistMapping() {
-    if (!order.payment_method) return
-    // The method's series stays: the PUT replaces the whole map.
-    const map = rememberPaymentAccount(
-      storeSettings?.payment_method_account_map,
-      order.payment_method,
-      paymentAccount,
-    )
-    try {
-      const res = await fetch('/api/webshop-orders/settings', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          platform: order.platform,
-          store_scope: order.store_scope,
-          payment_method_account_map: map,
-        }),
-      })
-      if (res.ok) {
-        const json = (await res.json()) as { data: WebshopStoreSettings }
-        onSettingsSaved(json.data)
-      }
-    } catch {
-      // Remember is best-effort; the booking itself already succeeded.
-    }
+    const stored = await saveRememberedPaymentAccount(order, paymentAccount)
+    if (stored) onSettingsSaved(stored)
   }
 
   // Once the order is booked, every way out (Stäng, Esc, the X) refreshes
@@ -236,6 +215,13 @@ export default function OrderBookingDialog({
           <p className="text-sm text-muted-foreground">{t('fx_unresolved')}</p>
         ) : (
           <div className="space-y-4">
+            {/* Whether to book it at all comes before how: its own line, so
+                the VAT line below is never left out for it, or it for that. */}
+            {resolved.notBookedHere && (
+              <p className="attn text-xs">
+                {t(isRefund ? 'not_booked_here_refund_hint' : 'not_booked_here_hint')}
+              </p>
+            )}
             {/* One attn line (convention 6), priority order: a VAT compliance
                 warning always outranks the invoice-mode convenience hint
                 (Swedish review: the hint must never suppress a real
@@ -298,7 +284,9 @@ export default function OrderBookingDialog({
                   </p>
                 )}
               </div>
-              {order.payment_method && (
+              {/* Not for a method set to Bokförs inte här: remembering an
+                  account would show every order the setting hides. */}
+              {order.payment_method && !resolved.notBookedHere && (
                 <label className="flex items-center gap-2 pb-2 text-xs text-muted-foreground">
                   <Checkbox
                     checked={remember}

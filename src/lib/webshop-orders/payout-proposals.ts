@@ -191,10 +191,15 @@ async function loadStores(
 /** The clearing account the payout's orders were booked against; null when it is a cash ledger (the row's own side). */
 function clearingAccountOf(payout: PayoutRow, settings: ClearingSettings): string | null {
   const store = settings.stores.get(`${payout.platform}:${payout.store_scope}`) ?? null
-  const { account, invoiceMode, mapped } = resolvePaymentAccount({ payment_method: PAYMENT_METHOD[payout.platform] }, store)
+  const { account, invoiceMode, notBookedHere, mapped } = resolvePaymentAccount(
+    { payment_method: PAYMENT_METHOD[payout.platform] },
+    store,
+  )
   // Orders the store invoices book on the customer's receivable, never on a
-  // clearing account: the payout has nothing there to clear.
-  if (invoiceMode) return null
+  // clearing account: the payout has nothing there to clear. Nor has one
+  // whose orders are booked some other way (Bokförs inte här), on an account
+  // the store does not name.
+  if (invoiceMode || notBookedHere) return null
   // A store that maps the method books its orders there, so its payouts clear
   // that account; without a mapping the connection's choice says where the
   // sales wait.

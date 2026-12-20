@@ -8,7 +8,7 @@ const read = (rel: string) => readFileSync(path.join(root, rel), 'utf8')
 /**
  * What the order's Bokför dialog sends. The repo renders no components, so
  * the wiring is pinned in the source; the helpers themselves are tested in
- * lib/webshop-orders/__tests__/booking-lines.test.ts.
+ * lib/webshop-orders/__tests__ (booking-lines, payment-method-map).
  *
  * The dialog's form always sends the series its picker shows, so the picker
  * opens on the store's series for the payment method (as the bulk sweep, the
@@ -32,10 +32,29 @@ describe('OrderBookingDialog: the series and Kom ihåg konto', () => {
     expect(form).toContain('if (initialVoucherSeries) setVoucherSeries(initialVoucherSeries)')
   })
 
-  it("saves the account without dropping the method's series", () => {
+  it('says that the method is not booked here on a line of its own, never instead of a VAT line', () => {
     expect(dialog).toMatch(
-      /rememberPaymentAccount\(\s*storeSettings\?\.payment_method_account_map,\s*order\.payment_method,\s*paymentAccount,\s*\)/,
+      /\{resolved\.notBookedHere && \(\s*<p className="attn text-xs">\s*\{t\(isRefund \? 'not_booked_here_refund_hint' : 'not_booked_here_hint'\)\}/,
     )
-    expect(dialog).not.toContain("mode: 'book' as const, account: paymentAccount")
+  })
+
+  it("saves the account through the helper that reads the store's settings first", () => {
+    expect(dialog).toContain('await saveRememberedPaymentAccount(order, paymentAccount)')
+    expect(dialog).not.toContain('payment_method_account_map')
+  })
+})
+
+describe('BulkOrderBookingDialog: a payment method the store does not book here', () => {
+  const bulk = read('src/components/orders/BulkOrderBookingDialog.tsx')
+
+  it('is the first reason looked at, and the orders are listed under it', () => {
+    expect(bulk).toMatch(/if \(payment\.notBookedHere\) notBookedHere\.push\(order\)\s*else if \(order\.vat_breakdown/)
+    expect(bulk).toMatch(/t\('bulk_skipped_not_booked_here', \{\s*numbers: skippedNotBookedHere/)
+  })
+
+  it('does not say to book them individually without asking whether the sale is booked', () => {
+    expect(bulk).toContain(
+      "t(skippedNotBookedHere.length > 0 ? 'bulk_none_bookable_unless_booked' : 'bulk_none_bookable')",
+    )
   })
 })

@@ -369,6 +369,66 @@ describe('GET|PUT /api/webshop-orders/settings', () => {
     expect(body.data).toHaveLength(1)
   })
 
+  it('GET answers only the settings unless the payment methods are asked for', async () => {
+    enqueue({ data: [] })
+    const { status, body } = await parseJsonResponse(
+      await getSettings(
+        createMockRequest('/api/webshop-orders/settings?platform=woocommerce&store_scope=a.se'),
+        createMockRouteParams({}),
+      ),
+    )
+    expect(status).toBe(200)
+    expect(body).toEqual({ data: [] })
+    expect(mockSupabase.rpc).not.toHaveBeenCalled()
+  })
+
+  it('GET for one store also answers the payment methods its orders carry, when asked', async () => {
+    enqueue({ data: [] })
+    enqueue({ data: [{ method: 'till_card', title: 'Kort' }, { method: 'giftcard', title: null }] })
+    const { status, body } = await parseJsonResponse<{ data: unknown[]; payment_methods: unknown[] }>(
+      await getSettings(
+        createMockRequest('/api/webshop-orders/settings?platform=woocommerce&store_scope=a.se&include=payment_methods'),
+        createMockRouteParams({}),
+      ),
+    )
+    expect(status).toBe(200)
+    expect(body).toEqual({
+      data: [],
+      payment_methods: [{ method: 'till_card', title: 'Kort' }, { method: 'giftcard', title: null }],
+    })
+    expect(mockSupabase.rpc).toHaveBeenCalledWith('webshop_store_payment_methods', {
+      p_company_id: 'company-1',
+      p_platform: 'woocommerce',
+      p_store_scope: 'a.se',
+    })
+  })
+
+  it('GET returns the error when the payment methods cannot be read, never an empty list', async () => {
+    enqueue({ data: [] })
+    enqueue({ data: null, error: { message: 'methods boom', code: 'XX000' } })
+    const response = await getSettings(
+      createMockRequest('/api/webshop-orders/settings?platform=woocommerce&store_scope=a.se&include=payment_methods'),
+      createMockRouteParams({}),
+    )
+    expect(response.status).toBe(500)
+  })
+
+  it('PUT stores a method as Bokförs inte här and rejects an unknown mode', async () => {
+    const put = (policy: unknown) =>
+      putSettings(
+        createMockRequest('/api/webshop-orders/settings', {
+          method: 'PUT',
+          body: { platform: 'woocommerce', store_scope: 'a.se', payment_method_account_map: { till_card: policy } },
+        }),
+        createMockRouteParams({}),
+      )
+    enqueue({ data: { platform: 'woocommerce', store_scope: 'a.se', payment_method_account_map: {} } })
+    expect((await put({ mode: 'not_booked' })).status).toBe(200)
+    const upsert = findCall('webshop_store_settings', 'upsert')![0] as { payment_method_account_map: unknown }
+    expect(upsert.payment_method_account_map).toEqual({ till_card: { mode: 'not_booked' } })
+    expect((await put({ mode: 'skip' })).status).toBe(400)
+  })
+
   it('PUT rejects an invalid account number', async () => {
     const response = await putSettings(
       createMockRequest('/api/webshop-orders/settings', {

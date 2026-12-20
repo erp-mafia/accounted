@@ -597,3 +597,13 @@ describe("an employee's friskvård on an expense claim", () => {
     expect(html).not.toContain('2 026')
   })
 })
+
+describe('the warnings of a proposed webshop order booking', () => {
+  it('says in words that the payment method is not booked here, and keeps a code without words', () => {
+    const html = render('book_webshop_order', { order_number: '104', warnings: ['not_booked_here_refund', 'country_unknown'] })
+    expect(html).toContain('Varningar')
+    expect(html).toContain('Bokför återbetalningen bara om ordern är bokförd här, och på samma betalkonto som ordern.')
+    expect(html).not.toContain('not_booked_here_refund')
+    expect(html).toContain('country_unknown')
+  })
+})

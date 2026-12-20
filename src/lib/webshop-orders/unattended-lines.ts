@@ -32,10 +32,11 @@ import { usesRevenueTemplate } from './country-routing'
  * order lines' split, or none), a destination outside Sweden the store's country
  * rules do not cover, a missing destination in a store with rules, a
  * non-Swedish rate on the Swedish accounts, an invoice-mode payment method,
- * an unresolved exchange rate, a gap between the gross total and the VAT
- * breakdown above MAX_RESIDUAL_SEK, or a refund whose order's verifikat
- * booked other revenue or VAT accounts is refused per order and pointed at
- * the single-order dialog, where a person sees the lines.
+ * one the store does not book here, an unresolved exchange rate, a gap
+ * between the gross total and the VAT breakdown above MAX_RESIDUAL_SEK, or a
+ * refund whose order's verifikat booked other revenue or VAT accounts is
+ * refused per order and pointed at the single-order dialog, where a person
+ * sees the lines.
  *
  * A refund takes back its order's sale the way the order was booked: the
  * original entry reversed, on the same revenue and VAT accounts
@@ -156,6 +157,16 @@ export async function deriveUnattendedOrderLines(
       code: guardFailure.code,
       ...(guardFailure.details ? { details: guardFailure.details } : {}),
     }
+  }
+
+  // The store books this payment method some other way (Bokförs inte här), so
+  // its orders are hidden. One that stands here anyway was shown again by a
+  // person, had its verifikat reversed, or refunds an order booked here: it
+  // may be booked already, or belong on the account its order was booked on.
+  // Before the rules below: they point to the single dialog as the way on,
+  // and whether the sale is to be booked at all comes first.
+  if (resolvePaymentAccount(order, settings).notBookedHere) {
+    return { ok: false, code: 'WEBSHOP_ORDER_NOT_BOOKED_HERE_METHOD' }
   }
 
   // The store cancelled the order and refunded nothing on it: a machine

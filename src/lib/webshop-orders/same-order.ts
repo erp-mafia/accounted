@@ -31,7 +31,8 @@ import { readReleasedWebshopBookings } from './released-booking'
  * - with nothing booked or marked, from the shop's feed, as the Kustom upload
  *   already holds a sale the feed has (its rows carry the order's lines and
  *   customer); from Kustom only when every row the feed holds of it is hidden
- *   or voided, where a person said that row is never booked.
+ *   or voided, where a person, or the store's Bokförs inte här for the
+ *   payment method, said that row is not booked.
  *
  * The rule is read at every booking door (assertOrderBookable: the single
  * dialog, bulk, the day booking, v1 and MCP; Skapa faktura) and at the Kustom
@@ -62,7 +63,7 @@ export interface SameOrderRow {
   posted: boolean
   /** When the row was marked as booked outside the integration (ISO time), or null. A voided row is closed, not marked. */
   markedAt: string | null
-  /** Hidden or voided: a person said the row is never booked. */
+  /** Hidden or voided: a person, or the store's Bokförs inte här, said the row is not booked. */
   closed: boolean
 }
 

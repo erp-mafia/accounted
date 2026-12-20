@@ -73,6 +73,7 @@ function makeOrder(overrides: Partial<WebshopOrder> = {}): WebshopOrder {
     manually_voided: false,
     hidden_at: null,
     hidden_by: null,
+    hidden_by_payment_method: false,
     remote_changed_after_freeze: false,
     created_at: '2026-08-01T00:00:00Z',
     updated_at: '2026-08-01T00:00:00Z',

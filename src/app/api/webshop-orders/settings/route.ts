@@ -10,7 +10,13 @@ import { prepareCountryRules } from '@/lib/webshop-orders/country-rule-settings'
  * account mapping and, for Shopify, WooCommerce and api stores, the accounts
  * per destination country.
  * Both only shape the booking prefill and the bulk sweep; nothing here
- * auto-books.
+ * auto-books. A payment method set to Bokförs inte här (mode 'not_booked')
+ * also hides its open and its new orders, in the database with the write
+ * itself (webshop_store_settings_follow_payment_methods).
+ *
+ * GET for one store (platform and store_scope) with
+ * include=payment_methods also answers the payment methods its orders carry,
+ * hidden orders included.
  */
 export const GET = withRouteContext(
   'webshop_order.settings.read',
@@ -31,7 +37,20 @@ export const GET = withRouteContext(
       log.error('failed to read webshop store settings', error)
       return errorResponse(error, log, { requestId })
     }
-    return NextResponse.json({ data: data ?? [] })
+    if (searchParams.get('include') !== 'payment_methods' || !platform || !storeScope) {
+      return NextResponse.json({ data: data ?? [] })
+    }
+
+    const { data: methods, error: methodsError } = await supabase.rpc('webshop_store_payment_methods', {
+      p_company_id: companyId,
+      p_platform: platform,
+      p_store_scope: storeScope,
+    })
+    if (methodsError) {
+      log.error('failed to read the payment methods of a webshop store', methodsError)
+      return errorResponse(methodsError, log, { requestId })
+    }
+    return NextResponse.json({ data: data ?? [], payment_methods: methods ?? [] })
   },
 )
 

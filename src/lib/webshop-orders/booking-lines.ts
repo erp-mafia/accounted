@@ -131,21 +131,34 @@ export function defaultEntryDate(order: Pick<WebshopOrder, 'paid_date' | 'order_
  * payment method as invoice-flow (the dialog then nudges toward Skapa
  * faktura instead), and the verifikationsserie the store books this method
  * in: null when it names none, so the company's series for the source type
- * applies. Only a single letter A-Z counts as a series.
+ * applies. Only a single letter A-Z counts as a series. notBookedHere: the
+ * store set the method to Bokförs inte här, so its orders are hidden and
+ * booked some other way; one that is shown (a person chose Visa igen, or it
+ * refunds an order booked here) books like a method with no account of its
+ * own.
  */
 export function resolvePaymentAccount(
   order: Pick<WebshopOrder, 'payment_method'>,
   settings: Pick<WebshopStoreSettings, 'payment_method_account_map'> | null | undefined,
-): { account: string; invoiceMode: boolean; mapped: boolean; voucherSeries: string | null } {
+): { account: string; invoiceMode: boolean; notBookedHere: boolean; mapped: boolean; voucherSeries: string | null } {
   const method = order.payment_method
   const policy = method ? settings?.payment_method_account_map?.[method] : undefined
-  if (!policy) return { account: DEFAULT_PAYMENT_ACCOUNT, invoiceMode: false, mapped: false, voucherSeries: null }
-  if (policy.mode === 'invoice') {
-    return { account: DEFAULT_PAYMENT_ACCOUNT, invoiceMode: true, mapped: true, voucherSeries: null }
+  if (!policy) {
+    return { account: DEFAULT_PAYMENT_ACCOUNT, invoiceMode: false, notBookedHere: false, mapped: false, voucherSeries: null }
+  }
+  if (policy.mode !== 'book') {
+    return {
+      account: DEFAULT_PAYMENT_ACCOUNT,
+      invoiceMode: policy.mode === 'invoice',
+      notBookedHere: policy.mode === 'not_booked',
+      mapped: true,
+      voucherSeries: null,
+    }
   }
   return {
     account: policy.account,
     invoiceMode: false,
+    notBookedHere: false,
     mapped: true,
     voucherSeries: isVoucherSeriesLetter(policy.voucher_series) ? policy.voucher_series : null,
   }
@@ -186,24 +199,6 @@ export function rememberPaymentAccount(
     account,
   }
   return { ...(map ?? {}), [method]: policy }
-}
-
-/**
- * The payment methods a store's orders carry, each with a display title, in
- * first-seen order (the mapping form's rows). A needs_review row's title says
- * why the order is held (Zettle: "Dricks ingår: bokför manuellt"), not what
- * the method is, so it never names the method.
- */
-export function paymentMethodsSeen(
-  rows: ReadonlyArray<Pick<WebshopOrder, 'payment_method' | 'payment_method_title' | 'status'>>,
-): Array<{ method: string; title: string | null }> {
-  const seen = new Map<string, string | null>()
-  for (const row of rows) {
-    if (!row.payment_method) continue
-    const title = row.status === 'needs_review' ? null : row.payment_method_title
-    if (!seen.get(row.payment_method)) seen.set(row.payment_method, title)
-  }
-  return Array.from(seen.entries()).map(([method, title]) => ({ method, title }))
 }
 
 /**

@@ -128,8 +128,8 @@ export async function createInvoiceFromWebshopOrder(
       details: { manually_booked_at: order.manually_booked_at },
     }
   }
-  // Hidden (Dölj): a person said the order is never booked. Visa igen
-  // undoes it.
+  // Hidden: a person (Dölj), or the store's Bokförs inte här for the payment
+  // method, said the order is not booked. Visa igen undoes it.
   if (order.hidden_at) {
     return { ok: false, code: 'WEBSHOP_ORDER_HIDDEN', details: { hidden_at: order.hidden_at } }
   }

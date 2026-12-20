@@ -15,9 +15,9 @@ import {
 import { useCompanySettings } from '@/components/settings/useSettings'
 import { ACCOUNT_NUMBER_RE } from '@/lib/invariants/account-number'
 import { buildVoucherSeriesOptions } from '@/lib/bookkeeping/voucher-series-resolver'
-import { DEFAULT_PAYMENT_ACCOUNT, paymentMethodsSeen } from '@/lib/webshop-orders/booking-lines'
+import { DEFAULT_PAYMENT_ACCOUNT } from '@/lib/webshop-orders/booking-lines'
+import { savePaymentMethodMap, withChangedMethods } from '@/lib/webshop-orders/payment-method-map'
 import type {
-  WebshopOrder,
   WebshopPaymentMethodPolicy,
   WebshopPlatform,
   WebshopStoreSettings,
@@ -26,16 +26,12 @@ import type {
 interface PaymentMethodMappingFormProps {
   platform: WebshopPlatform
   storeScope: string
-  /**
-   * Payment methods observed on this store's orders. Omitted: derived from a
-   * sample of the store's synced orders.
-   */
-  methods?: Array<{ method: string; title: string | null }>
 }
 
-type DraftPolicy =
-  | { mode: 'book'; account: string; voucher_series?: string | null }
-  | { mode: 'invoice' }
+interface StorePaymentMethod {
+  method: string
+  title: string | null
+}
 
 /** The series select's value for "no series of its own". */
 const COMPANY_SERIES = '__company__'
@@ -47,11 +43,13 @@ const COMPANY_SERIES = '__company__'
  * toward Skapa faktura for those orders. A method booked to an account may
  * also name its verifikationsserie: Bokför and a kontantfaktura made from
  * its orders are then numbered there instead of in the company's series.
+ * "Bokförs inte här" is for orders booked some other way (a till's daily Z
+ * report): saving it moves the method's open orders to Dolda, and new ones
+ * land there.
  */
 export function PaymentMethodMappingForm({
   platform,
   storeScope,
-  methods,
 }: PaymentMethodMappingFormProps) {
   const t = useTranslations('webshop_orders')
   const { canWrite, lockedTitle } = useViewerLock()
@@ -64,44 +62,27 @@ export function PaymentMethodMappingForm({
     [companySettings?.voucher_series_labels],
   )
   const [saved, setSaved] = useState<Record<string, WebshopPaymentMethodPolicy>>({})
-  const [draft, setDraft] = useState<Record<string, DraftPolicy>>({})
+  const [draft, setDraft] = useState<Record<string, WebshopPaymentMethodPolicy>>({})
   const [loading, setLoading] = useState(true)
   // A failed read of the stored mapping is not "nothing mapped": no rows and
   // no save until a read succeeds, so a save never overwrites what is stored.
   const [loadFailed, setLoadFailed] = useState(false)
   const [saving, setSaving] = useState(false)
-  const [derivedMethods, setDerivedMethods] = useState<
-    Array<{ method: string; title: string | null }>
-  >([])
-
-  useEffect(() => {
-    if (methods !== undefined) return
-    let cancelled = false
-    fetch(
-      `/api/webshop-orders?platform=${platform}&store_scope=${encodeURIComponent(storeScope)}&limit=200`,
-    )
-      .then((r) => (r.ok ? r.json() : { data: [] }))
-      .then((json: { data: WebshopOrder[] }) => {
-        if (cancelled) return
-        setDerivedMethods(paymentMethodsSeen(json.data ?? []))
-      })
-      .catch(() => undefined) // no methods seen: the form lists none, so nothing is saved over
-    return () => {
-      cancelled = true
-    }
-  }, [methods, platform, storeScope])
+  // Every payment method the store's orders carry, hidden orders included.
+  const [methods, setMethods] = useState<StorePaymentMethod[]>([])
 
   useEffect(() => {
     let cancelled = false
     fetch(
-      `/api/webshop-orders/settings?platform=${platform}&store_scope=${encodeURIComponent(storeScope)}`,
+      `/api/webshop-orders/settings?platform=${platform}&store_scope=${encodeURIComponent(storeScope)}&include=payment_methods`,
     )
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`mapping read failed: ${r.status}`))))
-      .then((json: { data: WebshopStoreSettings[] }) => {
+      .then((json: { data: WebshopStoreSettings[]; payment_methods: StorePaymentMethod[] }) => {
         if (cancelled) return
         const map = json.data[0]?.payment_method_account_map ?? {}
+        setMethods(json.payment_methods)
         setSaved(map)
-        setDraft(map as Record<string, DraftPolicy>)
+        setDraft(map)
       })
       .catch(() => {
         if (!cancelled) setLoadFailed(true)
@@ -116,20 +97,19 @@ export function PaymentMethodMappingForm({
 
   // Methods seen on orders plus any mapped-but-no-longer-seen leftovers.
   const rows = useMemo(() => {
-    const source = methods ?? derivedMethods
-    const known = new Map(source.map((m) => [m.method, m.title]))
+    const known = new Map(methods.map((m) => [m.method, m.title]))
     for (const method of Object.keys(saved)) {
       if (!known.has(method)) known.set(method, null)
     }
     return Array.from(known.entries()).map(([method, title]) => ({ method, title }))
-  }, [methods, derivedMethods, saved])
+  }, [methods, saved])
 
   const dirty = useMemo(() => JSON.stringify(draft) !== JSON.stringify(saved), [draft, saved])
 
-  const setMode = (method: string, mode: 'book' | 'invoice') => {
+  const setMode = (method: string, mode: WebshopPaymentMethodPolicy['mode']) => {
     setDraft((prev) => {
       const current = prev[method]
-      if (mode === 'invoice') return { ...prev, [method]: { mode: 'invoice' } }
+      if (mode !== 'book') return { ...prev, [method]: { mode } }
       return {
         ...prev,
         [method]: {
@@ -169,19 +149,13 @@ export function PaymentMethodMappingForm({
   async function save() {
     setSaving(true)
     try {
-      const res = await fetch('/api/webshop-orders/settings', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          platform,
-          store_scope: storeScope,
-          payment_method_account_map: draft,
-        }),
-      })
-      if (!res.ok) throw new Error(`save failed: ${res.status}`)
-      const json = (await res.json()) as { data: WebshopStoreSettings }
-      setSaved(json.data.payment_method_account_map)
-      setDraft(json.data.payment_method_account_map as Record<string, DraftPolicy>)
+      const stored = await savePaymentMethodMap({ platform, store_scope: storeScope }, (map) =>
+        withChangedMethods(map, saved, draft),
+      )
+      if (stored) {
+        setSaved(stored.payment_method_account_map)
+        setDraft(stored.payment_method_account_map)
+      }
       toast({ title: t('mapping_saved') })
     } catch {
       toast({ title: t('mapping_save_failed'), variant: 'destructive' })
@@ -190,7 +164,7 @@ export function PaymentMethodMappingForm({
     }
   }
 
-  if (loading || rows.length === 0) return null
+  if (loading) return null
 
   if (loadFailed) {
     return (
@@ -199,6 +173,9 @@ export function PaymentMethodMappingForm({
       </SettingsGroup>
     )
   }
+
+  // A store with no orders yet has no payment methods to set.
+  if (rows.length === 0) return null
 
   return (
     <SettingsGroup label={t('mapping_title')}>
@@ -211,7 +188,8 @@ export function PaymentMethodMappingForm({
         const account = policy?.mode === 'book' ? policy.account : ''
         return (
           <SettingsRow key={method} label={<span data-ph-mask="">{title || method}</span>}>
-            <SettingsRowEnd>
+            {/* Account and series beside the choice: wider than a phone, and than the control column. */}
+            <SettingsRowEnd className="shrink flex-wrap justify-end">
               <select
                 value={policy ? mode : 'unmapped'}
                 onChange={(e) => {
@@ -222,7 +200,7 @@ export function PaymentMethodMappingForm({
                       return next
                     })
                   } else {
-                    setMode(method, e.target.value as 'book' | 'invoice')
+                    setMode(method, e.target.value as WebshopPaymentMethodPolicy['mode'])
                   }
                 }}
                 className="rounded-md border border-border bg-transparent px-3 py-[5px] text-[13px]"
@@ -231,6 +209,7 @@ export function PaymentMethodMappingForm({
                 <option value="unmapped">{t('mapping_mode_unmapped')}</option>
                 <option value="book">{t('mapping_mode_book')}</option>
                 <option value="invoice">{t('mapping_mode_invoice')}</option>
+                <option value="not_booked">{t('mapping_mode_not_booked')}</option>
               </select>
               {policy?.mode === 'book' && (
                 <SettingsInput
@@ -238,7 +217,7 @@ export function PaymentMethodMappingForm({
                   onChange={(e) => setAccount(method, e.target.value.trim())}
                   inputMode="numeric"
                   maxLength={4}
-                  className="w-20 text-right tabular-nums"
+                  className="w-20 flex-none text-right tabular-nums"
                   aria-label={t('mapping_account_aria', { method: title || method })}
                 />
               )}
@@ -261,6 +240,9 @@ export function PaymentMethodMappingForm({
           </SettingsRow>
         )
       })}
+      {Object.values(draft).some((p) => p.mode === 'not_booked') && (
+        <p className="px-1 pt-3 text-xs leading-relaxed text-muted-foreground">{t('mapping_not_booked_note')}</p>
+      )}
       <div className="flex items-center justify-between px-1 pt-3">
         <SettingsRowNote>{t('mapping_note')}</SettingsRowNote>
         {dirty && (

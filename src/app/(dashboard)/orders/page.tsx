@@ -128,7 +128,8 @@ function tabQuery(tab: StatusTab): string {
       return '&row_type=refund'
     case 'booked':
       return '&booked=booked'
-    // Rows a person hid (Dölj) show only here; every other tab leaves them out.
+    // Hidden rows (Dölj, or the store's Bokförs inte här for the payment
+    // method) show only here; every other tab leaves them out.
     case 'hidden':
       return '&hidden=only'
     default:
@@ -463,8 +464,9 @@ export default function OrdersPage() {
         />
       ) : loadFailed ? (
         <LoadError title={t('load_failed_title')} onRetry={() => void load()} />
-      ) : visibleRows.length === 0 && (tab !== 'all' || storeScope) ? (
-        // Filtered to nothing: the orders exist, so no connect-your-shop CTA.
+      ) : visibleRows.length === 0 && (tab !== 'all' || storeScope || stores.length > 0) ? (
+        // Filtered to nothing: the orders exist (every one can be hidden), so
+        // no connect-your-shop CTA.
         // A live region so a filter change that empties the list is announced.
         <p role="status" aria-live="polite" className="py-3 text-[13px] text-muted-foreground">
           {t('empty_filtered_title')}
@@ -953,9 +955,14 @@ function OrderStatus({
       ) : (
         <span className="text-xs text-muted-foreground">{t('status_voided')}</span>
       )
-    // Hidden by a person (Dölj): a chosen state, so muted text.
+    // Hidden by a person (Dölj), or by the store's setting for the payment
+    // method (Bokförs inte här): a chosen state, so muted text.
     case 'hidden':
-      return <span className="text-xs text-muted-foreground">{t('status_hidden')}</span>
+      return (
+        <span className="text-xs text-muted-foreground">
+          {t(order.hidden_by_payment_method ? 'status_not_booked_here' : 'status_hidden')}
+        </span>
+      )
     case 'invoiced':
       return (
         <Link

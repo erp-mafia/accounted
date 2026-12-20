@@ -98,6 +98,14 @@ const WARNING_TEXT: Record<string, { sv: string; en: string }> = {
     sv: 'Betalsättet är markerat som fakturaflöde för butiken. Överväg Skapa faktura i stället för att bokföra direkt.',
     en: 'This payment method is marked as invoice flow for the store. Consider Create invoice instead of booking directly.',
   },
+  not_booked_here_method: {
+    sv: 'Betalsättet är inställt på Bokförs inte här för butiken. Kontrollera att försäljningen inte redan är bokförd på annat sätt.',
+    en: 'This payment method is set to Not booked here for the store. Check that the sale is not already booked some other way.',
+  },
+  not_booked_here_refund: {
+    sv: 'Betalsättet är inställt på Bokförs inte här för butiken. Bokför återbetalningen bara om ordern är bokförd här, och på samma betalkonto som ordern.',
+    en: 'This payment method is set to Not booked here for the store. Book the refund only if its order is booked here, and on the same payment account as the order.',
+  },
 }
 
 function warning(code: keyof typeof WARNING_TEXT): OperationWarning {
@@ -115,6 +123,9 @@ export function webshopOrderWarnings(
   settings: WebshopStoreSettings | null,
 ): OperationWarning[] {
   const out: OperationWarning[] = []
+  // Whether to book it at all, before the hints on how.
+  const { invoiceMode, notBookedHere } = resolvePaymentAccount(order, settings)
+  if (notBookedHere) out.push(warning(order.row_type === 'order' ? 'not_booked_here_method' : 'not_booked_here_refund'))
   const country = order.customer_country?.toUpperCase()
   // The store's country rules answer the question for the buckets they
   // cover; the hint stays for the rest, and for platforms they do not apply to.
@@ -129,9 +140,7 @@ export function webshopOrderWarnings(
   }
   if (order.vat_breakdown.length === 0) out.push(warning('vat_breakdown_missing'))
   else if (unsupportedSwedishRates(routing).length > 0) out.push(warning('unsupported_vat_rate'))
-  if (order.row_type === 'order' && resolvePaymentAccount(order, settings).invoiceMode) {
-    out.push(warning('invoice_mode_method'))
-  }
+  if (order.row_type === 'order' && invoiceMode) out.push(warning('invoice_mode_method'))
   if (suggestedBooking(order, settings)?.gap?.booked === null) out.push(warning('vat_breakdown_gap'))
   return out
 }
