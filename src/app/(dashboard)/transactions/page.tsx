@@ -53,7 +53,6 @@ import { BankFetchSyncDialog, FileSyncDialog } from '@/components/banking/BankFe
 import { compareBooked } from '@/components/common/BookedBalanceMark'
 import { balanceLines as sourceBalanceLines, listedOrCachedSnapshot, skattekontoShownBalance } from '@/lib/cash-accounts/listed-balance'
 import { onBankSyncUpdated } from '@/lib/transactions/bank-sync-signal'
-import { cashAccountKontoLabel, cashAccountLogoUrl } from '@/lib/cash-accounts/labels'
 import { oldestBalanceRead } from '@/lib/cash-accounts/balance-read-at'
 import { shortDateTime } from '@/lib/inkorg/dates'
 import type { RowProposal } from '@/components/transactions/TransactionInboxCard'
