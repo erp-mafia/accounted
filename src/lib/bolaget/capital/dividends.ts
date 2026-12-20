@@ -1890,8 +1890,9 @@ export interface LedgerDividendInput {
   /**
    * Whether the KU31 of the payment day's year is filed with every dividend of
    * that year, this one included, as when it was filed before the books moved
-   * here: true keeps the year's reminder as done, false has it open. Absent
-   * when nobody was asked.
+   * here: true keeps the year's reminder as done, but leaves an open one open
+   * beside another dividend of the year in the register; false has it open.
+   * Absent when nobody was asked.
    */
   ku31_already_filed?: boolean | null
 }
