@@ -246,14 +246,12 @@ describe('a payment method set to Bokförs inte här', () => {
     const refund = (parent: string, db?: Queryable) =>
       insertRow(companyId, userId, { method: 'till_card', type: 'refund', parent }, db)
     const before = [await refund(booked), await refund(invoiced), await refund(open)]
-    // Marked as booked: on a verifikat here, or somewhere the mark does not name.
-    const [markedHere, markedElsewhere] = [
-      await insertRow(companyId, userId, { method: 'till_card' }),
-      await insertRow(companyId, userId, { method: 'till_card' }),
-    ]
-    await mark(markedHere, entry)
-    await mark(markedElsewhere, null)
-    const ofMarked = [await refund(markedHere), await refund(markedElsewhere)]
+    // Marked as booked, some other way: on the till's daily report, which the mark may name.
+    const onReport = await insertRow(companyId, userId, { method: 'till_card' })
+    const markedOnly = await insertRow(companyId, userId, { method: 'till_card' })
+    await mark(onReport, entry)
+    await mark(markedOnly, null)
+    const ofMarked = [await refund(onReport), await refund(markedOnly)]
 
     await saveSettings(getPool(), companyId, userId, { till_card: NOT_BOOKED })
     expect(await standing(getPool(), booked)).toBe('shown')
@@ -262,9 +260,10 @@ describe('a payment method set to Bokförs inte här', () => {
     expect(await standing(getPool(), before[0])).toBe('shown')
     expect(await standing(getPool(), before[1])).toBe('shown')
     expect(await standing(getPool(), before[2])).toBe('rule')
-    expect(await standing(getPool(), ofMarked[0])).toBe('shown')
+    // A return in the till is on the till's own report: shown, it would be booked twice.
+    expect(await standing(getPool(), ofMarked[0])).toBe('rule')
     expect(await standing(getPool(), ofMarked[1])).toBe('rule')
-    expect(await standing(getPool(), await refund(markedHere))).toBe('shown')
+    expect(await standing(getPool(), await refund(onReport))).toBe('rule')
 
     // The same for refunds the sync (the service role) stores from then on.
     const after = await runAsServiceRole(async (client) => [
@@ -307,7 +306,6 @@ describe('a payment method set to Bokförs inte här', () => {
     for (const [column, value] of [
       ['journal_entry_id', entry],
       ['invoice_id', invoice],
-      ['manually_booked_at = now(), manually_booked_journal_entry_id', entry],
     ]) {
       const order = await insertRow(companyId, userId, { method: 'till_card' })
       const refund = await insertRow(companyId, userId, { method: 'till_card', type: 'refund', parent: order })
@@ -315,7 +313,7 @@ describe('a payment method set to Bokförs inte här', () => {
       const ofAnother = await insertRow(companyId, userId, { method: 'till_card', type: 'refund' })
       expect(await standing(getPool(), refund)).toBe('rule')
 
-      // Visa igen on the order, then Bokför, Skapa faktura or Markera som bokförd, as the member.
+      // Visa igen on the order, then Bokför or Skapa faktura, as the member.
       await setHidden(order, null)
       await withUserContext(userId, async (client) => {
         await client.query(`UPDATE public.webshop_orders SET ${column} = $2 WHERE id = $1`, [order, value])
@@ -324,6 +322,13 @@ describe('a payment method set to Bokförs inte här', () => {
         expect(await standing(client, ofAnother)).toBe('rule')
       })
     }
+
+    // Shown again and marked as booked on the till's report: the refund stays with the setting.
+    const marked = await insertRow(companyId, userId, { method: 'till_card' })
+    const ofMarked = await insertRow(companyId, userId, { method: 'till_card', type: 'refund', parent: marked })
+    await setHidden(marked, null)
+    await mark(marked, entry)
+    expect(await standing(getPool(), ofMarked)).toBe('rule')
 
     // A refund stored before its order is linked to it by a later sync.
     const booked = await insertRow(companyId, userId, { method: 'till_card', entry })

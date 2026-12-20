@@ -20,7 +20,9 @@
 -- - a refund whose order is booked or invoiced here is never hidden by the
 --   rule. The sale and its VAT stand in these books, so the refund belongs
 --   here too, and hiding it would leave them overstated with nothing said. An
---   order marked as booked counts when the mark names a verifikat here;
+--   order only marked as booked does not count, also when the mark names its
+--   verifikat: it was booked some other way, and that way books the refund too
+--   (the daily Z report with the sale, and a later one with the return);
 -- - Visa igen on one row lasts: the next sync leaves the method as it was, so
 --   the rule is not read again for it. Hidden once more (Ångra, Dölj) while
 --   the setting is on, the row is the rule's again.
@@ -85,7 +87,7 @@ BEGIN
        AND s.store_scope = NEW.store_scope;
 
     IF v_not_booked AND NEW.parent_order_id IS NOT NULL THEN
-      SELECT COALESCE(p.journal_entry_id, p.invoice_id, p.manually_booked_journal_entry_id) IS NOT NULL
+      SELECT COALESCE(p.journal_entry_id, p.invoice_id) IS NOT NULL
         INTO v_order_booked
         FROM public.webshop_orders p
        WHERE p.id = NEW.parent_order_id
@@ -128,9 +130,8 @@ CREATE TRIGGER webshop_order_follow_payment_method
   BEFORE INSERT OR UPDATE OF payment_method, parent_order_id, hidden_at ON public.webshop_orders
   FOR EACH ROW EXECUTE FUNCTION public.webshop_order_follow_payment_method();
 
--- An order a person shows again and books, invoices, or marks as booked on a
--- verifikat here, after its refund was hidden: the refund is to be booked here
--- from then on.
+-- An order a person shows again and books, or invoices, after its refund was
+-- hidden: the refund is to be booked here from then on.
 CREATE FUNCTION public.webshop_order_booked_shows_refunds()
 RETURNS trigger
 LANGUAGE plpgsql
@@ -153,11 +154,11 @@ COMMENT ON FUNCTION public.webshop_order_booked_shows_refunds() IS
   'Trigger on webshop_orders: an order booked or invoiced here shows the refunds that its store''s Bokförs inte här had hidden (20261220151700).';
 
 CREATE TRIGGER webshop_order_booked_shows_refunds
-  AFTER UPDATE OF journal_entry_id, invoice_id, manually_booked_journal_entry_id ON public.webshop_orders
+  AFTER UPDATE OF journal_entry_id, invoice_id ON public.webshop_orders
   FOR EACH ROW
   WHEN (
-    COALESCE(OLD.journal_entry_id, OLD.invoice_id, OLD.manually_booked_journal_entry_id) IS NULL
-    AND COALESCE(NEW.journal_entry_id, NEW.invoice_id, NEW.manually_booked_journal_entry_id) IS NOT NULL
+    COALESCE(OLD.journal_entry_id, OLD.invoice_id) IS NULL
+    AND COALESCE(NEW.journal_entry_id, NEW.invoice_id) IS NOT NULL
   )
   EXECUTE FUNCTION public.webshop_order_booked_shows_refunds();
 
@@ -227,7 +228,7 @@ BEGIN
            FROM public.webshop_orders p
           WHERE p.id = o.parent_order_id
             AND p.company_id = o.company_id
-            AND COALESCE(p.journal_entry_id, p.invoice_id, p.manually_booked_journal_entry_id) IS NOT NULL
+            AND COALESCE(p.journal_entry_id, p.invoice_id) IS NOT NULL
        );
   END IF;
 
