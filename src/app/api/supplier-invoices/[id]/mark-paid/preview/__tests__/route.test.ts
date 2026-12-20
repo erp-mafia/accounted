@@ -7,6 +7,11 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
+// Nothing stands unlinked in these tests: unlinked-verifikat.test.ts covers the check itself.
+vi.mock('@/lib/invoices/unlinked-verifikat', () => ({
+  unlinkedVerifikatRefusal: vi.fn(async () => null),
+  unlinkedVerifikat: vi.fn(async () => new Map()),
+}))
 // The payment date's lock: mocked so it consumes no slot in the Supabase mock;
 // pinned by lib/api/v1/__tests__/check-period-lock.test.ts.
 vi.mock('@/lib/api/v1/check-period-lock', () => ({

@@ -28,7 +28,10 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { resolve } from 'node:path'
 
 // Nothing stands unlinked in these tests: unlinked-verifikat.test.ts covers the check itself.
-vi.mock('@/lib/invoices/unlinked-verifikat', () => ({ unlinkedVerifikatRefusal: vi.fn(async () => null) }))
+vi.mock('@/lib/invoices/unlinked-verifikat', () => ({
+  unlinkedVerifikatRefusal: vi.fn(async () => null),
+  unlinkedVerifikat: vi.fn(async () => new Map()),
+}))
 
 vi.mock('@/lib/supabase/server', () => ({
   createClient: vi.fn(),

@@ -58,6 +58,10 @@ export type BatchExclusionReason =
   | 'reference_missing'
   // The attest policy requires attest for the invoice and it has not been given.
   | 'attest_required'
+  // The books hold a payment verifikat of the invoice that it does not know of
+  // (lib/invoices/unlinked-verifikat.ts): the money may have left already, so
+  // a person links or reverses that verifikat first.
+  | 'payment_already_booked'
   // The supplier debits the invoice itself (autogiro, account debit): paying
   // it as well would pay it twice (crm#1463).
   | 'auto_debit'
@@ -109,6 +113,8 @@ export interface BatchEvaluationOptions {
   activeBatchIdByInvoice?: ReadonlyMap<string, string>
   /** Invoices payment waits with: the attest policy requires attest and it has not been given. */
   attestBlocked?: ReadonlySet<string>
+  /** Invoices whose payment the books already hold, unknown to the invoice (unlinkedVerifikat). */
+  paymentBooked?: { has(invoiceId: string): boolean }
   /**
    * Whether the company attests supplier invoices at all
    * (PAYMENT_ATTEST_GATE.attestsSupplierInvoices). False (no attest step:
@@ -152,11 +158,13 @@ function openInvoiceReason(invoice: BatchInvoiceFacts): BatchExclusionReason | n
 }
 
 /**
- * What every channel checks after the currency and before the payee: the card
- * may be the old account or empty, and the reason a person must act on is the
- * account the invoice states; then the attest policy.
+ * What every channel checks after the currency and before the payee: a payment
+ * the books already hold; the account the invoice states, since the card may
+ * be the old one or empty and that account is what a person must act on; then
+ * the attest policy.
  */
 function heldInvoiceReason(invoice: BatchInvoiceFacts, options: BatchEvaluationOptions): BatchExclusionReason | null {
+  if (options.paymentBooked?.has(invoice.id)) return 'payment_already_booked'
   if (invoice.payee_hold) return invoice.payee_hold
   if (options.attestBlocked?.has(invoice.id)) return 'attest_required'
   return null
@@ -275,11 +283,11 @@ export type ProviderInvoiceEvaluation =
 export function evaluateInvoiceForProvider(
   invoice: BatchInvoiceFacts & { bank_entered_at?: string | null },
   supplier: SupplierPayeeSource & ForeignPayeeSource,
-  options: Pick<BatchEvaluationOptions, 'attestBlocked' | 'companyAttests'>,
+  options: Pick<BatchEvaluationOptions, 'attestBlocked' | 'paymentBooked' | 'companyAttests'>,
 ): ProviderInvoiceEvaluation {
   const closed = openInvoiceReason(invoice)
   if (closed) return { eligible: false, reason: closed }
-  const held = heldInvoiceReason(invoice, { today: '', attestBlocked: options.attestBlocked })
+  const held = heldInvoiceReason(invoice, { today: '', attestBlocked: options.attestBlocked, paymentBooked: options.paymentBooked })
   if (held) return { eligible: false, reason: held }
   // "Inlagd i banken": a person said it is already typed into the bank. Unticked first, it can go.
   if (invoice.bank_entered_at) return { eligible: false, reason: 'bank_entered' }

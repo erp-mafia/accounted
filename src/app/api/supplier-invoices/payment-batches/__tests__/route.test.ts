@@ -15,6 +15,11 @@ const handoffs = vi.hoisted(() => ({
   loadInvoiceTakingProviders: vi.fn(async () => [] as Array<{ connection_id: string; name: string }>),
   wasHandedToProvider: vi.fn(async () => false),
 }))
+// Nothing stands unlinked in these tests: unlinked-verifikat.test.ts covers the check itself.
+vi.mock('@/lib/invoices/unlinked-verifikat', () => ({
+  unlinkedVerifikatRefusal: vi.fn(async () => null),
+  unlinkedVerifikat: vi.fn(async () => new Map()),
+}))
 vi.mock('@/lib/payments/provider-handoffs', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/payments/provider-handoffs')>()),
   ...handoffs,

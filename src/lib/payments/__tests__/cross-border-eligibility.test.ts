@@ -97,6 +97,7 @@ describe('evaluateForeignInvoiceForBank', () => {
     expect(evaluateForeignInvoiceForBank({ ...invoice, remaining_amount: 0 }, card, options)).toMatchObject({ eligible: false, reason: 'nothing_remaining' })
     expect(evaluateForeignInvoiceForBank({ ...invoice, payee_hold: 'payee_unconfirmed' }, card, options)).toMatchObject({ eligible: false, reason: 'payee_unconfirmed' })
     expect(evaluateForeignInvoiceForBank(invoice, card, { ...options, attestBlocked: new Set(['inv-1']) })).toMatchObject({ eligible: false, reason: 'attest_required' })
+    expect(evaluateForeignInvoiceForBank(invoice, card, { ...options, paymentBooked: new Set(['inv-1']) })).toMatchObject({ eligible: false, reason: 'payment_already_booked' })
     expect(evaluateForeignInvoiceForBank({ ...invoice, approved_at: null }, card, options)).toMatchObject({ eligible: true, warnings: ['unattested'] })
   })
 

@@ -219,6 +219,7 @@ export const invoicesSetoffBook = defineOperation({
     'SETOFF_PERIOD_LOCKED',
     'SETOFF_LEDGER_MISMATCH',
     'SETOFF_RACE',
+    'VOUCHER_POSTED_NOT_LINKED',
     'SETOFF_BOOKING_FAILED',
   ],
   http: { method: 'POST', path: V1 },

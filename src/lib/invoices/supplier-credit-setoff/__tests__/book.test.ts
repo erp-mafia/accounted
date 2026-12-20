@@ -10,6 +10,11 @@ const mocks = vi.hoisted(() => ({
   inFlight: vi.fn(async (..._args: unknown[]) => new Set<string>()),
 }))
 
+// Nothing stands unlinked in these tests: unlinked-verifikat.test.ts covers the check itself.
+vi.mock('@/lib/invoices/unlinked-verifikat', () => ({
+  unlinkedVerifikatRefusal: vi.fn(async () => null),
+  unlinkedVerifikat: vi.fn(async () => new Map()),
+}))
 vi.mock('@/lib/posting/port', () => ({ postingPort: { postJournalEntry: (...args: unknown[]) => mocks.post(...args) } }))
 vi.mock('@/lib/invoices/supplier-voucher-matching', () => ({
   linkSupplierInvoiceToVoucher: (...args: unknown[]) => mocks.link(...args),
@@ -27,6 +32,7 @@ vi.mock('@/lib/dates/iso', async (importOriginal) => ({
 }))
 
 import { bookCreditSetoff, canRegisterOwnCredit, readCreditSetoff } from '../book'
+import { unlinkedVerifikatRefusal } from '@/lib/invoices/unlinked-verifikat'
 
 const { supabase, enqueueMany, reset } = createQueuedMockSupabase()
 const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } as unknown as Logger
@@ -78,6 +84,20 @@ beforeEach(() => {
 })
 
 describe('bookCreditSetoff', () => {
+  it('posts nothing when the books already hold a payment of one of them, or cannot be read', async () => {
+    const refusal = { code: 'VOUCHER_POSTED_NOT_LINKED' as const, details: { journal_entry_id: 'je-1', voucher: 'A7', invoice_id: 'inv-1' } }
+    vi.mocked(unlinkedVerifikatRefusal).mockResolvedValueOnce(refusal).mockRejectedValueOnce(new Error('timeout'))
+    const ask = () => {
+      enqueueMany([{ data: [credit(), row()] }, accrual, noCarry])
+      return bookCreditSetoff(ctx, { creditId: 'cre-1', allocations: [{ supplierInvoiceId: 'inv-1', amount: 400 }], setoffDate: '2026-05-20' })
+    }
+    expect(await ask()).toEqual({ ok: false, ...refusal })
+    expect([...vi.mocked(unlinkedVerifikatRefusal).mock.calls[0][2]].sort()).toEqual(['cre-1', 'inv-1'])
+    reset()
+    expect(await ask()).toMatchObject({ ok: false })
+    expect(mocks.post).not.toHaveBeenCalled()
+  })
+
   it("posts nothing when the supplier's name cannot be read: it would be missing from the verifikat for good", async () => {
     enqueueMany([
       { data: [credit(), row()] },

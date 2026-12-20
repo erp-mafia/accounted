@@ -206,6 +206,12 @@ describe('evaluateInvoiceForBatch', () => {
     expect(other.eligible && other.warnings).toContain('unattested')
   })
 
+  it('excludes an invoice whose payment the books already hold (payment_already_booked), and only that one', () => {
+    const ask = (id: string) => evaluateInvoiceForBatch(invoice(), supplier, { today: TODAY, paymentBooked: new Set([id]) })
+    expect(ask('inv-1')).toEqual({ eligible: false, reason: 'payment_already_booked' })
+    expect(ask('inv-2').eligible).toBe(true)
+  })
+
   it('warns when the invoice already sits in an active batch', () => {
     const result = evaluateInvoiceForBatch(invoice(), supplier, {
       today: TODAY,

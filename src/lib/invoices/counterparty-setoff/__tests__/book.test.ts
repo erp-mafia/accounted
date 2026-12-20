@@ -22,7 +22,10 @@ const h = vi.hoisted(() => ({
   emitInvoicePaidIfSettled: vi.fn(),
   emitSupplierInvoicePaidIfSettled: vi.fn(),
   clearSettledInvoiceSuggestions: vi.fn(),
+  unlinked: vi.fn(),
 }))
+
+vi.mock('@/lib/invoices/unlinked-verifikat', () => ({ unlinkedVerifikatRefusal: h.unlinked }))
 
 vi.mock('../state', () => ({ loadSetoffPair: h.loadSetoffPair, countPairSetoffs: h.countPairSetoffs }))
 vi.mock('@/lib/api/v1/check-period-lock', () => ({ checkPeriodLock: h.checkPeriodLock }))
@@ -120,6 +123,8 @@ beforeEach(() => {
   h.uploadDocument.mockResolvedValue({ id: 'doc-1' })
 })
 
+beforeEach(() => void h.unlinked.mockReset().mockResolvedValue(null))
+
 describe('bookCounterpartySetoff: dry run', () => {
   it('answers the preview and writes nothing', async () => {
     const outcome = await bookCounterpartySetoff(
@@ -201,6 +206,26 @@ describe('bookCounterpartySetoff: dry run', () => {
       ok: false,
       code: 'SETOFF_NO_FISCAL_PERIOD',
     })
+    expect(h.commitSqlPosting).not.toHaveBeenCalled()
+  })
+})
+
+describe('bookCounterpartySetoff: a payment the books already hold', () => {
+  it.each([
+    ['the supplier invoice', 'supplier_payment'],
+    ['the customer invoice', 'payment'],
+  ])('refuses on %s, under a dry run too', async (_side, booking) => {
+    const refusal = { code: 'VOUCHER_POSTED_NOT_LINKED' as const, details: { journal_entry_id: 'je-1', voucher: 'A7', invoice_id: 'x' } }
+    h.unlinked.mockImplementation(async (...args: unknown[]) => (args[3] === booking ? refusal : null))
+    for (const dryRun of [true, false]) {
+      expect(await bookCounterpartySetoff(context(), { invoiceId: 'inv-1', supplierInvoiceId: 'si-1' }, { dryRun })).toEqual({ ok: false, ...refusal })
+    }
+    expect(h.commitSqlPosting).not.toHaveBeenCalled()
+  })
+
+  it('refuses when the books cannot be read', async () => {
+    h.unlinked.mockRejectedValue(new Error('timeout'))
+    expect(await bookCounterpartySetoff(context(), { invoiceId: 'inv-1', supplierInvoiceId: 'si-1' }, { dryRun: false })).toEqual({ ok: false, code: 'SETOFF_BOOKING_FAILED' })
     expect(h.commitSqlPosting).not.toHaveBeenCalled()
   })
 })

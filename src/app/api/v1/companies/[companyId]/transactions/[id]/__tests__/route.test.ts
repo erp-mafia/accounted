@@ -18,6 +18,11 @@ beforeAll(() => {
   process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||= 'test-anon-key'
 })
 
+// Nothing stands unlinked in these tests: unlinked-verifikat.test.ts covers the check itself.
+vi.mock('@/lib/invoices/unlinked-verifikat', () => ({
+  unlinkedVerifikatRefusal: vi.fn(async () => null),
+  unlinkedVerifikat: vi.fn(async () => new Map()),
+}))
 // The payment-day rate is a network read; null falls back to the invoice's own.
 vi.mock('@/lib/currency/riksbanken', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/currency/riksbanken')>()),

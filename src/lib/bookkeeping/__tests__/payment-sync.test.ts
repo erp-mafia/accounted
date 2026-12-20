@@ -124,10 +124,12 @@ describe('syncInvoiceStatusFromPaymentEntry', () => {
       },
       { data: [] }, // bank rows pointing at the entry: released by the storno already
       { data: { paid_amount: 1250, total: 1250, due_date: '2099-12-31', approved_at: '2026-03-01T00:00:00Z' } },
+      { data: [{ id: 'sip-1', amount: 1250 }] }, // every payment row of si-1
       { data: null }, // update si-1
       { data: null }, // delete sip-1
       { data: [{ id: 'tx-1' }] }, // release tx-1
       { data: { paid_amount: 500, total: 1000, due_date: '2099-12-31', approved_at: '2026-03-01T00:00:00Z' } },
+      { data: [{ id: 'sip-2', amount: 300 }] }, // every payment row of si-2
       { data: null }, // update si-2
       { data: null }, // delete sip-2
       { data: [{ id: 'tx-1' }] }, // release tx-1
@@ -210,6 +212,7 @@ describe('syncInvoiceStatusFromPaymentEntry', () => {
       { data: [{ id: 'tx-1' }] }, // transactions pointing at the entry
       // Fully paid before deletion: paid_amount === total
       { data: { paid_amount: 1000, total: 1000, due_date: '2099-12-31' } },
+      { data: [{ id: 'sip-1', amount: 1000 }] }, // every payment row of the invoice
       { data: null }, // UPDATE result
     ])
 
@@ -220,6 +223,7 @@ describe('syncInvoiceStatusFromPaymentEntry', () => {
       'supplier_invoice_payments', // load payment rows
       'transactions', // load bank rows on the entry
       'supplier_invoices', // select
+      'supplier_invoice_payments', // the other payments
       'supplier_invoices', // update status/paid/remaining
       'supplier_invoice_payments', // delete payment row by id
       'transactions', // release linked bank line by id
@@ -233,14 +237,15 @@ describe('syncInvoiceStatusFromPaymentEntry', () => {
       { data: [] }, // no bank rows
       // Started with 1000 paid (multiple payments), reversing 500
       { data: { paid_amount: 1000, total: 1500, due_date: '2099-12-31' } },
+      { data: [{ id: 'sip-1', amount: 500 }, { id: 'sip-0', amount: 500, journal_entry: { status: 'posted' } }] },
       { data: null },
     ])
 
     await syncInvoiceStatusFromPaymentEntry(supabase as never, 'co-1', entry())
 
-    // load payment rows, load bank rows, select invoice, update invoice,
-    // delete payment row. No bank row, so no release.
-    expect((supabase.from as ReturnType<typeof vi.fn>).mock.calls.length).toBe(5)
+    // load payment rows, load bank rows, select invoice, read the other
+    // payments, update invoice, delete payment row. No bank row, so no release.
+    expect((supabase.from as ReturnType<typeof vi.fn>).mock.calls.length).toBe(6)
   })
 
   // A supplier's credit (an invoice below zero) is settled by rows below zero:
@@ -905,6 +910,43 @@ describe('syncInvoiceStatusFromPaymentEntry for a verifikat no payment row names
     expect(tablesUpdated('transactions')).toHaveLength(1)
   })
 
+  // A match that stopped after it claimed the bank row: the storno has taken
+  // the verifikat off the row, and only the invoice on it is left.
+  it.each([
+    ['customer', customer, 'invoice_id'],
+    ['supplier', supplier, 'supplier_invoice_id'],
+  ])('frees the bank row a stopped %s match left naming the invoice', async (_side, verifikat, column) => {
+    const { supabase, calls, tablesUpdated } = createRecordingSupabase([
+      { data: [] },
+      { data: [] }, // no bank row names the entry any more
+      { data: { paid_amount: 0, total: 1250, due_date: '2099-12-31', status: 'registered' } },
+      { data: [{ amount: 0 }] },
+      { data: [{ id: 'tx-1' }] }, // the row that still names the invoice
+      { data: [{ id: 'tx-1' }] },
+    ])
+    await syncInvoiceStatusFromPaymentEntry(supabase, 'co-1', verifikat)
+    const read = calls.filter((c) => c.table === 'transactions')[1]
+    expect(read.ops).toEqual(expect.arrayContaining([
+      { method: 'eq', args: [column, verifikat.source_id] },
+      { method: 'is', args: ['journal_entry_id', null] },
+      { method: 'is', args: ['is_business', null] },
+    ]))
+    const [released] = tablesUpdated('transactions')
+    expect(released.ops.find((o) => o.method === 'update')?.args[0]).toMatchObject({ [column]: null })
+    expect(released.ops).toEqual(expect.arrayContaining([{ method: 'in', args: ['id', ['tx-1']] }]))
+  })
+
+  it('takes only what the supplier invoice had counted of a payment that stopped after its row', async () => {
+    const { supabase, updatePayload } = createRecordingSupabase([
+      { data: [{ id: 'sip-2', amount: 300, transaction_id: null }] },
+      { data: [] },
+      { data: { paid_amount: 500, total: 1250, due_date: '2099-12-31', status: 'partially_paid' } },
+      { data: [{ id: 'sip-1', amount: 500, journal_entry: { status: 'posted' } }, { id: 'sip-2', amount: 300, journal_entry: { status: 'reversed' } }] },
+    ])
+    await syncInvoiceStatusFromPaymentEntry(supabase, 'co-1', supplier)
+    expect(updatePayload('supplier_invoices')).toMatchObject({ status: 'partially_paid', paid_amount: 500, remaining_amount: 750 })
+  })
+
   it('does not reopen a supplier invoice credited since: nothing was ever paid on it', async () => {
     const { supabase, tablesUpdated } = createRecordingSupabase([
       { data: [] },
@@ -933,6 +975,7 @@ describe('syncInvoiceStatusFromPaymentEntry for a verifikat no payment row names
       { data: [{ id: 'sip-1', amount: 1250, transaction_id: null }] },
       { data: [] },
       { data: { paid_amount: 1250, total: 1250, due_date: '2099-12-31', status: 'credited' } },
+      { data: [{ id: 'sip-1', amount: 1250 }] },
       { data: [] },
     ])
     await syncInvoiceStatusFromPaymentEntry(supabase, 'co-1', supplier)

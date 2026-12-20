@@ -482,6 +482,7 @@ const SKIP_REASON = z
     'payee_invalid',
     'reference_missing',
     'attest_required',
+    'payment_already_booked',
     'payee_unconfirmed',
     'payee_rejected',
     'not_found',
@@ -502,7 +503,8 @@ const SKIP_REASON = z
       'foreign IBAN, the BIC, the bank name or a whole postal address); abroad_over_reporting_limit (a payment abroad above 150 000 kr, paid in ' +
       'the online bank); abroad_rate_missing (the invoice has no exchange rate); payee_missing / payee_invalid ' +
       '(the supplier card has no valid bankgiro, plusgiro or clearing + account); reference_missing; attest_required (the attest policy requires ' +
-      'attest and it has not been given); payee_unconfirmed / payee_rejected (the invoice states bank details the supplier card lacks, not ' +
+      'attest and it has not been given); payment_already_booked (the books hold a payment verifikat the invoice does not name: link or reverse ' +
+      'it first); payee_unconfirmed / payee_rejected (the invoice states bank details the supplier card lacks, not ' +
       'approved or rejected by a person: gnubok_confirm_supplier_payee stages the approval); not_found; in_payment_file (sits in an active ' +
       'betalfil: cancel it first); already_in_payment (an open bank payment covers the invoice); at_payment_provider (handed over to a connected ' +
       'payment provider to be paid there: a person takes it back first); plusgiro_account_required (Nordea takes ' +

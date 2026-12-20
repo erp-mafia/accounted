@@ -41,7 +41,7 @@ const supplier = (overrides: Partial<BankAppQrSupplier> = {}): BankAppQrSupplier
 })
 
 /** Nothing holds the invoice for its bank details or its attest; today is before its due date. */
-const CONTEXT: SupplierInvoiceBankAppQrContext = { payeeHold: null, waitsForAttest: false, today: '2026-12-01' }
+const CONTEXT: SupplierInvoiceBankAppQrContext = { payeeHold: null, waitsForAttest: false, paymentBooked: false, today: '2026-12-01' }
 
 function code(
   inv: BankAppQrSupplierInvoice,
@@ -94,6 +94,11 @@ describe('supplierInvoiceBankAppQr', () => {
       expect(code(invoice(), supplier(), { payeeHold }), payeeHold).toEqual({ ok: false, reason: 'payee_held' })
     }
     expect(BANK_APP_QR_FIXABLE.has('payee_held')).toBe(true)
+  })
+
+  it('gives no code while the books hold a payment the invoice does not know of, and says why', () => {
+    expect(code(invoice(), supplier(), { paymentBooked: true })).toEqual({ ok: false, reason: 'payment_already_booked' })
+    expect(BANK_APP_QR_FIXABLE.has('payment_already_booked')).toBe(true)
   })
 
   it('gives no code while the attest policy holds the invoice back from payment, and says why', () => {

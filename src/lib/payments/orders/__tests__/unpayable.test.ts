@@ -34,6 +34,20 @@ describe('unpayableOrders', () => {
     expect([...unpayable]).toEqual(['o1'])
   })
 
+  it('counts an order whose payment the books already hold though its invoice reads unpaid, and throws when they cannot be read', async () => {
+    const invoices = {
+      data: ['inv-o1', 'inv-o2'].map((id) => ({ id, company_id: COMPANY, status: 'approved', is_credit_note: false, remaining_amount: 737.5, paid_amount: 0, payment_journal_entry_id: null })),
+    }
+    const held = createTableMockSupabase({
+      supplier_invoices: invoices,
+      journal_entries: { data: [{ id: 'je-1', source_id: 'inv-o1', source_type: 'supplier_invoice_paid', voucher_series: 'A', voucher_number: 7 }] },
+      supplier_invoice_payments: { data: [] },
+    })
+    expect([...(await unpayableOrders(held.supabase as unknown as SupabaseClient, [order('o1'), order('o2')]))]).toEqual(['o1'])
+    const unread = createTableMockSupabase({ supplier_invoices: invoices, journal_entries: { data: null, error: { message: 'timeout' } } })
+    await expect(unpayableOrders(unread.supabase as unknown as SupabaseClient, [order('o1')])).rejects.toThrow()
+  })
+
   it('reads no invoice at all for skattekonto payments alone', async () => {
     const db = createTableMockSupabase({})
     const unpayable = await unpayableOrders(db.supabase as unknown as SupabaseClient, [order('t1', TAX)])

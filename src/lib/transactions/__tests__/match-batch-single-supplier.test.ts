@@ -21,6 +21,11 @@ const { mockCommitBatch, mockFindCash, mockPlanCash, mockBook } = vi.hoisted(() 
   mockBook: vi.fn(),
 }))
 
+// Nothing stands unlinked in these tests: unlinked-verifikat.test.ts covers the check itself.
+vi.mock('@/lib/invoices/unlinked-verifikat', () => ({
+  unlinkedVerifikatRefusal: vi.fn(async () => null),
+  unlinkedVerifikat: vi.fn(async () => new Map()),
+}))
 vi.mock('@/lib/transactions/is-booked', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/transactions/is-booked')>()),
   decideBankRowRebookingById: vi.fn(async () => ({ outcome: 'open' })),
@@ -50,6 +55,7 @@ vi.mock('@/lib/collections/forward-hook', () => ({ scheduleCollectionForwardDrai
 vi.mock('@/lib/bookkeeping/settlement-account', () => ({ resolveSettlementAccount: vi.fn(async () => '1930') }))
 
 import { matchTransactionBatch, singleSupplierAllocation, type MatchBatchInput } from '../match-batch'
+import { unlinkedVerifikatRefusal } from '@/lib/invoices/unlinked-verifikat'
 
 const TX_ID = '11111111-1111-4111-8111-111111111111'
 const SI_A = '22222222-2222-4222-8222-222222222222'
@@ -134,6 +140,27 @@ describe('singleSupplierAllocation', () => {
     expect(singleSupplierAllocation(fee as MatchBatchInput)).toBeNull()
     expect(singleSupplierAllocation(debt as MatchBatchInput)).toBeNull()
     expect(singleSupplierAllocation(customer as MatchBatchInput)).toBeNull()
+  })
+})
+
+describe('matchTransactionBatch: a supplier invoice whose payment the books already hold', () => {
+  const refusal = { code: 'VOUCHER_POSTED_NOT_LINKED' as const, details: { journal_entry_id: 'je-1', voucher: 'A7', invoice_id: SI_A } }
+
+  it.each([[true], [false]])('refuses it before anything is planned or booked (dry run %s)', async (dryRun) => {
+    vi.mocked(unlinkedVerifikatRefusal).mockResolvedValueOnce(refusal)
+    db.enqueue({ data: TX })
+    expect(await matchTransactionBatch(ctx(), TX_ID, one, { dryRun })).toEqual({ ok: false, ...refusal })
+    expect(mockFindCash).not.toHaveBeenCalled()
+    expect(mockBook).not.toHaveBeenCalled()
+    expect(mockCommitBatch).not.toHaveBeenCalled()
+  })
+
+  it('refuses when the books cannot be read', async () => {
+    vi.mocked(unlinkedVerifikatRefusal).mockRejectedValueOnce(new Error('timeout'))
+    db.enqueue({ data: TX })
+    expect(await matchTransactionBatch(ctx(), TX_ID, one, { dryRun: false })).toMatchObject({ ok: false })
+    expect(mockBook).not.toHaveBeenCalled()
+    expect(mockCommitBatch).not.toHaveBeenCalled()
   })
 })
 
