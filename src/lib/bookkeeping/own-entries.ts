@@ -8,9 +8,11 @@
  * mailed them keeps its books here (imported-entries.ts). A draft is no
  * verifikat.
  *
- * Read by where the books start for the bank feed (lib/bank-sync/books-start.ts)
- * and by the Inkorg's start step (lib/transactions/books-start-rows.ts), which
- * asks only a company with none of its own where its books begin.
+ * Read by where the books start for the bank feed (lib/bank-sync/books-start.ts),
+ * by the Inkorg's start step (lib/transactions/books-start-rows.ts), which
+ * asks only a company with none of its own where its books begin, and by Hem
+ * and the last step of the books act, which say whether the bookkeeping is
+ * running.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { dbError } from '@/lib/errors/db-error'
@@ -22,32 +24,48 @@ const NOT_OWN_SOURCES = ['import', 'opening_balance'] as const
 /** The statuses of a verifikat that was booked: posted, and posted then reversed. */
 const BOOKED_STATUSES = ['posted', 'reversed'] as const
 
+/** entry_date of the first (or newest) verifikat booked here, or null. Throws on a failed read. */
+async function bookedHereDate(supabase: SupabaseClient, companyId: string, end: 'first' | 'newest'): Promise<string | null> {
+  const { data, error } = await supabase
+    .from('journal_entries')
+    .select('entry_date')
+    .eq('company_id', companyId)
+    .in('status', [...BOOKED_STATUSES])
+    .not('source_type', 'in', `(${NOT_OWN_SOURCES.join(',')})`)
+    .order('entry_date', { ascending: end === 'first' })
+    .limit(1)
+    .maybeSingle()
+  if (error) throw dbError(error, 'own vouchers read failed')
+  return (data as { entry_date?: string } | null)?.entry_date ?? null
+}
+
+/** entry_date of the first verifikat a mailed SIE file brought, or null. Throws on a failed read. */
+async function firstMailedFileDate(supabase: SupabaseClient, companyId: string): Promise<string | null> {
+  const { data, error } = await mailedFilesOnly(supabase.from(IMPORTED_ENTRIES).select('entry_date'))
+    .eq('company_id', companyId)
+    .in('status', [...BOOKED_STATUSES])
+    .order('entry_date', { ascending: true })
+    .limit(1)
+    .maybeSingle()
+  if (error) throw dbError(error, 'mailed file vouchers read failed')
+  return (data as { entry_date?: string } | null)?.entry_date ?? null
+}
+
 /**
  * entry_date of the company's first own verifikat, or null when it has none.
  * Throws on a failed read: the caller decides what an unanswered question means.
  */
 export async function fetchFirstOwnEntryDate(supabase: SupabaseClient, companyId: string): Promise<string | null> {
-  const [{ data: own, error: ownError }, { data: mailed, error: mailedError }] = await Promise.all([
-    supabase
-      .from('journal_entries')
-      .select('entry_date')
-      .eq('company_id', companyId)
-      .in('status', [...BOOKED_STATUSES])
-      .not('source_type', 'in', `(${NOT_OWN_SOURCES.join(',')})`)
-      .order('entry_date', { ascending: true })
-      .limit(1)
-      .maybeSingle(),
-    mailedFilesOnly(supabase.from(IMPORTED_ENTRIES).select('entry_date'))
-      .eq('company_id', companyId)
-      .in('status', [...BOOKED_STATUSES])
-      .order('entry_date', { ascending: true })
-      .limit(1)
-      .maybeSingle(),
-  ])
-  if (ownError) throw dbError(ownError, 'own vouchers read failed')
-  if (mailedError) throw dbError(mailedError, 'mailed file vouchers read failed')
-  return [own, mailed]
-    .map((row) => (row as { entry_date?: string } | null)?.entry_date ?? null)
-    .filter((day): day is string => day !== null)
-    .sort()[0] ?? null
+  const days = await Promise.all([bookedHereDate(supabase, companyId, 'first'), firstMailedFileDate(supabase, companyId)])
+  return days.filter((day): day is string => day !== null).sort()[0] ?? null
+}
+
+/**
+ * Whether the company has an own verifikat at all. Asked newest first, so a
+ * company that keeps its books here answers from its latest verifikat instead
+ * of walking the history it imported. Throws on a failed read, as above.
+ */
+export async function hasOwnEntry(supabase: SupabaseClient, companyId: string): Promise<boolean> {
+  if ((await bookedHereDate(supabase, companyId, 'newest')) !== null) return true
+  return (await firstMailedFileDate(supabase, companyId)) !== null
 }

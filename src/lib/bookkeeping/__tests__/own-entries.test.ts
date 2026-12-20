@@ -6,7 +6,7 @@
 import { describe, it, expect } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createRowsMockSupabase, createTableMockSupabase, withImportedEntries } from '@/tests/helpers'
-import { fetchFirstOwnEntryDate } from '../own-entries'
+import { fetchFirstOwnEntryDate, hasOwnEntry } from '../own-entries'
 
 const COMPANY = 'co-1'
 type Row = Record<string, unknown>
@@ -51,5 +51,34 @@ describe('fetchFirstOwnEntryDate', () => {
     setTable('journal_entries', { data: null, error: { message: 'timeout', code: '57014' } })
     setTable('imported_entries', { data: null, error: null })
     await expect(fetchFirstOwnEntryDate(supabase as unknown as SupabaseClient, COMPANY)).rejects.toThrow()
+  })
+})
+
+describe('hasOwnEntry', () => {
+  const has = (entries: Row[], imports: Row[] = []) => {
+    const { supabase } = createRowsMockSupabase(withImportedEntries({ journal_entries: entries, sie_imports: imports }))
+    return hasOwnEntry(supabase as unknown as SupabaseClient, COMPANY)
+  }
+  const imported = entry('i', '2026-01-10', 'import', { import_batch_id: 'imp-1' })
+
+  it('is false for imported books, opening balances and drafts', async () => {
+    expect(await has([])).toBe(false)
+    expect(await has([
+      imported,
+      entry('ib', '2026-01-01', 'opening_balance'),
+      entry('d', '2026-02-01', 'manual', { status: 'draft' }),
+    ], [{ id: 'imp-1', company_id: COMPANY }])).toBe(false)
+  })
+
+  it('is true for a verifikat booked here, also a reversed one, and for a mailed SIE file\'s', async () => {
+    expect(await has([imported, entry('a', '2026-05-04', 'bank_transaction')])).toBe(true)
+    expect(await has([entry('b', '2026-03-02', 'manual', { status: 'reversed' })])).toBe(true)
+    expect(await has([entry('m', '2026-02-14', 'import', { import_batch_id: 'mailed-1' })], [{ id: 'mailed-1', company_id: COMPANY, mailed_file: true }])).toBe(true)
+  })
+
+  it.each(['journal_entries', 'imported_entries'])('throws when the read of %s fails', async (table) => {
+    const { supabase, setTable } = createTableMockSupabase()
+    setTable(table, { data: null, error: { message: 'timeout', code: '57014' } })
+    await expect(hasOwnEntry(supabase as unknown as SupabaseClient, COMPANY)).rejects.toThrow()
   })
 })

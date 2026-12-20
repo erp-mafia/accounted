@@ -2,6 +2,7 @@ import { after } from 'next/server'
 import { cache, type ReactNode } from 'react'
 import Link from 'next/link'
 import { getTranslations } from 'next-intl/server'
+import { hasOwnEntry } from '@/lib/bookkeeping/own-entries'
 import { filterOpenDeadlines } from '@/lib/deadlines/open'
 import { formatDate } from '@/lib/utils'
 import type { HemView } from '@/components/dashboard/att-gora-views'
@@ -409,12 +410,16 @@ export async function HemPanesSection({
   // last review (one indexed probe for a company that never had a rule), with
   // the agent that booked each posting.
   const grantReviewPromise = loadGrantReview(supabase, companyId, { withAgents: true })
-  // Whether the company has one posted entry: asked as "is there one", never
-  // "how many" (the exact count walked every verifikat of the company on each
-  // Hem load: 154 000 for the largest, 230 ms). Two places read it, each only
-  // in the one state it matters in.
-  const firstPostedEntry = () =>
-    supabase.from('journal_entries').select('id').eq('company_id', companyId).in('status', ['posted', 'reversed']).limit(1)
+  // Whether the company has booked anything here: imported books are the
+  // previous system's work, not a bookkeeping that has got going. Two places
+  // read it, each only in the one state it matters in. A failed read must NOT
+  // read as "nothing booked": that would tell a company with real bookkeeping
+  // that it has not started, so it keeps the ordinary copy.
+  const bookedHere = () =>
+    hasOwnEntry(supabase, companyId).catch((err: unknown) => {
+      log.warn('whether the company has booked here is unavailable', { companyId, error: err instanceof Error ? err.message : String(err) })
+      return true
+    })
   const [
     worklist,
     expensePayouts,
@@ -427,7 +432,7 @@ export async function HemPanesSection({
     grantReview,
     resumeItems,
     bankConnectionsRes,
-    postedEntries,
+    bookedDuringSetup,
     attestsDue,
     suggestedMatches,
     documentsToSign,
@@ -471,10 +476,10 @@ export async function HemPanesSection({
       // In-progress work for the Fortsätt pane: pure draft-state derivation.
       listResumeItems(supabase, companyId, now),
       supabase.from('bank_connections').select('id, status, consent_expires, bank_name, last_sie_sweep').eq('company_id', companyId).eq('status', 'active'),
-      // One posted entry distinguishes "brand-new empty ledger" from "all
+      // A verifikat booked here distinguishes "not got going" from "all
       // caught up" in the Att göra empty state, read only while the setup
       // checklist is open.
-      setupOpen ? firstPostedEntry() : null,
+      setupOpen ? bookedHere() : null,
       attestsDuePromise,
       // The several-invoice payments among them get rows of their own.
       suggestedMatchesPromise,
@@ -506,28 +511,27 @@ export async function HemPanesSection({
         : 0,
     ])
 
-  // "Empty ledger" only matters while the setup checklist is still open; once
-  // it is completed or dismissed the ordinary all-clear copy applies. A failed
-  // count must NOT read as empty: that would tell a company with real
-  // bookkeeping that its ledger is blank, so errors degrade to the normal copy.
-  const emptyLedger = !!postedEntries && !postedEntries.error && (postedEntries.data ?? []).length === 0
+  // "Empty ledger" (nothing booked here) only matters while the setup
+  // checklist is still open; once it is completed or dismissed noBankFeed
+  // below decides.
+  const emptyLedger = bookedDuringSetup === false
 
   const bankConnections = bankConnectionsRes.data
   // Same degrade-on-error rule as emptyLedger: a failed fetch must NOT tell a
   // connected company that no bank is connected, so errors read as connected.
   const hasActiveBankConnection = !!bankConnectionsRes.error || (bankConnections ?? []).length > 0
 
-  // Once the getting-started steps are closed, an empty list on an empty
-  // ledger with no bank row on its way is not "all done": finishing the books
-  // act without a bank lands exactly here. Asked only for that company (no
-  // posted entry, no active connection), so nobody else pays for the count,
-  // and a failed read keeps the ordinary copy, as above. The list above asks
-  // for a posted entry only while the checklist is open, so a company with a
-  // closed checklist and no active connection asks for it here (one row).
+  // Once the getting-started steps are closed, an empty list in a company that
+  // has booked nothing here and has no bank row on its way is not "all done":
+  // finishing the books act without a bank lands exactly here, with imported
+  // books or without. Asked only for that company (nothing booked here, no
+  // active connection), so nobody else pays for the count, and a failed read
+  // keeps the ordinary copy, as above. The list above asks whether anything is
+  // booked only while the checklist is open, so a company with a closed
+  // checklist and no active connection asks for it here (one row).
   let noBankFeed = false
   if (!setupOpen && !hasActiveBankConnection) {
-    const posted = await firstPostedEntry()
-    if (!posted.error && (posted.data ?? []).length === 0) {
+    if (!(await bookedHere())) {
       const { count: transactionCount, error: transactionCountError } = await countTransactions(companyId)
       noBankFeed = !transactionCountError && !hasBankFeed({ activeBankConnections: 0, transactionCount: transactionCount || 0 })
     }

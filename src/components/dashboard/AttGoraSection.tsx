@@ -204,13 +204,13 @@ interface AttGoraSectionProps {
   grantReview?: GrantReview | null
   expiringBankConnections?: ExpiringBankConnection[]
   /**
-   * True while the setup checklist is open and the company has zero posted
-   * journal entries. An empty ledger is not an achievement: the all-clear
+   * True while the setup checklist is open and the company has booked nothing
+   * here (imported books do not count). That is not an achievement: the all-clear
    * state then says "nothing here yet" instead of a false "all caught up".
    */
   emptyLedger?: boolean
   /**
-   * True once the checklist is closed while nothing is booked and no bank row
+   * True once the checklist is closed while nothing is booked here and no bank row
    * can arrive (no active connection, no row ever imported). The all-clear
    * state then says how the first rows get here instead of "all done"
    * (lib/onboarding/checklist attGoraEmptyState).
