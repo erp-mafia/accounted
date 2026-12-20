@@ -38,6 +38,8 @@ interface UserMenuProps {
    * and the team. Inside a company it holds only what belongs to the person.
    */
   cockpitMode?: boolean
+  /** On the rail: a 28px row in line with its icons, with the first name alone; the menu itself is the same. */
+  compact?: boolean
   onLogout: () => void
 }
 
@@ -67,7 +69,7 @@ function CompanyMark({ name }: { name: string }) {
 
 /**
  * The sidebar's foot (V7 shell): one 30px row with the initials dot and the
- * name. Opens an upward popover aligned with the nav column holding identity,
+ * name, or the rail's last row in the byrå cockpit (compact). Opens an upward popover aligned with the nav column holding identity,
  * account links and logout, and in the cockpit the company list.
  */
 export default function UserMenu({
@@ -75,6 +77,7 @@ export default function UserMenu({
   userEmail,
   isSandbox,
   cockpitMode = false,
+  compact = false,
   onLogout,
 }: UserMenuProps) {
   const { company, companies, isSandbox: companyCtxSandbox, foreignCompanies = [], byraTeam, addCompanyHref = ADD_COMPANY_HREF } = useCompany()
@@ -104,11 +107,11 @@ export default function UserMenu({
   const updatePosition = useCallback(() => {
     if (!triggerRef.current || !menuRef.current) return
     const triggerRect = triggerRef.current.getBoundingClientRect()
-    const menuRect = menuRef.current.getBoundingClientRect()
     const margin = 8
     // Upward popover: bottom edge sits just above the trigger, left-aligned
-    // with the nav column.
-    const top = Math.max(margin, triggerRect.top - menuRect.height - 6)
+    // with the nav column. offsetHeight, not the rect: the menu is measured
+    // while its enter animation still scales it down.
+    const top = Math.max(margin, triggerRect.top - menuRef.current.offsetHeight - 6)
     const left = Math.max(margin, triggerRect.left)
     // As wide as the trigger when it spans a nav column, so the menu stays
     // inside the sidebar instead of spilling over the page beside it.
@@ -201,6 +204,9 @@ export default function UserMenu({
   )
   const rowDetails = useCompanyRowDetails(companies)
 
+  const fullName = userName?.trim() || null
+  const shownName = (compact ? fullName?.split(/\s+/)[0] : fullName) || userEmail || tNav('mitt_konto')
+
   const menuRow =
     'flex min-h-7.5 w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-[13px] ' +
     'text-foreground hover:bg-secondary/60 ' +
@@ -214,14 +220,24 @@ export default function UserMenu({
         onClick={() => (open ? close() : setOpen(true))}
         aria-expanded={open}
         aria-haspopup="menu"
-        className="group flex h-7.5 w-full items-center gap-2 rounded-md px-2 text-left transition-colors duration-150 hover:bg-secondary/60 pointer-coarse:min-h-10"
+        title={compact ? (fullName ?? undefined) : undefined}
+        className={cn(
+          'group flex w-full items-center gap-2 rounded-md px-2 text-left transition-colors duration-150 hover:bg-secondary/60 pointer-coarse:min-h-10',
+          compact ? 'h-7 outline-none focus-visible:ring-2 focus-visible:ring-ring/70' : 'h-7.5',
+        )}
       >
-        <span className="flex h-5 w-5 flex-shrink-0 items-center justify-center rounded-full bg-control text-[11px] font-semibold text-foreground/80 shadow-raised">
+        <span
+          className={cn(
+            'flex flex-shrink-0 items-center justify-center rounded-full text-[11px] font-semibold leading-none text-foreground/80',
+            // On the rail the dot is a tone of the frame, which a brand may tint dark: the raised control tile would not follow it.
+            compact ? 'h-4 w-4 bg-secondary' : 'h-5 w-5 bg-control shadow-raised',
+          )}
+        >
           {accountInitial(userName, userEmail)}
         </span>
         <span className="flex-1 min-w-0">
           <span className="block truncate text-[13px] leading-5 text-strong">
-            {userName?.trim() || userEmail || tNav('mitt_konto')}
+            {shownName}
           </span>
         </span>
         <ChevronUpDownIcon className="h-3.5 w-3.5 flex-shrink-0 text-muted-foreground opacity-50 group-hover:opacity-100" />
