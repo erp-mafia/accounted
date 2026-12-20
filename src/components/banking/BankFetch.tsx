@@ -34,6 +34,10 @@ const BANKID_LAUNCH = /^bankid:\/\/\/\?autostarttoken=[0-9a-f]{8}-[0-9a-f]{4}-[0
  * Why a start was refused. 409 is the worker's "this person already has a bank login open"
  * (SESSION_ACTIVE, or BUSY while one is still opening): the status says it, no body to read.
  */
+class FetchStartRefusal extends Error {
+  constructor(readonly code: string) { super('Bank fetch start refused') }
+}
+
 function startRefusal(response: Response): string {
   return response.status === 409 ? 'SESSION_ACTIVE' : 'start'
 }
@@ -95,7 +99,7 @@ export default function BankFetch({ onFile, onReady, disabled, bank = 'northmill
     const controller = new AbortController()
     void fetch(ROOT, { signal: controller.signal, cache: 'no-store' })
       .then(response => response.ok ? response.json() : null)
-      .then(data => { if (!controller.signal.aborted) { setEnabled(data?.enabled === true); setSetupError(typeof data?.error === 'string' ? data.error : null) } }).catch(() => { /* Optional availability or best-effort cleanup; worker TTL closes abandoned sessions. */ })
+      .then(data => { if (!controller.signal.aborted) { setEnabled(data?.enabled === true); const code: unknown = data?.error; setSetupError(typeof code === 'string' && /^[A-Z][A-Z0-9_]+$/.test(code) ? code : null) } }).catch(() => { /* Optional availability or best-effort cleanup; worker TTL closes abandoned sessions. */ })
     return () => {
       mounted.current = false
       controller.abort()
@@ -214,7 +218,7 @@ export default function BankFetch({ onFile, onReady, disabled, bank = 'northmill
     try {
       if (discover) {
         const response = await fetch(ROOT, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ discover: true }) })
-        if (!response.ok) throw new Error(startRefusal(response))
+        if (!response.ok) throw new FetchStartRefusal(startRefusal(response))
         const data = await response.json() as Session
         if (!mounted.current) { void fetch(`${ROOT}/${data.id}`, { method: 'DELETE', keepalive: true }); return }
         currentId.current = data.id
@@ -223,7 +227,7 @@ export default function BankFetch({ onFile, onReady, disabled, bank = 'northmill
       }
       const chosen = cashAccountId
       const response = await fetch(ROOT, chosen ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cash_account_id: chosen }) } : { method: 'POST' })
-      if (!response.ok) throw new Error(startRefusal(response))
+      if (!response.ok) throw new FetchStartRefusal(startRefusal(response))
       const data = await response.json() as Session
       if (!mounted.current) { void fetch(`${ROOT}/${data.id}`, { method: 'DELETE', keepalive: true }); return }
       currentId.current = data.id
@@ -231,7 +235,7 @@ export default function BankFetch({ onFile, onReady, disabled, bank = 'northmill
     } catch (error) {
       // The worker keeps one bank login per person: a Northmill payment sync stays open for a
       // while after it is done, and "Avanza kunde inte nås" sent people looking for an outage.
-      if (mounted.current) setError(error instanceof Error && error.message === 'SESSION_ACTIVE' ? 'bank_fetch_session_active' : k('start_failed'))
+      if (mounted.current) setError(error instanceof FetchStartRefusal && error.code === 'SESSION_ACTIVE' ? 'bank_fetch_session_active' : k('start_failed'))
     }
     finally { if (mounted.current) setBusy(false) }
   }
@@ -316,7 +320,7 @@ export default function BankFetch({ onFile, onReady, disabled, bank = 'northmill
       </div>
       {session.state === 'choose' && session.choices && <ul className="space-y-2">
         {session.choices.map(choice => <li key={choice.id}>
-          <Button variant="outline" className="h-auto w-full justify-start whitespace-normal py-2 text-left" disabled={disabled || busy} loading={busy}
+          <Button variant="outline" size="lg" className="h-auto w-full justify-start whitespace-normal text-left" disabled={disabled || busy} loading={busy}
             onClick={() => { picked.current = { label: choice.label, type: choice.type, ...(choice.name ? { name: choice.name } : {}) }; void act({ type: 'choose', id: choice.id }) }}>{choice.label}</Button>
         </li>)}
       </ul>}

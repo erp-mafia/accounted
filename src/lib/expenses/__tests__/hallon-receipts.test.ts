@@ -53,6 +53,13 @@ describe('hallon receipts', () => {
     expect(await hallonFromDate(supabase2, 'c')).toBe('2026-11-19')
   })
 
+  it.each(['expense_claims', 'journal_entries'])('refuses to infer a fetch cutoff when %s cannot be read', async failed => {
+    const ok = query({ data: null, error: null })
+    const bad = query({ data: null, error: { code: '08006', message: 'connection reset' } })
+    const supabase = { from: vi.fn((table: string) => table === failed ? bad : ok) } as unknown as SupabaseClient
+    await expect(hallonFromDate(supabase, 'c')).rejects.toMatchObject({ code: '08006' })
+  })
+
   it('registers new receipts on 6212 with VAT and skips numbers already registered', async () => {
     const existing = query({ data: [{ metadata: { source: 'hallon', receipt_number: '100001' } }], error: null })
     const update = query({ data: null, error: null })

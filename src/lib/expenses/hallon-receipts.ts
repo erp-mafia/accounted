@@ -1,4 +1,5 @@
 import 'server-only'
+import { dbError } from '@/lib/errors/db-error'
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import type { SupabaseClient } from '@supabase/supabase-js'
@@ -62,7 +63,7 @@ const nextDay = (date: string) => {
  * no number: the fetch starts the day after the newest of them.
  */
 export async function hallonFromDate(supabase: SupabaseClient, companyId: string): Promise<string | undefined> {
-  const [{ data: claim }, { data: legacy }] = await Promise.all([
+  const [{ data: claim, error: claimError }, { data: legacy, error: legacyError }] = await Promise.all([
     supabase.from('expense_claims').select('expense_date')
       .eq('company_id', companyId).or(`metadata->>source.eq.${HALLON_SOURCE},description.ilike.Mobilsurf Hallon%`)
       .order('expense_date', { ascending: false }).limit(1).maybeSingle(),
@@ -70,6 +71,8 @@ export async function hallonFromDate(supabase: SupabaseClient, companyId: string
       .eq('company_id', companyId).eq('status', 'posted').ilike('description', 'Mobilsurf Hallon%')
       .order('entry_date', { ascending: false }).limit(1).maybeSingle(),
   ])
+  if (claimError) throw dbError(claimError, 'Hallon claims cutoff')
+  if (legacyError) throw dbError(legacyError, 'Hallon legacy cutoff')
   const claimDate = (claim as { expense_date?: string } | null)?.expense_date
   const legacyDate = (legacy as { entry_date?: string } | null)?.entry_date
   const candidates = [claimDate, legacyDate ? nextDay(legacyDate) : undefined].filter((d): d is string => Boolean(d))

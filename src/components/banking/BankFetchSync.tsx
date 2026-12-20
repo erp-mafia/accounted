@@ -1,5 +1,6 @@
 'use client'
 
+import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { useState } from 'react'
 import useSWR from 'swr'
 import { useLocale, useTranslations } from 'next-intl'
@@ -30,7 +31,11 @@ export async function syncSession(bank: FetchBank, sessionId: string, cashAccoun
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cash_account_id: cashAccountId }),
   })
   const body = await response.json().catch(() => null)
-  if (!response.ok) throw new Error(body?.error?.code ?? body?.error ?? 'SYNC_FAILED')
+  if (!response.ok) {
+    const failure: unknown = body?.error
+    const code = typeof failure === 'string' ? failure : body?.error?.code ?? 'SYNC_FAILED'
+    throw Object.assign(new Error(getErrorMessage(body, { fallback: 'SYNC_FAILED' })), { code })
+  }
   return body.data as SyncSummary
 }
 
@@ -62,8 +67,8 @@ export function BankFetchSync({ bank, cashAccountId, discover = false, resolveAc
       refreshAccountLists()
       onSynced?.(result)
     } catch (failure) {
-      const code = failure instanceof Error ? failure.message : 'SYNC_FAILED'
-      setError(code === 'BANK_FILE_ACCOUNT_MISMATCH' || code === 'ACCOUNT_MISMATCH' ? t('wrong_account') : `${t('failed')} (${code})`)
+      const code = failure && typeof failure === 'object' && 'code' in failure ? failure.code : 'SYNC_FAILED'
+      setError(code === 'BANK_FILE_ACCOUNT_MISMATCH' || code === 'ACCOUNT_MISMATCH' ? t('wrong_account') : getErrorMessage(failure, { fallback: t('failed') }))
       void fetch(`/api/import/${bank}/${sessionId}`, { method: 'DELETE', keepalive: true }).catch(() => { /* The worker's TTL closes it anyway. */ })
     } finally {
       setBusy(false)
@@ -128,7 +133,8 @@ export function FileSyncDialog({ account, onClose, onSynced }: {
 }) {
   const t = useTranslations('bank_sync_fetch')
   const tCommon = useTranslations('common')
-  const locale = useLocale() === 'en' ? 'en-SE' : 'sv-SE'
+  const errorLocale = useLocale() === 'en' ? 'en' : 'sv'
+  const locale = errorLocale === 'en' ? 'en-SE' : 'sv-SE'
   const [summary, setSummary] = useState<SyncSummary | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -144,9 +150,10 @@ export function FileSyncDialog({ account, onClose, onSynced }: {
       const res = await fetch(`/api/cash-accounts/${account.id}/sync-file`, { method: 'POST', body: form })
       const body = await res.json().catch(() => null)
       if (!res.ok) {
-        const code = body?.error?.code ?? body?.error ?? 'SYNC_FAILED'
-        setError(code === 'BANK_FILE_ACCOUNT_MISMATCH' ? (body?.error?.message ?? t('wrong_account'))
-          : code === 'BANK_FILE_UNREADABLE' ? t('file_unreadable') : `${t('failed')} (${code})`)
+        const failure: unknown = body?.error
+        const code = typeof failure === 'string' ? failure : body?.error?.code ?? 'SYNC_FAILED'
+        setError(code === 'BANK_FILE_ACCOUNT_MISMATCH' ? t('wrong_account')
+          : code === 'BANK_FILE_UNREADABLE' ? t('file_unreadable') : getErrorMessage(body, { locale: errorLocale, fallback: t('failed') }))
         return
       }
       const result = body.data as SyncSummary
@@ -176,7 +183,7 @@ export function FileSyncDialog({ account, onClose, onSynced }: {
             {summary.balance ? ` ${t('balance_set', { amount: new Intl.NumberFormat(locale, { style: 'currency', currency: 'SEK' }).format(summary.balance.amount), date: summary.balance.date })}` : ''}
           </p>
         ) : (
-          <label className="flex cursor-pointer flex-col items-center gap-2 rounded-lg border border-dashed p-6 text-sm text-muted-foreground hover:bg-secondary/40">
+          <label className="flex cursor-pointer flex-col items-center gap-2 rounded-lg border border-dashed p-6 text-sm text-muted-foreground hover:bg-secondary/60">
             <ArrowUpTrayIcon className="h-5 w-5" />
             {busy ? t('importing') : t('file_pick')}
             <input type="file" className="sr-only" accept=".csv,.txt,.xls,.xlsx,.xml,.pdf" disabled={busy}

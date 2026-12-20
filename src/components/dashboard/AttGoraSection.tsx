@@ -776,7 +776,7 @@ export default function AttGoraSection({
             <li key={claim.id} className="border-b-hairline">
               <Link
                 href={claim.journal_entry_id ? `/bookkeeping/${claim.journal_entry_id}` : '/expenses'}
-                className="flex min-h-11 items-center gap-3 py-2 hover:bg-secondary/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
+                className="flex min-h-11 items-center gap-3 py-2 hover:bg-secondary/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
               >
                 <span className="min-w-0 flex-1" data-ph-mask="">
                   <span className="date-figures">{formatDate(claim.expense_date)}</span> · {claim.description}

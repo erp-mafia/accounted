@@ -13,12 +13,12 @@ describe('a bank fetch refused for an open login says so', () => {
 
   it('tells an open login (409) apart from an unreachable bank', () => {
     expect(src).not.toContain("throw new Error('start')")
-    expect(src.match(/throw new Error\(startRefusal\(response\)\)/g)).toHaveLength(2)
+    expect(src.match(/throw new FetchStartRefusal\(startRefusal\(response\)\)/g)).toHaveLength(2)
     expect(src).toMatch(/response\.status === 409 \? 'SESSION_ACTIVE'/)
   })
 
   it('maps SESSION_ACTIVE to its own message', () => {
-    expect(src).toMatch(/error\.message === 'SESSION_ACTIVE' \? 'bank_fetch_session_active'/)
+    expect(src).toMatch(/error\.code === 'SESSION_ACTIVE' \? 'bank_fetch_session_active'/)
     expect(sv.import.bank_fetch_session_active).toMatch(/öppen/)
   })
 })

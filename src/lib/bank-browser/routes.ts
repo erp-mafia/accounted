@@ -123,7 +123,7 @@ const SyncBody = z.object({ cash_account_id: z.uuid() }).strict()
 /** Store the balance the bank showed at export, when the worker passed one along. */
 async function storeBalance(ctx: Ctx, bank: FetchBank, response: Response) {
   if (!response.headers.has('X-Bank-Balance')) return
-  const stored = await storeFetchedBalance(ctx, bank, response.headers.get('X-Bank-Balance'), response.headers.get('X-Bank-Account')).catch(() => false)
+  const stored = await storeFetchedBalance(ctx, bank, response.headers.get('X-Bank-Balance'), response.headers.get('X-Bank-Account')).catch(error => { ctx.log.warn('Fetched bank balance could not be stored', { error, bank }); return false })
   if (!stored) ctx.log.info('bank balance not stored', { bank })
 }
 
@@ -157,7 +157,7 @@ async function sync(request: Request, ctx: Ctx, bank: FetchBank, id: string) {
     const documents = await bankBrowserRequest(ctx.companyId, ctx.user.id, `/sessions/${id}/documents`)
     notes = documents.ok ? await attachAvanzaNotes({ supabase: ctx.supabase, companyId: ctx.companyId, userId: ctx.user.id, log: ctx.log }, body.data.cash_account_id, await documents.json()) : 0
   }
-  await bankBrowserRequest(ctx.companyId, ctx.user.id, `/sessions/${id}`, 'DELETE').catch(() => null)
+  await bankBrowserRequest(ctx.companyId, ctx.user.id, `/sessions/${id}`, 'DELETE').catch(error => { ctx.log.warn('Completed bank session cleanup failed; worker TTL will close it', { error }); return null })
   return Response.json({ data: { ...outcome.data, ...(notes !== undefined ? { notes } : {}) } })
 }
 

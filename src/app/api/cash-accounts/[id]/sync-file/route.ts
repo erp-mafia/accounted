@@ -17,7 +17,7 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
   async (request, ctx, { params }) => {
     const { id } = await params
     if (!UUID_RE.test(id)) return NextResponse.json({ error: 'ACCOUNT_NOT_FOUND' }, { status: 404 })
-    const form = await request.formData().catch(() => null)
+    const form = await request.formData().catch(error => { ctx.log.info('Invalid bank-file upload body', { error }); return null })
     const file = form?.get('file')
     if (!(file instanceof File)) return errorResponseFromCode('BANK_FILE_NO_FILE', ctx.log, { requestId: ctx.requestId })
     if (file.size > MAX_FILE) {

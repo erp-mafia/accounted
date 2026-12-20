@@ -1,5 +1,6 @@
 'use client'
 
+import { isBankCashAccount } from '@/lib/cash-accounts/invoice-payee-rules'
 import { useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
@@ -39,11 +40,11 @@ export default function AddFetchBankAccountDialog({ bank, onOpenChange }: { bank
   // Only new accounts are added here: a ledger account a bank account already uses is refused
   // before any login (an existing account is tied to a bank with Koppla in the account list).
   const { cashAccounts } = useCashAccounts()
-  const ledgerTaken = /^19[2-9]\d$/.test(ledger) && cashAccounts.some((a) => a.ledger_account === ledger)
+  const ledgerTaken = isBankCashAccount({ ledger_account: ledger }) && cashAccounts.some((a) => a.ledger_account === ledger)
   const digits = number.replace(/\D/g, '')
   const clearingDigits = clearing.replace(/\D/g, '')
   const canSubmit = Boolean(info) && /^\d{6,12}$/.test(digits) && (!clearingDigits || /^\d{4,5}$/.test(clearingDigits))
-    && (!ledger || /^19[2-9]\d$/.test(ledger)) && !ledgerTaken && !submitting
+    && (!ledger || isBankCashAccount({ ledger_account: ledger })) && !ledgerTaken && !submitting
 
   const close = () => {
     setName(''); setClearing(''); setNumber(''); setLedger(''); setError(null); setCreated(null); setSynced(false); setAdded(null)

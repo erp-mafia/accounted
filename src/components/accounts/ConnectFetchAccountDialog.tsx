@@ -89,7 +89,7 @@ export default function ConnectFetchAccountDialog({ account, onClose, onConnecte
           <ul className="space-y-2">
             {FETCH_BANK_IDS.map((id) => (
               <li key={id}>
-                <Button variant="outline" className="h-auto w-full justify-start gap-3 py-2" onClick={() => setBank(id)}>
+                <Button variant="outline" size="lg" className="h-auto w-full justify-start gap-3" onClick={() => setBank(id)}>
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img src={FETCH_BANKS[id].logo} alt="" className="h-5 w-5 rounded-sm object-contain" />
                   {FETCH_BANKS[id].name}
