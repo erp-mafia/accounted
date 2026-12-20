@@ -133,7 +133,8 @@
   ],
   "journal_entry.committed": [
     "event-log",
-    "webhooks"
+    "webhooks",
+    "product-outcomes"
   ],
   "journal_entry.corrected": [
     "unlearn-on-reversal",
@@ -177,7 +178,8 @@
   ],
   "pending_operation.approved": [
     "event-log",
-    "webhooks"
+    "webhooks",
+    "product-outcomes"
   ],
   "pending_operation.created": [
     "event-log",
@@ -189,7 +191,8 @@
   ],
   "pending_operation.rejected": [
     "event-log",
-    "webhooks"
+    "webhooks",
+    "product-outcomes"
   ],
   "period.lock_date_changed": [
     "event-log",

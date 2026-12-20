@@ -207,10 +207,14 @@ describe('a letter to handle', () => {
 })
 
 describe('the ask a group says once', () => {
-  it('is the ask at least half of the rows share, two or more of them', () => {
-    expect(sharedAsk(['Vem betalade?', 'Vem betalade?', 'Vem betalade?', 'Koppla till A214'])).toBe('Vem betalade?')
-    expect(sharedAsk(['Vem betalade?', 'Vem betalade?', 'Koppla till A214', 'Bokför på 6110'])).toBe('Vem betalade?')
+  it('is the ask every asking row shares, two or more of them', () => {
+    expect(sharedAsk(['Vem betalade?', 'Vem betalade?', 'Vem betalade?'])).toBe('Vem betalade?')
     expect(sharedAsk(['Vem betalade?', null, 'Vem betalade?'])).toBe('Vem betalade?')
+  })
+
+  it('is none when only some rows share it: it would read as the whole group\'s question', () => {
+    expect(sharedAsk(['Vem betalade?', 'Vem betalade?', 'Vem betalade?', 'Koppla till A214'])).toBeNull()
+    expect(sharedAsk(['Vilken faktura krediterar den?', 'Vilken faktura krediterar den?', 'Vilken faktura krediterar den?', 'Hur bokförs händelsen?', 'Hur bokförs händelsen?', null])).toBeNull()
   })
 
   it('is none when each row asks its own, or a single row asks it', () => {

@@ -3,6 +3,7 @@
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import dynamic from 'next/dynamic'
 import { useRouter, useSearchParams } from 'next/navigation'
+import useSWR from 'swr'
 import { useTranslations } from 'next-intl'
 import { EmptyState, LoadError } from '@/components/ui/empty-state'
 import { HelpPopover } from '@/components/ui/help-popover'
@@ -72,7 +73,7 @@ import type { IntakeSourceId } from '@/lib/intake/sources'
 import { DecisionList, rowElementId } from './DecisionList'
 import { InkorgMovedLine } from './InkorgMovedLine'
 import { InkorgStepLine, InkorgWeeklyLine } from './InkorgNextStep'
-import { StartStepOrList } from './StartStep'
+import { StartStepOrList, booksStartStepKey, readBooksStartStep } from './StartStep'
 import { trackInkorg } from './track'
 import { useInkorgTracking } from './use-inkorg-tracking'
 import type { RowFaceSources } from './row-face'
@@ -159,6 +160,8 @@ function DecisionInboxInner({
   const { canWrite } = useCanWrite()
   const companyId = useCompanyOptional()?.company?.id ?? null
   const read = useNextStepRows({ questionsEnabled })
+  // The start step's read starts with the list's (the step itself reads it from the same cache).
+  useSWR(booksStartStepKey(companyId, canWrite), readBooksStartStep)
   const { toBook, proposalCount, loading, failed, retry } = read
   const items = useMemo(() => new Map(toBook.inboxItems.map((item) => [item.id, item])), [toBook.inboxItems])
   // What the rows show before they open: read from what the list already read, nothing more.

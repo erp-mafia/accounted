@@ -35,6 +35,7 @@ import { followReceiptOnSupplierPayment } from '@/lib/events/handlers/inbox-comp
 import { PERSISTED_EVENT_TYPES, writeEventLog } from '@/lib/events/handlers/event-log-handler'
 import { detectorsByEventType, runEventDetectors } from '@/lib/suggestions/handler'
 import { handleSupplierInvoiceRegistered } from '@/lib/supplier-invoices/attest-notify'
+import { captureOutcome, entryOutcome, proposalOutcome } from '@/lib/analytics/outcome-events'
 
 const SUGGESTION_DETECTORS = detectorsByEventType()
 
@@ -155,6 +156,17 @@ export const EVENT_CONSUMERS: readonly EventConsumer[] = Object.freeze([
   // Suggestion detectors (lib/suggestions): the events that can call for a
   // package switch (an employee registered, a till or webshop connected)
   // stage it for a person to approve. Never an automatic change.
+  // The outcomes product analytics judges the work pages on (lib/analytics/outcome-events.ts):
+  // a verifikat posted, a proposal approved or rejected. Per company, kinds only; never blocks.
+  eventConsumer({
+    id: 'product-outcomes',
+    owner: 'platform',
+    eventTypes: ['journal_entry.committed', 'pending_operation.approved', 'pending_operation.rejected'],
+    handle: (event) => {
+      if (event.type === 'journal_entry.committed') captureOutcome(event.payload.companyId, entryOutcome(event.payload.entry))
+      else captureOutcome(event.payload.companyId, proposalOutcome(event.type === 'pending_operation.approved' ? 'approved' : 'rejected', event.payload))
+    },
+  }),
   eventConsumer({
     id: 'suggestion-detectors',
     owner: 'platform',

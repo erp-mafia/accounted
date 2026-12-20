@@ -17,6 +17,7 @@
  * list in memory for the tab (walk-decisions-store.ts) and reads the streak
  * back here.
  */
+import { CATEGORIZE_AMOUNT_SUFFIX } from './categorize-title'
 import type { PendingOperation } from '@/types'
 import { TRANSACTION_FALLBACK_DESCRIPTION } from '@/types'
 import { AUTO_THRESHOLD, ruleCategoryAccount } from '@/lib/rules/model'
@@ -51,9 +52,8 @@ export interface WalkDecision {
 }
 
 const CATEGORIZE_PREFIX = 'Kategorisera: '
-// The amount and the currency the title ends with: the transaction's amount
-// as a number, and its currency (the word null for a row stored without one).
-const AMOUNT_SUFFIX = /\s+-?\d+(?:\.\d+)?\s+(?:[A-Z]{3}|null)$/
+// The amount and the currency the title ends with (./categorize-title.ts).
+const AMOUNT_SUFFIX = CATEGORIZE_AMOUNT_SUFFIX
 // The text a title carries for a row that named no one.
 const NAMELESS = new Set(['transaktion', TRANSACTION_FALLBACK_DESCRIPTION.toLowerCase()])
 

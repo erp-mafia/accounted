@@ -187,19 +187,13 @@ export function rowFace(row: NextStepRow, sources: RowFaceSources): RowFace {
 
 /**
  * The ask a shown group's rows have in common, said once over them instead of
- * on every row: the words at least half of the rows ask, when two or more do.
- * A row that asks something else still says it. Null when no ask is shared.
+ * on every row: only when every row that asks something asks the same, and
+ * two or more do. Lifted from half of the rows, it read as the whole group's
+ * question over rows that ask something else ("Vilken faktura krediterar
+ * den?" over a tax event). Null when no ask is shared by all.
  */
 export function sharedAsk(asks: readonly (string | null)[]): string | null {
-  const counts = new Map<string, number>()
-  for (const ask of asks) if (ask) counts.set(ask, (counts.get(ask) ?? 0) + 1)
-  let best: string | null = null
-  let bestCount = 0
-  for (const [ask, count] of counts) {
-    if (count > bestCount) {
-      best = ask
-      bestCount = count
-    }
-  }
-  return best !== null && bestCount >= 2 && bestCount * 2 >= asks.length ? best : null
+  const said = asks.filter((ask): ask is string => Boolean(ask))
+  if (said.length < 2) return null
+  return said.every((ask) => ask === said[0]) ? said[0] : null
 }

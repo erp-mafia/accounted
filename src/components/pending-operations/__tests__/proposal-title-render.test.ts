@@ -37,6 +37,13 @@ describe('the proposal title in the queue', () => {
     expect(read(staged(false), 'en')).toBe('Kategorisera: Kontorsvaruhuset -245 SEK')
   })
 
+  it('shows a categorisation without the raw amount its title was staged with, in either language', () => {
+    const op = { ...staged(true), operation_type: 'categorize_transaction' }
+    expect(read(op, 'sv')).toBe('Kategorisera: Kontorsvaruhuset')
+    expect(read(op, 'en')).toBe('Categorize: Kontorsvaruhuset')
+    expect(read({ ...staged(false), operation_type: 'categorize_transaction' }, 'en')).toBe('Kategorisera: Kontorsvaruhuset')
+  })
+
   it('shows the stored title when the catalogue does not know the key', () => {
     expect(read({ title: 'Ny kund: Acme AB', title_i18n: { key: 'not_a_title', values: ['Acme AB'] } }, 'en')).toBe('Ny kund: Acme AB')
   })
