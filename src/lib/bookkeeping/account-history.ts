@@ -64,10 +64,22 @@ export function accountHistoryLedgerHref(
  * every page reports the window's line_count, and a posting inside the window
  * changes it. A page from another count must not be appended to the earlier
  * offset chain, which would repeat or skip rows at the page boundary.
+ * A posting in an earlier period leaves line_count unchanged but moves every
+ * running saldo in the window, so the newest line's saldo must match too.
  */
 export function accountHistorySameSnapshot(
-  first: { line_count?: number | null },
-  page: { line_count?: number | null },
+  first: { line_count?: number | null; lines?: { balance: number }[] },
+  page: { line_count?: number | null; lines?: { balance: number }[] },
 ): boolean {
-  return (first.line_count ?? null) === (page.line_count ?? null)
+  if ((first.line_count ?? null) !== (page.line_count ?? null)) return false
+  return first.lines?.[0]?.balance === page.lines?.[0]?.balance
+}
+
+/**
+ * The reveal target after "show more": one page past what is currently shown.
+ * After a snapshot restart the loaded rows can be fewer than the last target,
+ * so count from the loaded rows rather than the stale target.
+ */
+export function accountHistoryRevealMore(visibleCount: number, loadedRows: number): number {
+  return Math.min(visibleCount, loadedRows) + ACCOUNT_HISTORY_PAGE_ROWS
 }

@@ -65,6 +65,29 @@ describe('AccountHistoryView', () => {
     expect(html).toContain('>A12</a>')
   })
 
+  it('keeps the links out of session replay: their hrefs carry the entry id and account window', () => {
+    const html = renderView()
+    expect(html).toContain('class="ph-no-capture text-foreground')
+    expect(html).toContain('class="ph-no-capture ')
+    const voucherLinks = html.split('<a ').filter((tag) => tag.includes('/bookkeeping/entry-'))
+    expect(voucherLinks.length).toBeGreaterThan(0)
+    for (const link of voucherLinks) expect(link).toContain('ph-no-capture')
+    const ledgerLink = html.split('<a ').find((tag) => tag.includes('/reports/huvudbok'))
+    expect(ledgerLink).toContain('ph-no-capture')
+  })
+
+  it('masks the cutoff dates and counts the reveal from the loaded rows', () => {
+    const empty = renderView({ lines: [], total: 0 })
+    expect(empty).toContain('saldo_history_empty_description')
+    expect(empty).toMatch(/<span data-ph-mask="">[^<]*saldo_history_empty_description/)
+    const source = readFileSync(
+      join(process.cwd(), 'src/components/bookkeeping/AccountHistoryDialog.tsx'),
+      'utf8',
+    )
+    expect(source).toContain('<DialogDescription data-ph-mask="">')
+    expect(source).toContain('accountHistoryRevealMore(count, lines.length)')
+  })
+
   it('repeats the form saldo and links the account in the general ledger', () => {
     const html = renderView()
     expect(html).toContain('saldo_history_balance:')

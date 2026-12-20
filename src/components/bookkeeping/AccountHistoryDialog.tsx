@@ -14,6 +14,7 @@ import {
   accountHistoryLedgerHref,
   accountHistoryLinesUrl,
   accountHistoryNextUrl,
+  accountHistoryRevealMore,
   accountHistorySameSnapshot,
 } from '@/lib/bookkeeping/account-history'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
@@ -100,11 +101,10 @@ export default function AccountHistoryDialog({
       >
         <DialogHeader className="shrink-0">
           <DialogTitle>{t('saldo_history_title')}</DialogTitle>
-          <DialogDescription>
-            <span data-ph-mask="">
-              {accountNumber}
-              {accountName ? ` ${accountName}` : ''}
-            </span>
+          {/* data-ph-mask: the description names the account and the cutoff date. */}
+          <DialogDescription data-ph-mask="">
+            {accountNumber}
+            {accountName ? ` ${accountName}` : ''}
             {' · '}
             {t('saldo_history_through', { date: formatDate(toDate) })}
           </DialogDescription>
@@ -164,7 +164,7 @@ export function AccountHistoryView({
   const hiddenLoaded = lines.length > visibleCount
   const canShowMore = hiddenLoaded || hasMore
   const showMore = () => {
-    setVisibleCount((count) => count + ACCOUNT_HISTORY_PAGE_ROWS)
+    setVisibleCount((count) => accountHistoryRevealMore(count, lines.length))
     // All lines already read are shown: the next step reads the next page.
     if (!hiddenLoaded && hasMore) onLoadMore()
   }
@@ -189,7 +189,11 @@ export function AccountHistoryView({
       <EmptyState
         icon={DocumentTextIcon}
         title={t('saldo_history_empty_title')}
-        description={t('saldo_history_empty_description', { date: formatDate(toDate) })}
+        description={
+          <span data-ph-mask="">
+            {t('saldo_history_empty_description', { date: formatDate(toDate) })}
+          </span>
+        }
       />
     ) : null
 
@@ -216,12 +220,14 @@ export function AccountHistoryView({
                 {shownLines.map((line, index) => (
                   <tr key={`${line.journal_entry_id}-${index}`} className="border-b last:border-0">
                     <td className="py-1.5 font-mono text-xs">
+                      {/* ph-no-capture: the href carries the entry id, which
+                          session replay records as an attribute. */}
                       <a
                         href={`/bookkeeping/${line.journal_entry_id}`}
                         target="_blank"
                         rel="noopener noreferrer"
                         title={t('saldo_history_open_voucher')}
-                        className="text-foreground underline underline-offset-4 decoration-foreground/25 hover:decoration-foreground transition-colors"
+                        className="ph-no-capture text-foreground underline underline-offset-4 decoration-foreground/25 hover:decoration-foreground transition-colors"
                       >
                         {formatVoucher(line)}
                       </a>
@@ -275,8 +281,14 @@ export function AccountHistoryView({
         <span className="tabular-nums text-muted-foreground" data-ph-mask="">
           {t('saldo_history_balance', { date: formatDate(toDate), amount: formatAmount(balance) })}
         </span>
+        {/* ph-no-capture: the href carries the account and date window. */}
         {ledgerHref && (
-          <a href={ledgerHref} target="_blank" rel="noopener noreferrer" className={QUIET_LINK_CLASS}>
+          <a
+            href={ledgerHref}
+            target="_blank"
+            rel="noopener noreferrer"
+            className={`ph-no-capture ${QUIET_LINK_CLASS}`}
+          >
             {t('saldo_history_open_ledger')}
           </a>
         )}

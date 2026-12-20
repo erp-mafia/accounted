@@ -98,7 +98,12 @@ describe('JournalEntryForm: the saldo figure opens the account history', () => {
   })
 
   it('keeps Enter on the figure out of the form review', () => {
-    expect(saldoCell()).toMatch(
+    const cell = saldoCell()
+    const start = cell.indexOf('<button')
+    const end = cell.indexOf('</button>', start)
+    expect(start).toBeGreaterThan(-1)
+    expect(end).toBeGreaterThan(start)
+    expect(cell.slice(start, end)).toMatch(
       /onKeyDown=\{\(e\) => \{\s*if \(e\.key === 'Enter'\) e\.stopPropagation\(\)\s*\}\}/,
     )
   })

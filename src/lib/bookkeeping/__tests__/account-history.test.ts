@@ -4,6 +4,7 @@ import {
   accountHistoryLedgerHref,
   accountHistoryLinesUrl,
   accountHistoryNextUrl,
+  accountHistoryRevealMore,
   accountHistorySameSnapshot,
 } from '../account-history'
 
@@ -72,11 +73,41 @@ describe('accountHistoryLedgerHref', () => {
 })
 
 describe('accountHistorySameSnapshot', () => {
-  it('keeps a page with the same line_count as the first', () => {
-    expect(accountHistorySameSnapshot({ line_count: 600 }, { line_count: 600 })).toBe(true)
+  it('keeps a page with the same line_count and closing saldo as the first', () => {
+    expect(
+      accountHistorySameSnapshot(
+        { line_count: 600, lines: [{ balance: -250.5 }] },
+        { line_count: 600, lines: [{ balance: -250.5 }] },
+      ),
+    ).toBe(true)
   })
 
   it('does not keep a page whose line_count changed while paging', () => {
-    expect(accountHistorySameSnapshot({ line_count: 600 }, { line_count: 601 })).toBe(false)
+    expect(
+      accountHistorySameSnapshot(
+        { line_count: 600, lines: [{ balance: -250.5 }] },
+        { line_count: 601, lines: [{ balance: -250.5 }] },
+      ),
+    ).toBe(false)
+  })
+
+  it('does not keep a page whose running saldo moved without a change in line_count', () => {
+    expect(
+      accountHistorySameSnapshot(
+        { line_count: 600, lines: [{ balance: -250.5 }] },
+        { line_count: 600, lines: [{ balance: -1250.5 }] },
+      ),
+    ).toBe(false)
+  })
+})
+
+describe('accountHistoryRevealMore', () => {
+  it('advances one page past what is shown', () => {
+    expect(accountHistoryRevealMore(500, 500)).toBe(600)
+    expect(accountHistoryRevealMore(100, 500)).toBe(200)
+  })
+
+  it('counts from the reloaded rows after a snapshot restart instead of the stale target', () => {
+    expect(accountHistoryRevealMore(600, 500)).toBe(600)
   })
 })
