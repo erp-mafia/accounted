@@ -317,3 +317,43 @@ describe('an empty list in a company that has booked nothing here', () => {
     }
   })
 })
+
+describe('a bank connection that stopped part way', () => {
+  const COMPANY = { company_id: 'company-1', aggregator: 'open_payments', bank_name: 'SEB' }
+  const WAITING = { ...COMPANY, id: 'b-1', status: 'pending_selection', consent_expires: '2027-03-01T00:00:00Z' }
+  const REFUSED = { ...COMPANY, id: 'b-2', status: 'revoked', attempt_state: 'failed', attempt_failure_code: 'PSU_ACCOUNT_MISSING' }
+  const ACTIVE = { ...COMPANY, id: 'b-3', status: 'active' }
+
+  const sectionProps = async () => {
+    const { sections } = await freshRequest()
+    const shared = { companyId: 'company-1', userId: 'user-1', now: new Date('2026-12-11T08:00:00Z') }
+    const panes = (await sections.HemPanesSection({ ...shared, setupOpen: false })) as ReactElement<Record<string, unknown>>
+    const checklist = (await sections.HemChecklistSection({ ...shared, initialSetup: {} as never, vatRegistered: false, momsPeriod: null })) as ReactElement<Record<string, unknown>>
+    return { panes: panes.props, checklist: checklist.props }
+  }
+
+  it.each([
+    { rows: [WAITING], state: { kind: 'choose_accounts', bankName: 'SEB', connection: { id: 'b-1', aggregator: 'open_payments' } }, connected: false },
+    { rows: [REFUSED], state: { kind: 'refused', bankName: 'SEB', failureCode: 'PSU_ACCOUNT_MISSING' }, connected: false },
+    { rows: [REFUSED, ACTIVE], state: { kind: 'active' }, connected: true },
+    { rows: [], state: { kind: 'none' }, connected: false },
+  ])('tells Kom igång and the list the same: $state.kind', async ({ rows, state, connected }) => {
+    db.setTable('bank_connections', { data: rows })
+    const { panes, checklist } = await sectionProps()
+    expect(panes).toMatchObject({ bankState: state, hasActiveBankConnection: connected })
+    expect(checklist).toMatchObject({ bankState: state, hasBankConnected: connected })
+  })
+
+  it('reads the connections once for the whole page', async () => {
+    await sectionProps()
+    expect(db.findCalls('bank_connections', 'select')).toHaveLength(1)
+    expect(db.findCalls('bank_connections', 'eq')).toEqual([['company_id', 'company-1']])
+  })
+
+  it('claims no state when the connections could not be read, and counts the bank as connected', async () => {
+    db.setTable('bank_connections', { data: null, error: { message: 'timeout', code: '57014' } })
+    const { panes, checklist } = await sectionProps()
+    expect(panes).toMatchObject({ bankState: null, hasActiveBankConnection: true, noBankFeed: false })
+    expect(checklist).toMatchObject({ bankState: null })
+  })
+})

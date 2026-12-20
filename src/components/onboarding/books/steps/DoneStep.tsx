@@ -11,6 +11,7 @@ import { useBranding } from '@/lib/branding/brand-context'
 import { useFormat } from '@/lib/hooks/use-format'
 import { AI_CLIENTS } from '@/lib/onboarding/ai-clients'
 import { yearsOfBooks } from '@/lib/onboarding/books-years'
+import { unfinishedBank } from '@/lib/bank-sync/company-bank-state'
 import { booksVerdict, hasBankFeed } from '@/lib/onboarding/checklist'
 import { AI_TASK_LABEL_KEY, aiTaskHref, foundTasksStartOpen, listAiTasks, type AiTaskCategory } from '@/lib/worklist/ai-task'
 import type { WorklistCounts } from '@/lib/worklist/types'
@@ -52,6 +53,7 @@ export function DoneStep({ ctx, onLeave, leaving }: {
   const tCommon = useTranslations('common')
   const tHem = useTranslations('hem')
   const tSetup = useTranslations('initial_setup')
+  const tBankState = useTranslations('bank_state')
   const { theme } = useTheme()
   const paletteLabel = usePaletteLabel()
   const { company } = useCompany()
@@ -96,6 +98,12 @@ export function DoneStep({ ctx, onLeave, leaving }: {
         hasBankFeed: hasBankFeed({ activeBankConnections: findings.bank.connected ? 1 : 0, transactionCount: findings.bank.transactions }),
       })
     : null
+  const unfinished = unfinishedBank(findings?.bank.state)
+  const bankAnswer = findings?.bank.connected
+    ? findings.bank.bankName ?? t('answer_connected')
+    : unfinished?.bankName
+      ? `${unfinished.bankName} · ${tBankState(`status_${unfinished.kind}`)}`
+      : t('card_not_connected')
   // The third value draws the chosen main colour before the row's value.
   const rows: [string, string, boolean?][] = [
     [
@@ -106,7 +114,7 @@ export function DoneStep({ ctx, onLeave, leaving }: {
           ? t('answer_fresh')
           : t('card_books_none'),
     ],
-    [t('card_bank'), findings?.bank.connected ? (findings.bank.bankName ?? t('answer_connected')) : t('card_not_connected')],
+    [t('card_bank'), bankAnswer],
     [t('card_skv'), findings?.skv.connected ? t('answer_connected') : t('card_not_connected')],
   ]
   if (sourcesFlow) {
