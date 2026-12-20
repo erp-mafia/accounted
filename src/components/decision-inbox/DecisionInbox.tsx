@@ -67,6 +67,7 @@ import {
 import { exactTransactionIds, type NextStepPlace, type NextStepRow } from '@/lib/worklist/next-step-list'
 import type { IntakeSourceId } from '@/lib/intake/sources'
 import { DecisionList, rowElementId } from './DecisionList'
+import { StartStepOrList } from './StartStep'
 import type { RowFaceSources } from './row-face'
 import type { StageContext } from './stage-context'
 import { useRowActions } from './use-row-actions'
@@ -478,7 +479,7 @@ function DecisionInboxInner({ documentsOnDesk, questionsEnabled, startable, owne
       ) : empty || !shown ? (
         <EmptyState tone="done" title={tGroups('empty_title')} description={tGroups('empty_description')} />
       ) : (
-        <>
+        <StartStepOrList help={help} onRowsSetAside={() => void handled('bank')} onShowIgnored={() => router.push(IGNORED_ROWS_HREF)}>
         <DecisionList
           list={shownList}
           shown={shown}
@@ -509,7 +510,7 @@ function DecisionInboxInner({ documentsOnDesk, questionsEnabled, startable, owne
         <RemoveSeveralBar selection={selection} selectableCount={removableIds.length} putBackIds={putBackIds} onRemoved={() => handled('document')} />
         {/* The way back for what was removed by mistake, for whoever may remove. */}
         {canWrite && <RemovedItemsLink className="mt-4" onRestored={() => handled('document')} />}
-        </>
+        </StartStepOrList>
       )}
 
       {reviewing && (

@@ -121,6 +121,12 @@ const BodySchema = z
     inbox_unsaved_seen: z
       .record(z.string().uuid(), z.string().datetime())
       .optional(),
+    // The Inkorg's start step answered by this person, per company:
+    // companyId -> ISO timestamp (lib/transactions/books-start-rows.ts).
+    // Merged per key like first_thing_closed.
+    inkorg_start_answered: z
+      .record(z.string().uuid(), z.string().datetime())
+      .optional(),
     // One-time Discord invite card: when it was closed or used. Plain
     // top-level value, so the default spread below replaces it.
     discord_invite_dismissed_at: z.string().datetime().optional(),
@@ -232,6 +238,9 @@ function merged(current: UserUiState, { look, ...patch }: UiStatePatch): UserUiS
       : {}),
     ...(patch.inbox_unsaved_seen
       ? { inbox_unsaved_seen: { ...current.inbox_unsaved_seen, ...patch.inbox_unsaved_seen } }
+      : {}),
+    ...(patch.inkorg_start_answered
+      ? { inkorg_start_answered: { ...current.inkorg_start_answered, ...patch.inkorg_start_answered } }
       : {}),
     ...(patch.setup_skipped
       ? { setup_skipped: { ...current.setup_skipped, ...patch.setup_skipped } }

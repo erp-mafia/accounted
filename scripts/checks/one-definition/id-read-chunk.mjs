@@ -76,7 +76,6 @@ const rule = {
     'lib/transactions/bulk-ignore.ts': BEFORE_HOME,
     'lib/transactions/channel-twins.ts': BEFORE_HOME,
     'lib/transactions/clearing-proposals.ts': BEFORE_HOME,
-    'lib/transactions/previous-system-rows.ts': BEFORE_HOME,
     'lib/unexplained/checks/reskontra.ts': BEFORE_HOME,
     'lib/usage/close-period.ts': BEFORE_HOME,
     'lib/vat/filed-period-changes.ts': BEFORE_HOME,

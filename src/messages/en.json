@@ -22357,6 +22357,23 @@
     "matched_linked": "{count, plural, one {# row was linked to its verifikat.} other {# rows were linked to their verifikat.}}",
     "matched_suggested": "{count, plural, one {# row got a proposal to review under To book.} other {# rows got proposals to review under To book.}}"
   },
+  "books_start_step": {
+    "title": "Where do your books start here?",
+    "line": "{count, plural, one {# bank row from {first} is waiting. If it has already been booked somewhere else, you do not need to book it again.} other {# bank rows from {first} to {last} are waiting. If they have already been booked somewhere else, you do not need to book them again.}}",
+    "import": "Bring the books from your previous system",
+    "from_date": "Start from a date",
+    "all_here": "Book everything here",
+    "confirm_title": "Bank rows before {date} are not booked here",
+    "confirm_body": "Only do this if the books before {date} already exist somewhere else, in another program or with an accounting firm. The rows are kept under Transactions, Ignored, and can be brought back.",
+    "date_label": "The books here start",
+    "date_after_today": "The date cannot be later than today.",
+    "consequence": "No vouchers are created and nothing is deleted",
+    "confirm_cta": "Start from {date}",
+    "done_title": "{count, plural, =0 {No bank rows before {date} to set aside} one {# bank row before {date} is now under Ignored} other {# bank rows before {date} are now under Ignored}}",
+    "show_ignored": "Show ignored",
+    "show_ignored_alt": "Show ignored transactions",
+    "failed": "The start of the books could not be saved. Try again."
+  },
   "pos_sales": {
     "title": "POS reports",
     "help": "Each business day is fetched from the point-of-sale system through Accounted Connect the morning after it closes. Open a day to see sales per VAT rate, payments and how the day is booked. Booking turns the day into a daily takings voucher with the day report as underlag. Card and Swish are booked to 1686 and cleared when the money reaches the bank, so sales are booked only once.",

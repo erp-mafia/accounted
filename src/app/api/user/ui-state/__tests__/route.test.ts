@@ -350,6 +350,23 @@ describe('POST /api/user/ui-state', () => {
     })
   })
 
+  it('merges inkorg_start_answered per company, and refuses a key or a value that is not one', async () => {
+    enqueue({ data: { ui_state: { inkorg_start_answered: { '11111111-1111-4111-8111-111111111111': '2026-12-01T10:00:00.000Z' } } } })
+    enqueue({ data: null })
+
+    const { status, body } = await parseJsonResponse<{ data: { ui_state: { inkorg_start_answered: Record<string, string> } } }>(
+      await POST(request({ inkorg_start_answered: { '22222222-2222-4222-8222-222222222222': '2026-12-20T09:00:00.000Z' } })),
+    )
+
+    expect(status).toBe(200)
+    expect(body.data.ui_state.inkorg_start_answered).toEqual({
+      '11111111-1111-4111-8111-111111111111': '2026-12-01T10:00:00.000Z',
+      '22222222-2222-4222-8222-222222222222': '2026-12-20T09:00:00.000Z',
+    })
+    expect((await POST(request({ inkorg_start_answered: { 'not-a-uuid': '2026-12-20T09:00:00.000Z' } }))).status).toBe(400)
+    expect((await POST(request({ inkorg_start_answered: { '11111111-1111-4111-8111-111111111111': true } }))).status).toBe(400)
+  })
+
   it('returns 400 when inbox_unsaved_seen has a key that is not a company UUID, or a value that is not a timestamp', async () => {
     expect((await POST(request({ inbox_unsaved_seen: { 'not-a-uuid': '2026-12-05T14:32:07.123Z' } }))).status).toBe(400)
     expect((await POST(request({ inbox_unsaved_seen: { '11111111-1111-4111-8111-111111111111': 'today' } }))).status).toBe(400)
