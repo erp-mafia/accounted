@@ -1,0 +1,158 @@
+/**
+ * The share capital voucher of a company formed here is booked once, also
+ * when an answer is lost on the way back. Setup records each step it has run
+ * so a retry continues where it stopped; the voucher used to be recorded only
+ * after it was posted, so a retry after a lost answer posted it again.
+ *
+ * Over a real PostgREST and Postgres. Nothing in the books is faked.
+ */
+import { randomUUID } from 'node:crypto'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
+
+// The register's parties are read with the service client, here the harness's own.
+vi.mock('@/lib/supabase/server', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/supabase/server')>()),
+  createServiceClient: () => createToolPgClient(),
+}))
+
+import { emptyAnswers } from '@/lib/formation/answers'
+import { runFormationSetup } from '@/lib/formation/setup'
+import { todayIsoStockholm } from '@/lib/dates/iso'
+import { whenInitialized } from '@/lib/initialized'
+import { seedCompany } from '@/tests/pg/fixtures'
+import { getPool } from '@/tests/pg/setup'
+import { createToolPgClient } from './client'
+import { clientDyingAfter, clientHeldAt, clientLosing } from './lost-answer'
+
+beforeAll(async () => {
+  await whenInitialized()
+}, 180_000)
+
+const TEXT = 'Aktiekapital vid bolagets bildande'
+const committing = (_: string, url: string) => url.includes('/rpc/commit_journal_entry')
+const silent = { warn() {}, error() {}, info() {}, debug() {} } as never
+
+/** A registered formation whose company exists, with every step before the voucher still to run and the documents archived. */
+async function registeredFormation() {
+  const company = await seedCompany()
+  const answers = {
+    ...emptyAnswers(),
+    names: ['Testbolaget Nord AB'],
+    description: 'konsultverksamhet inom systemutveckling och drift av webbtjänster',
+    seat: 'Stockholm',
+    address: { co: '', street: 'Testgatan 1', postalCode: '11122', city: 'Stockholm' },
+    contact: { name: 'Test Testsson', email: 'test@example.se', phone: '+46701234567' },
+    bank: 'svea',
+    parties: [
+      { id: 'p1', type: 'person', name: 'Test Testsson', personnummer: '195001182046', email: '', shares: 500, roles: ['ledamot', 'vd'] },
+      { id: 'p2', type: 'person', name: 'Deputy Person', personnummer: '201212121212', email: '', shares: 0, roles: ['suppleant'] },
+    ],
+  }
+  const documents = Object.fromEntries(['bolagsordning', 'stiftelseurkund', 'styrelseprotokoll', 'aktiebok', 'aktieagaravtal'].map((s) => [s, randomUUID()]))
+  const { rows } = await getPool().query<{ id: string }>(
+    `INSERT INTO public.company_formations (user_id, status, answers, paid_at, submitted_at, company_id, setup_state)
+     VALUES ($1, 'submitted', $2, now(), now(), $3, $4) RETURNING id`,
+    [company.userId, JSON.stringify(answers), company.companyId, JSON.stringify({ companyId: company.companyId, capitalSettings: true, documents })],
+  )
+  return { ...company, formationId: rows[0]!.id }
+}
+
+type Formation = Awaited<ReturnType<typeof registeredFormation>>
+
+function setUp(formation: Formation, supabase = createToolPgClient()) {
+  return runFormationSetup({
+    supabase,
+    service: supabase,
+    userId: formation.userId,
+    formationId: formation.formationId,
+    log: silent,
+    today: todayIsoStockholm(),
+    input: { orgNumber: '5595386219', companyName: 'Testbolaget Nord AB', registrationDate: todayIsoStockholm(), beneficialOwnersConfirmed: true },
+  })
+}
+
+async function vouchers(formation: Formation): Promise<Record<string, number>> {
+  const { rows } = await getPool().query<{ status: string; n: number }>(
+    `SELECT status, count(*)::int AS n FROM public.journal_entries WHERE company_id = $1 AND description = $2 GROUP BY status`,
+    [formation.companyId, TEXT],
+  )
+  return Object.fromEntries(rows.map((r) => [r.status, r.n]))
+}
+
+async function formationRow(formation: Formation) {
+  const { rows } = await getPool().query<{ status: string; setup_state: { voucher?: string } }>(`SELECT status, setup_state FROM public.company_formations WHERE id = $1`, [formation.formationId])
+  return rows[0]!
+}
+
+describe('the share capital voucher of a formation', () => {
+  it('is booked once on a setup that runs through', async () => {
+    const formation = await registeredFormation()
+    await setUp(formation)
+    expect(await vouchers(formation)).toEqual({ posted: 1 })
+    expect(await formationRow(formation)).toMatchObject({ status: 'set_up' })
+  })
+
+  it('is booked once when the answer to its posting is lost and setup runs again', async () => {
+    const formation = await registeredFormation()
+    await setUp(formation, clientLosing(committing)).catch(() => undefined)
+    await setUp(formation)
+    expect(await vouchers(formation)).toEqual({ posted: 1 })
+    const row = await formationRow(formation)
+    expect(row.status).toBe('set_up')
+  })
+
+  it('is booked once when the process stops right after posting it and setup runs again', async () => {
+    const formation = await registeredFormation()
+    await setUp(formation, clientDyingAfter(committing)).catch(() => undefined)
+    await setUp(formation)
+    expect(await vouchers(formation)).toEqual({ posted: 1 })
+    expect((await formationRow(formation)).status).toBe('set_up')
+  })
+
+  it('is booked once when the process stops after drafting it', async () => {
+    const formation = await registeredFormation()
+    await setUp(formation, clientDyingAfter((method, url) => method === 'POST' && url.includes('/journal_entries'))).catch(() => undefined)
+    await setUp(formation)
+    expect((await vouchers(formation)).posted).toBe(1)
+    expect((await formationRow(formation)).status).toBe('set_up')
+  })
+
+  it('is posted from its named draft by the next setup when the process stopped before posting it', async () => {
+    const formation = await registeredFormation()
+    await setUp(formation, clientDyingAfter((method, url) => method === 'PATCH' && url.includes('voucher'))).catch(() => undefined)
+    expect(await vouchers(formation)).toEqual({ draft: 1 })
+    await setUp(formation)
+    expect(await vouchers(formation)).toEqual({ posted: 1 })
+  })
+
+  it('is booked anew, once, when the draft it names was cancelled for good', async () => {
+    const formation = await registeredFormation()
+    await setUp(formation, clientDyingAfter((method, url) => method === 'PATCH' && url.includes('voucher'))).catch(() => undefined)
+    await getPool().query(`UPDATE public.journal_entries SET status = 'cancelled' WHERE company_id = $1 AND description = $2`, [formation.companyId, TEXT])
+    await setUp(formation)
+    expect(await vouchers(formation)).toEqual({ posted: 1, cancelled: 1 })
+    const { rows } = await getPool().query<{ status: string }>(`SELECT status FROM public.journal_entries WHERE id = $1`, [(await formationRow(formation)).setup_state.voucher])
+    expect(rows[0]!.status).toBe('posted')
+  })
+
+  it('is never booked beside a posted one that the setup state does not name', async () => {
+    const formation = await registeredFormation()
+    await setUp(formation)
+    // As the code before this could leave it: posted, then the process stopped before the state named it.
+    await getPool().query(`UPDATE public.company_formations SET status = 'submitted', set_up_at = NULL, setup_state = setup_state - 'voucher' WHERE id = $1`, [formation.formationId])
+    await expect(setUp(formation)).rejects.toMatchObject({ code: 'CAPITAL_VOUCHER_UNLINKED' })
+    expect(await vouchers(formation)).toEqual({ posted: 1 })
+  })
+
+  it('is booked once by two setups that run at the same time', async () => {
+    const formation = await registeredFormation()
+    const held = clientHeldAt(committing)
+    const first = setUp(formation, held.client)
+    await held.reached
+    const second = await setUp(formation).then(() => 'done', (e: Error) => e.message)
+    held.release()
+    const firstDone = await first.then(() => 'done', (e: Error) => e.message)
+    expect([firstDone, second]).toContain('done')
+    expect(await vouchers(formation)).toMatchObject({ posted: 1 })
+  })
+})

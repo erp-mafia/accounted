@@ -14,7 +14,9 @@
  *   signatory    the signatory rule (firmateckning)
  *   owners       the beneficial-owner assessment
  *   voucher      the share capital on registration day, booked as the
- *                repository's own share_capital_deposit template says
+ *                repository's own share_capital_deposit template says; named
+ *                here while a draft and only then posted (lib/bolaget/capital/
+ *                steps.ts), so a retry never posts it a second time
  *   documents    the founding documents archived as the company's documents
  * The Bolaget register writes go through the register services themselves
  * (lib/bolaget), the voucher through the capital posting path and the
@@ -33,7 +35,7 @@ import { addCompanyRole, setSignatoryRule } from '@/lib/bolaget/roles'
 import { confirmBeneficialOwners } from '@/lib/bolaget/beneficial-owners'
 import { ensureRegisterParty, savePersonPrivate } from '@/lib/bolaget/people'
 import type { CompanyRoleKind } from '@/lib/bolaget/types'
-import { postCapitalEntry } from '@/lib/bolaget/capital/postings'
+import { entryStates, postNamedDraft, postStep, unnamedVouchers } from '@/lib/bolaget/capital/steps'
 import { getTemplateById } from '@/lib/bookkeeping/booking-templates'
 import { orgNumberKey } from '@/lib/invariants/org-number'
 import { isSaneDateString } from '@/lib/invariants/iso-date'
@@ -104,6 +106,68 @@ function unwrap<T>(outcome: { ok: true; data?: T } | { ok: false; code: string }
   if (!outcome.ok) throw codedRefusal(outcome.code || 'FORMATION_SETUP_FAILED', `Formation setup step ${step} was refused: ${outcome.code}`)
   if (!('data' in outcome) || outcome.data === undefined) throw codedRefusal('FORMATION_SETUP_FAILED', `Formation setup step ${step} returned no data`)
   return outcome.data
+}
+
+const VOUCHER_TEXT = 'Aktiekapital vid bolagets bildande'
+
+/**
+ * The share capital voucher, posted once. Its draft is named in the setup
+ * state before it is posted, so a run that stopped halfway, whichever answer
+ * was lost, left either a posted voucher, a draft this run posts, or a
+ * cancelled one in its place. A posted voucher the state does not name (left
+ * by the code before this) is never booked beside.
+ */
+async function shareCapitalVoucher(ctx: OperationContext, service: SupabaseClient, formation: FormationRow, state: SetupState, amount: number, reg: string): Promise<string> {
+  // The repository's own definition of the entry (booking template share_capital_deposit).
+  const template = getTemplateById('share_capital_deposit')
+  if (!template?.debit_account || !template.credit_account) throw new Error('booking template share_capital_deposit is missing')
+  const credit = template.credit_account
+  const formations = () => service.from('company_formations')
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const named = (await getFormation(service, formation.user_id, formation.id))?.setup_state?.voucher
+    const draftId = typeof named === 'string' ? named : null
+    const entry = draftId ? (await entryStates(ctx.supabase, ctx.companyId, [draftId])).get(draftId) : undefined
+    if (draftId && entry?.status === 'posted') return draftId
+    if (draftId && entry?.status === 'draft') return (await postNamedDraft(ctx, draftId)).id
+    // Named none, or one never posted that is cancelled for good.
+    if (draftId && entry?.status !== 'cancelled') throw codedRefusal('FORMATION_SETUP_FAILED', `The share capital voucher ${draftId} is ${entry?.status ?? 'missing'}.`)
+    const left = await unnamedVouchers(ctx, {
+      account: credit,
+      side: 'credit',
+      isLike: (v) => v.description === VOUCHER_TEXT && roundOre(v.amount) === amount,
+      named: async () => new Set(draftId ? [draftId] : []),
+    })
+    if (left.length > 0) throw codedRefusal('CAPITAL_VOUCHER_UNLINKED', `The share capital seems to be booked already, in ${left.join(', ')}, with no link to this formation.`)
+    const withVoucher = (voucher: string | null) => {
+      const { voucher: _old, ...rest } = state
+      return voucher === null ? rest : { ...rest, voucher }
+    }
+    const posted = await postStep(ctx, {
+      table: 'company_formations',
+      id: formation.id,
+      entry: {
+        entryDate: reg,
+        description: VOUCHER_TEXT,
+        lines: [
+          { account_number: template.debit_account, debit_amount: amount, credit_amount: 0, line_description: 'Inbetalt aktiekapital' },
+          { account_number: credit, debit_amount: 0, credit_amount: amount, line_description: 'Aktiekapital' },
+        ],
+        category: null,
+      },
+      // Only while the state names what this run read: another run's draft is never replaced.
+      name: (id) => {
+        const write = formations().update({ setup_state: withVoucher(id) }).eq('id', formation.id).eq('user_id', formation.user_id)
+        return (draftId ? write.eq('setup_state->>voucher', draftId) : write.is('setup_state->>voucher', null)).select('id')
+      },
+      takeBack: (id) =>
+        id === null
+          ? Promise.resolve({ data: [], error: null })
+          : formations().update({ setup_state: withVoucher(null) }).eq('id', formation.id).eq('user_id', formation.user_id).eq('setup_state->>voucher', id).select('id'),
+    })
+    if (posted) return posted.id
+    // Another run named its own draft first: that one is the voucher.
+  }
+  throw codedRefusal('FORMATION_SETUP_FAILED', 'The share capital voucher was named by another run each time it was read.')
 }
 
 /** The registered company the founders confirm, checked before anything is written. */
@@ -352,26 +416,7 @@ export async function runFormationSetup(args: {
   }
 
   // --- share capital voucher ---------------------------------------------------
-  if (!state.voucher) {
-    const amount = roundOre(answers.capital.amount)
-    // The repository's own definition of the entry (booking template share_capital_deposit).
-    const template = getTemplateById('share_capital_deposit')
-    if (!template?.debit_account || !template.credit_account) throw new Error('booking template share_capital_deposit is missing')
-    const entry = await postCapitalEntry({
-      supabase,
-      companyId,
-      userId,
-      entryDate: reg,
-      description: 'Aktiekapital vid bolagets bildande',
-      lines: [
-        { account_number: template.debit_account, debit_amount: amount, credit_amount: 0, line_description: 'Inbetalt aktiekapital' },
-        { account_number: template.credit_account, debit_amount: 0, credit_amount: amount, line_description: 'Aktiekapital' },
-      ],
-      category: null,
-    })
-    state.voucher = entry.id
-    await saveState(service, formation, state)
-  }
+  state.voucher = await shareCapitalVoucher(ctx, service, formation, state, roundOre(answers.capital.amount), reg)
 
   // --- founding documents -------------------------------------------------------
   if (!state.documents) state.documents = {}
