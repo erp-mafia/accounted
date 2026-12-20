@@ -7258,6 +7258,9 @@
     "fold_previous_title": "Förra bokföringen",
     "fold_previous": "{count, plural, one {# bankrad} other {# bankrader}} fram till {date}, redan bokförda där",
     "fold_previous_action": "Markera som bokförda",
+    "moved_here": "Att bokföra, Att godkänna och Frågor finns nu här i Inkorgen, sorterade efter vad som ska göras härnäst.",
+    "moved_here_no_questions": "Att bokföra och Att godkänna finns nu här i Inkorgen, sorterade efter vad som ska göras härnäst.",
+    "moved_here_close": "Okej",
     "ask_expected": "Underlaget är på väg"
   },
   "att_gora_list": {
@@ -7274,7 +7277,7 @@
     "unklar_failed": "Det gick inte att ångra",
     "credit_chip": "Kreditnota för faktura {number}: kreditera",
     "credit_chip_plain": "Kreditnota: kreditera",
-    "help": "Här står allt som väntar på dig, en rad per affär, ordnat efter vad som ska göras härnäst. Svara: en fråga bara du kan svara på. Hantera: brev som inte ska bokföras utan hanteras, tills du markerar dem som klara. Betala: fakturor att betala, de förfallna i rött. Koppla: två delar av samma affär som har hittat varandra, och de som stämmer exakt är förbockade så att de kopplas med ett tryck. Bokför: det som har allt det behöver. Hitta: köp som saknar underlag. Godkänn: förslag som väntar på ditt godkännande. Det som bara väntar, som underlag som läses eller brukar komma av sig självt, ligger hopvikt längst ner under På väg.",
+    "help": "Här står allt som väntar på dig, en rad per affär, ordnat efter vad som ska göras härnäst. Godkänn: förslag som väntar på ditt godkännande, det som redan är förberett. Svara: en fråga bara du kan svara på. Hantera: brev som inte ska bokföras utan hanteras, tills du markerar dem som klara. Betala: fakturor att betala, de förfallna i rött. Koppla: två delar av samma affär som har hittat varandra, och de som stämmer exakt är förbockade så att de kopplas med ett tryck. Bokför: det som har allt det behöver. Hitta: köp som saknar underlag. Det som bara väntar, som underlag som läses eller brukar komma av sig självt, ligger hopvikt längst ner under På väg.",
     "group_svara": "Svara",
     "group_betala": "Betala",
     "group_koppla": "Koppla",

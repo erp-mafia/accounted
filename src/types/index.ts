@@ -295,6 +295,10 @@ export interface UserUiState {
   // begin), keyed per company (companyId -> ISO timestamp,
   // lib/transactions/books-start-rows.ts): it is not asked again.
   inkorg_start_answered?: Record<string, string>
+  // When this user closed the Inkorg's line about the pages it took in (Att
+  // bokföra, Att godkänna, Frågor; lib/worklist/inkorg-moved.ts): ISO
+  // timestamp. Per user, not per company: it is the menu that changed.
+  inkorg_moved_seen?: string
   // One-time Discord invite card (components/community/DiscordInviteCard):
   // ISO timestamp of when the user closed it or clicked through. Per user,
   // not per company: it is one community.

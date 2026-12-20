@@ -15,9 +15,13 @@ import { AgentConnectMenu } from './AgentConnectMenu'
 /** Loaded when it is opened, not with Hem. */
 const WeeklyRunDialog = dynamic(() => import('./WeeklyRunDialog').then((m) => m.WeeklyRunDialog), { ssr: false })
 
-/** Opens a chat in the person's AI with the bookkeeping run typed in. The prompt names no company and no count. */
-export function startPreparation(client: AiClient, prompt: string): void {
-  trackInstructions('instructions_start_clicked', { item: 'bookkeep', kind: 'workflow', client, surface: 'hem', target: 'web' })
+/**
+ * Opens a chat in the person's AI with the bookkeeping run typed in. The
+ * prompt names no company and no count. `surface`: the page it was started
+ * from, Hem or the Inkorg (components/decision-inbox/InkorgNextStep.tsx).
+ */
+export function startPreparation(client: AiClient, prompt: string, surface: 'hem' | 'inkorg' = 'hem'): void {
+  trackInstructions('instructions_start_clicked', { item: 'bookkeep', kind: 'workflow', client, surface, target: 'web' })
   openAiConnector(aiPrefilledChatLink(client, prompt))
 }
 

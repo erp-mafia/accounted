@@ -276,8 +276,8 @@ describe('the exact matches', () => {
 })
 
 describe('the groups', () => {
-  it('run in the order Svara, Hantera, Betala, Koppla, Bokför, Hitta, Godkänn and leave out the empty ones', () => {
-    expect(NEXT_STEP_GROUPS).toEqual(['svara', 'hantera', 'betala', 'koppla', 'bokfor', 'hitta', 'godkann'])
+  it('run in the order Godkänn, Svara, Hantera, Betala, Koppla, Bokför, Hitta and leave out the empty ones', () => {
+    expect(NEXT_STEP_GROUPS).toEqual(['godkann', 'svara', 'hantera', 'betala', 'koppla', 'bokfor', 'hitta'])
     const list = buildNextStepList(
       sources({
         bankRows: [bank('find'), bank('fee')],
@@ -285,7 +285,7 @@ describe('the groups', () => {
         proposals: [{ id: 'op-1', title: 'Lås', createdAt: '2026-12-12T09:00:00Z', operationType: 'lock_period', params: null }],
       }),
     )
-    expect(list.groups.map((g) => g.group)).toEqual(['bokfor', 'hitta', 'godkann'])
+    expect(list.groups.map((g) => g.group)).toEqual(['godkann', 'bokfor', 'hitta'])
     expect(nextStepCount(list)).toBe(3)
   })
 })

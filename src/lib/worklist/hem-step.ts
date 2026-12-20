@@ -23,6 +23,23 @@ export const RHYTHM_MIN_DAYS = 3
 /** How long an answer to the weekly offer, yes or no, keeps Hem from asking again. */
 export const WEEKLY_ANSWER_DAYS = 60
 
+/**
+ * What the next step is picked from besides the counts, read on the server
+ * where the next step is switched on (lib/worklist/next-step-facts.ts): Hem
+ * and the Inkorg read the same, so they name the same step.
+ */
+export interface HemNextStepFacts {
+  /** The client a chat can be opened in for this company. */
+  client: AiClient | null
+  preparation: AgentPreparation
+  /** Where this company approves proposals: Inkorg's Godkänn, or Att godkänna. */
+  approveHref: string
+  /** When this person last answered the offer of a weekly run (ISO). */
+  weeklyAnsweredAt: string | null
+  /** When the page was read (ISO). */
+  now: string
+}
+
 /** When the company's agents last prepared proposals (lib/worklist/agent-preparation.ts). */
 export interface AgentPreparation {
   /** The newest proposal an agent prepared inside the window; null when there is none. */

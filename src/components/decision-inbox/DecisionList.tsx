@@ -165,6 +165,8 @@ export function DecisionList({
   selectable,
   help,
   notices,
+  stepLine,
+  stepLeads = false,
   unfolded = NONE_UNFOLDED,
   onToggleFold,
   onFoldAction,
@@ -199,6 +201,10 @@ export function DecisionList({
   help?: ReactNode
   /** The page's news, under its heading and over the list. */
   notices?: ReactNode
+  /** The next step the shown group offers (InkorgStepLine), under its lead line. */
+  stepLine?: ReactNode
+  /** The next step's button is the page's main one (the person's AI prepares): Börja med första steps back. */
+  stepLeads?: boolean
   /** The folds shown unfolded, by key. */
   unfolded?: ReadonlySet<string>
   /** Unfold or fold one. */
@@ -439,7 +445,7 @@ export function DecisionList({
               </Button>
             )}
             {!quiet && first && (
-              <Button size="toolbar" variant={pressExact ? 'outline' : 'default'} onClick={() => onOpen(first)}>
+              <Button size="toolbar" variant={pressExact || stepLeads ? 'outline' : 'default'} onClick={() => onOpen(first)}>
                 {tGroups('start_first')}
               </Button>
             )}
@@ -453,6 +459,7 @@ export function DecisionList({
           {shared && <span className="font-medium text-strong">{`${shared} `}</span>}
           {tGroups(`lead_${shown}`)}
         </p>
+        {stepLine}
         <ul className="stagger-enter border-t-hairline">{faces.map((entry) => renderRow(entry))}</ul>
         {shown === 'godkann' && proposalCount > proposalsRead && (
           <p className="px-2 py-3">

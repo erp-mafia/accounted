@@ -16,7 +16,7 @@ interface InkorgTrackingInput {
   /** What the address asked for when the page opened: a row, a group, or the list. */
   entered: 'row' | 'place' | 'list'
   /** How the next row opens, set by the page just before it changes the open row; back to 'list' once used. */
-  via: MutableRefObject<RowOpenedVia>
+  viaRef: MutableRefObject<RowOpenedVia>
 }
 
 /**
@@ -26,7 +26,7 @@ interface InkorgTrackingInput {
  * the person goes back, so a decision that takes the row off the list reads
  * as decided.
  */
-export function useInkorgTracking({ list, byKey, openKey, shown, loading, failed, proposalCount, entered, via }: InkorgTrackingInput): void {
+export function useInkorgTracking({ list, byKey, openKey, shown, loading, failed, proposalCount, entered, viaRef }: InkorgTrackingInput): void {
   // When the page started waiting for its list.
   const startedAt = useRef<number | null>(null)
   useEffect(() => {
@@ -60,8 +60,8 @@ export function useInkorgTracking({ list, byKey, openKey, shown, loading, failed
     const row = openKey ? byKey.get(openKey) : undefined
     opened.current = row && openKey ? { key: openKey, place: row.place, kind: rowKind(row), at: now } : null
     if (row) {
-      trackInkorg('inkorg_row_opened', { place: row.place, kind: rowKind(row), via: via.current })
-      via.current = 'list'
+      trackInkorg('inkorg_row_opened', { place: row.place, kind: rowKind(row), via: viaRef.current })
+      viaRef.current = 'list'
     }
-  }, [openKey, byKey, list, via])
+  }, [openKey, byKey, list, viaRef])
 }
