@@ -50,7 +50,8 @@ import {
   type SaleFirstPlan,
   type SaleFirstRefusal,
 } from '@/lib/invoices/sale-first'
-import { unlinkedVerifikatRefusal, type UnlinkedVerifikatRefusal } from '@/lib/invoices/unlinked-verifikat'
+import { unlinkedPaymentRefusal } from '@/lib/invoices/unlinked-payment'
+import type { UnlinkedVerifikatRefusal } from '@/lib/invoices/unlinked-verifikat'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { createLogger } from '@/lib/logger'
 import type { OperationWarning } from '@/lib/operations/types'
@@ -268,19 +269,12 @@ export async function settleInvoicePayment(
 
   // A verifikat that already books this, posted while its answer or its link
   // was lost, refuses the payment: never a second one.
-  if (isRealInvoice) {
-    try {
-      const standing = await unlinkedVerifikatRefusal(
-        supabase,
-        companyId,
-        [invoice.id],
-        paymentBooksSale && !invoiceAlreadyBooked ? 'payment_with_sale' : 'payment',
-      )
-      if (standing) return { ok: false, ...standing }
-    } catch (err) {
-      opCtx.log.error('payment stopped: a verifikat already posted could not be ruled out', err as Error)
-      return { ok: false, code: 'INVOICE_PAID_BOOK_FAILED', details: { reason: getErrorMessage(err, { context: 'invoice' }) } }
-    }
+  try {
+    const standing = await unlinkedPaymentRefusal(supabase, companyId, invoice, paymentBooksSale)
+    if (standing) return { ok: false, ...standing }
+  } catch (err) {
+    opCtx.log.error('payment stopped: a verifikat already posted could not be ruled out', err as Error)
+    return { ok: false, code: 'INVOICE_PAID_BOOK_FAILED', details: { reason: getErrorMessage(err, { context: 'invoice' }) } }
   }
 
   let salePlan: SaleFirstPlan = SALE_FIRST_NOT_REQUIRED

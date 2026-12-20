@@ -45,7 +45,7 @@ describe('bookInvoice: a self-billed sale whose verifikat stands', () => {
   })
 
   it('refuses a faktura whose sale a payment verifikat already books, and posts nothing', async () => {
-    db.setTable('invoices', { data: { ...row, status: 'sent', is_self_billed: false } })
+    db.setTable('invoices', [{ data: { ...row, status: 'sent', is_self_billed: false } }, { data: [] }])
     db.setTable('journal_entries', [{ data: null }, { data: [{ id: 'je-cash', source_id: 'inv-1', voucher_series: 'A', voucher_number: 7 }] }])
     db.setTable('invoice_payments', { data: [] })
     const refusal = { ok: false, code: 'VOUCHER_POSTED_NOT_LINKED', details: { journal_entry_id: 'je-cash', voucher: 'A7', invoice_id: 'inv-1' } }

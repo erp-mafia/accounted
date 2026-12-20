@@ -41,6 +41,18 @@ describe('unlinkedVerifikatRefusal', () => {
     expect((await ask('payment_with_sale')) === null).toBe(passes)
   })
 
+  // A credit note's own verifikat can be posted as an invoice_paid: it books
+  // the credit, not a refund. On an invoice the same type is a payment.
+  it.each([
+    ['lets the verifikat a credit note names as its own through', { credited_invoice_id: 'inv-0', total: -1250 }, true],
+    ['refuses a payment verifikat an invoice names as its own', { credited_invoice_id: null, total: 1250 }, false],
+  ])('%s', async (_label, facts, passes) => {
+    enqueue({ data: [{ ...entry, source_type: 'invoice_paid' }], error: null })
+    enqueue({ data: [], error: null })
+    enqueue({ data: [{ journal_entry_id: 'je-1', ...facts }], error: null })
+    expect((await ask('payment')) === null).toBe(passes)
+  })
+
   // A sale on 1510 that stands is linked by its own door, and a payment on 1510 needs it.
   it.each([
     ['payment', ['invoice_paid', 'invoice_cash_payment']],
@@ -55,6 +67,7 @@ describe('unlinkedVerifikatRefusal', () => {
   it.each([
     ['the verifikat', [{ data: null, error: { message: 'timeout' } }]],
     ['the payment rows', [{ data: [entry], error: null }, { data: null, error: { message: 'timeout' } }]],
+    ['the invoice', [{ data: [entry], error: null }, { data: [], error: null }, { data: null, error: { message: 'timeout' } }]],
   ])('throws when %s cannot be read: that is not "none"', async (_what, answers) => {
     answers.forEach((answer) => enqueue(answer))
     await expect(ask('payment')).rejects.toThrow()

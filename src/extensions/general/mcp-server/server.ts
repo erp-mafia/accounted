@@ -212,6 +212,7 @@ import {
   type RefundCreditNoteRow,
 } from '@/lib/invoices/refund-credit-note'
 import { invoicePayableRefusal } from '@/lib/invoices/invoice-payable'
+import { unlinkedPaymentRefusal } from '@/lib/invoices/unlinked-payment'
 import { resolveInvoicePaymentAccount, resolveInvoiceSettlementAccount } from '@/lib/invoices/invoice-payee'
 import { isCashLedger } from '@/lib/bookkeeping/bank-leg'
 import { paidAtIssueAccountRefusal } from '@/lib/invoices/paid-at-issue-accounts'
@@ -13722,6 +13723,21 @@ export const tools: McpTool[] = [
         saleFirstReceivableSek: salePlan.required ? salePlan.receivableSek : undefined,
         settlementAccount: namedAccount,
       })
+
+      // A payment already posted and not linked: the approval would refuse it.
+      const standing = await unlinkedPaymentRefusal(
+        supabase,
+        companyId,
+        invoice as Invoice,
+        paymentPreview.source_type === 'invoice_cash_payment',
+      )
+      if (standing) {
+        throw codedRefusal(
+          standing.code,
+          `gnubok_mark_invoice_as_paid: ${standing.code}. ${getErrorEntry(standing.code)?.message_en} Voucher: ${standing.details.voucher}.`,
+          { description: 'Read the voucher; link it to the invoice, or reverse it with gnubok_reverse_journal_entry. Do not book the payment again.', tool: 'gnubok_reverse_journal_entry' },
+        )
+      }
 
       return stage({
         supabase,

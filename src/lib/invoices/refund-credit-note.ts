@@ -25,6 +25,7 @@ import {
   type CreditNoteRefundPlan,
 } from '@/lib/invoices/credit-note-refund-plan'
 import { readCreditNoteBookedOre } from '@/lib/invoices/credit-note-booked-ore'
+import { unlinkedVerifikatRefusal, type UnlinkedVerifikatRefusal } from '@/lib/invoices/unlinked-verifikat'
 import type { CreateJournalEntryInput, CreateJournalEntryLineInput, Invoice } from '@/types'
 
 /**
@@ -138,6 +139,8 @@ export type RefundCreditNoteResult =
   | ({ ok: false } & FuturePaymentDateRefusal)
   | { ok: false; code: 'INVOICE_PAID_BOOK_FAILED'; details: Record<string, unknown> }
   | { ok: false; code: 'CREDIT_NOTE_REFUND_RACE' }
+  /** A refund verifikat is posted already and no payment row names it: nothing was written. */
+  | ({ ok: false } & UnlinkedVerifikatRefusal)
   | { ok: false; code: 'BOOKKEEPING_ERROR'; error: unknown }
   | { ok: false; code: 'DB_ERROR'; error: unknown }
 
@@ -356,8 +359,12 @@ export async function refundCreditNote(
   const plan = planCreditNoteRefund(creditNote, original, creditUsed.used)
   if (!plan.ok) return plan
 
+  // A refund already posted, whose answer or link was lost, refuses this one,
+  // force and the dry run included: never a second verifikat.
   let bookedOre: number
   try {
+    const standing = await unlinkedVerifikatRefusal(supabase, companyId, [creditNote.id], 'payment')
+    if (standing) return { ok: false, ...standing }
     bookedOre = await readCreditNoteBookedOre(supabase, companyId, creditNote)
   } catch (error) {
     return { ok: false, code: 'DB_ERROR', error }
@@ -525,6 +532,7 @@ export function describeRefundFailure(failure: CodedRefundFailure): { code: stri
     const details = failure.details as Record<string, unknown>
     if (typeof details.reason === 'string') parts.push(`Reason: ${details.reason}.`)
     if (typeof details.owed === 'number') parts.push(`Owed: ${details.owed} kr.`)
+    if (typeof details.voucher === 'string') parts.push(`Voucher: ${details.voucher}.`)
     if (Array.isArray(details.candidates)) {
       const vouchers = (details.candidates as BookedRefundCandidate[]).map((c) => c.voucher ?? c.journal_entry_id)
       parts.push(`Vouchers: ${vouchers.join(', ')}.`)

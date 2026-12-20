@@ -2944,7 +2944,12 @@ async function commitCreditNoteRefund(
       return { error: 'Återbetalningen kunde inte registreras.', status: 500 }
     }
     const { code, status } = describeRefundFailure(refund)
-    return { error: getErrorEntry(code)?.message_sv ?? code, errorCode: code, status }
+    return {
+      error: getErrorEntry(code)?.message_sv ?? code,
+      errorCode: code,
+      status,
+      ...(refund.code === 'VOUCHER_POSTED_NOT_LINKED' ? { data: refund.details } : {}),
+    }
   }
   return {
     data: {

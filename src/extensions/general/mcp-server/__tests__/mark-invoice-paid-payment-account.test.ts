@@ -149,3 +149,19 @@ describe('gnubok_mark_invoice_as_paid: payment_account', () => {
     }
   })
 })
+
+describe('gnubok_mark_invoice_as_paid: a payment posted already and not linked', () => {
+  it('is refused at staging with the verifikat, and nothing is staged', async () => {
+    const { supabase, setTable, findCall } = setup(COMPANY_CASH_ACCOUNTS)
+    setTable('journal_entries', {
+      data: [{ id: 'je-standing', source_id: INVOICE_ID, source_type: 'invoice_paid', voucher_series: 'A', voucher_number: 7 }],
+    })
+    setTable('invoice_payments', { data: [] })
+    setTable('invoices', [{ data: INVOICE }, { data: [] }])
+
+    await expect(
+      markPaid.execute({ invoice_id: INVOICE_ID, payment_date: '2026-09-15' }, 'company-1', 'user-1', supabase as never, ACTOR),
+    ).rejects.toMatchObject({ code: 'VOUCHER_POSTED_NOT_LINKED', message: expect.stringContaining('Voucher: A7.') })
+    expect(findCall('pending_operations', 'insert')).toBeUndefined()
+  })
+})
