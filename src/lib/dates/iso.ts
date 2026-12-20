@@ -74,6 +74,16 @@ export function todayIsoStockholm(now: Date = new Date()): string {
   return STOCKHOLM_DATE.format(now)
 }
 
+const STOCKHOLM_TIME = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Stockholm', hour: '2-digit', minute: '2-digit' })
+
+/**
+ * The time of day of a stored instant in Europe/Stockholm, "14:02". The same
+ * on the server and in the browser, whatever zone either runs in.
+ */
+export function timeOfDayStockholm(at: Date): string {
+  return STOCKHOLM_TIME.format(at)
+}
+
 /** A real `YYYY-MM-DD` calendar date (2026-02-31 is not one). */
 function isCalendarDay(iso: string): boolean {
   if (!ISO_DATE_RE.test(iso)) return false

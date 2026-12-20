@@ -87,6 +87,8 @@ export interface NavGateContext {
    * gated as before.
    */
   role?: string | null
+  /** The caller's role in their byrå team, when the surface knows it: rows for the team's managers need owner or admin. Absent hides them. */
+  byraRole?: 'owner' | 'admin' | 'member' | null
 }
 
 /**
@@ -110,6 +112,7 @@ export function menuShowsModule(surface: CapabilitySurface, moduleId: ModuleId):
 /** One gate for every navigation: a surface hides for the same reason everywhere. */
 export function passesNavGates(item: NavGateFlags, ctx: NavGateContext): boolean {
   if (item.hidden) return false
+  if (item.byraManagersOnly && ctx.byraRole !== 'owner' && ctx.byraRole !== 'admin') return false
   // A row that opens one view of a page (/?vy=gjort) or a create link that
   // opens its drawer (/salary/employees?new) is hidden with the page.
   if (ctx.hiddenNavHrefs.has(item.href) || ctx.hiddenNavHrefs.has(item.href.split(/[?#]/)[0])) return false

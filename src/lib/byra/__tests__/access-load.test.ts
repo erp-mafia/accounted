@@ -1,0 +1,131 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import type { SupabaseClient } from '@supabase/supabase-js'
+import { createTableMockSupabase } from '@/tests/helpers'
+
+const mocks = vi.hoisted(() => ({ membership: vi.fn() }))
+vi.mock('@/lib/clients/fetch-client-overview', () => ({ getByraMembership: (...a: unknown[]) => mocks.membership(...a) }))
+
+import { keyReach, loadByraAccess } from '../access'
+
+const session = createTableMockSupabase()
+const service = createTableMockSupabase()
+/** The table mock stands in for a client: only from() is read. */
+const asClient = (mock: { supabase: unknown }) => mock.supabase as SupabaseClient
+
+const key = (patch: Record<string, unknown>) => ({
+  id: 'k',
+  user_id: 'anna',
+  name: 'MCP-klient (OAuth)',
+  client: 'claude',
+  scopes: ['reports:read', 'transactions:read', 'transactions:write'],
+  mode: 'live',
+  rate_limit_rpm: 100,
+  last_used_at: '2026-12-18T10:00:00Z',
+  created_at: '2026-10-01T10:00:00Z',
+  company_id: null,
+  service_account_id: null,
+  agent_identity_id: null,
+  ...patch,
+})
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  session.reset()
+  service.reset()
+  mocks.membership.mockResolvedValue({ teamId: 'team-1', teamName: 'Byrån', role: 'owner' })
+  session.setTable('companies', { data: [{ id: 'c1', name: 'Hamnen' }, { id: 'c2', name: 'Sjöbris' }, { id: 'c3', name: 'Tallmo' }] })
+  session.setTable('company_settings', { data: [] })
+  session.setTable('team_members', { data: [{ user_id: 'anna', role: 'owner' }, { user_id: 'johan', role: 'member' }] })
+  session.setTable('company_members', {
+    data: [
+      { id: '1', company_id: 'c1', user_id: 'anna', role: 'owner' },
+      { id: '2', company_id: 'c2', user_id: 'anna', role: 'owner' },
+      { id: '3', company_id: 'c3', user_id: 'anna', role: 'owner' },
+      { id: '4', company_id: 'c1', user_id: 'johan', role: 'member' },
+      { id: '5', company_id: 'c2', user_id: 'lina', role: 'owner' },
+    ],
+  })
+  service.setTable('api_keys', (chain) => {
+    const accounts = chain.some((c) => c.method === 'not')
+    if (accounts) return { data: [key({ id: 'sa-key', user_id: 'anna', name: 'Lager', client: null, scopes: ['transactions:write'], company_id: 'c3', service_account_id: 'sa1' })] }
+    return {
+      data: [
+        key({ id: 'claude-anna', agent_identity_id: 'ident-1' }),
+        key({ id: 'payroll-key', name: 'Lönesystemet', client: null, scopes: ['payroll:read', 'payroll:write'] }),
+        key({ id: 'chatgpt-johan', user_id: 'johan', client: 'chatgpt' }),
+        key({ id: 'lina-gpt', user_id: 'lina', client: 'chatgpt' }),
+        key({ id: 'elsewhere', user_id: 'johan', name: 'Annat', client: null }),
+      ],
+    }
+  })
+  service.setTable('service_accounts', { data: [{ id: 'sa1', name: 'Lager', sponsor_user_id: 'anna', company_id: 'c3' }] })
+  service.setTable('api_key_companies', {
+    data: [
+      { api_key_id: 'payroll-key', company_id: 'c1', access: 'write' },
+      { api_key_id: 'payroll-key', company_id: 'c2', access: 'write' },
+      { api_key_id: 'elsewhere', company_id: 'not-a-client', access: 'write' },
+      { api_key_id: 'chatgpt-johan', company_id: 'c1', access: 'read' },
+    ],
+  })
+  service.setTable('agent_identities', { data: [{ id: 'ident-1', paused_at: '2026-12-18T09:00:00Z' }] })
+  service.setTable('profiles', {
+    data: [
+      { id: 'anna', email: 'a@b.test', full_name: 'Anna Ek' },
+      { id: 'johan', email: 'j@b.test', full_name: 'Johan Berg' },
+      { id: 'lina', email: 'l@s.test', full_name: 'Lina Sjöberg' },
+    ],
+  })
+})
+
+describe('keyReach', () => {
+  it('is the person’s clients, narrowed by the key’s company list', () => {
+    expect(keyReach(['c1', 'c2'], null)).toEqual(['c1', 'c2'])
+    expect(keyReach(['c1', 'c2'], ['C2'])).toEqual(['c2'])
+    expect(keyReach(['c1'], [])).toEqual([])
+  })
+})
+
+describe('loadByraAccess', () => {
+  it('is null outside every byrå team', async () => {
+    mocks.membership.mockResolvedValue(null)
+    expect(await loadByraAccess(asClient(session), asClient(service), 'anna')).toBeNull()
+  })
+
+  it('tells a member it is for the owners and admins, and reads no key', async () => {
+    mocks.membership.mockResolvedValue({ teamId: 'team-1', teamName: 'Byrån', role: 'member' })
+    expect(await loadByraAccess(asClient(session), asClient(service), 'johan')).toEqual(expect.objectContaining({ allowed: false }))
+    expect(service.supabase.from).not.toHaveBeenCalled()
+  })
+
+  it('lists the people on each side with the clients they reach', async () => {
+    const data = await loadByraAccess(asClient(session), asClient(service), 'anna')
+    if (!data?.allowed) throw new Error('expected the picture')
+    expect(data.people.map((p) => [p.name, p.side, p.role, p.companyIds.length])).toEqual([
+      ['Anna Ek', 'byra', 'owner', 3],
+      ['Lina Sjöberg', 'client', 'owner', 1],
+      ['Johan Berg', 'byra', 'member', 1],
+    ])
+  })
+
+  it('reaches clients by membership and company list, leaves out keys that reach none, and marks what stands out', async () => {
+    const data = await loadByraAccess(asClient(session), asClient(service), 'anna')
+    if (!data?.allowed) throw new Error('expected the picture')
+    const byId = new Map(data.connections.map((c) => [c.id, c]))
+    expect(byId.has('elsewhere')).toBe(false)
+
+    expect(byId.get('claude-anna')).toEqual(expect.objectContaining({ actorType: 'mcp_oauth', companyIds: ['c1', 'c2', 'c3'], paused: true, reach: 'propose', side: 'byra' }))
+    expect(byId.get('payroll-key')).toEqual(expect.objectContaining({ actorType: 'api_key', actorLabel: 'Lönesystemet', companyIds: ['c1', 'c2'], reach: 'self', personName: 'Anna Ek' }))
+    expect(byId.get('payroll-key')?.permissions['payroll.write']).toBe('self')
+    expect(byId.get('chatgpt-johan')).toEqual(expect.objectContaining({ companyIds: ['c1'], readOnly: true, reach: 'read' }))
+    expect(byId.get('lina-gpt')).toEqual(expect.objectContaining({ side: 'client', companyIds: ['c2'] }))
+    expect(byId.get('sa-key')).toEqual(expect.objectContaining({ actorType: 'service_account', actorLabel: 'Lager', companyIds: ['c3'], personName: 'Anna Ek' }))
+  })
+
+  it('reads keys only for the clients’ people and companies, never a hash', async () => {
+    await loadByraAccess(asClient(session), asClient(service), 'anna')
+    const selects = service.calls.filter((c) => c.table === 'api_keys' && c.method === 'select').map((c) => String(c.args[0]))
+    expect(selects.every((s) => !s.includes('hash'))).toBe(true)
+    const peopleRead = service.calls.find((c) => c.table === 'api_keys' && c.method === 'in' && c.args[0] === 'user_id')
+    expect(new Set(peopleRead?.args[1] as string[])).toEqual(new Set(['anna', 'johan', 'lina']))
+  })
+})

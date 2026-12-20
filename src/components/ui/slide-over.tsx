@@ -119,11 +119,14 @@ SlideOverPanel.displayName = 'SlideOverPanel'
 function SlideOverHeader({
   kicker,
   title,
+  actions,
   className,
   closeLabel,
 }: {
   kicker?: React.ReactNode
   title: React.ReactNode
+  /** Controls beside the close button, e.g. the pager of a drawer that steps through its list. */
+  actions?: React.ReactNode
   className?: string
   closeLabel?: string
 }) {
@@ -147,17 +150,20 @@ function SlideOverHeader({
             the caller passes none; pointer-events-auto so one click closes
             the panel while a select inside it is open (see DialogCloseButton
             in ./dialog). */}
-        <DialogPrimitive.Close asChild>
-          <Button
-            variant="ghost"
-            size="icon"
-            aria-label={closeLabel ?? t('close')}
-            data-attr="dialog-close"
-            className="pointer-events-auto flex-shrink-0 text-muted-foreground"
-          >
-            <XMarkIcon className="h-4 w-4" />
-          </Button>
-        </DialogPrimitive.Close>
+        <div className="flex flex-shrink-0 items-center gap-1">
+          {actions}
+          <DialogPrimitive.Close asChild>
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label={closeLabel ?? t('close')}
+              data-attr="dialog-close"
+              className="pointer-events-auto flex-shrink-0 text-muted-foreground"
+            >
+              <XMarkIcon className="h-4 w-4" />
+            </Button>
+          </DialogPrimitive.Close>
+        </div>
       </div>
     </div>
   )
