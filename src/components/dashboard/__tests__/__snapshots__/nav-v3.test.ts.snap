@@ -18,6 +18,7 @@ exports[`every dashboard route belongs to an area > places each route as the cov
   "/assets/x-id/dispose": "ledger > /assets",
   "/att-bokfora": "todo > /att-bokfora",
   "/att-gora": "todo > /att-gora",
+  "/att-gora/kallor": "todo",
   "/bokfor": "ledger > /bookkeeping",
   "/bolaget": "company > /bolaget",
   "/bolaget/agarskatt": "company > /bolaget/agarskatt",

@@ -9,12 +9,9 @@ import {
   BanknotesIcon,
   BuildingLibraryIcon,
   BuildingStorefrontIcon,
-  CheckIcon,
   CreditCardIcon,
   EllipsisHorizontalIcon,
-  EnvelopeIcon,
-  ExclamationTriangleIcon,
-  Square2StackIcon,
+  InboxArrowDownIcon,
 } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { useViewerLock } from '@/components/ui/viewer-lock'
@@ -37,45 +34,28 @@ import { bankLogoUrl } from '@/lib/cash-accounts/bank-logos'
 import { PaymentProviderMark } from '@/components/payment-feeds/PaymentProviderMark'
 import { ImgLogo, LogoTile } from '@/components/settings/ConnectionLogo'
 import { collectionsEntryShown, useCollectionsAvailability } from '@/components/collections/collections-client'
-import { GoogleMark } from '@/components/ui/provider-marks'
 import { HelpPopover } from '@/components/ui/help-popover'
-import { WhatsAppMark } from '@/components/extensions/general/WhatsAppMark'
-import {
-  BilloRow,
-  KivraRow,
-  useDigitalMailboxes,
-  type DigitalMailboxRowFrameProps,
-} from '@/components/inkorg/AddMailboxDialog'
-import {
-  fetchMailConnections,
-  readsAutomatically,
-  summarizeMailboxes,
-  MAIL_SETTINGS_HREF,
-  type MailboxSummary,
-} from '@/components/extensions/general/mail-connections'
 import {
   SettingsGroup,
-  SettingsInput,
   SettingsRow,
   SettingsRowEnd,
   SettingsRowNote,
   SettingsSectionHeader,
 } from '@/components/settings/SettingsRows'
-import { copyInboxAddress, type AddressCopyState } from '@/components/extensions/general/inbox-address-copy'
-import { useCompany, useInboxHref } from '@/contexts/CompanyContext'
+import { useCompany } from '@/contexts/CompanyContext'
 import { ENABLED_EXTENSION_IDS } from '@/lib/extensions/_generated/enabled-extensions'
 import { createClient } from '@/lib/supabase/client'
 import { fetchPaymentsAvailability } from '@/components/payments/payments-client'
 import { paymentsConnectionRow, type PaymentsConnectionRow } from '@/lib/payments/orders/connection-row'
 import { isSelfHosted } from '@/lib/env/public-flags'
 import { skvConnectionState, type SkvStatusLike } from '@/lib/notices/predicates'
-import { peppolConnectionState } from '@/lib/invoices/peppol-access'
+import { WAYS_IN_HREF } from '@/lib/navigation/settings-sections'
 import { firstSentence } from '@/lib/settings/first-sentence'
 
 /**
  * A provider's square mark filling the tile: the collections provider's from
- * Connect (lib/collections/provider-mark.ts), Kivra's and Billo's own app
- * icons. The children when there is none or it does not load.
+ * Connect (lib/collections/provider-mark.ts). The children when there is
+ * none or it does not load.
  */
 function ProviderMarkOr({ src, children }: { src: string | null; children: React.ReactNode }) {
   const [failed, setFailed] = useState(false)
@@ -111,56 +91,12 @@ function ConnectionLabel({ logo, name, help }: { logo: React.ReactNode; name: Re
   )
 }
 
-/** Kivra's and Billo's app icons, the same files the Inkorg's doors wear (components/inkorg/door-icon.tsx). */
-const DIGITAL_MAILBOX_LOGO = { kivra: '/logos/kivra.png', billo: '/logos/billo.png' } as const
-
-/**
- * A Kivra or Billo row: the row "Lägg till brevlåda" in the Inkorg shows
- * (the state, the buttons, Billo's dialog and the sending switch are that
- * row's own), laid out as a connection row. The state sits beside the
- * buttons like on every row here; what only a mailbox has (Billo's scanning
- * address, a failed read, the sending switch) takes lines of its own under
- * them, the width of the control column.
- */
-function DigitalMailboxConnectionRow({ door, status, connected = false, notes, extra, children }: DigitalMailboxRowFrameProps) {
-  const t = useTranslations('settings_connections')
-  const tInkorg = useTranslations('inkorg')
-  return (
-    <SettingsRow
-      label={
-        <ConnectionLabel
-          logo={
-            <ProviderMarkOr src={DIGITAL_MAILBOX_LOGO[door]}>
-              <EnvelopeIcon className="h-4 w-4 text-foreground" aria-hidden="true" />
-            </ProviderMarkOr>
-          }
-          name={tInkorg(`mailbox_${door}_name`)}
-          help={tInkorg(`mailbox_${door}_body`)}
-        />
-      }
-    >
-      <div className={`min-w-0 flex-1 basis-0 text-xs ${connected ? 'text-foreground' : 'text-muted-foreground'}`}>
-        {status ?? t('not_connected')}
-      </div>
-      <SettingsRowEnd>{children}</SettingsRowEnd>
-      {notes ? <div className="basis-full text-xs text-muted-foreground">{notes}</div> : null}
-      {extra ? <div className="basis-full">{extra}</div> : null}
-    </SettingsRow>
-  )
-}
-
 interface Status {
   bankName: string | null
   /** Null when the connections could not be read: unknown, never "not connected". */
   bankCount: number | null
   /** The caller's Skatteverket connection, as the settings panel and the agent's tool judge it; 'unknown' when /status could not be read. */
   skv: 'connected' | 'reconnect' | 'off' | 'unknown'
-  /** Receiving published, sending access only, or neither: the Peppol page's own reading. */
-  peppol: 'receiving' | 'sending' | 'off'
-  /** Null when the mailboxes could not be read (the row then shows no state). */
-  mail: MailboxSummary | null
-  /** The company's mailboxes can be read automatically (mail-connections.ts, readsAutomatically): the row's help says so. */
-  mailReadsAutomatically: boolean
   /** The connected POS venue(s); null when none. */
   pos: { label: string; attention: boolean } | null
   /** The connected spend platform(s); null when none, 'unknown' when they could not be read. */
@@ -183,7 +119,6 @@ export function ConnectionsSettingsContent() {
   const tNav = useTranslations('settings_nav')
   const tIntro = useTranslations('settings_intro')
   const { company, isSandbox, role, entitlementState } = useCompany()
-  const inboxPageHref = useInboxHref()
   const companyId = company?.id ?? null
   // A switch starts on the account type the Enable Banking row read under (a sole trader's private one).
   const soleTrader = company ? usesPersonnummerAsOrgNumber(company.entity_type) : false
@@ -254,17 +189,6 @@ export function ConnectionsSettingsContent() {
     return () => clearTimeout(timer)
   }, [opAvailable, switchId, rowsLoaded, campaignLoaded, enableBankingRows, openBankFlow, switchDeadline, soleTrader])
   const hasSkatteverket = ENABLED_EXTENSION_IDS.has('skatteverket') && !isSandbox
-  const hasWhatsApp = ENABLED_EXTENSION_IDS.has('whatsapp-inbox') && !isSandbox
-  const hasMail = ENABLED_EXTENSION_IDS.has('mail') && !isSandbox
-  // The inbox is open on every plan; only reading a document with AI needs the
-  // AI capability (lib/entitlements/keys.ts).
-  const hasInvoiceInbox = ENABLED_EXTENSION_IDS.has('invoice-inbox') && !isSandbox
-  // Kivra and Billo deliver into the inbox, so they follow its gate. A row
-  // shows once the read says this deployment receives from the provider for
-  // this company (Accounted's credentials and the rollout).
-  const digitalMailboxes = useDigitalMailboxes(hasInvoiceInbox)
-  const offersKivra = digitalMailboxes.state.status === 'ready' && digitalMailboxes.state.providers.kivra.available.receive
-  const offersBillo = digitalMailboxes.state.status === 'ready' && digitalMailboxes.state.providers.billo.available.receive
   const hasStripe = ENABLED_EXTENSION_IDS.has('stripe')
   const hasShopify = ENABLED_EXTENSION_IDS.has('shopify')
   const hasWooCommerce = ENABLED_EXTENSION_IDS.has('woocommerce')
@@ -294,8 +218,6 @@ export function ConnectionsSettingsContent() {
         .eq('company_id', companyId)
         .eq('status', 'active'),
       skvState,
-      fetch('/api/settings/peppol').then((res) => (res.ok ? res.json() : null)),
-      hasMail ? fetchMailConnections() : Promise.resolve(null),
       supabase
         .from('pos_connections')
         .select('venue_name, provider_name, health')
@@ -311,7 +233,7 @@ export function ConnectionsSettingsContent() {
         .select('provider_name, merchant_name, status, health')
         .eq('company_id', companyId)
         .in('status', ['active', 'reconnect_required']),
-    ]).then(([bank, skv, peppol, mail, pos, spend, paymentFeeds]) => {
+    ]).then(([bank, skv, pos, spend, paymentFeeds]) => {
       if (cancelled) return
       // A failed read (rejected, or an error with no rows) is unknown: the row
       // must not offer Koppla to a company whose bank may be connected.
@@ -319,19 +241,10 @@ export function ConnectionsSettingsContent() {
         bank.status === 'fulfilled' && !bank.value.error
           ? ((bank.value.data ?? []) as Array<{ bank_name: string | null }>)
           : null
-      const peppolData =
-        peppol.status === 'fulfilled'
-          ? (peppol.value as {
-              data?: { access?: { send_enabled: boolean } | null; registration?: { status?: string } | null }
-            } | null)?.data
-          : null
       setStatus({
         bankName: banks?.[0]?.bank_name ?? null,
         bankCount: banks ? banks.length : null,
         skv: skv.status === 'fulfilled' ? skv.value : 'unknown',
-        peppol: peppolConnectionState(peppolData?.access, peppolData?.registration?.status),
-        mail: mail.status === 'fulfilled' && mail.value ? summarizeMailboxes(mail.value) : null,
-        mailReadsAutomatically: mail.status === 'fulfilled' && readsAutomatically(mail.value),
         pos: (() => {
           const venues = pos.status === 'fulfilled' ? ((pos.value.data ?? []) as Array<{ venue_name: string; provider_name: string; health: string }>) : []
           if (venues.length === 0) return null
@@ -366,47 +279,8 @@ export function ConnectionsSettingsContent() {
     return () => {
       cancelled = true
     }
-  }, [companyId, hasMail, hasSkatteverket, bankGeneration])
+  }, [companyId, hasSkatteverket, bankGeneration])
 
-  // The document inbox address (crm#1174): until now it was shown only behind
-  // the sources chip on the inbox page, so a person setting up a forwarding
-  // rule from their own kvitto@ mailbox looked here and found nothing.
-  // undefined while loading, null when the company has none yet (404), and
-  // the row stays out when the install receives no email (configured: false)
-  // or the address read failed.
-  const [inboxAddress, setInboxAddress] = useState<string | null | undefined>(undefined)
-  const [inboxAddressReadable, setInboxAddressReadable] = useState(true)
-  useEffect(() => {
-    if (!companyId || !hasInvoiceInbox) return
-    let cancelled = false
-    fetch('/api/extensions/ext/invoice-inbox/inbox/address')
-      .then(async (res) => {
-        if (cancelled) return
-        if (res.ok) {
-          const body = (await res.json()) as { data?: { address?: string | null; configured?: boolean } }
-          if (cancelled) return
-          if (body.data?.configured === false) setInboxAddressReadable(false)
-          else setInboxAddress(body.data?.address ?? null)
-          return
-        }
-        if (res.status === 404) setInboxAddress(null)
-        else setInboxAddressReadable(false)
-      })
-      .catch(() => {
-        if (!cancelled) setInboxAddressReadable(false)
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [companyId, hasInvoiceInbox])
-  const [inboxCopyState, setInboxCopyState] = useState<AddressCopyState>('idle')
-  async function handleCopyInboxAddress(address: string) {
-    // The clipboard write is the first await, so the click's user activation
-    // still holds when it runs.
-    const next = await copyInboxAddress(address)
-    setInboxCopyState(next)
-    if (next === 'copied') setTimeout(() => setInboxCopyState('idle'), 2000)
-  }
 
   // Bank payments answer in well under a second; the row must not wait for
   // the slowest of the other readouts (mail, Peppol) to appear. The row shows
@@ -666,20 +540,6 @@ export function ConnectionsSettingsContent() {
 
   const off = status ? t('not_connected') : null
 
-  // Gmail shows once its read says there is something to offer: a mailbox,
-  // or a company that may connect one. While Google's review keeps new
-  // consents closed, a row whose button leads to a page with no connect
-  // button is a dead end. A failed read still shows the row, stateless,
-  // like every other row here.
-  const mail = status?.mail ?? null
-  const showMail = hasMail && status !== null && (mail === null || mail.available)
-  const mailState = mail
-    ? mail.needsReconnect.length > 0
-      ? t('gmail_reconnect')
-      : mail.active.length > 0
-        ? t('gmail_connected', { count: mail.active.length })
-        : off
-    : null
 
   return (
     <div>
@@ -770,88 +630,15 @@ export function ConnectionsSettingsContent() {
         </SettingsGroup>
       ) : null}
 
+      {/* Every way underlag comes in is a tile on Källor (components/kallor/KallorGallery): named once, here as one row. */}
       <SettingsGroup label={t('group_documents')}>
-        {hasInvoiceInbox && inboxAddressReadable && inboxAddress !== undefined &&
-          (inboxAddress ? (
-            <SettingsRow
-              label={
-                <ConnectionLabel
-                  logo={<EnvelopeIcon className="h-4 w-4 text-foreground" aria-hidden="true" />}
-                  name={t('inbox_address')}
-                  help={t('inbox_address_help')}
-                />
-              }
-            >
-              {/* Read-only, not disabled: selecting it by hand is the way
-                  out when the clipboard refuses the write. */}
-              <SettingsInput
-                readOnly
-                value={inboxAddress}
-                aria-label={t('inbox_address')}
-                onFocus={(e) => e.currentTarget.select()}
-                data-ph-mask=""
-                className="font-mono text-xs"
-              />
-              <SettingsRowEnd>
-                <Button
-                  variant="outline"
-                  size="icon"
-                  onClick={() => { void handleCopyInboxAddress(inboxAddress) }}
-                  aria-label={inboxCopyState === 'failed' ? t('inbox_address_copy_failed') : t('inbox_address_copy')}
-                  title={inboxCopyState === 'failed' ? t('inbox_address_copy_failed') : t('inbox_address_copy')}
-                >
-                  {inboxCopyState === 'copied' ? (
-                    <CheckIcon className="h-3.5 w-3.5 text-success" />
-                  ) : inboxCopyState === 'failed' ? (
-                    <ExclamationTriangleIcon className="h-3.5 w-3.5 text-attn" />
-                  ) : (
-                    <Square2StackIcon className="h-3.5 w-3.5" />
-                  )}
-                </Button>
-                <Button variant="outline" asChild>
-                  <Link href={inboxPageHref}>{t('open')}</Link>
-                </Button>
-              </SettingsRowEnd>
-            </SettingsRow>
-          ) : (
-            row({
-              logo: <EnvelopeIcon className="h-4 w-4 text-foreground" aria-hidden="true" />,
-              name: t('inbox_address'),
-              help: t('inbox_address_help'),
-              state: t('inbox_address_off'),
-              href: inboxPageHref,
-              connected: false,
-            })
-          ))}
         {row({
-          logo: <ImgLogo src="/logos/peppol.png" />,
-          name: t('peppol'),
-          help: t('peppol_help'),
-          state: status ? { receiving: t('peppol_on'), sending: t('peppol_sending'), off }[status.peppol] : null,
-          href: '/settings/peppol',
-          connected: status ? status.peppol !== 'off' : false,
+          logo: <InboxArrowDownIcon className="h-4 w-4 text-foreground" aria-hidden="true" />,
+          name: t('sources'),
+          help: t('sources_help'),
+          href: WAYS_IN_HREF,
+          connected: null,
         })}
-        {hasWhatsApp &&
-          row({
-            logo: <WhatsAppMark size={28} />,
-            name: t('whatsapp'),
-            help: t('whatsapp_help'),
-            href: '/settings/whatsapp',
-            connected: null,
-          })}
-        {showMail &&
-          row({
-            logo: <GoogleMark className="h-4 w-4" />,
-            name: t('gmail'),
-            help: t(status?.mailReadsAutomatically ? 'gmail_help_auto' : 'gmail_help'),
-            state: mailState,
-            href: MAIL_SETTINGS_HREF,
-            connected: mail ? mail.active.length + mail.needsReconnect.length > 0 : null,
-            attention: (mail?.needsReconnect.length ?? 0) > 0,
-          })}
-        {/* Connected here, in the row: Kivra and Billo have no settings page of their own. */}
-        {offersBillo && <BilloRow {...digitalMailboxes.rowProps('billo')} Row={DigitalMailboxConnectionRow} connectVariant="outline" explained />}
-        {offersKivra && <KivraRow {...digitalMailboxes.rowProps('kivra')} Row={DigitalMailboxConnectionRow} connectVariant="outline" refusalInRow explained />}
       </SettingsGroup>
 
       {!isSandbox || hasStripe || hasShopify || hasWooCommerce || nyehandel.configured || hasZettle || showCollections ? (

@@ -66,8 +66,8 @@ type AddressState =
  * Peppol and Gmail pages) or, for Kivra and Billo, right in the row. Kivra
  * and Billo are coming soon, not clickable, in a deployment without
  * Accounted's credentials for them. The onboarding's receipts step lists
- * them; Vägar in (WaysInSettingsContent) lays the same rows out as settings
- * rows through their `Row` frame.
+ * them; Källor (components/kallor) lays the same rows out as tiles through
+ * their `Row` frame.
  *
  * `doors` limits the list to those ways in.
  */
@@ -84,7 +84,7 @@ export function MailboxList({
   /** Leaves out the sending line of Kivra and Billo: the list is only about what comes in. */
   receiveOnly?: boolean
   /** The look of the buttons that connect Kivra and Billo. */
-  connectVariant?: 'default' | 'outline'
+  connectVariant?: 'default' | 'outline' | 'row'
   /** The words on the buttons that connect Kivra and Billo; each row's own when left out. */
   connectLabel?: string
   /** Kivra and Billo are offered as one choice: Billo is left out for a company Kivra already has (billoLeftOutForKivra). */
@@ -174,7 +174,7 @@ function MailboxRow({
 
 /**
  * What a door's row hands the frame that lays it out: the list row of
- * MailboxList, or a settings row on Vägar in. The row owns the state, the
+ * MailboxList, or a tile on Källor. The row owns the state, the
  * buttons and the dialogs; the frame only places them.
  */
 export interface DoorRowFrameProps {
@@ -211,8 +211,14 @@ function ListDoorRow({ door, status, notes, extra, children }: DoorRowFrameProps
  * The company's intake address: copy it, create it on a company that has
  * none, rename it after the company's name changed, and stop an earlier one.
  * `line` is one more line under the address (Vägar in's "forward here").
+ * `actionVariant` is the look of its button where a frame wants it quiet (a
+ * tile on Källor).
  */
-export function IntakeAddressRow({ Row = ListDoorRow, line }: { Row?: ComponentType<DoorRowFrameProps>; line?: ReactNode } = {}) {
+export function IntakeAddressRow({
+  Row = ListDoorRow,
+  line,
+  actionVariant,
+}: { Row?: ComponentType<DoorRowFrameProps>; line?: ReactNode; actionVariant?: 'row' } = {}) {
   const t = useTranslations('inkorg')
   const tCommon = useTranslations('common')
   const locale = useLocale()
@@ -339,7 +345,7 @@ export function IntakeAddressRow({ Row = ListDoorRow, line }: { Row?: ComponentT
   if (state.status === 'none') {
     return (
       <Row door="intake_email">
-        <Button onClick={() => void onCreate()} loading={creating}>
+        <Button variant={actionVariant} onClick={() => void onCreate()} loading={creating}>
           {t('address_create')}
         </Button>
       </Row>
@@ -385,7 +391,7 @@ export function IntakeAddressRow({ Row = ListDoorRow, line }: { Row?: ComponentT
         </>
       }
     >
-      <Button variant="outline" onClick={() => void onCopy(state.address)}>
+      <Button variant={actionVariant ?? 'outline'} onClick={() => void onCopy(state.address)}>
         {copy === 'copied' ? <CheckIcon className="h-3.5 w-3.5" /> : <Square2StackIcon className="h-3.5 w-3.5" />}
         {copy === 'copied' ? t('copied') : t('copy')}
       </Button>
@@ -397,8 +403,8 @@ export function IntakeAddressRow({ Row = ListDoorRow, line }: { Row?: ComponentT
   )
 }
 
-/** WhatsApp: the linked number, and the WhatsApp page that links one. */
-export function WhatsAppRow({ Row = ListDoorRow }: { Row?: ComponentType<DoorRowFrameProps> } = {}) {
+/** WhatsApp: the linked number, and the WhatsApp page that links one. `actionVariant` as on IntakeAddressRow. */
+export function WhatsAppRow({ Row = ListDoorRow, actionVariant }: { Row?: ComponentType<DoorRowFrameProps>; actionVariant?: 'row' } = {}) {
   const t = useTranslations('inkorg')
   const [linked, setLinked] = useState<{ linked: boolean; phoneMasked?: string } | null>(null)
 
@@ -426,7 +432,7 @@ export function WhatsAppRow({ Row = ListDoorRow }: { Row?: ComponentType<DoorRow
       connected={linked ? linked.linked : undefined}
       status={linked?.linked ? t('whatsapp_linked', { phone: linked.phoneMasked ?? '' }) : undefined}
     >
-      <Button asChild variant={linked?.linked ? 'outline' : 'default'}>
+      <Button asChild variant={actionVariant ?? (linked?.linked ? 'outline' : 'default')}>
         <Link href="/settings/whatsapp">{linked?.linked ? t('open') : t('connect')}</Link>
       </Button>
     </Row>
@@ -483,7 +489,7 @@ type DigitalSlot = { status: 'loading' } | { status: 'failed' } | { status: 'rea
 
 /**
  * What a Kivra or Billo row hands the frame that lays it out: this dialog's
- * list row, or a connection row on Inställningar › Kopplingar. The row owns
+ * list row, or a tile on Källor. The row owns
  * the state, the buttons and the dialogs; the frame only places them.
  */
 export interface DigitalMailboxRowFrameProps {
@@ -494,8 +500,10 @@ export interface DigitalMailboxRowFrameProps {
   connected?: boolean
   /** Lines under the state: Billo's scanning address, the last failure. */
   notes?: ReactNode
-  /** The sending switch. */
+  /** What a connect answered under the row: why Kivra refused, with the BankID step where that is what is missing. */
   extra?: ReactNode
+  /** The sending switch, its price and its state. */
+  sending?: ReactNode
   /** The row's buttons. */
   children?: ReactNode
 }
@@ -508,22 +516,22 @@ export interface DigitalRowProps {
   reload: () => void
   /** The frame the row is laid out in; this dialog's list row when left out. */
   Row?: ComponentType<DigitalMailboxRowFrameProps>
-  /** The look of the button that connects: the dialog's primary when left out, `outline` in a list of connections. */
-  connectVariant?: 'default' | 'outline'
+  /** The look of the button that connects: the dialog's primary when left out, `outline` in a list of connections, `row` on a tile. */
+  connectVariant?: 'default' | 'outline' | 'row'
   /** The words on the button that connects: the row's own when left out. */
   connectLabel?: string
   /** Leaves out the sending line: only what comes in is shown. */
   receiveOnly?: boolean
   /**
    * The connect press first says what connecting means (Kivra: the connect
-   * dialog; Billo: the picture on its own create dialog). Vägar in and
-   * Kopplingar ask for it; the onboarding's list keeps its rows as they are.
+   * dialog; Billo: the picture on its own create dialog). Källor asks for
+   * it; the onboarding's list keeps its rows as they are.
    */
   explained?: boolean
 }
 
 /** The frame in this dialog: the state and its notes take the place of the door's description. */
-function DialogDigitalRow({ door, status, notes, extra, children }: DigitalMailboxRowFrameProps) {
+function DialogDigitalRow({ door, status, notes, extra, sending, children }: DigitalMailboxRowFrameProps) {
   const detail =
     status || notes ? (
       <>
@@ -531,8 +539,17 @@ function DialogDigitalRow({ door, status, notes, extra, children }: DigitalMailb
         {notes}
       </>
     ) : undefined
+  // A refusal over the sending switch, as one block under the row.
+  const under = extra && sending ? (
+    <div className="space-y-3">
+      {extra}
+      {sending}
+    </div>
+  ) : (
+    (extra ?? sending)
+  )
   return (
-    <MailboxRow door={door} detail={detail} extra={extra}>
+    <MailboxRow door={door} detail={detail} extra={under}>
       {children}
     </MailboxRow>
   )
@@ -1020,27 +1037,20 @@ export function KivraRow({
       onChange={(on) => void actions.setSending(on)}
     />
   ) : undefined
-  const under = refusal ? (
-    <div className="space-y-3">
-      <KivraNoticeLine key={refusal.nr} notice={refusal.notice} onBankId={onBankId} />
-      {sending}
-    </div>
-  ) : (
-    sending
-  )
+  const refusalLine = refusal ? <KivraNoticeLine key={refusal.nr} notice={refusal.notice} onBankId={onBankId} /> : undefined
   // BankID takes the place of the button that connects while it is what is missing.
   const bankIdFirst = refusal?.notice.kind === 'bankid'
 
   if (activation.moment) {
     return (
-      <Row door="kivra" status={<KivraMomentLine moment={activation.moment} />} connected extra={sending}>
+      <Row door="kivra" status={<KivraMomentLine moment={activation.moment} />} connected sending={sending}>
         <DoneChip>{t('kivra_activated')}</DoneChip>
       </Row>
     )
   }
   if (view.receive === 'off') {
     return (
-      <Row door="kivra" status={companyMailboxLine} connected={false} extra={under}>
+      <Row door="kivra" status={companyMailboxLine} connected={false} extra={refusalLine} sending={sending}>
         {bankIdFirst ? null : (
           <Button
             variant={connectVariant}
@@ -1056,7 +1066,7 @@ export function KivraRow({
   }
   if (view.receive === 'pending') {
     return (
-      <Row door="kivra" status={activation.watching ? t('kivra_watching') : status} notes={notes} extra={under}>
+      <Row door="kivra" status={activation.watching ? t('kivra_watching') : status} notes={notes} extra={refusalLine} sending={sending}>
         {bankIdFirst ? null : (
           <Button variant="outline" loading={busy === 'connect'} onClick={openKivra}>
             {t('kivra_open')}
@@ -1070,7 +1080,7 @@ export function KivraRow({
     )
   }
   return (
-    <Row door="kivra" status={status} connected notes={notes} extra={sending}>
+    <Row door="kivra" status={status} connected notes={notes} sending={sending}>
       <Button variant="outline" loading={busy === 'sync'} onClick={() => void actions.sync()}>
         {t('digital_fetch_now')}
       </Button>
@@ -1110,7 +1120,7 @@ export function BilloRow({ slot, onConnection, reload, Row = DialogDigitalRow, c
 
   if (view.receive === 'off') {
     return (
-      <Row door="billo" connected={false} extra={sending}>
+      <Row door="billo" connected={false} sending={sending}>
         <Button variant={connectVariant} onClick={() => setCreating(true)}>
           {connectLabel ?? t('billo_create')}
         </Button>
@@ -1133,7 +1143,7 @@ export function BilloRow({ slot, onConnection, reload, Row = DialogDigitalRow, c
       status={<DigitalStatus provider="billo" view={view} />}
       connected={view.receive === 'active'}
       notes={hasDigitalNotes(view) ? <DigitalNotes provider="billo" view={view} /> : undefined}
-      extra={sending}
+      sending={sending}
     >
       {view.receive === 'active' && (
         <Button variant="outline" loading={busy === 'sync'} onClick={() => void actions.sync()}>

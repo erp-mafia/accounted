@@ -373,6 +373,16 @@ describe('the tree', () => {
     expect(areaCreate(gateAreas(NAV_V3_AREAS, (item) => !item.requiresCommitments).find((a) => a.id === 'company')!)).toBeUndefined()
   })
 
+  it('opens Källor inside Att göra where the decision inbox is on, and under Inställningar elsewhere', () => {
+    const todoSettings = (passes: (item: NavGateFlags) => boolean) =>
+      gateAreas(NAV_V3_AREAS, passes).find((a) => a.id === 'todo')!.settings?.map((link) => link.href)
+    expect(todoSettings((item) => !item.hiddenWithDecisionInbox)).toEqual(['/att-gora/kallor'])
+    expect(todoSettings((item) => !item.requiresDecisionInbox)).toEqual(['/settings/ways-in'])
+    // In Att göra it lights the area, not the Inkorg row whose path it starts with.
+    expect(resolveNavPlace('/att-gora/kallor')).toEqual({ area: 'todo', href: null })
+    expect(resolveNavPlace('/att-gora')).toEqual({ area: 'todo', href: '/att-gora' })
+  })
+
   it('has every Bolaget page as a Företaget row with the gate its tab had (lib/bolaget/hub.ts)', () => {
     const company = NAV_V3_AREAS.find((a) => a.id === 'company')!
     const nav = sv.nav as Record<string, string>

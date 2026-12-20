@@ -96,9 +96,9 @@ describe('connect dialogs', () => {
   })
 
   it('leaves the onboarding, the bank and Koppla igen as they were', () => {
-    // Kivra and Billo explain themselves only where Vägar in and Kopplingar ask for it.
-    expect(read('components/settings/sections/WaysInSettingsContent.tsx').match(/ explained \/>/g)).toHaveLength(2)
-    expect(read('components/settings/sections/ConnectionsSettingsContent.tsx').match(/ explained \/>/g)).toHaveLength(2)
+    // Kivra and Billo explain themselves only where Källor asks for it (its tiles; Kopplingar links there).
+    expect(read('components/kallor/source-tiles.tsx').match(/ explained \/>/g)).toHaveLength(2)
+    expect(read('components/settings/sections/ConnectionsSettingsContent.tsx')).not.toMatch(/ explained \/>/)
     expect(read('components/onboarding/books/steps/DocsStep.tsx')).not.toContain('explained')
     const mailboxList = read('components/inkorg/AddMailboxDialog.tsx')
     const list = mailboxList.slice(mailboxList.indexOf('export function MailboxList('), mailboxList.indexOf('function MailboxRow('))

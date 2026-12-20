@@ -4,6 +4,7 @@ import {
   isGoogleConsentUrl,
   MAIL_SETTINGS_HREF,
   mailReaderLine,
+  mailboxStateLine,
   mailboxOwnerInitials,
   offersGmailConnect,
   parseMailCallback,
@@ -119,6 +120,22 @@ describe('the scheduled reader', () => {
     expect(mailReaderLine({ ...on, lastErrorCode: 'CONNECTOR_MAIL_RECONNECT_REQUIRED' })).toEqual({ kind: 'reconnect' })
     expect(mailReaderLine({ ...on, lastErrorCode: 'CONNECTOR_MAIL_MAILBOX_NOT_FOUND' })).toEqual({ kind: 'no_mailbox' })
     expect(mailReaderLine({ ...on, lastErrorCode: 'CONNECTOR_MAIL_PROVIDER_ERROR', lastReadAt: '2026-12-16T11:45:00Z' })).toEqual({ kind: 'retrying' })
+  })
+
+  it('says one state per mailbox: the reader\'s while it is on, the search\'s otherwise', () => {
+    const on = { consented: true, lastReadAt: '2026-12-20T18:30:00Z', lastErrorCode: null, nextReadAt: null }
+    // The reader on: the last read, whatever the search did (the old row said "Inte genomsökt än" beside it).
+    expect(mailboxStateLine(mailbox({ reader: on }))).toEqual({ kind: 'reader', line: { kind: 'read', at: '2026-12-20T18:30:00Z' } })
+    expect(mailboxStateLine(mailbox({ reader: { ...on, lastReadAt: null } }))).toEqual({ kind: 'reader', line: { kind: 'not_yet' } })
+    // The reader off, or not on this company: the search is the way in.
+    expect(mailboxStateLine(mailbox({ reader: { ...on, consented: false } }))).toEqual({ kind: 'never_searched' })
+    expect(mailboxStateLine(mailbox({ lastSearchedAt: '2026-12-01T09:00:00Z' }))).toEqual({ kind: 'searched', at: '2026-12-01T09:00:00Z' })
+    // A mailbox that stopped says so first, also while its reader is on.
+    expect(mailboxStateLine(mailbox({ status: 'needs_reconsent', lastErrorCode: 'invalid_grant', lastErrorAt: '2026-12-02T10:00:00Z', reader: on }))).toEqual({
+      kind: 'stopped',
+      reason: 'access_ended',
+      since: '2026-12-02T10:00:00Z',
+    })
   })
 
   it('says the access is automatic wherever the company has the reader: connecting turns it on', () => {

@@ -15,6 +15,7 @@ import { RemoveSeveralBar } from '@/components/inkorg/RemoveSeveralBar'
 import { RemovedItemsLink } from '@/components/inkorg/RemovedItems'
 import { UnsavedArrivalsLine } from '@/components/inkorg/UnsavedArrivalsLine'
 import { useFocusActions } from '@/components/inkorg/use-focus-actions'
+import { KallorFirstRun } from '@/components/kallor/KallorFirstRun'
 import { SigningPromptDialog, type SigningPrompt } from '@/components/pending-operations/approval-outcome'
 import { usePublishInboxCount } from '@/components/dashboard/need-count'
 import { usePublishInboxPlaces } from '@/components/dashboard/inbox-places'
@@ -116,6 +117,8 @@ interface DecisionInboxProps {
   agentConnected?: boolean
   /** The line about the pages the Inkorg took in is due (lib/worklist/inkorg-moved.ts). */
   movedHereLine?: boolean
+  /** This person closed the first-visit card about the sources (ui_state.kallor_intro_closed); it shows only where the page says it is not. */
+  kallorIntroClosed?: boolean
 }
 
 /**
@@ -151,6 +154,7 @@ function DecisionInboxInner({
   nextStep = null,
   agentConnected = false,
   movedHereLine = false,
+  kallorIntroClosed = true,
 }: DecisionInboxProps) {
   const t = useTranslations('decision_inbox')
   const tGroups = useTranslations('att_gora_list')
@@ -576,6 +580,7 @@ function DecisionInboxInner({
   // were not saved, and why. Under the heading, whichever heads the page.
   const notices = (
     <>
+      <KallorFirstRun closed={kallorIntroClosed} />
       {movedOpen && <InkorgMovedLine questions={questionsEnabled} onClose={closeMoved} />}
       {previousSystemNotice}
       <UnsavedArrivalsLine

@@ -230,6 +230,30 @@ export function reconnectReason(
   return 'other'
 }
 
+/**
+ * A mailbox's state in one line, the same wherever the mailbox shows (its
+ * tile on Källor, its manage dialog). A mailbox that stopped says why; while
+ * its owner has the reader on, what the reader did, since reading is how its
+ * mail comes in; otherwise the receipt search's, the search being the way in
+ * then. One state, never both: "Inte genomsökt än" beside "Läste senast"
+ * said two things about one mailbox.
+ */
+export type MailboxStateLine =
+  | { kind: 'stopped'; reason: ReconnectReason; since: string | null }
+  | { kind: 'reader'; line: Exclude<MailReaderLine, { kind: 'off' }> }
+  | { kind: 'searched'; at: string }
+  | { kind: 'never_searched' }
+
+export function mailboxStateLine(
+  connection: Pick<MailConnection, 'status' | 'lastErrorCode' | 'lastErrorAt' | 'lastSearchedAt' | 'reader'>,
+): MailboxStateLine {
+  const reason = reconnectReason(connection)
+  if (reason) return { kind: 'stopped', reason, since: connection.lastErrorAt }
+  const reader = mailReaderLine(connection.reader)
+  if (reader.kind !== 'off') return { kind: 'reader', line: reader }
+  return connection.lastSearchedAt ? { kind: 'searched', at: connection.lastSearchedAt } : { kind: 'never_searched' }
+}
+
 export interface MailboxSummary {
   /** Mailboxes the hunt reads. A row that needs a new consent is not one. */
   active: MailConnection[]

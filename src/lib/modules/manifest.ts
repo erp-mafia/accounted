@@ -801,6 +801,9 @@ export const INFRA_LIB_FOLDERS: readonly string[] = Object.freeze([
   'handles',
   'hooks',
   'http',
+  // Källor: which ways in the gallery shows (bank, mail, Kivra, shops,
+  // Skatteverket, the AI), read across the blocks like the onboarding.
+  'kallor',
   // The published legal documents: versions, provider identity and the
   // recipient list, read by the public pages, the middleware and the
   // acceptance flow.

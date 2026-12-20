@@ -122,6 +122,10 @@ export interface NavV3SettingsLink {
   href: string
   /** The settings_nav message key of the section the link opens. */
   labelKey: string
+  /** Only where the decision inbox is on (the page then opens inside Att göra). */
+  requiresDecisionInbox?: boolean
+  /** Not where the decision inbox is on. */
+  hiddenWithDecisionInbox?: boolean
 }
 
 export interface NavV3Area {
@@ -186,8 +190,14 @@ export const NAV_V3_AREAS: NavV3Area[] = [
         ],
       },
     ],
-    // Where underlag comes in from: the mailboxes, the intake address and the other doors.
-    settings: [{ href: '/settings/ways-in', labelKey: 'ways_in' }],
+    // Where money and underlag come in from: Källor. Where the decision
+    // inbox is on it opens inside Att göra, beside the Inkorg it fills.
+    settings: [
+      { href: '/att-gora/kallor', labelKey: 'ways_in', requiresDecisionInbox: true },
+      { href: '/settings/ways-in', labelKey: 'ways_in', hiddenWithDecisionInbox: true },
+    ],
+    // Källor inside Att göra lights the area without lighting the Inkorg row above it.
+    owns: ['/att-gora/kallor'],
   },
   {
     id: 'money',
@@ -571,6 +581,9 @@ export function gateAreas(areas: NavV3Area[], passes: (item: NavGateFlags) => bo
   return areas.map((area) => ({
     ...area,
     create: area.create?.filter(passes).slice(0, 1),
+    settings: area.settings?.filter((link) =>
+      passes({ href: link.href, module: 'platform', requiresDecisionInbox: link.requiresDecisionInbox, hiddenWithDecisionInbox: link.hiddenWithDecisionInbox }),
+    ),
     groups: area.groups
       .map((g) => ({ ...g, items: g.items.filter(passes) }))
       .filter((g) => g.items.length > 0),
