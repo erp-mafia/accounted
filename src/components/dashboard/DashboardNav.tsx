@@ -58,6 +58,8 @@ import { openCommandPalette } from '@/components/common/open-command-palette'
 
 /** The phone bar's areas beside "Mer" (the prototype's phone shell). */
 const PHONE_BAR_AREAS: readonly NavAreaId[] = ['todo', 'money', 'sales']
+/** The cockpit's pages beside "Mer", which lists every page of it: more than these and the labels run together. */
+const PHONE_BAR_COCKPIT_PAGES: readonly string[] = ['/byra', '/clients', '/byra/tasks']
 
 interface ExtensionNavItem {
   href: string
@@ -385,12 +387,14 @@ export default function DashboardNav({ navGate, isSandbox = false, extensionNavI
 
   const byraArea = visibleAreas.find((area) => area.id === 'byra')
   const mobileNavItems: { href: string; label: string; icon: Icon; active: boolean }[] = cockpitMode
-    ? (byraArea ? areaItems(byraArea) : []).map((item) => ({
-        href: item.href,
-        label: tNav(item.labelKey as never),
-        icon: item.icon,
-        active: isActive(item.href),
-      }))
+    ? (byraArea ? areaItems(byraArea) : [])
+        .filter((item) => PHONE_BAR_COCKPIT_PAGES.includes(item.href))
+        .map((item) => ({
+          href: item.href,
+          label: tNav(item.labelKey as never),
+          icon: item.icon,
+          active: isActive(item.href),
+        }))
     : isInvoicerRole(role)
       ? [
           // The invoicing-only role opens only the invoicing pages.
