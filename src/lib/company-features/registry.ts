@@ -83,7 +83,7 @@ export const COMPANY_FEATURES = {
   },
   hem_next_step: {
     env: 'HEM_NEXT_STEP_COMPANY_IDS',
-    gates: 'Hem names the next step under its headline and makes it the page\'s button: approve, let the connected AI prepare, connect one, or run it every week',
+    gates: 'Hem names the next step under its headline: approving what is prepared or letting the connected AI prepare is the page\'s button, connecting an AI and a weekly run are offers in the line',
   },
   booking_precedent: {
     env: 'BOOKING_PRECEDENT_COMPANY_IDS',

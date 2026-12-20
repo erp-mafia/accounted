@@ -26586,7 +26586,7 @@
     "step_approve_action": "{count, plural, one {Godkänn # förslag} other {Godkänn # förslag}}",
     "weekly_plan": "Kräver Claude Pro, Max, Team eller Enterprise.",
     "weekly_body": "{client} förbereder nya bankrader {when}. Du godkänner i Accounted.",
-    "row_prepared": "{count, number} redan förberedda",
+    "row_prepared": "{count, plural, one {# redan förberedd} other {# redan förberedda}}",
     "step_approve_rest": "{rest, plural, one {Sedan återstår # sak.} other {Sedan återstår # saker.}}",
     "step_prepare": "{count, plural, one {{client} kan förbereda bankraden. Du godkänner sedan.} other {{client} kan förbereda # bankrader. Du godkänner sedan.}}",
     "step_prepare_action": "Låt {client} förbereda",

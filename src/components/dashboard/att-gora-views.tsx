@@ -17,7 +17,7 @@ import { useClockValue } from '@/lib/hooks/use-clock-value'
 import { HEM_HREF } from '@/lib/navigation/hem-address'
 import type { HemStep } from '@/lib/worklist/hem-step'
 import { HEM_ACTION_SLOT_ID } from './hem-slot'
-import { HemNextStep, clientOf, startPreparation, useRefreshOnReturn } from './HemNextStep'
+import { HemNextStep, clientOf, startPreparation, useRefreshOnReturn, useWeeklyRun } from './HemNextStep'
 import { HemPrimaryTaken, StepSummarySink } from './need-count'
 import {
   countThings,
@@ -159,10 +159,10 @@ function stepLead(step: HemStep | null, t: T, prompt: string, onHandedOff: () =>
 }
 
 /** The element a Button draws itself as (asChild), so it has to be the link or the button itself. */
-function leadElement(lead: LeadAction) {
+function leadElement(lead: LeadAction, labelClass: string) {
   // data-ph-mask: the name is a counterparty or a document title.
   const label = (
-    <span className="max-w-[40ch] min-w-0 truncate" data-ph-mask="">
+    <span className={labelClass} data-ph-mask="">
       {lead.label}
     </span>
   )
@@ -187,7 +187,7 @@ function StartButton({ lead }: { lead: LeadAction | null }) {
   return (
     <TopBarAction>
       <Button size="toolbar" asChild className="hidden md:inline-flex">
-        {leadElement(lead)}
+        {leadElement(lead, 'max-w-[40ch] truncate')}
       </Button>
     </TopBarAction>
   )
@@ -197,7 +197,7 @@ function PhoneStartButton({ lead }: { lead: LeadAction | null }) {
   if (!lead) return null
   return (
     <Button size="lg" asChild className="w-full md:hidden">
-      {leadElement(lead)}
+      {leadElement(lead, 'min-w-0 truncate')}
     </Button>
   )
 }
@@ -252,8 +252,9 @@ export function HemCalm({
   const router = useRouter()
   const locale = useLocale()
   const dateLine = useClockValue((now, timeZone) => weekdayLine(now, timeZone, locale))
+  const { canWrite } = useViewerLock()
   // The headline counts things, not rows: "Betala 5 leverantörsfakturor" is five.
-  const headline = headlineOf(countUrgentThings(rows, todayIso), countThings(rows), !notStarted, pendingCount)
+  const headline = headlineOf(countUrgentThings(rows, todayIso), countThings(rows), !notStarted, incomplete || !canWrite ? 0 : pendingCount)
   const first = firstRows(rows, todayIso)
   // A row in Först is not listed again below it.
   const firstKeys = new Set(first.map((row) => row.key))
@@ -263,6 +264,7 @@ export function HemCalm({
   const anchorOf = (row: NeedRow, index: number) =>
     !listedGroups.has(row.group) && first.findIndex((other) => other.group === row.group) === index ? row.group : undefined
   const handedOff = useRefreshOnReturn()
+  const weekly = useWeeklyRun(handedOff)
   const primary = stepLead(step, t, tDashboard('first_thing_book_prompt'), handedOff) ?? leadOf(rows, lead, t)
   // Kom igång leads the page until something is
   // urgent; then the three blocks (Först, Behöver dig, Rutin) come first and
@@ -273,6 +275,7 @@ export function HemCalm({
   return (
     <div className="stagger-enter space-y-8">
       <StartButton lead={primary} />
+      {weekly.dialog}
       <section>
         <p className="text-xs font-medium text-muted-foreground">{dateLine.charAt(0).toLocaleUpperCase('sv-SE') + dateLine.slice(1)}</p>
         {/* The one 20px heading: a template with counts, never a sentence about
@@ -305,9 +308,9 @@ export function HemCalm({
             </button>
           </div>
         ) : (
-          (headline.kind === 'clear' || headline.kind === 'not_started') && clearBody && <div className="mt-1.5 max-w-[560px] text-[13px] text-muted-foreground">{clearBody}</div>
+          (headline.kind === 'clear' || headline.kind === 'not_started') && step?.kind !== 'approve' && clearBody && <div className="mt-1.5 max-w-[560px] text-[13px] text-muted-foreground">{clearBody}</div>
         )}
-        {step && !incomplete && <HemNextStep step={step} rest={countThings(rows)} onHandedOff={handedOff} bookHref={rows.find((row) => row.group === 'book')?.href ?? '/transactions'} />}
+        {step && <HemNextStep step={step} rest={countThings(rows)} onWeekly={weekly.open} bookHref={rows.find((row) => row.group === 'book')?.href ?? '/transactions'} />}
         {primary && (
           <div className="mt-4 md:hidden">
             <PhoneStartButton lead={primary} />

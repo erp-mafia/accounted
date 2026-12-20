@@ -120,7 +120,7 @@ export function headlineOf(
   const hot = Math.min(all, Math.max(0, Math.floor(urgent)))
   const rest = all - hot
   const kind: HeadlineKind =
-    all === 0 ? (proposals > 0 ? 'proposals' : started ? 'clear' : 'not_started') : hot === 0 ? 'waiting' : rest === 0 ? 'urgent_only' : 'urgent'
+    all === 0 ? (!started ? 'not_started' : proposals > 0 ? 'proposals' : 'clear') : hot === 0 ? 'waiting' : rest === 0 ? 'urgent_only' : 'urgent'
   return { kind, urgent: hot, rest, total: all }
 }
 

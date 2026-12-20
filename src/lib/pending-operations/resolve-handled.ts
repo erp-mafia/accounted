@@ -79,6 +79,7 @@ import {
   UNDERLAG_BOOKED_REASON,
   type HandledElsewhereReason,
 } from './handled-elsewhere'
+import { ROW_SETTLING_TYPES } from './claimed-rows'
 import { claimedTransactionIds } from './transaction-claims'
 
 const log = createLogger('pending-operations/resolve-handled')
@@ -97,11 +98,7 @@ const CLOSED_WHEN_EVERY_ROW_IS_BOOKED: ReadonlySet<string> = new Set(['match_rea
  * when a posted verifikat books it through its pointer or a bank_line link
  * (rowsAnchored): the state their commit's gate always refuses.
  */
-const CLOSED_WHEN_THE_ROW_IS_ANCHORED: ReadonlySet<string> = new Set([
-  'match_transaction_invoice',
-  'match_batch_allocate',
-  'link_transaction_journal_entry',
-])
+const CLOSED_WHEN_THE_ROW_IS_ANCHORED: ReadonlySet<string> = new Set(ROW_SETTLING_TYPES)
 
 /**
  * Types that book the inbox item in params.inbox_item_id and refuse a booked

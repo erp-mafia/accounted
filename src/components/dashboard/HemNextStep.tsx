@@ -40,12 +40,51 @@ export function useRefreshOnReturn(): () => void {
   return () => setHandedOff(true)
 }
 
+/**
+ * The weekly run's dialog, held by the page and not by the line that offers
+ * it: the line goes away once the offer is answered, while the dialog still
+ * says what to do in Claude. Sending the request, or Inte nu, answers it, and
+ * Hem then leaves the offer out for a while (hem-step.ts WEEKLY_ANSWER_DAYS).
+ */
+export function useWeeklyRun(onHandedOff: () => void): { open: (() => void) | null; dialog: ReactNode } {
+  const company = useCompanyOptional()?.company
+  const router = useRouter()
+  const [isOpen, setIsOpen] = useState(false)
+  if (!company) return { open: null, dialog: null }
+
+  // A lost save only means the offer is made again.
+  const answer = () =>
+    saveUiState({ weekly_run_answered: { [company.id]: new Date().toISOString() } }).then((res) => res.ok, () => false)
+
+  return {
+    open: () => setIsOpen(true),
+    dialog: isOpen ? (
+      <WeeklyRunDialog
+        company={{ id: company.id, name: company.name }}
+        onSent={() => {
+          void answer()
+          onHandedOff()
+        }}
+        onDecline={() => {
+          setIsOpen(false)
+          void answer().then((saved) => { if (saved) router.refresh() })
+        }}
+        onClose={(sent) => {
+          setIsOpen(false)
+          if (sent) router.refresh()
+        }}
+      />
+    ) : null,
+  }
+}
+
 export function clientOf(id: AiClient): { name: string; logo: string } {
   return AI_CLIENTS.find((c) => c.id === id)!
 }
 
 const QUIET_LINK =
-  'rounded-sm text-foreground underline underline-offset-[3px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/70'
+  // Padding on touch widens what a finger hits without moving the line.
+  'rounded-sm text-foreground underline underline-offset-[3px] pointer-coarse:py-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/70'
 
 /**
  * Hem's next step in words, under the headline: what happens next and who
@@ -53,31 +92,19 @@ const QUIET_LINK =
  * page's one button (HemCalm), except connecting an AI and the weekly run,
  * which are offers: their link is in the line and the button stays Hem's own.
  */
-export function HemNextStep({ step, rest, bookHref, onHandedOff }: {
+export function HemNextStep({ step, rest, bookHref, onWeekly }: {
   step: HemStep
   /** The things on Hem that are left after the step. */
   rest: number
   /** The list where the rows are booked by hand. */
   bookHref: string
-  /** Work was handed to the AI: Hem is read again when the person comes back. */
-  onHandedOff: () => void
+  /** Opens the weekly run's dialog (useWeeklyRun); null without a company to schedule it for. */
+  onWeekly: (() => void) | null
 }) {
   const t = useTranslations('hem')
-  const company = useCompanyOptional()?.company
-  const router = useRouter()
-  const [weeklyOpen, setWeeklyOpen] = useState(false)
-
-  // Scheduled or not now, the offer is answered: Hem stops making it (hem-step.ts).
-  function closeWeekly(answered: boolean) {
-    setWeeklyOpen(false)
-    if (!answered || !company) return
-    void saveUiState({ weekly_run_answered: { [company.id]: new Date().toISOString() } })
-      .then((res) => { if (res.ok) router.refresh() })
-      .catch(() => {}) // The offer then stays on Hem, to be answered again.
-  }
 
   const weeklyLink = (label: string) => (
-    <button type="button" className={QUIET_LINK} onClick={() => setWeeklyOpen(true)}>
+    <button type="button" className={QUIET_LINK} onClick={onWeekly ?? undefined}>
       {label}
     </button>
   )
@@ -92,7 +119,7 @@ export function HemNextStep({ step, rest, bookHref, onHandedOff }: {
         <Link href={bookHref} className={QUIET_LINK}>
           {t('step_prepare_self')}
         </Link>
-        {step.weekly && company && (
+        {step.weekly && onWeekly && (
           <>
             {' · '}
             {weeklyLink(t('step_prepare_weekly'))}
@@ -112,7 +139,7 @@ export function HemNextStep({ step, rest, bookHref, onHandedOff }: {
       ),
     })
   } else {
-    if (!company) return null
+    if (!onWeekly) return null
     line = (
       <>
         {t('step_weekly', { client: clientOf(step.client).name })} {weeklyLink(t('step_weekly_action'))}
@@ -121,9 +148,6 @@ export function HemNextStep({ step, rest, bookHref, onHandedOff }: {
   }
 
   return (
-    <div className="mt-1.5 max-w-[640px] text-[13px] text-muted-foreground">
-      {line}
-      {weeklyOpen && company && <WeeklyRunDialog company={{ id: company.id, name: company.name }} onSent={onHandedOff} onClose={closeWeekly} />}
-    </div>
+    <div className="mt-1.5 max-w-[640px] text-[13px] text-muted-foreground">{line}</div>
   )
 }

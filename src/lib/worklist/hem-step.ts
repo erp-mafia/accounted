@@ -49,6 +49,12 @@ export interface HemStepInput {
   now: Date
   /** A read-only member approves, prepares and connects nothing. */
   canWrite: boolean
+  /** A count could not be read and answered zero: nothing is picked from counts that may be wrong. */
+  incomplete: boolean
+  /** Kom igång is open: it has its own step for connecting an AI. */
+  setupOpen: boolean
+  /** Nothing is booked yet, or no bank row can arrive. */
+  notStarted: boolean
 }
 
 export type HemStep =
@@ -73,7 +79,7 @@ function offersWeekly({ client, preparation, weeklyAnsweredAt, now }: HemStepInp
 }
 
 export function pickHemStep(input: HemStepInput): HemStep | null {
-  if (!input.canWrite || input.urgent > 0) return null
+  if (input.incomplete || !input.canWrite || input.urgent > 0) return null
   if (input.proposals > 0) return { kind: 'approve', proposals: input.proposals }
 
   const rows = Math.max(0, input.bankRows - input.preparedRows)
@@ -84,11 +90,11 @@ export function pickHemStep(input: HemStepInput): HemStep | null {
       if (hoursSince < JUST_PREPARED_HOURS) return null
       return { kind: 'prepare', client: input.client, rows, weekly: offersWeekly(input) }
     }
-    if (!input.agentConnected && rows >= CONNECT_AI_MIN_ROWS) return { kind: 'connect_ai', rows }
+    if (!input.setupOpen && !input.agentConnected && rows >= CONNECT_AI_MIN_ROWS) return { kind: 'connect_ai', rows }
     return null
   }
 
   // Everything is handled, and an AI did it lately: the moment to make it a habit.
-  if (lastPreparedAt && input.client && offersWeekly(input)) return { kind: 'weekly', client: input.client }
+  if (!input.notStarted && lastPreparedAt && input.client && offersWeekly(input)) return { kind: 'weekly', client: input.client }
   return null
 }

@@ -22,12 +22,14 @@ import { AI_CLIENTS } from '@/lib/onboarding/ai-clients'
  * prepares proposals, and the person approves them here. Claude holds the
  * schedule and asks the person to confirm it, so nothing is stored.
  */
-export function WeeklyRunDialog({ company, onSent, onClose }: {
+export function WeeklyRunDialog({ company, onSent, onDecline, onClose }: {
   company: { id: string; name: string }
   /** The request reached Claude, which runs it once at once. */
   onSent: () => void
-  /** `answered`: scheduled, or turned down with Inte nu. Closing the dialog another way answers nothing. */
-  onClose: (answered: boolean) => void
+  /** Inte nu: the offer is turned down. */
+  onDecline: () => void
+  /** Closed another way; `sent` when the request went out first. */
+  onClose: (sent: boolean) => void
 }) {
   const t = useTranslations('skills_registry')
   const tHem = useTranslations('hem')
@@ -35,7 +37,8 @@ export function WeeklyRunDialog({ company, onSent, onClose }: {
   const translate = useRoutineTranslate()
   const [choice, setChoice] = useState<RoutineChoice>({ cadence: 'weekly', day: 'mon', time: '07:00' })
   const [status, setStatus] = useState<RoutineSent | 'blocked' | null>(null)
-  const sent = status !== null && status !== 'blocked'
+  // Stays true when the day is changed after sending: the first request is out.
+  const [sent, setSent] = useState(false)
   const dayId = useId()
   const timeId = useId()
   const prompt = routinePrompt({ choice, run: tDashboard('first_thing_book_prompt'), readOnly: false, company }, translate)
@@ -50,7 +53,9 @@ export function WeeklyRunDialog({ company, onSent, onClose }: {
     trackInstructions('instructions_routine_opened', { item: 'bookkeep', kind: 'workflow', cadence: choice.cadence, target: 'web', surface: 'hem' })
     void sendRoutine('web', prompt).then((result) => {
       setStatus(result ?? 'blocked')
-      if (result) onSent()
+      if (!result) return
+      setSent(true)
+      onSent()
     })
   }
 
@@ -99,7 +104,7 @@ export function WeeklyRunDialog({ company, onSent, onClose }: {
         </details>
         <p className="text-xs text-muted-foreground">{tHem('weekly_plan')}</p>
         <DialogFooter>
-          <Button variant="ghost" onClick={() => onClose(true)}>{tHem(sent ? 'weekly_done' : 'weekly_not_now')}</Button>
+          <Button variant="ghost" onClick={() => (sent ? onClose(true) : onDecline())}>{tHem(sent ? 'weekly_done' : 'weekly_not_now')}</Button>
           <Button className="gap-2" onClick={send}>
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src={claude.logo} alt="" width={16} height={16} className="h-4 w-4 rounded-full" />

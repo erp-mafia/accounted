@@ -116,8 +116,6 @@ export interface HemNextStepFacts {
   /** The client a chat can be opened in for this company. */
   client: AiClient | null
   preparation: AgentPreparation
-  /** Open bank rows a waiting proposal would already book. */
-  preparedRows: number
   /** When this person last answered the offer of a weekly run (ISO). */
   weeklyAnsweredAt: string | null
   /** When the page was read (ISO). */
@@ -262,6 +260,12 @@ interface AttGoraSectionProps {
    * Hem as it is.
    */
   nextStep?: HemNextStepFacts | null
+  /**
+   * Open bank rows a waiting proposal would already take off the list, where
+   * the next step is switched on; 0 counts every row as before. Read for Hem
+   * and Börja alike, so both publish one number to the sidebar.
+   */
+  preparedBankRows?: number
   /** Which face of the rows to draw: Hem (the summary), Behöver dig (the list), Börja (one at a time). */
   view?: HemView
   /** Börja: the step to open on. */
@@ -385,6 +389,7 @@ export default function AttGoraSection({
   skvOmbudWaiting = false,
   showKopplingar = false,
   nextStep = null,
+  preparedBankRows = 0,
   view = 'hem',
   initialStep = null,
   todayIso,
@@ -514,6 +519,8 @@ export default function AttGoraSection({
         setCounts(json.data.counts)
         setOverdueInvoices(json.data.overdueInvoices ?? null)
         setCountsIncomplete(json.data.incomplete === true)
+        // What the next step is picked from comes with the page: read it with the new counts.
+        if (nextStep) router.refresh()
       }
     } catch (err) {
       // Stale counts self-correct on the next page load: never block the
@@ -599,7 +606,7 @@ export default function AttGoraSection({
       openQuestions,
       bookingScreen,
       toBook: worklist.toBook,
-      preparedBankRows: nextStep?.preparedRows ?? 0,
+      preparedBankRows,
     }).map((spec) => [spec.key, spec]),
   )
   // A step that is many things names them: its heading says how many of what
@@ -1138,18 +1145,21 @@ export default function AttGoraSection({
   // Where the work stands and what moves it on, from the counts above.
   const bankRows = worklist.toBook ? worklist.toBook.bankRows : counts.book_transaction
   const step =
-    nextStep && view === 'hem' && !notStarted
+    nextStep && view === 'hem'
       ? pickHemStep({
           urgent: countUrgentThings(rows, todayIso),
           proposals: counts.pending_operations,
           bankRows,
-          preparedRows: nextStep.preparedRows,
+          preparedRows: preparedBankRows,
           client: nextStep.client,
           agentConnected: aiConnection.connected,
           preparation: nextStep.preparation,
           weeklyAnsweredAt: nextStep.weeklyAnsweredAt,
           now: new Date(nextStep.now),
           canWrite,
+          incomplete: countsIncomplete,
+          setupOpen: !showKopplingar,
+          notStarted,
         })
       : null
 

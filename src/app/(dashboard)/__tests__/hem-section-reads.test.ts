@@ -186,13 +186,15 @@ describe('what Hem reads reaches what shows it', () => {
   })
 
   it('reads nothing for the next step of a company it is not switched on for', async () => {
-    expect((await panes()).props.nextStep).toBeNull()
+    expect((await panes()).props).toMatchObject({ nextStep: null, preparedBankRows: 0 })
+    expect(reads.nextStepEnabled).toHaveBeenCalledWith('company-1')
+    expect(db.findCalls('user_preferences', 'eq')).toEqual([])
     expect(reads.loadAiClientsBoundTo).not.toHaveBeenCalled()
     expect(reads.readAgentPreparation).not.toHaveBeenCalled()
     expect(reads.countPreparedBankRows).not.toHaveBeenCalled()
   })
 
-  it('hands Hem, and only Hem, what the next step is picked from', async () => {
+  it('hands Hem what the next step is picked from, and Hem and Börja the same count of prepared rows', async () => {
     const preparation = { lastPreparedAt: '2026-12-02T08:00:00Z', regular: false }
     reads.nextStepEnabled.mockReturnValue(true)
     reads.loadAiClientsBoundTo.mockResolvedValue(['chatgpt', 'claude'])
@@ -200,10 +202,14 @@ describe('what Hem reads reaches what shows it', () => {
     reads.countPreparedBankRows.mockResolvedValue(11)
     db.setTable('user_preferences', { data: { ui_state: { weekly_run_answered: { 'company-1': '2026-12-05T08:00:00Z' } } } })
 
-    expect((await panes()).props.nextStep).toEqual({ client: 'claude', preparation, preparedRows: 11, weeklyAnsweredAt: '2026-12-05T08:00:00Z', now: '2026-12-11T08:00:00.000Z' })
+    const hem = (await panes()).props
+    expect(hem.nextStep).toEqual({ client: 'claude', preparation, weeklyAnsweredAt: '2026-12-05T08:00:00Z', now: '2026-12-11T08:00:00.000Z' })
+    expect(hem.preparedBankRows).toBe(11)
+    expect(reads.readAgentPreparation).toHaveBeenCalledWith(db.supabase, 'company-1', new Date('2026-12-11T08:00:00Z'))
+    expect(reads.countPreparedBankRows).toHaveBeenCalledWith(db.supabase, 'company-1', { untriagedOnly: true })
     // The clients whose connection starts in this company: the run's prompt names none.
     expect(reads.loadAiClientsBoundTo).toHaveBeenCalledWith(SERVICE_CLIENT, 'user-1', 'company-1')
-    expect((await panes('borja')).props.nextStep).toBeNull()
+    expect((await panes('borja')).props).toMatchObject({ nextStep: null, preparedBankRows: 11 })
   })
 
   it.each([true, false])('ticks off the connect step of Kom igång once an agent is connected (%s)', async (connected) => {

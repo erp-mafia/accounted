@@ -13,6 +13,9 @@ const base: HemStepInput = {
   weeklyAnsweredAt: null,
   now: NOW,
   canWrite: true,
+  incomplete: false,
+  setupOpen: false,
+  notStarted: false,
 }
 const pick = (over: Partial<HemStepInput>) => pickHemStep({ ...base, ...over })
 
@@ -23,6 +26,22 @@ describe('pickHemStep: one next step, in the order the work runs', () => {
 
   it('asks a read-only member for nothing', () => {
     expect(pick({ canWrite: false, proposals: 12, bankRows: 9 })).toBeNull()
+  })
+
+  it('picks nothing from counts that could not all be read: an urgent thing may be among them', () => {
+    expect(pick({ incomplete: true, proposals: 12, bankRows: 9 })).toBeNull()
+    expect(pick({ incomplete: true, client: null, agentConnected: false, bankRows: 9 })).toBeNull()
+  })
+
+  it('lets a company with nothing booked approve and prepare, its first rows included', () => {
+    const fresh = { notStarted: true, setupOpen: true }
+    expect(pick({ ...fresh, proposals: 12 })).toEqual({ kind: 'approve', proposals: 12 })
+    expect(pick({ ...fresh, bankRows: 12 })).toMatchObject({ kind: 'prepare', rows: 12 })
+    expect(pick({ ...fresh, preparation: { lastPreparedAt: '2026-12-10T08:00:00Z', regular: false } })).toBeNull()
+  })
+
+  it('leaves connecting an AI to Kom igång while that is open', () => {
+    expect(pick({ setupOpen: true, client: null, agentConnected: false, bankRows: 30 })).toBeNull()
   })
 
   it('approves what is prepared before anything new is prepared', () => {

@@ -44,6 +44,7 @@ import {
 import { listResumeItems } from '@/lib/worklist/resume'
 import { listMissingUnderlagSample } from '@/lib/worklist/missing-underlag'
 import { countPreparedBankRows, readAgentPreparation } from '@/lib/worklist/agent-preparation'
+import { isBookingScreenEnabled } from '@/lib/env/booking-screen-switch'
 import { isHemNextStepEnabled } from '@/lib/env/hem-next-step-switch'
 import { loadAiClientsBoundTo } from '@/lib/onboarding/ai-clients.server'
 import { pickConnectedAiClient } from '@/lib/onboarding/ai-clients'
@@ -328,14 +329,13 @@ export async function HemChecklistSection({
 async function readNextStepFacts(companyId: string, userId: string, now: Date): Promise<HemNextStepFacts | null> {
   if (!isHemNextStepEnabled(companyId)) return null
   const { supabase } = await getDashboardAuthContext()
-  const [clients, preparation, preparedRows, { data: preferences }] = await Promise.all([
+  const [clients, preparation, { data: preferences }] = await Promise.all([
     loadAiClientsBoundTo(createServiceClient(), userId, companyId),
     readAgentPreparation(supabase, companyId, now),
-    countPreparedBankRows(supabase, companyId),
     supabase.from('user_preferences').select('ui_state').eq('user_id', userId).maybeSingle(),
   ])
   const weeklyAnsweredAt = (preferences?.ui_state as UserUiState | null | undefined)?.weekly_run_answered?.[companyId] ?? null
-  return { client: pickConnectedAiClient(clients), preparation, preparedRows, weeklyAnsweredAt, now: now.toISOString() }
+  return { client: pickConnectedAiClient(clients), preparation, weeklyAnsweredAt, now: now.toISOString() }
 }
 
 export async function HemPanesSection({
@@ -437,6 +437,7 @@ export async function HemPanesSection({
     hasSkatteverketConnected,
     asksAboutQuestions,
     nextStep,
+    preparedBankRows,
   ] =
     await Promise.all([
       // Pending-work counts come from lib/worklist: the same source as the
@@ -495,6 +496,10 @@ export async function HemPanesSection({
       readSkatteverketConnected(companyId, userId),
       view === 'hem' ? asksAboutAgentQuestions(companyId, userId) : false,
       view === 'hem' ? readNextStepFacts(companyId, userId, now) : null,
+      // Counted as the row itself counts: every open row on Att bokföra, else the untriaged ones.
+      isHemNextStepEnabled(companyId)
+        ? countPreparedBankRows(supabase, companyId, { untriagedOnly: !isBookingScreenEnabled(companyId) })
+        : 0,
     ])
 
   // "Empty ledger" only matters while the setup checklist is still open; once
@@ -583,6 +588,7 @@ export async function HemPanesSection({
     <AttGoraSection
       view={view}
       nextStep={nextStep}
+      preparedBankRows={preparedBankRows}
       initialStep={initialStep}
       todayIso={todayIsoStockholm(now)}
       afterHeadline={afterHeadline}

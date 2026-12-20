@@ -19,6 +19,20 @@ const CLAIMED_ROWS: Record<string, (params: Record<string, unknown>) => unknown>
 /** The operation types that claim bank rows. */
 export const CLAIMING_TYPES = Object.keys(CLAIMED_ROWS)
 
+/**
+ * The types that tie one bank row (params.transaction_id) to an invoice or a
+ * verifikat. They hold no claim against a second proposal, but the row is
+ * settled once one is approved.
+ */
+export const ROW_SETTLING_TYPES = ['match_transaction_invoice', 'match_batch_allocate', 'link_transaction_journal_entry'] as const
+
+/** The bank rows approving this operation would take off the list to book: the claimed ones, and the one a settling type names. */
+export function settledTransactionIds(operationType: string, params: Record<string, unknown> | null | undefined): string[] {
+  if (!(ROW_SETTLING_TYPES as readonly string[]).includes(operationType)) return claimedTransactionIds(operationType, params)
+  const id = params?.transaction_id
+  return typeof id === 'string' && id.length > 0 ? [id] : []
+}
+
 /** The bank rows an operation of this type would book; empty for every other type. */
 export function claimedTransactionIds(operationType: string, params: Record<string, unknown> | null | undefined): string[] {
   const read = CLAIMED_ROWS[operationType]
