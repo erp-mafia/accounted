@@ -5,6 +5,7 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useLocale, useTranslations } from 'next-intl'
 import { CheckIcon } from '@/components/icons'
+import { SendClientLink, useOffersClientLink } from '@/components/client-link/SendClientLink'
 import { HemPrimaryTaken } from '@/components/dashboard/need-count'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -156,6 +157,9 @@ export default function NewUserChecklist({
   const [sideDoor, setSideDoor] = useState<SideDoor | null>(null)
   const [serverUrlCopied, setServerUrlCopied] = useState(false)
   const tOmbud = useTranslations('skatteverket_ombud')
+  const tClients = useTranslations('clients')
+  // In a byrå's client the bank is the client's to sign for: the step offers the link beside its button.
+  const linkOffered = useOffersClientLink(bankState) && ENABLED_EXTENSION_IDS.has('enable-banking')
   // Every finished check re-renders: granted ticks the step, a wait shows it.
   const ombud = useOmbudAppointWithToasts(() => router.refresh())
 
@@ -471,13 +475,30 @@ export default function NewUserChecklist({
           title={t('step_bank_title')}
           last={lastStep === 'bank'}
           action={(variant) => (
-            <Button
-              variant={variant}
-              disabled={saving !== null}
-              onClick={() => void goBank()}
-            >
-              {unfinished ? tBankState(`action_${unfinished.kind}`) : t('step_bank_action')}
-            </Button>
+            <>
+              <Button
+                variant={variant}
+                disabled={saving !== null}
+                onClick={() => void goBank()}
+              >
+                {unfinished ? tBankState(`action_${unfinished.kind}`) : t('step_bank_action')}
+              </Button>
+              {linkOffered && (
+                <SendClientLink
+                  trigger={(open) => (
+                    <Button
+                      variant="outline"
+                      onClick={() => {
+                        captureSetup('onboarding_setup_step_started', { step: 'bank', path: 'client_link' })
+                        open()
+                      }}
+                    >
+                      {tClients('connect_send_to_client')}
+                    </Button>
+                  )}
+                />
+              )}
+            </>
           )}
           // The three banks companies here connect most, as step 1 shows three systems.
           marks={unfinished ? undefined :
@@ -505,6 +526,7 @@ export default function NewUserChecklist({
           }
         >
           {unfinished ? <BankStateLine state={unfinished} /> : t('step_bank_description')}
+          {linkOffered && ` ${t('step_bank_client_link')}`}
         </Step>
 
         {hasSkatteverket && (
