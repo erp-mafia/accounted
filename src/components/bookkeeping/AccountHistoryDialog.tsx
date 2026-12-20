@@ -11,11 +11,12 @@ import { DocumentTextIcon } from '@/components/icons'
 import { useReportPages } from '@/lib/hooks/use-report-pages'
 import {
   ACCOUNT_HISTORY_PAGE_ROWS,
+  accountHistoryLedgerHref,
   accountHistoryLinesUrl,
   accountHistoryNextUrl,
+  accountHistorySameSnapshot,
 } from '@/lib/bookkeeping/account-history'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
-import { huvudbokDrilldownHref } from '@/lib/reports/report-drilldown'
 import { formatAmount, formatDate } from '@/lib/utils'
 import type { GeneralLedgerLine } from '@/lib/reports/general-ledger'
 
@@ -34,7 +35,7 @@ interface AccountHistoryDialogProps {
   fromDate: string
   /** The voucher's date: the saldo beside the account is read as of this day. */
   toDate: string
-  /** The saldo the dialog was opened from, shown in the footer as its sum. */
+  /** The saldo the form read for the account, the figure the dialog was opened from. */
   balance: number
   onClose: () => void
 }
@@ -44,8 +45,10 @@ interface AccountHistoryDialogProps {
  * the fiscal period's first day through the voucher's date, newest first,
  * with the saldo after each line. The first rows are the newest ones, and the
  * holder stays in the dialog header and column heads while the list scrolls.
- * The footer repeats the saldo that was clicked, so the list is checked
- * against the figure it explains.
+ * The footer repeats the saldo the form last read for the account (so the
+ * list can be compared with the figure that was clicked) and links the
+ * account in Huvudbok; it stays visible while loading, when the window has no
+ * lines, and on a load error.
  */
 export default function AccountHistoryDialog({
   accountNumber,
@@ -65,11 +68,14 @@ export default function AccountHistoryDialog({
     firstUrl,
     t('saldo_history_load_error'),
     (page) => accountHistoryNextUrl(firstUrl, page.next_offset),
+    // A posting inside the window while paging changes line_count: the chain
+    // starts over at the first page instead of appending rows of another list.
+    { sameSnapshot: accountHistorySameSnapshot },
   )
   const lines = pages.flatMap((page) => page.lines)
   const total = pages[0]?.line_count ?? lines.length
   const ledgerHref = useMemo(
-    () => huvudbokDrilldownHref(accountNumber, { fromDate, toDate }),
+    () => accountHistoryLedgerHref({ accountNumber, fromDate, toDate }),
     [accountNumber, fromDate, toDate],
   )
 
@@ -129,7 +135,8 @@ interface AccountHistoryViewProps {
   hasMore: boolean
   balance: number
   toDate: string
-  ledgerHref: string
+  /** The Huvudbok window for the account, or null for a fiscal period that has not started. */
+  ledgerHref: string | null
   onRetry: () => void
   onLoadMore: () => void
 }
@@ -153,12 +160,21 @@ export function AccountHistoryView({
   // The dialog holds the newest rows first and reveals them a page at a time:
   // a year with hundreds of postings still opens on a short list.
   const [visibleCount, setVisibleCount] = useState(ACCOUNT_HISTORY_PAGE_ROWS)
-
-  if (error && lines.length === 0) {
-    return <LoadError title={error} onRetry={onRetry} />
+  const shownLines = lines.slice(0, visibleCount)
+  const hiddenLoaded = lines.length > visibleCount
+  const canShowMore = hiddenLoaded || hasMore
+  const showMore = () => {
+    setVisibleCount((count) => count + ACCOUNT_HISTORY_PAGE_ROWS)
+    // All lines already read are shown: the next step reads the next page.
+    if (!hiddenLoaded && hasMore) onLoadMore()
   }
-  if (loading && lines.length === 0) {
-    return (
+
+  // Loading, empty and error states sit in the body, never in place of the
+  // footer: the clicked saldo and the Huvudbok link stay in view in every state.
+  const stateBody =
+    error && lines.length === 0 ? (
+      <LoadError title={error} onRetry={onRetry} />
+    ) : loading && lines.length === 0 ? (
       <LateReveal role="status" aria-label={tCommon('loading')} className="space-y-2">
         {[0, 1, 2, 3].map((row) => (
           <div key={row} className="flex h-9 items-center gap-4 border-b-hairline">
@@ -169,106 +185,101 @@ export function AccountHistoryView({
           </div>
         ))}
       </LateReveal>
-    )
-  }
-  if (lines.length === 0) {
-    return (
+    ) : lines.length === 0 ? (
       <EmptyState
         icon={DocumentTextIcon}
         title={t('saldo_history_empty_title')}
         description={t('saldo_history_empty_description', { date: formatDate(toDate) })}
       />
-    )
-  }
-
-  const shownLines = lines.slice(0, visibleCount)
-  const hiddenLoaded = lines.length > visibleCount
-  const canShowMore = hiddenLoaded || hasMore
-  const showMore = () => {
-    setVisibleCount((count) => count + ACCOUNT_HISTORY_PAGE_ROWS)
-    // All lines already read are shown: the next step reads the next page.
-    if (!hiddenLoaded && hasMore) onLoadMore()
-  }
+    ) : null
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3">
-      <div className="min-h-0 flex-1 overflow-y-auto -mx-2 px-2">
-        <table className="w-full min-w-[560px] text-sm">
-          {/* Stays under the dialog's account name while the list scrolls. */}
-          <thead className="[&_th]:sticky [&_th]:top-0 [&_th]:z-10 [&_th]:border-b [&_th]:bg-popover [&_th]:font-medium [&_th]:text-xs [&_th]:tracking-wider [&_th]:text-muted-foreground">
-            <tr className="text-left">
-              <th className="py-2 w-16">{tLedger('th_voucher')}</th>
-              <th className="py-2 w-24">{tLedger('th_date')}</th>
-              <th className="py-2">{tLedger('th_description')}</th>
-              <th className="py-2 w-24 text-right">{tLedger('th_debit')}</th>
-              <th className="py-2 w-24 text-right">{tLedger('th_credit')}</th>
-              <th className="py-2 w-28 text-right">{tLedger('th_balance')}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {shownLines.map((line, index) => (
-              <tr key={`${line.journal_entry_id}-${index}`} className="border-b last:border-0">
-                <td className="py-1.5 font-mono text-xs">
-                  <a
-                    href={`/bookkeeping/${line.journal_entry_id}`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    title={t('saldo_history_open_voucher')}
-                    className="text-foreground underline underline-offset-4 decoration-foreground/25 hover:decoration-foreground transition-colors"
-                  >
-                    {formatVoucher(line)}
-                  </a>
-                </td>
-                <td className="py-1.5 date-figures">{formatDate(line.date)}</td>
-                <td className="py-1.5 max-w-[260px]">
-                  <span className="block truncate" data-ph-mask="">
-                    {line.description}
-                  </span>
-                </td>
-                <td className="py-1.5 text-right tabular-nums">
-                  <span translate="no">{line.debit > 0 ? formatAmount(line.debit) : ''}</span>
-                </td>
-                <td className="py-1.5 text-right tabular-nums">
-                  <span translate="no">{line.credit > 0 ? formatAmount(line.credit) : ''}</span>
-                </td>
-                <td className="py-1.5 text-right tabular-nums">
-                  <span translate="no">{formatAmount(line.balance)}</span>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+      {stateBody !== null ? (
+        <div className="flex min-h-0 flex-1 flex-col justify-center">{stateBody}</div>
+      ) : (
+        <>
+          <div className="min-h-0 flex-1 overflow-y-auto -mx-2 px-2">
+            <table className="w-full min-w-[560px] text-sm">
+              {/* Stays under the dialog's account name while the list scrolls. */}
+              <thead className="[&_th]:sticky [&_th]:top-0 [&_th]:z-10 [&_th]:border-b [&_th]:bg-popover [&_th]:font-medium [&_th]:text-xs [&_th]:tracking-wider [&_th]:text-muted-foreground">
+                <tr className="text-left">
+                  <th className="py-2 w-16">{tLedger('th_voucher')}</th>
+                  <th className="py-2 w-24">{tLedger('th_date')}</th>
+                  <th className="py-2">{tLedger('th_description')}</th>
+                  <th className="py-2 w-24 text-right">{tLedger('th_debit')}</th>
+                  <th className="py-2 w-24 text-right">{tLedger('th_credit')}</th>
+                  <th className="py-2 w-28 text-right">{tLedger('th_balance')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {shownLines.map((line, index) => (
+                  <tr key={`${line.journal_entry_id}-${index}`} className="border-b last:border-0">
+                    <td className="py-1.5 font-mono text-xs">
+                      <a
+                        href={`/bookkeeping/${line.journal_entry_id}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        title={t('saldo_history_open_voucher')}
+                        className="text-foreground underline underline-offset-4 decoration-foreground/25 hover:decoration-foreground transition-colors"
+                      >
+                        {formatVoucher(line)}
+                      </a>
+                    </td>
+                    <td className="py-1.5 date-figures">{formatDate(line.date)}</td>
+                    <td className="py-1.5 max-w-[260px]">
+                      <span className="block truncate" data-ph-mask="">
+                        {line.description}
+                      </span>
+                    </td>
+                    <td className="py-1.5 text-right tabular-nums">
+                      <span translate="no">{line.debit > 0 ? formatAmount(line.debit) : ''}</span>
+                    </td>
+                    <td className="py-1.5 text-right tabular-nums">
+                      <span translate="no">{line.credit > 0 ? formatAmount(line.credit) : ''}</span>
+                    </td>
+                    <td className="py-1.5 text-right tabular-nums">
+                      <span translate="no">{formatAmount(line.balance)}</span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
 
-      {(loading || canShowMore || error) && (
-        <div className="flex shrink-0 items-center gap-3 text-sm text-muted-foreground">
-          {loading && <span>{tLedger('loading_lines')}</span>}
-          {error && (
-            <>
-              <span className="text-destructive">{error}</span>
-              <Button variant="link" onClick={onRetry}>
-                {tCommon('retry')}
-              </Button>
-            </>
+          {(loading || canShowMore || error) && (
+            <div className="flex shrink-0 items-center gap-3 text-sm text-muted-foreground">
+              {loading && <span>{tLedger('loading_lines')}</span>}
+              {error && (
+                <>
+                  <span className="text-destructive">{error}</span>
+                  <Button variant="link" onClick={onRetry}>
+                    {tCommon('retry')}
+                  </Button>
+                </>
+              )}
+              {!loading && canShowMore && (
+                <Button variant="outline" onClick={showMore}>
+                  {tLedger('load_more', {
+                    shown: Math.min(visibleCount, lines.length),
+                    total: Math.max(total, lines.length),
+                  })}
+                </Button>
+              )}
+            </div>
           )}
-          {!loading && canShowMore && (
-            <Button variant="outline" onClick={showMore}>
-              {tLedger('load_more', {
-                shown: Math.min(visibleCount, lines.length),
-                total: Math.max(total, lines.length),
-              })}
-            </Button>
-          )}
-        </div>
+        </>
       )}
 
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t-hairline pt-3 text-sm">
         <span className="tabular-nums text-muted-foreground" data-ph-mask="">
           {t('saldo_history_balance', { date: formatDate(toDate), amount: formatAmount(balance) })}
         </span>
-        <a href={ledgerHref} target="_blank" rel="noopener noreferrer" className={QUIET_LINK_CLASS}>
-          {t('saldo_history_open_ledger')}
-        </a>
+        {ledgerHref && (
+          <a href={ledgerHref} target="_blank" rel="noopener noreferrer" className={QUIET_LINK_CLASS}>
+            {t('saldo_history_open_ledger')}
+          </a>
+        )}
       </div>
     </div>
   )

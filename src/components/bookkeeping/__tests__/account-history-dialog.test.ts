@@ -65,11 +65,18 @@ describe('AccountHistoryView', () => {
     expect(html).toContain('>A12</a>')
   })
 
-  it('repeats the clicked saldo and links the account in the general ledger', () => {
+  it('repeats the form saldo and links the account in the general ledger', () => {
     const html = renderView()
     expect(html).toContain('saldo_history_balance:')
     expect(html).toContain('/reports/huvudbok?account=1930&amp;from_date=2026-01-01&amp;to_date=2026-03-20')
     expect(html).toContain('saldo_history_open_ledger')
+  })
+
+  it('hides the Huvudbok link for a period that has not started, keeping the saldo', () => {
+    const html = renderView({ ledgerHref: null })
+    expect(html).toContain('saldo_history_balance:')
+    expect(html).not.toContain('/reports/huvudbok')
+    expect(html).not.toContain('saldo_history_open_ledger')
   })
 
   it('shows only the newest 100 rows first and offers the rest by count', () => {
@@ -93,23 +100,35 @@ describe('AccountHistoryView', () => {
     expect(html).toContain('[&amp;_th]:bg-popover')
   })
 
-  it('says the account has no posted lines in the period', () => {
+  it('says the account has no posted lines in the period and keeps the footer', () => {
     const html = renderView({ lines: [], total: 0 })
     expect(html).toContain('saldo_history_empty_title')
     expect(html).toContain('saldo_history_empty_description')
+    expect(html).toContain('saldo_history_balance:')
+    expect(html).toContain('saldo_history_open_ledger')
+    expect(html).toContain('/reports/huvudbok?account=1930&amp;from_date=2026-01-01&amp;to_date=2026-03-20')
   })
 
-  it('shows the load error with a retry when the first page fails', () => {
+  it('keeps the footer while the first page loads', () => {
+    const html = renderView({ lines: [], total: 0, loading: true })
+    expect(html).toContain('saldo_history_balance:')
+    expect(html).toContain('saldo_history_open_ledger')
+  })
+
+  it('shows the load error with a retry when the first page fails, keeping the footer', () => {
     const html = renderView({ lines: [], total: 0, error: 'boom' })
     expect(html).toContain('role="alert"')
     expect(html).toContain('boom')
     expect(html).toContain('>retry</button>')
+    expect(html).toContain('saldo_history_balance:')
+    expect(html).toContain('saldo_history_open_ledger')
   })
 
   it('reads the account lines from the general-ledger lines route and keeps Enter inside the dialog', () => {
     const source = readFileSync(join(process.cwd(), 'src/components/bookkeeping/AccountHistoryDialog.tsx'), 'utf8')
     expect(source).toContain('accountHistoryLinesUrl(')
     expect(source).toContain('accountHistoryNextUrl(')
+    expect(source).toContain('sameSnapshot: accountHistorySameSnapshot')
     expect(source).not.toContain("'/api/")
     expect(source).toMatch(/onKeyDown=\{\(e\) => \{\s*if \(e\.key === 'Enter'\) e\.stopPropagation\(\)\s*\}\}/)
     // Fixed header over the scrolling list, so the account name stays in view.

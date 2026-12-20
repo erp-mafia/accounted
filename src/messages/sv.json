@@ -11621,7 +11621,7 @@
     "saldo_history_empty_title": "Inga posteringar",
     "saldo_history_empty_description": "Kontot har inga bokförda posteringar i perioden till och med {date}.",
     "saldo_history_load_error": "Kunde inte hämta kontohistoriken",
-    "saldo_history_balance": "Saldo till och med {date}: {amount}",
+    "saldo_history_balance": "Saldo i formuläret till och med {date}: {amount}",
     "saldo_history_open_ledger": "Öppna i huvudboken",
     "line_description_placeholder": "Radtext...",
     "sum": "Summa",

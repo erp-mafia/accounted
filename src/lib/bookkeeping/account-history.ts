@@ -1,3 +1,6 @@
+import { todayIsoStockholm } from '@/lib/dates/iso'
+import { huvudbokDrilldownHref } from '@/lib/reports/report-drilldown'
+
 /**
  * The posted lines behind the saldo shown beside an account in the voucher
  * form. The dialog reads the account's huvudbok page from the general-ledger
@@ -38,4 +41,33 @@ export function accountHistoryNextUrl(
 ): string | null {
   if (nextOffset == null) return null
   return `${firstUrl}&offset=${nextOffset}`
+}
+
+/**
+ * The account in Huvudbok for the same window, or null when the fiscal period
+ * has not started: Huvudbok only opens started years, so a link to a
+ * not-started one would open another year's window instead.
+ */
+export function accountHistoryLedgerHref(
+  window: Pick<AccountHistoryWindow, 'accountNumber' | 'fromDate' | 'toDate'>,
+  today: string = todayIsoStockholm(),
+): string | null {
+  if (window.fromDate > today) return null
+  return huvudbokDrilldownHref(window.accountNumber, {
+    fromDate: window.fromDate,
+    toDate: window.toDate,
+  })
+}
+
+/**
+ * Whether a later arranged page still belongs to the same list as the first:
+ * every page reports the window's line_count, and a posting inside the window
+ * changes it. A page from another count must not be appended to the earlier
+ * offset chain, which would repeat or skip rows at the page boundary.
+ */
+export function accountHistorySameSnapshot(
+  first: { line_count?: number | null },
+  page: { line_count?: number | null },
+): boolean {
+  return (first.line_count ?? null) === (page.line_count ?? null)
 }

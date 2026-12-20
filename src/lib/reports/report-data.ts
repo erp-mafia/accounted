@@ -174,3 +174,17 @@ export function viewReportPages<T>(
   }
   return { pages, pending: null, error: null, loading: false }
 }
+
+/**
+ * Whether every answered page belongs to the same snapshot as the first.
+ * `sameSnapshot` compares one later page with the first; without it, or with
+ * a single page, the pages are taken to belong together.
+ */
+export function pagesShareSnapshot<T>(
+  pages: readonly T[],
+  sameSnapshot?: (first: T, page: T) => boolean,
+): boolean {
+  const first = pages[0]
+  if (!sameSnapshot || first === undefined) return true
+  return pages.slice(1).every((page) => sameSnapshot(first, page))
+}

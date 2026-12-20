@@ -11621,7 +11621,7 @@
     "saldo_history_empty_title": "No postings",
     "saldo_history_empty_description": "The account has no posted lines in the period through {date}.",
     "saldo_history_load_error": "Could not load the account history",
-    "saldo_history_balance": "Balance through {date}: {amount}",
+    "saldo_history_balance": "Balance in the form through {date}: {amount}",
     "saldo_history_open_ledger": "Open in the general ledger",
     "line_description_placeholder": "Line text...",
     "sum": "Total",

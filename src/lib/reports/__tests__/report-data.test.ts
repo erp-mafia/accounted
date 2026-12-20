@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import {
   fetchReportData,
+  pagesShareSnapshot,
   reportRequestKey,
   startReportRequest,
   viewReportData,
@@ -240,6 +241,21 @@ describe('viewReportPages', () => {
       results: { '/p': ok('one'), '/p?after=1': { data: null, error: 'Kunde inte hämta' } },
     })
     expect(view).toEqual({ pages: ['one'], pending: null, error: 'Kunde inte hämta', loading: false })
+  })
+})
+
+describe('pagesShareSnapshot', () => {
+  const same = (a: { n: number }, b: { n: number }) => a.n === b.n
+
+  it('treats pages as one snapshot without a check, or with a single page', () => {
+    expect(pagesShareSnapshot([{ n: 1 }, { n: 2 }])).toBe(true)
+    expect(pagesShareSnapshot([{ n: 1 }], same)).toBe(true)
+    expect(pagesShareSnapshot([], same)).toBe(true)
+  })
+
+  it('compares every later page with the first', () => {
+    expect(pagesShareSnapshot([{ n: 2 }, { n: 2 }, { n: 2 }], same)).toBe(true)
+    expect(pagesShareSnapshot([{ n: 2 }, { n: 2 }, { n: 3 }], same)).toBe(false)
   })
 })
 

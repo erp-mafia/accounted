@@ -93,6 +93,10 @@ describe('JournalEntryForm: the saldo figure opens the account history', () => {
     expect(cell).toContain("aria-label={t('saldo_history_open'")
   })
 
+  it('keeps the saldo button out of session replay: its label and title carry the account and amount', () => {
+    expect(saldoCell()).toContain('ph-no-capture')
+  })
+
   it('keeps Enter on the figure out of the form review', () => {
     expect(saldoCell()).toMatch(
       /onKeyDown=\{\(e\) => \{\s*if \(e\.key === 'Enter'\) e\.stopPropagation\(\)\s*\}\}/,

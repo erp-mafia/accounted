@@ -2309,7 +2309,10 @@ export default function JournalEntryForm({
                 aria-label={t('saldo_history_open', { account: accountNumber, amount: formatAmount(bal) })}
                 title={t('saldo_history_open', { account: accountNumber, amount: formatAmount(bal) })}
                 className={cn(
-                  'rounded-sm text-right underline decoration-dotted underline-offset-4 decoration-foreground/25 transition-colors duration-150 hover:text-foreground hover:decoration-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/70 focus-visible:ring-offset-1 focus-visible:ring-offset-background',
+                  // ph-no-capture: the label and title name the account and its
+                  // saldo, and session replay records attributes as they are
+                  // (lib/analytics/replay-masking.ts).
+                  'ph-no-capture rounded-sm text-right underline decoration-dotted underline-offset-4 decoration-foreground/25 transition-colors duration-150 hover:text-foreground hover:decoration-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/70 focus-visible:ring-offset-1 focus-visible:ring-offset-background',
                   figureClass,
                 )}
               >

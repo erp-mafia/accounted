@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import {
   ACCOUNT_HISTORY_LINES_URL,
+  accountHistoryLedgerHref,
   accountHistoryLinesUrl,
   accountHistoryNextUrl,
+  accountHistorySameSnapshot,
 } from '../account-history'
 
 describe('accountHistoryLinesUrl', () => {
@@ -43,5 +45,38 @@ describe('accountHistoryNextUrl', () => {
   it('returns null when the account has no further lines', () => {
     expect(accountHistoryNextUrl(first, null)).toBeNull()
     expect(accountHistoryNextUrl(first, undefined)).toBeNull()
+  })
+})
+
+describe('accountHistoryLedgerHref', () => {
+  const window = { accountNumber: '1930', fromDate: '2026-01-01', toDate: '2026-03-20' }
+
+  it('links the account in Huvudbok for the same window when the period has started', () => {
+    const href = accountHistoryLedgerHref(window, '2026-12-20')
+    expect(href).not.toBeNull()
+    const url = new URL(href as string, 'http://localhost')
+    expect(url.pathname).toBe('/reports/huvudbok')
+    expect(url.searchParams.get('account')).toBe('1930')
+    expect(url.searchParams.get('from_date')).toBe('2026-01-01')
+    expect(url.searchParams.get('to_date')).toBe('2026-03-20')
+  })
+
+  it('returns null for a fiscal period that has not started', () => {
+    expect(
+      accountHistoryLedgerHref(
+        { accountNumber: '1930', fromDate: '2027-01-01', toDate: '2027-03-20' },
+        '2026-12-20',
+      ),
+    ).toBeNull()
+  })
+})
+
+describe('accountHistorySameSnapshot', () => {
+  it('keeps a page with the same line_count as the first', () => {
+    expect(accountHistorySameSnapshot({ line_count: 600 }, { line_count: 600 })).toBe(true)
+  })
+
+  it('does not keep a page whose line_count changed while paging', () => {
+    expect(accountHistorySameSnapshot({ line_count: 600 }, { line_count: 601 })).toBe(false)
   })
 })
