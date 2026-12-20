@@ -120,6 +120,7 @@ function lineRow(opts: {
   entryDate?: string
   description?: string
   status?: 'draft' | 'posted' | 'reversed'
+  source?: string
 }) {
   return {
     debit_amount: opts.debit ?? 0,
@@ -131,6 +132,7 @@ function lineRow(opts: {
       entry_date: opts.entryDate ?? '2026-06-12',
       description: opts.description ?? 'AGI maj 2026',
       status: opts.status ?? 'posted',
+      source: opts.source,
       company_id: COMPANY,
     },
   }
@@ -145,6 +147,7 @@ function ledgerEntries(rows: ReturnType<typeof lineRow>[]): LedgerEntry[] {
       voucher: e.voucher_number,
       date: e.entry_date,
       description: e.description,
+      source: e.source,
       lines: [],
     }
     entry.lines.push(['1630', debit_amount, credit_amount])
@@ -292,6 +295,143 @@ describe('findMatchCandidates: AGI period boost', () => {
     ])
     expect(result.candidates[0].matched_via_agi_period).toBe(true)
     expect(result.candidates[1].matched_via_agi_period).toBe(false)
+  })
+})
+
+describe('findMatchSuggestionsBulk: an earlier open verifikat of the same amount', () => {
+  const skv = (id: string, date: string, text: string, belopp = -5000) => ({
+    id,
+    transaktionsdatum: date,
+    transaktionstext: text,
+    belopp_skatteverket: belopp,
+    journal_entry_id: null,
+  })
+  const moms = (entryId: string, entryDate: string, description: string, credit = 5000) =>
+    lineRow({ entryId, credit, entryDate, description })
+  const propose = async (rows: ReturnType<typeof skv>[], entries: ReturnType<typeof lineRow>[], agi: unknown[] = [], runs: unknown[] = []) => {
+    const out = await findMatchSuggestionsBulk(books(entries, agi, runs) as never, COMPANY, rows)
+    return Object.fromEntries([...out].map(([id, s]) => [id, s.journal_entry_id]))
+  }
+  const MARCH = moms('v-march', '2026-03-31', 'Moms mars')
+  const APRIL = moms('v-april', '2026-04-30', 'Moms april')
+
+  it.each(['Moms mars 2026', 'Avdragen skatt mars 2026', 'Debiterad preliminärskatt'])(
+    'does not propose the next month\'s verifikat for "%s" while the earlier one is open',
+    async (text) => {
+      expect(await propose([skv('may', '2026-05-12', text)], [MARCH, APRIL])).toEqual({})
+    },
+  )
+
+  it('withholds the months after it too: one shifted month shifts the next', async () => {
+    const rows = [skv('may', '2026-05-12', 'Moms mars 2026'), skv('june', '2026-06-12', 'Moms april 2026')]
+    expect(await propose(rows, [MARCH, APRIL, moms('v-may', '2026-05-31', 'Moms maj')])).toEqual({})
+  })
+
+  it('does not withhold the months after a verifikat dated on the draw itself', async () => {
+    const tax = (id: string, date: string, month: string) => skv(id, date, `Avdragen skatt ${month} 2026`)
+    const rows = [tax('may', '2026-05-12', 'april'), tax('june', '2026-06-12', 'maj')]
+    const entries = [moms('v-left', '2026-04-12', 'Skatt'), moms('v-may', '2026-05-12', 'Skatt'), moms('v-june', '2026-06-12', 'Skatt')]
+    expect(await propose(rows, entries)).toEqual({ june: 'v-june' })
+  })
+
+  it('a verifikat dated on the draw stands while the earlier one fits another open row, or the row is moms', async () => {
+    const tax = (id: string, date: string, month: string) => skv(id, date, `Avdragen skatt ${month} 2026`)
+    const own = moms('v-own', '2026-05-12', 'Skatt')
+    const twoForApril = [moms('v-a', '2026-04-12', 'Skatt'), moms('v-b', '2026-04-14', 'Skatt')]
+    const rows = [tax('april', '2026-04-12', 'mars'), tax('may', '2026-05-12', 'april')]
+    expect(await propose(rows, [...twoForApril, own])).toEqual({ may: 'v-own' })
+    expect(await propose([skv('may', '2026-05-12', 'Moms mars 2026')], [twoForApril[0], own])).toEqual({ may: 'v-own' })
+  })
+
+  it('a verifikat that names the row\'s moms period stands, unless an earlier one names it too', async () => {
+    const row = skv('may', '2026-05-12', 'Moms mars 2026')
+    const named = moms('v-named', '2026-04-30', 'Moms mars 2026')
+    expect(await propose([row], [moms('v-other', '2026-03-31', 'Moms'), named])).toEqual({ may: 'v-named' })
+    expect(await propose([row], [moms('v-other', '2026-03-31', 'Moms mars 2026'), named])).toEqual({})
+  })
+
+  it('near the row too, a verifikat that names another declaration does not pass over the row\'s own', async () => {
+    const entries = [moms('v-own', '2026-03-31', 'Moms mars 2026'), moms('v-near', '2026-05-10', 'Moms april 2026')]
+    expect(await propose([skv('may', '2026-05-12', 'Moms mars 2026')], entries)).toEqual({})
+  })
+
+  it('that holds also when the row\'s own verifikat fits another open row', async () => {
+    const rows = [skv('april', '2026-04-12', 'Moms febr 2026'), skv('may', '2026-05-12', 'Moms mars 2026')]
+    const entries = [
+      moms('v-mars', '2026-03-31', 'Moms mars 2026'),
+      moms('v-febr', '2026-04-05', 'Moms febr 2026'),
+      moms('v-near', '2026-05-10', 'Moms april 2026'),
+    ]
+    expect(await propose(rows, entries)).not.toHaveProperty('may')
+  })
+
+  it('sees the earlier verifikat when tax and fee are lines of one verifikat a month', async () => {
+    const salary = (entryId: string, entryDate: string) => [2000, 3000].map((credit) => lineRow({ entryId, credit, entryDate, description: 'Lön' }))
+    const rows = [skv('tax', '2026-04-13', 'Avdragen skatt mars 2026', -2000), skv('fee', '2026-04-13', 'Arbetsgivaravgift mars 2026', -3000)]
+    const proposed = await propose(rows, [...salary('v-march', '2026-03-25'), ...salary('v-april', '2026-04-25')])
+    expect(Object.values(proposed)).not.toContain('v-april')
+  })
+
+  it('reads a quarter by its last month, and the text of a verifikat booked here', async () => {
+    const quarter = skv('may', '2026-05-12', 'Moms jan 2026 - mars 2026')
+    expect(await propose([quarter], [moms('v-own', '2026-03-31', 'Moms mars 2026'), moms('v-next', '2026-04-30', 'Skatt')])).toEqual({})
+    const here = [moms('v-febr', '2026-03-31', 'Skattekonto: Moms febr 2026'), moms('v-mars', '2026-04-30', 'Skattekonto: Moms mars 2026')]
+    expect(await propose([skv('may', '2026-05-12', 'Moms mars 2026')], here)).toEqual({ may: 'v-mars' })
+  })
+
+  it('a group of two declarations is held back by a verifikat that names one of them', async () => {
+    const rows = [skv('tax', '2026-05-12', 'Avdragen skatt april 2026', -2000), skv('vat', '2026-05-12', 'Moms mars 2026', -3000)]
+    expect(await propose(rows, [moms('v-own', '2026-04-02', 'Moms mars 2026'), moms('v-next', '2026-05-04', 'Skatt')])).toEqual({})
+  })
+
+  it('an earlier verifikat whose whole movement is another amount is no rival', async () => {
+    const twoLines = [lineRow({ entryId: 'v-other', credit: 5000, entryDate: '2026-04-12' }), lineRow({ entryId: 'v-other', credit: 700, entryDate: '2026-04-12' })]
+    const own = moms('v-own', '2026-05-12', 'Skatt')
+    expect(await propose([skv('may', '2026-05-12', 'Avdragen skatt april 2026')], [...twoLines, own])).toEqual({ may: 'v-own' })
+  })
+
+  it('keeps the proposals when every earlier verifikat has its own row', async () => {
+    const rows = [skv('april', '2026-04-12', 'Moms feb 2026'), skv('may', '2026-05-12', 'Moms mars 2026')]
+    expect(await propose(rows, [MARCH, APRIL])).toEqual({ april: 'v-march', may: 'v-april' })
+  })
+
+  it('withholds a combined proposal the same way', async () => {
+    const rows = [skv('tax', '2026-05-12', 'Skatt', -2000), skv('fee', '2026-05-12', 'Avgift', -3000)]
+    expect(await propose(rows, [APRIL])).toEqual({ tax: 'v-april', fee: 'v-april' })
+    expect(await propose(rows, [MARCH, APRIL])).toEqual({})
+  })
+
+  it.each([
+    ['another amount', moms('v-other', '2026-03-31', 'Moms mars', 4999)],
+    ['the opposite side', lineRow({ entryId: 'v-other', debit: 5000, entryDate: '2026-03-31' })],
+    ['the ingående balans', lineRow({ entryId: 'v-other', credit: 5000, entryDate: '2026-03-31', source: 'opening_balance' })],
+    ['a verifikat that names another declaration', moms('v-other', '2026-03-31', 'Moms febr 2026')],
+    ['dated before the month the row names', moms('v-other', '2026-02-28', 'Moms februari')],
+  ])('is no rival: %s', async (_why, other) => {
+    expect(await propose([skv('may', '2026-05-12', 'Moms mars 2026')], [other, APRIL])).toEqual({ may: 'v-april' })
+  })
+
+  it('reaches 62 days back for a row that names no month, and lets a verifikat of its own days stand', async () => {
+    const row = skv('may', '2026-05-12', 'Debiterad preliminärskatt')
+    const at = (date: string) => propose([row], [moms('v-other', date, 'Skatt'), APRIL])
+    expect(await at('2026-03-11')).toEqual({})
+    expect(await at('2026-03-10')).toEqual({ may: 'v-april' })
+    expect(await propose([row], [MARCH, moms('v-own', '2026-05-09', 'Skatt')])).toEqual({ may: 'v-own' })
+  })
+
+  it('proposes the verifikat that names the row\'s month, or that its salary run booked', async () => {
+    const row = skv('may', '2026-05-12', 'Avdragen skatt april 2026')
+    const older = moms('v-older', '2026-04-12', 'Avdragen skatt')
+    const named = moms('v-named', '2026-05-11', 'Avdragen skatt april 2026')
+    expect(await propose([row], [older, named])).toEqual({ may: 'v-named' })
+    expect(
+      await propose(
+        [row],
+        [older, moms('v-run', '2026-05-11', 'Lön')],
+        [{ period_year: 2026, period_month: 4, salary_run_id: 'run' }],
+        [{ id: 'run', salary_entry_id: 'v-run', avgifter_entry_id: null, vacation_entry_id: null }],
+      ),
+    ).toEqual({ may: 'v-run' })
   })
 })
 

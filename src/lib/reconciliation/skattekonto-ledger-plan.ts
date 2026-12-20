@@ -75,6 +75,29 @@ export const MAX_PLAN_ROWS_PER_ENTRY = 50
  */
 const MAX_DAYS_VERIFIKAT_BEFORE_ROWS = 62
 
+/** The earliest date of a verifikat that may hold a row of this date. */
+export const earliestVerifikatDate = (rowDate: string): string => addDaysIso(rowDate, -MAX_DAYS_VERIFIKAT_BEFORE_ROWS)
+
+/**
+ * Was this verifikat passed over for a later one of the same amount?
+ * Verifikat of one amount belong to their rows in date order, so a row on the
+ * verifikat of `entryDate` is in doubt while an earlier one within reach of it
+ * (`earliest`) is open (`heldFrom` undefined) or went to a later row. The one
+ * rule for the plan below and for the proposals the sync stores
+ * (skatteverket/lib/skattekonto-match.ts).
+ */
+export function isPassedOver(
+  earlier: { date: string; heldFrom: string | undefined },
+  entryDate: string,
+  row: { date: string; earliest: string },
+): boolean {
+  return (
+    earlier.date < entryDate &&
+    earlier.date >= row.earliest &&
+    (earlier.heldFrom === undefined || earlier.heldFrom > row.date)
+  )
+}
+
 /** And how long after the last row: a summary of the month is booked at its end. */
 const MAX_DAYS_VERIFIKAT_AFTER_ROWS = 31
 
@@ -252,18 +275,20 @@ function withRivals(
     else entriesOfAmount.set(item.ore, [item])
   }
   const equalTo = (entry: Item) => (entriesOfAmount.get(entry.ore) ?? []).filter((e) => e.id !== entry.id)
-  const reachFrom = (rowDate: string) => addDaysIso(rowDate, -MAX_DAYS_VERIFIKAT_BEFORE_ROWS)
 
   // Per amount, the stretches in doubt: from the verifikat that raised it to
   // the link it puts in doubt.
   const doubts = new Map<number, Array<{ from: string; to: string }>>()
   for (const { entry, first, last } of facts) {
-    const reach = reachFrom(first)
+    const reach = earliestVerifikatDate(first)
     let from: string | null = null
     for (const e of equalTo(entry)) {
       const held = heldFrom.get(e.id)
       const wentTo = held ?? unsplitFrom.get(e.id)
-      const passedOver = e.date < entry.date && e.date >= reach && (held === undefined || held > first)
+      const passedOver = isPassedOver({ date: e.date, heldFrom: held }, entry.date, {
+        date: first,
+        earliest: reach,
+      })
       const crossed = e.date > entry.date && e.date <= first && wentTo !== undefined && wentTo < first
       if (!passedOver && !crossed) continue
       const start = passedOver ? e.date : entry.date
@@ -284,7 +309,7 @@ function withRivals(
     const to = (doubts.get(entry.ore) ?? [])
       .filter((d) => d.from <= entry.date)
       .reduce((max, d) => later(max, d.to), doubtedTo.get(entry.ore) ?? '')
-    const reach = reachFrom(first)
+    const reach = earliestVerifikatDate(first)
     if (to < reach) continue
     doubtedTo.set(entry.ore, later(to, later(entry.date, last)))
     const until = addDaysIso(last, MAX_DAYS_VERIFIKAT_AFTER_ROWS)
