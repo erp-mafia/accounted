@@ -479,6 +479,10 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
     ['gnubok_bulk_ignore_transactions'],
     'the tool ignores the unbooked rows of one cash account before a date the agent names; the dashboard takes the date from the SIE import (crm#1954)',
   ),
+  'POST /api/transactions/books-start': covered(
+    ['gnubok_bulk_ignore_transactions'],
+    'the tool ignores the unbooked rows of one cash account before a date the agent names; the dashboard does it for every bank account of a company with nothing booked here yet (the Inkorg start step)',
+  ),
   'POST /api/transactions/suggest-categories': covered(['gnubok_suggest_categories']),
 
   // ── Cash accounts ──────────────────────────────────────────────────

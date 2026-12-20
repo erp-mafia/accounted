@@ -19,7 +19,8 @@
  *
  * The rows: open work (public.open_bank_rows: no live verifikat, not ignored,
  * not private), never triaged, dated on or before the cut-off, and linked to
- * nothing: no pointer (a stale one goes to the one-row door, which logs the
+ * nothing (lib/transactions/unlinked-open-rows.ts, the selection the books
+ * start shares): no pointer (a stale one goes to the one-row door, which logs the
  * unlink), no customer or supplier invoice, no pinned underlag or receipt, no
  * voucher link or payment row of any kind, and no proposed match to a
  * verifikat (linking it to the imported verifikat is the better answer, and
@@ -54,7 +55,6 @@
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { dbError } from '@/lib/errors/db-error'
-import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { fetchMigrationCoverageEnd } from '@/lib/bookkeeping/migration-coverage-end'
 import { hasPendingSIEBankSweep } from '@/lib/bookkeeping/sie-bank-sweep-pending'
 import { fetchEntryLines, type EntryLinesQuery } from '@/lib/bookkeeping/entry-lines'
@@ -64,17 +64,7 @@ import { isFeedConnectorRow } from '@/lib/bookkeeping/feed-row-coverage'
 import { runUnattendedReconciliationSweep } from '@/lib/reconciliation/unattended-sweep'
 import { MATCH_DATE_RANGE_DAYS } from '@/lib/reconciliation/bank-reconciliation'
 import { addDaysIso } from '@/lib/dates/iso'
-
-/** Ids per `.in()` filter: keeps the PostgREST URL short. */
-const ID_CHUNK = 100
-
-/**
- * The tables that link a bank row to something besides its own columns. A
- * link that books the row already keeps it out of open_bank_rows; these
- * reads catch the rest (a supplementary voucher link, a payment row whose
- * verifikat is gone).
- */
-const LINK_TABLES = ['transaction_voucher_links', 'invoice_payments', 'supplier_invoice_payments'] as const
+import { findUnlinkedOpenRows, ignoreUnlinkedOpenRows, type UnlinkedOpenRow } from '@/lib/transactions/unlinked-open-rows'
 
 export interface PreviousSystemRows {
   /** The last day the imported books cover; null without a completed SIE import. */
@@ -89,57 +79,6 @@ export interface PreviousSystemRows {
   accounts: Array<{ cash_account_id: string | null; count: number }>
 }
 
-interface RowFilter {
-  eq(column: string, value: unknown): RowFilter
-  is(column: string, value: null): RowFilter
-  lte(column: string, value: unknown): RowFilter
-}
-
-/**
- * The selection on a row's own columns, the same on the read and on the
- * write: a row categorized, linked or given a proposed match between the two
- * is not written.
- */
-function onOrBeforeCutoffAndUnlinked<Q>(query: Q, companyId: string, cutoff: string): Q {
-  return (query as unknown as RowFilter)
-    .eq('company_id', companyId)
-    .is('is_business', null)
-    .lte('date', cutoff)
-    .is('journal_entry_id', null)
-    .is('invoice_id', null)
-    .is('supplier_invoice_id', null)
-    .is('document_id', null)
-    .is('receipt_id', null)
-    .is('potential_journal_entry_id', null) as unknown as Q
-}
-
-/** The ids among `ids` that any link table names. Throws on a failed read: the selection would be a guess. */
-async function linkedIds(supabase: SupabaseClient, companyId: string, ids: string[]): Promise<Set<string>> {
-  const linked = new Set<string>()
-  for (let i = 0; i < ids.length; i += ID_CHUNK) {
-    const part = ids.slice(i, i + ID_CHUNK)
-    const answers = await Promise.all(
-      LINK_TABLES.map((table) =>
-        supabase.from(table).select('transaction_id').eq('company_id', companyId).in('transaction_id', part),
-      ),
-    )
-    for (const { data, error } of answers) {
-      if (error) throw dbError(error, null)
-      for (const row of (data ?? []) as Array<{ transaction_id: string | null }>) {
-        if (row.transaction_id) linked.add(row.transaction_id)
-      }
-    }
-  }
-  return linked
-}
-
-interface OpenRow {
-  id: string
-  date: string
-  cash_account_id: string | null
-  import_source: string | null
-}
-
 /**
  * The rows whose account the imported books booked (see the module note):
  * per bank account, a posted imported verifikat with a line on its ledger
@@ -151,9 +90,9 @@ interface OpenRow {
 async function rowsOnAccountsTheImportBooked(
   supabase: SupabaseClient,
   companyId: string,
-  rows: OpenRow[],
+  rows: UnlinkedOpenRow[],
   cutoff: string,
-): Promise<OpenRow[]> {
+): Promise<UnlinkedOpenRow[]> {
   const judged = rows.filter((row) => row.cash_account_id && !isFeedConnectorRow(row))
   if (judged.length === 0) return rows
   const accountIds = [...new Set(judged.map((row) => row.cash_account_id as string))]
@@ -215,25 +154,7 @@ async function selectRows(
   cutoff: string,
   cashAccountId?: string,
 ): Promise<Array<{ id: string; date: string; cash_account_id: string | null }>> {
-  const open = await fetchAllRows<OpenRow>(({ from, to }) => {
-    let query = onOrBeforeCutoffAndUnlinked(
-      supabase.from('open_bank_rows').select('id, date, cash_account_id, import_source'),
-      companyId,
-      cutoff,
-    )
-    if (cashAccountId) query = query.eq('cash_account_id', cashAccountId)
-    return query
-      .order('date', { ascending: true })
-      .order('id', { ascending: true })
-      .range(from, to)
-  })
-  if (open.length === 0) return []
-  const linked = await linkedIds(
-    supabase,
-    companyId,
-    open.map((row) => row.id),
-  )
-  const unlinked = open.filter((row) => !linked.has(row.id))
+  const unlinked = await findUnlinkedOpenRows(supabase, companyId, cutoff, { cashAccountId })
   return rowsOnAccountsTheImportBooked(supabase, companyId, unlinked, cutoff)
 }
 
@@ -340,17 +261,7 @@ export async function markPreviousSystemRows(
   if (cutoff !== seenCutoff) return { ok: false, reason: 'cutoff_changed', cutoff }
   if (relink_pending) return { ok: false, reason: 'relink_pending', cutoff }
 
-  const written: string[] = []
-  for (let i = 0; i < ids.length; i += ID_CHUNK) {
-    const part = ids.slice(i, i + ID_CHUNK)
-    const write = supabase.from('transactions').update({ is_ignored: true })
-    const { data, error } = await onOrBeforeCutoffAndUnlinked(write, companyId, cutoff)
-      .in('id', part)
-      .eq('is_ignored', false)
-      .select('id')
-    if (error) throw dbError(error, null)
-    for (const row of (data ?? []) as Array<{ id: string }>) written.push(row.id)
-  }
+  const written = await ignoreUnlinkedOpenRows(supabase, companyId, cutoff, ids)
   return { ok: true, cutoff, transaction_ids: written, linked, suggested }
 }
 

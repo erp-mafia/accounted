@@ -20,6 +20,16 @@ export function isFeedConnectorRow(row: { import_source?: string | null }): bool
 }
 
 /**
+ * The same test as a filter on a query of transactions (or a view of them):
+ * every row but a feed row, a row without an import_source included.
+ */
+export function withoutFeedConnectorRows<Query>(query: Query): Query {
+  return (query as unknown as { or(filters: string): Query }).or(
+    `import_source.is.null,import_source.not.in.(${FEED_CONNECTOR_IMPORT_SOURCES.join(',')})`,
+  )
+}
+
+/**
  * The provider's own name for a feed source, where the source names one
  * provider: the name a list gives the rows it gathers from that feed.
  */

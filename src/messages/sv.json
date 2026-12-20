@@ -22360,6 +22360,23 @@
     "matched_linked": "{count, plural, one {# rad kopplades till sitt verifikat.} other {# rader kopplades till sina verifikat.}}",
     "matched_suggested": "{count, plural, one {# rad fick ett förslag att granska under Att bokföra.} other {# rader fick förslag att granska under Att bokföra.}}"
   },
+  "books_start_step": {
+    "title": "Var börjar din bokföring här?",
+    "line": "{count, plural, one {# bankrad från {first} väntar. Har den redan bokförts någon annanstans behöver du inte göra om det.} other {# bankrader från {first} till {last} väntar. Har de redan bokförts någon annanstans behöver du inte göra om det.}}",
+    "import": "Hämta bokföringen från förra systemet",
+    "from_date": "Börja från ett datum",
+    "all_here": "Allt ska bokföras här",
+    "confirm_title": "Bankraderna före {date} bokförs inte här",
+    "confirm_body": "Gör det bara om bokföringen före {date} redan finns någon annanstans, i ett annat program eller hos en byrå. Raderna sparas under Transaktioner, Ignorerade, och kan tas tillbaka.",
+    "date_label": "Bokföringen här börjar",
+    "date_after_today": "Datumet kan inte vara senare än i dag.",
+    "consequence": "Inga verifikat skapas och inget raderas",
+    "confirm_cta": "Börja från {date}",
+    "done_title": "{count, plural, =0 {Inga bankrader före {date} att lägga undan} one {# bankrad före {date} ligger nu under Ignorerade} other {# bankrader före {date} ligger nu under Ignorerade}}",
+    "show_ignored": "Visa ignorerade",
+    "show_ignored_alt": "Visa ignorerade transaktioner",
+    "failed": "Bokföringens start kunde inte sparas. Försök igen."
+  },
   "pos_sales": {
     "title": "Kassarapporter",
     "help": "Varje affärsdag hämtas från kassasystemet via Accounted Connect morgonen efter att dagen stängt. Öppna en dag för att se försäljning per momssats, betalningar och hur dagen bokförs. När du bokför blir dagen en dagskassa i bokföringen med dagsrapporten som underlag. Kort och Swish bokförs mot 1686 och nollställs när pengarna kommer till banken, så försäljningen bokförs bara en gång.",
