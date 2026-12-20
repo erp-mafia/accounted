@@ -69,10 +69,10 @@ export function dismissPolicy(step: FlowStep, consentRefused = false): DismissPo
 
 /**
  * Whether a refused BankID points on to bank file import from this entry
- * point. Onboarding does not: its own way on without a bank waits right
- * behind the dialog, and a link out would leave the journey. The signatory
- * page does not: its reader has no login to import with.
+ * point. The signatory page does not: its reader has no login to import with.
+ * Onboarding does, and opens it itself (BankConnectDialog onImportFile): the
+ * books act is left first, or its gate sends the person back.
  */
 export function offersFileImport(entryPoint: BankConnectReturnTarget | null): boolean {
-  return entryPoint !== 'onboarding' && entryPoint !== BANK_CONNECT_SIGNATORY_TARGET
+  return entryPoint !== BANK_CONNECT_SIGNATORY_TARGET
 }

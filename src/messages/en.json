@@ -21706,6 +21706,23 @@
     "expires": "The link is valid until {date}.",
     "footer_provider": "The payments are initiated through Open Payments Europe AB, a payment institution supervised by Finansinspektionen. The link is personal: do not share it."
   },
+  "bank_state": {
+    "bank_fallback": "the bank",
+    "line_refused": "The connection to {bank} did not go through.",
+    "line_abandoned": "The connection to {bank} was not finished.",
+    "line_signing": "The connection to {bank} is waiting to be signed.",
+    "line_attention": "The connection to {bank} needs to be renewed.",
+    "status_choose_accounts": "choose accounts",
+    "status_signing": "waiting to be signed",
+    "status_refused": "refused by the bank",
+    "status_abandoned": "not finished",
+    "status_attention": "needs renewing",
+    "action_choose_accounts": "Choose accounts",
+    "action_signing": "Continue",
+    "action_refused": "Try again",
+    "action_abandoned": "Try again",
+    "action_attention": "Renew"
+  },
   "bank_connect": {
     "bank_load_failed_title": "Could not load the banks",
     "title_new": "Connect the bank",

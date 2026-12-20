@@ -21706,6 +21706,23 @@
     "expires": "Länken gäller till {date}.",
     "footer_provider": "Betalningarna initieras via Open Payments Europe AB, betalningsinstitut under Finansinspektionens tillsyn. Länken är personlig: dela den inte vidare."
   },
+  "bank_state": {
+    "bank_fallback": "banken",
+    "line_refused": "Kopplingen till {bank} gick inte igenom.",
+    "line_abandoned": "Kopplingen till {bank} blev inte klar.",
+    "line_signing": "Kopplingen till {bank} väntar på signering.",
+    "line_attention": "Kopplingen till {bank} behöver förnyas.",
+    "status_choose_accounts": "väntar på kontoval",
+    "status_signing": "väntar på signering",
+    "status_refused": "nekad av banken",
+    "status_abandoned": "inte klar",
+    "status_attention": "behöver förnyas",
+    "action_choose_accounts": "Välj konton",
+    "action_signing": "Fortsätt",
+    "action_refused": "Försök igen",
+    "action_abandoned": "Försök igen",
+    "action_attention": "Förnya"
+  },
   "bank_connect": {
     "bank_load_failed_title": "Bankerna kunde inte hämtas",
     "title_new": "Koppla banken",

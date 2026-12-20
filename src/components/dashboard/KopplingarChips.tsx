@@ -7,6 +7,7 @@ import { useTranslations } from 'next-intl'
 import { AgentConnectMenu } from './AgentConnectMenu'
 import { ENABLED_EXTENSION_IDS } from '@/lib/extensions/_generated/enabled-extensions'
 import { useBranding } from '@/lib/branding/brand-context'
+import { unfinishedBank, unfinishedBankHref, type CompanyBankState } from '@/lib/bank-sync/company-bank-state'
 import { bankLogoUrl } from '@/lib/cash-accounts/bank-logos'
 import { POPULAR_BANKS } from '@/lib/cash-accounts/popular-banks'
 import { useCapability, useCompanyOptional } from '@/contexts/CompanyContext'
@@ -40,6 +41,7 @@ export function KopplingarChips({
   firstTaskOnly = false,
   agentAsked = false,
   hasBank,
+  bankState = null,
   hasSkatteverket,
   skvOmbudEnabled = false,
   skvOmbudWaiting = false,
@@ -52,6 +54,8 @@ export function KopplingarChips({
   /** Hem's next step already asks for the AI (HemNextStep): one ask, never two on a page. */
   agentAsked?: boolean
   hasBank: boolean
+  /** How far the bank connection has come: a started one says where it stopped and goes on there. */
+  bankState?: CompanyBankState | null
   hasSkatteverket: boolean
   /**
    * Accounted can be the company's ombud (system auth on): the pill appoints
@@ -66,6 +70,7 @@ export function KopplingarChips({
   skvOmbudWaiting?: boolean
 }) {
   const t = useTranslations('dashboard')
+  const tBankState = useTranslations('bank_state')
   const { appName } = useBranding()
   const hasBankingExtension = ENABLED_EXTENSION_IDS.has('enable-banking')
   const skvExtension = ENABLED_EXTENSION_IDS.has('skatteverket')
@@ -88,6 +93,8 @@ export function KopplingarChips({
   // Connecting the bank or Skatteverket is a write: not offered to a read-only member.
   const canWrite = useCompanyOptional()?.role !== 'viewer'
   const showBank = canWrite && !firstTaskOnly && !hasBank
+  const unfinished = unfinishedBank(bankState)
+  const connectBankHref = hasBankingExtension ? '/import?mode=psd2' : '/import?mode=bank'
   const showSkvChip = canWrite && !firstTaskOnly && showSkv && !hasSkatteverket
   const firstTaskAgent = AI_CLIENTS.find((c) => c.id === firstTask)
 
@@ -155,15 +162,17 @@ export function KopplingarChips({
               </span>
             }
             name={t('kopplingar_bank_short')}
-            status={t('kopplingar_bank_off')}
+            status={unfinished ? tBankState(`status_${unfinished.kind}`) : t('kopplingar_bank_off')}
             action={
-              <Link
-                href={hasBankingExtension ? '/import?mode=psd2' : '/import?mode=bank'}
-                className={pillClass}
-                aria-label={t('kopplingar_bank_aria')}
-              >
-                {t('kopplingar_connect')}
-              </Link>
+              unfinished ? (
+                <Link href={unfinishedBankHref(unfinished, connectBankHref)} className={pillClass}>
+                  {tBankState(`action_${unfinished.kind}`)}
+                </Link>
+              ) : (
+                <Link href={connectBankHref} className={pillClass} aria-label={t('kopplingar_bank_aria')}>
+                  {t('kopplingar_connect')}
+                </Link>
+              )
             }
           />
         )}

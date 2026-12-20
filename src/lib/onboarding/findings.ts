@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { companyBankState, readBankStateRows, type BankStateRow, type CompanyBankState } from '@/lib/bank-sync/company-bank-state'
 import { hasSkatteverketOmbudReadAccess } from '@/lib/skatteverket/ombud-access'
 import type { AiClient } from '@/lib/onboarding/ai-clients'
 import { loadAiConnection } from '@/lib/onboarding/ai-clients.server'
@@ -52,6 +53,8 @@ export interface BooksFindings {
   }
   bank: {
     connected: boolean
+    /** How far the connection has come: one that stopped part way is named by the bank step, which goes on there. */
+    state: CompanyBankState
     bankName: string | null
     transactions: number
     sweep: { auto_linked: number; suggested: number; unmatched: number } | null
@@ -123,12 +126,7 @@ export async function loadBooksFindings(
       .eq('company_id', companyId)
       .is('is_business', null)
       .eq('is_ignored', false),
-    supabase
-      .from('bank_connections')
-      .select('bank_name, status, last_sie_sweep')
-      .eq('company_id', companyId)
-      .eq('status', 'active')
-      .limit(1),
+    readBankStateRows(supabase, companyId),
     supabase
       .from('transactions')
       .select('*', { count: 'exact', head: true })
@@ -224,9 +222,10 @@ export async function loadBooksFindings(
     : null
   const missingUnderlag = hasBooks ? underlag.total_count : 0
 
-  const bank = (bankRows ?? [])[0] as
-    | { bank_name: string | null; status: string; last_sie_sweep: { auto_linked?: number; suggested?: number; unmatched?: number } | null }
-    | undefined
+  const bankConnections = (bankRows ?? []) as unknown as (BankStateRow & {
+    last_sie_sweep?: { auto_linked?: number; suggested?: number; unmatched?: number } | null
+  })[]
+  const bank = bankConnections.find((row) => row.status === 'active')
   // Accounted as ombud counts as connected: its reads need no personal
   // BankID session. Asked only when no session is active (one lookup less).
   const skvActive =
@@ -252,6 +251,7 @@ export async function loadBooksFindings(
     },
     bank: {
       connected: !!bank,
+      state: companyBankState(bankConnections, Date.now()),
       bankName: bank?.bank_name ?? null,
       transactions: txCount ?? 0,
       sweep: bank?.last_sie_sweep

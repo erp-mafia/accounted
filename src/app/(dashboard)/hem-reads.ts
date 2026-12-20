@@ -1,5 +1,6 @@
 import { cache } from 'react'
 import { getDashboardAuthContext, getDashboardCompanyRole, getDashboardSettings } from './request-context'
+import { readBankStateRows } from '@/lib/bank-sync/company-bank-state'
 import { whereMigrationImportInPlace } from '@/lib/bookkeeping/sie-import-in-place'
 import { isCompanyQuestionsEnabled } from '@/lib/env/company-questions-switch'
 import type { AiClient, AiConnection } from '@/lib/onboarding/ai-clients'
@@ -17,13 +18,9 @@ import type { UserUiState } from '@/types'
  * them: one it waited for held up every island, not only the ones that show
  * what it answers. The query reads return the raw query result.
  */
-export const readActiveBankConnections = cache(async (companyId: string) => {
+export const readBankConnections = cache(async (companyId: string) => {
   const { supabase } = await getDashboardAuthContext()
-  return supabase
-    .from('bank_connections')
-    .select('id, status, consent_expires, bank_name, last_sie_sweep')
-    .eq('company_id', companyId)
-    .eq('status', 'active')
+  return readBankStateRows(supabase, companyId)
 })
 
 export const countTransactions = cache(async (companyId: string) => {

@@ -322,6 +322,7 @@ export default function BooksJourney(props: BooksJourneyProps) {
     loadFindings,
     landedError: props.landedError,
     isLeaving: () => leavingRef.current,
+    leaveTo: (href) => void leave('skipped', href),
   }
 
   // Keep navigation in view, including during work when leaving is disabled.

@@ -62,14 +62,14 @@ describe('dismissPolicy', () => {
 })
 
 describe('offersFileImport', () => {
-  it('points a refused BankID on to bank file import from the settings pages', () => {
+  it('points a refused BankID on to bank file import from the settings pages and onboarding', () => {
+    expect(offersFileImport('onboarding')).toBe(true)
     expect(offersFileImport('banking')).toBe(true)
     expect(offersFileImport('connections')).toBe(true)
     expect(offersFileImport(null)).toBe(true)
   })
 
-  it('does not from onboarding, which has its own way on, or from the signatory page, whose reader has no login', () => {
-    expect(offersFileImport('onboarding')).toBe(false)
+  it('does not from the signatory page, whose reader has no login', () => {
     expect(offersFileImport('koppla')).toBe(false)
   })
 })
