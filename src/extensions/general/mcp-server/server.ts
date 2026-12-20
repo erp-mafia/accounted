@@ -23650,7 +23650,8 @@ export const tools: McpTool[] = [
       if (sportsAvgift.length > 0 && (run.status === 'draft' || run.status === 'review')) {
         throw codedRefusal('VALIDATION_ERROR', `Salary run ${id} cannot be booked yet. ${sportsAvgift.join(' ')}`, {
           description:
-            'With the run in review, clear the adjustment with gnubok_set_payslip_adjustment (avgifter_amount_override: null), then stage gnubok_book_salary_run again. If avgifter are due, untick sports_compensation on the employee and calculate again instead.',
+            (run.status === 'draft' ? 'An adjustment is cleared in review: ask the user to press "Till granskning" on the run in the app first. ' : '') +
+            'Clear the adjustment with gnubok_set_payslip_adjustment (avgifter_amount_override: null), then stage gnubok_book_salary_run again. If avgifter are due, untick sports_compensation on the employee and calculate again instead.',
           tool: 'gnubok_set_payslip_adjustment',
         })
       }
