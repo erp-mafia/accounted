@@ -1,5 +1,3 @@
-import { z } from 'zod'
-
 /**
  * Who booked a verifikat, as a kind: a person, an agent, a rule (a scheduled
  * run), the system, or an import of history kept elsewhere. The one reading
@@ -93,8 +91,10 @@ export function bookedWithoutPerson(kind: VoucherActorKind | null): boolean {
 export const VOUCHER_WHO_FILTERS = ['person', 'automatic', 'corrections'] as const
 export type VoucherWhoFilter = (typeof VOUCHER_WHO_FILTERS)[number]
 
-/** The `who` query parameter of the verifikat list. */
-export const VoucherWhoFilterSchema = z.enum(VOUCHER_WHO_FILTERS)
+/** Whether a value (the list's `who` query parameter, a menu choice) names one of the filters. */
+export function isVoucherWhoFilter(value: string | null | undefined): value is VoucherWhoFilter {
+  return (VOUCHER_WHO_FILTERS as readonly (string | null | undefined)[]).includes(value)
+}
 
 /** The source types of a verifikat that corrects or reverses another (CorrectionChain's roles). */
 export const CORRECTING_SOURCE_TYPES = ['storno', 'correction'] as const

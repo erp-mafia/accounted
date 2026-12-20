@@ -153,7 +153,7 @@ import { lineQuantityIssue, LINE_QUANTITY_MESSAGES } from '@/lib/invoices/line-q
 import { amountOnlyIssueField, amountOnlyLineIssue, AMOUNT_ONLY_LINE_MESSAGES } from '@/lib/invoices/amount-only-line'
 import { SEND_ORDER_WAYS } from '@/lib/invoices/send-order'
 import { CUSTOMER_PEPPOL_ID_MESSAGES, parseCustomerPeppolId } from '@/lib/invoices/peppol-identifiers'
-import { VoucherWhoFilterSchema } from '@/lib/bookkeeping/voucher-actor'
+import { VOUCHER_WHO_FILTERS } from '@/lib/bookkeeping/voucher-actor'
 import { JOURNAL_ENTRY_SOURCE_TYPES } from '@/lib/bookkeeping/journal-entry-source-types'
 import { PAY_TYPE_ITEM_TYPES } from '@/lib/salary/pay-type-item-types'
 
@@ -5368,7 +5368,7 @@ export const VoucherGapQuerySchema = z.object({
  * "who booked" quick filter (lib/bookkeeping/voucher-actor.ts).
  */
 export const JournalEntryListQuerySchema = z.object({
-  who: VoucherWhoFilterSchema.optional(),
+  who: z.enum(VOUCHER_WHO_FILTERS).optional(),
 })
 
 /** GET /api/bookkeeping/voucher-series-summary: the series line of one räkenskapsår. */

@@ -30,7 +30,7 @@
 import { isSaneDateString } from '@/lib/invariants/iso-date'
 import { isUuid } from '@/lib/invariants/uuid'
 import { addMonthsIso, previousMonthEndIso } from '@/lib/dates/iso'
-import { VoucherWhoFilterSchema, type VoucherWhoFilter } from '@/lib/bookkeeping/voucher-actor'
+import { isVoucherWhoFilter, type VoucherWhoFilter } from '@/lib/bookkeeping/voucher-actor'
 
 /**
  * A date bound typed into the list's filter as a bare year or year-month
@@ -118,7 +118,7 @@ export function readVerifikatListQuery(params: QueryReader): VerifikatListQuery 
   else if (isUuid(gaps)) visitScope = { periodId: gaps }
 
   const mode: VerifikatListMode = params.get('status') === 'draft' ? 'drafts' : 'committed'
-  const who = VoucherWhoFilterSchema.safeParse(params.get('who'))
+  const who = params.get('who')
   // Posted verifikat only, and never with the saknade-underlag filter, which
   // it cannot narrow: the list's own controls let the latest choice win.
   const missingOnly = mode === 'committed' && (params.get('missing') === 'true' || arrivedMissing)
@@ -132,7 +132,7 @@ export function readVerifikatListQuery(params: QueryReader): VerifikatListQuery 
     // Posted verifikat only, as the list's own switch to Utkast does.
     missingOnly,
     includeImported: missingOnly && params.get('imported') === 'true',
-    who: mode === 'committed' && !missingOnly && who.success ? who.data : null,
+    who: mode === 'committed' && !missingOnly && isVoucherWhoFilter(who) ? who : null,
     visitScope,
     page: PAGE_RE.test(page) ? Number(page) - 1 : 0,
   }

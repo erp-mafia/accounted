@@ -1,4 +1,4 @@
-import { normalizeLineDimensions } from './dimension-resolver'
+import { normalizeLineDimensions } from './dimension-bag'
 import { amountInCurrencyToStore } from './line-side'
 import { roundOre, sumOre } from '@/lib/money'
 import type { CreateJournalEntryLineInput } from '@/types'
