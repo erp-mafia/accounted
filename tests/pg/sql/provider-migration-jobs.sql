@@ -183,6 +183,20 @@ BEGIN
   PERFORM commit_provider_migration_followup(j.id,worker,j.attempt,jsonb_build_array(jsonb_build_object('id',b,'payment',jsonb_build_object('journal_entry_id',target))));
   PERFORM commit_provider_migration_followup(j.id,worker,j.attempt,jsonb_build_array(jsonb_build_object('id',bad)));
   PERFORM advance_provider_migration_job(j.id,worker,j.attempt);
+  -- One of the two is refused as it settles, since a person has dismissed it
+  -- for the verifikat's bank row: its plan still counts, so the other does not
+  -- win the verifikat by that. Undone, for the contention below.
+  BEGIN
+    PERFORM commit_provider_migration_followup(j.id,worker,j.attempt,jsonb_build_array(jsonb_build_object('id',a,
+      'error','MIGRATION_PAYMENT_REVIEW','review',jsonb_build_object('kind','payment','reason','dismissed_for_bank_row'))));
+    PERFORM commit_provider_migration_followup(j.id,worker,j.attempt,jsonb_build_array(jsonb_build_object('id',b)));
+    ASSERT (SELECT state='needs_attention' AND error_code='MIGRATION_PAYMENT_REVIEW'
+      AND receipt#>>'{review,reason}'='dismissed_for_bank_row' FROM migration_job_chunks WHERE id=a),
+      'a dismissed payment did not go to review';
+    ASSERT (SELECT state='needs_attention' AND error_code='MIGRATION_PAYMENT_AMBIGUOUS' FROM migration_job_chunks WHERE id=b),
+      'a dismissal handed the verifikat to the other invoice';
+    RAISE EXCEPTION 'TEST: undo the dismissed payment';
+  EXCEPTION WHEN OTHERS THEN IF SQLERRM<>'TEST: undo the dismissed payment' THEN RAISE; END IF; END;
   PERFORM commit_provider_migration_followup(j.id,worker,j.attempt,jsonb_build_array(jsonb_build_object('id',a)));
   PERFORM commit_provider_migration_followup(j.id,worker,j.attempt,jsonb_build_array(jsonb_build_object('id',b)));
   PERFORM commit_provider_migration_followup(j.id,worker,j.attempt,jsonb_build_array(jsonb_build_object('id',bad)));

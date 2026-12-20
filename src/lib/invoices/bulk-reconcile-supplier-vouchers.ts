@@ -157,6 +157,13 @@ export interface ReconcileOptions {
   maxInvoices?: number
   /** A durable import's current batch. Omitted preserves the maintenance scan. */
   invoiceIds?: string[]
+  /**
+   * For a plan that is settled later (the provider migration's settle phase):
+   * a pair a person has dismissed stays in `links`, so it still claims its
+   * verifikat against invoices planned in other batches. Whoever settles the
+   * plan asks readRejectedInvoicesOfVouchers itself. Only with dryRun.
+   */
+  keepDismissed?: boolean
   onProgress?: (done: number, total: number) => void
 }
 
@@ -428,11 +435,13 @@ export async function reconcileSupplierInvoiceVouchers(
   // that verifikat here. Asked after the uniqueness rules, so a dismissal only
   // ever takes a link away and settles no tie. A failed read stops the run
   // before the first link.
-  const dismissed = await readRejectedInvoicesOfVouchers(
-    supabase,
-    companyId,
-    safePlans.map((plan) => plan.top!.journal_entry_id),
-  )
+  const dismissed = dryRun && opts.keepDismissed
+    ? null
+    : await readRejectedInvoicesOfVouchers(
+        supabase,
+        companyId,
+        safePlans.map((plan) => plan.top!.journal_entry_id),
+      )
 
   let done = 0
   for (const plan of safePlans) {
@@ -451,7 +460,7 @@ export async function reconcileSupplierInvoiceVouchers(
       continue
     }
 
-    if (dismissed.get(top.journal_entry_id)?.has(plan.invoice.id)) {
+    if (dismissed?.get(top.journal_entry_id)?.has(plan.invoice.id)) {
       result.ambiguous++
       result.review.push({
         supplier_invoice_id: plan.invoice.id,
