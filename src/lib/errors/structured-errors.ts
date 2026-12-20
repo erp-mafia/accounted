@@ -17221,10 +17221,11 @@ const BOLAGET_CAPITAL: Record<string, StructuredErrorEntry> = {
     message_en: 'The repayment exceeds the free equity on the last adopted balance sheet less later value transfers and cannot be booked (ABL 17:3).',
     thrown_message_sv: true,
   },
-  CONTRIBUTION_RECORD_FAILED: {
-    httpStatus: 500,
-    message_sv: 'Verifikatet bokfördes men tillskottet kunde inte registreras. Kontakta supporten med verifikatets nummer.',
-    message_en: 'The voucher was posted but the contribution could not be recorded. Contact support with the voucher number.',
+  CONTRIBUTION_ALREADY_BOOKED: {
+    httpStatus: 409,
+    message_sv: 'Tillskottet eller återbetalningen bokfördes nyss. Inget bokförs en gång till. Gäller det ytterligare en med samma belopp och dag, vänta en kvart och försök igen.',
+    message_en: 'The contribution or repayment was booked just now. Nothing is booked a second time. If this is another one of the same amount and day, wait 15 minutes and try again.',
+    thrown_message_sv: true,
   },
   CONTRIBUTION_APPEND_ONLY: {
     httpStatus: 409,
@@ -17258,10 +17259,21 @@ const BOLAGET_CAPITAL: Record<string, StructuredErrorEntry> = {
     message_sv: 'Bokför inbetalningen av nyemissionen innan registreringen: aktierna ska vara fullt betalda (13 kap. 28 § ABL).',
     message_en: 'Book the payment of the new issue before its registration: the shares must be fully paid (ABL 13:28).',
   },
-  CAPITAL_CHANGE_UPDATE_FAILED: {
-    httpStatus: 500,
-    message_sv: 'Verifikatet bokfördes men kapitaländringen kunde inte markeras. Kontakta supporten med verifikatets nummer.',
-    message_en: 'The voucher was posted but the capital change could not be marked. Contact support with the voucher number.',
+  CAPITAL_STEP_IN_PROGRESS: {
+    httpStatus: 409,
+    message_sv: 'Det här håller på att bokföras, eller så avbröts bokföringen nyss. Vänta en kvart och försök igen om det fortfarande inte är klart.',
+    message_en: 'This is being booked, or the booking was interrupted just now. Wait 15 minutes and try again if it is still not finished.',
+  },
+  CAPITAL_STEP_PERIOD_LOCKED: {
+    httpStatus: 409,
+    message_sv: 'Bokföringen blev inte klar, och räkenskapsåret har låsts sedan dess. Lås upp räkenskapsåret under Inställningar › Bokföring › Räkenskapsår och försök igen.',
+    message_en: 'The booking did not finish, and the fiscal year has been locked since. Unlock the fiscal year under Settings › Bookkeeping › Fiscal years and try again.',
+  },
+  CAPITAL_VOUCHER_UNLINKED: {
+    httpStatus: 409,
+    message_sv: 'Det här ser ut att redan finnas i bokföringen, i ett verifikat utan koppling hit. Inget bokförs en gång till. Kontrollera verifikatet, återför det under Verifikationer och bokför sedan här igen.',
+    message_en: 'This seems to be in the ledger already, in a voucher with no link to it here. Nothing is booked a second time. Check the voucher, reverse it under Vouchers and then book it here again.',
+    thrown_message_sv: true,
   },
   CAPITAL_CHANGE_APPEND_ONLY: {
     httpStatus: 409,

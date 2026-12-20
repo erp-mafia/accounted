@@ -20,11 +20,14 @@
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { roundOre, sumOre } from '@/lib/money'
 import type { OperationContext, OperationOutcome, OperationWarning } from '@/lib/operations/types'
-import { checkPartyRef, ensureRegisterParty, loadRegisterParties, type PartyRef } from '../people'
+import { normalizeOrgNumber } from '@/lib/invariants/org-number'
+import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
+import { checkPartyRef, ensureRegisterParty, loadRegisterParties, matchRegisterPerson, type PartyRef } from '../people'
 import { checkFreeEquity } from './free-equity'
-import { contributionLines, contributionRepaymentLines, postCapitalEntry } from './postings'
+import { contributionLines, contributionRepaymentLines } from './postings'
+import { entryStates, postStep, releaseUnpostedStep, stepInLedger, stepIsSettled, stepRefusal, unnamedVouchers, unpostedEntries, type Refusal, type StepName } from './steps'
 import { resolvePrimaryBankAccount } from '@/lib/bookkeeping/settlement-account'
-import type { CapitalDecidedBy, ContributionKind } from './types'
+import { CONTRIBUTION_ACCOUNT, type CapitalDecidedBy, type ContributionKind } from './types'
 
 export interface ContributionRow {
   id: string
@@ -43,17 +46,29 @@ export interface ContributionRow {
   status: 'registered' | 'booked' | 'cancelled'
   note: string | null
   created_at: string
+  updated_at: string
 }
 
+const CONTRIBUTION_COLUMNS =
+  'id, party_id, kind, repays_contribution_id, promised_on, amount, conditional, decided_on, decided_by, decision_id, document_id, counter_account, journal_entry_id, status, note, created_at, updated_at'
 
+/** The tillskott and repayments, attempts whose verifikat was never posted left out. */
 export async function loadContributions(ctx: OperationContext): Promise<ContributionRow[]> {
+  return (await loadAttempts(ctx)).filter((c) => !c.unposted)
+}
+
+/** Every attempt that was not taken back, and whether its verifikat was never posted (steps.ts). */
+async function loadAttempts(ctx: OperationContext): Promise<Array<ContributionRow & { unposted: boolean }>> {
   const { data, error } = await ctx.supabase
     .from('shareholder_contributions')
-    .select('id, party_id, kind, repays_contribution_id, promised_on, amount, conditional, decided_on, decided_by, decision_id, document_id, counter_account, journal_entry_id, status, note, created_at')
+    .select(CONTRIBUTION_COLUMNS)
     .eq('company_id', ctx.companyId)
+    .neq('status', 'cancelled')
     .order('promised_on', { ascending: false })
   if (error) throw new Error(`shareholder_contributions read failed: ${error.message}`)
-  return ((data ?? []) as Array<Record<string, unknown>>).map((r) => ({ ...(r as unknown as ContributionRow), amount: Number(r.amount) }))
+  const rows = ((data ?? []) as Array<Record<string, unknown>>).map((r) => ({ ...(r as unknown as ContributionRow), amount: Number(r.amount) }))
+  const unposted = await unpostedEntries(ctx.supabase, ctx.companyId, rows.map((r) => r.journal_entry_id))
+  return rows.map((r) => ({ ...r, unposted: r.status === 'registered' || (r.journal_entry_id !== null && unposted.has(r.journal_entry_id)) }))
 }
 
 export interface ContributionInput {
@@ -88,6 +103,115 @@ function warning(code: string, sv: string, en: string): OperationWarning {
   return { code, message_sv: sv, message_en: en }
 }
 
+/** What makes two entries the same tillskott, or the same repayment, but for the shareholder. */
+type SameContribution = Pick<ContributionRow, 'kind' | 'promised_on' | 'amount' | 'conditional' | 'repays_contribution_id'>
+
+const isSame = (a: SameContribution, b: SameContribution) =>
+  a.kind === b.kind && a.promised_on === b.promised_on && roundOre(a.amount) === roundOre(b.amount) && a.conditional === b.conditional && a.repays_contribution_id === b.repays_contribution_id
+
+const contributionText = (c: SameContribution) =>
+  c.kind === 'repayment' ? 'Återbetalning av villkorat aktieägartillskott' : c.conditional ? 'Villkorat aktieägartillskott' : 'Ovillkorat aktieägartillskott'
+
+const contributionName = (c: SameContribution): StepName =>
+  c.kind === 'repayment' ? { sv: 'Återbetalningen', en: 'The repayment' } : { sv: 'Tillskottet', en: 'The contribution' }
+
+/** The same entry by the same shareholder: by the party, or by the name or org number of one not chosen from the register. */
+async function sameAttempts<T extends ContributionRow>(ctx: OperationContext, attempts: T[], wanted: SameContribution, holder: PartyRef): Promise<T[]> {
+  const like = attempts.filter((a) => isSame(a, wanted))
+  if (like.length === 0 || holder.party_id) return like.filter((a) => a.party_id === holder.party_id)
+  const parties = await loadRegisterParties(ctx.companyId, like.map((a) => a.party_id))
+  const org = normalizeOrgNumber(holder.org_number ?? '')
+  return like.filter((a) => {
+    const party = parties.get(a.party_id)
+    return party && ((org && normalizeOrgNumber(party.org_number ?? '') === org) || matchRegisterPerson([{ id: a.party_id, display_name: party.name }], holder.name ?? ''))
+  })
+}
+
+/** Posted verifikat that may be this tillskott or repayment though no row names them: its text, amount and day. */
+function unnamedContributions(ctx: OperationContext, wanted: SameContribution): Promise<string[]> {
+  return unnamedVouchers(ctx, {
+    account: CONTRIBUTION_ACCOUNT,
+    side: wanted.kind === 'repayment' ? 'debit' : 'credit',
+    on: wanted.promised_on,
+    isLike: (v) => v.description === contributionText(wanted) && roundOre(v.amount) === roundOre(wanted.amount),
+    named: async () => new Set((await loadAttempts(ctx)).map((a) => a.journal_entry_id).filter((id): id is string => id !== null)),
+  })
+}
+
+/** Moves an attempt to cancelled, when it names the draft given (null: none yet). */
+function withdraw(ctx: OperationContext, id: string, draftId: string | null) {
+  const undone = ctx.supabase.from('shareholder_contributions').update({ status: 'cancelled' }).eq('company_id', ctx.companyId).eq('id', id)
+  return draftId === null ? undone.eq('status', 'registered').is('journal_entry_id', null) : undone.eq('status', 'booked').eq('journal_entry_id', draftId)
+}
+
+/** Withdraws the row this call inserted and has drafted nothing for. Left behind it counts as nothing, and a new try takes it back. */
+async function withdrawOwn(ctx: OperationContext, id: string): Promise<void> {
+  const { error } = await withdraw(ctx, id, null)
+  if (error) ctx.log.error('[bolaget] a contribution that was not booked could not be withdrawn', new Error(error.message), { companyId: ctx.companyId, contributionId: id })
+}
+
+/**
+ * What was entered before of the same tillskott or repayment. An attempt whose
+ * verifikat was never posted is taken back (a dry run only answers the same).
+ * One booked a moment ago is this one, asked for again because its answer was
+ * lost: refused, as is a verifikat that no row names. One booked earlier is
+ * told, and the person decides.
+ */
+async function enteredBefore(
+  ctx: OperationContext,
+  wanted: SameContribution,
+  holder: PartyRef,
+  dryRun: boolean,
+): Promise<{ refusal: Refusal } | { seen: ReadonlySet<string>; warnings: OperationWarning[] }> {
+  const same = await sameAttempts(ctx, await loadAttempts(ctx), wanted, holder)
+  const what = contributionName(wanted)
+  const states = await entryStates(ctx.supabase, ctx.companyId, same.flatMap((a) => a.journal_entry_id ?? []))
+  const standing = same.flatMap((attempt) => {
+    const entry = attempt.journal_entry_id === null ? undefined : states.get(attempt.journal_entry_id)
+    return entry?.status === 'posted' ? [{ attempt, voucher: formatVoucher(entry) }] : []
+  })
+  const justNow = standing.find(({ attempt }) => !stepIsSettled(attempt.updated_at))
+  if (justNow) {
+    return {
+      refusal: {
+        ok: false,
+        code: 'CONTRIBUTION_ALREADY_BOOKED',
+        details: { voucher: justNow.voucher, shareholder_contribution_id: justNow.attempt.id },
+        messageSv: `${what.sv} bokfördes nyss i verifikat ${justNow.voucher}. Inget bokförs en gång till. Gäller det ytterligare en med samma belopp och dag, vänta en kvart och försök igen.`,
+        messageEn: `${what.en} was booked just now in voucher ${justNow.voucher}. Nothing is booked a second time. If this is another one of the same amount and day, wait 15 minutes and try again.`,
+      },
+    }
+  }
+  for (const attempt of same.filter((a) => a.unposted)) {
+    const why = await releaseUnpostedStep(
+      ctx,
+      {
+        table: 'shareholder_contributions',
+        id: attempt.id,
+        draftId: attempt.journal_entry_id,
+        updatedAt: attempt.updated_at,
+        vouchers: async () => [],
+        takeBack: () => withdraw(ctx, attempt.id, attempt.journal_entry_id).eq('updated_at', attempt.updated_at).select('id'),
+      },
+      dryRun,
+    )
+    if (why) return { refusal: stepRefusal(what, why) }
+  }
+  const unnamed = await unnamedContributions(ctx, wanted)
+  if (unnamed.length > 0) return { refusal: stepInLedger(what, unnamed) }
+  const vouchers = standing.map((s) => s.voucher).join(', ')
+  return {
+    seen: new Set(same.map((a) => a.id)),
+    warnings: vouchers
+      ? [warning(
+          'CONTRIBUTION_SAME_BOOKED',
+          `Samma ägare, dag och belopp är redan bokfört i verifikat ${vouchers}. Bokför bara om det gäller ytterligare en betalning.`,
+          `The same shareholder, day and amount is booked already in voucher ${vouchers}. Book only if this is another payment.`,
+        )]
+      : [],
+  }
+}
+
 export async function createShareholderContribution(
   ctx: OperationContext,
   input: ContributionInput,
@@ -105,17 +229,34 @@ export async function createShareholderContribution(
   let partyRef: PartyRef = input.holder ?? {}
   let conditional = input.conditional === true
 
+  let original: ContributionRow | null = null
   if (kind === 'repayment') {
     if (!input.repays_contribution_id) return { ok: false, code: 'VALIDATION_ERROR', messageSv: 'Ange vilket villkorat tillskott som återbetalas.' }
-    const all = await loadContributions(ctx)
-    const original = all.find((c) => c.id === input.repays_contribution_id)
+    original = (await loadContributions(ctx)).find((c) => c.id === input.repays_contribution_id) ?? null
     if (!original || original.kind !== 'contribution' || original.status !== 'booked') return { ok: false, code: 'CONTRIBUTION_NOT_FOUND' }
     if (!original.conditional) return { ok: false, code: 'CONTRIBUTION_NOT_CONDITIONAL' }
-    const repaid = sumOre(all.filter((c) => c.kind === 'repayment' && c.repays_contribution_id === original.id && c.status === 'booked').map((c) => c.amount))
-    const left = roundOre(original.amount - repaid)
-    if (amount > left) return { ok: false, code: 'CONTRIBUTION_REPAYMENT_EXCEEDS', details: { left }, messageSv: `Det återstår ${left} kr av tillskottet att återbetala.` }
     partyRef = { party_id: original.party_id }
     conditional = true
+  } else {
+    checkPartyRef(partyRef, 'aktieägaren')
+    if (counter === '1685') {
+      warnings.push(warning(
+        'CONTRIBUTION_PROMISED',
+        'Tillskottet bokförs som en fordran på aktieägaren (1685) tills det betalas.',
+        'The contribution is booked as a receivable from the shareholder (1685) until paid.',
+      ))
+    }
+  }
+
+  const wanted: SameContribution = { kind, promised_on: input.promised_on, amount, conditional, repays_contribution_id: original?.id ?? null }
+  const before = await enteredBefore(ctx, wanted, partyRef, dryRun)
+  if ('refusal' in before) return before.refusal
+  warnings.push(...before.warnings)
+
+  if (original) {
+    const repaid = sumOre((await loadContributions(ctx)).filter((c) => c.kind === 'repayment' && c.repays_contribution_id === wanted.repays_contribution_id && c.status === 'booked').map((c) => c.amount))
+    const left = roundOre(original.amount - repaid)
+    if (amount > left) return { ok: false, code: 'CONTRIBUTION_REPAYMENT_EXCEEDS', details: { left }, messageSv: `Det återstår ${left} kr av tillskottet att återbetala.` }
     const stamma = input.decided_by === 'arsstamma' || input.decided_by === 'extra_stamma'
     if (!stamma || !input.decided_on) return { ok: false, code: 'CONTRIBUTION_REPAYMENT_DECISION_MISSING' }
     if (input.decided_on > input.promised_on) return { ok: false, code: 'BOLAGET_DATES_INVALID', messageSv: 'Återbetalningen kan inte ligga före stämmans beslut.' }
@@ -134,15 +275,6 @@ export async function createShareholderContribution(
         'CONTRIBUTION_BALANCE_SHEET_NOT_ADOPTED',
         `Inget datum för årsstämman är registrerat för balansräkningen per ${check.balance_date}. En återbetalning får bara ske på grundval av en fastställd balansräkning (17 kap. 3 § ABL).`,
         `No årsstämma date is recorded for the balance sheet at ${check.balance_date}. A repayment rests on an adopted balance sheet (ABL 17:3).`,
-      ))
-    }
-  } else {
-    checkPartyRef(partyRef, 'aktieägaren')
-    if (counter === '1685') {
-      warnings.push(warning(
-        'CONTRIBUTION_PROMISED',
-        'Tillskottet bokförs som en fordran på aktieägaren (1685) tills det betalas.',
-        'The contribution is booked as a receivable from the shareholder (1685) until paid.',
       ))
     }
   }
@@ -166,45 +298,51 @@ export async function createShareholderContribution(
   }
 
   const partyId = await ensureRegisterParty(ctx, partyRef)
-  const entry = await postCapitalEntry({
-    supabase: ctx.supabase,
-    companyId: ctx.companyId,
-    userId: ctx.userId,
-    entryDate: input.promised_on,
-    description: kind === 'repayment' ? 'Återbetalning av villkorat aktieägartillskott' : conditional ? 'Villkorat aktieägartillskott' : 'Ovillkorat aktieägartillskott',
-    lines,
-    category: 'owner.transfer',
-    pendingOperationId: ctx.pendingOperationId ?? null,
+  // The row comes first, so a verifikat never stands without one that names it. Its id is made here: an insert whose answer is lost can still be withdrawn.
+  const id = globalThis.crypto.randomUUID()
+  const inserted = await ctx.supabase.from('shareholder_contributions').insert({
+    id,
+    company_id: ctx.companyId,
+    party_id: partyId,
+    ...wanted,
+    decided_on: input.decided_on ?? null,
+    decided_by: input.decided_by ?? null,
+    decision_id: input.decision_id ?? null,
+    document_id: input.document_id ?? null,
+    counter_account: counter,
+    status: 'registered',
+    note: input.note?.trim() || null,
+    created_by: ctx.userId,
   })
-  const { data, error } = await ctx.supabase
-    .from('shareholder_contributions')
-    .insert({
-      company_id: ctx.companyId,
-      party_id: partyId,
-      kind,
-      repays_contribution_id: kind === 'repayment' ? input.repays_contribution_id : null,
-      promised_on: input.promised_on,
-      amount,
-      conditional,
-      decided_on: input.decided_on ?? null,
-      decided_by: input.decided_by ?? null,
-      decision_id: input.decision_id ?? null,
-      document_id: input.document_id ?? null,
-      counter_account: counter,
-      journal_entry_id: entry.id,
-      status: 'booked',
-      note: input.note?.trim() || null,
-      created_by: ctx.userId,
-    })
-    .select('id')
-    .single()
-  if (error) {
-    ctx.log.error('[bolaget] contribution booked but not recorded', new Error(error.message), { companyId: ctx.companyId, entryId: entry.id })
-    return { ok: false, code: 'CONTRIBUTION_RECORD_FAILED', partialPostedIds: { journal_entry_id: entry.id } }
+  if (inserted.error) {
+    await withdrawOwn(ctx, id)
+    throw new Error(`shareholder_contributions insert failed: ${inserted.error.message}`)
   }
+  // Two approvals racing each other both see the other's row here, and neither posts.
+  const rivals = (await sameAttempts(ctx, await loadAttempts(ctx), wanted, partyRef)).filter((a) => a.id !== id && !before.seen.has(a.id))
+  if (rivals.length > 0) {
+    await withdrawOwn(ctx, id)
+    return { ok: false, code: 'CAPITAL_STEP_IN_PROGRESS' }
+  }
+  const entry = await postStep(ctx, {
+    table: 'shareholder_contributions',
+    id,
+    entry: { entryDate: input.promised_on, description: contributionText(wanted), lines, category: 'owner.transfer' },
+    name: (draftId) =>
+      ctx.supabase
+        .from('shareholder_contributions')
+        .update({ journal_entry_id: draftId, status: 'booked' })
+        .eq('company_id', ctx.companyId)
+        .eq('id', id)
+        .eq('status', 'registered')
+        .is('journal_entry_id', null)
+        .select('id'),
+    takeBack: (draftId) => withdraw(ctx, id, draftId).select('id'),
+  })
+  if (!entry) return { ok: false, code: 'CAPITAL_STEP_IN_PROGRESS' }
   return {
     ok: true,
-    data: { shareholder_contribution_id: (data as { id: string }).id, kind, party_id: partyId, amount, journal_entry_id: entry.id },
+    data: { shareholder_contribution_id: id, kind, party_id: partyId, amount, journal_entry_id: entry.id },
     created: true,
     ...(warnings.length > 0 ? { warnings } : {}),
   }

@@ -23,10 +23,10 @@ vi.mock('@/lib/supabase/server', async (importOriginal) => ({
 import { bookDividend, cancelDividend, payDividend } from '@/lib/bolaget/capital/dividends'
 import { reverseCapitalEntry } from '@/lib/bolaget/capital/postings'
 import { whenInitialized } from '@/lib/initialized'
-import type { OperationContext } from '@/lib/operations/types'
 import { insertFiscalPeriod, seedCompany } from '@/tests/pg/fixtures'
 import { getPool } from '@/tests/pg/setup'
 import { createToolPgClient } from './client'
+import { clientDyingAfter, clientHeldAt, clientLosing, contextOf, standing, withTriggersOff } from './lost-answer'
 
 type Company = Awaited<ReturnType<typeof seedCompany>>
 
@@ -97,8 +97,6 @@ function gate() {
 describe('two approvals of the same dividend at once', () => {
   it('books it once, with every recipient', async () => {
     const company = await companyWithDecidedDividend()
-    const log = { warn() {}, error() {}, info() {}, debug() {} } as never
-    const ctx = (supabase: unknown): OperationContext => ({ supabase: supabase as never, companyId: company.companyId, userId: company.userId, log })
 
     const firstSplit = gate()
     const secondCleared = gate()
@@ -125,8 +123,8 @@ describe('two approvals of the same dividend at once', () => {
 
     // An approval that is over holds nobody back.
     const outcomes = await Promise.allSettled([
-      bookDividend(ctx(first), { dividend_id: company.dividendId }, { dryRun: false }).finally(() => { firstSplit.open(); firstClaimed.open() }),
-      bookDividend(ctx(second), { dividend_id: company.dividendId }, { dryRun: false }).finally(() => secondCleared.open()),
+      bookDividend(contextOf(company, first), { dividend_id: company.dividendId }, { dryRun: false }).finally(() => { firstSplit.open(); firstClaimed.open() }),
+      bookDividend(contextOf(company, second), { dividend_id: company.dividendId }, { dryRun: false }).finally(() => secondCleared.open()),
     ])
     const answers = outcomes.map((o) => (o.status === 'rejected' ? String(o.reason) : o.value.ok ? 'booked' : o.value.code))
     expect(answers.sort()).toEqual(['DIVIDEND_STATUS_INVALID', 'booked'])
@@ -143,33 +141,8 @@ describe('two approvals of the same dividend at once', () => {
   })
 })
 
-const silent = { warn() {}, error() {}, info() {}, debug() {} } as never
-const contextOf = (company: Company, supabase: unknown): OperationContext => ({ supabase: supabase as never, companyId: company.companyId, userId: company.userId, log: silent })
-
-/** A client that loses the answer to the first request `lost` names, once the database has carried it out. */
-function clientLosing(lost: (method: string, url: string) => boolean) {
-  let done = false
-  return createToolPgClient({
-    afterResponse: async (method, url) => {
-      if (done || !lost(method, url)) return
-      done = true
-      throw new Error('the connection was dropped')
-    },
-  })
-}
-
 /** The claim as it stands once nobody can still be working on it. */
-async function ageClaim(dividendId: string) {
-  const connection = await getPool().connect()
-  try {
-    await connection.query('BEGIN')
-    await connection.query('SET LOCAL session_replication_role = replica')
-    await connection.query(`UPDATE public.dividends SET updated_at = now() - interval '1 hour' WHERE id = $1`, [dividendId])
-    await connection.query('COMMIT')
-  } finally {
-    connection.release()
-  }
-}
+const ageClaim = (dividendId: string) => withTriggersOff(`UPDATE public.dividends SET updated_at = now() - interval '1 hour' WHERE id = $1`, [dividendId])
 
 async function dividendRow(dividendId: string) {
   const { rows } = await getPool().query<{ status: string; decision: string | null; payout: string | null }>(
@@ -181,14 +154,6 @@ async function dividendRow(dividendId: string) {
     [dividendId],
   )
   return rows[0]!
-}
-
-async function standing(company: Company, description: string): Promise<number> {
-  const { rows } = await getPool().query<{ n: number }>(
-    `SELECT count(*)::int AS n FROM public.journal_entries WHERE company_id = $1 AND description LIKE $2 AND status = 'posted'`,
-    [company.companyId, `${description}%`],
-  )
-  return rows[0]!.n
 }
 
 describe('an answer lost on the way back', () => {
@@ -243,15 +208,7 @@ describe('an answer lost on the way back', () => {
 describe('a booking that stopped halfway', () => {
   /** A booking whose process dies once its draft is named on the dividend: no later request is sent. */
   async function diesBeforePosting(company: Company & { dividendId: string }) {
-    let dead = false
-    const dying = createToolPgClient({
-      beforeRequest: async () => {
-        if (dead) throw new Error('the process is gone')
-      },
-      afterResponse: async (method, url) => {
-        if (method === 'PATCH' && url.includes('/dividends?')) dead = true
-      },
-    })
+    const dying = clientDyingAfter((method, url) => method === 'PATCH' && url.includes('/dividends?'))
     await expect(bookDividend(contextOf(company, dying), { dividend_id: company.dividendId }, { dryRun: false })).rejects.toThrow()
     expect(await dividendRow(company.dividendId)).toEqual({ status: 'booked', decision: 'draft', payout: null })
   }
@@ -282,22 +239,12 @@ describe('a booking that stopped halfway', () => {
     { where: 'before it posts', held: (_: string, url: string) => url.includes('/rpc/commit_journal_entry') },
   ])('and wakes up $where, after it was booked again, posts nothing', async ({ held }) => {
     const company = await companyWithDecidedDividend()
-    const reached = gate()
-    const released = gate()
-    let holding = true
-    const slow = createToolPgClient({
-      beforeRequest: async (method, url) => {
-        if (!holding || !held(method, url)) return
-        holding = false
-        reached.open()
-        await released.opened
-      },
-    })
-    const stalled = bookDividend(contextOf(company, slow), { dividend_id: company.dividendId }, { dryRun: false }).then((o) => (o.ok ? 'booked' : o.code), () => 'threw')
-    await reached.opened
+    const slow = clientHeldAt(held)
+    const stalled = bookDividend(contextOf(company, slow.client), { dividend_id: company.dividendId }, { dryRun: false }).then((o) => (o.ok ? 'booked' : o.code), () => 'threw')
+    await slow.reached
     await ageClaim(company.dividendId)
     const again = await bookDividend(contextOf(company, createToolPgClient()), { dividend_id: company.dividendId }, { dryRun: false })
-    released.open()
+    slow.release()
     expect(await stalled).not.toBe('booked')
     expect(again).toMatchObject({ ok: true })
     expect(await dividendRow(company.dividendId)).toEqual({ status: 'booked', decision: 'posted', payout: null })
@@ -326,12 +273,7 @@ describe('a booking that stopped halfway', () => {
     const booked = await bookDividend(whole, { dividend_id: company.dividendId }, { dryRun: false })
     if (!booked.ok || booked.dryRun) throw new Error('not booked')
     // As the code before this one could leave it: posted, and the name never written.
-    const connection = await getPool().connect()
-    await connection.query('BEGIN')
-    await connection.query('SET LOCAL session_replication_role = replica')
-    await connection.query(`UPDATE public.dividends SET status = $2, decision_entry_id = NULL, updated_at = now() - interval '1 hour' WHERE id = $1`, [company.dividendId, left])
-    await connection.query('COMMIT')
-    connection.release()
+    await withTriggersOff(`UPDATE public.dividends SET status = $2, decision_entry_id = NULL, updated_at = now() - interval '1 hour' WHERE id = $1`, [company.dividendId, left])
     for (const dryRun of [true, false]) {
       expect(await bookDividend(whole, { dividend_id: company.dividendId }, { dryRun })).toMatchObject({ ok: false, code: 'DIVIDEND_VOUCHER_UNLINKED' })
       expect(await cancelDividend(whole, { dividend_id: company.dividendId }, { dryRun })).toMatchObject({ ok: false, code: 'DIVIDEND_VOUCHER_UNLINKED' })
