@@ -51,7 +51,7 @@ import type { OperationContext, OperationOutcome, OperationWarning } from '@/lib
 import { checkPartyRef, ensureRegisterParty, loadRegisterParties, loadRegisterPeople, matchRegisterPerson, PartyRefError, type PartyRef } from '../people'
 import { loadShareRegisterData } from '../share-register'
 import { HOLDING_KINDS, type RegisterParty } from '../types'
-import { splitDividend, type DistributionRow } from './dividend-math'
+import { paidByRoundedTransfers, splitDividend, type DistributionRow } from './dividend-math'
 import { checkFreeEquity, type FreeEquityCheck } from './free-equity'
 import { isForeignHolder, kupongskattMessageSv } from './foreign-holders'
 import { dividendDecisionLines, dividendPayoutLines, isAlreadyReversed, postCapitalEntry, reverseCapitalEntry } from './postings'
@@ -694,7 +694,7 @@ export interface PayDividendInput {
   journal_entry_id?: string | null
   /**
    * Book a new payout although posted verifikat not linked to any dividend
-   * already pay it on 2898, one or several adding up to its amount
+   * already pay it on 2898, one or several adding up to its amount, rounded or not
    * (dividendPayoutCandidates).
    * Without it such a payout is refused: the bank feed booked it already.
    */
@@ -1028,14 +1028,29 @@ async function ledgerPayoutEntry(supabase: SupabaseClient, companyId: string, en
  * amount is offered also when the matching gives it to another dividend: two
  * of the same amount cannot be told apart, and the person can. So is one
  * undone line for line when the undo fits another payout as well.
+ *
+ * When none of them pays it to the öre, those that do but for their rounding
+ * are offered (roundedPayoutsPaying), of the payouts the matching gives no
+ * other dividend, and as there those before the next decision first, booked
+ * or only in the register: later ones may be the next dividend's. That is a guess, for the person to settle
+ * here: KU31 and K10 never pass over a payout for it.
  */
 export async function dividendPayoutCandidates(supabase: SupabaseClient, companyId: string, dividend: Pick<DividendRow, 'id' | 'decided_on' | 'total_amount'>): Promise<LedgerPayout[]> {
   const today = todayIsoStockholm()
   const [{ unlinked, annulled, undone }, dividends] = await Promise.all([ledgerDividendPayouts(supabase, companyId, dividend.decided_on, today), loadDividends(supabase, companyId)])
-  const { paying } = await matchLedgerPayouts(supabase, companyId, dividend.decided_on, today, dividends)
-  const own = new Set(paying.filter((m) => m.dividend.id === dividend.id).flatMap((m) => m.payouts.map((p) => p.journal_entry_id)))
+  const { paying, left } = await matchLedgerPayouts(supabase, companyId, dividend.decided_on, today, dividends)
+  const own = paying.filter((m) => m.dividend.id === dividend.id).flatMap((m) => m.payouts)
+  const ownIds = new Set(own.map((p) => p.journal_entry_id))
   const whole = (p: LedgerPayout) => p.amount === roundOre(dividend.total_amount)
-  return [...unlinked.filter((p) => own.has(p.journal_entry_id) || whole(p)), ...annulled.filter((p) => whole(p) && undone.get(p.journal_entry_id)!.length > 0)].sort(inBookedOrder)
+  const toTheOre = [...unlinked.filter((p) => ownIds.has(p.journal_entry_id) || whole(p)), ...annulled.filter((p) => whole(p) && undone.get(p.journal_entry_id)!.length > 0)]
+  if (toTheOre.length > 0) return toTheOre.sort(inBookedOrder)
+  const standing = left.filter((p) => p.entry_date >= dividend.decided_on && p.account === DIVIDEND_LIABILITY_ACCOUNT).sort(inBookedOrder)
+  if (standing.length === 0) return []
+  const total = roundOre(dividend.total_amount)
+  const decisionDays = [...(await liabilityCreditDays(supabase, companyId, dividend.decided_on, today, undone)), ...dividends.filter((d) => d.status !== 'cancelled').map((d) => d.decided_on)]
+  const next = decisionDays.filter((day) => day > dividend.decided_on).sort()[0]
+  const beforeNext = next === undefined ? [] : roundedPayoutsPaying(standing.filter((p) => p.entry_date < next), total)
+  return beforeNext.length > 0 ? beforeNext : roundedPayoutsPaying(standing, total)
 }
 
 /**
@@ -1117,11 +1132,15 @@ export async function payDividend(ctx: OperationContext, input: PayDividendInput
   if (input.book_new !== true) {
     const candidates = await dividendPayoutCandidates(ctx.supabase, ctx.companyId, dividend)
     if (candidates.length > 0) {
+      const vouchers = candidates.map((c) => `${c.voucher} (${c.entry_date})`).join(', ')
+      const one = candidates.length === 1
       return {
         ok: false,
         code: 'DIVIDEND_PAYOUT_ALREADY_BOOKED',
         details: { candidates: candidates.map((c) => ({ journal_entry_id: c.journal_entry_id, voucher: c.voucher, entry_date: c.entry_date, amount: c.amount })) },
-        messageSv: `Utbetalningen finns redan bokförd i ${candidates.map((c) => `${c.voucher} (${c.entry_date})`).join(', ')}. Koppla ${candidates.length === 1 ? 'det verifikatet' : 'ett av dem'} i stället för att bokföra en ny utbetalning.${candidates.length === 1 ? '' : ' Betalar de utdelningen tillsammans räcker det med ett.'}`,
+        messageSv: paidByRoundedTransfers(candidates, dividend.total_amount)
+          ? `Utbetalningen ser ut att redan vara bokförd, avrundad, i ${vouchers}. Kontrollera om ${one ? 'verifikatet' : 'de'} betalar den här utdelningen och koppla ${one ? 'det i så fall' : 'i så fall ett av dem'} i stället för att bokföra en ny utbetalning.${one ? '' : ' Så länge beloppen inte stämmer på öret kan de andra ändå spärra KU31 och K10. Ange inga mottagare för dem om de betalar den här utdelningen, annars räknas den två gånger.'}`
+          : `Utbetalningen finns redan bokförd i ${vouchers}. Koppla ${one ? 'det verifikatet' : 'ett av dem'} i stället för att bokföra en ny utbetalning.${one ? '' : ' Betalar de utdelningen tillsammans räcker det med ett.'}`,
       }
     }
   }
@@ -1463,6 +1482,37 @@ function payoutsPaying(candidates: readonly LedgerPayout[], amount: number): Set
     return null
   }
   return new Set((search(0, amount) ?? []).map((p) => p.journal_entry_id))
+}
+
+/**
+ * Of these payouts (in date order), the ones that pay `amount` but for their
+ * rounding: together less than a krona from it for each of them, as when every
+ * holder is sent whole kronor (100 000 kr to three is 99 999 kr sent) or the
+ * öre are dropped. The closest set, of one or several; past what is searched
+ * (MAX_PAYOUTS_SEARCHED), one of them or all together.
+ */
+function roundedPayoutsPaying(candidates: readonly LedgerPayout[], amount: number): LedgerPayout[] {
+  let closest: LedgerPayout[] = []
+  let apart = Infinity
+  const consider = (payouts: LedgerPayout[], rest: number) => {
+    const off = Math.abs(rest)
+    if (off < payouts.length && off < apart) [closest, apart] = [payouts, off]
+  }
+  if (candidates.length > MAX_PAYOUTS_SEARCHED) {
+    for (const p of candidates) consider([p], roundOre(amount - p.amount))
+    consider([...candidates], roundOre(amount - sumOre(candidates.map((p) => p.amount))))
+    return closest
+  }
+  const search = (from: number, rest: number, chosen: LedgerPayout[]) => {
+    for (let i = from; i < candidates.length; i++) {
+      const payouts = [...chosen, candidates[i]!]
+      const left = roundOre(rest - candidates[i]!.amount)
+      consider(payouts, left)
+      search(i + 1, left, payouts)
+    }
+  }
+  search(0, amount, [])
+  return closest
 }
 
 /** A dividend in the register as the matching of payouts reads it. */

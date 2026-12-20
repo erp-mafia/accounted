@@ -28,6 +28,7 @@ import type { CapitalView } from '@/lib/bolaget/capital/view'
 import type { Ku31Status } from '@/lib/bolaget/capital/ku31'
 import type { LedgerPayout, LedgerPayoutAwaiting } from '@/lib/bolaget/capital/dividends'
 import { todayIsoStockholm } from '@/lib/dates/iso'
+import { paidByRoundedTransfers } from '@/lib/bolaget/capital/dividend-math'
 import { incomeYearToFile, ku31YearAlreadyDue, ledgerPaymentDay } from '@/lib/bolaget/capital/filing-year'
 import { filingGapList, filingGaps, KU31_GAP_KEYS } from './filing-gaps'
 import { KuWithdrawals } from './KuWithdrawals'
@@ -268,6 +269,12 @@ export function CapitalEvents() {
   }
 
   const linking = action?.kind === 'pay' && Boolean(action.form.payout) && action.form.payout !== NEW_PAYOUT
+
+  /** What the step says of the payouts it offers: the ones that pay the dividend, or a guess from rounded amounts. */
+  function payExistingText(payouts: LedgerPayout[], total: number): string {
+    if (!paidByRoundedTransfers(payouts, total)) return t('pay_existing')
+    return payouts.length > 1 ? t('pay_existing_rounded_several') : t('pay_existing_rounded')
+  }
 
   async function submitAction(dryRun: boolean) {
     if (!action) return
@@ -1099,7 +1106,7 @@ export function CapitalEvents() {
                 <div className="grid gap-4 sm:grid-cols-2">
                   {(action.payouts ?? []).length > 0 && (
                     <div className="space-y-1 sm:col-span-2">
-                      <p className="text-[13px] text-muted-foreground">{t('pay_existing')}</p>
+                      <p className="text-[13px] text-muted-foreground">{payExistingText(action.payouts ?? [], action.dividend.total_amount)}</p>
                       <Label htmlFor="cap-pay-payout">{t('field_payout_entry')}</Label>
                       <SettingsSelect
                         id="cap-pay-payout"

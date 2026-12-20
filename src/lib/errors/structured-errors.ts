@@ -17121,7 +17121,7 @@ const BOLAGET_CAPITAL: Record<string, StructuredErrorEntry> = {
   DIVIDEND_PAYOUT_ALREADY_BOOKED: {
     httpStatus: 409,
     message_sv: 'Utbetalningen av utdelningen finns redan bokförd från banken. Koppla det verifikatet i stället för att bokföra en ny utbetalning.',
-    message_en: 'The dividend payout is already booked from the bank. Link that voucher instead of booking a new payout.',
+    message_en: 'The dividend payout seems to be booked already from the bank. Check the voucher and link it instead of booking a new payout.',
     thrown_message_sv: true,
   },
   DIVIDEND_ENTRY_TAKEN: {
