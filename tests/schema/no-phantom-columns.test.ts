@@ -407,7 +407,13 @@ const KNOWN_STALE_ON_CONFLICT: Record<string, string> = {}
 // built per search, one between-range per converted amount
 // (paymentRowFilters); the only column it names, amount, is a literal in the
 // kronor branch's .in() beside it, which the scanner reads.
-const UNRESOLVED_CEILING = 479
+// 480 (2026-12-21): +1 for the payments the bank refused that the mail tells
+// about (lib/payments/orders/outcome-notify.ts): its .or() is
+// BANK_REFUSED_ORDER_FILTER, imported from failed-payments.ts beside
+// bankRefusedStatus so the read and the rule are one definition. Its three
+// columns (status, cancelled_by, provider_error_code) are literals in the
+// select of the same query, which the scanner does read.
+const UNRESOLVED_CEILING = 480
 
 /**
  * Floor on statically resolved column references. Guards the guard: if a change

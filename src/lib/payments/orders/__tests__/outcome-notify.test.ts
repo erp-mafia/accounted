@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { createTableMockSupabase } from '@/tests/helpers'
+import { createRowsMockSupabase, createTableMockSupabase, type TableMockResolver } from '@/tests/helpers'
 import type { Logger } from '@/lib/logger'
 import type { SendEmailOptions, SendEmailResult } from '@/lib/email/service'
 
@@ -13,6 +13,7 @@ vi.mock('@/lib/email/brand-sender', () => ({
 }))
 
 import { notifyFailedPayments } from '../outcome-notify'
+import { BANK_REFUSED_ORDER_FILTER } from '../failed-payments'
 
 const COMPANY = 'company-1'
 const NOW = new Date('2026-10-20T10:50:00Z')
@@ -30,6 +31,8 @@ function ended(id: string, overrides: Record<string, unknown> = {}) {
     submitted_by: CREATOR,
     batch_id: 'batch-1',
     status: 'rejected',
+    cancelled_by: null,
+    provider_payment_id: `op-${id}`,
     purpose: 'supplier_invoice',
     supplier_invoice_id: `inv-${id}`,
     amount: 12500,
@@ -73,6 +76,16 @@ function claimStore(initial: Claim[] = [], insertError: { code: string; message:
     return { data: rows.filter(scoped).map(({ user_id, reference_id }) => ({ user_id, reference_id })) }
   }
   return { rows, resolver }
+}
+
+/** payment_orders answering from rows, as the database filters them (createRowsMockSupabase): what the read asks for is what it gets. */
+function filteredOrders(orders: Array<Record<string, unknown>>): TableMockResolver {
+  const rows = createRowsMockSupabase({ payment_orders: orders })
+  return (calls) => {
+    let chain = rows.supabase.from('payment_orders') as unknown as Record<string, (...args: unknown[]) => unknown>
+    for (const { method, args } of calls) chain = chain[method]!(...args) as typeof chain
+    return new Promise((resolve, reject) => (chain as unknown as PromiseLike<{ data: unknown; error: unknown }>).then(resolve, reject))
+  }
 }
 
 function database(options: {
@@ -247,13 +260,83 @@ describe('notifyFailedPayments', () => {
     expect(sendEmail).not.toHaveBeenCalled()
   })
 
+  it('mails the people behind a payment the bank refused in a signing and closed as cancelled, with its reason', async () => {
+    const { db } = database({ orders: [] })
+    db.setTable('payment_orders', filteredOrders([ended('o1', { status: 'cancelled', cancelled_by: null, provider_error_code: 'FORMAT_ERROR' })]))
+
+    const result = await run(db)
+
+    expect(recipients()).toEqual([`${CREATOR}@example.se`, `${SIGNER}@example.se`])
+    expect(result).toMatchObject({ considered: 1, mailed: 2 })
+    const [options] = sendEmail.mock.calls[0]!
+    expect(options.subject).toBe('Betalningen till Derome Bygg AB gick inte igenom')
+    expect(options.text).toContain('Banken godtog inte uppgifterna i betalningen.')
+  })
+
+  it('tells about only the refused payment of a basket the bank closed for it, in one mail per person', async () => {
+    const { db } = database({ orders: [] })
+    const others = Array.from({ length: 12 }, (_, i) =>
+      ended(`o${i + 2}`, { status: 'cancelled', cancelled_by: null, payee_name: `Leverantör ${i + 2} AB`, provider_error_code: i % 3 === 0 ? 'PAYMENT_FAILED' : i % 3 === 1 ? 'BASKET_PAYMENTS_PARTIALLY_REJECTED' : null }),
+    )
+    db.setTable(
+      'payment_orders',
+      filteredOrders([
+        ended('o1', { status: 'cancelled', cancelled_by: null, provider_error_code: 'FORMAT_ERROR' }),
+        ...others,
+        // A person cancelled it: no refusal by the bank, whatever code it held.
+        ended('o20', { status: 'cancelled', cancelled_by: APPROVER, payee_name: 'Ahlsell AB', provider_error_code: 'FUNDS_NOT_AVAILABLE' }),
+        // Ended with how a BankID ended: no refusal of the payment.
+        ended('o21', { status: 'cancelled', cancelled_by: null, payee_name: 'Beijer AB', provider_error_code: 'SIGNING_SESSION_EXPIRED' }),
+        // Back to approved with nothing at the bank, then cancelled when its invoice closed: an older reason is no refusal.
+        ended('o22', { status: 'cancelled', cancelled_by: null, provider_payment_id: null, payee_name: 'Dahl AB', provider_error_code: 'FORMAT_ERROR' }),
+      ]),
+    )
+
+    await run(db)
+
+    expect(recipients()).toEqual([`${CREATOR}@example.se`, `${SIGNER}@example.se`])
+    for (const [options] of sendEmail.mock.calls) {
+      expect(options.subject).toBe('Betalningen till Derome Bygg AB gick inte igenom')
+      expect(options.text).not.toContain('Leverantör')
+      expect(options.text).not.toContain('Ahlsell')
+      expect(options.text).not.toContain('Beijer')
+      expect(options.text).not.toContain('Dahl')
+    }
+  })
+
+  it('leaves out the person on screen when the bank closed the refused payment, and tells the others', async () => {
+    const { db } = database({ orders: [], actor: { o1: SIGNER } })
+    db.setTable('payment_orders', filteredOrders([ended('o1', { status: 'cancelled', provider_error_code: 'FORMAT_ERROR', approved_by: APPROVER })]))
+
+    await run(db)
+
+    expect(recipients()).toEqual([`${APPROVER}@example.se`, `${CREATOR}@example.se`])
+    expect(db.findCall('payment_order_events', 'in')).toEqual(['payment_order_id', ['o1']])
+    expect(db.findCalls('payment_order_events', 'in')[1]).toEqual(['to_status', ['rejected', 'failed', 'cancelled']])
+  })
+
+  it('tells about a salary payment the bank refused in a signing, with the bank\'s reason', async () => {
+    const { db } = database({ orders: [] })
+    db.setTable(
+      'payment_orders',
+      filteredOrders([ended('o1', { purpose: 'salary', supplier_invoice_id: null, payee_name: 'Anställd Ett', status: 'cancelled', provider_error_code: 'CREDITOR_ACCOUNT_INVALID' })]),
+    )
+
+    await run(db)
+
+    expect(recipients()).toEqual([`${CREATOR}@example.se`, `${SIGNER}@example.se`])
+    const [options] = sendEmail.mock.calls[0]!
+    expect(options.subject).toBe('Betalningen till Anställd Ett gick inte igenom')
+    expect(options.text).toContain('ogiltigt mottagarkonto')
+  })
+
   it('reads only payments that ended within the window', async () => {
     const { db } = database({ orders: [] })
 
     const result = await run(db)
 
     expect(result.considered).toBe(0)
-    expect(db.findCall('payment_orders', 'in')).toEqual(['status', ['rejected', 'failed']])
+    expect(db.findCall('payment_orders', 'or')).toEqual([BANK_REFUSED_ORDER_FILTER])
     expect(db.findCall('payment_orders', 'gte')).toEqual(['provider_status_at', '2026-10-19T10:50:00.000Z'])
     expect(db.tables()).toEqual(['payment_orders'])
   })

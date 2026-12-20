@@ -1,8 +1,10 @@
 /**
  * Bank payments the bank did not carry out: rejected (it refused the
- * payment, often days after the signing) or failed (it refused the
- * instruction, or the payment failed there). Both are final; nothing at the
- * bank pays them any more.
+ * payment, often days after the signing), failed (it refused the
+ * instruction, or the payment failed there), or cancelled for a reason about
+ * the payment (it refused one payment of a signing and closed it with the
+ * others, bankRefusedStatus). All are final; nothing at the bank pays them
+ * any more.
  *
  * Open Payments has no payment webhooks. A final status arrives by polling:
  * while a person watches the signing (the signing poll, the follow-up after
@@ -18,9 +20,45 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { PaymentFailedDue } from '@/lib/worklist/types'
 import { PAYABLE_SUPPLIER_INVOICE_STATUSES } from '../batch-eligibility'
+import { PAYMENT_REFUSAL_CODES } from './failed-payment-reason'
 import type { PaymentOrderStatus } from './status'
 
 export const FAILED_PAYMENT_ORDER_STATUSES = ['rejected', 'failed'] as const satisfies readonly PaymentOrderStatus[]
+
+/**
+ * Whether the bank refused an order's payment, and as what it is told:
+ * rejected or failed as stored, or 'rejected' for a cancelled order that
+ * holds the bank's reason about the payment (PAYMENT_REFUSAL_CODES) and still
+ * names the payment the bank closed (provider_payment_id): the bank refused it
+ * in a signing and closed it (endFailedSigning, then applyProviderState). A
+ * cancel a person made (cancelled_by) is none. Nor is an order cancelled after
+ * it went back to approved, which the bank held nothing for (an older reason
+ * may stay on it, release_payment_order). Nor is a code that only says how a
+ * signing ended, which the other payments of that signing hold: so a basket
+ * closed for one payment tells about that one alone. Null when the bank did
+ * not refuse it.
+ */
+export function bankRefusedStatus(order: {
+  status: string
+  cancelled_by: string | null
+  provider_payment_id: string | null
+  provider_error_code: string | null
+}): (typeof FAILED_PAYMENT_ORDER_STATUSES)[number] | null {
+  if (order.status === 'rejected' || order.status === 'failed') return order.status
+  const refused =
+    order.status === 'cancelled' &&
+    !order.cancelled_by &&
+    Boolean(order.provider_payment_id) &&
+    order.provider_error_code !== null &&
+    PAYMENT_REFUSAL_CODES.includes(order.provider_error_code)
+  return refused ? 'rejected' : null
+}
+
+/** bankRefusedStatus as a PostgREST .or() filter on payment_orders: the read that finds them. */
+export const BANK_REFUSED_ORDER_FILTER = `status.in.(${FAILED_PAYMENT_ORDER_STATUSES.join(',')}),and(status.eq.cancelled,cancelled_by.is.null,provider_payment_id.not.is.null,provider_error_code.in.(${PAYMENT_REFUSAL_CODES.join(',')}))`
+
+/** The statuses an order the bank refused ends in (bankRefusedStatus): where to look for the move that ended it. */
+export const BANK_REFUSED_END_STATUSES = [...FAILED_PAYMENT_ORDER_STATUSES, 'cancelled'] as const satisfies readonly PaymentOrderStatus[]
 
 /**
  * How many failed orders one read considers, newest first. Ids travel in the
@@ -33,7 +71,9 @@ const SCAN_CAP = 100
 interface FailedOrderRow {
   id: string
   supplier_invoice_id: string
-  status: (typeof FAILED_PAYMENT_ORDER_STATUSES)[number]
+  status: string
+  cancelled_by: string | null
+  provider_payment_id: string | null
   amount: number | string
   currency: string
   payee_name: string
@@ -43,12 +83,12 @@ interface FailedOrderRow {
 }
 
 /**
- * Supplier invoices whose newest bank payment the bank rejected or that
- * failed, and that still need paying (lib/worklist payment_failed), most
+ * Supplier invoices whose newest bank payment the bank refused
+ * (bankRefusedStatus), and that still need paying (lib/worklist payment_failed), most
  * pressing due date first.
  *
- * An invoice counts while its newest payment order (by created_at) ended
- * rejected or failed and the invoice is still payable
+ * An invoice counts while its newest payment order (by created_at) is one the
+ * bank refused and the invoice is still payable
  * (PAYABLE_SUPPLIER_INVOICE_STATUSES, the betalfil's own rule). It leaves when a
  * person makes a new payment of it (any newer order, a cancelled one too: a
  * person acted), or when the invoice is paid, credited or settled any other
@@ -62,10 +102,10 @@ interface FailedOrderRow {
 export async function listInvoicesAfterFailedPayment(supabase: SupabaseClient, companyId: string): Promise<PaymentFailedDue[]> {
   const { data: failedData, error: failedError } = await supabase
     .from('payment_orders')
-    .select('id, supplier_invoice_id, status, amount, currency, payee_name, provider_error_code, provider_status_at, created_at')
+    .select('id, supplier_invoice_id, status, cancelled_by, provider_payment_id, amount, currency, payee_name, provider_error_code, provider_status_at, created_at')
     .eq('company_id', companyId)
     .eq('purpose', 'supplier_invoice')
-    .in('status', [...FAILED_PAYMENT_ORDER_STATUSES])
+    .or(BANK_REFUSED_ORDER_FILTER)
     .not('supplier_invoice_id', 'is', null)
     .order('created_at', { ascending: false })
     .limit(SCAN_CAP)
@@ -73,6 +113,7 @@ export async function listInvoicesAfterFailedPayment(supabase: SupabaseClient, c
   // The newest failed order of each invoice; older ones are history.
   const latestFailed = new Map<string, FailedOrderRow>()
   for (const row of (failedData ?? []) as FailedOrderRow[]) {
+    if (!bankRefusedStatus(row)) continue
     if (!latestFailed.has(row.supplier_invoice_id)) latestFailed.set(row.supplier_invoice_id, row)
   }
   if (latestFailed.size === 0) return []
@@ -116,7 +157,7 @@ export async function listInvoicesAfterFailedPayment(supabase: SupabaseClient, c
       due_date: invoice.due_date,
       amount: Number(failed.amount),
       currency: failed.currency,
-      status: failed.status,
+      status: bankRefusedStatus(failed)!,
       reason_code: failed.provider_error_code,
       ended_at: failed.provider_status_at,
     })

@@ -1028,6 +1028,11 @@ export function createRowsMockSupabase(
     if (op === 'gt') return String(cell) > value
     if (op === 'gte') return String(cell) >= value
     if (op === 'is') return value === 'null' ? (cell ?? null) === null : String(cell) === value
+    // in.(a,b): IN, which a NULL fails.
+    const inList = op === 'in' ? /^\((.*)\)$/.exec(value) : null
+    if (inList) return (cell ?? null) !== null && inList[1].split(',').includes(String(cell))
+    // not.is.null: IS NOT NULL.
+    if (op === 'not' && value === 'is.null') return (cell ?? null) !== null
     // not.in.(a,b): NOT IN, which a NULL fails, as in SQL.
     const notIn = op === 'not' ? /^in\.\((.*)\)$/.exec(value) : null
     if (notIn) return (cell ?? null) !== null && !notIn[1].split(',').includes(String(cell))
