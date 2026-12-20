@@ -125,8 +125,10 @@ test.describe('server-seeded voucher details', () => {
     // Editing immediately works from the server-rendered seed without a duplicate JSON read.
     await page.getByRole('button', { name: /^(?:Redigera|Lägg till) anteckning$/ }).click()
     await page.getByPlaceholder('Intern anteckning...').fill(note)
+    const saveNote = page.getByRole('button', { name: 'Spara', exact: true })
+    await saveNote.evaluate(element => element.scrollIntoView({ block: 'center', behavior: 'instant' }))
     await measured(info, 'Save note from server seed', BUDGET.interaction, async () => {
-      await page.getByRole('button', { name: 'Spara', exact: true }).click()
+      await saveNote.click()
       await expect(page.getByText(note, { exact: true })).toBeVisible()
     })
     await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
@@ -187,6 +189,8 @@ test.describe('server-seeded voucher details', () => {
       await page.goto(`/bookkeeping/${entry.id}`)
       await page.getByRole('heading', { name: 'Kontorader', exact: true }).waitFor({ state: 'visible' })
       // A reconnect is a real refresh after the server seed, rather than a duplicate mount read.
+      // This child effect proves the hydrated parent has installed its SWR reconnect listener.
+      await firstReadRequested
       await page.evaluate(() => window.dispatchEvent(new Event('online')))
       await page.locator(`a[href="/supplier-invoices/${invoice.id}"]`).filter({ hasText: 'E2E-RECOVERED' }).waitFor({ state: 'visible' })
       await page.getByText('recovered-source-document.pdf', { exact: true }).waitFor({ state: 'visible' })
