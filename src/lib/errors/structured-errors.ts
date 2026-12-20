@@ -16286,6 +16286,18 @@ const PAYMENT_ORDERS: Record<string, StructuredErrorEntry> = {
     message_sv: 'Banken bekräftade inte makuleringen. Kontrollera betalningen i internetbanken.',
     message_en: 'The bank did not confirm the cancellation. Check the payment in the online bank.',
   },
+  // The bank answers "not found" to the cancel, and no read shows the payment
+  // (cancelPaymentOrder in lib/payments/orders/lifecycle.ts): no proof that it
+  // is not paid, so the order is kept.
+  PAYMENT_CANCEL_NOT_FOUND_AT_BANK: {
+    httpStatus: 409,
+    message_sv: 'Banken svarar att den inte hittar betalningen. Det visar inte att den är stoppad: har den signerats kan den redan vara betald eller betalas senare. Därför ligger den kvar här. Gör ingen ny betalning förrän du har kontrollerat i internetbanken att den inte finns bland kommande eller genomförda betalningar, och försök makulera igen senare.',
+    message_en: 'The bank answers that it cannot find the payment. That does not show that it is stopped: if it was signed, it may already be paid or be paid later. So it stays here. Do not make a new payment until you have checked in the online bank that it is not among the upcoming or completed payments, and try the cancellation again later.',
+    remediation: {
+      description:
+        'The order is unchanged and still counts as a payment in progress. "Not found" (details.provider_code PAYMENT_NOT_FOUND) is no confirmation of a cancel: a bank has answered it about payments of a finished BankID signing. Never prepare a replacement on this answer. Call the cancel again later, with a new Idempotency-Key (the same key answers this refusal again without asking the bank); a person checks upcoming and completed payments in the online bank meanwhile.',
+    },
+  },
   PAYMENT_ORDER_AT_BANK: {
     httpStatus: 409,
     message_sv: 'Banken har betalningen. Makulera den i stället, så att banken bekräftar makuleringen.',

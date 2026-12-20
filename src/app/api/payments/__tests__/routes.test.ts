@@ -672,6 +672,28 @@ describe('cancelling an order the bank may hold', () => {
     })
   })
 
+  it('answers 409, not a 502, and keeps the order when the bank does not find the payment', async () => {
+    const gone = new PaymentProviderError('gone', 'PAYMENT_NOT_FOUND', false, 404)
+    registerPaymentInitiationProvider({
+      id: 'open_payments',
+      isAvailableFor: () => true,
+      cancelPayment: vi.fn().mockRejectedValue(gone),
+      getPaymentState: vi.fn().mockRejectedValue(gone),
+    } as unknown as PaymentInitiationProvider)
+    enqueue({ data: [atBank()] })
+    enqueue({ data: { org_number: '5566778899' } })
+
+    const { status, body } = await parseJsonResponse<{ error: { code: string; message: string; message_en: string } }>(
+      await cancelOrder(post(`/api/payments/orders/${ORDER}/cancel`, {}), params(ORDER)),
+    )
+
+    expect(status).toBe(409)
+    expect(body.error.code).toBe('PAYMENT_CANCEL_NOT_FOUND_AT_BANK')
+    expect(body.error.message).toContain('ingen ny betalning')
+    expect(body.error.message_en).toContain('Do not make a new payment')
+    expect(findCall('payment_orders', 'update')).toBeUndefined()
+  })
+
   it('cancels it once the bank confirms', async () => {
     const cancelPayment = vi.fn().mockResolvedValue({ outcome: 'cancelled', providerStatus: 'CANC' })
     registerPaymentInitiationProvider({ id: 'open_payments', isAvailableFor: () => true, cancelPayment } as unknown as PaymentInitiationProvider)

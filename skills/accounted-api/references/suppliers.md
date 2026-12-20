@@ -805,6 +805,7 @@ Before the bank has the payment (draft, approved) the order is cancelled in Acco
 - PAYMENT_CANCEL_UNSIGNED_REFUSED: the bank holds the payment unsigned and refused the cancel; nothing is paid unless someone signs it. Retry in 30 minutes; with details.releasable true a person releases it in Accounted (Betalningar).
 - PAYMENT_CANCEL_PENDING_UNSIGNED: the bank has not confirmed the cancel of a payment it reports unsigned; nothing is paid unless someone signs it. The status sync (every 15 minutes) applies the bank's cancel; read the order again after it, and cancel again if it is still open. Do not prepare a new payment of the invoice meanwhile.
 - PAYMENT_CANCEL_NOT_CONFIRMED: the bank did not confirm; check the payment in the online bank. The order is unchanged.
+- PAYMENT_CANCEL_NOT_FOUND_AT_BANK: the bank does not find the payment, which does not show that it is stopped: a signed one may already be paid or be paid later. The order is unchanged. Do not prepare a new payment; a person checks upcoming and completed payments in the online bank, and the cancel is called again later with a new Idempotency-Key.
 - PAYMENT_CANCEL_CONFIRMATION_REQUIRED: the bank may hold the payment but its answer was lost; a person resolves the order in Accounted.
 - PAYMENT_ORDER_CREATE_IN_PROGRESS: the payment is on its way to the bank right now; wait a few minutes.
 

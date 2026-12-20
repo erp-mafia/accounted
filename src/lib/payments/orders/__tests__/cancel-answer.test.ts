@@ -379,6 +379,51 @@ describe('a cancel the bank refuses with an error', () => {
   })
 })
 
+describe('a cancel of a payment the bank says it does not find', () => {
+  const NOT_FOUND = new PaymentProviderError('unknown payment', 'PAYMENT_NOT_FOUND', false, 404)
+  const ask = (order: PaymentOrderRow, signing: string | null, state: ProviderPaymentState | Error, releaseUnsigned = false) => {
+    const getPaymentState = state instanceof Error ? vi.fn().mockRejectedValue(state) : vi.fn().mockResolvedValue(state)
+    registerPaymentInitiationProvider(fakeProvider({ cancelPayment: vi.fn().mockRejectedValue(NOT_FOUND), getPaymentState }))
+    db.setTable('payment_orders', { data: [order] })
+    if (signing) db.setTable('payment_order_batches', { data: { status: signing, signing_started_at: minutesAgo(240), signed_at: signing === 'signed' ? minutesAgo(239) : null } })
+    return cancelPaymentOrder(ctx, { orderId: order.id, releaseUnsigned })
+  }
+
+  // The bank has answered "not found", to the cancel and to the read, about payments of a
+  // signing whose BankID had finished, and RCVD about another payment of the same signing.
+  it.each([
+    ['whose BankID finished', waitingOrder('o1', 1, { status: 'awaiting_signature' }), 'signed', false],
+    ['whose BankID finished, asked to release it', waitingOrder('o1', 1, { status: 'awaiting_signature' }), 'signed', true],
+    ['nobody signed here, asked to release it', waitingOrder('o1', 1, { status: 'submitted' }), 'created', true],
+    ['that waits for a second signatory', waitingOrder('o1', 1, { status: 'awaiting_second_signer', signed_at: minutesAgo(239) }), 'signed', false],
+    ['the bank accepted', waitingOrder('o1', 1, { status: 'accepted', signed_at: minutesAgo(239) }), 'signed', false],
+  ])('keeps the order of one %s: not found is no proof that it is not paid', async (_name, order, signing, releaseUnsigned) => {
+    const outcome = await ask(order, signing, NOT_FOUND, releaseUnsigned)
+
+    expect(outcome).toEqual({
+      ok: false,
+      code: 'PAYMENT_CANCEL_NOT_FOUND_AT_BANK',
+      details: { payment_order_id: 'o1', provider_status: null, provider_code: 'PAYMENT_NOT_FOUND' },
+    })
+    expect(db.findCall('payment_orders', 'update')).toBeUndefined()
+  })
+
+  it('says the same when the read after it fails for another reason', async () => {
+    const outcome = await ask(waitingOrder('o1', 1, { status: 'accepted', signed_at: minutesAgo(239) }), 'signed', new PaymentProviderError('down', 'SERVICE_UNAVAILABLE', true, 503))
+
+    expect(outcome).toMatchObject({ ok: false, code: 'PAYMENT_CANCEL_NOT_FOUND_AT_BANK' })
+    expect(db.findCall('payment_orders', 'update')).toBeUndefined()
+  })
+
+  it('answers as before when the read does find the payment, signed', async () => {
+    const order = waitingOrder('o1', 1, { status: 'accepted', signed_at: minutesAgo(239) })
+    const outcome = await ask(order, 'signed', { providerStatus: 'ACSP', status: 'accepted', messages: [] })
+
+    expect(outcome).toMatchObject({ ok: false, code: 'PAYMENT_CANCEL_NOT_CONFIRMED', details: { provider_status: 'ACSP' } })
+    expect(db.findCall('payment_orders', 'update')).toBeUndefined()
+  })
+})
+
 // A bank that wants the cancel of a payment nobody signed signed first
 // answers needs_authorisation (Swedbank: ACTC with a link to authorise the
 // cancel). That signing is not offered here, the online bank does not show the
