@@ -896,7 +896,7 @@ const WALK_GRID_CLASS = 'grid grid-cols-[minmax(0,1fr)] gap-x-8 lg:grid-cols-[20
 // underlag on the left, what is proposed on the right, once the step is wide
 // enough for both (its own width, not the window's). Narrower, the proposal
 // comes first and the file after it.
-const WALK_COLUMNS_CLASS =
+export const WALK_COLUMNS_CLASS =
   'grid grid-cols-[minmax(0,1fr)] items-start gap-6 @[700px]:grid-cols-[minmax(280px,5fr)_minmax(400px,6fr)] @[700px]:gap-x-8'
 
 /** The words of the key legend, by what the keys do. */

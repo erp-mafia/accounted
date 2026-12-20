@@ -734,7 +734,9 @@ const DEFINITIONS: readonly ModuleDefinition[] = [
     // parties, skatteverket: the client connect link (lib/clients/connect-link) proves who signs for
     // the client from the register roles (company-lookup/signatory.ts) and reads and mints the ombud
     // appointment through the Skatteverket extension's seam. Code only.
-    uses: ['bank-feed', 'deadlines', 'invoicing', 'parties', 'skatteverket', 'supplier-invoices'],
+    // transactions: Aktivitet shows a client's waiting proposal with the underlag of the bank row it
+    // books, read as the booking review reads it (lib/transactions/transaction-underlag.ts).
+    uses: ['bank-feed', 'deadlines', 'invoicing', 'parties', 'skatteverket', 'supplier-invoices', 'transactions'],
     // byra-billing: the firm chooses which clients keep full access and who pays.
     libFolders: ['byra', 'byra-billing', 'clients', 'portfolio'],
     // The firm's recurring tasks for agents (#4166): the writes per client, the week across them.
