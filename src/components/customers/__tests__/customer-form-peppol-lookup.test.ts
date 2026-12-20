@@ -37,15 +37,17 @@ describe('Peppol-id lookup in the customer form', () => {
 
   it('keeps a Peppol-id typed while the lookup ran', () => {
     expect(handler).toContain("const peppolIdAtClick = getValues('peppol_id') ?? ''")
-    expect(handler).toMatch(/const filled = result\.data\.reachable && \(getValues\('peppol_id'\) \?\? ''\) === peppolIdAtClick\n/)
+    expect(handler).toContain("const currentPeppolId = getValues('peppol_id') ?? ''")
+    expect(handler).toContain('const filled = result.data.reachable && currentPeppolId === peppolIdAtClick')
     expect(handler).toMatch(/if \(filled\) \{\s*setValue\('peppol_id', result\.data\.peppol_id,/)
   })
 
   it('says "filled in" only when the lookup wrote the Peppol-id', () => {
     // The outcome of the write is recorded with the answer, after the write.
     const lookupState = handler.slice(handler.indexOf('setPeppolLookup({'))
-    expect(lookupState).toMatch(/^setPeppolLookup\(\{[^}]*\bfilled,\s*\}\)/)
+    expect(lookupState).toMatch(/^setPeppolLookup\(\{[^}]*\bfieldValue: filled \? result\.data\.peppol_id : currentPeppolId,[^}]*\bfilled,\s*\}\)/)
     expect(handler.indexOf('const filled =')).toBeLessThan(handler.indexOf('setPeppolLookup({'))
+    expect(form).toContain("peppolLookup.fieldValue === (peppolId ?? '')")
     expect(form).toMatch(/peppolLookup\.reachable\s*\?\s*peppolLookup\.filled\s*\?\s*t\('peppol_lookup_found', \{ peppolId: peppolLookup\.peppolId \}\)\s*:\s*t\('peppol_lookup_found_kept', \{ peppolId: peppolLookup\.peppolId \}\)/)
     for (const messages of [sv, en]) {
       expect(messages.form_customer.peppol_lookup_found_kept).toContain('{peppolId}')
