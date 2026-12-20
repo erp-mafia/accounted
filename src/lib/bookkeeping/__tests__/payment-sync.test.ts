@@ -768,7 +768,7 @@ describe('syncInvoiceStatusFromPaymentEntry', () => {
     const projection = calls
       .find((c) => c.table === 'supplier_invoices')
       ?.ops.find((o) => o.method === 'select')?.args[0] as string
-    expect(projection).toBe('paid_amount, total, due_date, approved_at')
+    expect(projection).toBe('paid_amount, total, due_date, approved_at, status')
     expect(projection).not.toContain('total_amount')
   })
 
@@ -873,6 +873,80 @@ describe('syncInvoiceStatusFromPaymentEntry with links loaded before the entry w
       c.ops.some((o) => o.method === 'eq' && o.args[0] === 'journal_entry_id'),
     )
     expect(byEntryId).toBe(false)
+  })
+})
+
+// A verifikat whose answer was lost was never counted on the invoice: the
+// payments its rows record stand, and its storno takes nothing from them.
+describe('syncInvoiceStatusFromPaymentEntry for a verifikat no payment row names', () => {
+  const customer = { id: 'entry-1', source_type: 'invoice_paid' as const, source_id: 'invoice-1' }
+  const supplier = { id: 'entry-1', source_type: 'supplier_invoice_paid' as const, source_id: 'supplier-invoice-1' }
+
+  it.each([
+    ['customer', customer, 'invoices'],
+    ['supplier', supplier, 'supplier_invoices'],
+  ])('leaves a %s invoice whose rows account for what is paid, and frees the bank row', async (_side, verifikat, table) => {
+    const { supabase, tablesUpdated, wasDeleted } = createRecordingSupabase([
+      { data: [] }, // no payment row names the entry
+      { data: [{ id: 'tx-1' }] }, // the bank row that names it
+      { data: { paid_amount: 500, total: 1250, due_date: '2099-12-31' } },
+      { data: [{ amount: 200 }, { amount: 300 }] }, // the invoice's payment rows
+      { data: [] }, // bank row release
+    ])
+    await syncInvoiceStatusFromPaymentEntry(supabase, 'co-1', verifikat)
+    expect(tablesUpdated(table)).toEqual([])
+    expect(wasDeleted('invoice_payments')).toBe(false)
+    expect(wasDeleted('supplier_invoice_payments')).toBe(false)
+    expect(tablesUpdated('transactions')).toHaveLength(1)
+  })
+
+  it('does not reopen a supplier invoice credited since: nothing was ever paid on it', async () => {
+    const { supabase, tablesUpdated } = createRecordingSupabase([
+      { data: [] },
+      { data: [] },
+      { data: { paid_amount: 0, total: 1250, due_date: '2099-12-31', status: 'credited' } },
+      { data: [] },
+    ])
+    await syncInvoiceStatusFromPaymentEntry(supabase, 'co-1', supplier)
+    expect(tablesUpdated('supplier_invoices')).toEqual([])
+  })
+
+  it('reverts only what no payment row accounts for', async () => {
+    const { supabase, updatePayload } = createRecordingSupabase([
+      { data: [] },
+      { data: [] },
+      { data: { paid_amount: 900, total: 1250, due_date: '2099-12-31' } },
+      { data: [{ amount: 500 }] },
+      { data: null },
+    ])
+    await syncInvoiceStatusFromPaymentEntry(supabase, 'co-1', customer)
+    expect(updatePayload('invoices')).toMatchObject({ status: 'partially_paid', paid_amount: 500, remaining_amount: 750 })
+  })
+
+  it("keeps a supplier's credit on its own side of zero", async () => {
+    const { supabase, tablesUpdated } = createRecordingSupabase([
+      { data: [] },
+      { data: [] },
+      { data: { paid_amount: -500, total: -1250, due_date: '2099-12-31' } },
+      { data: [{ amount: -500 }] },
+    ])
+    await syncInvoiceStatusFromPaymentEntry(supabase, 'co-1', supplier)
+    expect(tablesUpdated('supplier_invoices')).toEqual([])
+  })
+
+  it.each([
+    ['customer', customer, 'invoices'],
+    ['supplier', supplier, 'supplier_invoices'],
+  ])('changes nothing on a %s invoice whose other payments cannot be read', async (_side, verifikat, table) => {
+    const { supabase, tablesUpdated } = createRecordingSupabase([
+      { data: [] },
+      { data: [{ id: 'tx-1' }] },
+      { data: { paid_amount: 500, total: 1250, due_date: '2099-12-31' } },
+      { data: null, error: { message: 'timeout' } },
+    ])
+    await syncInvoiceStatusFromPaymentEntry(supabase, 'co-1', verifikat)
+    expect(tablesUpdated(table)).toEqual([])
+    expect(tablesUpdated('transactions')).toEqual([])
   })
 })
 
