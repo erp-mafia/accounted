@@ -6,6 +6,8 @@ import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Label } from '@/components/ui/label'
 import type { DetectedColumns, BalanceColumnLayout } from '@/lib/import/opening-balance/types'
+import { cn } from '@/lib/utils'
+import { VTD_CLASS, VTH_CLASS } from '@/components/ui/dry-table'
 
 interface OpeningBalanceColumnMappingStepProps {
   headers: string[]
@@ -196,11 +198,11 @@ export default function OpeningBalanceColumnMappingStep({
             <Label className="text-muted-foreground">Förhandsgranskning (5 första raderna)</Label>
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
-                <thead className="[&_th]:font-medium [&_th]:text-xs [&_th]:text-muted-foreground">
-                  <tr className="border-b-hairline">
+                <thead>
+                  <tr>
                     {headers.map((h, i) => (
                       /* data-ph-mask: CSV headers are user data */
-                      <th key={i} data-ph-mask="" className="px-3 py-2 text-left whitespace-nowrap">
+                      <th key={i} data-ph-mask="" className={cn(VTH_CLASS, 'whitespace-nowrap')}>
                         {h || `Kolumn ${i + 1}`}
                       </th>
                     ))}
@@ -208,9 +210,9 @@ export default function OpeningBalanceColumnMappingStep({
                 </thead>
                 <tbody>
                   {previewRows.slice(0, 5).map((row, ri) => (
-                    <tr key={ri} className="border-b-hairline last:border-0">
+                    <tr key={ri}>
                       {row.map((cell, ci) => (
-                        <td key={ci} className="px-3 py-1.5 whitespace-nowrap tabular-nums">
+                        <td key={ci} className={cn(VTD_CLASS, 'whitespace-nowrap tabular-nums')}>
                           {cell}
                         </td>
                       ))}

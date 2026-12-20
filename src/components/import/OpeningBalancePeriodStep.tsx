@@ -11,8 +11,9 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/com
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Label } from '@/components/ui/label'
-import { CheckCircleIcon, ExclamationCircleIcon } from '@/components/icons'
+import { ExclamationCircleIcon } from '@/components/icons'
 import { LateReveal, Skeleton } from '@/components/ui/skeleton'
+import { StatusGlyph } from '@/components/ui/status-glyph'
 import { formatCurrency } from '@/lib/utils'
 
 interface EditableRow {
@@ -126,26 +127,26 @@ export default function OpeningBalancePeriodStep({
         <div className="rounded-lg p-4 space-y-3 bg-control shadow-raised">
           <h4 className="text-sm font-medium">Sammanfattning</h4>
           <div className="grid grid-cols-2 gap-y-2 text-sm">
-            <span className="text-muted-foreground">Antal konton:</span>
+            <span className="text-muted-foreground">Antal konton</span>
             <span className="tabular-nums text-right">{rows.length}</span>
-            <span className="text-muted-foreground">Total debet:</span>
+            <span className="text-muted-foreground">Total debet</span>
             <span className="tabular-nums text-right">
               {formatCurrency(totalDebit)}
             </span>
-            <span className="text-muted-foreground">Total kredit:</span>
+            <span className="text-muted-foreground">Total kredit</span>
             <span className="tabular-nums text-right">
               {formatCurrency(totalCredit)}
             </span>
           </div>
           {isBalanced ? (
             <div className="flex items-center gap-2 pt-1 border-t-hairline text-sm">
-              <CheckCircleIcon className="h-4 w-4 text-success" />
-              <span className="text-success font-medium">Balanserar</span>
+              <StatusGlyph tone="ok" />
+              <span>Balanserar</span>
             </div>
           ) : (
             <div className="flex items-center gap-2 pt-1 border-t-hairline text-sm">
-              <ExclamationCircleIcon className="h-4 w-4 text-destructive shrink-0" />
-              <span className="text-destructive font-medium">
+              <StatusGlyph tone="error" className="shrink-0" />
+              <span>
                 Balanserar inte (differens{' '}
                 <span className="tabular-nums">{formatCurrency(balanceDiff)}</span>)
               </span>

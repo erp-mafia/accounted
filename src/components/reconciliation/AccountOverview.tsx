@@ -1051,10 +1051,10 @@ export function AccountOverview({ account, otherBankAccounts = [], window, onCha
                   })
                 return (
                   <Fragment key={bucket}>
-                    <tr className="bg-muted/30">
+                    <tr>
                       <td
                         colSpan={7}
-                        className="px-0 py-2 text-xs font-medium text-muted-foreground"
+                        className="border-b-hairline px-0 pt-4 pb-1 text-xs font-medium text-muted-foreground"
                       >
                         <span className="flex items-center gap-3">
                           <span>

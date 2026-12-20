@@ -14,7 +14,8 @@ import {
   agingCell,
 } from '@/components/reports/report-view-shared'
 import { useReportData } from '@/lib/hooks/use-report-data'
-import { formatAmount, formatDate } from '@/lib/utils'
+import { cn, formatAmount, formatDate } from '@/lib/utils'
+import { TOTAL_TD_CLASS, VTD_CLASS, VTH_CLASS } from '@/components/ui/dry-table'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { PINNED_JURISDICTION, resolveAccountRole } from '@/lib/bookkeeping/account-roles'
 import { todayIsoStockholm } from '@/lib/dates/iso'
@@ -132,9 +133,9 @@ function ARCustomerInvoiceRows({
           ? `/bookkeeping/${entry.journal_entry_id}`
           : `/invoices/${inv.invoice_id}`
         return (
-          <tr key={inv.invoice_id} className="bg-muted/30 border-b-hairline last:border-0">
-            <td></td>
-            <td className="py-1 text-xs date-figures" colSpan={2}>
+          <tr key={inv.invoice_id} className="bg-muted/30">
+            <td className={VTD_CLASS} />
+            <td className={cn(VTD_CLASS, 'text-xs date-figures')} colSpan={2}>
               <Link href={targetHref} className="font-mono hover:underline underline-offset-[3px]">
                 {inv.invoice_number || '(utkast)'}
               </Link>
@@ -146,14 +147,14 @@ function ARCustomerInvoiceRows({
               <span className="text-muted-foreground ml-2 tabular-nums">{formatDate(inv.invoice_date)}</span>
               <span className="text-muted-foreground ml-2 tabular-nums">förfaller {formatDate(inv.due_date)}</span>
             </td>
-            <td className="py-1 text-right text-xs text-muted-foreground" colSpan={2}>
+            <td className={cn(VTD_CLASS, 'text-right text-xs text-muted-foreground')} colSpan={2}>
               {inv.days_overdue > 0 ? `${inv.days_overdue} dagar förfallen` : 'Ej förfallen'}
             </td>
-            <td className="py-1 text-right text-xs text-muted-foreground">
+            <td className={cn(VTD_CLASS, 'text-right text-xs text-muted-foreground')}>
               {inv.paid_amount > 0 ? `Betalt: ${formatAmount(inv.paid_amount)} ${inv.currency}` : ''}
             </td>
-            <td></td>
-            <td className="py-1 text-right text-xs font-medium tabular-nums">
+            <td className={VTD_CLASS} />
+            <td className={cn(VTD_CLASS, 'pr-0 text-right text-xs font-medium tabular-nums')}>
               {formatAmount(inv.outstanding)} {inv.currency}
             </td>
           </tr>
@@ -161,8 +162,8 @@ function ARCustomerInvoiceRows({
       })}
       {loading && (
         <tr className="bg-muted/30">
-          <td></td>
-          <td colSpan={7} className="py-1 text-xs text-muted-foreground">Letar verifikat…</td>
+          <td className={VTD_CLASS} />
+          <td colSpan={7} className={cn(VTD_CLASS, 'text-xs text-muted-foreground')}>Letar verifikat…</td>
         </tr>
       )}
     </>
@@ -263,16 +264,16 @@ export default function ARLedgerView({ periodId }: { periodId: string }) {
           </CardHeader>
           <CardContent>
             <div className="overflow-x-auto -mx-2 px-2"><table className="w-full text-sm tabular-nums min-w-[500px]">
-              <thead className="[&_th]:font-medium [&_th]:text-xs [&_th]:text-muted-foreground">
-                <tr className="border-b-hairline text-left">
-                  <th className="py-2 w-8"></th>
-                  <th className="py-2">Kund</th>
-                  <th className="py-2 text-right">Ej förfallet</th>
-                  <th className="py-2 text-right">1-30 dagar</th>
-                  <th className="py-2 text-right">31-60 dagar</th>
-                  <th className="py-2 text-right">61-90 dagar</th>
-                  <th className="py-2 text-right">90+ dagar</th>
-                  <th className="py-2 text-right font-medium">Totalt</th>
+              <thead>
+                <tr>
+                  <th className={cn(VTH_CLASS, 'w-8')}></th>
+                  <th className={VTH_CLASS}>Kund</th>
+                  <th className={cn(VTH_CLASS, 'text-right')}>Ej förfallet</th>
+                  <th className={cn(VTH_CLASS, 'text-right')}>1-30 dagar</th>
+                  <th className={cn(VTH_CLASS, 'text-right')}>31-60 dagar</th>
+                  <th className={cn(VTH_CLASS, 'text-right')}>61-90 dagar</th>
+                  <th className={cn(VTH_CLASS, 'text-right')}>90+ dagar</th>
+                  <th className={cn(VTH_CLASS, 'pr-0 text-right')}>Totalt</th>
                 </tr>
               </thead>
               <tbody>
@@ -281,23 +282,23 @@ export default function ARLedgerView({ periodId }: { periodId: string }) {
                   return (
                     <React.Fragment key={entry.customer_id}>
                       <tr
-                        className="border-b-hairline cursor-pointer hover:bg-secondary/35"
+                        className="cursor-pointer hover:bg-secondary/35"
                         onClick={() => toggleCustomer(entry.customer_id)}
                       >
-                        <td className="py-2">
+                        <td className={VTD_CLASS}>
                           {isExpanded ? (
                             <ChevronDownIcon className="h-4 w-4" />
                           ) : (
                             <ChevronRightIcon className="h-4 w-4" />
                           )}
                         </td>
-                        <td className="py-2">{entry.customer_name}</td>
-                        <td className="py-2 text-right">{agingCell(entry.current)}</td>
-                        <td className="py-2 text-right">{agingCell(entry.days_1_30)}</td>
-                        <td className="py-2 text-right">{agingCell(entry.days_31_60)}</td>
-                        <td className="py-2 text-right">{agingCell(entry.days_61_90)}</td>
-                        <td className="py-2 text-right text-destructive">{agingCell(entry.days_90_plus)}</td>
-                        <td className="py-2 text-right font-medium">{formatAmount(entry.total_outstanding)}</td>
+                        <td className={VTD_CLASS}>{entry.customer_name}</td>
+                        <td className={cn(VTD_CLASS, 'text-right')}>{agingCell(entry.current)}</td>
+                        <td className={cn(VTD_CLASS, 'text-right')}>{agingCell(entry.days_1_30)}</td>
+                        <td className={cn(VTD_CLASS, 'text-right')}>{agingCell(entry.days_31_60)}</td>
+                        <td className={cn(VTD_CLASS, 'text-right')}>{agingCell(entry.days_61_90)}</td>
+                        <td className={cn(VTD_CLASS, 'text-right text-destructive')}>{agingCell(entry.days_90_plus)}</td>
+                        <td className={cn(VTD_CLASS, 'pr-0 text-right font-medium')}>{formatAmount(entry.total_outstanding)}</td>
                       </tr>
                       {isExpanded && (
                         <ARCustomerInvoiceRows
@@ -310,15 +311,15 @@ export default function ARLedgerView({ periodId }: { periodId: string }) {
                 })}
               </tbody>
               <tfoot>
-                <tr className="font-medium border-t-total text-strong">
-                  <td className="py-2"></td>
-                  <td className="py-2">Summa</td>
-                  <td className="py-2 text-right">{formatAmount(ledger.entries.reduce((s, e) => s + e.current, 0))}</td>
-                  <td className="py-2 text-right">{formatAmount(ledger.entries.reduce((s, e) => s + e.days_1_30, 0))}</td>
-                  <td className="py-2 text-right">{formatAmount(ledger.entries.reduce((s, e) => s + e.days_31_60, 0))}</td>
-                  <td className="py-2 text-right">{formatAmount(ledger.entries.reduce((s, e) => s + e.days_61_90, 0))}</td>
-                  <td className="py-2 text-right text-destructive">{formatAmount(ledger.entries.reduce((s, e) => s + e.days_90_plus, 0))}</td>
-                  <td className="py-2 text-right">{formatAmount(ledger.total_outstanding)}</td>
+                <tr>
+                  <td className={TOTAL_TD_CLASS}></td>
+                  <td className={TOTAL_TD_CLASS}>Summa</td>
+                  <td className={cn(TOTAL_TD_CLASS, 'text-right')}>{formatAmount(ledger.entries.reduce((s, e) => s + e.current, 0))}</td>
+                  <td className={cn(TOTAL_TD_CLASS, 'text-right')}>{formatAmount(ledger.entries.reduce((s, e) => s + e.days_1_30, 0))}</td>
+                  <td className={cn(TOTAL_TD_CLASS, 'text-right')}>{formatAmount(ledger.entries.reduce((s, e) => s + e.days_31_60, 0))}</td>
+                  <td className={cn(TOTAL_TD_CLASS, 'text-right')}>{formatAmount(ledger.entries.reduce((s, e) => s + e.days_61_90, 0))}</td>
+                  <td className={cn(TOTAL_TD_CLASS, 'text-right text-destructive')}>{formatAmount(ledger.entries.reduce((s, e) => s + e.days_90_plus, 0))}</td>
+                  <td className={cn(TOTAL_TD_CLASS, 'pr-0 text-right')}>{formatAmount(ledger.total_outstanding)}</td>
                 </tr>
               </tfoot>
             </table></div>

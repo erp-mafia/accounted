@@ -13,7 +13,8 @@ import {
   agingCell,
 } from '@/components/reports/report-view-shared'
 import { useReportData } from '@/lib/hooks/use-report-data'
-import { formatAmount, formatDate } from '@/lib/utils'
+import { cn, formatAmount, formatDate } from '@/lib/utils'
+import { TOTAL_TD_CLASS, VTD_CLASS, VTH_CLASS } from '@/components/ui/dry-table'
 import type { ReportSourceLine, ReportSourceFetcher } from '@/lib/reports/source-lines'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { todayIsoStockholm } from '@/lib/dates/iso'
@@ -122,16 +123,16 @@ export default function SupplierLedgerView({ periodId }: { periodId: string }) {
           </CardHeader>
           <CardContent>
             <div className="overflow-x-auto -mx-2 px-2"><table className="w-full text-sm tabular-nums min-w-[500px]">
-              <thead className="[&_th]:font-medium [&_th]:text-xs [&_th]:text-muted-foreground">
-                <tr className="border-b-hairline text-left">
-                  <th className="py-2 w-8"></th>
-                  <th className="py-2">Leverantör</th>
-                  <th className="py-2 text-right">Ej förfallet</th>
-                  <th className="py-2 text-right">1-30 dagar</th>
-                  <th className="py-2 text-right">31-60 dagar</th>
-                  <th className="py-2 text-right">61-90 dagar</th>
-                  <th className="py-2 text-right">90+ dagar</th>
-                  <th className="py-2 text-right font-medium">Totalt</th>
+              <thead>
+                <tr>
+                  <th className={cn(VTH_CLASS, 'w-8')}></th>
+                  <th className={VTH_CLASS}>Leverantör</th>
+                  <th className={cn(VTH_CLASS, 'text-right')}>Ej förfallet</th>
+                  <th className={cn(VTH_CLASS, 'text-right')}>1-30 dagar</th>
+                  <th className={cn(VTH_CLASS, 'text-right')}>31-60 dagar</th>
+                  <th className={cn(VTH_CLASS, 'text-right')}>61-90 dagar</th>
+                  <th className={cn(VTH_CLASS, 'text-right')}>90+ dagar</th>
+                  <th className={cn(VTH_CLASS, 'pr-0 text-right')}>Totalt</th>
                 </tr>
               </thead>
               <tbody>
@@ -140,15 +141,15 @@ export default function SupplierLedgerView({ periodId }: { periodId: string }) {
                 ))}
               </tbody>
               <tfoot>
-                <tr className="font-medium border-t-total text-strong">
-                  <td className="py-2"></td>
-                  <td className="py-2">Summa</td>
-                  <td className="py-2 text-right">{formatAmount(ledger.entries.reduce((s, e) => s + e.current, 0))}</td>
-                  <td className="py-2 text-right">{formatAmount(ledger.entries.reduce((s, e) => s + e.days_1_30, 0))}</td>
-                  <td className="py-2 text-right">{formatAmount(ledger.entries.reduce((s, e) => s + e.days_31_60, 0))}</td>
-                  <td className="py-2 text-right">{formatAmount(ledger.entries.reduce((s, e) => s + e.days_61_90, 0))}</td>
-                  <td className="py-2 text-right text-destructive">{formatAmount(ledger.entries.reduce((s, e) => s + e.days_90_plus, 0))}</td>
-                  <td className="py-2 text-right">{formatAmount(ledger.total_outstanding)}</td>
+                <tr>
+                  <td className={TOTAL_TD_CLASS}></td>
+                  <td className={TOTAL_TD_CLASS}>Summa</td>
+                  <td className={cn(TOTAL_TD_CLASS, 'text-right')}>{formatAmount(ledger.entries.reduce((s, e) => s + e.current, 0))}</td>
+                  <td className={cn(TOTAL_TD_CLASS, 'text-right')}>{formatAmount(ledger.entries.reduce((s, e) => s + e.days_1_30, 0))}</td>
+                  <td className={cn(TOTAL_TD_CLASS, 'text-right')}>{formatAmount(ledger.entries.reduce((s, e) => s + e.days_31_60, 0))}</td>
+                  <td className={cn(TOTAL_TD_CLASS, 'text-right')}>{formatAmount(ledger.entries.reduce((s, e) => s + e.days_61_90, 0))}</td>
+                  <td className={cn(TOTAL_TD_CLASS, 'text-right text-destructive')}>{formatAmount(ledger.entries.reduce((s, e) => s + e.days_90_plus, 0))}</td>
+                  <td className={cn(TOTAL_TD_CLASS, 'pr-0 text-right')}>{formatAmount(ledger.total_outstanding)}</td>
                 </tr>
               </tfoot>
             </table></div>
@@ -231,15 +232,15 @@ function SupplierLedgerRow({
   const { toggle, panel } = useReportRowExpansion(fetcher, `sup-${entry.supplier_id}`)
   return (
     <>
-      <tr className="border-b-hairline last:border-0 hover:bg-secondary/35 transition-colors">
-        <td className="py-2">{toggle}</td>
-        <td className="py-2">{entry.supplier_name}</td>
-        <td className="py-2 text-right tabular-nums">{agingCell(entry.current)}</td>
-        <td className="py-2 text-right tabular-nums">{agingCell(entry.days_1_30)}</td>
-        <td className="py-2 text-right tabular-nums">{agingCell(entry.days_31_60)}</td>
-        <td className="py-2 text-right tabular-nums">{agingCell(entry.days_61_90)}</td>
-        <td className="py-2 text-right tabular-nums text-destructive">{agingCell(entry.days_90_plus)}</td>
-        <td className="py-2 text-right tabular-nums font-medium">{formatAmount(entry.total_outstanding)}</td>
+      <tr className="hover:bg-secondary/35 transition-colors">
+        <td className={VTD_CLASS}>{toggle}</td>
+        <td className={VTD_CLASS}>{entry.supplier_name}</td>
+        <td className={cn(VTD_CLASS, 'text-right tabular-nums')}>{agingCell(entry.current)}</td>
+        <td className={cn(VTD_CLASS, 'text-right tabular-nums')}>{agingCell(entry.days_1_30)}</td>
+        <td className={cn(VTD_CLASS, 'text-right tabular-nums')}>{agingCell(entry.days_31_60)}</td>
+        <td className={cn(VTD_CLASS, 'text-right tabular-nums')}>{agingCell(entry.days_61_90)}</td>
+        <td className={cn(VTD_CLASS, 'text-right tabular-nums text-destructive')}>{agingCell(entry.days_90_plus)}</td>
+        <td className={cn(VTD_CLASS, 'pr-0 text-right tabular-nums font-medium')}>{formatAmount(entry.total_outstanding)}</td>
       </tr>
       {panel(8)}
     </>

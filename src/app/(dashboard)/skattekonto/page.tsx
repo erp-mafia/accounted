@@ -1339,10 +1339,10 @@ function SkattekontoTable({
         <tbody className="stagger-enter">
           {sections.map((section) => (
             <Fragment key={section.key}>
-              <tr className="bg-muted/30">
+              <tr>
                 <td
                   colSpan={5}
-                  className="px-4 py-2 text-xs font-medium text-muted-foreground"
+                  className="border-b-hairline px-4 pt-4 pb-1 text-xs font-medium text-muted-foreground"
                 >
                   {section.label}
                   {inBooks && section.key === 'booked' && section.rows.some((r) => isOpenSkattekontoRow(r, openingDate)) && (

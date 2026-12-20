@@ -154,7 +154,7 @@ export function ReportSectionTable({
         <tbody>
           {sections.map((section) => (
             <React.Fragment key={section.title}>
-              <tr className="bg-muted/40">
+              <tr>
                 <td colSpan={3} className="h-8 px-2 align-middle text-xs font-medium text-muted-foreground border-b-hairline">
                   {section.title}
                 </td>

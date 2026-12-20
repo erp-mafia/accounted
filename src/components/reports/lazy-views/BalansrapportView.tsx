@@ -7,6 +7,7 @@ import { Card, CardContent } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { StatusGlyph } from '@/components/ui/status-glyph'
 import { AccountNumber } from '@/components/ui/account-number'
+import { TOTAL_TD_CLASS, VTD_CLASS, VTH_CLASS } from '@/components/ui/dry-table'
 import { accountDrilldownClick, type AccountDrilldown } from '@/components/reports/drilldown-click'
 import {
   ReportEmptyState,
@@ -69,26 +70,26 @@ export default function BalansrapportView({ periodId, dateRange, drilldown }: { 
       <Card>
         <CardContent>
           <div className="overflow-x-auto print:overflow-visible">
-            <table className="w-full text-sm print:text-[11px] print:[&_td]:px-1.5 print:[&_th]:px-1.5">
+            <table className="w-full border-collapse text-sm print:text-[11px] print:[&_td]:px-1.5 print:[&_th]:px-1.5">
               <thead>
-                <tr className="border-b-hairline text-xs text-muted-foreground">
-                  <th className="text-left font-medium px-4 py-2 w-20">Konto</th>
-                  <th className="text-left font-medium px-4 py-2">Kontonamn</th>
-                  <th className="text-right font-medium px-4 py-2 w-32 tabular-nums" title={t('balansrapport_col_year_ib_hint')}>
+                <tr>
+                  <th className={cn(VTH_CLASS, 'w-20')}>Konto</th>
+                  <th className={VTH_CLASS}>Kontonamn</th>
+                  <th className={cn(VTH_CLASS, 'w-32 text-right tabular-nums')} title={t('balansrapport_col_year_ib_hint')}>
                     {t('balansrapport_col_year_ib')}
                   </th>
-                  <th className="text-right font-medium px-4 py-2 w-32 tabular-nums" title={t('balansrapport_col_ib_hint')}>
+                  <th className={cn(VTH_CLASS, 'w-32 text-right tabular-nums')} title={t('balansrapport_col_ib_hint')}>
                     {t('balansrapport_col_ib')}
                   </th>
-                  <th className="text-right font-medium px-4 py-2 w-32 tabular-nums">{t('balansrapport_col_change')}</th>
-                  <th className="text-right font-medium px-4 py-2 w-32 tabular-nums">{t('balansrapport_col_ub')}</th>
+                  <th className={cn(VTH_CLASS, 'w-32 text-right tabular-nums')}>{t('balansrapport_col_change')}</th>
+                  <th className={cn(VTH_CLASS, 'w-32 pr-0 text-right tabular-nums')}>{t('balansrapport_col_ub')}</th>
                 </tr>
               </thead>
               <tbody>
                 {data.groups.map((group) => (
                   <React.Fragment key={group.class}>
-                    <tr className="bg-muted/30">
-                      <td colSpan={COLUMNS} className="px-4 py-2 text-xs font-medium text-muted-foreground">
+                    <tr>
+                      <td colSpan={COLUMNS} className="border-b-hairline pb-1 pt-4 text-xs font-medium text-muted-foreground">
                         {group.class_label}
                       </td>
                     </tr>
@@ -106,7 +107,6 @@ export default function BalansrapportView({ periodId, dateRange, drilldown }: { 
                       ib={group.subtotal_ib}
                       change={group.subtotal_change}
                       ub={group.subtotal_ub}
-                      className="border-b-hairline font-semibold"
                     />
                   </React.Fragment>
                 ))}
@@ -185,7 +185,7 @@ function BalansrapportSectionRows({
           colSpan={COLUMNS}
           className={cn(
             'pt-3 pb-1 text-[13px] font-medium',
-            depth === 0 ? 'px-4' : 'pl-8 pr-4 text-muted-foreground',
+            depth === 1 && 'pl-4 text-muted-foreground',
           )}
         >
           {section.label}
@@ -193,7 +193,7 @@ function BalansrapportSectionRows({
       </tr>
       {section.note && (
         <tr>
-          <td colSpan={COLUMNS} className="px-4 pb-1.5 text-xs text-muted-foreground">
+          <td colSpan={COLUMNS} className="pb-1.5 text-xs text-muted-foreground">
             {section.note}
           </td>
         </tr>
@@ -209,17 +209,17 @@ function BalansrapportSectionRows({
       {section.rows.map((row) => (
         <tr
           key={row.account_number}
-          className="border-b-hairline cursor-pointer hover:bg-secondary/35 transition-colors"
+          className="cursor-pointer hover:bg-secondary/35 transition-colors"
           onClick={accountDrilldownClick(drilldown, row.account_number)}
         >
-          <td className="px-4 py-1.5">
+          <td className={VTD_CLASS}>
             <AccountNumber number={row.account_number} name={row.account_name} />
           </td>
-          <td className="px-4 py-1.5"><Link href={drilldown.href(row.account_number)} className="block">{row.account_name}</Link></td>
-          <td className="px-4 py-1.5 text-right tabular-nums text-muted-foreground">{formatAmount(row.year_ib)}</td>
-          <td className="px-4 py-1.5 text-right tabular-nums text-muted-foreground">{formatAmount(row.ib)}</td>
-          <td className="px-4 py-1.5 text-right tabular-nums text-muted-foreground">{formatAmount(row.period_change)}</td>
-          <td className="px-4 py-1.5 text-right tabular-nums">{formatAmount(row.ub)}</td>
+          <td className={VTD_CLASS}><Link href={drilldown.href(row.account_number)} className="block">{row.account_name}</Link></td>
+          <td className={cn(VTD_CLASS, 'text-right tabular-nums text-muted-foreground')}>{formatAmount(row.year_ib)}</td>
+          <td className={cn(VTD_CLASS, 'text-right tabular-nums text-muted-foreground')}>{formatAmount(row.ib)}</td>
+          <td className={cn(VTD_CLASS, 'text-right tabular-nums text-muted-foreground')}>{formatAmount(row.period_change)}</td>
+          <td className={cn(VTD_CLASS, 'pr-0 text-right tabular-nums')}>{formatAmount(row.ub)}</td>
         </tr>
       ))}
       <BalansrapportTotalRow
@@ -228,7 +228,6 @@ function BalansrapportSectionRows({
         ib={section.subtotal_ib}
         change={section.subtotal_change}
         ub={section.subtotal_ub}
-        className={cn('font-medium', depth === 0 && 'border-b-hairline')}
       />
     </>
   )
@@ -240,24 +239,22 @@ function BalansrapportTotalRow({
   ib,
   change,
   ub,
-  className,
 }: {
   label: string
   yearIb: number
   ib: number
   change: number
   ub: number
-  className?: string
 }) {
   return (
-    <tr className={className}>
-      <td colSpan={2} className="px-4 py-1.5 text-right text-muted-foreground">
+    <tr>
+      <td colSpan={2} className={cn(TOTAL_TD_CLASS, 'text-right')}>
         {label}
       </td>
-      <td className="px-4 py-1.5 text-right tabular-nums text-muted-foreground">{formatAmount(yearIb)}</td>
-      <td className="px-4 py-1.5 text-right tabular-nums text-muted-foreground">{formatAmount(ib)}</td>
-      <td className="px-4 py-1.5 text-right tabular-nums text-muted-foreground">{formatAmount(change)}</td>
-      <td className="px-4 py-1.5 text-right tabular-nums">{formatAmount(ub)}</td>
+      <td className={cn(TOTAL_TD_CLASS, 'text-right text-muted-foreground')}>{formatAmount(yearIb)}</td>
+      <td className={cn(TOTAL_TD_CLASS, 'text-right text-muted-foreground')}>{formatAmount(ib)}</td>
+      <td className={cn(TOTAL_TD_CLASS, 'text-right text-muted-foreground')}>{formatAmount(change)}</td>
+      <td className={cn(TOTAL_TD_CLASS, 'pr-0 text-right')}>{formatAmount(ub)}</td>
     </tr>
   )
 }

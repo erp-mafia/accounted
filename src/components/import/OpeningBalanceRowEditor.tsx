@@ -13,6 +13,7 @@ import { AnchoredDropdownPanel } from '@/components/bookkeeping/AnchoredDropdown
 import { useAnchoredDropdown } from '@/components/bookkeeping/use-anchored-dropdown'
 import { ExclamationTriangleIcon, PlusIcon, ScaleIcon, TrashIcon } from '@/components/icons'
 import { cn, formatAmount, formatCurrency } from '@/lib/utils'
+import { TOTAL_TD_CLASS, VTD_CLASS, VTH_CLASS } from '@/components/ui/dry-table'
 import { getBasLoaded } from '@/lib/bookkeeping/bas-lazy'
 import { useBasReference } from '@/lib/bookkeeping/use-bas-reference'
 import type { BASReferenceAccount } from '@/lib/bookkeeping/bas-reference'
@@ -351,13 +352,13 @@ export default function OpeningBalanceRowEditor({
       {/* Table */}
       <div className="overflow-x-auto">
         <table className="w-full text-sm">
-          <thead className="[&_th]:font-medium [&_th]:text-xs [&_th]:text-muted-foreground">
-            <tr className="border-b-hairline">
-              <th className="px-3 py-2 text-left w-28">Konto</th>
-              <th className="px-3 py-2 text-left">Kontonamn</th>
-              <th className="px-3 py-2 text-right w-32">Debet</th>
-              <th className="px-3 py-2 text-right w-32">Kredit</th>
-              <th className="px-3 py-2 w-10" />
+          <thead>
+            <tr>
+              <th className={cn(VTH_CLASS, 'w-28')}>Konto</th>
+              <th className={VTH_CLASS}>Kontonamn</th>
+              <th className={cn(VTH_CLASS, 'text-right w-32')}>Debet</th>
+              <th className={cn(VTH_CLASS, 'text-right w-32')}>Kredit</th>
+              <th className={cn(VTH_CLASS, 'w-10 pr-0')} />
             </tr>
           </thead>
           <tbody>
@@ -369,7 +370,7 @@ export default function OpeningBalanceRowEditor({
                   row.validation_errors.length > 0 && 'bg-destructive/5',
                 )}
               >
-                <td className="px-3 py-1.5">
+                <td className={VTD_CLASS}>
                   <AccountNumberField
                     value={row.account_number}
                     suggestions={activeAutocomplete === row.id ? autocompleteResults : NO_SUGGESTIONS}
@@ -388,7 +389,7 @@ export default function OpeningBalanceRowEditor({
                     onSelect={(account) => selectAutocompleteItem(row.id, account)}
                   />
                 </td>
-                <td className="px-3 py-1.5">
+                <td className={VTD_CLASS}>
                   <div className="flex items-center gap-2">
                     <span className="text-sm truncate max-w-xs">{row.account_name}</span>
                     {row.validation_errors.length > 0 && (
@@ -401,9 +402,9 @@ export default function OpeningBalanceRowEditor({
                     )}
                   </div>
                 </td>
-                <td className="px-3 py-1.5">{amountInput(row, 'debit_amount', 'Debet')}</td>
-                <td className="px-3 py-1.5">{amountInput(row, 'credit_amount', 'Kredit')}</td>
-                <td className="px-3 py-1.5">
+                <td className={VTD_CLASS}>{amountInput(row, 'debit_amount', 'Debet')}</td>
+                <td className={VTD_CLASS}>{amountInput(row, 'credit_amount', 'Kredit')}</td>
+                <td className={cn(VTD_CLASS, 'pr-0')}>
                   <Button
                     variant="ghost"
                     size="icon"
@@ -417,24 +418,24 @@ export default function OpeningBalanceRowEditor({
             ))}
           </tbody>
           <tfoot>
-            <tr className="border-t-total font-medium">
-              <td className="px-3 py-2" colSpan={2}>
+            <tr>
+              <td className={TOTAL_TD_CLASS} colSpan={2}>
                 Summa
               </td>
-              <td className="px-3 py-2 text-right tabular-nums">
+              <td className={cn(TOTAL_TD_CLASS, 'text-right tabular-nums')}>
                 {formatAmount(totals.debit)}
               </td>
-              <td className="px-3 py-2 text-right tabular-nums">
+              <td className={cn(TOTAL_TD_CLASS, 'text-right tabular-nums')}>
                 {formatAmount(totals.credit)}
               </td>
-              <td />
+              <td className={cn(TOTAL_TD_CLASS, 'pr-0')} />
             </tr>
             {!totals.isBalanced && (
               <tr className="text-destructive">
-                <td className="px-3 py-1 text-sm" colSpan={2}>
+                <td className="py-1 pr-4 text-sm" colSpan={2}>
                   Differens
                 </td>
-                <td className="px-3 py-1 text-right tabular-nums text-sm" colSpan={2}>
+                <td className="py-1 pr-4 text-right tabular-nums text-sm" colSpan={2}>
                   {formatCurrency(totals.diff)}
                 </td>
                 <td />

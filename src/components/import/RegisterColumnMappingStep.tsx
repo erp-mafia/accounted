@@ -7,6 +7,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Label } from '@/components/ui/label'
 import { ImportNotices } from '@/components/import/ImportNotices'
 import type { ImportNotice } from '@/lib/import/notices'
+import { cn } from '@/lib/utils'
+import { VTD_CLASS, VTH_CLASS } from '@/components/ui/dry-table'
 
 /** A field that can be mapped to a column in the uploaded file. */
 export interface RegisterColumnSpec<K extends string> {
@@ -93,11 +95,11 @@ export default function RegisterColumnMappingStep<K extends string>({
             <Label className="text-muted-foreground">Förhandsgranskning (5 första raderna)</Label>
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
-                <thead className="[&_th]:font-medium [&_th]:text-xs [&_th]:text-muted-foreground">
-                  <tr className="border-b-hairline">
+                <thead>
+                  <tr>
                     {headers.map((h, i) => (
                       /* data-ph-mask: CSV headers are user data */
-                      <th key={i} data-ph-mask="" className="px-3 py-2 text-left whitespace-nowrap">
+                      <th key={i} data-ph-mask="" className={cn(VTH_CLASS, 'whitespace-nowrap')}>
                         {h || `Kolumn ${i + 1}`}
                       </th>
                     ))}
@@ -105,9 +107,9 @@ export default function RegisterColumnMappingStep<K extends string>({
                 </thead>
                 <tbody>
                   {previewRows.slice(0, 5).map((row, ri) => (
-                    <tr key={ri} className="border-b-hairline last:border-0">
+                    <tr key={ri}>
                       {row.map((cell, ci) => (
-                        <td key={ci} className="px-3 py-1.5 whitespace-nowrap">
+                        <td key={ci} className={cn(VTD_CLASS, 'whitespace-nowrap')}>
                           {cell}
                         </td>
                       ))}
