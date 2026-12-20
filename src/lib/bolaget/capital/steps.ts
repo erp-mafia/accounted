@@ -34,7 +34,7 @@ export function wroteRow(table: string, result: RowWrite): boolean {
 }
 
 /** Whether nobody can still be working on a step whose row was written last then. A time that cannot be read is no proof. */
-export function stepIsSettled(updatedAt: string): boolean {
+function stepIsSettled(updatedAt: string): boolean {
   return Date.now() - Date.parse(updatedAt) >= STEP_SETTLES_MINUTES * 60_000
 }
 

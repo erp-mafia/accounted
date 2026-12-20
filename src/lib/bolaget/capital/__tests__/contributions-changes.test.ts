@@ -13,7 +13,7 @@ vi.mock('@/lib/bolaget/people', () => ({
   loadRegisterParties: vi.fn().mockResolvedValue(new Map()),
   ensureRegisterParty: vi.fn(),
   checkPartyRef: vi.fn(),
-  matchRegisterPerson: vi.fn(),
+  findRegisterPersonByName: vi.fn(),
 }))
 vi.mock('@/lib/bolaget/share-register', () => ({ registerShareEvent: vi.fn() }))
 vi.mock('../free-equity', () => ({ checkFreeEquity: vi.fn() }))
@@ -132,6 +132,20 @@ describe('createShareholderContribution', () => {
       expect(await createShareholderContribution(ctx, { kind: 'repayment', repays_contribution_id: ORIGINAL, promised_on: '2026-04-01', amount: 1, decided_by: 'extra_stamma', decided_on: '2026-05-01' }, { dryRun: true }))
         .toMatchObject({ ok: false, code: 'BOLAGET_DATES_INVALID' })
     })
+  })
+
+  it('does not count a repayment whose verifikat was never posted', async () => {
+    mock.setTable('shareholder_contributions', (chain) => ({
+      data: chain.some((c) => c.method === 'update')
+        ? [{ id: 'r2' }]
+        : [
+            { id: ORIGINAL, party_id: ANNA, kind: 'contribution', amount: 50_000, conditional: true, status: 'booked', repays_contribution_id: null, journal_entry_id: 'je-o' },
+            { id: 'r1', party_id: ANNA, kind: 'repayment', amount: 40_000, conditional: true, status: 'booked', repays_contribution_id: ORIGINAL, journal_entry_id: 'je-d' },
+          ],
+    }))
+    mock.setTable('journal_entries', { data: [{ id: 'je-o', status: 'posted' }, { id: 'je-d', status: 'draft' }] })
+    vi.mocked(checkFreeEquity).mockResolvedValue({ basis: 'balance_sheet', adopted_on: '2026-05-01', exceeds: false, available: 1_000_000 } as never)
+    expect(await createShareholderContribution(ctx, { kind: 'repayment', repays_contribution_id: ORIGINAL, promised_on: '2026-10-01', amount: 50_000, decided_by: 'arsstamma', decided_on: '2026-05-01' }, { dryRun: true })).toMatchObject({ ok: true, dryRun: true })
   })
 
   it('refuses to repay more than is left, or an ovillkorat tillskott', async () => {

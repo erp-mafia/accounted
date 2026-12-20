@@ -134,16 +134,18 @@ function unpostedStep(change: CapitalChangeRow, unposted: ReadonlySet<string>): 
   return change.booking_claim ? { step: change.booking_claim, draftId: null } : null
 }
 
-const stepUndone = (step: CapitalStep) =>
+const withoutStep = (change: CapitalChangeRow, step: CapitalStep): CapitalChangeRow =>
   step === 'payment'
-    ? { payment_entry_id: null, booking_claim: null }
-    : { registration_entry_id: null, registered_on: null, status: 'decided' as const, booking_claim: null }
-
-const withoutStep = (change: CapitalChangeRow, step: CapitalStep): CapitalChangeRow => ({ ...change, ...stepUndone(step) })
+    ? { ...change, payment_entry_id: null, booking_claim: null }
+    : { ...change, registration_entry_id: null, registered_on: null, status: 'decided', booking_claim: null }
 
 /** Moves a claimed step back, when it names the draft given (null: none yet). */
 function takeStepBack(ctx: OperationContext, changeId: string, step: CapitalStep, draftId: string | null) {
-  const undone = ctx.supabase.from('capital_changes').update(stepUndone(step)).eq('company_id', ctx.companyId).eq('id', changeId)
+  const changes = ctx.supabase.from('capital_changes')
+  const undone =
+    step === 'payment'
+      ? changes.update({ payment_entry_id: null, booking_claim: null }).eq('company_id', ctx.companyId).eq('id', changeId)
+      : changes.update({ registration_entry_id: null, registered_on: null, status: 'decided', booking_claim: null }).eq('company_id', ctx.companyId).eq('id', changeId)
   const column = step === 'payment' ? 'payment_entry_id' : 'registration_entry_id'
   return draftId === null ? undone.eq('booking_claim', step).is(column, null) : undone.eq(column, draftId)
 }
@@ -154,13 +156,13 @@ const stepName = (step: CapitalStep): StepName =>
 /** The verifikat text of a step, up to the date a registration adds. */
 const stepText = (change: CapitalChangeRow, step: CapitalStep) => `${CAPITAL_CHANGE_LABELS_SV[change.kind]}: ${step === 'payment' ? 'inbetalning' : 'registrerad'}`
 
-/** Posted verifikat that may be a step of a change, though no change names them: its amount on the aktiekapital account and, for a step nobody has claimed, its text too. */
-function unnamedSteps(ctx: OperationContext, change: CapitalChangeRow, step: CapitalStep, claimedBefore: boolean): Promise<string[]> {
+/** Posted verifikat that may be a step of a change, though no change names them: its text, and its amount on the aktiekapital account. */
+function unnamedSteps(ctx: OperationContext, change: CapitalChangeRow, step: CapitalStep): Promise<string[]> {
   return unnamedVouchers(ctx, {
     account: step === 'payment' ? UNREGISTERED_SHARE_CAPITAL_ACCOUNT : SHARE_CAPITAL_ACCOUNT,
     side: step === 'registration' && change.kind === 'minskning' ? 'debit' : 'credit',
     since: change.created_at,
-    isLike: (v) => roundOre(v.amount) === roundOre(change.share_capital_amount) && (claimedBefore || Boolean(v.description?.startsWith(stepText(change, step)))),
+    isLike: (v) => roundOre(v.amount) === roundOre(change.share_capital_amount) && Boolean(v.description?.startsWith(stepText(change, step))),
     named: async () => {
       const { data, error } = await ctx.supabase.from('capital_changes').select('payment_entry_id, registration_entry_id').eq('company_id', ctx.companyId)
       if (error) throw new Error(`capital_changes read failed: ${error.message}`)
@@ -472,7 +474,7 @@ export async function bookCapitalChange(
         id: loaded.id,
         draftId: unposted.draftId,
         updatedAt: loaded.updated_at,
-        vouchers: () => unnamedSteps(ctx, loaded, unposted.step, true),
+        vouchers: () => unnamedSteps(ctx, loaded, unposted.step),
         takeBack: () => takeStepBack(ctx, loaded.id, unposted.step, unposted.draftId).eq('updated_at', loaded.updated_at).select('id'),
       },
       dryRun,
@@ -503,7 +505,7 @@ export async function bookCapitalChange(
   }
 
   if (unposted?.step !== input.step) {
-    const vouchers = await unnamedSteps(ctx, change, input.step, false)
+    const vouchers = await unnamedSteps(ctx, change, input.step)
     if (vouchers.length > 0) return stepInLedger(stepName(input.step), vouchers)
   }
 
@@ -550,9 +552,10 @@ export async function bookCapitalChange(
     },
     // Named in the state the change has when the step is done.
     name: (draftId) =>
-      ctx.supabase
-        .from('capital_changes')
-        .update(input.step === 'payment' ? { payment_entry_id: draftId, booking_claim: null } : { registration_entry_id: draftId, registered_on: input.date, status: 'registered', booking_claim: null })
+      (input.step === 'payment'
+        ? ctx.supabase.from('capital_changes').update({ payment_entry_id: draftId, booking_claim: null })
+        : ctx.supabase.from('capital_changes').update({ registration_entry_id: draftId, registered_on: input.date, status: 'registered', booking_claim: null })
+      )
         .eq('company_id', ctx.companyId)
         .eq('id', change.id)
         .eq('booking_claim', input.step)

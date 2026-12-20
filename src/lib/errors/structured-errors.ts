@@ -17223,8 +17223,8 @@ const BOLAGET_CAPITAL: Record<string, StructuredErrorEntry> = {
   },
   CONTRIBUTION_ALREADY_BOOKED: {
     httpStatus: 409,
-    message_sv: 'Tillskottet eller återbetalningen bokfördes nyss. Inget bokförs en gång till. Gäller det ytterligare en med samma belopp och dag, vänta en kvart och försök igen.',
-    message_en: 'The contribution or repayment was booked just now. Nothing is booked a second time. If this is another one of the same amount and day, wait 15 minutes and try again.',
+    message_sv: 'Tillskottet eller återbetalningen finns redan i bokföringen. Inget bokförs en gång till. Gäller det ytterligare en betalning med samma belopp och dag, förhandsgranska igen och bokför den därifrån.',
+    message_en: 'The contribution or repayment is in the ledger already. Nothing is booked a second time. If this is another payment of the same amount and day, preview it again and book it from there.',
     thrown_message_sv: true,
   },
   CONTRIBUTION_APPEND_ONLY: {

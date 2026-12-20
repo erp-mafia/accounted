@@ -19,6 +19,7 @@ vi.mock('@/lib/supabase/server', async (importOriginal) => ({
 import { bookCapitalChange, loadCapitalChanges } from '@/lib/bolaget/capital/capital-changes'
 import { createShareholderContribution, loadContributions, type ContributionInput } from '@/lib/bolaget/capital/contributions'
 import { reverseCapitalEntry } from '@/lib/bolaget/capital/postings'
+import { loadRegisteredRepayments } from '@/lib/bolaget/capital/repayment-reporting'
 import { whenInitialized } from '@/lib/initialized'
 import { seedCompany } from '@/tests/pg/fixtures'
 import { getPool } from '@/tests/pg/setup'
@@ -102,6 +103,17 @@ describe.each([
     return { company, input, whole: contextOf(company, createToolPgClient()) }
   }
 
+  it('whose draft was named and the answer lost is taken back, and can be booked at once', async () => {
+    const company = await prepared()
+    const input = { capital_change_id: company.changeId, step, date }
+    let writes = 0
+    const lost = clientLosing((method, url) => method === 'PATCH' && url.includes('/capital_changes?') && (writes += 1) === 2)
+    await expect(bookCapitalChange(contextOf(company, lost), input, { dryRun: false })).rejects.toThrow()
+    expect(await entriesLike(company, text)).toEqual({ cancelled: 1 })
+    expect(await bookCapitalChange(contextOf(company, createToolPgClient()), input, { dryRun: false })).toMatchObject({ ok: true })
+    expect(await standing(company, text)).toBe(1)
+  })
+
   it('that stopped before it was posted is not shown as done, and is booked once when nobody can be working on it', async () => {
     const { company, input, whole } = await diedBeforePosting()
     expect(await loadCapitalChanges(whole)).toMatchObject([{ status: 'decided', registered_on: null, registration_entry_id: null, ...(step === 'payment' ? { payment_entry_id: null } : {}) }])
@@ -161,6 +173,24 @@ describe.each([
   })
 })
 
+it('a minskning för återbetalning whose registration was never posted is not one that KU31 and K10 name', async () => {
+  const company = await seedCompany()
+  const { rows } = await getPool().query<{ id: string }>(
+    `INSERT INTO public.capital_changes (company_id, kind, decided_on, decided_by, share_count, share_capital_amount, purpose, target_account, created_by)
+     VALUES ($1, 'minskning', '2026-05-01', 'extra_stamma', 0, 25000, 'aterbetalning', '2890', $2) RETURNING id`,
+    [company.companyId, company.userId],
+  )
+  const whole = contextOf(company, createToolPgClient())
+  const input = { capital_change_id: rows[0]!.id, step: 'registration' as const, date: '2026-05-11' }
+  let writes = 0
+  const dying = clientDyingAfter((method, url) => method === 'PATCH' && url.includes('/capital_changes?') && (writes += 1) === 2)
+  await expect(bookCapitalChange(contextOf(company, dying), input, { dryRun: false })).rejects.toThrow()
+  expect(await loadRegisteredRepayments(whole, 2026)).toEqual([])
+  await ageChange(input.capital_change_id)
+  expect(await bookCapitalChange(whole, input, { dryRun: false })).toMatchObject({ ok: true })
+  expect(await loadRegisteredRepayments(whole, 2026)).toMatchObject([{ registered_on: '2026-05-11' }])
+})
+
 describe('an aktieägartillskott', () => {
   const input = (party_id: string): ContributionInput => ({ holder: { party_id }, promised_on: '2026-03-01', amount: 50_000, conditional: true })
 
@@ -186,23 +216,43 @@ describe('an aktieägartillskott', () => {
     expect(await rowsOf(company)).toEqual(['booked', 'cancelled'])
   })
 
-  it('asked for again just after it was booked names that verifikat; later it warns, and the person decides', async () => {
+  it('asked for again names the verifikat that has it, and is booked beside it only when that one is named', async () => {
     const company = await seedCompany()
     const whole = contextOf(company, createToolPgClient())
     const anna = await shareholder(company)
     const first = await createShareholderContribution(whole, input(anna), { dryRun: false })
-    expect(first).toMatchObject({ ok: true })
+    if (!first.ok || first.dryRun) throw new Error('not booked')
+    await ageAll(company)
     // By the person, or by the name typed again.
     for (const holder of [{ party_id: anna }, { name: 'Anna Ek' }]) {
-      for (const dryRun of [true, false]) expect(await createShareholderContribution(whole, { ...input(anna), holder }, { dryRun })).toMatchObject({ ok: false, code: 'CONTRIBUTION_ALREADY_BOOKED', details: { voucher: expect.stringMatching(/^A\d+$/) } })
+      expect(await createShareholderContribution(whole, { ...input(anna), holder }, { dryRun: false })).toMatchObject({ ok: false, code: 'CONTRIBUTION_ALREADY_BOOKED', details: { vouchers: expect.stringMatching(/^A\d+$/) } })
     }
-    // Another owner's, the same day and amount, is another tillskott.
-    const { rows } = await getPool().query<{ id: string }>(`INSERT INTO public.parties (company_id, user_id, display_name, kind, origin) VALUES ($1, $2, 'Bo Ek', 'person', 'bolaget') RETURNING id`, [company.companyId, company.userId])
-    expect(await createShareholderContribution(whole, input(rows[0]!.id), { dryRun: false })).toMatchObject({ ok: true })
-    await ageAll(company)
-    const later = await createShareholderContribution(whole, input(anna), { dryRun: true })
-    expect(later.ok && later.dryRun ? later.preview.warnings : null).toEqual([expect.stringMatching(/redan bokfört i verifikat A\d+/)])
+    const preview = await createShareholderContribution(whole, input(anna), { dryRun: true })
+    expect(preview).toMatchObject({ ok: true, preview: { same_booked_contribution_ids: [first.data.shareholder_contribution_id], warnings: [expect.stringMatching(/redan bokfört i verifikat A\d+/)] } })
+    const another = { ...input(anna), besides_contribution_ids: [first.data.shareholder_contribution_id] }
+    expect(await createShareholderContribution(whole, another, { dryRun: false })).toMatchObject({ ok: true })
+    // Sent again, its answer lost: the one just booked is not among those it names.
+    expect(await createShareholderContribution(whole, another, { dryRun: false })).toMatchObject({ ok: false, code: 'CONTRIBUTION_ALREADY_BOOKED' })
     expect(await standing(company, 'Villkorat aktieägartillskott')).toBe(2)
+  })
+
+  it('of another owner, the same day and amount, is another one', async () => {
+    const company = await seedCompany()
+    const whole = contextOf(company, createToolPgClient())
+    for (const holder of [{ name: 'Karl Erik Berg' }, { name: 'Anna Ek' }, { name: 'Erik Andersson Holding AB', kind: 'company' as const, org_number: '556012-5790' }, { name: 'Andersson Holding AB', kind: 'company' as const, org_number: '556036-0793' }]) {
+      expect(await createShareholderContribution(whole, { ...input(''), holder }, { dryRun: false })).toMatchObject({ ok: true })
+      expect(await createShareholderContribution(whole, { ...input(''), holder }, { dryRun: false })).toMatchObject({ ok: false, code: 'CONTRIBUTION_ALREADY_BOOKED' })
+    }
+    expect(await standing(company, 'Villkorat aktieägartillskott')).toBe(4)
+  })
+
+  it('whose draft was named and the answer lost is withdrawn, and can be booked at once', async () => {
+    const company = await seedCompany()
+    const anna = await shareholder(company)
+    await expect(createShareholderContribution(contextOf(company, clientLosing((method, url) => method === 'PATCH' && url.includes('/shareholder_contributions'))), input(anna), { dryRun: false })).rejects.toThrow()
+    expect(await rowsOf(company)).toEqual(['cancelled'])
+    expect(await createShareholderContribution(contextOf(company, createToolPgClient()), input(anna), { dryRun: false })).toMatchObject({ ok: true })
+    expect(await entriesLike(company, 'Villkorat aktieägartillskott')).toEqual({ cancelled: 1, posted: 1 })
   })
 
   it.each([

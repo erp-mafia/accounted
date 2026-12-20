@@ -596,7 +596,7 @@ export const shareholderContributionsCreate = defineOperation({
       'CONTRIBUTION_REPAYMENT_EXCEEDS: more than what is left of the tillskott.',
       'CONTRIBUTION_REPAYMENT_DECISION_MISSING: a repayment needs the stämma (decided_by arsstamma or extra_stamma) and its decided_on.',
       'CONTRIBUTION_REPAYMENT_EXCEEDS_FREE_EQUITY: the fritt eget kapital on the decision day does not cover it.',
-      'CONTRIBUTION_ALREADY_BOOKED: the same shareholder, day and amount was booked within the last 15 minutes: read GET /capital-events before trying again.',
+      'CONTRIBUTION_ALREADY_BOOKED: the same shareholder, day and amount is booked already, most often by this request when its answer was lost. Only for another payment: send the ids a dry run gives in same_booked_contribution_ids as besides_contribution_ids.',
       'CAPITAL_STEP_IN_PROGRESS: an earlier try may still be under way. Wait 15 minutes; one that posted nothing is then taken back by the next try.',
       'CAPITAL_VOUCHER_UNLINKED: a posted verifikat that no contribution names looks like this one. Check it and reverse it before booking again.',
     ],
@@ -618,6 +618,7 @@ export const shareholderContributionsCreate = defineOperation({
       decision_id: UUID.nullish(),
       document_id: UUID.nullish().describe('The tillskott agreement in the archive.'),
       counter_account: ContributionCounterAccount.nullish(),
+      besides_contribution_ids: z.array(UUID).max(100).nullish().describe('Only when the same shareholder, day and amount is booked already and this is another payment: the ids of those (same_booked_contribution_ids in the dry run).'),
       note: NOTE.nullish(),
     })
     .strict(),
@@ -636,7 +637,10 @@ export const shareholderContributionsCreate = defineOperation({
     description: 'Stage an aktieägartillskott (villkorat or ovillkorat): booked D bank / K 2093 (K2 15.5); or the repayment of a villkorat one, D 2093 / K bank, on a stämma decision within fritt eget kapital.',
     visibility: 'search',
     keywords: ['aktieägartillskott', 'villkorat aktieägartillskott', 'ovillkorat aktieägartillskott', 'kapitaltillskott', 'återbetalning tillskott'],
-    stage: { pendingType: 'create_shareholder_contribution', title: (input) => (input.kind === 'repayment' ? stagedTitle('create_shareholder_contribution_repayment')`Återbetalning av aktieägartillskott` : stagedTitle('create_shareholder_contribution')`Aktieägartillskott`) },
+    stage: { pendingType: 'create_shareholder_contribution', title: (input) => (input.kind === 'repayment' ? stagedTitle('create_shareholder_contribution_repayment')`Återbetalning av aktieägartillskott` : stagedTitle('create_shareholder_contribution')`Aktieägartillskott`),
+      // The approver saw which ones are booked already: the approval books this one besides those, and no other.
+      pinParams: (input, preview) => (Array.isArray(preview.same_booked_contribution_ids) ? { ...input, besides_contribution_ids: preview.same_booked_contribution_ids } : input),
+    },
   },
   run: (ctx, input, { dryRun }) =>
     gated(ctx, () =>

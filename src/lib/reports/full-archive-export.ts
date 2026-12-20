@@ -1450,8 +1450,8 @@ export const MASTER_DATA_DUMP_TABLES: MasterDataTableSpec[] = [
   { name: 'beneficial_owner_assessments', file: 'beneficial_owner_assessments.json', orderBy: 'created_at' },
   // Bolaget capital events: the dividend decisions with each holder's part
   // (the KU31 rests on them), the KU31 answers and field 570 numbers, the
-  // aktieägartillskott and the changes of aktiekapital. Each points at the
-  // verifikat it posted. No personnummer is held in any of them.
+  // aktieägartillskott and the changes of aktiekapital. Each points at
+  // its verifikat, one whose booking did not finish at a draft. No personnummer is held in any of them.
   { name: 'dividends', file: 'dividends.json', orderBy: 'created_at' },
   { name: 'dividend_distributions', file: 'dividend_distributions.json', orderBy: 'created_at' },
   { name: 'ku31_filings', file: 'ku31_filings.json', orderBy: 'created_at' },

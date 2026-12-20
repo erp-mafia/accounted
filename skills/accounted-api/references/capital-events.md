@@ -675,7 +675,7 @@ A tillskott is booked to balanserat resultat when promised (K2 15.5): D bank (or
 - CONTRIBUTION_REPAYMENT_EXCEEDS: more than what is left of the tillskott.
 - CONTRIBUTION_REPAYMENT_DECISION_MISSING: a repayment needs the stämma (decided_by arsstamma or extra_stamma) and its decided_on.
 - CONTRIBUTION_REPAYMENT_EXCEEDS_FREE_EQUITY: the fritt eget kapital on the decision day does not cover it.
-- CONTRIBUTION_ALREADY_BOOKED: the same shareholder, day and amount was booked within the last 15 minutes: read GET /capital-events before trying again.
+- CONTRIBUTION_ALREADY_BOOKED: the same shareholder, day and amount is booked already, most often by this request when its answer was lost. Only for another payment: send the ids a dry run gives in same_booked_contribution_ids as besides_contribution_ids.
 - CAPITAL_STEP_IN_PROGRESS: an earlier try may still be under way. Wait 15 minutes; one that posted nothing is then taken back by the next try.
 - CAPITAL_VOUCHER_UNLINKED: a posted verifikat that no contribution names looks like this one. Check it and reverse it before booking again.
 
@@ -702,6 +702,7 @@ Request body:
   decision_id?: string | null,
   document_id?: string | null,
   counter_account?: string | null,
+  besides_contribution_ids?: string[] | null,
   note?: string | null
 }
 ```

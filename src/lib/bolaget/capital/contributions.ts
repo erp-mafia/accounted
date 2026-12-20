@@ -22,10 +22,10 @@ import { roundOre, sumOre } from '@/lib/money'
 import type { OperationContext, OperationOutcome, OperationWarning } from '@/lib/operations/types'
 import { normalizeOrgNumber } from '@/lib/invariants/org-number'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
-import { checkPartyRef, ensureRegisterParty, loadRegisterParties, matchRegisterPerson, type PartyRef } from '../people'
+import { checkPartyRef, ensureRegisterParty, findRegisterPersonByName, loadRegisterParties, type PartyRef } from '../people'
 import { checkFreeEquity } from './free-equity'
 import { contributionLines, contributionRepaymentLines } from './postings'
-import { entryStates, postStep, releaseUnpostedStep, stepInLedger, stepIsSettled, stepRefusal, unnamedVouchers, unpostedEntries, type Refusal, type StepName } from './steps'
+import { entryStates, postStep, releaseUnpostedStep, stepInLedger, stepRefusal, unnamedVouchers, unpostedEntries, type Refusal, type StepName } from './steps'
 import { resolvePrimaryBankAccount } from '@/lib/bookkeeping/settlement-account'
 import { CONTRIBUTION_ACCOUNT, type CapitalDecidedBy, type ContributionKind } from './types'
 
@@ -88,6 +88,8 @@ export interface ContributionInput {
   document_id?: string | null
   /** The bank account (19xx), or 1685 for a tillskott promised and not yet paid. */
   counter_account?: string | null
+  /** The same tillskott or repayment booked already, that this one comes on top of: without them it is refused as booked. */
+  besides_contribution_ids?: string[] | null
   note?: string | null
 }
 
@@ -115,15 +117,25 @@ const contributionText = (c: SameContribution) =>
 const contributionName = (c: SameContribution): StepName =>
   c.kind === 'repayment' ? { sv: 'Återbetalningen', en: 'The repayment' } : { sv: 'Tillskottet', en: 'The contribution' }
 
-/** The same entry by the same shareholder: by the party, or by the name or org number of one not chosen from the register. */
+/**
+ * The same entry by the same shareholder: the party chosen, or the one a name
+ * or org number stands for as ensureRegisterParty reads it. It makes a new
+ * party for a name it cannot place, so there the same name is the same holder.
+ */
 async function sameAttempts<T extends ContributionRow>(ctx: OperationContext, attempts: T[], wanted: SameContribution, holder: PartyRef): Promise<T[]> {
   const like = attempts.filter((a) => isSame(a, wanted))
   if (like.length === 0 || holder.party_id) return like.filter((a) => a.party_id === holder.party_id)
+  const isCompany = holder.kind === 'company' || Boolean(holder.org_number)
+  const person = isCompany ? null : await findRegisterPersonByName(ctx.supabase, ctx.companyId, holder.name ?? '')
+  if (person) return like.filter((a) => a.party_id === person.party_id)
   const parties = await loadRegisterParties(ctx.companyId, like.map((a) => a.party_id))
-  const org = normalizeOrgNumber(holder.org_number ?? '')
+  const nameKey = (name: string | null | undefined) => (name ?? '').trim().toLocaleLowerCase('sv')
+  const org = normalizeOrgNumber(holder.org_number)
   return like.filter((a) => {
     const party = parties.get(a.party_id)
-    return party && ((org && normalizeOrgNumber(party.org_number ?? '') === org) || matchRegisterPerson([{ id: a.party_id, display_name: party.name }], holder.name ?? ''))
+    if (!party || (party.kind === 'company') !== isCompany) return false
+    const theirs = normalizeOrgNumber(party.org_number)
+    return org && theirs ? org === theirs : nameKey(party.name) === nameKey(holder.name)
   })
 }
 
@@ -152,33 +164,35 @@ async function withdrawOwn(ctx: OperationContext, id: string): Promise<void> {
 
 /**
  * What was entered before of the same tillskott or repayment. An attempt whose
- * verifikat was never posted is taken back (a dry run only answers the same).
- * One booked a moment ago is this one, asked for again because its answer was
- * lost: refused, as is a verifikat that no row names. One booked earlier is
- * told, and the person decides.
+ * verifikat was never posted is taken back (a dry run only answers the same),
+ * and a verifikat that no row names is refused. One that is booked already is
+ * most often this one, asked for again because its answer was lost: the dry
+ * run names it, and it is booked again only by a caller that says it has seen
+ * it (besides_contribution_ids).
  */
 async function enteredBefore(
   ctx: OperationContext,
   wanted: SameContribution,
   holder: PartyRef,
+  besides: readonly string[],
   dryRun: boolean,
-): Promise<{ refusal: Refusal } | { seen: ReadonlySet<string>; warnings: OperationWarning[] }> {
+): Promise<{ refusal: Refusal } | { seen: ReadonlySet<string>; booked: string[]; warnings: OperationWarning[] }> {
   const same = await sameAttempts(ctx, await loadAttempts(ctx), wanted, holder)
   const what = contributionName(wanted)
   const states = await entryStates(ctx.supabase, ctx.companyId, same.flatMap((a) => a.journal_entry_id ?? []))
   const standing = same.flatMap((attempt) => {
     const entry = attempt.journal_entry_id === null ? undefined : states.get(attempt.journal_entry_id)
-    return entry?.status === 'posted' ? [{ attempt, voucher: formatVoucher(entry) }] : []
+    return entry?.status === 'posted' ? [{ id: attempt.id, voucher: formatVoucher(entry) }] : []
   })
-  const justNow = standing.find(({ attempt }) => !stepIsSettled(attempt.updated_at))
-  if (justNow) {
+  const unseen = standing.filter((s) => !besides.includes(s.id)).map((s) => s.voucher).join(', ')
+  if (unseen && !dryRun) {
     return {
       refusal: {
         ok: false,
         code: 'CONTRIBUTION_ALREADY_BOOKED',
-        details: { voucher: justNow.voucher, shareholder_contribution_id: justNow.attempt.id },
-        messageSv: `${what.sv} bokfördes nyss i verifikat ${justNow.voucher}. Inget bokförs en gång till. Gäller det ytterligare en med samma belopp och dag, vänta en kvart och försök igen.`,
-        messageEn: `${what.en} was booked just now in voucher ${justNow.voucher}. Nothing is booked a second time. If this is another one of the same amount and day, wait 15 minutes and try again.`,
+        details: { vouchers: unseen, shareholder_contribution_ids: standing.map((s) => s.id) },
+        messageSv: `${what.sv} finns redan i bokföringen, i verifikat ${unseen}. Inget bokförs en gång till. Gäller det ytterligare en betalning med samma belopp och dag, förhandsgranska igen och bokför den därifrån.`,
+        messageEn: `${what.en} is in the ledger already, in voucher ${unseen}. Nothing is booked a second time. If this is another payment of the same amount and day, preview it again and book it from there.`,
       },
     }
   }
@@ -202,6 +216,7 @@ async function enteredBefore(
   const vouchers = standing.map((s) => s.voucher).join(', ')
   return {
     seen: new Set(same.map((a) => a.id)),
+    booked: standing.map((s) => s.id),
     warnings: vouchers
       ? [warning(
           'CONTRIBUTION_SAME_BOOKED',
@@ -249,7 +264,7 @@ export async function createShareholderContribution(
   }
 
   const wanted: SameContribution = { kind, promised_on: input.promised_on, amount, conditional, repays_contribution_id: original?.id ?? null }
-  const before = await enteredBefore(ctx, wanted, partyRef, dryRun)
+  const before = await enteredBefore(ctx, wanted, partyRef, input.besides_contribution_ids ?? [], dryRun)
   if ('refusal' in before) return before.refusal
   warnings.push(...before.warnings)
 
@@ -292,6 +307,7 @@ export async function createShareholderContribution(
         amount,
         conditional,
         lines: lines.map((l) => ({ account_number: l.account_number, debit: l.debit_amount, credit: l.credit_amount })),
+        ...(before.booked.length > 0 ? { same_booked_contribution_ids: before.booked } : {}),
         warnings: warnings.map((w) => w.message_sv),
       },
     }
@@ -304,7 +320,11 @@ export async function createShareholderContribution(
     id,
     company_id: ctx.companyId,
     party_id: partyId,
-    ...wanted,
+    kind,
+    promised_on: input.promised_on,
+    amount,
+    conditional,
+    repays_contribution_id: wanted.repays_contribution_id,
     decided_on: input.decided_on ?? null,
     decided_by: input.decided_by ?? null,
     decision_id: input.decision_id ?? null,

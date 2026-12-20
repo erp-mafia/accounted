@@ -365,9 +365,12 @@ export function CapitalEvents() {
       promised_on: contributionForm.promised_on,
       amount: parseAmountInput(contributionForm.amount),
       counter_account: contributionForm.counter_account || null,
+      // Booked from a preview that named the same one booked already: this is another.
+      ...(dryRun ? {} : { besides_contribution_ids: preview?.same_booked_contribution_ids ?? null }),
     }
     const result = await post('/api/bolaget/capital/contributions', body, dryRun, t('contribution_failed'))
-    if (!result.ok) return
+    // Nothing says whether it was booked when the answer was lost: a new preview does.
+    if (!result.ok) return setPreview(null)
     if (dryRun) return setPreview(result.data ?? null)
     setContributionForm(null)
     done(t('contribution_saved'), result.warnings)
