@@ -112,6 +112,14 @@ describe("where a document goes: the Inkorg's question for it", () => {
     expect(documentPlace(makeItem({ status: 'error' }), TODAY)).toBe('bokfor')
   })
 
+  it('never Betala for a copy of an invoice already registered or booked: Koppla, where it is taken out', () => {
+    const copy = makeItem({
+      extracted_data: reading({ documentKind: 'supplier_invoice', invoice: { dueDate: '2026-08-19' } }),
+      same_invoice: { item_ids: ['booked'], handled_item_id: 'booked' },
+    })
+    expect(documentPlace(copy, TODAY)).toBe('koppla')
+  })
+
   it('lists an unpaid invoice by its due date, red once it has passed', () => {
     const item = makeItem({ id: 'bill', extracted_data: reading({ documentKind: 'supplier_invoice', invoice: { dueDate: '2026-12-01' }, totals: { total: 900 } }) })
     const list = buildNextStepList(sources({ items: [item] }))

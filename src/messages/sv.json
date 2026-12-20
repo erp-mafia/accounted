@@ -24183,6 +24183,7 @@
     "q_supplier_invoice_done": "Registrerad som leverantörsfaktura",
     "q_already_booked_with": "Redan bokförd",
     "q_same_file_booked": "Samma fil är redan bokförd",
+    "q_same_invoice_handled": "Kopia av en faktura som redan är registrerad",
     "q_final_tax": "Besked om slutlig skatt",
     "q_skatteverket_letter": "Brev från Skatteverket",
     "ev_due": "Förfaller {date}",
