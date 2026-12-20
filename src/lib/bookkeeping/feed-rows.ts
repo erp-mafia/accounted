@@ -36,3 +36,14 @@ export function withoutFeedConnectorRows<Query>(query: Query): Query {
 export function feedProviderName(importSource: string): string | null {
   return importSource === 'stripe' ? 'Stripe' : null
 }
+
+/**
+ * The one row a list gathers a feed row into: its cash account's, or, for a
+ * row on no cash account, its feed's. The decision inbox lists a feed's rows
+ * as one row per key (lib/worklist/next-step-list.ts foldRows), and Hem
+ * counts them the same way there (lib/worklist/categories.ts
+ * countFeedRowsFoldedAway).
+ */
+export function feedFoldKey(cashAccountId: string | null, importSource: string): string {
+  return cashAccountId ?? importSource
+}

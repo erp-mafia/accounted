@@ -55,9 +55,11 @@ export interface CountRowInput {
   /**
    * Att bokföra's own figures (WorklistCounts.toBook): with them the row
    * counts what the list holds, every open bank row and a receipt shown on
-   * its bank row once. Without them it sums the triage counts.
+   * its bank row once, and, where the decision inbox gathers a feed's rows
+   * into one row per cash account (feedRowsFolded), those rows as one each.
+   * Without them it sums the triage counts.
    */
-  toBook?: { bankRows: number; foundPairs: number } | null
+  toBook?: { bankRows: number; foundPairs: number; feedRowsFolded?: number } | null
   /**
    * Bank rows a waiting proposal would already book
    * (lib/worklist/agent-preparation.ts): the row keeps its number, the one its
@@ -83,7 +85,7 @@ export function countRowSpecs({ counts, inboxHref, invoiceSetRows, personAttestR
   })
 
   if (bookingScreen) {
-    const bankRows = toBook ? Math.max(0, toBook.bankRows) : n('book_transaction')
+    const bankRows = toBook ? Math.max(0, toBook.bankRows - Math.max(0, toBook.feedRowsFolded ?? 0)) : n('book_transaction')
     const documents = Math.max(0, n('inbox_document') - (toBook ? Math.max(0, toBook.foundPairs) : 0))
     const total = bankRows + n('book_skattekonto') + documents
     add(total, {

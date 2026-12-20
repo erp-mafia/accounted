@@ -18,6 +18,7 @@ import type { OpenSuggestion } from '@/lib/suggestions/types'
 import { isArkivBrainEnabled, isArkivSectionEnabled } from '@/lib/arkiv/flag'
 import { inboxHref, isInkorgV2Enabled } from '@/lib/inkorg/flag'
 import { isBookingScreenEnabled } from '@/lib/env/booking-screen-switch'
+import { isDecisionInboxEnabled } from '@/lib/env/att-gora-list-switch'
 import { isInflowSorterEnabled } from '@/lib/env/inflow-sorter-switch'
 import { inboxCompanionIds } from './inbox-companions'
 import {
@@ -52,6 +53,7 @@ import {
   countUnbookedTransactions,
   countOpenBankRows,
   countFoundPairs,
+  countFeedRowsFoldedAway,
   countVerifikatMissingDocument,
   watchCountFailures,
 } from './categories'
@@ -158,6 +160,8 @@ export async function getWorklistCounts(
   const brain = isArkivBrainEnabled(companyId)
   // With the booking screen, Hem's Att bokföra row counts what the list holds.
   const toBook = isBookingScreenEnabled(companyId)
+  // Where the decision inbox is the list, it gathers a feed's rows into one row per cash account: Hem counts them so.
+  const feedsAsOne = toBook && isDecisionInboxEnabled(companyId)
   // The decision row and the daily batch row count an invoice once (lib/collections/batch.ts).
   const collectionWork = countCollectionDecisionsAndBatch(supabase, companyId)
   const {
@@ -196,6 +200,7 @@ export async function getWorklistCounts(
       paymentsToSign,
       openBankRows,
       foundPairs,
+      feedRowsFolded,
     ],
     failed: failedCounts,
   } = await watchCountFailures(companyId, () => Promise.all([
@@ -260,6 +265,7 @@ export async function getWorklistCounts(
       : countPaymentsToSignDue(supabase, companyId),
     toBook ? countOpenBankRows(supabase, companyId) : 0,
     toBook ? countFoundPairs(supabase, companyId) : 0,
+    feedsAsOne ? countFeedRowsFoldedAway(supabase, companyId) : 0,
   ]))
 
   // The overdue customer invoices are one grouped row (lib/worklist/types.ts
@@ -338,7 +344,7 @@ export async function getWorklistCounts(
       (paymentsToSign > 0 ? 1 : 0),
     overdueInvoices: overdueInvoice > 0 ? overdueInvoices : null,
     inboxHref: inboxHref(isInkorgV2Enabled(companyId)),
-    ...(toBook ? { toBook: { bankRows: openBankRows, foundPairs } } : {}),
+    ...(toBook ? { toBook: { bankRows: openBankRows, foundPairs, ...(feedsAsOne ? { feedRowsFolded } : {}) } } : {}),
     // Set only when true, so a complete payload keeps its shape.
     ...(failedCounts.length > 0 ? { incomplete: true } : {}),
   }

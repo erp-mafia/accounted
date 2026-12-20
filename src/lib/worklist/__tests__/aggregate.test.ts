@@ -5,6 +5,7 @@ vi.mock('../categories', () => ({
   countUnbookedTransactions: vi.fn().mockResolvedValue(4),
   countOpenBankRows: vi.fn().mockResolvedValue(9),
   countFoundPairs: vi.fn().mockResolvedValue(1),
+  countFeedRowsFoldedAway: vi.fn().mockResolvedValue(5),
   countUnbookedSkattekontoRows: vi.fn().mockResolvedValue(7),
   countInboxDocuments: vi.fn().mockResolvedValue(6),
   countSuggestedMatches: vi.fn().mockResolvedValue(2),
@@ -50,7 +51,7 @@ vi.mock('@/lib/suggestions/list', () => ({
 }))
 
 import { getWorklistCounts } from '../aggregate'
-import { watchCountFailures } from '../categories'
+import { countFeedRowsFoldedAway, watchCountFailures } from '../categories'
 
 const supabase = {} as SupabaseClient
 
@@ -85,6 +86,23 @@ describe('getWorklistCounts: Att bokföra\'s figures', () => {
     expect(data.toBook).toEqual({ bankRows: 9, foundPairs: 1 })
     // The triage count and the total are what they were.
     expect(data.counts.book_transaction).toBe(4)
+  })
+
+  it('answers the feed rows the decision inbox gathers where it is switched on, and reads them nowhere else', async () => {
+    const list = process.env.ATT_GORA_LIST_COMPANY_IDS
+    try {
+      process.env.BOOKING_SCREEN_COMPANY_IDS = '*'
+      process.env.ATT_GORA_LIST_COMPANY_IDS = 'company-1'
+      expect((await getWorklistCounts(supabase, 'company-1')).toBook).toEqual({ bankRows: 9, foundPairs: 1, feedRowsFolded: 5 })
+      expect(countFeedRowsFoldedAway).toHaveBeenCalledTimes(1)
+
+      vi.mocked(countFeedRowsFoldedAway).mockClear()
+      expect((await getWorklistCounts(supabase, 'company-2')).toBook).toEqual({ bankRows: 9, foundPairs: 1 })
+      expect(countFeedRowsFoldedAway).not.toHaveBeenCalled()
+    } finally {
+      if (list === undefined) delete process.env.ATT_GORA_LIST_COMPANY_IDS
+      else process.env.ATT_GORA_LIST_COMPANY_IDS = list
+    }
   })
 
   it('answers none without the booking screen', async () => {
