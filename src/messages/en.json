@@ -25630,7 +25630,7 @@
     "dividends_empty_ledger_body": "{count, plural, one {One dividend payout in {year} is in the books but not here} other {# dividend payouts in {year} are in the books but not here}}. Add the recipients under KU31 statement.",
     "ledger_split_note": "Split as the share register stood on {date}. Change it if the dividend went to someone else.",
     "ledger_payment_date_hint": "The payment day is the day the dividend could be drawn: the day of the general meeting, unless the meeting decided a later day. Its year decides which KU31 the dividend belongs to, even when the money was paid out in a later year.",
-    "ledger_ku31_filed": "KU31 for {year} is already filed for every dividend of that year, this one included, so no reminder is needed.",
+    "ledger_ku31_filed": "KU31 for {year} is already filed for every dividend of that year, this one included. If the register has more dividends for {year}, the reminder may stay open: if it does, tick it off under Important dates.",
     "ledger_remove_recipient": "Remove",
     "ledger_confirm": "Save the recipients",
     "ledger_saved": "The recipients are saved",

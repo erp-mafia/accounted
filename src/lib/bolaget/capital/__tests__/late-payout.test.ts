@@ -478,7 +478,7 @@ describe('a closed reminder answers for the dividends known when it was closed',
   })
 
   describe('two dividends of 2024 paid out in 2026, each with its own answer', () => {
-    const two = async (first: boolean, second: boolean) => {
+    const two = async (first: boolean | undefined, second: boolean) => {
       payout('late', '2026-03-10', 100_000)
       payout('late-2', '2026-04-10', 40_000)
       await record({ ku31_already_filed: first })
@@ -490,10 +490,19 @@ describe('a closed reminder answers for the dividends known when it was closed',
       { first: true, second: false, open: [2024] },
       // An answer that KU31 lacks one stands until that one is withdrawn or the reminder is ticked off.
       { first: false, second: true, open: [2024] },
+      // Nobody was asked about the first, so nobody has said that KU31 has it: a reminder too many.
+      { first: undefined, second: true, open: [2024] },
       { first: false, second: false, open: [2024] },
       { first: true, second: true, open: [] },
     ])('KU31 is filed: $first and then $second', async ({ first, second, open }) => {
       expect(await two(first, second)).toEqual(open)
+    })
+
+    it('a tick by mistake on one that is withdrawn leaves the reminder of the other', async () => {
+      expect(await two(false, true)).toEqual([2024])
+      await withdraw()
+      // The withdrawn one's payout waits for its recipients again, in its own year.
+      expect(openYears()).toEqual([2024, 2026])
     })
 
     it('a tick by mistake is taken back by recording it again', async () => {

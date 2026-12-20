@@ -25630,7 +25630,7 @@
     "dividends_empty_ledger_body": "{count, plural, one {En utbetalning av utdelning under {year} finns i bokföringen men inte här} other {# utbetalningar av utdelning under {year} finns i bokföringen men inte här}}. Ange mottagare under Kontrolluppgift KU31.",
     "ledger_split_note": "Fördelat enligt aktieboken den {date}. Ändra om utdelningen gick till någon annan.",
     "ledger_payment_date_hint": "Betalningsdagen är dagen utdelningen kunde lyftas: stämmans dag, om stämman inte beslutade en senare dag. Dess år avgör vilken KU31 utdelningen hör till, även när pengarna betalades ut ett senare år.",
-    "ledger_ku31_filed": "KU31 för {year} är redan lämnad för alla utdelningar det året, även den här, så ingen påminnelse behövs.",
+    "ledger_ku31_filed": "KU31 för {year} är redan lämnad för alla utdelningar det året, även den här. Finns det fler utdelningar för {year} i registret kan påminnelsen ligga kvar: bocka i så fall av den under Viktiga datum.",
     "ledger_remove_recipient": "Ta bort",
     "ledger_confirm": "Spara mottagarna",
     "ledger_saved": "Mottagarna är sparade",
