@@ -177,6 +177,7 @@ vi.mock('@/lib/bokslut/arsredovisning/version-service', async (importOriginal) =
 })
 
 import { tools, isStagingTool, STAGE_BRIDGE_TARGETS } from '../server'
+import { addMonthsIso, todayIsoStockholm } from '@/lib/dates/iso'
 import { createServiceClient } from '@/lib/supabase/server'
 import { makeCompanySettings, makeCustomer, makeInvoice } from '@/tests/helpers'
 import { registerPeppolTransport } from '@/lib/invoices/peppol-transport'
@@ -1490,7 +1491,7 @@ const BRIDGE_TARGET_FIXTURES: Record<string, Fixture> = {
       'rpc:company_capability_grant_rows': { expires_at: null },
       cash_accounts: { iban: 'SE3550000000054910000003', currency: 'SEK', name: 'Företagskonto', enabled: true, bank_connection: { bank_name: 'SEB' } },
       supplier_invoices: {
-        status: 'approved', approved_at: '2026-08-01T10:00:00Z', due_date: '2099-08-20', remaining_amount: 737.5, currency: 'SEK',
+        status: 'approved', approved_at: '2026-08-01T10:00:00Z', due_date: addMonthsIso(todayIsoStockholm(), 6), remaining_amount: 737.5, currency: 'SEK',
         is_credit_note: false, payment_reference: null, supplier_invoice_number: 'CD3014794407', supplier_id: SOME_UUID,
         payee_bankgiro: null, payee_plusgiro: null, payee_clearing: null, payee_account: null,
       },
@@ -1506,7 +1507,7 @@ const BRIDGE_TARGET_FIXTURES: Record<string, Fixture> = {
     rows: {
       'rpc:company_capability_grant_rows': { expires_at: null },
       cash_accounts: { iban: 'SE3550000000054910000003', currency: 'SEK', name: 'Företagskonto', enabled: true, bank_connection: { bank_name: 'SEB' } },
-      salary_runs: { status: 'approved', period_year: 2099, period_month: 11, payment_date: '2099-11-25', payment_file_generated_at: null, corrects_run_id: null },
+      salary_runs: { status: 'approved', period_year: 2099, period_month: 11, payment_date: addMonthsIso(todayIsoStockholm(), 6), payment_file_generated_at: null, corrects_run_id: null },
       salary_run_employees: {
         employee_id: SOME_UUID, net_salary: 21500.5, tax_withheld: 6000, tax_withheld_override: null,
         employee: { first_name: 'Anna', last_name: 'Andersson', clearing_number: '6000', bank_account_number: '123456789' },

@@ -19,6 +19,7 @@ import { tools, isStagingTool, STAGE_BRIDGE_TARGETS } from '../server'
 import { toToolError } from '../tool-result'
 import { makeSwedishIban } from '@/tests/helpers'
 import { TOOL_SCOPE_MAP } from '@/lib/auth/scope-catalog'
+import { addMonthsIso, todayIsoStockholm } from '@/lib/dates/iso'
 import { paymentOrdersList } from '@/lib/operations/payment-orders'
 import {
   registerPaymentInitiationProvider,
@@ -152,7 +153,7 @@ describe('bank payment tools', () => {
       cash_accounts: { id: ACCOUNT_ID, iban: 'SE3550000000054910000003', currency: 'SEK', name: 'Företagskonto', enabled: true, bank_connection: { bank_name: 'SEB' } },
       supplier_invoices: [
         {
-          id: INVOICE_ID, supplier_id: 'sup-1', status: 'approved', approved_at: '2026-08-01T10:00:00Z', due_date: '2099-08-20', remaining_amount: 737.5,
+          id: INVOICE_ID, supplier_id: 'sup-1', status: 'approved', approved_at: '2026-08-01T10:00:00Z', due_date: addMonthsIso(todayIsoStockholm(), 6), remaining_amount: 737.5,
           currency: 'SEK', is_credit_note: false, payment_reference: null, supplier_invoice_number: 'CD3014794407',
           payee_bankgiro: null, payee_plusgiro: null, payee_clearing: null, payee_account: null,
         },
@@ -178,7 +179,7 @@ describe('bank payment tools', () => {
 
   it("prepare stages from an account at a bank outside the tables by its connection's BIC, and names why an account cannot pay (crm#1314)", async () => {
     const invoice = {
-      id: INVOICE_ID, supplier_id: 'sup-1', status: 'approved', approved_at: '2026-08-01T10:00:00Z', due_date: '2099-08-20', remaining_amount: 113,
+      id: INVOICE_ID, supplier_id: 'sup-1', status: 'approved', approved_at: '2026-08-01T10:00:00Z', due_date: addMonthsIso(todayIsoStockholm(), 6), remaining_amount: 113,
       currency: 'SEK', is_credit_note: false, payment_reference: null, supplier_invoice_number: 'F-1',
       payee_bankgiro: null, payee_plusgiro: null, payee_clearing: null, payee_account: null,
     }
@@ -220,7 +221,7 @@ describe('bank payment tools', () => {
       ],
       supplier_invoices: [
         {
-          id: INVOICE_ID, supplier_id: 'sup-1', status: 'approved', approved_at: '2026-08-01T10:00:00Z', due_date: '2099-08-20', remaining_amount: 737.5,
+          id: INVOICE_ID, supplier_id: 'sup-1', status: 'approved', approved_at: '2026-08-01T10:00:00Z', due_date: addMonthsIso(todayIsoStockholm(), 6), remaining_amount: 737.5,
           currency: 'SEK', is_credit_note: false, payment_reference: null, supplier_invoice_number: 'F-1',
           payee_bankgiro: null, payee_plusgiro: null, payee_clearing: null, payee_account: null,
         },

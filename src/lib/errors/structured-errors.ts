@@ -16096,6 +16096,18 @@ const PAYMENT_ORDERS: Record<string, StructuredErrorEntry> = {
         'Nothing was created or sent. Send the request again with cash_account_id set to details.suggested_cash_account_id, the company\'s PlusGiro account. null: none is connected; a person connects it under Settings → Connections, or pays in Nordea\'s own app (for the skattekonto, details.payment has the OCR number, amount and day). Approved payments (details.payment_order_ids) are cancelled and prepared again from that account.',
     },
   },
+  // lib/payments/bank-days.ts: the provider takes a day at most twelve months
+  // ahead, and refuses the payment for good when it is sent with a later one.
+  PAYMENT_DATE_TOO_FAR_AHEAD: {
+    httpStatus: 400,
+    thrown_message_sv: true,
+    message_sv: 'Banken tar emot betalningar högst tolv månader fram. Välj en tidigare betalningsdag, eller vänta tills det är högst tolv månader kvar till dagen.',
+    message_en: 'The bank takes payments at most twelve months ahead. Choose an earlier payment day, or wait until the day is at most twelve months away.',
+    remediation: {
+      description:
+        'Nothing was created, moved or sent. details.latest_execution_date is the last day the bank takes today. Accounted never moves a payment to another day by itself: ask the person whether to pay earlier, or prepare the payment again when its day is at most twelve months away. An approved payment (details.payment_order_ids) stays approved and can be signed then.',
+    },
+  },
   PAYMENT_ORDERS_PAYEE_CONFIRMATION_REQUIRED: {
     httpStatus: 409,
     message_sv: 'Kontot har inte bekräftats för leverantören än, eller skiljer sig från kontot på leverantörskortet. Kontrollera kontot och bekräfta det för varje faktura innan du godkänner.',

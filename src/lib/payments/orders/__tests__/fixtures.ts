@@ -1,4 +1,6 @@
 import { vi } from 'vitest'
+import { addMonthsIso, todayIsoStockholm } from '@/lib/dates/iso'
+import { nextBankDayIso } from '@/lib/payments/bank-days'
 import type { PaymentInitiationProvider } from '@/lib/payments/initiation/provider'
 import { makeTransaction, type createTableMockSupabase, type TableMockResolver, type TableMockResult } from '@/tests/helpers'
 import type { Transaction } from '@/types'
@@ -6,6 +8,8 @@ import type { PaymentOrderBatchRow, PaymentOrderRow } from '../types'
 
 export const COMPANY = 'company-1'
 export const USER = 'user-1'
+/** A banking day half a year ahead: never passed, and never further ahead than the bank takes (bank-days.ts). */
+export const EXECUTION_DAY = nextBankDayIso(addMonthsIso(todayIsoStockholm(), 6))
 export const SIGNER = { personalNumber: '19900101-1239', ipAddress: '203.0.113.10', userAgent: 'UA' }
 
 export function order(id: string, overrides: Partial<PaymentOrderRow> = {}): PaymentOrderRow {
@@ -21,7 +25,7 @@ export function order(id: string, overrides: Partial<PaymentOrderRow> = {}): Pay
     status: 'approved',
     amount: 737.5,
     currency: 'SEK',
-    requested_execution_date: '2031-10-21',
+    requested_execution_date: EXECUTION_DAY,
     cash_account_id: 'acct-1',
     debtor_snapshot: { iban: 'SE3550000000054910000003', bban: null, bic: 'ESSESESS', name: 'Konto', currency: 'SEK', bank_name: null },
     payee_type: 'bankgiro',

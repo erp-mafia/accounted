@@ -34,7 +34,7 @@
 
 import { randomUUID } from 'node:crypto'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
-import { earliestExecutionDateIso, executionDateFor, previousBankDayIso } from '@/lib/payments/bank-days'
+import { earliestExecutionDateIso, executionDateFor, executionDateTooFarAhead, previousBankDayIso } from '@/lib/payments/bank-days'
 import {
   describePayeeAccountProblems,
   maskPayeeAccount,
@@ -300,6 +300,8 @@ export async function prepareSalaryBankPayment(
   const payday = run.payment_date
   const wanted = input.executionDate ?? (payday ? previousBankDayIso(payday) : earliestExecutionDateIso(input.today))
   const executionDate = executionDateFor(wanted, input.today)
+  const tooFarAhead = executionDateTooFarAhead(executionDate, input.today)
+  if (tooFarAhead) return tooFarAhead
   const warnings: SalaryBankPaymentWarning[] = []
   if (input.executionDate && executionDate !== input.executionDate) {
     warnings.push({ code: 'date_moved', from: input.executionDate, to: executionDate })

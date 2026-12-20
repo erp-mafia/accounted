@@ -31,7 +31,7 @@ import { randomUUID } from 'node:crypto'
 import { bookedEntryOf } from '@/lib/bookkeeping/booked-entry-of'
 import { PAYMENT_ATTEST_GATE } from '@/lib/composition/payment-attest-gate'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
-import { earliestExecutionDateIso, executionDateFor } from '@/lib/payments/bank-days'
+import { earliestExecutionDateIso, executionDateFor, executionDateTooFarAhead } from '@/lib/payments/bank-days'
 import { describePayeeAccountProblems, payeeAccountProblem } from '@/lib/payments/bank-account'
 import { giroMessage } from '@/lib/payments/supplier-payee'
 import { EXPENSE_PAYOUT_MAX_CLAIMS } from '@/lib/salary/expense-claim-bank-payment'
@@ -217,6 +217,8 @@ export async function prepareExpensePayoutOrder(
 
   // The bank takes a banking day from tomorrow on.
   const executionDate = executionDateFor(input.executionDate ?? earliestExecutionDateIso(input.today), input.today)
+  const tooFarAhead = executionDateTooFarAhead(executionDate, input.today)
+  if (tooFarAhead) return tooFarAhead
   const warnings: ExpensePayoutWarning[] = []
   if (input.executionDate && executionDate !== input.executionDate) {
     warnings.push({ code: 'date_moved', from: input.executionDate, to: executionDate })

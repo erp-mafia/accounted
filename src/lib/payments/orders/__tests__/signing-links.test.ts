@@ -8,7 +8,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createTableMockSupabase } from '@/tests/helpers'
 import type { OperationContext } from '@/lib/operations/types'
 import { hashInviteToken } from '@/lib/bank-feed/invites'
-import { COMPANY, order, USER } from './fixtures'
+import { COMPANY, EXECUTION_DAY, order, USER } from './fixtures'
 
 const mock = vi.hoisted(() => ({ supabase: null as unknown }))
 vi.mock('@/lib/supabase/server', () => ({ createServiceClient: () => mock.supabase }))
@@ -248,6 +248,18 @@ describe('issuePaymentSigningLink', () => {
     expect(await issuePaymentSigningLink(ctx, { orderIds: ['o1', 'o2'] })).toMatchObject({ ok: false, code: 'FORBIDDEN' })
   })
 
+  it('sends no link over a payment further ahead than the bank takes, naming it', async () => {
+    db.setTable('payment_orders', { data: [order('o1', { requested_execution_date: '2027-12-10' }), order('o2', { requested_execution_date: '2028-01-14' })] })
+    expect(await issuePaymentSigningLink(ctx, { orderIds: ['o1', 'o2'], now: Date.parse('2026-12-17T09:00:00Z') })).toEqual({
+      ok: false,
+      code: 'PAYMENT_DATE_TOO_FAR_AHEAD',
+      details: { execution_date: '2028-01-14', latest_execution_date: '2027-12-17', payment_order_ids: ['o2'] },
+      messageSv: expect.stringContaining('efter 2027-12-17 kan inte signeras än'),
+      messageEn: expect.stringContaining('after 2027-12-17 cannot be signed yet'),
+    })
+    expect(inserted()).toEqual([])
+  })
+
   it('refuses orders another open link already covers', async () => {
     db.setTable('payment_signing_links', { data: [{ id: LINK_ID }] })
     expect(await issuePaymentSigningLink(ctx, { orderIds: ['o1', 'o2'] })).toMatchObject({ ok: false, code: 'PAYMENT_SIGNING_LINK_ALREADY_OPEN', details: { signing_link_ids: [LINK_ID] } })
@@ -454,7 +466,7 @@ describe('describePaymentSigningLink', () => {
       if (select.includes('signing:payment_order_batches')) {
         return {
           data: [
-            { id: 'o1', status: 'approved', amount: '30568.00', requested_execution_date: '2031-10-21', executed_at: null, created_at: '2026-11-23T08:50:00+00:00', signing: null },
+            { id: 'o1', status: 'approved', amount: '30568.00', requested_execution_date: EXECUTION_DAY, executed_at: null, created_at: '2026-11-23T08:50:00+00:00', signing: null },
             { id: 'o2', status: 'approved', amount: '30568.00', requested_execution_date: '2031-10-20', executed_at: null, created_at: '2026-11-23T08:50:00+00:00', signing: null },
             { id: 'signed-elsewhere', status: 'accepted', amount: '30568.00', requested_execution_date: '2031-10-19', executed_at: null, created_at: '2026-11-23T08:50:00+00:00', signing: null },
           ],
@@ -469,7 +481,7 @@ describe('describePaymentSigningLink', () => {
     expect(page.possible_duplicates).toEqual([
       { code: 'possible_duplicate', payment_order_id: 'signed-elsewhere', status: 'accepted', requested_execution_date: '2031-10-19', executed_at: null, pays_declaration: true },
       { code: 'possible_duplicate', payment_order_id: 'o2', status: 'approved', requested_execution_date: '2031-10-20', executed_at: null, pays_declaration: false },
-      { code: 'possible_duplicate', payment_order_id: 'o1', status: 'approved', requested_execution_date: '2031-10-21', executed_at: null, pays_declaration: false },
+      { code: 'possible_duplicate', payment_order_id: 'o1', status: 'approved', requested_execution_date: EXECUTION_DAY, executed_at: null, pays_declaration: false },
     ])
     expect(db.findCalls('payment_orders', 'eq')).toEqual(expect.arrayContaining([['purpose', 'skattekonto']]))
     // The basket and one duplicate read for both of its payments.

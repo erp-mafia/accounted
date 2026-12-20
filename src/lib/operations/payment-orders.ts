@@ -494,6 +494,7 @@ const SKIP_REASON = z
     'abroad_over_reporting_limit',
     'abroad_rate_missing',
     'plusgiro_account_required',
+    'payment_date_too_far_ahead',
   ])
   .describe(
     'not_payable: not approved (or paid, credited...); nothing_remaining; credit_note; foreign_currency (another currency than SEK, where ' +
@@ -505,7 +506,8 @@ const SKIP_REASON = z
       'approved or rejected by a person: gnubok_confirm_supplier_payee stages the approval); not_found; in_payment_file (sits in an active ' +
       'betalfil: cancel it first); already_in_payment (an open bank payment covers the invoice); at_payment_provider (handed over to a connected ' +
       'payment provider to be paid there: a person takes it back first); plusgiro_account_required (Nordea takes ' +
-      'the payment to this bankgiro or plusgiro only from the company\'s PlusGiro account: prepare it again from an account with pays_giro true).',
+      'the payment to this bankgiro or plusgiro only from the company\'s PlusGiro account: prepare it again from an account with pays_giro true); payment_date_too_far_ahead (due more than twelve months ahead, further ' +
+      'than the bank takes: send an earlier execution_date, or prepare it when it is nearer).',
   )
 
 const PrepareWarning = z.object({
@@ -699,6 +701,7 @@ export const paymentOrdersPrepare = defineOperation({
       'PAYMENTS_UNAVAILABLE: bank payments are not switched on for the company (no provider, or a sandbox company). Check GET /payment-orders/availability first.',
       'PAYMENT_ORDERS_ACCOUNT_NOT_PAYABLE: the account needs a Swedish IBAN in SEK, enabled, at a bank the provider reaches; details.reason says which.',
       'PAYMENT_ORDERS_PLUSGIRO_ACCOUNT_REQUIRED: a company\'s ordinary account at Nordea pays no bankgiro or plusgiro number (nor the skattekonto); call again with details.suggested_cash_account_id, its PlusGiro account, or tell the person to connect one when it is null. Among several invoices such a one is skipped (plusgiro_account_required) and the rest are prepared.',
+      'PAYMENT_DATE_TOO_FAR_AHEAD: execution_date, or the day before the skattekonto due date, is more than twelve months ahead, which the bank refuses; details.latest_execution_date is the last day it takes. Nothing is created and the day is never moved: prepare that payment when its day is nearer. An invoice whose own due date is that far ahead is skipped (payment_date_too_far_ahead).',
       'PAYMENT_ORDERS_INELIGIBLE: no invoice in the selection is payable; details.skipped names each reason.',
       'An invoice already in an open bank payment or an active betalfil is skipped (already_in_payment, in_payment_file), never paid twice.',
       'use_stated_payee_for pays the account the invoice states instead of the supplier card for the listed invoices; the database then marks the order\'s payee changed and a person confirms it at approval.',
@@ -739,7 +742,7 @@ export const paymentOrdersPrepare = defineOperation({
       .describe('The company bank account to pay from (cash_account_id from GET /payment-orders/availability, payable true; pays_giro true for a bankgiro or plusgiro number and the skattekonto).'),
     execution_date: isoDateSchema
       .optional()
-      .describe('YYYY-MM-DD for every order; defaults per invoice to the due date, the banking day before it when it falls on a weekend or holiday, or today when that has passed. A non-banking day given here moves to the next banking day. Never in the past.'),
+      .describe('YYYY-MM-DD for every order; defaults per invoice to the due date, the banking day before it when it falls on a weekend or holiday, or today when that has passed. A non-banking day given here moves to the next banking day. Never in the past, and at most twelve months ahead.'),
     use_stated_payee_for: z
       .array(z.string().uuid())
       .max(100)
@@ -765,6 +768,7 @@ export const paymentOrdersPrepare = defineOperation({
     'PAYMENT_ORDERS_EMPTY_SELECTION',
     'PAYMENT_ORDERS_ACCOUNT_NOT_PAYABLE',
     'PAYMENT_ORDERS_PLUSGIRO_ACCOUNT_REQUIRED',
+    'PAYMENT_DATE_TOO_FAR_AHEAD',
     'PAYMENT_ORDERS_INELIGIBLE',
     'PAYMENT_ORDERS_ALREADY_IN_PAYMENT',
     'PAYMENT_ORDERS_IN_PAYMENT_FILE',

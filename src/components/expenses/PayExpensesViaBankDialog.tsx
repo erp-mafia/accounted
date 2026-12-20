@@ -9,7 +9,7 @@ import { DraftPaymentDialogFrame, useBankPaymentDialog, useDraftPaymentCreate } 
 import { PaymentAccountPicker } from '@/components/payments/PaymentAccountPicker'
 import { prepareExpensePayoutPayment } from '@/components/payments/payments-client'
 import { todayIsoStockholm } from '@/lib/dates/iso'
-import { earliestExecutionDateIso } from '@/lib/payments/bank-days'
+import { earliestExecutionDateIso, latestExecutionDateIso } from '@/lib/payments/bank-days'
 import { EXPENSE_PAYOUT_MAX_CLAIMS } from '@/lib/salary/expense-claim-bank-payment'
 import { GIRO_MESSAGE_MAX } from '@/lib/payments/supplier-payee'
 import { formatCurrency } from '@/lib/utils'
@@ -118,6 +118,7 @@ export default function PayExpensesViaBankDialog({
               id="expense-bank-payment-date"
               type="date"
               min={earliest}
+              max={latestExecutionDateIso(todayIsoStockholm())}
               value={executionDate || earliest}
               onChange={(e) => setExecutionDate(e.target.value)}
               className={`${FIELD_INPUT} tabular-nums`}
