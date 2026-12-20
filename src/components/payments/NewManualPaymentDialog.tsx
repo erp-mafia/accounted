@@ -13,6 +13,8 @@ import { useAccounts } from '@/lib/reference-data/hooks'
 import { DraftPaymentDialogFrame, useBankPaymentDialog, useDraftPaymentCreate } from './bank-payment-dialog'
 import { PaymentAccountPicker } from './PaymentAccountPicker'
 import { prepareManualPayment, type ManualPaymentInput } from './payments-client'
+import { FIELD_CLASS, FIELD_LINE_CLASS } from '@/components/ui/field-classes'
+import { cn } from '@/lib/utils'
 
 type PayeeKind = ManualPaymentInput['payee']['type']
 
@@ -119,7 +121,7 @@ export default function NewManualPaymentDialog({
           <dd>
             <select
               id="manual-payment-kind"
-              className="h-8 w-[220px] max-w-full rounded-lg bg-control px-2 text-[13px] shadow-raised"
+              className={cn(FIELD_CLASS, FIELD_LINE_CLASS, 'w-[220px] max-w-full')}
               value={kind}
               onChange={(e) => setKind(e.target.value as PayeeKind)}
             >

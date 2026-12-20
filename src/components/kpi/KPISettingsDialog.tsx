@@ -23,6 +23,8 @@ import { Switch } from '@/components/ui/switch'
 import { KPI_DEFINITIONS, getDefaultPreferences } from '@/lib/reports/kpi-definitions'
 import type { KPIPreferences } from '@/types'
 import { ACCOUNT_NUMBER_RE } from '@/lib/invariants/account-number'
+import { FIELD_CLASS, FIELD_LINE_CLASS } from '@/components/ui/field-classes'
+import { cn } from '@/lib/utils'
 
 interface KPISettingsDialogProps {
   preferences: KPIPreferences
@@ -198,7 +200,7 @@ export function KPISettingsDialog({ preferences, onSave, saving }: KPISettingsDi
                             setAccountOverride(def.id, e.target.value)
                           }
                           placeholder={def.defaultAccounts.join(', ')}
-                          className="w-full rounded-lg px-2.5 py-1.5 text-xs font-mono tabular-nums placeholder:text-muted-foreground/50 bg-control shadow-raised"
+                          className={cn(FIELD_CLASS, FIELD_LINE_CLASS, 'font-mono tabular-nums')}
                         />
                         <p className="mt-1 text-xs text-muted-foreground">
                           {t('settings_account_hint', { example: def.defaultAccounts.slice(0, 3).join(', ') })}

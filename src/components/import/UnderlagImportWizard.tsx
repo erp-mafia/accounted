@@ -24,6 +24,7 @@ import { ACTIVE_COMPANY_CHANGED, noteActiveCompanyChanged } from '@/lib/company/
 import { cn, formatDate } from '@/lib/utils'
 import { DocumentArrowUpIcon, FolderOpenIcon, SpinnerIcon } from '@/components/icons'
 import type { FiscalPeriod } from '@/types'
+import { FIELD_CLASS, FIELD_LINE_CLASS } from '@/components/ui/field-classes'
 import type {
   UnderlagPlan,
   UnderlagPlanCandidate,
@@ -802,7 +803,7 @@ function TargetCell({
     return (
       <div className="flex items-center gap-2">
         <select
-          className="h-8 rounded-lg px-2 text-[13px] bg-control shadow-raised"
+          className={cn(FIELD_CLASS, FIELD_LINE_CLASS, 'w-auto')}
           value={row.targetId ?? ''}
           aria-label={t('underlag_col_target')}
           onChange={(e) => {

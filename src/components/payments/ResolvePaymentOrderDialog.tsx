@@ -7,7 +7,8 @@ import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useToast } from '@/components/ui/use-toast'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
-import { formatCurrency, formatDate } from '@/lib/utils'
+import { cn, formatCurrency, formatDate } from '@/lib/utils'
+import { FIELD_CLASS, FIELD_LINE_CLASS } from '@/components/ui/field-classes'
 import {
   fetchSupplierInvoicePayments,
   orderInvoiceLabel,
@@ -119,7 +120,7 @@ export function ResolvePaymentOrderDialog({ order, onOpenChange, onResolved }: R
                   <span className="mt-3 block text-xs text-attn">{t('resolve_no_payment_rows')}</span>
                 ) : (
                   <select
-                    className="mt-3 h-9 w-full rounded-lg px-3 text-[13px] bg-control shadow-raised"
+                    className={cn(FIELD_CLASS, FIELD_LINE_CLASS, 'mt-3')}
                     value={paymentId}
                     onChange={(e) => setPaymentId(e.target.value)}
                   >

@@ -10,7 +10,7 @@ import { cn, formatDate } from '@/lib/utils'
 import { AttnLine } from '@/components/ui/attn-line'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { TOOLBAR_FIELD_CLASS } from '@/components/ui/field-classes'
+import { FIELD_CLASS, TOOLBAR_FIELD_CLASS } from '@/components/ui/field-classes'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { EmptyState } from '@/components/ui/empty-state'
@@ -699,7 +699,7 @@ function ClientNumberCell({ value, canEdit, editLabel, onSave }: ClientNumberCel
           setEditing(false)
         }
       }}
-      className="-my-1 h-7 w-24 rounded-lg px-2 text-[13px] tabular-nums transition-colors duration-150 focus-visible:border-primary focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary/20 disabled:opacity-50 bg-control shadow-raised"
+      className={cn(FIELD_CLASS, '-my-1 h-7 w-24 px-2 tabular-nums')}
     />
   )
 }

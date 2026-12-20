@@ -14,13 +14,14 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { ArrowRightIcon } from '@/components/icons'
 import { AttnLine } from '@/components/ui/attn-line'
-import { formatCurrency, formatRowAmount } from '@/lib/utils'
+import { cn, formatCurrency, formatRowAmount } from '@/lib/utils'
 import { useToast } from '@/components/ui/use-toast'
 import { useCompany } from '@/contexts/CompanyContext'
 import type { AccrualsProposal, VacationProposalEmployee } from '@/lib/bokslut/accruals/types'
 import { buildAccrualItems, type AuditFeeState, type ManualAccrualEntry } from '@/lib/bokslut/accruals/manual-items'
 import { ManualAccrualsEditor } from './ManualAccrualsEditor'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
+import { FIELD_CLASS, FIELD_LINE_CLASS } from '@/components/ui/field-classes'
 
 const DAYS = new Intl.NumberFormat('sv-SE', { maximumFractionDigits: 2 })
 
@@ -273,7 +274,7 @@ export function AccrualsStep({ periodId, onBack, onContinue }: AccrualsStepProps
                 <div className="space-y-1">
                   <Label className="text-xs">Konto</Label>
                   <select
-                    className="rounded-lg h-8 text-sm px-2 w-full bg-control shadow-raised"
+                    className={cn(FIELD_CLASS, FIELD_LINE_CLASS)}
                     value={feeAccount}
                     onChange={(e) => setAuditFee({ ...auditFee, liabilityAccount: e.target.value as '2991' | '2992' })}
                   >

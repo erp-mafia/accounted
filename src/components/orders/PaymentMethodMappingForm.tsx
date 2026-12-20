@@ -17,6 +17,8 @@ import { ACCOUNT_NUMBER_RE } from '@/lib/invariants/account-number'
 import { buildVoucherSeriesOptions } from '@/lib/bookkeeping/voucher-series-resolver'
 import { DEFAULT_PAYMENT_ACCOUNT } from '@/lib/webshop-orders/booking-lines'
 import { savePaymentMethodMap, withChangedMethods } from '@/lib/webshop-orders/payment-method-map'
+import { FIELD_CLASS, FIELD_LINE_CLASS } from '@/components/ui/field-classes'
+import { cn } from '@/lib/utils'
 import type {
   WebshopPaymentMethodPolicy,
   WebshopPlatform,
@@ -203,7 +205,7 @@ export function PaymentMethodMappingForm({
                     setMode(method, e.target.value as WebshopPaymentMethodPolicy['mode'])
                   }
                 }}
-                className="rounded-md border border-border bg-transparent px-3 py-[5px] text-[13px]"
+                className={cn(FIELD_CLASS, FIELD_LINE_CLASS, 'w-auto')}
                 aria-label={t('mapping_mode_aria', { method: title || method })}
               >
                 <option value="unmapped">{t('mapping_mode_unmapped')}</option>
@@ -225,7 +227,7 @@ export function PaymentMethodMappingForm({
                 <select
                   value={policy.voucher_series ?? COMPANY_SERIES}
                   onChange={(e) => setSeries(method, e.target.value === COMPANY_SERIES ? null : e.target.value)}
-                  className="rounded-md border border-border bg-transparent px-3 py-[5px] text-[13px]"
+                  className={cn(FIELD_CLASS, FIELD_LINE_CLASS, 'w-auto')}
                   aria-label={t('mapping_series_aria', { method: title || method })}
                 >
                   <option value={COMPANY_SERIES}>{t('mapping_series_company')}</option>

@@ -4,6 +4,8 @@ import { useTranslations } from 'next-intl'
 import { BankMark } from '@/components/banks/BankMark'
 import { pickPaymentAccount, remembersPaymentAccount } from './payment-account-choice'
 import type { PayableAccount } from './payments-client'
+import { FIELD_CLASS, FIELD_LINE_CLASS } from '@/components/ui/field-classes'
+import { cn } from '@/lib/utils'
 
 /**
  * The account a bank payment leaves from, as the payment dialogs show it:
@@ -67,7 +69,7 @@ export function PaymentAccountPicker({
       {accounts.length > 1 ? (
         <select
           aria-label={t('account_label')}
-          className="h-8 rounded-lg px-2 text-[13px] bg-control shadow-raised"
+          className={cn(FIELD_CLASS, FIELD_LINE_CLASS, 'w-auto')}
           value={accountId}
           onChange={(e) => onChange(e.target.value)}
         >

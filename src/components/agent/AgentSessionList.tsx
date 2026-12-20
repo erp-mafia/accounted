@@ -22,6 +22,7 @@ import {
   intentLabel,
 } from './conversation-display'
 import { useConversationList } from './use-conversation-list'
+import { FIELD_CLASS } from '@/components/ui/field-classes'
 
 interface Props {
   // Highlight the row for the conversation currently open in the sheet.
@@ -96,7 +97,7 @@ export default function AgentSessionList({ activeConversationId, onSelect }: Pro
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Sök konversationer…"
-            className="w-full rounded-lg pl-8 pr-7 py-1.5 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring bg-control shadow-raised"
+            className={cn(FIELD_CLASS, 'h-8 pl-8 pr-7 pointer-coarse:h-10')}
           />
           {query.length > 0 && (
             <button
@@ -166,7 +167,7 @@ export default function AgentSessionList({ activeConversationId, onSelect }: Pro
                           placeholder="Namnge konversationen…"
                           maxLength={200}
                           aria-label="Nytt namn på konversationen"
-                          className="w-full rounded-lg px-2 py-1 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring bg-control shadow-raised"
+                          className={cn(FIELD_CLASS, 'h-7 px-2')}
                         />
                       </div>
                     ) : (

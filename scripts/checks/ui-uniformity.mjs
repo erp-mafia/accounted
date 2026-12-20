@@ -37,6 +37,11 @@
  *                           the link primitives use (Button link, AttnLine,
  *                           QUIET_LINK_CLASS). A dotted hint underline is a
  *                           different mark and passes.
+ *   hand-rolled-field       a native <select>, <input> or <textarea> that
+ *                           draws its own field (bg-control, shadow-raised,
+ *                           border-border) instead of composing FIELD_CLASS:
+ *                           heights drifted to 36px and the focus halo and
+ *                           the invalid hairline went missing.
  *   button-icon-size        an icon in a <Button> set at 12 or 14px: button
  *                           icons are 16px (h-4 w-4) at every button size;
  *                           a chevron caret may be smaller.
@@ -463,6 +468,18 @@ export function findInSource(file, text) {
       }
     }
 
+    if ((ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) && ['select', 'input', 'textarea'].includes(tagName(node) ?? '')) {
+      const attr = (name) => node.attributes.properties.find((a) => ts.isJsxAttribute(a) && a.name.getText(sf) === name)
+      const type = attr('type')?.initializer?.getText(sf) ?? ''
+      const cls = attr('className')?.initializer
+      if (cls && !/checkbox|radio|file|hidden|range|color/.test(type)) {
+        const text = cls.getText(sf)
+        if (!/FIELD_CLASS/.test(text) && stringsIn(cls).some((v) => /(?:^|\s)(?:bg-control|shadow-raised|border-border)(?:\s|$)/.test(v))) {
+          push(node, 'hand-rolled-field', tagName(node))
+        }
+      }
+    }
+
     if (ts.isJsxElement(node) && tagName(node.openingElement) === 'Button') {
       for (const c of node.children) {
         if (!ts.isJsxSelfClosingElement(c)) continue
@@ -609,6 +626,7 @@ export const UI_UNIFORMITY_HINTS = {
   'small-caps-label': 'labels are 12px/500 in sentence case: drop uppercase (and its tracking), use text-xs font-medium',
   'tracked-label': 'labels are 12px/500 without tracking, like TH_CLASS: drop tracking-wide*',
   'underline-offset': 'links underline at underline-offset-[3px], like QUIET_LINK_CLASS and the Button link variant',
+  'hand-rolled-field': 'compose FIELD_CLASS (and FIELD_LINE_CLASS for one line) from components/ui/field-classes, or use Input / Textarea / Select',
   'button-icon-size': 'a button icon is h-4 w-4 (16px); only a chevron caret may be smaller',
   'button-spinner': 'pass loading={busy} to <Button>; it renders and spaces the spinner itself',
   'off-token-duration': 'use duration-100 for the press, duration-150 for state changes, duration-300 for layout changes',

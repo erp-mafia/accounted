@@ -30,6 +30,7 @@ import { useProposalTitle } from '@/components/pending-operations/proposal-title
 import { operationTypeFromToolName } from '@/lib/pending-operations/tool-name'
 import { cannotBeUndone } from '@/lib/pending-operations/risk-tiers'
 import { approvesInCard, PersonApprovalElsewhere } from './person-approval-elsewhere'
+import { FIELD_CLASS, FIELD_LINE_CLASS } from '@/components/ui/field-classes'
 
 // Inline approval card for an agent-staged pending_operation.
 //
@@ -424,7 +425,7 @@ export default function ApprovalCard({
             value={confirmText}
             onChange={(e) => setConfirmText(e.target.value)}
             disabled={isBusy}
-            className="w-full rounded-lg px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring bg-control shadow-raised"
+            className={cn(FIELD_CLASS, FIELD_LINE_CLASS)}
             autoComplete="off"
             aria-label="Bekräfta med ordet godkänn"
           />

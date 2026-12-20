@@ -225,6 +225,13 @@ describe('findInSource', () => {
     expect(rules(`const a = <abbr className="decoration-dotted underline underline-offset-4" />`)).toEqual([])
   })
 
+  it('flags a native field that draws its own field, not one composing FIELD_CLASS or a checkbox', () => {
+    expect(rules(`const s = <select className="h-9 rounded-lg px-3 text-sm bg-control shadow-raised" />`)).toEqual(['hand-rolled-field'])
+    expect(rules(`const i = <input className="w-full rounded-lg border border-border px-2" />`)).toEqual(['hand-rolled-field'])
+    expect(rules(`const s = <select className={cn(FIELD_CLASS, FIELD_LINE_CLASS, 'w-auto')} />`)).toEqual([])
+    expect(rules(`const c = <input type="checkbox" className="rounded-sm border border-border" />`)).toEqual([])
+  })
+
   it('reads class strings, not comments or import paths', () => {
     expect(rules(`// the old list used shadow-lg and duration-200\nimport x from './shadow-lg'`)).toEqual([])
   })

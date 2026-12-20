@@ -24,6 +24,7 @@ import { roundOre } from '@/lib/money'
 import type { ReconciliationAccount, ReconciliationItem } from '@/lib/reconciliation/schemas'
 import type { ReconciliationWindow } from './AccountOverview'
 import type { ResidualKind } from '@/lib/reconciliation/residual'
+import { FIELD_CLASS, FIELD_LINE_CLASS } from '@/components/ui/field-classes'
 
 /**
  * "Matcha manuellt": the two-pane worksheet from the approved design. Left:
@@ -549,7 +550,7 @@ export function ManualMatchMode({ account, window, onChanged }: ManualMatchModeP
                 id="residual-kind"
                 value={residualKind}
                 onChange={(e) => setResidualKind(e.target.value as ResidualKind | '')}
-                className="h-8 rounded-lg px-2 text-xs bg-control shadow-raised"
+                className={cn(FIELD_CLASS, FIELD_LINE_CLASS, 'w-auto')}
               >
                 <option value="">{t('match_residual_pick')}</option>
                 {(difference < 0 ? ['bank_fee', 'interest_expense', 'rounding'] : ['interest_income', 'rounding']).map((k) => (
