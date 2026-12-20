@@ -60,7 +60,7 @@ import { dividendDecisionLines, dividendPayoutLines, isAlreadyReversed, reverseC
 import { entryStates, NOT_AN_EVENT_SOURCES, postStep, releaseUnpostedStep, unnamedVouchers, unpostedEntries, wroteRow, type EntryState, type Refusal } from './steps'
 import { completeCapitalDeadlines, ku31DeadlineKey, settleKu31Deadline, syncKu31Deadline, upsertCapitalDeadline } from './deadlines'
 import { ku31IncomeYear, ledgerPaymentDay } from './filing-year'
-import { booksStartBefore, kuSignalLines, ledgerDividendAmount, openingDebtDay, type KuLedgerRow, type OtherYearDividend } from '@/lib/tax/ku-signal'
+import { booksStartBefore, kuSignalLines, ledgerDividendAmount, ledgerDividendParts, openingDebtDay, type KuLedgerRow, type OtherYearDividend } from '@/lib/tax/ku-signal'
 import {
   DIVIDEND_LIABILITY_ACCOUNT,
   DIVIDEND_SOURCE_ACCOUNTS,
@@ -1871,7 +1871,7 @@ export interface UnpaidDividends {
 }
 
 /** The fritt eget kapital a dividend is decided from, whoever booked it. Not 2093: a shareholder's contribution repaid is no dividend. */
-const DECIDED_FROM_ACCOUNTS: readonly string[] = ['2090', '2091', '2097', '2098', '2099']
+export const DECIDED_FROM_ACCOUNTS: readonly string[] = ['2090', '2091', '2097', '2098', '2099']
 
 /**
  * The dividends decided on 2898 in an inkomstår that no dividend in the
@@ -2158,15 +2158,21 @@ export function dividendsOfOtherYears(
  * It says what nobody has accounted for, not what is missing on the KU31
  * page: payoutsAwaitingRecipients also gives a dividend the payouts that add
  * up to it, and a late one nobody has linked keeps the reminder until it is.
+ *
+ * With `since` (ms, when somebody closed the year's reminder) it says whether
+ * the year got a dividend after that: one the register got then, a decision
+ * that grew what the year had decided, a payout beyond what it had decided or
+ * paid, or a payout straight from eget kapital, each booked after `since`.
+ * The payout of a decision booked before is none: the reminder knew it.
  */
-export async function ku31YearHasDividend(supabase: SupabaseClient, companyId: string, year: number): Promise<boolean> {
+export async function ku31YearHasDividend(supabase: SupabaseClient, companyId: string, year: number, since = 0): Promise<boolean> {
   const dividends = await loadDividends(supabase, companyId)
-  if (dividends.some((d) => d.status !== 'cancelled' && ku31IncomeYear(d.payment_date) === year)) return true
+  if (dividends.some((d) => d.status !== 'cancelled' && ku31IncomeYear(d.payment_date) === year && !(Date.parse(d.created_at) <= since))) return true
   const from = `${year}-01-01`
-  const rows = await fetchEntryLines<KuLedgerRow>({
+  const rows = await fetchEntryLines<KuLedgerRow & { created_at: string; journal_entries: { committed_at: string | null; created_at: string } }>({
     supabase,
-    entryColumns: 'id, entry_date, source_type',
-    lineColumns: 'journal_entry_id, account_number, debit_amount, credit_amount',
+    entryColumns: 'id, entry_date, source_type, committed_at, created_at',
+    lineColumns: 'journal_entry_id, account_number, debit_amount, credit_amount, created_at',
     filterEntries: (q) => q.eq('company_id', companyId).eq('status', 'posted').neq('source_type', 'storno').gte('entry_date', from).lte('entry_date', `${year}-12-31`),
     filterLines: (q) => q.or(`account_number.eq.${DIVIDEND_LIABILITY_ACCOUNT},and(account_number.gte.2000,account_number.lte.2099)`),
   })
@@ -2174,13 +2180,35 @@ export async function ku31YearHasDividend(supabase: SupabaseClient, companyId: s
 
   let debtDay = openingDebtDay(rows, from)
   if (debtDay && (await booksStartBefore(supabase, companyId, from))) debtDay = null
-  if (ledgerDividendAmount(kuSignalLines(rows, debtDay), otherYears) > 0) return true
+  // Booked after `since`: posted then (written then when the time it was posted is not kept), or added then by an inline rättelse of an older verifikat.
+  const bookedAfter = (r: (typeof rows)[number]) => !(Date.parse(r.journal_entries.committed_at ?? r.journal_entries.created_at) <= since) || Date.parse(r.created_at) > since
+  if (since === 0) {
+    if (ledgerDividendAmount(kuSignalLines(rows, debtDay), otherYears) > 0) return true
+  } else {
+    const now = ledgerDividendParts(kuSignalLines(rows, debtDay), otherYears)
+    const then = ledgerDividendParts(kuSignalLines(rows.filter((r) => !bookedAfter(r)), debtDay), otherYears)
+    // Decisions compared alone: a payout of another year's dividend booked since takes the debt the books began with down in `now` only.
+    // The debt the books began with pays a payout only as far as `now` has it left: a payout of another year's dividend booked since took the rest.
+    if (now.decided > then.decided || now.paid > Math.max(then.paid, sumOre([then.decided, Math.min(then.carriedIn, now.carriedIn)]))) return true
+  }
 
   const payable = rows.filter((r) => !NOT_AN_EVENT_SOURCES.includes(r.journal_entries.source_type ?? ''))
-  const fromEquity = new Set(payable.filter((r) => EQUITY_PAYOUT_ACCOUNTS.includes(r.account_number) && Number(r.debit_amount) > 0).map((r) => r.journal_entry_id))
+  const fromEquity = new Set(payable.filter((r) => EQUITY_PAYOUT_ACCOUNTS.includes(r.account_number) && Number(r.debit_amount) > 0 && bookedAfter(r)).map((r) => r.journal_entry_id))
   return [...fromEquity].some((entryId) => {
-    const taken = sumOre(payable.filter((r) => r.journal_entry_id === entryId).map((r) => Number(r.debit_amount) - Number(r.credit_amount)))
-    const accountedFor = sumOre(otherYears.filter((d) => d.payout_entry_id === entryId || d.decision_entry_id === entryId).map((d) => d.total_amount))
+    const lines = payable.filter((r) => r.journal_entry_id === entryId)
+    const taken = sumOre(lines.map((r) => Number(r.debit_amount) - Number(r.credit_amount)))
+    // A decision it books moves eget kapital to 2898, which `taken` nets already: it accounts only for what it does not credit there.
+    let credited = sumOre(lines.filter((r) => r.account_number === DIVIDEND_LIABILITY_ACCOUNT).map((r) => Number(r.credit_amount)))
+    const accountedFor = sumOre(
+      otherYears
+        .filter((d) => d.payout_entry_id === entryId || d.decision_entry_id === entryId)
+        .map((d) => {
+          if (d.payout_entry_id === entryId) return d.total_amount
+          const onDebt = Math.min(credited, d.total_amount)
+          credited = roundOre(credited - onDebt)
+          return roundOre(d.total_amount - onDebt)
+        }),
+    )
     return taken > accountedFor
   })
 }
