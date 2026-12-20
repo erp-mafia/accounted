@@ -204,6 +204,11 @@ describe('runSalaryCalculation: idrottsersättning', () => {
     seed.company_settings[0].entity_type = null
     seed.companies = [{ id: C, entity_type: 'ideell_forening' }]
     expect((await calculate(seed)).result.ok).toBe(true)
+
+    const byHand = scenario(10000, [{ amount: 20000, month: 9, category: 'standard', basisOverride: 0 }], UNTICKED)
+    byHand.company_settings[0].entity_type = null
+    byHand.companies = [{ id: C, entity_type: 'ideell_forening' }]
+    expect((await limitWarnings(byHand)).sv).toHaveLength(1)
   })
 
   const correction = (category: string, over: Row, basisOverride: number | null = null) => {

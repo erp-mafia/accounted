@@ -533,9 +533,9 @@ export async function runSalaryCalculation(
   const validationErrors: string[] = []
   // The tick outlives a change of the company's legal form: checked here too,
   // not only when it is saved (employee-commands.ts).
-  const sportsOutsideForm =
-    runEmployees.some((sre) => sre.employee?.sports_compensation === true) &&
-    !paysSportsCompensation(companySettings?.entity_type ?? (await getCompanyEntityType(supabase, companyId)))
+  const companyPaysSports = paysSportsCompensation(
+    companySettings?.entity_type ?? (await getCompanyEntityType(supabase, companyId)),
+  )
   for (const sre of runEmployees) {
     const emp = sre.employee
     if (!emp) continue
@@ -553,7 +553,7 @@ export async function runSalaryCalculation(
     if (emp.salary_type === 'hourly' && !payLinesAsGiven && (!emp.hourly_rate || emp.hourly_rate <= 0)) {
       validationErrors.push(`${name}: Timlön saknas eller är 0`)
     }
-    if (sportsOutsideForm && emp.sports_compensation === true) {
+    if (!companyPaysSports && emp.sports_compensation === true) {
       validationErrors.push(`${name}: ${SPORTS_COMPENSATION_FORM_ERROR}. Ta bort markeringen Idrottsersättning på den anställde`)
     }
     if (needsTaxTable(emp) && !emp.tax_table_number) {
@@ -708,7 +708,7 @@ export async function runSalaryCalculation(
     sportsYear = await sportsCompensationYearPay(supabase, {
       companyId,
       // Nobody else's earlier pay is looked up where the legal form never pays it.
-      employeeIds: paysSportsCompensation(companySettings?.entity_type) ? rosterEmployeeIds : sportsIds,
+      employeeIds: companyPaysSports ? rosterEmployeeIds : sportsIds,
       currentIds: sportsIds,
       paymentDate: run.payment_date,
       excludeRunIds: [id, ...(correctedRunId ? [correctedRunId] : [])],

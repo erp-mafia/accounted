@@ -50,8 +50,8 @@ export function reachesSportsCompensationLimit(yearPay: number, prisbasbelopp: n
  * förening": "Föreningen ska bara dra skatt på lönen i augusti").
  */
 export const SPORTS_COMPENSATION_CORRECT_EARLIER = {
-  sv: 'Korrigera de tidigare lönekörningarna och sätt skatteavdraget till 0 kr i dem (Avancerat läge): skatt dras bara från och med månaden då gränsen nåddes. Rensa där också ett avgiftsunderlag som justerats till 0 kr för hand.',
-  en: 'Correct the earlier salary runs and set the tax withholding to SEK 0 in them (Advanced mode): tax is withheld only from the month the limit was reached. Also clear a contribution basis that was adjusted to SEK 0 by hand there.',
+  sv: 'Korrigera de tidigare lönekörningarna. Drogs ingen skatt i dem, sätt skatteavdraget till 0 kr (Avancerat läge): skatt dras bara från och med månaden då gränsen nåddes. Rensa där också ett avgiftsunderlag som justerats till 0 kr för hand.',
+  en: 'Correct the earlier salary runs. If no tax was withheld in them, set the tax withholding to SEK 0 (Advanced mode): tax is withheld only from the month the limit was reached. Also clear a contribution basis that was adjusted to SEK 0 by hand there.',
 } as const
 
 export const SPORTS_COMPENSATION_FORM_ERROR =

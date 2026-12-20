@@ -140,6 +140,17 @@ export function negativeNetSentence(payee: NegativeNetPayee): string {
 }
 
 /**
+ * One sentence per payslip calculated as idrottsersättning with an avgift
+ * adjusted above 0. Apart from the missing calculations, so the booking doors
+ * can say what it is instead of asking for a calculation that keeps it.
+ */
+export function sportsAvgiftSentences(roster: readonly ApprovalRosterRow[]): string[] {
+  return roster
+    .filter((row) => row.avgifter_category === SPORTS_COMPENSATION_CATEGORY && Number(row.avgifter_amount_override ?? 0) > 0)
+    .map((row) => `${employeeName(row)}: ${SPORTS_COMPENSATION_AVGIFT_ERROR}`)
+}
+
+/**
  * Every problem with approving this roster, collected across all employees
  * so the caller fixes them in one pass. `run`, when given and still a draft,
  * adds the review step's run-level rule: a run never calculated is refused
@@ -161,9 +172,6 @@ export function validateRunForApproval(
       verdict.uncalculated.push(name)
       verdict.blocking.push(`${name}: Beräkning saknas, kör beräkning först`)
     }
-    if (row.avgifter_category === SPORTS_COMPENSATION_CATEGORY && Number(row.avgifter_amount_override ?? 0) > 0) {
-      verdict.blocking.push(`${name}: ${SPORTS_COMPENSATION_AVGIFT_ERROR}`)
-    }
     const emp = row.employee
     if (!emp) continue
     if (emp.f_skatt_status === 'not_verified') {
@@ -181,6 +189,7 @@ export function validateRunForApproval(
     }
   }
   for (const payee of negativeNetPayees(roster)) verdict.blocking.push(negativeNetSentence(payee))
+  verdict.blocking.push(...sportsAvgiftSentences(roster))
   return verdict
 }
 

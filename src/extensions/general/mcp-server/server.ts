@@ -668,6 +668,7 @@ import { findEmployeesByNumber } from '@/lib/salary/employee-number'
 import { effectiveRow, effectiveRunTotals, type EffectiveFiguresInput } from '@/lib/salary/effective-figures'
 import {
   negativeNetPayees,
+  sportsAvgiftSentences,
   validateRunForApproval,
   type ApprovalRosterRow,
 } from '@/lib/salary/approve-run'
@@ -23643,6 +23644,15 @@ export const tools: McpTool[] = [
                   'On a draft run, lower or remove the nettolöneavdrag line (gnubok_update_payslip_line, gnubok_delete_payslip_line); an approved run goes back with gnubok_unapprove_salary_run and gnubok_revert_salary_run first. Then run gnubok_calculate_salary_run and stage gnubok_book_salary_run again.',
               },
         )
+      }
+      // Not a missing calculation either: a recalculation keeps the adjustment.
+      const sportsAvgift = verdict.uncalculated.length === 0 ? sportsAvgiftSentences(rosterRows) : []
+      if (sportsAvgift.length > 0 && (run.status === 'draft' || run.status === 'review')) {
+        throw codedRefusal('VALIDATION_ERROR', `Salary run ${id} cannot be booked yet. ${sportsAvgift.join(' ')}`, {
+          description:
+            'With the run in review, clear the adjustment with gnubok_set_payslip_adjustment (avgifter_amount_override: null), then stage gnubok_book_salary_run again. If avgifter are due, untick sports_compensation on the employee and calculate again instead.',
+          tool: 'gnubok_set_payslip_adjustment',
+        })
       }
       if (verdict.blocking.length > 0) {
         const what =
