@@ -110,6 +110,9 @@ function deliveredWay(invoice: BulkSendInvoiceFacts): { way: 'email' | 'peppol' 
  * (invoiceCopyEmail, the send's own rule); one it would refuse is left out
  * as no_copy.
  *
+ * One whose email got no clear answer from the mail provider may have
+ * arrived: it is left out as maybe_sent, whatever its way is now.
+ *
  * An invoice no way is open for (no email address, and the card's way cannot
  * be used) is left out with that reason, as is anything else. The routes
  * check every rule again at send.
@@ -185,6 +188,11 @@ export function planBulkSend(
           lastSentOn: delivered.lastSentOn,
           resendable: delivered.way === 'email' && channel === 'email' && copyTaken,
         }
+      }
+      // No clear answer from the mail provider: the customer may have it, so
+      // no way sends it again from the list.
+      if (priorEmailSends(invoice.emailDeliveries ?? []).unconfirmed > 0) {
+        return { id, action: 'skip', reason: 'maybe_sent', way: 'email' }
       }
       if (channel === 'email' && !copyTaken) return { id, action: 'skip', reason: 'no_copy', way: null }
     }

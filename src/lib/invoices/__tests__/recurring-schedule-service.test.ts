@@ -788,7 +788,7 @@ describe('executeRecurringSchedule auto-send', () => {
 
   it('an email that fails after issuing leaves the invoice issued and booked, archives its PDF and says so', async () => {
     enqueueHappyPath()
-    mockSendEmail.mockResolvedValue({ success: false, error: 'SMTP down' })
+    mockSendEmail.mockResolvedValue({ success: false, error: 'SMTP down', outcomeUnknown: false })
 
     const result = await executeRecurringSchedule(client, makeSchedule(), today)
 
@@ -813,7 +813,7 @@ describe('executeRecurringSchedule auto-send', () => {
     enqueueUntilSendPath({ ...company, defer_invoice_booking: true })
     enqueue({ data: [{ id: 'inv-1' }], error: null }) // status flip draft -> sent
     enqueue({ data: [{ id: 'inv-1' }], error: null }) // restore draft (nothing booked)
-    mockSendEmail.mockResolvedValue({ success: false, error: 'SMTP down' })
+    mockSendEmail.mockResolvedValue({ success: false, error: 'SMTP down', outcomeUnknown: false })
 
     const result = await executeRecurringSchedule(client, makeSchedule(), today)
 
@@ -821,6 +821,29 @@ describe('executeRecurringSchedule auto-send', () => {
     expect(result.warning).toBe('Auto-utskick misslyckades: fakturan finns som utkast och kan skickas manuellt.')
     expect(findCalls('invoices', 'update')).toEqual([[{ status: 'sent' }], [{ status: 'draft' }]])
     expect(mockUploadDocument).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['booked', company, 'Faktura F-1 är utfärdad och bokförd.'],
+    ['not booked (deferred booking)', { ...company, defer_invoice_booking: true }, 'Faktura F-1 är utfärdad.'],
+  ])('no clear answer from the provider leaves the invoice issued, so nothing sends it again, and asks to check: %s', async (_, settings, opening) => {
+    const booked = settings === company
+    if (booked) {
+      enqueueHappyPath()
+    } else {
+      enqueueUntilSendPath(settings)
+      enqueue({ data: [{ id: 'inv-1' }], error: null }) // status flip draft -> sent
+    }
+    mockSendEmail.mockResolvedValue({ success: false, error: 'timeout', outcomeUnknown: true })
+
+    const result = await executeRecurringSchedule(client, makeSchedule(), today)
+
+    expect(result.autoSent).toBe(false)
+    expect(result.warning).toContain(opening)
+    expect(result.warning).toContain('kan ha kommit fram')
+    expect(result.warning).toContain('Fråga kunden innan du skickar igen')
+    expect(mockSendEmail).toHaveBeenCalledTimes(1)
+    expect(findCalls('invoices', 'update')).not.toContainEqual([{ status: 'draft' }])
   })
 
   it('deferred booking (#967) sends without a verifikat, like every other issue path', async () => {

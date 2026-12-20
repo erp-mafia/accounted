@@ -72,6 +72,8 @@ function outcomeOf(delivery: InvoiceDeliveryView): DeliveryOutcome {
 const outcomeVariant: Partial<Record<DeliveryOutcome, 'warning' | 'destructive'>> = {
   delayed: 'warning',
   complained: 'warning',
+  // The send got no clear answer from the provider (or is still running).
+  pending: 'warning',
   bounced: 'destructive',
   failed: 'destructive',
   suppressed: 'destructive',
@@ -236,7 +238,7 @@ export function InvoiceDeliveryHistory({
                           <dd className="break-words">{delivery.cc_addresses.join(', ')}</dd>
                         </>
                       )}
-                      {isEmailSend && (
+                      {(isEmailSend || (delivery.channel === 'email' && outcome === 'pending')) && (
                         <>
                           <dt className="text-muted-foreground">{t('delivery_provider_status_label')}</dt>
                           <dd>

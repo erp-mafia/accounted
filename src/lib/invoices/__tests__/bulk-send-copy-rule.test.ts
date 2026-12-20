@@ -65,7 +65,7 @@ const failedEmail: BulkSendDeliveryRow = {
   sent_at: null,
 }
 
-function plan(history: BulkSendDeliveryRow[]) {
+function plan(history: BulkSendDeliveryRow[], mailbox?: 'billo') {
   return planBulkSend(
     ['inv-1'],
     [
@@ -80,15 +80,27 @@ function plan(history: BulkSendDeliveryRow[]) {
         journal_entry_id: invoice.journal_entry_id,
         created_at: invoice.created_at,
         items,
-        customer: { email: 'kund@test.se' },
+        customer: mailbox
+          ? { email: 'kund@test.se', invoice_send_way: mailbox, customer_type: 'swedish_business', org_number: '5560000001' }
+          : { email: 'kund@test.se' },
         emailDeliveries: history,
         peppolDelivered: false,
         mailboxSent: [],
       },
     ],
-    { canEmail: true, isSandbox: false, peppol: null, mailboxProviders: [], sendOrder: null, sendsIssued: true },
+    { canEmail: true, isSandbox: false, peppol: null, mailboxProviders: mailbox ? [mailbox] : [], sendOrder: null, sendsIssued: true },
   )[0]
 }
+
+describe('an email the provider gave no clear answer to', () => {
+  const unconfirmed: BulkSendDeliveryRow = { id: 'd-pending', channel: 'email', status: 'pending', document_attachment_id: 'doc-1', sent_at: null }
+
+  it('is never planned again from the list, whatever way the invoice would go now', () => {
+    expect(plan([unconfirmed])).toEqual({ id: 'inv-1', action: 'skip', reason: 'maybe_sent', way: 'email' })
+    expect(plan([markedByHand], 'billo')).toEqual({ id: 'inv-1', action: 'deliver', way: 'billo' })
+    expect(plan([unconfirmed], 'billo')).toEqual({ id: 'inv-1', action: 'skip', reason: 'maybe_sent', way: 'email' })
+  })
+})
 
 /** The copy send with this history and no archived file to read (none of these cases reaches one). */
 function send(history: BulkSendDeliveryRow[]) {

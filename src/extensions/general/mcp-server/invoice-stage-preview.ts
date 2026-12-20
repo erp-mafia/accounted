@@ -544,7 +544,8 @@ export async function recipientDomainNote(
  * What a send's staging says about the emails the document already got
  * (priorEmailSends): the count and the day of the latest in the preview, so
  * the approver sees them under their own labels, and a note for the agent.
- * Null when it was never emailed. A warning, never a refusal: a history
+ * Null when it was never emailed. An email with no clear answer from the mail
+ * provider may have arrived, so it is named too. A warning, never a refusal: a history
  * that cannot be read is logged and leaves the preview as it was.
  */
 export async function priorEmailSendsStaging(
@@ -552,7 +553,7 @@ export async function priorEmailSendsStaging(
   companyId: string,
   userId: string,
   invoiceId: string,
-): Promise<{ preview: { prior_email_sends: number; last_emailed_on: string | null }; note: string } | null> {
+): Promise<{ preview: { prior_email_sends?: number; last_emailed_on?: string | null; unconfirmed_email_sends?: number }; note: string } | null> {
   const { data, error } = await supabase.rpc('list_invoice_delivery_summaries_for_service', {
     p_company_id: companyId,
     p_user_id: userId,
@@ -563,12 +564,22 @@ export async function priorEmailSendsStaging(
     return null
   }
   const sends = priorEmailSends((data ?? []) as PriorEmailSendRow[])
-  if (sends.count === 0) return null
+  const unconfirmed =
+    sends.unconfirmed > 0
+      ? {
+          preview: { unconfirmed_email_sends: sends.unconfirmed },
+          note: 'MAY_HAVE_BEEN_EMAILED: the mail provider gave no clear answer to an earlier email of this document, so the customer may already have it. Check with the user before approval that it did not arrive.',
+        }
+      : null
+  if (sends.count === 0) return unconfirmed
   const times = sends.count === 1 ? 'once' : `${sends.count} times`
   const last = sends.lastSentOn ? `, last on ${sends.lastSentOn}` : ''
   return {
-    preview: { prior_email_sends: sends.count, last_emailed_on: sends.lastSentOn },
-    note: `ALREADY_EMAILED: this document was already emailed ${times}${last} (gnubok_get_invoice_deliveries lists each send). Approving sends it again: check with the user that the customer needs another copy.`,
+    preview: { prior_email_sends: sends.count, last_emailed_on: sends.lastSentOn, ...unconfirmed?.preview },
+    note: [
+      `ALREADY_EMAILED: this document was already emailed ${times}${last} (gnubok_get_invoice_deliveries lists each send). Approving sends it again: check with the user that the customer needs another copy.`,
+      ...(unconfirmed ? [unconfirmed.note] : []),
+    ].join(' '),
   }
 }
 

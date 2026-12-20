@@ -66,13 +66,14 @@ interface Props {
   booksAtIssue: boolean
   /** A switch of the active company in another tab stopped the batch: ask the tab guard to check. */
   onCompanyChanged: (code: string) => void
-  /** After the run, with the ids that went out: they leave the selection and the list is read again. */
+  /** After the run, with the ids that went out or may have: they leave the selection and the list is read again. */
   onDone: (sentIds: string[]) => void
 }
 
 type RowOutcome =
   | { state: 'sending' }
   | { state: 'sent'; followUpFailed: boolean }
+  | { state: 'unclear'; message: string }
   | { state: 'failed'; message: string }
   | { state: 'stopped' }
 
@@ -151,7 +152,8 @@ export function BulkSendInvoicesDialog({ open, onOpenChange, invoices, booksAtIs
   const sent = Object.entries(outcomes).filter(([, outcome]) => outcome.state === 'sent')
   const failed = Object.values(outcomes).filter((outcome) => outcome.state === 'failed').length
   const followUpFailed = sent.filter(([, outcome]) => outcome.state === 'sent' && outcome.followUpFailed).length
-  const done = sent.length + failed
+  const unclear = Object.values(outcomes).filter((outcome) => outcome.state === 'unclear').length
+  const done = sent.length + unclear + failed
 
   const wayLabel = (way: BulkSendWay): string =>
     way === 'email' ? tWays('way_email') : way === 'peppol' ? tWays('way_peppol') : DIGITAL_MAILBOX_PROVIDER_NAMES[way]
@@ -165,6 +167,7 @@ export function BulkSendInvoicesDialog({ open, onOpenChange, invoices, booksAtIs
         ? t('bulk_send_skip_already_emailed', { date: formatDate(step.lastSentOn) })
         : t('bulk_send_skip_already_sent', { way: step.way ? wayLabel(step.way) : '' })
     }
+    if (step.reason === 'maybe_sent') return t('bulk_send_skip_maybe_sent')
     if (step.reason === 'not_found') return t('bulk_send_skip_not_found')
     if (step.reason === 'not_sendable') return t('bulk_send_skip_not_sendable')
     if (step.reason === 'no_copy') return t('bulk_send_skip_no_copy')
@@ -202,11 +205,11 @@ export function BulkSendInvoicesDialog({ open, onOpenChange, invoices, booksAtIs
         outcome =
           read.state === 'sent'
             ? { state: 'sent', followUpFailed: read.followUpFailed }
-            : { state: 'failed', message: getErrorMessage(read.body, { context: 'invoice', statusCode: read.status, locale }) }
+            : { state: read.state, message: getErrorMessage(read.body, { context: 'invoice', statusCode: read.status, locale }) }
       } catch (err) {
         outcome = { state: 'failed', message: getErrorMessage(err, { context: 'invoice', locale }) }
       }
-      if (outcome.state === 'sent') sentIds.push(step.id)
+      if (outcome.state === 'sent' || outcome.state === 'unclear') sentIds.push(step.id)
       setOutcomes((current) => ({ ...current, [step.id]: outcome }))
     }
     setRunning(false)
@@ -223,6 +226,7 @@ export function BulkSendInvoicesDialog({ open, onOpenChange, invoices, booksAtIs
         ? { text: t('bulk_send_row_sent_followup', { way }), tone: 'attn' }
         : { text: t('bulk_send_row_sent', { way }), tone: 'body' }
     }
+    if (outcome?.state === 'unclear') return { text: outcome.message, tone: 'attn' }
     if (outcome?.state === 'failed') return { text: t('bulk_send_row_failed', { message: outcome.message }), tone: 'error' }
     if (outcome?.state === 'stopped') return { text: t('bulk_send_row_stopped'), tone: 'muted' }
     if (!step) return { text: '', tone: 'muted' }
@@ -315,6 +319,7 @@ export function BulkSendInvoicesDialog({ open, onOpenChange, invoices, booksAtIs
                   ? t('bulk_send_partial_description', { sent: sent.length, failed })
                   : t('bulk_send_done_sent', { count: sent.length })}
             </p>
+            {unclear > 0 && <p className="text-attn">{t('bulk_send_unclear', { count: unclear })}</p>}
             {followUpFailed > 0 && <p className="text-attn">{t('bulk_send_followup_failed', { count: followUpFailed })}</p>}
           </div>
         )}

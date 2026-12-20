@@ -1,5 +1,6 @@
 import type { DigitalMailboxProviderId } from '@/lib/digital-mailboxes/types'
 import { peppolIssuancePartial } from '@/lib/invoices/editor/send-sequence'
+import { isUnconfirmedSend } from '@/lib/invoices/unconfirmed-send'
 
 /**
  * The invoice list's send ("Bokför och skicka (N)", "Skicka (N)"), as the browser runs it.
@@ -23,6 +24,8 @@ export type BulkSendSkipReason =
   | 'no_way'
   /** An issued invoice Accounted already delivered (by email, e-faktura or a mailbox). */
   | 'already_sent'
+  /** An issued invoice whose email got no clear answer from the mail provider: the customer may have it. */
+  | 'maybe_sent'
   /**
    * An issued invoice whose way is e-post but whose copy the copy send
    * refuses (invoiceCopyEmail): Accounted emailed no file of it, and it was
@@ -43,7 +46,7 @@ export type BulkSendStep =
       id: string
       action: 'skip'
       reason: BulkSendSkipReason
-      /** already_sent: the way it went; else null. */
+      /** already_sent and maybe_sent: the way it went; else null. */
       way: BulkSendWay | null
       /** already_sent by email: the day the latest email went out. */
       lastSentOn?: string | null
@@ -120,6 +123,8 @@ export function orderBulkSendSteps(
 /** What came of one step's send. */
 export type BulkSendOutcome =
   | { state: 'sent'; followUpFailed: boolean }
+  /** The mail provider gave no clear answer: the customer may have it already. */
+  | { state: 'unclear'; status: number; body: unknown }
   | { state: 'failed'; status: number; body: unknown }
 
 /**
@@ -129,7 +134,7 @@ export type BulkSendOutcome =
  * again, and named as the single send warns.
  */
 export function bulkSendOutcome(ok: boolean, status: number, body: unknown): BulkSendOutcome {
-  if (!ok) return { state: 'failed', status, body }
+  if (!ok) return { state: isUnconfirmedSend(body) ? 'unclear' : 'failed', status, body }
   const json = body && typeof body === 'object' ? (body as Record<string, unknown>) : null
   return { state: 'sent', followUpFailed: json?.partial === true || peppolIssuancePartial(json) }
 }

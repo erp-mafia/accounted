@@ -3309,8 +3309,8 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
   // "Ångra kreditering" (lib/invoices/uncredit-invoice.ts).
   INVOICE_UNCREDIT_DELIVERED: {
     httpStatus: 409,
-    message_sv: 'Kreditfakturan har skickats till kunden och kan inte ångras. Skapa en ny faktura som kopia av originalet i stället.',
-    message_en: 'The credit note reached the customer, so the credit cannot be undone. Create a new invoice as a copy of the original instead.',
+    message_sv: 'Kreditfakturan har skickats, eller kan ha skickats, till kunden och kan inte ångras. Skapa en ny faktura som kopia av originalet i stället.',
+    message_en: 'The credit note reached the customer, or may have, so the credit cannot be undone. Create a new invoice as a copy of the original instead.',
   },
   INVOICE_UNCREDIT_ATTESTATION_REQUIRED: {
     httpStatus: 400,
@@ -3792,6 +3792,19 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
       'Fakturan är utfärdad men e-postmeddelandet kunde inte skickas. Ladda ned fakturan och skicka den till kunden.',
     message_en:
       'The invoice is issued (marked sent, and booked where the company books at issue) but the email could not be sent. Download the invoice and deliver it to the customer.',
+    retryable: false,
+  },
+  // The mail provider gave no clear answer (a timeout, a lost reply): the
+  // invoice, credit note or copy may have arrived. A draft sent this way stays
+  // issued. Only a refusal answers INVOICE_SEND_PROVIDER_FAILED or
+  // INVOICE_SEND_ISSUED_NOT_DELIVERED.
+  INVOICE_SEND_UNCONFIRMED: {
+    httpStatus: 502,
+    message_sv:
+      'E-postleverantören gav inget säkert svar, så mejlet kan ha kommit fram. Fråga kunden innan du skickar igen. Har det inte kommit: ladda ned PDF:en och skicka den till kunden.',
+    message_en:
+      'The email provider gave no clear answer, so the email may have arrived. Ask the customer before you send again. If it did not arrive, download the PDF and send it to the customer.',
+    // Not retryable: the mail may have gone out, and a retry would send it twice.
     retryable: false,
   },
   INVOICE_SEND_SNAPSHOT_FAILED: {

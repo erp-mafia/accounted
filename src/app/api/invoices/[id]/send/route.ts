@@ -4,6 +4,7 @@ import { emitInvoiceSent } from '@/lib/invoices/invoice-sent-event'
 import { renderInvoicePdfBuffer } from '@/lib/invoices/render-invoice-pdf'
 import { snapshotInvoicePayee } from '@/lib/invoices/invoice-payee'
 import { getEmailService } from '@/lib/email/service'
+import { sendOutcome } from '@/lib/email/send-outcome'
 import { resolveInvoiceSender } from '@/lib/email/invoice-sender'
 import {
   generateInvoiceEmailHtml,
@@ -535,7 +536,8 @@ export const POST = withRouteContext(
     }
 
     // An invoice (not a credit note: those keep their delivery retry) that
-    // was issued but whose email did not go out. With nothing booked
+    // was issued but whose email did not go out (refused by the provider, or
+    // never handed to it). With nothing booked
     // (kontantmetoden, deferred booking, a proforma) nothing irreversible
     // happened: the draft is put back and the send can be retried as
     // before. With a posted verifikat, which is never undone, the invoice
@@ -609,7 +611,8 @@ export const POST = withRouteContext(
       return isCreditNote ? snapshotFailed() : issuedButNotDelivered(snapshotFailed)
     }
 
-    if (!result.success) {
+    const outcome = sendOutcome(result)
+    if (outcome === 'refused') {
       if (result.trackingWarning) {
         opLog.warn('invoice send: failed delivery snapshot not reconciled', {
           invoiceId: id,
@@ -637,10 +640,12 @@ export const POST = withRouteContext(
       })
     }
 
-    // From here on the invoice has reached the customer. Failures in the
-    // follow-up steps degrade the response to PARTIAL: the user gets a
-    // success toast with a sub-warning, and the audit trail records exactly
-    // which sub-step broke.
+    // From here on the invoice has reached the customer, or may have: with
+    // no clear answer from the provider it stays issued and is finished the
+    // same way, since a draft put back would be sent a second time. The
+    // answer below then says so. Failures in the follow-up steps degrade the
+    // response to PARTIAL: the user gets a success toast with a sub-warning,
+    // and the audit trail records exactly which sub-step broke.
     if (isRealInvoice && issuedJournalEntryId) {
       try {
         await linkToJournalEntry(
@@ -671,10 +676,23 @@ export const POST = withRouteContext(
       })
     }
 
-    if (partialFailures.length > 0) {
+    if (partialFailures.length > 0 && outcome === 'sent') {
       opLog.warn('invoice sent with partial follow-up failures', {
         errorCode: 'INVOICE_SEND_PARTIAL',
         failures: partialFailures,
+      })
+    }
+
+    if (outcome === 'unknown') {
+      opLog.error('email provider gave no clear answer: the invoice may have arrived', new Error(result.error || 'Unknown'), {
+        deliveryId: result.deliveryId,
+      })
+      return errorResponseFromCode('INVOICE_SEND_UNCONFIRMED', opLog, {
+        requestId,
+        details: {
+          journal_entry_id: issuedJournalEntryId,
+          ...(partialFailures.length > 0 ? { failure_steps: partialFailures.map((failure) => failure.step) } : {}),
+        },
       })
     }
 

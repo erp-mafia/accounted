@@ -28,7 +28,10 @@ export interface BulkSendItemResult {
 export interface BulkSendSummary {
   total: number
   sent: number
+  /** Everything not known to be sent, `unconfirmed` included. */
   failed: number
+  /** Of those, the mails that may have arrived all the same; absent when there are none. */
+  unconfirmed?: number
 }
 
 /** The ids as the batch sends them: strings only, each once, in the order given. */
@@ -39,7 +42,8 @@ export function bulkSendIds(value: unknown): string[] {
 
 export function summarizeBulkSend(results: readonly BulkSendItemResult[]): BulkSendSummary {
   const sent = results.filter((r) => r.status === 'sent').length
-  return { total: results.length, sent, failed: results.length - sent }
+  const unconfirmed = results.filter((r) => r.error_code === 'INVOICE_SEND_UNCONFIRMED').length
+  return { total: results.length, sent, failed: results.length - sent, ...(unconfirmed > 0 ? { unconfirmed } : {}) }
 }
 
 /** How many failed drafts an approval's message names; the rest are counted. */
