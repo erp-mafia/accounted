@@ -269,6 +269,33 @@ describe('linkOpenBankRowsToVoucher', () => {
       expect(rowWrites(db)).toEqual([])
     })
 
+    // A year imported again by SIE: the payment row stays on the reversed copy.
+    const copies = (live: TableMockResult): TableMockResolver => (chain) => {
+      const reversed = chain.some((call) => call.method === 'eq' && call.args[0] === 'status' && call.args[1] === 'reversed')
+      const ref = { fiscal_period_id: 'fp-1', source_voucher_series: 'B', source_voucher_number: 7 }
+      return reversed ? { data: [{ id: OTHER_VOUCHER_ID, ...ref }] } : live.error ? live : { data: [{ id: VOUCHER_ID, ...ref }] }
+    }
+    const paidByReversedCopy = { data: [{ supplier_invoice_id: 'si-1', journal_entry_id: OTHER_VOUCHER_ID }] }
+
+    it.each([
+      ['never takes the row', { data: [] }, 0],
+      ['links nothing when the copies cannot be read', { error: { message: 'statement timeout' } }, 1],
+    ])('the new copy of its imported payment verifikat %s', async (_rule, live, warned) => {
+      const db = makeDb({
+        glLines: { data: [typedLine({ source_type: 'import' })] },
+        openRows: [openRow()],
+        dismissals,
+        payments: paidByReversedCopy,
+        entry: copies(live),
+      })
+
+      const { result, log } = await run(db)
+
+      expect(result).toEqual({ linked: 0, suggested: 0 })
+      expect(log.warn).toHaveBeenCalledTimes(warned)
+      expect(rowWrites(db)).toEqual([])
+    })
+
     it('another verifikat still takes the row: the dismissal names one invoice', async () => {
       const db = makeDb({
         glLines: { data: [typedLine()] },

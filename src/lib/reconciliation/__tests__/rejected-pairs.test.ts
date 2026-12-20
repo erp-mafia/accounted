@@ -136,6 +136,63 @@ describe('readVouchersOfRejectedInvoices', () => {
     )
   })
 
+  describe('an imported verifikat whose year was imported again: the payment row stays on the reversed copy', () => {
+    const entry = (id: string, over: Record<string, unknown> = {}) => ({
+      id,
+      company_id: COMPANY,
+      fiscal_period_id: 'fp-2024',
+      source_voucher_series: 'B',
+      source_voucher_number: 7,
+      status: 'posted',
+      ...over,
+    })
+    const read = (entries: Record<string, unknown>[]) =>
+      readVouchersOfRejectedInvoices(
+        createRowsMockSupabase({
+          payment_match_log: [dismissed('tx-1', 'si-1')],
+          supplier_invoice_payments: [payment('p-1', 'si-1', 'je-old')],
+          journal_entries: entries,
+        }).supabase as never,
+        COMPANY,
+        ['tx-1'],
+      )
+
+    it('answers the live copy of the same source voucher too, whatever the new file dates it', async () => {
+      expect(
+        await read([
+          entry('je-old', { status: 'reversed', entry_date: '2024-03-04' }),
+          entry('je-second', { status: 'reversed', entry_date: '2024-03-04' }),
+          entry('je-live', { entry_date: '2024-03-05' }),
+        ]),
+      ).toEqual(new Map([['tx-1', new Set(['je-old', 'je-live'])]]))
+    })
+
+    it('reads a series written in another case in the new file as the same one', async () => {
+      expect(await read([entry('je-old', { status: 'reversed', source_voucher_series: 'b' }), entry('je-live')])).toEqual(
+        new Map([['tx-1', new Set(['je-old', 'je-live'])]]),
+      )
+    })
+
+    it.each([
+      ['another year', { fiscal_period_id: 'fp-2025' }],
+      ['another series', { source_voucher_series: 'A' }],
+      ['another number', { source_voucher_number: 8 }],
+      ['another company', { company_id: 'company-2' }],
+      ['no source voucher at all', { source_voucher_series: null, source_voucher_number: null }],
+    ])('answers no verifikat of %s', async (_other, over) => {
+      expect(await read([entry('je-old', { status: 'reversed' }), entry('je-other', over)])).toEqual(
+        new Map([['tx-1', new Set(['je-old'])]]),
+      )
+    })
+
+    it('looks for no copy of a verifikat that still stands, or that no import brought in', async () => {
+      expect(await read([entry('je-old'), entry('je-same-ref')])).toEqual(new Map([['tx-1', new Set(['je-old'])]]))
+      expect(
+        await read([entry('je-old', { status: 'reversed', source_voucher_series: null, source_voucher_number: null }), entry('je-x', { source_voucher_series: null, source_voucher_number: null })]),
+      ).toEqual(new Map([['tx-1', new Set(['je-old'])]]))
+    })
+  })
+
   it('reads no payments when nothing was dismissed', async () => {
     const { supabase } = createRowsMockSupabase({ payment_match_log: [], supplier_invoice_payments: [] })
 

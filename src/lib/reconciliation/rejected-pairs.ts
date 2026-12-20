@@ -2,8 +2,9 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { readInSlices } from '@/lib/supabase/read-in-slices'
 import { dbError } from '@/lib/errors/db-error'
+import { voucherKey } from '@/lib/documents/voucher-ref-resolver'
 
-/** Per bank row, what a person has turned down for it: verifikat, or supplier invoices. */
+/** Per bank row, what a person has turned down for it: verifikat, or supplier invoices (per verifikat in readRejectedInvoicesOfVouchers). */
 export type RejectedPairs = ReadonlyMap<string, ReadonlySet<string>>
 
 interface RejectionRow {
@@ -81,9 +82,10 @@ export async function readRejectedSupplierInvoices(
  * (autoReconcileTransactionForLinkedVoucher) leave these out. A person can
  * still link them by hand. Which verifikat paid an invoice is what its payment
  * rows say: marking it paid and linking it to a verifikat write one, and a
- * rättelse moves it. Not seen: the new copy of an imported verifikat after the
- * year is imported again, since the payment row stays on the reversed copy.
- * Throws on a failed read, as above: nothing is linked on an unknown answer.
+ * rättelse moves it. When a year is imported again by SIE the row stays on the
+ * reversed copy, so the live copy of that verifikat counts as well
+ * (readLiveCopies). Throws on a failed read, as above: nothing is linked on an
+ * unknown answer.
  */
 export async function readVouchersOfRejectedInvoices(
   supabase: SupabaseClient,
@@ -110,12 +112,113 @@ export async function readVouchersOfRejectedInvoices(
     }),
   )
   if (error) throw dbError(error, null)
+  const liveCopies = await readLiveCopies(supabase, companyId, [...new Set(data.map((row) => row.journal_entry_id))])
   const vouchers = new Map<string, Set<string>>()
   for (const [transactionId, invoices] of invoicesByRow) {
-    const paidBy = data.filter((row) => invoices.has(row.supplier_invoice_id)).map((row) => row.journal_entry_id)
+    const paidBy = data
+      .filter((row) => invoices.has(row.supplier_invoice_id))
+      .flatMap((row) => [row.journal_entry_id, ...(liveCopies.get(row.journal_entry_id) ?? [])])
     if (paidBy.length > 0) vouchers.set(transactionId, new Set(paidBy))
   }
   return vouchers
+}
+
+/** Every row of a read by id list, all pages of every slice. Throws on a failed read. */
+async function readEvery<Row>(
+  ids: readonly string[],
+  page: (slice: string[], from: number, to: number) => PromiseLike<{ data: unknown; error: { message: string } | null }>,
+): Promise<Row[]> {
+  const { data, error } = await readInSlices<Row>(ids, async (slice) => ({
+    data: await fetchAllRows<Row>(({ from, to }) => page(slice, from, to) as PromiseLike<{ data: Row[] | null; error: { message: string } | null }>),
+    error: null,
+  }))
+  if (error) throw dbError(error, null)
+  return data
+}
+
+interface SourceVoucherRow {
+  id: string
+  fiscal_period_id: string
+  source_voucher_series: string | null
+  source_voucher_number: number | null
+}
+
+/**
+ * Per reversed verifikat that an SIE import brought in, the posted one a later
+ * import of the same year brought in for it: the same source voucher
+ * (voucherKey; only an import writes the source series and number). The date
+ * and the lines are not compared: a new file that books the voucher otherwise
+ * still says it is that voucher.
+ */
+async function readLiveCopies(
+  supabase: SupabaseClient,
+  companyId: string,
+  entryIds: readonly string[],
+): Promise<ReadonlyMap<string, readonly string[]>> {
+  const entriesOf = (status: 'reversed' | 'posted') =>
+    supabase
+      .from('journal_entries')
+      .select('id, fiscal_period_id, source_voucher_series, source_voucher_number')
+      .eq('company_id', companyId)
+      .eq('status', status)
+  const keyOf = (row: SourceVoucherRow) =>
+    row.source_voucher_number === null ? null : voucherKey(row.fiscal_period_id, row.source_voucher_series ?? '', row.source_voucher_number)
+  const reversed = (
+    await readEvery<SourceVoucherRow>(entryIds, (slice, from, to) =>
+      entriesOf('reversed').in('id', slice).order('id', { ascending: true }).range(from, to),
+    )
+  ).filter((row) => keyOf(row) !== null)
+  const numbers = [...new Set(reversed.map((row) => String(row.source_voucher_number)))]
+  const posted = await readEvery<SourceVoucherRow>(numbers, (slice, from, to) =>
+    entriesOf('posted').in('source_voucher_number', slice.map(Number)).order('id', { ascending: true }).range(from, to),
+  )
+  return new Map(reversed.map((row) => [row.id, posted.filter((copy) => keyOf(copy) === keyOf(row)).map((copy) => copy.id)]))
+}
+
+/**
+ * Per verifikat, the supplier invoices a person has turned down for a bank row
+ * it books: the row's money did not pay them, so neither did the verifikat.
+ * The unattended link of an open invoice to a verifikat already in the ledger
+ * (reconcileSupplierInvoiceVouchers) leaves these out. A person can still make
+ * the link by hand. A row holds a verifikat through its own pointer or through
+ * a voucher link. Throws on a failed read, as above.
+ */
+export async function readRejectedInvoicesOfVouchers(
+  supabase: SupabaseClient,
+  companyId: string,
+  journalEntryIds: readonly string[],
+): Promise<RejectedPairs> {
+  const [pointers, links] = await Promise.all([
+    readEvery<{ id: string; journal_entry_id: string }>(journalEntryIds, (slice, from, to) =>
+      supabase
+        .from('transactions')
+        .select('id, journal_entry_id')
+        .eq('company_id', companyId)
+        .in('journal_entry_id', slice)
+        .order('id', { ascending: true })
+        .range(from, to),
+    ),
+    readEvery<{ transaction_id: string; journal_entry_id: string }>(journalEntryIds, (slice, from, to) =>
+      supabase
+        .from('transaction_voucher_links')
+        .select('id, transaction_id, journal_entry_id')
+        .eq('company_id', companyId)
+        .in('journal_entry_id', slice)
+        .order('id', { ascending: true })
+        .range(from, to),
+    ),
+  ])
+  const held = [
+    ...pointers.map((row) => ({ rowId: row.id, entryId: row.journal_entry_id })),
+    ...links.map((link) => ({ rowId: link.transaction_id, entryId: link.journal_entry_id })),
+  ]
+  const invoicesByRow = await readRejectedSupplierInvoices(supabase, companyId, [...new Set(held.map((pair) => pair.rowId))])
+  const invoicesByVoucher = new Map<string, Set<string>>()
+  for (const { rowId, entryId } of held) {
+    const invoices = invoicesByRow.get(rowId)
+    if (invoices) invoicesByVoucher.set(entryId, new Set([...(invoicesByVoucher.get(entryId) ?? []), ...invoices]))
+  }
+  return invoicesByVoucher
 }
 
 /** The pairs of both, as one answer. */
