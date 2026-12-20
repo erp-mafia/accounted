@@ -6575,6 +6575,14 @@ const SKV_CONNECTION_UNREAD = {
     'The Skatteverket connection status could not be read just now. Do not ask the user to connect again on this answer: call gnubok_connect_skatteverket for the current status.',
 } as const
 
+/** The briefing's ledger_context when the ledger could not be read: missing, never an empty digest. */
+const LEDGER_CONTEXT_UNREAD = {
+  resource_uri: 'Accounted://ledger/context',
+  unavailable: true,
+  message:
+    "This company's booking patterns could not be read just now: they are unknown on this answer, not empty. Read Accounted://ledger/context, or call gnubok_get_agent_briefing again, before booking from patterns.",
+} as const
+
 type UnexplainedBlock =
   | (UnexplainedBriefing & { how: string })
   | { tool: 'gnubok_list_unexplained'; unavailable: 'timeout' | 'error'; how: string }
@@ -9310,7 +9318,7 @@ export const tools: McpTool[] = [
         ledger_context: {
           type: 'object',
           description:
-            'Top counterparty/supplier patterns with evidence and rolling window. Historical frequency is NOT permission to auto-book: weigh count and recency. Omitted if unavailable. Full rules and evidence: Accounted://ledger/context.',
+            'Top counterparty/supplier patterns with evidence and rolling window. Historical frequency is NOT permission to auto-book: weigh count and recency. Unread: unavailable=true. Full rules and evidence: Accounted://ledger/context.',
         },
         recommended_tools: {
           type: 'array',
@@ -9395,15 +9403,16 @@ export const tools: McpTool[] = [
         }
       })()
 
-      // Ledger-context digest is best-effort: a stats failure (e.g. RPC not
-      // yet applied on a self-hosted install) omits the block, never blocks
-      // the briefing.
+      // Ledger-context digest is best-effort: a stats failure (a statement
+      // timeout, or the RPC not yet applied on a self-hosted install) never
+      // blocks the briefing, and the block says the patterns are missing
+      // instead of leaving the agent to read a silence as none.
       const safeLedgerDigest = (async () => {
         try {
           return buildLedgerDigest(await buildLedgerContext(supabase, companyId))
         } catch (err) {
-          log.warn('briefing: ledger digest failed; block omitted', { companyId, error: toError(err).message })
-          return null
+          log.warn('briefing: ledger digest failed; block marked unavailable', { companyId, error: toError(err).message })
+          return LEDGER_CONTEXT_UNREAD
         }
       })()
 
@@ -9841,7 +9850,7 @@ export const tools: McpTool[] = [
           bank_last_synced_at: bankSyncRes?.error ? null : (bankSyncRes?.data as { last_synced_at?: string | null } | null)?.last_synced_at ?? null,
         },
         ...(dimensionsBlock ? { dimensions: dimensionsBlock } : {}),
-        ...(ledgerDigest ? { ledger_context: ledgerDigest } : {}),
+        ledger_context: ledgerDigest,
         ...(arkivDigest ? { arkiv: arkivDigest } : {}),
         // Declared in no outputSchema (catalog ceiling), like the arkiv digest.
         ...(bolagetBlock ? { bolaget: bolagetBlock } : {}),
