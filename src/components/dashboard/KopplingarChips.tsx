@@ -2,17 +2,11 @@
 
 import { type ReactNode } from 'react'
 import Link from 'next/link'
+import dynamic from 'next/dynamic'
 import { useRouter } from 'next/navigation'
 import { useTranslations } from 'next-intl'
 import { AgentConnectMenu } from './AgentConnectMenu'
 import { SendClientLink, useOffersClientLink } from '@/components/client-link/SendClientLink'
-import { BuildingLibraryIcon } from '@/components/icons'
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu'
 import { ENABLED_EXTENSION_IDS } from '@/lib/extensions/_generated/enabled-extensions'
 import { useBranding } from '@/lib/branding/brand-context'
 import { unfinishedBank, unfinishedBankHref, type CompanyBankState } from '@/lib/bank-sync/company-bank-state'
@@ -25,7 +19,8 @@ import { useOmbudAppointWithToasts } from '@/components/skatteverket/ombud-appoi
 import { trackInstructions } from '@/components/skills/track'
 import { cn } from '@/lib/utils'
 import { useFetchBanksEnabled } from '@/lib/hooks/use-fetch-banks-enabled'
-import { FETCH_BANKS, FETCH_BANK_IDS } from '@/lib/cash-accounts/fetch-banks'
+
+const FetchBankConnectMenu = dynamic(() => import('./FetchBankConnectMenu'))
 
 /**
  * Kopplingar: the three things Att göra can be wired to (an AI agent, the
@@ -187,35 +182,7 @@ export function KopplingarChips({
                     {tBankState(`action_${unfinished.kind}`)}
                   </Link>
                 ) : fetchBanksEnabled ? (
-                  // A bank the bank-browser worker fetches with BankID (Northmill, Avanza) is added from
-                  // Konton; every other bank goes the usual way.
-                  <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
-                      <button type="button" className={pillClass} aria-label={t('kopplingar_bank_aria')}>
-                        {t('kopplingar_connect')}
-                      </button>
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="start">
-                      {FETCH_BANK_IDS.map((id) => {
-                        const bank = FETCH_BANKS[id]
-                        const logo = bank.logo
-                        return (
-                          // Konton's add dialog for the bank: BankID, pick or type the account, first sync.
-                          <DropdownMenuItem key={bank.id} onSelect={() => router.push(`/accounts?add=${bank.id}`)}>
-                            {logo
-                              // eslint-disable-next-line @next/next/no-img-element
-                              ? <img src={logo} alt="" className="mr-2 h-4 w-4 rounded-sm" />
-                              : <BuildingLibraryIcon className="mr-2 h-4 w-4 text-muted-foreground" aria-hidden />}
-                            {bank.name}
-                          </DropdownMenuItem>
-                        )
-                      })}
-                      <DropdownMenuItem onSelect={() => router.push(connectBankHref)}>
-                        <BuildingLibraryIcon className="mr-2 h-4 w-4 text-muted-foreground" aria-hidden />
-                        {t('kopplingar_bank_other')}
-                      </DropdownMenuItem>
-                    </DropdownMenuContent>
-                  </DropdownMenu>
+                  <FetchBankConnectMenu className={pillClass} connectBankHref={connectBankHref} />
                 ) : (
                   <Link href={connectBankHref} className={pillClass} aria-label={t('kopplingar_bank_aria')}>
                     {t('kopplingar_connect')}
