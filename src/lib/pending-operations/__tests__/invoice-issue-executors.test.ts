@@ -7,6 +7,9 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
+// Nothing stands unlinked in these tests: unlinked-verifikat.test.ts covers the check itself.
+vi.mock('@/lib/invoices/unlinked-verifikat', () => ({ unlinkedVerifikatRefusal: vi.fn(async () => null) }))
+
 // Every plan emails; the month's free emails have their own tests (lib/usage).
 const freeEmailLimitRefusal = vi.hoisted(() => vi.fn(async (): Promise<unknown> => null))
 // The restore of an unbooked draft asks the books on the service role first:
@@ -113,6 +116,7 @@ vi.mock('@/lib/company/context', async (importOriginal) => ({
   getActiveCompanyId: vi.fn(),
 }))
 
+import { unlinkedVerifikatRefusal } from '@/lib/invoices/unlinked-verifikat'
 import { commitPendingOperation } from '../commit'
 import { commitRefusalAnswer } from '../refusal-answer'
 import { ensureInvoiceNumber } from '@/lib/invoices/ensure-invoice-number'
@@ -218,6 +222,7 @@ describe('commitPendingOperation: send_invoice issues before it emails', () => {
     enqueue({ data: draftInvoice(), error: null })
     enqueue({ data: SETTINGS, error: null })
     enqueue({ data: [{ id: 'invoice-1' }], error: null }) // status flip draft -> sent
+    enqueue({ data: null, error: null }) // no verifikat was posted
     enqueue({ data: [{ id: 'invoice-1' }], error: null }) // rollback to draft
     enqueue({ data: null, error: null }) // dispatcher reject
 
@@ -428,6 +433,7 @@ describe('commitPendingOperation: mark_invoice_sent issues fail closed', () => {
     enqueue({ data: draftInvoice(), error: null })
     enqueue({ data: SETTINGS, error: null })
     enqueue({ data: [{ id: 'invoice-1' }], error: null }) // status flip draft -> sent
+    enqueue({ data: null, error: null }) // no verifikat was posted
     enqueue({ data: [{ id: 'invoice-1' }], error: null }) // rollback to draft
     enqueue({ data: null, error: null }) // dispatcher reject
 
@@ -439,6 +445,36 @@ describe('commitPendingOperation: mark_invoice_sent issues fail closed', () => {
     expect(mocks.recordManualInvoiceDelivery).not.toHaveBeenCalled()
   })
 })
+
+// Posted for the draft already, its answer lost: the approval names the
+// verifikat that stands (failed_partial) and nothing is booked or emailed.
+describe.each(['send_invoice', 'mark_invoice_sent'] as const)(
+  'commitPendingOperation: %s on a draft whose verifikat is posted but not linked',
+  (operationType) => {
+    it('lands in failed_partial with the verifikat, the draft untouched', async () => {
+      vi.mocked(unlinkedVerifikatRefusal).mockResolvedValueOnce({
+        code: 'VOUCHER_POSTED_NOT_LINKED',
+        details: { journal_entry_id: 'je-standing', voucher: 'A7', invoice_id: 'invoice-1' },
+      })
+      const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+      enqueue({ data: { id: 'op-1' }, error: null }) // CAS claim
+      enqueue({ data: draftInvoice(), error: null })
+      enqueue({ data: SETTINGS, error: null })
+      enqueue({ data: null, error: null }) // dispatcher failed_partial
+
+      const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', op(operationType))
+
+      expect(result).toMatchObject({
+        operation_status: 'failed_partial',
+        http_status: 409,
+        data: { posted_ids: { journal_entry_id: 'je-standing' } },
+      })
+      expect(findCalls('invoices', 'update')).toEqual([])
+      expect(mocks.createInvoiceJournalEntry).not.toHaveBeenCalled()
+      expect(mocks.sendTrackedInvoiceEmail).not.toHaveBeenCalled()
+    })
+  },
+)
 
 // An invoice dated where the company has no fiscal year: the approval is
 // refused with the date and what to do, as the dashboard and v1 answer it.
@@ -1162,6 +1198,7 @@ describe('commitPendingOperation: bulk_send_invoices sends each draft through th
       enqueue({ data: draft('invoice-b'), error: null })
       enqueue({ data: SETTINGS, error: null })
       enqueue({ data: [{ id: 'invoice-b' }], error: null }) // status flip draft -> sent
+      enqueue({ data: null, error: null }) // no verifikat was posted
       enqueue({ data: [{ id: 'invoice-b' }], error: null }) // rollback to draft
       enqueue({ data: null, error: null }) // dispatcher finalize
 

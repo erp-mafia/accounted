@@ -13,6 +13,9 @@ import { eventBus } from '@/lib/events'
 import { MandatoryDimensionMissingError } from '@/lib/bookkeeping/dimension-errors'
 import { getActor, type CommitActor } from '@/lib/bookkeeping/actor-context'
 
+// Nothing stands unlinked in these tests: unlinked-verifikat.test.ts covers the check itself.
+vi.mock('@/lib/invoices/unlinked-verifikat', () => ({ unlinkedVerifikatRefusal: vi.fn(async () => null) }))
+
 const { supabase: mockSupabase, enqueue, reset, findCalls } = createQueuedMockSupabase()
 // The restore of an unbooked draft asks the books on the service role first.
 const noBooks = createRowsMockSupabase({ journal_entries: [] })
@@ -1039,7 +1042,8 @@ describe('POST /api/invoices/[id]/send', () => {
     )
 
     enqueue({ data: [{ id: 'inv-1' }], error: null }) // status flip draft -> sent
-    enqueue({ data: null, error: null }) // rollback to draft
+    enqueue({ data: null, error: null }) // no verifikat was posted
+    enqueue({ data: [{ id: 'inv-1' }], error: null }) // rollback to draft
 
     const emitSpy = vi.spyOn(eventBus, 'emit')
     const request = createMockRequest('/api/invoices/inv-1/send', { method: 'POST' })
@@ -1061,7 +1065,8 @@ describe('POST /api/invoices/[id]/send', () => {
     enqueue({ data: company, error: null })
     mockCreateInvoiceJournalEntry.mockRejectedValue(new Error('socket hang up'))
     enqueue({ data: [{ id: 'inv-1' }], error: null }) // status flip draft -> sent
-    enqueue({ data: null, error: null }) // rollback to draft
+    enqueue({ data: null, error: null }) // no verifikat was posted
+    enqueue({ data: [{ id: 'inv-1' }], error: null }) // rollback to draft
 
     const request = createMockRequest('/api/invoices/inv-1/send', { method: 'POST' })
     const response = await POST(request, createMockRouteParams({ id: 'inv-1' }))

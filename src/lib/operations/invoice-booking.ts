@@ -152,6 +152,7 @@ export const invoicesBook = defineOperation({
     'INVOICE_ACCRUED_INCOME_PERIOD_LOCKED',
     'INVOICE_DEFERRED_INCOME_PERIOD_PAST',
     'INVOICE_BOOK_CONFLICT',
+    'VOUCHER_POSTED_NOT_LINKED',
     'INVOICE_BOOK_FAILED',
   ],
   http: {

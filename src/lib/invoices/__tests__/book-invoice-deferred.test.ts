@@ -5,6 +5,9 @@ import type { Logger } from '@/lib/logger'
 
 const { supabase: mockSupabase, enqueue, reset } = createQueuedMockSupabase()
 
+// Nothing stands unlinked in these tests: unlinked-verifikat.test.ts covers the check itself.
+vi.mock('@/lib/invoices/unlinked-verifikat', () => ({ unlinkedVerifikatRefusal: vi.fn(async () => null) }))
+
 const mockCreateInvoiceJournalEntry = vi.fn()
 vi.mock('@/lib/bookkeeping/invoice-entries', () => ({
   createInvoiceJournalEntry: (...args: unknown[]) =>

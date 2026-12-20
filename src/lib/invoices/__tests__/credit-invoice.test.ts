@@ -25,6 +25,9 @@ const mocks = vi.hoisted(() => ({
   recordManualInvoiceDelivery: vi.fn(),
 }))
 
+// Nothing stands unlinked in these tests: unlinked-verifikat.test.ts covers the check itself.
+vi.mock('@/lib/invoices/unlinked-verifikat', () => ({ unlinkedVerifikatRefusal: vi.fn(async () => null) }))
+
 // The restore of an unbooked draft asks the books on the service role first:
 // here they hold no verifikat for the invoice.
 vi.mock('@/lib/supabase/server', async (importOriginal) => ({

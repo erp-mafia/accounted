@@ -66,6 +66,7 @@ import { roundOre } from '@/lib/money'
 import type { OperationContext, OperationWarning } from '@/lib/operations/types'
 import { chunk } from '@/lib/utils'
 import { bookInvoice } from './book-service'
+import { unlinkedVerifikatRefusal } from './unlinked-verifikat'
 
 /** The booked-ness signals the rule reads off a customer invoice. */
 export interface SaleFirstInvoice {
@@ -383,8 +384,13 @@ export async function planSalesBeforeBatchSettlement(
       ctx.log.error('sale-first: company settings unreadable', read.error)
       return { ok: false, code: 'INVOICE_BOOK_FAILED', details: { sale_first: true } }
     }
+    const booksSaleAtPayment = invoiceBookingMoment(read.settings) === 'payment'
+    // A verifikat already posted for one of them that the invoice does not
+    // name: the batch would book the same money, or sale, a second time.
+    const standing = await unlinkedVerifikatRefusal(ctx.supabase, ctx.companyId, ids, booksSaleAtPayment ? 'payment_with_sale' : 'payment')
+    if (standing) return { ok: false, code: standing.code, details: { ...standing.details } }
     // Under kontantmetoden there is nothing to book first: no invoice read.
-    if (invoiceBookingMoment(read.settings) === 'payment') return { ok: true, plans: [] }
+    if (booksSaleAtPayment) return { ok: true, plans: [] }
 
     // Read in slices: a full batch of ids in one `.in()` overruns the
     // gateway's URL limit.

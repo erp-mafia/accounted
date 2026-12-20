@@ -117,11 +117,12 @@ export function wayFailedWarning(way: RecurringOtherWay, messageSv?: string): st
 }
 
 /**
- * The issue step's refusals of an invoice date no open fiscal year covers
- * (markInvoiceSentAndBook): a refused verifikat as well, with its own
- * sentence. Their details.reason is a machine reason, never the sentence.
+ * The issue step's refusals of an invoice date no open fiscal year covers, and
+ * of a draft a verifikat already books (markInvoiceSentAndBook): a refused
+ * verifikat as well, with its own sentence. Their details.reason is a machine
+ * reason, never the sentence.
  */
-const INVOICE_DATE_REFUSALS = new Set(['INVOICE_BOOK_NO_FISCAL_PERIOD', 'PERIOD_LOCKED'])
+const BOOKING_REFUSALS = new Set(['INVOICE_BOOK_NO_FISCAL_PERIOD', 'PERIOD_LOCKED', 'VOUCHER_POSTED_NOT_LINKED'])
 
 /**
  * Why the verifikat was refused, when that is what stopped the send: '' when
@@ -131,7 +132,7 @@ const INVOICE_DATE_REFUSALS = new Set(['INVOICE_BOOK_NO_FISCAL_PERIOD', 'PERIOD_
  */
 function bookingRefusalReason(failure: Failure): string | null {
   const bookingError = failure.bookingError ?? failure.error
-  if (bookingError === undefined && INVOICE_DATE_REFUSALS.has(failure.code)) {
+  if (bookingError === undefined && BOOKING_REFUSALS.has(failure.code)) {
     return failure.messageSv ?? getErrorEntry(failure.code)?.message_sv ?? ''
   }
   const refused = failure.code === 'INVOICE_MARK_SENT_BOOK_FAILED' || (bookingError !== undefined && isBookkeepingError(bookingError))
