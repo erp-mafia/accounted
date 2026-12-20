@@ -3476,9 +3476,13 @@ export default function TransactionsPage() {
   const nextDay = useMemo(
     () =>
       bookPerDay
-        ? nextBookingDay(inboxItems.flatMap((item) => (item.source === 'bank' && !exitingIds.has(item.data.id) ? [item.data] : [])))
+        ? nextBookingDay(
+            inboxItems.flatMap((item) => (item.source === 'bank' && !exitingIds.has(item.data.id) ? [item.data] : [])),
+            // One set, one kind: a day's fees and payouts are never one samlingsverifikat.
+            (row) => rowProposal(templateSuggestions[row.id])?.template_id ?? null,
+          )
         : null,
-    [bookPerDay, exitingIds, inboxItems],
+    [bookPerDay, exitingIds, inboxItems, templateSuggestions],
   )
 
   async function handleBulkBookSuccess() {

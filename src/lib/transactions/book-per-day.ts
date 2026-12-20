@@ -36,6 +36,15 @@ export interface BookPerDayRow {
   amount: number
 }
 
+/**
+ * What a row is booked as: its suggested template (Bankrader's row
+ * proposal, lib/transactions/category-suggestions.ts rowProposal). Rows of
+ * one set share it, so one samlingsverifikat never holds a fee beside a
+ * payout ("likartade affärshändelser", BFL 5 kap 6 §); a row without a
+ * suggestion is decided on its own. Null for no suggestion.
+ */
+export type BookPerDayKind = (row: BookPerDayRow) => string | null
+
 /** A row's direction as the bulk book reads it: money in, or everything else. */
 function directionOf(row: Pick<BookPerDayRow, 'amount'>): 'in' | 'out' {
   return row.amount > 0 ? 'in' : 'out'
@@ -55,29 +64,40 @@ export function bulkBookable(rows: readonly Pick<BookPerDayRow, 'date' | 'amount
 export interface BookingDay {
   date: string
   direction: 'in' | 'out'
+  /** The template its rows are suggested; null when sets are not split by kind. */
+  kind: string | null
   ids: string[]
 }
 
 /**
  * The next rows to book together: the oldest day that has at least two rows
- * of one direction, its incoming rows before its outgoing ones. A row of 0
- * kr is left out (the bulk book refuses it), and so is a day's only row of a
- * direction: it is booked on its own. Null when no day has such a set.
+ * of one direction (and, given `kindOf`, one suggested template), its
+ * incoming rows before its outgoing ones. A row of 0 kr is left out (the
+ * bulk book refuses it), and so is a day's only row of a direction or kind:
+ * it is booked on its own, as is a row `kindOf` finds no suggestion for.
+ * Null when no day has such a set.
  */
-export function nextBookingDay(rows: readonly BookPerDayRow[]): BookingDay | null {
+export function nextBookingDay(rows: readonly BookPerDayRow[], kindOf?: BookPerDayKind): BookingDay | null {
   const sets = new Map<string, BookingDay>()
   for (const row of rows) {
     if (row.amount === 0 || !row.date) continue
+    const kind = kindOf ? kindOf(row) : null
+    if (kindOf && kind === null) continue
     const direction = directionOf(row)
-    const key = `${row.date}|${direction}`
-    const set = sets.get(key) ?? { date: row.date, direction, ids: [] }
+    const key = `${row.date}|${direction}|${kind ?? ''}`
+    const set = sets.get(key) ?? { date: row.date, direction, kind, ids: [] }
     set.ids.push(row.id)
     sets.set(key, set)
   }
   let next: BookingDay | null = null
   for (const set of sets.values()) {
     if (set.ids.length < BULK_BOOK_MIN_ROWS) continue
-    if (!next || set.date < next.date || (set.date === next.date && set.direction === 'in')) next = set
+    const earlier = !next || set.date < next.date
+    const sameDayBetter = next !== null && set.date === next.date && (
+      (set.direction === 'in' && next.direction === 'out') ||
+      (set.direction === next.direction && set.ids.length > next.ids.length)
+    )
+    if (earlier || sameDayBetter) next = set
   }
   return next
 }

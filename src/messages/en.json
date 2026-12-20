@@ -13386,7 +13386,7 @@
     "batch_book": "Review and book",
     "batch_bulk_book": "Book as one voucher",
     "batch_bulk_book_hint": "Select at least two transactions from the same date and the same direction",
-    "book_per_day_line": "These rows are booked one day at a time with Book as one voucher: a day's incoming payments become one voucher and its outgoing payments another.",
+    "book_per_day_line": "These rows are booked one day and one kind at a time with Book as one voucher: a day's fees become one voucher and its payouts another.",
     "book_per_day_select_in": "Select {date}: {count, plural, one {# incoming payment} other {# incoming payments}}",
     "book_per_day_select_out": "Select {date}: {count, plural, one {# outgoing payment} other {# outgoing payments}}",
     "book_per_day_none": "The rows left are booked one at a time: no day has two rows in the same direction.",
