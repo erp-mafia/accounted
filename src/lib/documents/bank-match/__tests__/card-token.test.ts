@@ -10,6 +10,16 @@ describe('cardTokensIn', () => {
     expect(cardTokensIn(['kortnr: *5678'])).toEqual(['5678'])
   })
 
+  it('reads the card a twenty-character text prints after the merchant padded to sixteen', () => {
+    expect(cardTokensIn(['NORDIC CAFE     3667'])).toEqual(['3667'])
+    expect(cardTokensIn(['FIFTEEN CHARS X 3667'])).toEqual(['3667'])
+    // Not twenty characters, or no space before the four digits: no card.
+    expect(cardTokensIn(['NORDIC CAFE    3667'])).toEqual([])
+    expect(cardTokensIn(['NORDIC CAFE      3667'])).toEqual([])
+    expect(cardTokensIn(['SIXTEENCHARSXXXX3667'])).toEqual([])
+    expect(cardTokensIn(['NORDIC CAFE     36671'])).toEqual([])
+  })
+
   it('reads no card from other digits: amounts, years, order numbers, words ending in K', () => {
     expect(cardTokensIn(['BETALNING 2026-10-05 3667'])).toEqual([])
     expect(cardTokensIn(['ORDER 12345678'])).toEqual([])

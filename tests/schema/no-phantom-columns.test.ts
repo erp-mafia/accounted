@@ -400,7 +400,14 @@ const KNOWN_STALE_ON_CONFLICT: Record<string, string> = {}
 // .or() is MAY_PAY_SKATTEVERKET, kept beside isSkatteverketPayment so the two
 // are tested against each other. Its four columns are literals in the select of
 // the same query, which the scanner does read.
-const UNRESOLVED_CEILING = 477
+// 479 (2026-12-20): +2 for the bank rows a document in another currency may
+// have been paid with: the open rows (lib/documents/inbox-bank-match.ts) and
+// the rows booked without underlag (lib/operations/inbox-booked-payments.ts
+// readBookedRowsWithoutUnderlag). Each filters by an .or() of amount ranges
+// built per search, one between-range per converted amount
+// (paymentRowFilters); the only column it names, amount, is a literal in the
+// kronor branch's .in() beside it, which the scanner reads.
+const UNRESOLVED_CEILING = 479
 
 /**
  * Floor on statically resolved column references. Guards the guard: if a change

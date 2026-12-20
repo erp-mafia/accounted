@@ -42,7 +42,7 @@ const WhatWeKnow = dynamic(() => import('./WhatWeKnow').then((mod) => mod.WhatWe
 const ITEM_URL = (id: string) => `/api/extensions/ext/invoice-inbox/items/${id}`
 
 /** The questions a first decision asks: what one click can answer, so its plan is read for them. */
-const FIRST_DECISION: ReadonlySet<DecisionQuestion> = new Set(['already_paid', 'invoice_paid', 'who_paid', 'book_purchase'])
+const FIRST_DECISION: ReadonlySet<DecisionQuestion> = new Set(['already_paid', 'invoice_paid', 'who_paid', 'company_card', 'book_purchase'])
 
 const SELLER_REGIONS: readonly SellerRegion[] = ['se', 'eu', 'non_eu']
 

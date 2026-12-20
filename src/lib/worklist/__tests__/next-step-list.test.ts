@@ -115,6 +115,16 @@ describe("where a document goes: the Inkorg's question for it", () => {
     expect(documentPlace(makeItem({ status: 'error' }), TODAY)).toBe('bokfor')
   })
 
+  it("a purchase paid with the company's card: Koppla while rows to pick from wait, Svara when none is found", () => {
+    // Invented card and row.
+    const paidByCard = (card_payment: InkorgItem['card_payment']) =>
+      makeItem({ extracted_data: reading({ documentKind: 'receipt', payment: { method: 'card', cardLast4: '4821' }, totals: { total: 120 } }), card_payment })
+    const row = { transaction_id: 'tx-1', date: '2026-12-01', amount: -120, currency: 'SEK', counterparty: null, journal_entry_id: null, voucher: null, agrees: true, seller_agrees: false, card_agrees: false }
+    expect(documentPlace(paidByCard({ kind: 'several', card: '4821', rows: [row, { ...row, transaction_id: 'tx-2' }] }), TODAY)).toBe('koppla')
+    expect(documentPlace(paidByCard({ kind: 'one', card: '4821', row }), TODAY)).toBe('koppla')
+    expect(documentPlace(paidByCard({ kind: 'none', card: '4821' }), TODAY)).toBe('svara')
+  })
+
   it('never Betala for a copy of an invoice already registered or booked: Koppla, where it is taken out', () => {
     const copy = makeItem({
       extracted_data: reading({ documentKind: 'supplier_invoice', invoice: { dueDate: '2026-08-19' } }),

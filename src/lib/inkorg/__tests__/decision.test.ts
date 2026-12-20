@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest'
 import { ALL_STARTABLE, MAX_DECISION_ACTIONS, UNDO_OF, bookedOnAccount, canUndo, focusDecision, nothingRead, offersRemoval, removalPutsBack, rowStatus, type DecisionAction, type InkorgStartable } from '../decision'
 import { ownSalesReading } from '@/lib/documents/inbox-kind'
 import { makeItem, reading } from './fixtures'
+import type { CardPayment, CardPaymentCandidate } from '../card-payment'
+import type { InkorgItem } from '../items'
 
 describe('focusDecision', () => {
   it('asks how an unpaid invoice is paid: register it, pay it in the bank, or it was paid and gets its bank row', () => {
@@ -601,6 +603,118 @@ describe('focusDecision: paid and booked already, without underlag', () => {
 
   it('has no Ångra: underlag on a booked verifikat stays', () => {
     expect(canUndo('attach_to_payment')).toBe(false)
+  })
+})
+
+describe('focusDecision: paid with one of the company\'s own cards', () => {
+  // Invented: a card and amounts no real company has.
+  const candidate = (id: string, extra: Partial<CardPaymentCandidate> = {}): CardPaymentCandidate => ({
+    transaction_id: id,
+    date: '2026-11-12',
+    amount: -459,
+    currency: 'SEK',
+    counterparty: 'LINDBLOM VERKTYG',
+    journal_entry_id: null,
+    voucher: null,
+    agrees: true,
+    seller_agrees: true,
+    card_agrees: false,
+    ...extra,
+  })
+  const paidByCard = (card_payment: CardPayment, extra: Partial<InkorgItem> = {}) =>
+    makeItem({
+      extracted_data: reading({ documentKind: 'receipt', payment: { method: 'card', cardLast4: '4821' }, totals: { total: 459 } }),
+      payment_card_known: true,
+      card_payment,
+      ...extra,
+    })
+
+  it('proposes the one open row as a bank match from the company card, linked through match-transaction', () => {
+    const d = focusDecision(paidByCard({ kind: 'one', card: '4821', row: candidate('tx-1') }), { today: '2026-12-20' })
+    expect(d.question).toBe('already_paid')
+    expect(d.evidence).toEqual({
+      kind: 'bank_match',
+      transactionId: 'tx-1',
+      date: '2026-11-12',
+      amount: -459,
+      currency: 'SEK',
+      counterparty: 'LINDBLOM VERKTYG',
+      basis: 'rule_amount_date',
+      level: 'trolig',
+      cardAgrees: false,
+      companyCard: '4821',
+    })
+    expect(d.actions).toEqual(['accept_bank_match', 'match_purchase', 'expense'])
+    expect(d.actions).not.toContain('register_and_settle')
+  })
+
+  it('says möjlig for a row that agrees on the amount alone', () => {
+    const d = focusDecision(paidByCard({ kind: 'one', card: '4821', row: candidate('tx-1', { seller_agrees: false }) }))
+    expect(d.evidence).toMatchObject({ kind: 'bank_match', level: 'mojlig' })
+  })
+
+  it('puts it on the verifikat of the one booked row, as for any booked payment', () => {
+    const row = candidate('tx-b', { journal_entry_id: 'je-7', voucher: 'A7' })
+    const d = focusDecision(paidByCard({ kind: 'one', card: '4821', row }))
+    expect(d.question).toBe('payment_booked')
+    expect(d.evidence).toEqual({ kind: 'payment_booked', transactionId: 'tx-b', journalEntryId: 'je-7', voucher: 'A7', date: '2026-11-12', amount: -459, currency: 'SEK' })
+    expect(d.actions).toEqual(['attach_to_payment', 'match_purchase'])
+  })
+
+  it('asks "Någon av dessa?" when several rows could be it: each row one press, the picker as none of them', () => {
+    const rows = [candidate('a'), candidate('b', { journal_entry_id: 'je-2', voucher: 'A2' })]
+    const d = focusDecision(paidByCard({ kind: 'several', card: '4821', rows }))
+    expect(d.question).toBe('which_payment')
+    expect(d.evidence).toEqual({ kind: 'payment_candidates', cardLast4: '4821', rows })
+    expect(d.actions).toEqual(['pick_payment', 'match_purchase', 'expense'])
+    expect(d.quietActions).toEqual(['not_underlag'])
+    expect(d.actions.length).toBeLessThanOrEqual(MAX_DECISION_ACTIONS)
+  })
+
+  it('never asks who paid when no row is found: the company card paid it, and the row picker leads', () => {
+    const d = focusDecision(paidByCard({ kind: 'none', card: '4821' }))
+    expect(d.question).toBe('company_card')
+    expect(d.evidence).toEqual({ kind: 'company_card', cardLast4: '4821', account: false })
+    expect(d.actions).toEqual(['match_purchase', 'expense', 'not_underlag'])
+  })
+
+  it('leads with the card\'s own account when it is one no bank row comes in for', () => {
+    const card = { id: 'acc-1', name: 'Företagskort', ledger_account: '1940', kind: 'card' as const, card_last4: ['4821'] }
+    const d = focusDecision(paidByCard({ kind: 'none', card: '4821' }), { paymentAccounts: [card] })
+    expect(d.question).toBe('company_card')
+    expect(d.evidence).toEqual({ kind: 'company_card', cardLast4: '4821', account: true })
+    expect(d.actions).toEqual(['paid_from_account', 'match_purchase', 'expense'])
+    expect(d.paymentAccount).toEqual(card)
+  })
+
+  it('asks for an invoice paid by the receipt it came with as for the receipt', () => {
+    const invoice = makeItem({
+      extracted_data: reading({ documentKind: 'supplier_invoice', totals: { total: 459 } }),
+      pairing: { role: 'invoice', receipt_item_id: 'receipt', basis: 'invoice_number' },
+      card_payment: { kind: 'several', card: '4821', rows: [candidate('a'), candidate('b')] },
+    })
+    const d = focusDecision(invoice)
+    expect(d.question).toBe('which_payment')
+    expect(d.actions).not.toContain('register_invoice')
+  })
+
+  it('keeps "Vem betalade?" for a purchase with no company card', () => {
+    const d = focusDecision(makeItem({ extracted_data: reading({ documentKind: 'receipt', payment: { method: 'card', cardLast4: '7302' }, totals: { total: 459 } }) }))
+    expect(d.question).toBe('who_paid')
+  })
+
+  it('gives way to a bank row the check proposes and to a booked payment', () => {
+    const match = { transaction_id: 'tx-p', date: '2026-11-12', amount: -459, currency: 'SEK', counterparty: 'X', basis: 'rule_amount_date' as const, evidence_level: 'stark' as const }
+    const item = paidByCard({ kind: 'several', card: '4821', rows: [candidate('a'), candidate('b')] })
+    expect(focusDecision(item, { bankMatch: match }).evidence).toMatchObject({ kind: 'bank_match', transactionId: 'tx-p' })
+    const booked_payment = { transaction_id: 'tx-9', journal_entry_id: 'je-9', voucher: 'A88', date: '2026-11-12', amount: -459, currency: 'SEK' }
+    expect(focusDecision({ ...item, booked_payment }).question).toBe('payment_booked')
+  })
+
+  it('can always be taken out of the Inkorg', () => {
+    expect(offersRemoval(paidByCard({ kind: 'several', card: '4821', rows: [candidate('a'), candidate('b')] }))).toBe(true)
+    expect(offersRemoval(paidByCard({ kind: 'none', card: '4821' }))).toBe(true)
+    expect(offersRemoval(paidByCard({ kind: 'one', card: '4821', row: candidate('a') }))).toBe(true)
   })
 })
 

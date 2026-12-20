@@ -35,6 +35,9 @@ import { readInboxPairings, type ListedItem } from '@/lib/operations/inbox-pairi
 import { sameInvoiceItems, type SameInvoiceItem } from '@/lib/inkorg/same-invoice'
 import type { BookedPayment, BookedPaymentItem } from '@/lib/inkorg/booked-payment'
 import { readInboxBookedPayments } from '@/lib/operations/inbox-booked-payments'
+import { readInboxCardPayments } from '@/lib/operations/inbox-card-payments'
+import { readInkorgPaymentAccounts } from '@/lib/inkorg/payment-accounts-read'
+import type { CardPayment } from '@/lib/inkorg/card-payment'
 import { readSameFileOnEntry, type SameFileOnEntry } from '@/lib/inkorg/same-file'
 import { readInboxBankMatch, readInboxBankMatches, storedNoMatchReason, type BankMatch, type BankMatchItemRow } from '@/lib/documents/inbox-bank-match'
 import { readCardKnown, readCardOf, readKnownCards } from '@/lib/documents/bank-match/known-cards'
@@ -725,6 +728,25 @@ export const invoiceInboxExtension: Extension = {
           bookedPurchase: (id) => pairings.get(id)?.role === 'booked_companion',
         })
 
+        // The company card each purchase was paid with, as its receipt (or the
+        // receipt an invoice came with) reads it, when the company knows the
+        // card as its own (lib/documents/bank-match/known-cards.ts); null for
+        // no card, or one the company does not know.
+        const companyCardOf = (i: (typeof items)[number]): string | null => {
+          const own = readCardOf(i.extracted_data)
+          if (own) return knownCards.has(own) ? own : null
+          const pairing = pairings.get(i.id)
+          if (pairing?.role !== 'invoice') return null
+          const receipt = readCardOf(items.find((other) => other.id === pairing.receipt_item_id)?.extracted_data)
+          return receipt && knownCards.has(receipt) ? receipt : null
+        }
+
+        // The company's payment accounts, for the card purchases below: read
+        // beside the booked payments, which that step needs too, rather than after them.
+        const paymentAccountsRead = items.some((i) => companyCardOf(i) !== null)
+          ? readInkorgPaymentAccounts(ctx.supabase, ctx.companyId).catch(() => [])
+          : null
+
         // An invoice or a receipt whose bank row is booked already, without
         // underlag (lib/inkorg/booked-payment.ts): read for the open items
         // nothing else answers yet (no bank-match proposal, no pair, no copy).
@@ -732,13 +754,42 @@ export const invoiceInboxExtension: Extension = {
         const bookedPayments = await readInboxBookedPayments(
           ctx.supabase,
           ctx.companyId,
-          (items as unknown as BookedPaymentItem[]).filter(
-            (i) => !bankMatches.has(i.id) && !pairings.has(i.id) && !sameInvoice.get(i.id)?.handled_item_id,
-          ),
+          (items as unknown as Array<BookedPaymentItem & { card: string | null }>)
+            .filter((i) => !bankMatches.has(i.id) && !pairings.has(i.id) && !sameInvoice.get(i.id)?.handled_item_id)
+            .map((i) => ({ ...i, card: companyCardOf(i as unknown as (typeof items)[number]) })),
         ).catch((err) => {
           extensionLog.warn('inbox list booked payments read failed', { err: err instanceof Error ? err.message : String(err) })
           return new Map<string, BookedPayment>()
         })
+
+        // A purchase paid with one of the company's own cards
+        // (lib/inkorg/card-payment.ts): the company paid it, so the Inkorg asks
+        // which bank row, never who paid. Read for the open purchases nothing
+        // else answers yet; an invoice counts by the receipt it came with, the
+        // receipt riding on it does not. A read that fails is none: the items
+        // ask as before.
+        const cardPurchases = items.flatMap((i) => {
+          if (bankMatches.has(i.id) || bookedPayments.has(i.id) || sameInvoice.get(i.id)?.handled_item_id) return []
+          const role = pairings.get(i.id)?.role
+          if (role && role !== 'invoice') return []
+          const card = companyCardOf(i)
+          return card ? [{ ...(i as unknown as BookedPaymentItem), card }] : []
+        })
+        const cardPayments =
+          cardPurchases.length === 0 || paymentAccountsRead === null
+            ? new Map<string, CardPayment>()
+            : await paymentAccountsRead
+                .then((paymentAccounts) =>
+                  readInboxCardPayments(ctx.supabase, ctx.companyId, cardPurchases, {
+                    paymentAccounts,
+                    // A row another document's proposal or booked payment names is never offered here too.
+                    taken: new Set([...bankMatches.values(), ...bookedPayments.values()].map((paid) => paid.transaction_id)),
+                  }),
+                )
+                .catch((err) => {
+                  extensionLog.warn('inbox list card payments read failed', { err: err instanceof Error ? err.message : String(err) })
+                  return new Map<string, CardPayment>()
+                })
 
         const withLogos = items.map((i) => ({
           ...i,
@@ -746,6 +797,7 @@ export const invoiceInboxExtension: Extension = {
           pairing: pairings.get(i.id) ?? null,
           same_invoice: sameInvoice.get(i.id) ?? null,
           booked_payment: bookedPayments.get(i.id) ?? null,
+          card_payment: cardPayments.get(i.id) ?? null,
           payment_card_known: readCardKnown(i.extracted_data, knownCards),
         }))
 
