@@ -259,6 +259,9 @@ describe('analyseSource: what a text is on the page', () => {
     expect(roleOf(`<Picker options={[{ value: 'a', label: t('paid') }]} />`)).toEqual([undefined])
     expect(roleOf(`<div><dt>{t('title')}</dt><dd><Button>{t('new_invoice')}</Button></dd></div>`)).toEqual(['i', 'b'])
     expect(roleOf(`<div><dt>{t('title')}</dt><dd><Input name="number" /></dd></div>`)).toEqual([undefined])
+    expect(
+      roleOf(`<div><dt>{t('title')}</dt><dd><AttnLine action={href ? { label: t('new_invoice'), href } : undefined}>{t('unpaid')}</AttnLine></dd></div>`),
+    ).toEqual(['i', undefined, 'i'])
   })
 
   it('gives no role to a text the source does not place', () => {

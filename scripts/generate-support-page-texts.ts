@@ -188,6 +188,14 @@ function isFactProperty(property: ts.PropertyAssignment): boolean {
   return FACT_LIST_NAME.test(listNameOf(object) ?? '')
 }
 
+/** Whether an object literal describes a link or a button: `action={{ label, href }}`, `{ label, onClick }`. */
+function isActionObject(node: ts.Node): boolean {
+  return (
+    ts.isObjectLiteralExpression(node) &&
+    node.properties.some((p) => p.name !== undefined && /^(?:href|onClick)$/.test(p.name.getText()))
+  )
+}
+
 /**
  * What a translator call's text is, from where the call sits: a placeholder
  * attribute, or the nearest element (up to three levels) that has a role of
@@ -198,6 +206,8 @@ function roleOfCall(call: ts.Node): PageTextRole | undefined {
   let elements = 0
   // The attribute the text is given to, when it is not rendered as a child.
   let attribute: string | undefined
+  // The text names a link or a button that is written as an object.
+  let isAction = false
   for (let node = call.parent; node && !ts.isSourceFile(node); node = node.parent) {
     if (ts.isJsxAttribute(node)) {
       const name = node.name.getText()
@@ -205,11 +215,13 @@ function roleOfCall(call: ts.Node): PageTextRole | undefined {
       if (HELP_ATTRIBUTES.has(name)) return 'd'
       attribute ??= name
     }
-    if (ts.isPropertyAssignment(node) && isFactProperty(node)) return 'i'
+    isAction ||= isActionObject(node)
+    if (ts.isPropertyAssignment(node) && isFactProperty(node)) return isAction ? undefined : 'i'
     if (ts.isJsxElement(node) || ts.isJsxSelfClosingElement(node)) {
       // The row is the list item around the pair: a <dt> whose <dd> holds a
-      // field names that field, and has no role the source shows.
-      if (FACT_TAGS.has(tagName(node))) return holdsControl(node.parent) ? undefined : 'i'
+      // field names that field, and has no role the source shows. Nor has the
+      // name of a link beside the value.
+      if (FACT_TAGS.has(tagName(node))) return isAction || holdsControl(node.parent) ? undefined : 'i'
       const role = TAG_ROLES[tagName(node)]
       if (role) {
         // A title on anything but a heading is its tooltip, and the name of a
