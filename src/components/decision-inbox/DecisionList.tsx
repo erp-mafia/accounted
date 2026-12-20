@@ -167,6 +167,7 @@ export function DecisionList({
   notices,
   unfolded = NONE_UNFOLDED,
   onToggleFold,
+  onFoldAction,
   onMarkPreviousSystem,
 }: {
   list: NextStepList
@@ -202,6 +203,8 @@ export function DecisionList({
   unfolded?: ReadonlySet<string>
   /** Unfold or fold one. */
   onToggleFold?: (key: string) => void
+  /** A fold's one way through all its rows was pressed (for its event); the press itself goes where it goes. */
+  onFoldAction?: (fold: RowFold, action: 'book_together' | 'open_portal' | 'mark_previous') => void
   /** Opens the confirm that marks the previous system's rows as booked there; left out, the fold offers none. */
   onMarkPreviousSystem?: () => void
 }) {
@@ -351,17 +354,29 @@ export function DecisionList({
           </button>
           {action &&
             (action.external ? (
-              <a href={action.href} target="_blank" rel="noopener noreferrer" className={cn(QUIET_LINK_CLASS, 'inline-flex shrink-0 items-center gap-1 px-2 text-[13px]')}>
+              <a
+                href={action.href}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() => onFoldAction?.(fold, 'open_portal')}
+                className={cn(QUIET_LINK_CLASS, 'inline-flex shrink-0 items-center gap-1 px-2 text-[13px]')}>
                 {action.label}
                 <ArrowTopRightOnSquareIcon aria-hidden="true" className="h-3.5 w-3.5" />
               </a>
             ) : (
-              <Link href={action.href} className={cn(QUIET_LINK_CLASS, 'shrink-0 px-2 text-[13px]')}>
+              <Link href={action.href} onClick={() => onFoldAction?.(fold, 'book_together')} className={cn(QUIET_LINK_CLASS, 'shrink-0 px-2 text-[13px]')}>
                 {action.label}
               </Link>
             ))}
           {fold.kind === 'previous' && onMarkPreviousSystem && (
-            <button type="button" onClick={onMarkPreviousSystem} className={cn(QUIET_LINK_CLASS, 'shrink-0 px-2 text-[13px]')}>
+            <button
+              type="button"
+              onClick={() => {
+                onFoldAction?.(fold, 'mark_previous')
+                onMarkPreviousSystem()
+              }}
+              className={cn(QUIET_LINK_CLASS, 'shrink-0 px-2 text-[13px]')}
+            >
               {t('fold_previous_action')}
             </button>
           )}

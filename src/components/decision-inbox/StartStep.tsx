@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import useSWR from 'swr'
 import { useLocale, useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
@@ -27,6 +27,7 @@ import { useCanWrite } from '@/lib/hooks/use-can-write'
 import { useFormat } from '@/lib/hooks/use-format'
 import { booksStartDateIssue, defaultBooksStart, type StartStep } from '@/lib/transactions/books-start-date'
 import { saveUiState } from '@/lib/ui-state/client'
+import { trackInkorg } from './track'
 
 /** The SIE import: the books from the previous system. Its rows from before the books' end are the previous-system rule's. */
 const IMPORT_HREF = '/import?mode=sie'
@@ -119,6 +120,7 @@ function useBooksStartStep({ help, onRowsSetAside, onShowIgnored }: Omit<StartSt
         return
       }
       const count = body?.data?.transaction_ids?.length ?? 0
+      trackInkorg('inkorg_start_answered', { answer: 'date', rows_set_aside: count })
       setConfirming(false)
       answer()
       onRowsSetAside()
@@ -141,6 +143,15 @@ function useBooksStartStep({ help, onRowsSetAside, onShowIgnored }: Omit<StartSt
       setSaving(false)
     }
   }, [startDate, locale, t, answer, mutate, onRowsSetAside, onShowIgnored, toast, formatDateLong])
+
+  const visible = Boolean(canWrite && companyId && !error && !answered.has(companyId) && step?.show && step.first_date && step.last_date)
+  // Once per page load, when the step takes the list's place.
+  const shownTracked = useRef(false)
+  useEffect(() => {
+    if (!visible || shownTracked.current || !step) return
+    shownTracked.current = true
+    trackInkorg('inkorg_start_shown', { rows: step.count })
+  }, [visible, step])
 
   if (!canWrite || !companyId || error || answered.has(companyId)) return null
   const header = <PageHeader title={tInbox('title')} help={help} />
@@ -169,7 +180,13 @@ function useBooksStartStep({ help, onRowsSetAside, onShowIgnored }: Omit<StartSt
           setConfirming(true)
         }}
       >
-        <Button variant="link" onClick={answer}>
+        <Button
+          variant="link"
+          onClick={() => {
+            trackInkorg('inkorg_start_answered', { answer: 'all_here' })
+            answer()
+          }}
+        >
           {t('all_here')}
         </Button>
       </EmptyState>
