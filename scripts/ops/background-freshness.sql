@@ -203,7 +203,9 @@ doc as (
            when count(*) filter (where status = 'failed' and attempts >= max_attempts and updated_at > now() - interval '7 days') > 0 then 'FAILING'
            else 'ok' end
   from document_jobs
-  where status <> 'done' or updated_at > now() - interval '7 days'
+  where (status <> 'done' or updated_at > now() - interval '7 days')
+    -- An archived company's jobs stay queued on purpose: the claim leaves them out.
+    and company_id in (select id from companies where archived_at is null)
   group by company_id
 ),
 

@@ -1,3 +1,10 @@
+// The SQL repeats this rule: six functions choose a job's work list in the database, where a TypeScript
+// function cannot reach, and this guard does not scan SQL: document_backfill_candidates,
+// document_retry_candidates, claim_document_jobs, enqueue_missing_document_extractions,
+// enqueue_invoice_completion_work and claim_invoice_completion_work (newest in
+// supabase/migrations/20261220190500_archived_companies_leave_database_queues.sql).
+// tests/pg/archived-company-queues.pg.test.ts pins each of them.
+
 // Reads that answer a person or a door about their own companies, written before
 // the filter had a home. Each moves onto it with its next change; a new copy fails.
 const BEFORE_HOME = 'a membership or register read from before the filter had a home.'
