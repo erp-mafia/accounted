@@ -294,11 +294,14 @@ export function planCustomerSwitchVatSnap(params: {
     if (item?.line_type === 'text') return
     const from = lineDefaultRate(previous, item ?? {})
     const to = lineDefaultRate(next, item ?? {})
-    if (from === to) return
     // An absent rate falls back to the old default, exactly like the server
     // does (item.vat_rate ?? getVatRules().rate), so such a line still follows.
     const current = item?.vat_rate ?? from
-    if (current !== from) return
+    // A line counted as goods on the 0 % of services supplied abroad leaves it
+    // with that customer too: its article may be a service the list does not
+    // hold yet (lineArticleType), and 0 % must not follow it to a Swedish buyer.
+    const onLeftDefault = previous.defaultRate !== next.defaultRate && current === previous.defaultRate
+    if (current === to || (current !== from && !onLeftDefault)) return
     snaps.push({ index, rate: to })
   })
   return snaps

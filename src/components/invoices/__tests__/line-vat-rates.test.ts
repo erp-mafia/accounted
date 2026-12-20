@@ -366,6 +366,30 @@ describe('services supplied abroad (ML 6 kap. 58-59 §§): goods and ROT/RUT lin
     expect(snaps).toEqual([{ index: 1, rate: 25 }])
   })
 
+  it('leaves no line on 0 % when the customer is switched from services supplied abroad to a Swedish one', () => {
+    const snapsTo = (next: Parameters<typeof resolveLineVatRates>[0]) =>
+      planCustomerSwitchVatSnap({
+        items: [
+          // A copied service line before the article list has loaded: counted as goods.
+          { vat_rate: 0, article_type: lineArticleType('service', []) },
+          { vat_rate: 0, article_type: 'tjanst' },
+          // A rate that is neither default was chosen: it stays.
+          { vat_rate: 12, article_type: 'vara' },
+        ],
+        previousDefaultRate: 0,
+        nextDefaultRate: resolveLineVatRates(next).defaultRate,
+        previous: resolveLineVatRates(abroad),
+        next: resolveLineVatRates(next),
+      })
+    expect(snapsTo(swedish)).toEqual([
+      { index: 0, rate: 25 },
+      { index: 1, rate: 25 },
+    ])
+    // Already on the new customer's 0 %, or still services supplied abroad: nothing moves.
+    expect(snapsTo({ customer_type: 'non_eu_business', vat_number_validated: false, country: 'US' })).toEqual([])
+    expect(snapsTo(abroad)).toEqual([])
+  })
+
   it('moves a service line with a ROT/RUT deduction to 25 % and back when the deduction is removed', () => {
     const change = (before: object, after: object, customer: Parameters<typeof resolveLineVatRates>[0] = abroad) =>
       rateForLineFactsChange({ customer, override: null, before, after })
