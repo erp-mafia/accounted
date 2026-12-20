@@ -1,4 +1,5 @@
 import type { EmailService } from '@/lib/email/service'
+import { sendOutcome } from '@/lib/email/send-outcome'
 import { ReminderChannelError, type ReminderChannel } from '../channel'
 
 /**
@@ -37,7 +38,7 @@ export function createEmailReminderChannel(service: EmailService): ReminderChann
         throw new ReminderChannelError('EMAIL_SEND_THREW', { outcomeUnknown: true, cause: error })
       }
       if (!result.success) {
-        throw new ReminderChannelError('EMAIL_SEND_FAILED', { outcomeUnknown: result.outcomeUnknown !== false, detail: result.error })
+        throw new ReminderChannelError('EMAIL_SEND_FAILED', { outcomeUnknown: sendOutcome(result) === 'unknown', detail: result.error })
       }
       return { provider: result.provider ?? 'unknown', providerMessageId: result.messageId ?? null }
     },

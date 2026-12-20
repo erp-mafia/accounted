@@ -23,7 +23,7 @@ function timeOf(value: string | null): number {
  * How many times a document was already emailed, and on which day last: the
  * email deliveries in its history that went out (status sent, the provider
  * took the mail). A bounce still counts, the mail was sent. A failed send
- * reached nobody, a pending one has not gone, and a manual mark or an
+ * reached nobody, a pending one is not known to have gone, and a manual mark or an
  * imported copy was no email by this app.
  *
  * The agent's send staging states it, so a document already emailed is not

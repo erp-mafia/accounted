@@ -3794,6 +3794,19 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
       'The invoice is issued (marked sent, and booked where the company books at issue) but the email could not be sent. Download the invoice and deliver it to the customer.',
     retryable: false,
   },
+  // The mail provider gave no clear answer (a timeout, a lost reply): the
+  // invoice, credit note or copy may have arrived. A draft sent this way stays
+  // issued. Only a refusal answers INVOICE_SEND_PROVIDER_FAILED or
+  // INVOICE_SEND_ISSUED_NOT_DELIVERED.
+  INVOICE_SEND_UNCONFIRMED: {
+    httpStatus: 502,
+    message_sv:
+      'E-postleverantören gav inget säkert svar, så mejlet kan ha kommit fram. Fråga kunden innan du skickar igen. Har det inte kommit: ladda ned PDF:en och skicka den till kunden.',
+    message_en:
+      'The email provider gave no clear answer, so the email may have arrived. Ask the customer before you send again. If it did not arrive, download the PDF and send it to the customer.',
+    // Not retryable: the mail may have gone out, and a retry would send it twice.
+    retryable: false,
+  },
   INVOICE_SEND_SNAPSHOT_FAILED: {
     httpStatus: 500,
     message_sv: 'Utskicksinformationen kunde inte sparas. Ingen e-post skickades.',

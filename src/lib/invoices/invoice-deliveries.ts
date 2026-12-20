@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { EmailService, SendEmailOptions, SendEmailResult } from '@/lib/email/service'
+import { sendOutcome } from '@/lib/email/send-outcome'
 import { getSenderForCompany } from '@/lib/email/brand-sender'
 import { deleteDocument, uploadDocument } from '@/lib/core/documents/document-service'
 import { createServiceClient } from '@/lib/supabase/server'
@@ -202,10 +203,24 @@ export async function sendTrackedInvoiceEmail(
   // the month cannot hold, or that cannot be made, is a send that did not go
   // out, recorded as failed like a refusal from the provider.
   const claimed = await claimFreeEmails(companyId)
-  const result: SendEmailResult = claimed.ok
-    ? await emailService.sendEmail(emailOptions)
-    : { success: false, error: claimed.messageSv ?? claimed.code, outcomeUnknown: false }
-  if (claimed.ok && !result.success && result.outcomeUnknown === false) await releaseFreeEmails(claimed.claim)
+  let result: SendEmailResult
+  if (!claimed.ok) {
+    result = { success: false, error: claimed.messageSv ?? claimed.code, outcomeUnknown: false }
+  } else {
+    try {
+      result = await emailService.sendEmail(emailOptions)
+    } catch (err) {
+      // Thrown while the request was out: the provider may have taken it.
+      result = { success: false, error: err instanceof Error ? err.message : String(err), outcomeUnknown: true }
+    }
+  }
+  const outcome = sendOutcome(result)
+  if (claimed.ok && outcome === 'refused') await releaseFreeEmails(claimed.claim)
+
+  // No clear answer: the mail may have arrived. The row stays pending, which
+  // says neither sent nor failed, and it keeps the exact PDF the customer may
+  // hold. Callers answer it as unconfirmed (INVOICE_SEND_UNCONFIRMED).
+  if (outcome === 'unknown') return { ...result, deliveryId, documentId: document.id }
 
   if (!result.success) {
     const { data: failedDeliveryId, error: failureRecordError } = await deliveryWriter.rpc(

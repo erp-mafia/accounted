@@ -75,6 +75,7 @@ import {
 } from '@/lib/invoices/invoice-pdf-source'
 import { isPaymentConfirmationEligible } from '@/lib/invoices/payment-confirmation'
 import { invoiceCopyEmail } from '@/lib/invoices/resend-eligibility'
+import { isUnconfirmedSend } from '@/lib/invoices/unconfirmed-send'
 import { hasOwnInvoicePdf } from '@/lib/invoices/own-invoice-pdf'
 import { downloadFile, RENDERED_DOWNLOAD_TIMEOUT_MS } from '@/lib/browser/download-file'
 import { hasRequiredInvoicePaymentAccount } from '@/lib/cash-accounts/invoice-payment-accounts'
@@ -1516,8 +1517,12 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
       })
       await retryLoadDeliveries()
     } catch (error) {
+      // No clear answer from the mail provider: the copy may have arrived, so
+      // the title must not read as a failure that invites a retry.
+      const unclear = isUnconfirmedSend({ error })
+      if (unclear) void retryLoadDeliveries()
       toast({
-        title: t('resend_failed_title'),
+        title: t(unclear ? 'resend_unclear_title' : 'resend_failed_title'),
         description: getUserErrorMessage(error, {
           context: 'invoice',
           locale: locale.startsWith('sv') ? 'sv' : 'en',

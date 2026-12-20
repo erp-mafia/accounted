@@ -24,6 +24,7 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { getEmailService } from '@/lib/email/service'
+import { sendOutcome } from '@/lib/email/send-outcome'
 import { buildAuthEmail } from '@/lib/email/auth-templates'
 import { getSenderForBrand } from '@/lib/email/brand-sender'
 import { getBranding } from '@/lib/branding/service'
@@ -135,7 +136,7 @@ export async function sendBankIdSignupConfirmation(
     log.error('bankid confirmation mail send failed', new Error(result.error ?? 'unknown'))
     // A service without a provider sends nothing; from one that has a
     // provider an absent flag means it cannot tell (lib/email/service.ts).
-    const outcomeUnknown = emailService.isConfigured() && result.outcomeUnknown !== false
+    const outcomeUnknown = emailService.isConfigured() && sendOutcome(result) === 'unknown'
     return { ok: false, step: 'send', message: result.error, outcomeUnknown }
   }
   return { ok: true }

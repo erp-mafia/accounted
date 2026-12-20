@@ -218,6 +218,7 @@ import { maskPersonnummerInText } from '@/lib/salary/personnummer-format'
 import { PartialCommitError } from '@/lib/pending-operations/errors'
 import { fixableRefusalFor } from './fixable-refusals'
 import { getEmailService, type EmailService } from '@/lib/email/service'
+import { sendOutcome } from '@/lib/email/send-outcome'
 import { resolveInvoiceSender } from '@/lib/email/invoice-sender'
 import { hasCapability, capabilityBlockedError } from '@/lib/entitlements/has-capability'
 import { CAPABILITY, PAID_OPERATION_CAPABILITY_MAP } from '@/lib/entitlements/keys'
@@ -3020,6 +3021,21 @@ async function commitSendInvoiceToMailbox(
 }
 
 /**
+ * The mail provider gave no clear answer: the customer may hold the document
+ * already, so the answer asks to check before anything is sent again. A
+ * verifikat this send posted lands the operation in failed_partial.
+ */
+function unconfirmedSendResult(postedJournalEntryId: string | null): ExecutorResult {
+  const entry = getErrorEntry('INVOICE_SEND_UNCONFIRMED')
+  return {
+    error: entry?.message_sv ?? 'Mejlet kan ha kommit fram. Fråga kunden innan du skickar igen.',
+    errorCode: 'INVOICE_SEND_UNCONFIRMED',
+    status: entry?.httpStatus ?? 502,
+    ...(postedJournalEntryId ? { partialPostedIds: { journal_entry_id: postedJournalEntryId } } : {}),
+  }
+}
+
+/**
  * The agent's email of a customer document, an invoice or an issued credit
  * note: the company's texts for it, the reply-to and sender, to the resolved
  * recipients, sent and recorded as one delivery (sendTrackedInvoiceEmail).
@@ -3182,13 +3198,23 @@ async function commitSendCreditNote(
     })
     return { error: 'Utskicksinformationen kunde inte sparas. Ingen e-post skickades.', status: 500 }
   }
-  if (!result.success) return { error: `Failed to send email: ${result.error}`, status: 500 }
+  const outcome = sendOutcome(result)
+  if (outcome === 'refused') return { error: `Failed to send email: ${result.error}`, status: 500 }
 
   // The delivered PDF as underlag on the credit's verifikat, as the route links it.
   if (creditNote.journal_entry_id) {
     try {
       await linkToJournalEntry(supabase, companyId, result.documentId, creditNote.journal_entry_id, linkBasisColumns('system_derived'))
     } catch { /* non-blocking */ }
+  }
+
+  if (outcome === 'unknown') {
+    log.error('credit note email: the provider gave no clear answer (agent send)', new Error(result.error ?? 'unknown'), {
+      companyId,
+      invoiceId: creditNote.id,
+      deliveryId: result.deliveryId,
+    })
+    return unconfirmedSendResult(null)
   }
 
   return {
@@ -3524,9 +3550,13 @@ async function commitSendInvoice(
     })
   }
 
-  if (!result.success) {
+  const outcome = sendOutcome(result)
+  if (outcome === 'refused') {
     return issuedButNotDelivered({ error: `Failed to send email: ${result.error}`, status: 500 })
   }
+
+  // The mail left, or may have: with no clear answer the invoice stays issued
+  // and is finished the same way, and the answer below says so.
 
   if (isRealInvoice && journalEntryId) {
     try {
@@ -3535,6 +3565,15 @@ async function commitSendInvoice(
   }
 
   await emitInvoiceSent({ supabase, companyId, userId, invoice: invoice as Invoice, settings: company as CompanySettings, log })
+
+  if (outcome === 'unknown') {
+    log.error('invoice email: the provider gave no clear answer (agent send)', new Error(result.error ?? 'unknown'), {
+      companyId,
+      invoiceId,
+      deliveryId: result.deliveryId,
+    })
+    return unconfirmedSendResult(journalEntryId)
+  }
 
   const warnings = [
     // The raw provider/DB reason is logged above; the agent-facing text stays Swedish.
@@ -3653,6 +3692,7 @@ async function commitBulkSendInvoices(
         const issued =
           !!journalEntryId ||
           sent.errorCode === 'INVOICE_SEND_ISSUED_NOT_DELIVERED' ||
+          sent.errorCode === 'INVOICE_SEND_UNCONFIRMED' ||
           sent.errorCode === 'INVOICE_MARK_SENT_BOOKING_UNREAD'
         const switched = await companySwitched(sent)
         if (switched && !issued) {
@@ -3705,8 +3745,10 @@ async function commitBulkSendInvoices(
     }
   }
 
+  // A mail that may have arrived did happen: the rows name each such invoice.
   const nothingHappened =
-    failures.length === results.length && results.every((r) => !r.journal_entry_id)
+    failures.length === results.length &&
+    results.every((r) => !r.journal_entry_id && r.error_code !== 'INVOICE_SEND_UNCONFIRMED')
   if (nothingHappened && failures.every((f) => f.key === failures[0].key)) {
     const first = failures[0]
     if (first.thrown !== undefined) throw first.thrown

@@ -32,6 +32,7 @@
 import { dbError } from '@/lib/errors/db-error'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import { getEmailService } from '@/lib/email/service'
+import { sendOutcome } from '@/lib/email/send-outcome'
 import { getSenderForCompany, getBaseUrlForBrand } from '@/lib/email/brand-sender'
 import { rotateLinkForEmployee } from '@/lib/salary/payslips/links'
 import { buildPayslipLinkEmail } from '@/lib/salary/payslips/email-template'
@@ -365,7 +366,7 @@ export async function sendPayslips(
       })
 
       if (!sendResult.success) {
-        if (sendResult.outcomeUnknown === false) await releaseFreeEmails(claimed.claim)
+        if (sendOutcome(sendResult) === 'refused') await releaseFreeEmails(claimed.claim)
         const msg = sendResult.error || 'E-postleverantör returnerade ett fel'
         result.failed++
         result.errors.push(`${emp.first_name} ${emp.last_name}: ${msg}`)

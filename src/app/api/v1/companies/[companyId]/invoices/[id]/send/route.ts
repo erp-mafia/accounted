@@ -42,6 +42,9 @@
  *      502 INVOICE_SEND_ISSUED_NOT_DELIVERED: the invoice stays issued (a
  *      posted verifikat is never undone), its PDF is archived as underlag,
  *      and it is delivered another way.
+ *      No clear answer from the provider (a timeout, a lost reply) → 502
+ *      INVOICE_SEND_UNCONFIRMED: the mail may have arrived, so the invoice
+ *      stays issued, booked or not, and step 10 runs as after a delivery.
  *  10. After delivery, best-effort: PDF link to the journal entry and the
  *      invoice.sent event; failures surface as `warnings`.
  *
@@ -62,6 +65,7 @@ import { snapshotInvoicePayee } from '@/lib/invoices/invoice-payee'
 import { invoicePartiesVerdict, simplifiedInvoiceWarning } from '@/lib/invoices/invoice-parties'
 import { applyPaymentLinkToInvoice } from '@/lib/extensions/payment-links'
 import { getEmailService } from '@/lib/email/service'
+import { sendOutcome } from '@/lib/email/send-outcome'
 import { resolveInvoiceSender } from '@/lib/email/invoice-sender'
 import {
   generateInvoiceEmailHtml,
@@ -170,6 +174,7 @@ registerEndpoint({
     'A cancelled invoice is rejected (400 INVOICE_SEND_CANCELLED): its F-series number is preserved for compliance but the document is not a valid faktura.',
     'The journal entry is posted before the email leaves: a refusal (400 MANDATORY_DIMENSION_MISSING or DIMENSION_VALIDATION_FAILED, a locked period, ...) returns the engine\'s error, the invoice stays in `draft` and no email is sent. An invoice date in the fiscal year right after the latest one, at most three months ahead, creates that year with the booking, unless the latest is the company\'s first, is shorter than twelve months and can be extended. Any other date that no fiscal year covers is 400 INVOICE_BOOK_NO_FISCAL_PERIOD (details.invoiceDate): create the fiscal year (POST /fiscal-periods), extend the first one (PATCH /fiscal-periods/{id}) or change the invoice date. Fix the cause and send again with a new Idempotency-Key (a 4xx is cached under the old one).',
     'Email failure with nothing booked (kontantmetoden, deferred booking, proforma) returns 502 INVOICE_SEND_PROVIDER_FAILED with the invoice back in `draft`; the F-series number stays consumed (same orphan window as :mark-sent). Email failure after the journal entry posted returns 502 INVOICE_SEND_ISSUED_NOT_DELIVERED: the invoice stays issued (`sent`, booked, PDF archived) and must be delivered another way; do not call :send again.',
+    'Both of those mean that no email went out. 502 INVOICE_SEND_UNCONFIRMED means that the provider gave no clear answer, so the customer may already have the invoice: it stays issued (`sent`, details.journal_entry_id when booked), :send refuses it from then on. Ask the customer; if it did not arrive, deliver the PDF another way.',
     'After the email succeeds, archive-link/event failures become warnings on the response.',
     'additional_cc and additional_bcc require the API key user to be an owner or admin of the company.',
     'The deprecated cc response field contains only the first address. Use cc_addresses for the complete CC list.',
@@ -796,7 +801,8 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
       )
     }
 
-    if (!result.success) {
+    const outcome = sendOutcome(result)
+    if (outcome === 'refused') {
       if (result.trackingWarning) {
         ctx.log.warn('invoices.send: failed delivery snapshot not reconciled', {
           invoiceId,
@@ -817,7 +823,9 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
     }
 
     // ── POINT OF NO RETURN ────────────────────────────────────────────
-    // Email has been delivered. Subsequent failures surface as warnings.
+    // The email has left, or may have: with no clear answer from the provider
+    // the invoice stays issued and is finished the same way, and the answer
+    // says so at the end. Subsequent failures surface as warnings.
     if (result.trackingWarning) {
       ctx.log.warn('invoices.send: delivery snapshot not finalized', {
         invoiceId,
@@ -877,6 +885,22 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
       warnings.push({
         code: 'EVENT_EMIT_FAILED',
         message: 'invoice.sent event did not reach the bus; downstream subscribers may miss this transition.',
+      })
+    }
+
+    if (outcome === 'unknown') {
+      ctx.log.error('invoices.send: email provider gave no clear answer', new Error(result.error ?? 'unknown'), {
+        invoiceId,
+        companyId: ctx.companyId,
+        deliveryId: result.deliveryId,
+      })
+      return v1ErrorResponseFromCode('INVOICE_SEND_UNCONFIRMED', ctx.log, {
+        requestId: ctx.requestId,
+        details: {
+          status: 'sent',
+          journal_entry_id: journalEntryId,
+          ...(warnings.length > 0 ? { warnings } : {}),
+        },
       })
     }
 

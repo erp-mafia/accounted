@@ -40,6 +40,7 @@ import { resolveEditorStatusLine } from '@/lib/invoices/editor/status-line'
 import { proposeCreditNoteSendLines } from '@/lib/invoices/editor/voucher-preview'
 import { creditPreviewIssueOre } from '@/lib/bookkeeping/ledger-carried-sek'
 import { persistAndSend } from '@/lib/invoices/editor/send-sequence'
+import { isUnconfirmedSend } from '@/lib/invoices/unconfirmed-send'
 import { creditedAmount, creditNoteNumber, creditNoteOriginalReference } from '@/lib/invoices/build-credit-note'
 import { buildCreditNoteItem } from '@/lib/invoices/build-credit-note-item'
 import {
@@ -501,9 +502,12 @@ export function CreditNoteEditor({ invoiceId }: { invoiceId: string }) {
         })
         if (result.invoiceId) {
           // The credit note exists now: its own page sends it.
+          // No clear answer from the mail provider: the customer may have it
+          // already, so the toast never offers to send it from there.
+          const unclear = isUnconfirmedSend(result.error)
           toast({
-            title: tShell('toast_saved_not_sent_title'),
-            description: tShell('toast_saved_not_sent', { error: description }),
+            title: tShell(unclear ? 'toast_send_unclear_title' : 'toast_saved_not_sent_title'),
+            description: unclear ? description : tShell('toast_saved_not_sent', { error: description }),
             variant: 'destructive',
           })
           setConfirmIntent(null)

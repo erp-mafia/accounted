@@ -337,10 +337,24 @@ describe('resendInvoiceEmail', () => {
     expect(mockSendTrackedInvoiceEmail).not.toHaveBeenCalled()
   })
 
-  it('reports a provider failure as retryable', async () => {
+  it('no clear answer from the provider is never a failure to retry: the copy may have arrived', async () => {
+    mockSendTrackedInvoiceEmail.mockResolvedValue({
+      success: false,
+      error: 'timeout',
+      outcomeUnknown: true,
+      deliveryId: 'delivery-2',
+      documentId: 'doc-1',
+    })
+    enqueueReads()
+
+    expect(await run()).toEqual({ ok: false, code: 'INVOICE_SEND_UNCONFIRMED' })
+  })
+
+  it('reports a refusal by the provider as retryable', async () => {
     mockSendTrackedInvoiceEmail.mockResolvedValue({
       success: false,
       error: 'rejected',
+      outcomeUnknown: false,
       deliveryId: 'delivery-2',
       documentId: 'doc-1',
     })

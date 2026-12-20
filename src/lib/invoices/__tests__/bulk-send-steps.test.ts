@@ -98,4 +98,9 @@ describe('bulkSendOutcome', () => {
     expect(bulkSendErrorCode(body)).toBe('INVOICE_SEND_NO_CUSTOMER_EMAIL')
     expect(bulkSendErrorCode(null)).toBeNull()
   })
+
+  it('tells a mail that may have arrived from one that was not sent', () => {
+    const body = { error: { code: 'INVOICE_SEND_UNCONFIRMED', message: 'x' } }
+    expect(bulkSendOutcome(false, 502, body)).toEqual({ state: 'unclear', status: 502, body })
+  })
 })

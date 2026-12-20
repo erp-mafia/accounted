@@ -213,6 +213,7 @@ import {
 } from '@/lib/invoices/editor/voucher-preview'
 import { isPaidAtIssueAccount, paidAtIssueBlockReason } from '@/lib/invoices/paid-at-issue'
 import { persistAndSend } from '@/lib/invoices/editor/send-sequence'
+import { isUnconfirmedSend } from '@/lib/invoices/unconfirmed-send'
 import { preIssueRefusal } from '@/lib/invoices/editor/pre-issue-refusal'
 import { sellerAndPartiesRefusal } from '@/lib/invoices/issuable'
 import {
@@ -3175,9 +3176,12 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
         if (result.invoiceId) {
           // The document exists now: a retry from here would create a second
           // one, so the detail page takes over.
+          // No clear answer from the mail provider: the customer may have it
+          // already, so the toast never offers to send it from there.
+          const unclear = isUnconfirmedSend(result.error)
           toast({
-            title: tShell('toast_saved_not_sent_title'),
-            description: tShell('toast_saved_not_sent', { error: description }),
+            title: tShell(unclear ? 'toast_send_unclear_title' : 'toast_saved_not_sent_title'),
+            description: unclear ? description : tShell('toast_saved_not_sent', { error: description }),
             variant: 'destructive',
           })
           setConfirmIntent(null)
@@ -3198,14 +3202,16 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
         // is downloaded on the detail page.
         toast({
           title: tShell('toast_paid_title'),
-          description: result.receiptFailed
-            ? tShell('toast_paid_receipt_failed')
-            : result.partial
-              ? tSend('mark_partial_success')
-              : channel === 'email'
-                ? tShell('toast_paid_emailed')
-                : undefined,
-          ...(result.receiptFailed || result.partial ? { variant: 'destructive' as const } : {}),
+          description: result.receiptUnclear
+            ? tShell('toast_paid_receipt_unclear')
+            : result.receiptFailed
+              ? tShell('toast_paid_receipt_failed')
+              : result.partial
+                ? tSend('mark_partial_success')
+                : channel === 'email'
+                  ? tShell('toast_paid_emailed')
+                  : undefined,
+          ...(result.receiptFailed || result.receiptUnclear || result.partial ? { variant: 'destructive' as const } : {}),
         })
         setConfirmIntent(null)
         router.replace(

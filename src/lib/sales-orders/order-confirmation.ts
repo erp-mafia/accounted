@@ -4,6 +4,7 @@ import type { PrintedPdfInvoice } from '@/lib/invoices/pdf-template'
 import type { Logger } from '@/lib/logger'
 import { computeLineVat } from '@/lib/bookkeeping/invoice-line-amounts'
 import { getEmailService } from '@/lib/email/service'
+import { sendOutcome } from '@/lib/email/send-outcome'
 import { getSenderForCompany } from '@/lib/email/brand-sender'
 import { resolveInvoiceSender } from '@/lib/email/invoice-sender'
 import {
@@ -315,7 +316,7 @@ export async function sendOrderConfirmation(
     log.error('email provider failed to send order confirmation', new Error(result.error || 'Unknown'))
     // Only a refusal says that nothing went out. Anything else may have
     // reached the customer, and the answer must not invite a second one.
-    if (result.outcomeUnknown !== false) return fail('SALES_ORDER_CONFIRMATION_UNCONFIRMED')
+    if (sendOutcome(result) === 'unknown') return fail('SALES_ORDER_CONFIRMATION_UNCONFIRMED')
     await releaseFreeEmails(claimed.claim)
     return fail('INVOICE_SEND_PROVIDER_FAILED', { retryable: true })
   }

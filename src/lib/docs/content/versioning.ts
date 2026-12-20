@@ -162,7 +162,7 @@ A token is a fingerprint, not a credential: it never passes for another operatio
 
 ## Strict-mode write semantics
 
-A v1 write is validated in full before anything is posted; a refusal returns a structured error code and writes nothing. Where a later step can fail after a verifikat is posted, the endpoint says what stands: \`POST /invoices/{id}/send\` answers \`502 INVOICE_SEND_ISSUED_NOT_DELIVERED\` with the invoice issued and booked (a posted verifikat is never undone; deliver the invoice another way and do not call \`/send\` again), and a \`POST /salary-runs/{id}/book\` that stops partway keeps the vouchers already posted and adopts them on retry.
+A v1 write is validated in full before anything is posted; a refusal returns a structured error code and writes nothing. Where a later step can fail after a verifikat is posted, the endpoint says what stands: \`POST /invoices/{id}/send\` answers \`502 INVOICE_SEND_ISSUED_NOT_DELIVERED\` with the invoice issued and booked (a posted verifikat is never undone; deliver the invoice another way and do not call \`/send\` again) or, when the mail provider gave no clear answer, \`502 INVOICE_SEND_UNCONFIRMED\` with the invoice issued (the customer may already have it, so ask before delivering it again), and a \`POST /salary-runs/{id}/book\` that stops partway keeps the vouchers already posted and adopts them on retry.
 
 When a multi-step write fails:
 

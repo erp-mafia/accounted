@@ -1,4 +1,5 @@
 import { getEmailService } from '@/lib/email/service'
+import { sendOutcome } from '@/lib/email/send-outcome'
 import { getSenderForCompany } from '@/lib/email/brand-sender'
 import {
   ATTEST_BATCH_TEMPLATE,
@@ -96,7 +97,7 @@ async function send(
       log.info('attest mail sent', { template, messageId: result.messageId })
       return { outcome: 'sent' }
     }
-    const refused = result.outcomeUnknown === false
+    const refused = sendOutcome(result) === 'refused'
     log.error('attest mail send failed', new Error(result.error ?? 'unknown'), { template, outcomeUnknown: !refused })
     return { outcome: refused ? 'refused' : 'unknown' }
   } catch (error) {

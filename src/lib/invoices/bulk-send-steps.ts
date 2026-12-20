@@ -1,5 +1,6 @@
 import type { DigitalMailboxProviderId } from '@/lib/digital-mailboxes/types'
 import { peppolIssuancePartial } from '@/lib/invoices/editor/send-sequence'
+import { isUnconfirmedSend } from '@/lib/invoices/unconfirmed-send'
 
 /**
  * The invoice list's send ("Bokför och skicka (N)", "Skicka (N)"), as the browser runs it.
@@ -120,6 +121,8 @@ export function orderBulkSendSteps(
 /** What came of one step's send. */
 export type BulkSendOutcome =
   | { state: 'sent'; followUpFailed: boolean }
+  /** The mail provider gave no clear answer: the customer may have it already. */
+  | { state: 'unclear'; status: number; body: unknown }
   | { state: 'failed'; status: number; body: unknown }
 
 /**
@@ -129,7 +132,7 @@ export type BulkSendOutcome =
  * again, and named as the single send warns.
  */
 export function bulkSendOutcome(ok: boolean, status: number, body: unknown): BulkSendOutcome {
-  if (!ok) return { state: 'failed', status, body }
+  if (!ok) return { state: isUnconfirmedSend(body) ? 'unclear' : 'failed', status, body }
   const json = body && typeof body === 'object' ? (body as Record<string, unknown>) : null
   return { state: 'sent', followUpFailed: json?.partial === true || peppolIssuancePartial(json) }
 }

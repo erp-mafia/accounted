@@ -40,6 +40,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { generateBankSwitchEmailHtml, generateBankSwitchEmailSubject, generateBankSwitchEmailText } from '@/lib/email/bank-switch-templates'
 import { getBaseUrlForBrand, getSenderForCompany } from '@/lib/email/brand-sender'
 import { getEmailService, type SendEmailOptions, type SendEmailResult } from '@/lib/email/service'
+import { sendOutcome } from '@/lib/email/send-outcome'
 import type { Logger } from '@/lib/logger'
 import { resolveCompanyAdminEmails } from '@/lib/notifications/member-email'
 import { chunk } from '@/lib/utils'
@@ -261,7 +262,7 @@ async function sendOnce(
   try {
     const result = await emailService.sendEmail(mail)
     if (result.success) return { outcome: 'sent', reason: undefined }
-    return { outcome: result.outcomeUnknown === false ? 'refused' : 'unclear', reason: result.error }
+    return { outcome: sendOutcome(result) === 'refused' ? 'refused' : 'unclear', reason: result.error }
   } catch (error) {
     // Thrown while the request was out: the provider may have taken it.
     return { outcome: 'unclear', reason: error instanceof Error ? error.message : String(error) }

@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { dbError } from '@/lib/errors/db-error'
 import type { EmailService } from '@/lib/email/service'
+import { sendOutcome } from '@/lib/email/send-outcome'
 import type { Logger } from '@/lib/logger'
 import { resolveInvoiceSender } from '@/lib/email/invoice-sender'
 import {
@@ -222,12 +223,16 @@ export async function resendInvoiceEmail(args: {
     })
   }
 
-  if (!result.success) {
+  const outcome = sendOutcome(result)
+  if (outcome !== 'sent') {
     log.error('resend: email provider failed', new Error(result.error || 'Unknown'), {
       deliveryId: result.deliveryId,
       trackingWarning: result.trackingWarning,
+      outcome,
     })
-    return fail('INVOICE_SEND_PROVIDER_FAILED', { retryable: true })
+    return outcome === 'unknown'
+      ? fail('INVOICE_SEND_UNCONFIRMED')
+      : fail('INVOICE_SEND_PROVIDER_FAILED', { retryable: true })
   }
 
   if (result.trackingWarning) {

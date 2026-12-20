@@ -42,6 +42,7 @@ import {
   type PaymentFailedEmailLine,
 } from '@/lib/email/payment-failed-templates'
 import { getEmailService, type EmailService } from '@/lib/email/service'
+import { sendOutcome } from '@/lib/email/send-outcome'
 import type { Logger } from '@/lib/logger'
 import { resolveMemberEmails } from '@/lib/notifications/member-email'
 import { failedPaymentReasonText, type BankPaymentsTranslator } from './failed-payment-reason'
@@ -256,7 +257,7 @@ async function mailCompany(
       await settleClaims(writer, userId, orderIds, 'sent', log)
       // The address is the recipient's: not logged.
       log.info('payment failed mail sent', { template: PAYMENT_FAILED_TEMPLATE, companyId, payments: won.length, messageId: sent.messageId })
-    } else if (sent.outcomeUnknown === false) {
+    } else if (sendOutcome(sent) === 'refused') {
       // Refused by the provider: nothing went out, so the next run tries again.
       await settleClaims(writer, userId, orderIds, 'release', log)
       log.warn('payment failed mail refused by the provider', { template: PAYMENT_FAILED_TEMPLATE, companyId, error: sent.error })

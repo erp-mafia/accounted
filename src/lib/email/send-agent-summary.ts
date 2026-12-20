@@ -31,6 +31,7 @@ import {
 } from '@/lib/email/agent-summary-templates'
 import { getBaseUrlForBrand, getSenderForCompany } from '@/lib/email/brand-sender'
 import { getEmailService } from '@/lib/email/service'
+import { sendOutcome } from '@/lib/email/send-outcome'
 import type { Logger } from '@/lib/logger'
 
 /** Per person and company: room for a routine and its reruns, not for a loop. */
@@ -169,7 +170,7 @@ export async function sendAgentSummary(
     log.info('agent summary mailed', { template: AGENT_SUMMARY_TEMPLATE, messageId: result.messageId })
     return { outcome: 'sent' }
   }
-  const refused = result.outcomeUnknown === false
+  const refused = sendOutcome(result) === 'refused'
   log.error('agent summary mail failed', new Error(result.error ?? 'unknown'), {
     template: AGENT_SUMMARY_TEMPLATE,
     outcomeUnknown: !refused,
