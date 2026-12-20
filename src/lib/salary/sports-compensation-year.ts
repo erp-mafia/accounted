@@ -82,7 +82,7 @@ export async function sportsCompensationYearPay(
         .lte('salary_run.payment_date', `${year}-12-31`)
       return (
         onlyWithoutAvgifter
-          ? query.or(`avgifter_category.eq.${SPORTS_COMPENSATION_CATEGORY},avgifter_basis_override.eq.0`)
+          ? query.or('avgifter_category.eq.sports_compensation,avgifter_basis_override.eq.0')
           : query
       )
         .order('id')
