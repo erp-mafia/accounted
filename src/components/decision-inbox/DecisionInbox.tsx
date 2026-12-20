@@ -64,10 +64,17 @@ import {
   parseSource,
   proposalReviewHref,
 } from '@/lib/worklist/decision-inbox-address'
-import { exactTransactionIds, foldPreviousSystem, type NextStepPlace, type NextStepRow } from '@/lib/worklist/next-step-list'
+import { exactTransactionIds, foldPreviousSystem, type NextStepPlace, type NextStepRow, type RowFold } from '@/lib/worklist/next-step-list'
+import type { RowOpenedVia } from '@/lib/worklist/inkorg-events'
+import { pickHemStep, type HemNextStepFacts } from '@/lib/worklist/hem-step'
+import { persistUiState } from '@/lib/ui-state/client'
 import type { IntakeSourceId } from '@/lib/intake/sources'
 import { DecisionList, rowElementId } from './DecisionList'
+import { InkorgMovedLine } from './InkorgMovedLine'
+import { InkorgStepLine, InkorgWeeklyLine } from './InkorgNextStep'
 import { StartStepOrList } from './StartStep'
+import { trackInkorg } from './track'
+import { useInkorgTracking } from './use-inkorg-tracking'
 import type { RowFaceSources } from './row-face'
 import type { StageContext } from './stage-context'
 import { useRowActions } from './use-row-actions'
@@ -103,6 +110,12 @@ interface DecisionInboxProps {
   startable?: InkorgStartable
   ownerAccount?: string | null
   paymentAccounts?: readonly InkorgPaymentAccount[]
+  /** What Hem's next step is picked from (lib/worklist/next-step-facts.ts); null where it is not switched on. */
+  nextStep?: HemNextStepFacts | null
+  /** Any agent is connected for the person, also one no chat can be opened in. */
+  agentConnected?: boolean
+  /** The line about the pages the Inkorg took in is due (lib/worklist/inkorg-moved.ts). */
+  movedHereLine?: boolean
 }
 
 /**
@@ -129,7 +142,16 @@ export function DecisionInbox(props: DecisionInboxProps) {
   )
 }
 
-function DecisionInboxInner({ documentsOnDesk, questionsEnabled, startable, ownerAccount = null, paymentAccounts }: DecisionInboxProps) {
+function DecisionInboxInner({
+  documentsOnDesk,
+  questionsEnabled,
+  startable,
+  ownerAccount = null,
+  paymentAccounts,
+  nextStep = null,
+  agentConnected = false,
+  movedHereLine = false,
+}: DecisionInboxProps) {
   const t = useTranslations('decision_inbox')
   const tGroups = useTranslations('att_gora_list')
   const router = useRouter()
@@ -168,6 +190,17 @@ function DecisionInboxInner({ documentsOnDesk, questionsEnabled, startable, owne
   const handled = useCallback((kind: DecisionStage['kind']) => refreshRef.current(kind), [])
 
   const [openKey, setOpenKey] = useState<string | null>(() => parseRowKey(searchParams.get(DECISION_INBOX_ROW_PARAM)))
+  // How the next row opens, for its event (use-inkorg-tracking.ts): set just before the open row changes.
+  // A row the address names opens without a press.
+  const openVia = useRef<RowOpenedVia>('address')
+  // What the address asked for when the page opened, for the list's event.
+  const [entered] = useState<'row' | 'place' | 'list'>(() =>
+    searchParams.get(DECISION_INBOX_ROW_PARAM) || searchParams.get(DECISION_INBOX_ITEM_PARAM)
+      ? 'row'
+      : searchParams.get(DECISION_INBOX_PLACE_PARAM)
+        ? 'place'
+        : 'list',
+  )
   const [motion, setMotion] = useState<FocusMotion>({ direction: 0, completed: false })
   // The tab the person chose (or the address named); shownPlace falls back to the first that holds rows.
   const [wantedPlace, setWantedPlace] = useState<NextStepPlace | null>(() => parsePlace(searchParams.get(DECISION_INBOX_PLACE_PARAM)))
@@ -207,6 +240,7 @@ function DecisionInboxInner({ documentsOnDesk, questionsEnabled, startable, owne
     const current = openKeyRef.current
     if (!asked && current !== null && current !== key) return false
     setMotion({ direction: -1, completed: false })
+    openVia.current = 'back'
     setOpenKey(key)
     if (asked) scrollContentTop()
     return true
@@ -257,6 +291,90 @@ function DecisionInboxInner({ documentsOnDesk, questionsEnabled, startable, owne
     if (!openListed) setWantedSource(null)
   }, [openRow, wantedPlace, openListed])
   const empty = list.groups.length === 0 && list.onTheWay.length === 0
+  useInkorgTracking({ list, byKey, openKey, shown, loading, failed, proposalCount, entered, viaRef: openVia })
+  // The next step Hem names, picked by its rule from what this list holds: the bank rows under
+  // Bokför are what the person's AI would prepare (a fold's rows are booked together, never by
+  // it), and a proposal that already would book a row has taken that row in under Godkänn.
+  const bookableBankRows = useMemo(
+    () => placeRows(list, 'bokfor').filter((row) => row.subject.kind === 'to_book' && row.subject.row.kind === 'bank').length,
+    [list],
+  )
+  const nextStepRule = useMemo(
+    () =>
+      nextStep && !loading && !failed
+        ? pickHemStep({
+            // The list is its own urgency: what cannot wait is in its group, red.
+            urgent: 0,
+            proposals: proposalCount,
+            bankRows: bookableBankRows,
+            preparedRows: 0,
+            client: nextStep.client,
+            agentConnected,
+            preparation: nextStep.preparation,
+            weeklyAnsweredAt: nextStep.weeklyAnsweredAt,
+            now: new Date(nextStep.now),
+            canWrite,
+            incomplete: false,
+            setupOpen: false,
+            notStarted: false,
+          })
+        : null,
+    [nextStep, loading, failed, proposalCount, bookableBankRows, agentConnected, canWrite],
+  )
+  // Offered where its rows are: preparing (or connecting an AI) over Bokför's list, the weekly run
+  // under an empty Inkorg. Approving is Godkänn's own group, first in the list.
+  const stepOnBokfor = nextStepRule && (nextStepRule.kind === 'prepare' || nextStepRule.kind === 'connect_ai') && shown === 'bokfor' && !openRow ? nextStepRule : null
+  const stepWhenEmpty = nextStepRule?.kind === 'weekly' && empty && !openRow ? nextStepRule : null
+  const shownStep = stepOnBokfor ?? stepWhenEmpty
+  // Once per page load and kind, when it is on the screen.
+  const stepTracked = useRef(new Set<string>())
+  useEffect(() => {
+    if (!shownStep || stepTracked.current.has(shownStep.kind)) return
+    stepTracked.current.add(shownStep.kind)
+    trackInkorg('inkorg_step_shown', {
+      kind: shownStep.kind,
+      rows: shownStep.kind === 'weekly' ? null : shownStep.rows,
+      weekly: shownStep.kind === 'prepare' ? shownStep.weekly : null,
+      client: shownStep.kind === 'connect_ai' ? null : shownStep.client,
+    })
+  }, [shownStep])
+  // The AI works in another tab: once work was handed to it, each return here reads the list and
+  // the page's facts again, so what it prepared is what the person meets (under Godkänn).
+  const [handedOff, setHandedOff] = useState(false)
+  useEffect(() => {
+    if (!handedOff) return
+    const onVisible = () => {
+      if (document.visibilityState !== 'visible') return
+      void handled('proposal')
+      router.refresh()
+    }
+    document.addEventListener('visibilitychange', onVisible)
+    return () => document.removeEventListener('visibilitychange', onVisible)
+  }, [handedOff, handled, router])
+  const handOff = useCallback(() => setHandedOff(true), [])
+  // The line about the pages the Inkorg took in, until it is closed: a lost save only shows it again.
+  const [movedOpen, setMovedOpen] = useState(movedHereLine)
+  const closeMoved = () => {
+    setMovedOpen(false)
+    persistUiState({ inkorg_moved_seen: new Date().toISOString() })
+  }
+
+  // A fold's press: unfolded or folded, with its event.
+  const pressFold = (key: string) => {
+    const row = byKey.get(key)
+    if (row?.subject.kind === 'fold') {
+      trackInkorg('inkorg_fold_pressed', { fold: row.subject.fold.kind, action: unfolded.has(key) ? 'fold' : 'unfold', members: row.subject.fold.members.length })
+    }
+    toggleFold(key)
+  }
+  // A fold's one way through all its rows.
+  const pressFoldAction = (fold: RowFold, action: 'book_together' | 'open_portal' | 'mark_previous') =>
+    trackInkorg('inkorg_fold_pressed', { fold: fold.kind, action, members: fold.members.length })
+  // Another group shown: from the list (its picker, or its Nästa), or from the menu.
+  const showPlace = (place: NextStepPlace, from: 'list' | 'menu') => {
+    trackInkorg('inkorg_place_shown', { place, from, was: shown })
+    setWantedPlace(place)
+  }
 
   // Removing several at once, as Inkommande's list does: the shown rows whose document the
   // opened row would let a person remove. A row that leaves the tab leaves the selection.
@@ -306,7 +424,10 @@ function DecisionInboxInner({ documentsOnDesk, questionsEnabled, startable, owne
     const asked = openKey
     if (!asked) {
       const key = askedItem.current ? rowKeyOfItem(list, askedItem.current) : null
-      if (key) setOpenKey(key)
+      if (key) {
+        openVia.current = 'address'
+        setOpenKey(key)
+      }
       return
     }
     if (byKey.has(asked)) return
@@ -317,6 +438,7 @@ function DecisionInboxInner({ documentsOnDesk, questionsEnabled, startable, owne
     const next = askedNext.current
     if (next && byKey.has(next)) {
       setMotion({ direction: 1, completed: true })
+      openVia.current = 'next'
       setOpenKey(next)
       return
     }
@@ -335,6 +457,7 @@ function DecisionInboxInner({ documentsOnDesk, questionsEnabled, startable, owne
     previousKeys.current = keys
     if (!settled.current || !openKey || byKey.has(openKey) || previous.length === 0) return
     setMotion({ direction: 1, completed: true })
+    openVia.current = 'next'
     setOpenKey(focusAfterChange(previous, keys, openKey))
     // Only the list drives this; the open row it reads is the one the list changed under.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -342,6 +465,7 @@ function DecisionInboxInner({ documentsOnDesk, questionsEnabled, startable, owne
 
   const open = useCallback((key: string) => {
     setMotion({ direction: 0, completed: false })
+    openVia.current = 'list'
     setOpenKey(key)
     scrollContentTop()
   }, [])
@@ -357,6 +481,7 @@ function DecisionInboxInner({ documentsOnDesk, questionsEnabled, startable, owne
       const to = neighbour(keys, openKey, direction)
       if (!to) return
       setMotion({ direction, completed: false })
+      openVia.current = 'step'
       setOpenKey(to)
       scrollContentTop()
     },
@@ -400,7 +525,7 @@ function DecisionInboxInner({ documentsOnDesk, questionsEnabled, startable, owne
   // A group's row under it (?grupp=) shows that group.
   useNavClickTo(DECISION_INBOX_PATH, (href) => {
     const place = parsePlace(new URL(href, window.location.origin).searchParams.get(DECISION_INBOX_PLACE_PARAM))
-    if (place) setWantedPlace(place)
+    if (place) showPlace(place, 'menu')
     setOpenKey(null)
     scrollContentTop()
   })
@@ -409,6 +534,7 @@ function DecisionInboxInner({ documentsOnDesk, questionsEnabled, startable, owne
   const exact = useMemo(() => exactTransactionIds(list), [list])
   const [reviewing, setReviewing] = useState<readonly ReadyMatch[] | null>(null)
   const pressExact = () => {
+    trackInkorg('inkorg_exact_pressed', { count: exact.length })
     const chosen = new Set(exact)
     setReviewing(toBook.readyMatches.filter((m) => chosen.has(m.transactionId)))
   }
@@ -450,6 +576,7 @@ function DecisionInboxInner({ documentsOnDesk, questionsEnabled, startable, owne
   // were not saved, and why. Under the heading, whichever heads the page.
   const notices = (
     <>
+      {movedOpen && <InkorgMovedLine questions={questionsEnabled} onClose={closeMoved} />}
       {previousSystemNotice}
       <UnsavedArrivalsLine
         onOpenItem={(id) => {
@@ -484,14 +611,16 @@ function DecisionInboxInner({ documentsOnDesk, questionsEnabled, startable, owne
           onBack={back}
         />
       ) : empty || !shown ? (
-        <EmptyState tone="done" title={tGroups('empty_title')} description={tGroups('empty_description')} />
+        <EmptyState tone="done" title={tGroups('empty_title')} description={tGroups('empty_description')}>
+          {stepWhenEmpty && <InkorgWeeklyLine step={stepWhenEmpty} onHandedOff={handOff} />}
+        </EmptyState>
       ) : (
         <StartStepOrList help={help} onRowsSetAside={() => void handled('bank')} onShowIgnored={() => router.push(IGNORED_ROWS_HREF)}>
         <DecisionList
           list={shownList}
           shown={shown}
           onShow={(place) => {
-            setWantedPlace(place)
+            showPlace(place, 'list')
             scrollContentTop()
           }}
           faceSources={faceSources}
@@ -512,7 +641,10 @@ function DecisionInboxInner({ documentsOnDesk, questionsEnabled, startable, owne
           selection={canWrite ? selection : undefined}
           selectable={removableSet}
           unfolded={unfolded}
-          onToggleFold={toggleFold}
+          stepLine={stepOnBokfor ? <InkorgStepLine step={stepOnBokfor} onHandedOff={handOff} /> : null}
+          stepLeads={stepOnBokfor?.kind === 'prepare'}
+          onToggleFold={pressFold}
+          onFoldAction={pressFoldAction}
           onMarkPreviousSystem={() => openPreviousConfirm.current?.()}
         />
         <RemoveSeveralBar selection={selection} selectableCount={removableIds.length} putBackIds={putBackIds} onRemoved={() => handled('document')} />

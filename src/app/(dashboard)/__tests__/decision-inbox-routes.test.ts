@@ -40,8 +40,24 @@ vi.mock('@/lib/inkorg/focus-company', () => ({
   readInkorgFocusCompany: (...args: unknown[]) => reads.readInkorgFocusCompany(...args),
 }))
 
+// The next step Hem names, read for the Inkorg too, and the person's preferences row.
+const nextStepReads = vi.hoisted(() => ({
+  readNextStepFacts: vi.fn(),
+  loadAiConnection: vi.fn(),
+  preferences: { data: null } as { data: unknown },
+}))
+vi.mock('@/lib/worklist/next-step-facts', () => ({
+  readNextStepFacts: (...args: unknown[]) => nextStepReads.readNextStepFacts(...args),
+}))
+vi.mock('@/lib/onboarding/ai-clients.server', () => ({
+  loadAiConnection: (...args: unknown[]) => nextStepReads.loadAiConnection(...args),
+}))
+const supabase = {
+  from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => nextStepReads.preferences }) }) }),
+}
+
 vi.mock('../request-context', () => ({
-  getDashboardAuthContext: async () => ({ supabase: {}, user: state.user }),
+  getDashboardAuthContext: async () => ({ supabase, user: state.user }),
   getDashboardCompanyId: async () => state.companyId,
   getDashboardSettings: async () => ({ data: { is_sandbox: false, entity_type: 'aktiebolag', accounting_method: 'accrual' }, error: null }),
   redirectInvoicerOffPage: async () => undefined,
@@ -82,6 +98,9 @@ beforeEach(() => {
   reads.whyNotNewInbox.mockResolvedValue(null)
   reads.loadCompanyCapabilities.mockResolvedValue(null)
   reads.readInkorgFocusCompany.mockResolvedValue({ startable: { supplierInvoices: true }, ownerAccount: null, paymentAccounts: [] })
+  nextStepReads.readNextStepFacts.mockResolvedValue(null)
+  nextStepReads.loadAiConnection.mockResolvedValue({ connected: false, clients: [] })
+  nextStepReads.preferences = { data: null }
 })
 afterEach(() => {
   vi.unstubAllEnvs()
@@ -102,6 +121,31 @@ describe('with the decision inbox switched on', () => {
     const shown = await answer(DecisionInboxRoute)
     expect('props' in shown && shown.props).toMatchObject({ documentsOnDesk: false })
     expect(reads.readInkorgFocusCompany).not.toHaveBeenCalled()
+  })
+
+  it('/att-gora reads the next step Hem names, with the AI connection, so the inbox offers the same', async () => {
+    const facts = {
+      client: 'claude',
+      preparation: { lastPreparedAt: null, regular: false },
+      approveHref: '/att-gora?grupp=godkann',
+      weeklyAnsweredAt: null,
+      now: '2026-12-20T12:00:00.000Z',
+    }
+    nextStepReads.readNextStepFacts.mockResolvedValue(facts)
+    nextStepReads.loadAiConnection.mockResolvedValue({ connected: true, clients: ['claude'] })
+    const shown = await answer(DecisionInboxRoute)
+    expect('props' in shown && shown.props).toMatchObject({ nextStep: facts, agentConnected: true })
+    expect(nextStepReads.readNextStepFacts).toHaveBeenCalledWith(supabase, 'company-1', 'user-1', expect.any(Date))
+  })
+
+  it('/att-gora shows the line about the moved pages to someone who has been here a while, until they close it', async () => {
+    nextStepReads.preferences = { data: { ui_state: {}, created_at: '2026-01-05T10:00:00.000Z' } }
+    const due = await answer(DecisionInboxRoute)
+    expect('props' in due && due.props).toMatchObject({ movedHereLine: true })
+
+    nextStepReads.preferences = { data: { ui_state: { inkorg_moved_seen: '2026-12-01T10:00:00.000Z' }, created_at: '2026-01-05T10:00:00.000Z' } }
+    const closed = await answer(DecisionInboxRoute)
+    expect('props' in closed && closed.props).toMatchObject({ movedHereLine: false })
   })
 
   it('/att-bokfora leads to the inbox', async () => {

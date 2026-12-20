@@ -127,6 +127,9 @@ const BodySchema = z
     inkorg_start_answered: z
       .record(z.string().uuid(), z.string().datetime())
       .optional(),
+    // The Inkorg's line about the pages it took in, closed (lib/worklist/
+    // inkorg-moved.ts). Plain top-level value, replaced by the spread.
+    inkorg_moved_seen: z.string().datetime().optional(),
     // One-time Discord invite card: when it was closed or used. Plain
     // top-level value, so the default spread below replaces it.
     discord_invite_dismissed_at: z.string().datetime().optional(),

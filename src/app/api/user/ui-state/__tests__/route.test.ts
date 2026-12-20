@@ -556,6 +556,22 @@ describe('POST /api/user/ui-state', () => {
     })
   })
 
+  it("stores the Inkorg's moved-pages line as closed beside the existing keys, and refuses a value that is no time", async () => {
+    enqueue({ data: { ui_state: { tx_columns: { hidden: ['date'] } } } })
+    enqueue({ data: null })
+    const seenAt = '2026-12-20T17:00:00.000Z'
+
+    const { status, body } = await parseJsonResponse<{ data: { ui_state: Record<string, unknown> } }>(
+      await POST(request({ inkorg_moved_seen: seenAt })),
+    )
+
+    expect(status).toBe(200)
+    expect(body.data.ui_state).toEqual({ tx_columns: { hidden: ['date'] }, inkorg_moved_seen: seenAt })
+
+    const refused = await POST(request({ inkorg_moved_seen: 'yes' }))
+    expect(refused.status).toBe(400)
+  })
+
   it('stores the hidden support button beside the existing keys, and shows it again', async () => {
     enqueue({ data: { ui_state: { tx_columns: { hidden: ['date'] } } } })
     enqueue({ data: null })

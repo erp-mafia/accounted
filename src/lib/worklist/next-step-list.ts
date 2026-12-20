@@ -3,6 +3,9 @@
  * ATT_GORA_LIST_COMPANY_IDS, lib/env/att-gora-list-switch.ts): one row per
  * affär, grouped by its next step, with what only waits folded at the foot
  * as På väg. The groups, in the order the list runs them:
+ *   - Godkänn: a proposal in Att godkänna. First: it is work already
+ *     prepared (by the person's AI, a rule, the app), and one yes each moves
+ *     it on, so the list opens on it whenever any waits;
  *   - Svara: a question only the person can answer. An open question of the
  *     question list (Frågor), and a document the Inkorg asks who paid
  *     (focusDecision's who_paid);
@@ -24,8 +27,7 @@
  *     skattekonto event, and the documents the Inkorg asks to book;
  *   - Hitta: a bank purchase Saknar underlag lists, whose document is not on
  *     its way, and that is a purchase at all: a payment no receipt exists for
- *     (lib/bookkeeping/receiptless-payments.ts) is booked under Bokför;
- *   - Godkänn: a proposal in Att godkänna.
+ *     (lib/bookkeeping/receiptless-payments.ts) is booked under Bokför.
  * På väg: a document still being read, and a purchase whose document the
  * Inkorg expects to arrive by itself (its expectations).
  *
@@ -66,7 +68,7 @@ import { receiptlessPayment } from '@/lib/bookkeeping/receiptless-payments'
 import { portalFoldId, proposalRowKey, questionRowKey } from './decision-inbox-address'
 
 /** The groups, in the order the list runs them. */
-export const NEXT_STEP_GROUPS = ['svara', 'hantera', 'betala', 'koppla', 'bokfor', 'hitta', 'godkann'] as const
+export const NEXT_STEP_GROUPS = ['godkann', 'svara', 'hantera', 'betala', 'koppla', 'bokfor', 'hitta'] as const
 export type NextStepGroup = (typeof NEXT_STEP_GROUPS)[number]
 
 /** Where a row goes: a group, or På väg at the foot, where nothing waits for the person. */

@@ -24,7 +24,7 @@ import { useFormat } from '@/lib/hooks/use-format'
 import { switchDeepLink } from '@/lib/bank-feed/switch-link'
 import { useBookingScreenEnabled, useCompany } from '@/contexts/CompanyContext'
 import type { AiTaskCategory } from '@/lib/worklist/ai-task'
-import { pickHemStep, type AgentPreparation } from '@/lib/worklist/hem-step'
+import { pickHemStep, type HemNextStepFacts } from '@/lib/worklist/hem-step'
 import type { DocumentToSignDue, PaymentFailedDue, PaymentsVerificationDue, SuggestedMatch, SupplierPayeeChangeDue } from '@/lib/worklist/types'
 import type { AllocationTransaction } from '@/components/transactions/MatchAllocationDialog'
 import { HEM_HREF } from '@/lib/navigation/hem-address'
@@ -112,17 +112,7 @@ interface ExpiringBankConnection {
   days_left: number
 }
 
-export interface HemNextStepFacts {
-  /** The client a chat can be opened in for this company. */
-  client: AiClient | null
-  preparation: AgentPreparation
-  /** Where this company approves proposals: Inkorg's Godkänn, or Att godkänna. */
-  approveHref: string
-  /** When this person last answered the offer of a weekly run (ISO). */
-  weeklyAnsweredAt: string | null
-  /** When the page was read (ISO). */
-  now: string
-}
+export type { HemNextStepFacts }
 
 interface AttGoraSectionProps {
   worklist: WorklistCounts
