@@ -7338,6 +7338,8 @@
     "empty_all_title": "Allt är bokfört",
     "empty_all_description": "Nya rader kommer från banken och brevlådorna.",
     "empty_filter_title": "Inget här just nu",
+    "search_placeholder": "Sök text, datum eller belopp",
+    "no_hits": "Inget i listan matchar sökningen.",
     "load_error": "Kunde inte ladda det som väntar på att bokföras",
     "filter_suggested": "Att matcha",
     "suggestion_invoice": "Faktura {number}",

@@ -66,3 +66,19 @@ describe('Att bokföra: rows with a ready-made match', () => {
     expect(review).toContain('<Checkbox')
   })
 })
+
+describe('Att bokföra: the rows on screen', () => {
+  it('are the rows of the view the booking screen walks, and every way into a row carries that view back', () => {
+    expect(TO_BOOK).toContain('const shown = toBookShownRows(rows, { filter, search, sort })')
+    expect(TO_BOOK).toContain('const listHref = toBookListHref(filter, { search, sort })')
+    expect(TO_BOOK).toContain('bookingScreenHref(toBookScreenSubject(row), listHref)')
+    expect(TO_BOOK).toContain('inboxFocusHref(inboxBase, row.inboxItemId as string, listHref)')
+  })
+
+  it('are drawn a step at a time, from the first again when the filter, the search or the sort changes', () => {
+    expect(TO_BOOK).toContain('shown.slice(0, visibleCount).map((row) => (')
+    expect(TO_BOOK).toContain('<ShowMoreFooter shown={visibleCount} total={shown.length}')
+    expect(TO_BOOK.match(/fromTheTop\(\)/g)).toHaveLength(2)
+    expect(TO_BOOK).toMatch(/TX_SORT_DEFAULT_COLUMN,\s+fromTheTop,/)
+  })
+})

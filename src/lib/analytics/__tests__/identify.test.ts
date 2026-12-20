@@ -87,7 +87,7 @@ describe('identifySignedInPerson', () => {
     // The lists' search text (?q=) is masked with the org numbers in every
     // address the SDK sends (url-masking.test.ts follows it end to end).
     expect(options.mask_personal_data_properties).toBe(true)
-    expect(options.custom_personal_data_properties).toEqual(['org_number', 'personnummer', 'personal_number', 'q'])
+    expect(options.custom_personal_data_properties).toEqual(['org_number', 'personnummer', 'personal_number', 'q', 'tillbaka'])
     expect(options.before_send).toHaveLength(2)
   })
 

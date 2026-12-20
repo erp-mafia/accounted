@@ -36,6 +36,13 @@ describe('bankRowMatchesSearch', () => {
     expect(bankRowMatchesSearch({ description: null, date: '2026-03-15', amount: 99 }, '99')).toBe(true)
     expect(bankRowMatchesSearch({ description: null, date: '2026-03-15', amount: 99 }, 'ica')).toBe(false)
   })
+
+  it('finds nothing in a date or an amount a row lacks', () => {
+    const unread = { description: 'scan.pdf', date: null, amount: null }
+    expect(bankRowMatchesSearch(unread, 'scan')).toBe(true)
+    expect(bankRowMatchesSearch(unread, 'null')).toBe(false)
+    expect(bankRowMatchesSearch(unread, '2026')).toBe(false)
+  })
 })
 
 describe('readSearchPages', () => {

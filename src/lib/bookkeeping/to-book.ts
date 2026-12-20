@@ -18,6 +18,15 @@
 
 import { formatRowAmount } from '@/lib/utils'
 import type { InboxDocumentKind } from '@/lib/documents/inbox-kind'
+import { LIST_SEARCH_KEY, listSortKeys, listViewHref, listViewQuery, readListSearch, readListSort } from '@/lib/navigation/list-view-query'
+import {
+  compareTxRows,
+  TX_SORT_COLUMNS,
+  TX_SORT_DEFAULT_COLUMN,
+  TX_SORT_DEFAULT_DIRECTION,
+  type TxSort,
+} from '@/lib/lists/list-sort'
+import { bankRowMatchesSearch, rowSearchQuery } from '@/lib/lists/row-search'
 import { safeReturnPath, type BookingScreenSubject } from './booking-screen'
 
 /** An open bank row, as GET /api/transactions?unmatched=true answers it. */
@@ -204,12 +213,29 @@ export interface ToBookRow {
 export const TO_BOOK_FILTERS = ['all', 'missing', 'found', 'suggested', 'no_bank', 'skattekonto'] as const
 export type ToBookFilter = (typeof TO_BOOK_FILTERS)[number]
 
-/** Newest first; rows without a date last, in the order they came. */
-function newestFirst(a: ToBookRow, b: ToBookRow): number {
-  if (a.date === b.date) return 0
-  if (!a.date) return 1
-  if (!b.date) return -1
-  return a.date < b.date ? 1 : -1
+/** Newest first, as Bankrader opens. */
+const DEFAULT_SORT: TxSort = { column: TX_SORT_DEFAULT_COLUMN, direction: TX_SORT_DEFAULT_DIRECTION }
+
+/**
+ * What the list shows: the rows under a filter that the search finds, in the
+ * order of the sort. Left out: no search, and newest first.
+ */
+export interface ToBookView {
+  filter: ToBookFilter
+  search?: string
+  sort?: TxSort
+}
+
+/**
+ * Bankrader's order (compareTxRows) for the list's rows. A document may have
+ * no date or amount yet: without the one sorted on it comes last, whichever
+ * way the sort goes, in the order it came.
+ */
+function compareToBookRows(a: ToBookRow, b: ToBookRow, sort: TxSort): number {
+  const lacksA = a[sort.column] === null
+  const lacksB = b[sort.column] === null
+  if (lacksA || lacksB) return Number(lacksA) - Number(lacksB)
+  return compareTxRows({ date: a.date ?? '', amount: a.amount ?? 0 }, { date: b.date ?? '', amount: b.amount ?? 0 }, sort)
 }
 
 export function buildToBookRows(
@@ -277,7 +303,7 @@ export function buildToBookRows(
     foundKind: null,
     suggestion: null,
   }))
-  return [...bank, ...docs, ...skv].sort(newestFirst)
+  return [...bank, ...docs, ...skv].sort((a, b) => compareToBookRows(a, b, DEFAULT_SORT))
 }
 
 /** Whether a row belongs under a filter. */
@@ -296,6 +322,22 @@ export function inToBookFilter(row: ToBookRow, filter: ToBookFilter): boolean {
     case 'skattekonto':
       return row.kind === 'skattekonto'
   }
+}
+
+/**
+ * The rows a view shows, in its order. The search finds a row by what
+ * Bankrader's finds one by (lib/lists/row-search.ts). The list and the
+ * booking screen's walk both read their rows here, so Nästa rad is always the
+ * next row of the list the person left.
+ */
+export function toBookShownRows(rows: readonly ToBookRow[], view: ToBookView): ToBookRow[] {
+  const query = rowSearchQuery(view.search ?? '')
+  const sort = view.sort ?? DEFAULT_SORT
+  return rows
+    .filter(
+      (r) => inToBookFilter(r, view.filter) && bankRowMatchesSearch({ description: r.name, date: r.date, amount: r.amount }, query),
+    )
+    .sort((a, b) => compareToBookRows(a, b, sort))
 }
 
 /**
@@ -415,11 +457,10 @@ export function toBookScreenSubject(row: ToBookRow): BookingScreenSubject {
 
 /**
  * The bank rows the booking screen steps through (J, K, and the next row
- * after Bokför): the list's rows under its filter, in its order, that open
- * there.
+ * after Bokför): the rows the list shows, in its order, that open there.
  */
-export function bookingWalk(rows: readonly ToBookRow[], filter: ToBookFilter): string[] {
-  return rows.filter((r) => inToBookFilter(r, filter) && opensInBookingScreen(r)).map((r) => r.transactionId as string)
+export function bookingWalk(rows: readonly ToBookRow[], view: ToBookView): string[] {
+  return toBookShownRows(rows, view).filter(opensInBookingScreen).map((r) => r.transactionId as string)
 }
 
 /** The list's filter in its address (?visa=), so the way back and the walk keep it. Alla has none. */
@@ -438,33 +479,52 @@ export function toBookFilterFromSlug(slug: string | null | undefined): ToBookFil
   return hit ?? 'all'
 }
 
-/** The list's address under a filter. */
-export function toBookListHref(filter: ToBookFilter): string {
-  return filter === 'all' ? TO_BOOK_PATH : `${TO_BOOK_PATH}?${TO_BOOK_FILTER_PARAM}=${FILTER_SLUGS[filter]}`
+/**
+ * The list's address under a filter, with its search and sort
+ * (lib/navigation/list-view-query.ts): the booking screen and Inkommande
+ * return to it, so the list opens as it was left.
+ */
+export function toBookListHref(filter: ToBookFilter, { search = '', sort }: Omit<ToBookView, 'filter'> = {}): string {
+  const isDefaultSort = !sort || (sort.column === DEFAULT_SORT.column && sort.direction === DEFAULT_SORT.direction)
+  return listViewHref(
+    TO_BOOK_PATH,
+    listViewQuery('', {
+      [TO_BOOK_FILTER_PARAM]: filter === 'all' ? null : FILTER_SLUGS[filter],
+      [LIST_SEARCH_KEY]: search,
+      ...listSortKeys(isDefaultSort ? null : sort),
+    }),
+  )
 }
 
 /** The address parameter that names the list to return to (as on the booking screen). */
 export const TO_BOOK_RETURN_PARAM = 'tillbaka'
 
 /**
- * A return address to the list, with its filter, or null for anything else:
+ * A return address to the list, with its view, or null for anything else:
  * Inkommande's focus view, opened from a document row, returns there.
  */
 export function toBookReturnPath(raw: string | null | undefined): string | null {
   const path = safeReturnPath(raw)
-  return path && toBookFilterOfBack(path) !== null ? path : null
+  return path && toBookViewOfBack(path) !== null ? path : null
 }
 
 /**
- * The filter a return address to the list carries, or null when the address
+ * The view a return address to the list carries, or null when the address
  * is not the list: the booking screen then has no rows to step through.
  */
-export function toBookFilterOfBack(back: string | null): ToBookFilter | null {
+export function toBookViewOfBack(back: string | null): ToBookView | null {
   if (!back) return null
   const at = back.indexOf('?')
   const path = at === -1 ? back : back.slice(0, at)
   if (path !== TO_BOOK_PATH) return null
-  return toBookFilterFromSlug(new URLSearchParams(at === -1 ? '' : back.slice(at + 1)).get(TO_BOOK_FILTER_PARAM))
+  const params = new URLSearchParams(at === -1 ? '' : back.slice(at + 1))
+  const search = readListSearch(params)
+  const sort = readListSort(params, TX_SORT_COLUMNS)
+  return {
+    filter: toBookFilterFromSlug(params.get(TO_BOOK_FILTER_PARAM)),
+    ...(search ? { search } : {}),
+    ...(sort ? { sort } : {}),
+  }
 }
 
 /** Bankrader's page, as the booking screen's return address names it. */
@@ -476,17 +536,17 @@ export type BookingWalkFrom = 'to_book' | 'bank_rows'
 /**
  * The rows the booking screen steps through (J, K, and the next row after
  * Bokför), read off its return address, or null when it has none. Opened
- * from Att bokföra: the list's rows under its filter. Opened from Bankrader,
+ * from Att bokföra: the rows its view shows. Opened from Bankrader,
  * whatever its view, filter or search: Att bokföra's rows (Alla), so the
  * same bank rows in the same order, while the way back stays Bankrader.
  * Opened from anywhere else (Hem, Verifikat, an address without a return
  * page, one that is not a page the screen returns to): nothing to step to.
  */
-export function bookingWalkOfBack(back: string | null): { filter: ToBookFilter; from: BookingWalkFrom } | null {
-  const filter = toBookFilterOfBack(back)
-  if (filter !== null) return { filter, from: 'to_book' }
+export function bookingWalkOfBack(back: string | null): { view: ToBookView; from: BookingWalkFrom } | null {
+  const view = toBookViewOfBack(back)
+  if (view !== null) return { view, from: 'to_book' }
   const path = safeReturnPath(back)
-  return path !== null && path.split(/[?#]/)[0] === BANK_ROWS_PATH ? { filter: 'all', from: 'bank_rows' } : null
+  return path !== null && path.split(/[?#]/)[0] === BANK_ROWS_PATH ? { view: { filter: 'all' }, from: 'bank_rows' } : null
 }
 
 const NO_ROWS: readonly ToBookRow[] = []

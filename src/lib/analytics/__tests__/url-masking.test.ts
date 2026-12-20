@@ -6,6 +6,8 @@
  * here that loads the SDK (it keeps the first window it finds).
  */
 import { describe, it, expect } from 'vitest'
+import { bookingScreenHref } from '@/lib/bookkeeping/booking-screen'
+import { toBookListHref, TO_BOOK_RETURN_PARAM } from '@/lib/bookkeeping/to-book'
 import { LIST_SEARCH_KEY } from '@/lib/navigation/list-view-query'
 import { maskPersonalQueryParameters, maskPersonalUrls, PERSONAL_QUERY_PARAMETERS } from '../client'
 
@@ -57,6 +59,13 @@ describe('maskPersonalUrls', () => {
 })
 
 describe('maskPersonalQueryParameters', () => {
+  it('masks the search inside the address the booking screen returns to', () => {
+    expect(PERSONAL_QUERY_PARAMETERS).toContain(TO_BOOK_RETURN_PARAM)
+    const href = bookingScreenHref({ kind: 'transaction', transactionId: 'tx-1', account: null }, toBookListHref('all', { search: 'Kalle' }))
+    expect(href).toContain('Kalle')
+    expect(maskPersonalQueryParameters(href)).toBe('/bokfor?transaktion=tx-1&tillbaka=<masked>')
+  })
+
   it('masks the org numbers as the SDK does, and leaves other parameters and texts alone', () => {
     expect(maskPersonalQueryParameters('/customers/new?org_number=x&personnummer=y&personal_number=z'))
       .toBe('/customers/new?org_number=<masked>&personnummer=<masked>&personal_number=<masked>')

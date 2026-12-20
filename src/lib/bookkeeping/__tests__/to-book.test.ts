@@ -20,15 +20,18 @@ import {
   toBookPaymentSource,
   toBookShowsPaymentColumn,
   toBookFilterFromSlug,
-  toBookFilterOfBack,
   toBookListHref,
+  toBookShownRows,
+  toBookViewOfBack,
   TO_BOOK_FILTERS,
   type ToBookBankCursor,
   type ToBookBankPage,
   type ToBookBankRow,
   type ToBookDocument,
   type ToBookRow,
+  type ToBookView,
 } from '../to-book'
+import { bookingScreenHref, parseBookingScreenBack } from '../booking-screen'
 
 const bank = (over: Partial<ToBookBankRow> = {}): ToBookBankRow => ({
   id: 'tx-1',
@@ -145,12 +148,12 @@ describe('the walk on the booking screen', () => {
 
   it('steps through the bank rows the screen opens, in the list order, skipping found pairs and documents', () => {
     expect(rows.filter(opensInBookingScreen).map((r) => r.transactionId)).toEqual(['a', 'b'])
-    expect(bookingWalk(rows, 'all')).toEqual(['a', 'b'])
+    expect(bookingWalk(rows, { filter: 'all' })).toEqual(['a', 'b'])
   })
 
   it('keeps the list filter', () => {
-    expect(bookingWalk(rows, 'missing')).toEqual(['a'])
-    expect(bookingWalk(rows, 'no_bank')).toEqual([])
+    expect(bookingWalk(rows, { filter: 'missing' })).toEqual(['a'])
+    expect(bookingWalk(rows, { filter: 'no_bank' })).toEqual([])
   })
 })
 
@@ -165,7 +168,7 @@ describe('a receipt found for a bank row', () => {
   it('opens the bank row on the booking screen with the receipt held as its underlag', () => {
     expect(opensInBookingScreen(receiptRow)).toBe(true)
     expect(toBookScreenSubject(receiptRow)).toEqual({ kind: 'transaction', transactionId: 'a', account: null, foundItemId: 'kvitto' })
-    expect(bookingWalk(rows, 'found')).toEqual(['a'])
+    expect(bookingWalk(rows, { filter: 'found' })).toEqual(['a'])
   })
 
   it('leaves an invoice found for a row to Inkommande', () => {
@@ -219,7 +222,7 @@ describe('a bank row the product already has a match for', () => {
   it('never opens on the booking screen, where the row would be booked a second time', () => {
     for (const id of ['inv', 'sup', 'rot', 'out', 'pay', 'ver', 'led']) expect(opensInBookingScreen(row(id))).toBe(false)
     expect(opensInBookingScreen(row('plain'))).toBe(true)
-    expect(bookingWalk(rows, 'all')).toEqual(['plain'])
+    expect(bookingWalk(rows, { filter: 'all' })).toEqual(['plain'])
   })
 
   it('opens an invoice, a ROT/RUT payout and an utlägg repayment in Bankrader, with the match open', () => {
@@ -296,28 +299,28 @@ describe('a bank row the product already has a match for', () => {
 
 describe('the filter in the address', () => {
   it('round-trips every filter, Alla without a query', () => {
-    for (const f of TO_BOOK_FILTERS) expect(toBookFilterOfBack(toBookListHref(f))).toBe(f)
+    for (const f of TO_BOOK_FILTERS) expect(toBookViewOfBack(toBookListHref(f))).toEqual({ filter: f })
     expect(toBookListHref('all')).toBe('/att-bokfora')
     expect(toBookListHref('missing')).toBe('/att-bokfora?visa=saknar-underlag')
   })
 
   it('reads an unknown filter as Alla, and another page as no list at all', () => {
     expect(toBookFilterFromSlug('nonsense')).toBe('all')
-    expect(toBookFilterOfBack('/att-bokfora?visa=nonsense')).toBe('all')
-    expect(toBookFilterOfBack('/transactions?visa=saknar-underlag')).toBeNull()
-    expect(toBookFilterOfBack('/att-bokforax')).toBeNull()
-    expect(toBookFilterOfBack(null)).toBeNull()
+    expect(toBookViewOfBack('/att-bokfora?visa=nonsense')).toEqual({ filter: 'all' })
+    expect(toBookViewOfBack('/transactions?visa=saknar-underlag')).toBeNull()
+    expect(toBookViewOfBack('/att-bokforax')).toBeNull()
+    expect(toBookViewOfBack(null)).toBeNull()
   })
 })
 
 describe('the walk a return address gives the booking screen', () => {
   it('walks Att bokföra under the filter its address names, as before', () => {
-    for (const f of TO_BOOK_FILTERS) expect(bookingWalkOfBack(toBookListHref(f))).toEqual({ filter: f, from: 'to_book' })
-    expect(bookingWalkOfBack('/att-bokfora?visa=nonsense')).toEqual({ filter: 'all', from: 'to_book' })
+    for (const f of TO_BOOK_FILTERS) expect(bookingWalkOfBack(toBookListHref(f))).toEqual({ view: { filter: f }, from: 'to_book' })
+    expect(bookingWalkOfBack('/att-bokfora?visa=nonsense')).toEqual({ view: { filter: 'all' }, from: 'to_book' })
   })
 
   it("walks Att bokföra's rows under Alla from Bankrader, whatever its view, filter or search", () => {
-    const bankRows = { filter: 'all', from: 'bank_rows' }
+    const bankRows = { view: { filter: 'all' }, from: 'bank_rows' }
     expect(bookingWalkOfBack('/transactions')).toEqual(bankRows)
     expect(bookingWalkOfBack('/transactions?tab=unbooked&sok=hyra')).toEqual(bankRows)
     expect(bookingWalkOfBack('/transactions?view=history&filter=ignored')).toEqual(bankRows)
@@ -344,13 +347,13 @@ describe('the walk a return address gives the booking screen', () => {
       { invoices: new Map([['inv', { number: '1042' }]]) },
     )
     const walk = bookingWalkOfBack('/transactions?sok=hyra')
-    expect(walk && bookingWalk(rows, walk.filter)).toEqual(['kvitto', 'open'])
+    expect(walk && bookingWalk(rows, walk.view)).toEqual(['kvitto', 'open'])
   })
 
   it('from Bankrader builds the walk only from rows read while every read behind them had answered', () => {
     const banks = [bank({ id: 'a', date: '2026-11-20' }), bank({ id: 'b', date: '2026-11-19' }), bank({ id: 'inv', date: '2026-11-18', amount: 5000 }), bank({ id: 'c', date: '2026-11-17' })]
     const matched = { invoices: new Map([['inv', { number: '1042' }]]) }
-    const walkOf = (rows: readonly ToBookRow[]) => bookingWalk(rows, 'all')
+    const walkOf = (rows: readonly ToBookRow[]) => bookingWalk(rows, { filter: 'all' })
 
     // Nothing settled yet (the screen opened from Bankrader, the reads are out): no walk.
     const unread = buildToBookRows(banks, [], [], {})
@@ -542,7 +545,7 @@ describe('skattekonto events', () => {
 
   it('open their own booking dialog, not the booking screen, and are not stepped through', () => {
     expect(skv.some(opensInBookingScreen)).toBe(false)
-    expect(bookingWalk(rows, 'all')).toEqual(['a'])
+    expect(bookingWalk(rows, { filter: 'all' })).toEqual(['a'])
   })
 
   it('write money into the skattekonto with a plus', () => {
@@ -555,6 +558,8 @@ describe('toBookReturnPath', () => {
   it('keeps a return address to the list, with its filter', () => {
     expect(toBookReturnPath('/att-bokfora')).toBe('/att-bokfora')
     expect(toBookReturnPath('/att-bokfora?visa=utan-bankrad')).toBe('/att-bokfora?visa=utan-bankrad')
+    const href = toBookListHref('no_bank', { search: 'hyra & el', sort: { column: 'amount', direction: 'asc' } })
+    expect(toBookReturnPath(href)).toBe(href)
   })
 
   it('refuses any other address', () => {
@@ -562,5 +567,92 @@ describe('toBookReturnPath', () => {
     expect(toBookReturnPath('https://evil.example/att-bokfora')).toBeNull()
     expect(toBookReturnPath('//evil.example')).toBeNull()
     expect(toBookReturnPath(null)).toBeNull()
+  })
+})
+
+describe('the list under a search and a sort', () => {
+  const rows = buildToBookRows(
+    [
+      bank({ id: 'fond-okt', date: '2026-10-15', description: 'FONDKÖP', amount: -2000 }),
+      bank({ id: 'fond-nov', date: '2026-11-15', description: 'FONDKÖP', amount: -1250.5 }),
+      bank({ id: 'in', date: '2026-11-10', description: 'INSÄTTNING', amount: 5000 }),
+    ],
+    [doc({ id: 'kvitto', name: 'Fondavgift.pdf', date: '2026-11-12', amount: 300 }), doc({ id: 'olast', name: 'scan.pdf', date: null, amount: null })],
+    [{ id: 'skv', date: '2026-11-12', text: 'Debiterad preliminärskatt', amount: -4000 }],
+  )
+  const keys = (view: ToBookView) => toBookShownRows(rows, view).map((r) => r.key)
+
+  it('without either shows the filter newest first, as the list was built', () => {
+    expect(keys({ filter: 'all' })).toEqual(rows.map((r) => r.key))
+  })
+
+  it('finds a bank row, a document and a skattekonto event by text, date and amount', () => {
+    expect(keys({ filter: 'all', search: ' fond ' })).toEqual(['tx:fond-nov', 'doc:kvitto', 'tx:fond-okt'])
+    expect(keys({ filter: 'all', search: '2026-10' })).toEqual(['tx:fond-okt'])
+    expect(keys({ filter: 'all', search: '1250' })).toEqual(['tx:fond-nov'])
+    expect(keys({ filter: 'all', search: 'preliminär' })).toEqual(['skv:skv'])
+  })
+
+  it('never finds a document by the date and the amount it lacks', () => {
+    expect(keys({ filter: 'all', search: 'null' })).toEqual([])
+    expect(keys({ filter: 'all', search: 'scan' })).toEqual(['doc:olast'])
+  })
+
+  it('searches inside the filter', () => {
+    expect(keys({ filter: 'no_bank', search: 'fond' })).toEqual(['doc:kvitto'])
+    expect(keys({ filter: 'missing', search: 'fond' })).toEqual(['tx:fond-nov', 'tx:fond-okt'])
+  })
+
+  it('sorts on the amount with its sign, both ways, a document without an amount last either way', () => {
+    const up = ['skv:skv', 'tx:fond-okt', 'tx:fond-nov', 'doc:kvitto', 'tx:in']
+    expect(keys({ filter: 'all', sort: { column: 'amount', direction: 'asc' } })).toEqual([...up, 'doc:olast'])
+    expect(keys({ filter: 'all', sort: { column: 'amount', direction: 'desc' } })).toEqual([...up.reverse(), 'doc:olast'])
+  })
+
+  it('sorts oldest first, a document without a date still last', () => {
+    expect(keys({ filter: 'all', sort: { column: 'date', direction: 'asc' } })).toEqual([
+      'tx:fond-okt', 'tx:in', 'doc:kvitto', 'skv:skv', 'tx:fond-nov', 'doc:olast',
+    ])
+  })
+
+  it('leaves the rows it was given in their order', () => {
+    const before = rows.map((r) => r.key)
+    toBookShownRows(rows, { filter: 'all', sort: { column: 'amount', direction: 'asc' } })
+    expect(rows.map((r) => r.key)).toEqual(before)
+  })
+})
+
+describe('the search and the sort in the address', () => {
+  const byAmount = { column: 'amount', direction: 'asc' } as const
+
+  it('round-trip with the filter, whatever the search holds', () => {
+    for (const search of ['avanza', 'hyra & el', 'a?b=c#d', '+46 %', 'Åkeri']) {
+      expect(toBookViewOfBack(toBookListHref('missing', { search, sort: byAmount }))).toEqual({ filter: 'missing', search, sort: byAmount })
+    }
+  })
+
+  it('are left out at their defaults', () => {
+    expect(toBookListHref('all', { search: '  ', sort: { column: 'date', direction: 'desc' } })).toBe('/att-bokfora')
+    expect(toBookListHref('all', { sort: { column: 'date', direction: 'asc' } })).toBe('/att-bokfora?sort=date&dir=asc')
+  })
+
+  it('read an unknown column as the default order', () => {
+    expect(toBookViewOfBack('/att-bokfora?sort=underlag&dir=asc')).toEqual({ filter: 'all' })
+  })
+
+  it("survive the booking screen's own address, and its walk is the list as it was left", () => {
+    const rows = buildToBookRows(
+      [
+        bank({ id: 'small', date: '2026-11-20', description: 'Hyra', amount: -100 }),
+        bank({ id: 'other', date: '2026-11-19', description: 'Lunch', amount: -200 }),
+        bank({ id: 'big', date: '2026-11-18', description: 'Hyra', amount: -900 }),
+      ],
+      [],
+    )
+    const address = bookingScreenHref({ kind: 'transaction', transactionId: 'big', account: null }, toBookListHref('all', { search: 'hyra', sort: byAmount }))
+    const back = parseBookingScreenBack({ tillbaka: new URLSearchParams(address.split('?')[1]).get('tillbaka') ?? undefined })
+    const walk = bookingWalkOfBack(back)
+    expect(walk?.from).toBe('to_book')
+    expect(walk && bookingWalk(rows, walk.view)).toEqual(['big', 'small'])
   })
 })

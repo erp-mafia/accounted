@@ -209,7 +209,7 @@ export function BookingScreen({ transaction, account, found, foundFailed = false
 
 /**
  * Where the screen is in Att bokföra's list, when it was opened from there
- * (the return address names the list and its filter) or from Bankrader (the
+ * (the return address names the list and its view) or from Bankrader (the
  * list's rows under Alla; the way back stays Bankrader): the position, the
  * rows before and after it, and where Bokför leads (the next row, else the
  * one before, else back to the page it was opened from). The rows are the
@@ -219,7 +219,7 @@ export function BookingScreen({ transaction, account, found, foundFailed = false
  */
 function useBookingWalk(transactionId: string | null, back: string | null, backHref: string) {
   const router = useRouter()
-  const source = bookingWalkOfBack(back)
+  const source = useMemo(() => bookingWalkOfBack(back), [back])
   const fromBankRows = source?.from === 'bank_rows'
   const read = useToBookRows({ enabled: source !== null && transactionId !== null, cachedOnly: true, walkOnly: fromBankRows })
   const { refreshBankRows } = read
@@ -230,8 +230,7 @@ function useBookingWalk(transactionId: string | null, back: string | null, backH
   const [lastSettled, setLastSettled] = useState<readonly ToBookRow[] | null>(null)
   if (fromBankRows && read.settled && lastSettled !== read.rows) setLastSettled(read.rows)
   const rows = source ? bookingWalkRows(source.from, read, lastSettled) : read.rows
-  const filter = source?.filter ?? null
-  const walk = useMemo(() => (filter ? bookingWalk(rows, filter) : []), [rows, filter])
+  const walk = useMemo(() => (source ? bookingWalk(rows, source.view) : []), [rows, source])
   const position = focusPosition(walk, transactionId)
   const previousId = position && transactionId ? neighbour(walk, transactionId, -1) : null
   const nextId = position && transactionId ? neighbour(walk, transactionId, 1) : null
