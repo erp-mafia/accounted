@@ -7,6 +7,7 @@ import { invalidateReferenceData } from '@/lib/reference-data/invalidate'
 import { noteActiveCompanyChanged } from '@/lib/company/active-company-changed'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { BULK_SEND_FAILURES_NAMED, bulkSendFailureLines } from '@/lib/invoices/bulk-send'
+import { unconfirmedPayslipsOf } from '@/lib/salary/payslips/delivery-status'
 import { formatCurrency } from '@/lib/utils'
 import type { PendingOperation } from '@/types'
 import { SigningStep } from './SigningStep'
@@ -50,10 +51,11 @@ export function bulkSendPartialToast(
   data: { summary?: { sent?: unknown; failed?: unknown; unconfirmed?: unknown }; results?: unknown; unconfirmed?: unknown } | null | undefined,
   t: PendingT,
 ): { title: string; description: string; variant: 'destructive' } | null {
-  if (op.operation_type === 'send_payslips' && typeof data?.unconfirmed === 'number' && data.unconfirmed > 0) {
+  const unclearPayslips = unconfirmedPayslipsOf(op.operation_type, data)
+  if (unclearPayslips > 0) {
     return {
       title: t('payslips_unclear_title'),
-      description: t('payslips_unclear_description', { count: data.unconfirmed }),
+      description: t('payslips_unclear_description', { count: unclearPayslips }),
       variant: 'destructive',
     }
   }
