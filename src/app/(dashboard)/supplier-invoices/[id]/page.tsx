@@ -1474,7 +1474,7 @@ export default function SupplierInvoiceDetailPage() {
                       <td className={TD_CLASS}>
                         <InlineAccountCell item={item} editable={lineAccountEditable} entityType={(company?.entity_type ?? 'aktiebolag') as EntityType} accounts={accounts} label={t('line_account_edit')} onCommit={changeLineAccount} />
                       </td>
-                      <td className={cn(TD_CLASS, 'text-right tabular-nums')}>{Math.round(item.vat_rate * 100)}%</td>
+                      <td className={cn(TD_CLASS, 'text-right tabular-nums')}>{Math.round(item.vat_rate * 100)} %</td>
                       <td className={cn(TD_CLASS, 'text-right tabular-nums')}>
                         {formatRowAmount(item.line_total, invoice.currency)}
                       </td>

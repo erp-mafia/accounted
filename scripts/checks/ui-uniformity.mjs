@@ -98,6 +98,8 @@
  *   em-dash-in-text         a message with an em dash; the house punctuation
  *                           is a colon, comma or semicolon (a range keeps its
  *                           en dash: "1–28").
+ *   percent-spacing         a percent written the other language's way:
+ *                           Swedish "25 %" (with a space), English "25%".
  */
 import fs from 'node:fs'
 import path from 'node:path'
@@ -552,6 +554,7 @@ export function findInMessages(file, text) {
     const where = `${file}:${i + 1}`
     if (value.includes('...') && !CODE_DOTS_RE.test(value)) findings.push({ file, where, rule: 'three-dot-ellipsis', detail: value })
     if (value.includes('—')) findings.push({ file, where, rule: 'em-dash-in-text', detail: value })
+    if ((file.endsWith('sv.json') ? /[\d}]%/ : /[\d}] %/).test(value)) findings.push({ file, where, rule: 'percent-spacing', detail: value })
   })
   return findings
 }
@@ -594,6 +597,7 @@ export const UI_UNIFORMITY_HINTS = {
   'raw-date-format': 'use the lib/utils helpers: formatDate (2026-05-11), formatDateLong (11 maj 2026), formatDateTime (2026-05-11 14:30), formatTime (14:30), formatMonth (december 2026)',
   'three-dot-ellipsis': 'write the ellipsis as one character: "Sparar…", not "Sparar..."',
   'dash-placeholder': "an empty value is '-', as in every list and DefEmpty",
+  'percent-spacing': 'Swedish writes a space before the percent sign ("25 %"), English does not ("25%")',
   'em-dash-in-text': 'use a colon, comma or semicolon instead of an em dash; a range keeps its en dash (1–28)',
   'long-date-without-locale': "take formatDateLong from useFormat() (lib/hooks/use-format), or pass the locale: formatDateLong(date, locale)",
   'cancel-not-ghost': 'a dismiss is variant="ghost"; the dialog\'s one primary carries the weight',

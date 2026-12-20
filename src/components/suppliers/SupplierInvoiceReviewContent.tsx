@@ -277,7 +277,7 @@ export function SupplierInvoiceReviewContent({
                     )}
                   </td>
                   <td className="py-2 text-right tabular-nums">{formatAmount(item.amount)}</td>
-                  <td className="py-2 text-right">{Math.round(displayRate * 100)}%</td>
+                  <td className="py-2 text-right">{Math.round(displayRate * 100)} %</td>
                   <td className="py-2 text-right tabular-nums">{formatAmount(vatAmount)}</td>
                 </tr>
               )

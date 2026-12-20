@@ -4074,7 +4074,7 @@ export function EditableFieldsList({
           <div className="space-y-1">
             {vatRows.map((row, i) => (
               <div key={i} className="text-xs flex justify-between">
-                <span className="text-muted-foreground">{row.rate}%</span>
+                <span className="text-muted-foreground">{row.rate} %</span>
                 <span className="tabular-nums">
                   {formatCurrency(row.base, currency)} +{' '}
                   {formatCurrency(row.amount, currency)}

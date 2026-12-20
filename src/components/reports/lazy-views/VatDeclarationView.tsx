@@ -1707,7 +1707,7 @@ export default function VatDeclarationView({ pageTitle }: { pageTitle?: string }
                       )}
                       <VatRutaRow
                         ruta="10"
-                        label="Utgående moms 25%"
+                        label="Utgående moms 25 %"
                         amount={data.rutor.ruta10}
                         baseAmount={data.breakdown.invoices.base25}
                         periodType={periodType}
@@ -1716,7 +1716,7 @@ export default function VatDeclarationView({ pageTitle }: { pageTitle?: string }
                       />
                       <VatRutaRow
                         ruta="11"
-                        label="Utgående moms 12%"
+                        label="Utgående moms 12 %"
                         amount={data.rutor.ruta11}
                         baseAmount={data.breakdown.invoices.base12}
                         periodType={periodType}
@@ -1725,7 +1725,7 @@ export default function VatDeclarationView({ pageTitle }: { pageTitle?: string }
                       />
                       <VatRutaRow
                         ruta="12"
-                        label="Utgående moms 6%"
+                        label="Utgående moms 6 %"
                         amount={data.rutor.ruta12}
                         baseAmount={data.breakdown.invoices.base6}
                         periodType={periodType}

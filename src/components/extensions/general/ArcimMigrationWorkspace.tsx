@@ -2335,7 +2335,7 @@ function MigratingStep({ currentStep, progress }: { currentStep: string; progres
             <SpinnerIcon className="h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden="true" />
             <span className="truncate" role="status" aria-live="polite">{currentStep}</span>
           </span>
-          <span className="shrink-0 tabular-nums">{progress}%</span>
+          <span className="shrink-0 tabular-nums">{progress} %</span>
         </div>
         <Progress value={progress} className="h-1" />
       </div>

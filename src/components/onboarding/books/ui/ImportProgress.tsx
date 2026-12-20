@@ -37,7 +37,7 @@ export function ImportProgress({ phase, written, opening = 0, total, prepared = 
           {active ? <SpinnerIcon className="h-3.5 w-3.5 animate-spin text-muted-foreground" aria-hidden="true" /> : null}
           <span role="status">{label}</span>
         </span>
-        {percent !== null ? <span className="tabular-nums">{percent}%</span> : null}
+        {percent !== null ? <span className="tabular-nums">{percent} %</span> : null}
       </div>
       <Progress
         value={percent}

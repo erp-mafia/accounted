@@ -37,9 +37,10 @@ describe('/kortkop, the list', () => {
     expect(load).toContain('setPage(lastPage)')
   })
 
-  it('shows each amount in its own currency', () => {
-    expect(page).toContain('formatCurrency(item.amount, item.currency)')
-    expect(page).not.toContain('formatCurrency(item.amount)}')
+  it('shows each amount in its own currency, without "kr" in the row', () => {
+    // formatRowAmount keeps a foreign currency's code and leaves out "kr" on a krona row.
+    expect(page).toContain('formatRowAmount(item.amount, item.currency)')
+    expect(page).not.toMatch(/format(?:Currency|RowAmount)\(item\.amount\)/)
   })
 
   it('opens every row from the keyboard, not only the ones with a booking button', () => {

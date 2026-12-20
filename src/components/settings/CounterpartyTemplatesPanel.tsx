@@ -35,9 +35,9 @@ export function CounterpartyTemplatesPanel() {
   }
 
   const VAT_LABELS: Record<string, string> = {
-    standard_25: '25%',
-    reduced_12: '12%',
-    reduced_6: '6%',
+    standard_25: '25 %',
+    reduced_12: '12 %',
+    reduced_6: '6 %',
     reverse_charge: t('vat_reverse_charge'),
     export: t('vat_export'),
     exempt: t('vat_exempt'),
@@ -195,7 +195,7 @@ export function CounterpartyTemplatesPanel() {
                     )}
                     <span>· {t('times_count', { count: tt.occurrence_count })}</span>
                     <span className={`tabular-nums ${confidenceColor(Number(tt.confidence))}`}>
-                      {Math.round(Number(tt.confidence) * 100)}%
+                      {Math.round(Number(tt.confidence) * 100)} %
                     </span>
                     <span>· {SOURCE_LABELS[tt.source] || tt.source}</span>
                   </span>
@@ -257,7 +257,7 @@ export function CounterpartyTemplatesPanel() {
                     <div className="flex justify-between">
                       <span className="text-muted-foreground">{t('confidence_label')}</span>
                       <span className={`tabular-nums ${confidenceColor(Number(tt.confidence))}`}>
-                        {Math.round(Number(tt.confidence) * 100)}%
+                        {Math.round(Number(tt.confidence) * 100)} %
                       </span>
                     </div>
                     <div className="flex justify-between">

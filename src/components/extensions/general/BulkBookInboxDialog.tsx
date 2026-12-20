@@ -103,9 +103,9 @@ const VAT_OPTIONS: { value: VatTreatment | 'auto'; label: string }[] = [
   // default from the picked category (exempt for bank/card fees, 12%
   // representation, else 25%). Reverse charge is never derived; see below.
   { value: 'auto', label: 'Enligt kategori' },
-  { value: 'standard_25', label: 'Moms 25%' },
-  { value: 'reduced_12', label: 'Moms 12%' },
-  { value: 'reduced_6', label: 'Moms 6%' },
+  { value: 'standard_25', label: 'Moms 25 %' },
+  { value: 'reduced_12', label: 'Moms 12 %' },
+  { value: 'reduced_6', label: 'Moms 6 %' },
   { value: 'reverse_charge', label: 'Omvänd skattskyldighet (EU/utland)' },
   { value: 'export', label: 'Export (0%)' },
   { value: 'exempt', label: 'Momsfri' },

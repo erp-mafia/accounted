@@ -252,6 +252,11 @@ describe('findInMessages', () => {
     expect(found(json)).toEqual(['messages/sv.json:3 three-dot-ellipsis', 'messages/sv.json:4 em-dash-in-text'])
   })
 
+  it('flags a percent written the other language\'s way', () => {
+    expect(found('{\n  "a": "Moms {rate}%",\n  "b": "25 % moms"\n}')).toEqual(['messages/sv.json:2 percent-spacing'])
+    expect(findInMessages('messages/en.json', '{\n  "a": "VAT {rate} %",\n  "b": "25% VAT"\n}').map((f: { where: string; rule: string }) => `${f.where} ${f.rule}`)).toEqual(['messages/en.json:2 percent-spacing'])
+  })
+
   it('leaves an API key placeholder alone', () => {
     expect(found('{\n  "a": "byt gnubok_sk_... mot din nyckel"\n}')).toEqual([])
   })

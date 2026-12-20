@@ -13,7 +13,7 @@ import { TD_CLASS, TH_CLASS } from '@/components/ui/dry-table'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Switch } from '@/components/ui/switch'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
-import { cn, formatCurrency } from '@/lib/utils'
+import { cn, formatCurrency, formatRowAmount } from '@/lib/utils'
 import type { CompanyUsage, CompanyUsageLine } from '@/lib/usage/summary'
 
 /**
@@ -104,7 +104,7 @@ export function UsagePanel() {
                 <td className={cn(TD_CLASS, 'whitespace-nowrap text-right tabular-nums')}>{priceCell(line, t)}</td>
                 {anyBilled && (
                   <td className={cn(TD_CLASS, 'whitespace-nowrap text-right tabular-nums')}>
-                    {line.billed ? formatCurrency(line.amount_ore / 100) : '-'}
+                    {line.billed ? formatRowAmount(line.amount_ore / 100) : '-'}
                   </td>
                 )}
               </tr>

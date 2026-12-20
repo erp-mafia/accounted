@@ -18,7 +18,7 @@ import { useProposalTitle } from '@/components/pending-operations/proposal-title
 import { useListViewAddress } from '@/lib/hooks/use-list-view-address'
 import { readListSearch } from '@/lib/navigation/list-view-query'
 import { timeOfDayStockholm, todayIsoStockholm } from '@/lib/dates/iso'
-import { cn, formatAmount, formatCurrency } from '@/lib/utils'
+import { cn, formatRowAmount } from '@/lib/utils'
 import type { ActivityRow, ByraActivity } from '@/lib/byra/activity'
 import { ActivityDrawer } from './ActivityDrawer'
 import { FullWidthCell, GroupBand, type ColumnSpan } from './GroupBand'
@@ -272,7 +272,7 @@ function ActivityLine({ row, what, who, onOpen }: { row: ActivityRow; what: stri
         </span>
       </td>
       <td className={cn(TD_CLASS, 'hidden whitespace-nowrap text-right tabular-nums md:table-cell')}>
-        {row.amount == null ? '' : row.currency ? formatCurrency(row.amount, row.currency) : formatAmount(row.amount)}
+        {row.amount == null ? '' : formatRowAmount(row.amount, row.currency)}
       </td>
       <td className={cn(TD_CLASS, 'whitespace-nowrap')}>
         {row.state === 'booked' && (

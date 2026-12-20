@@ -165,7 +165,7 @@ export default function ArcimMigrationTheater({
                 aria-hidden="true"
               >
                 <span>{elapsed}s</span>
-                <span>{progress}%</span>
+                <span>{progress} %</span>
               </div>
               <Progress value={progress} className="h-2" />
             </div>
