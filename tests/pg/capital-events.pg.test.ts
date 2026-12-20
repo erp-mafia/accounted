@@ -169,7 +169,7 @@ describe('dividends: frozen once booked', () => {
   })
 })
 
-describe('dividends: booked together with the split (20261219203000)', () => {
+describe('dividends: booked together with the split (20261220153000)', () => {
   const CLAIM = `SELECT public.claim_dividend_booking($1, $2, '2098', 100000, true, '{"exceeds": false}'::jsonb, $3::jsonb) AS claimed`
   const split = (...rows: Array<[partyId: string, shares: number, amount: number]>) =>
     JSON.stringify(rows.map(([party_id, share_count, amount]) => ({ party_id, share_count, amount, by_class: [{ code: 'A', shares: share_count }] })))
