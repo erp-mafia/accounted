@@ -154,4 +154,14 @@ describe('checkFreeEquity: the balance sheet the decision rests on (ABL 17:3)', 
     const check = await checkFreeEquity(mock.supabase as never, 'co', '2026-09-01', 90_000)
     expect(check).toMatchObject({ free_equity: 100_000, later_transfers: 80_000, available: 20_000, exceeds: true })
   })
+
+  it('leaves out a repayment whose verifikat was never posted, and counts one whose verifikat is posted, or that names none', async () => {
+    const sheet = [row('1930', 125_000, 0), row('2081', 0, 25_000, true), row('2091', 0, 100_000, true)]
+    const mock = mockBooks([FY2026, FY2025], [{ fiscal_period_id: 'fp-2025', agm_date: '2026-05-01' }], (id) => (id === 'fp-2025' ? sheet : []))
+    const repaid = (id: string, amount: string, journal_entry_id: string | null) => ({ id, amount, status: 'booked', decided_on: '2026-06-01', promised_on: '2026-06-10', journal_entry_id })
+    mock.setTable('shareholder_contributions', { data: [repaid('r1', '40000.00', 'je-draft'), repaid('r2', '30000.00', 'je-cancelled'), repaid('r3', '20000.00', 'je-posted'), repaid('r4', '1000.00', null)] })
+    mock.setTable('journal_entries', { data: [{ id: 'je-draft', status: 'draft' }, { id: 'je-cancelled', status: 'cancelled' }, { id: 'je-posted', status: 'posted' }] })
+    const check = await checkFreeEquity(mock.supabase as never, 'co', '2026-09-01', 79_000)
+    expect(check).toMatchObject({ free_equity: 100_000, later_transfers: 21_000, available: 79_000, exceeds: false })
+  })
 })

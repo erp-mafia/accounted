@@ -28,6 +28,7 @@ import { resolvePrimaryBankAccount } from '@/lib/bookkeeping/settlement-account'
 import { addDaysIso, addMonthsIso, todayIsoStockholm } from '@/lib/dates/iso'
 import { dbError } from '@/lib/errors/db-error'
 import { multiplyOre, roundOre } from '@/lib/money'
+import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import type { OperationContext, OperationOutcome, OperationWarning } from '@/lib/operations/types'
 import { checkPartyRef, type PartyRef } from '../people'
 import { registerShareEvent } from '../share-register'
@@ -164,9 +165,10 @@ function unnamedSteps(ctx: OperationContext, change: CapitalChangeRow, step: Cap
     since: change.created_at,
     isLike: (v) => roundOre(v.amount) === roundOre(change.share_capital_amount) && Boolean(v.description?.startsWith(stepText(change, step))),
     named: async () => {
-      const { data, error } = await ctx.supabase.from('capital_changes').select('payment_entry_id, registration_entry_id').eq('company_id', ctx.companyId)
-      if (error) throw new Error(`capital_changes read failed: ${error.message}`)
-      return new Set((data ?? []).flatMap((r) => [r.payment_entry_id, r.registration_entry_id]).filter((id): id is string => Boolean(id)))
+      const rows = await fetchAllRows<{ payment_entry_id: string | null; registration_entry_id: string | null }>(({ from, to }) =>
+        ctx.supabase.from('capital_changes').select('id, payment_entry_id, registration_entry_id').eq('company_id', ctx.companyId).order('id').range(from, to),
+      )
+      return new Set(rows.flatMap((r) => [r.payment_entry_id, r.registration_entry_id]).filter((id): id is string => Boolean(id)))
     },
   })
 }

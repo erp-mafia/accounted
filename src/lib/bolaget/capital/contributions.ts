@@ -19,6 +19,7 @@
  */
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { roundOre, sumOre } from '@/lib/money'
+import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import type { OperationContext, OperationOutcome, OperationWarning } from '@/lib/operations/types'
 import { normalizeOrgNumber } from '@/lib/invariants/org-number'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
@@ -59,14 +60,17 @@ export async function loadContributions(ctx: OperationContext): Promise<Contribu
 
 /** Every attempt that was not taken back, and whether its verifikat was never posted (steps.ts). */
 async function loadAttempts(ctx: OperationContext): Promise<Array<ContributionRow & { unposted: boolean }>> {
-  const { data, error } = await ctx.supabase
-    .from('shareholder_contributions')
-    .select(CONTRIBUTION_COLUMNS)
-    .eq('company_id', ctx.companyId)
-    .neq('status', 'cancelled')
-    .order('promised_on', { ascending: false })
-  if (error) throw new Error(`shareholder_contributions read failed: ${error.message}`)
-  const rows = ((data ?? []) as Array<Record<string, unknown>>).map((r) => ({ ...(r as unknown as ContributionRow), amount: Number(r.amount) }))
+  const read = await fetchAllRows<Record<string, unknown>>(({ from, to }) =>
+    ctx.supabase
+      .from('shareholder_contributions')
+      .select(CONTRIBUTION_COLUMNS)
+      .eq('company_id', ctx.companyId)
+      .neq('status', 'cancelled')
+      .order('promised_on', { ascending: false })
+      .order('id')
+      .range(from, to),
+  )
+  const rows = read.map((r) => ({ ...(r as unknown as ContributionRow), amount: Number(r.amount) }))
   const unposted = await unpostedEntries(ctx.supabase, ctx.companyId, rows.map((r) => r.journal_entry_id))
   return rows.map((r) => ({ ...r, unposted: r.status === 'registered' || (r.journal_entry_id !== null && unposted.has(r.journal_entry_id)) }))
 }

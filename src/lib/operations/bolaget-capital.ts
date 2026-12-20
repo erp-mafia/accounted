@@ -618,7 +618,7 @@ export const shareholderContributionsCreate = defineOperation({
       decision_id: UUID.nullish(),
       document_id: UUID.nullish().describe('The tillskott agreement in the archive.'),
       counter_account: ContributionCounterAccount.nullish(),
-      besides_contribution_ids: z.array(UUID).max(100).nullish().describe('Only when the same shareholder, day and amount is booked already and this is another payment: the ids of those (same_booked_contribution_ids in the dry run).'),
+      besides_contribution_ids: z.array(UUID).nullish().describe('Only when the same shareholder, day and amount is booked already and this is another payment: the ids of those (same_booked_contribution_ids in the dry run).'),
       note: NOTE.nullish(),
     })
     .strict(),
@@ -639,7 +639,7 @@ export const shareholderContributionsCreate = defineOperation({
     keywords: ['aktieägartillskott', 'villkorat aktieägartillskott', 'ovillkorat aktieägartillskott', 'kapitaltillskott', 'återbetalning tillskott'],
     stage: { pendingType: 'create_shareholder_contribution', title: (input) => (input.kind === 'repayment' ? stagedTitle('create_shareholder_contribution_repayment')`Återbetalning av aktieägartillskott` : stagedTitle('create_shareholder_contribution')`Aktieägartillskott`),
       // The approver saw which ones are booked already: the approval books this one besides those, and no other.
-      pinParams: (input, preview) => (Array.isArray(preview.same_booked_contribution_ids) ? { ...input, besides_contribution_ids: preview.same_booked_contribution_ids } : input),
+      pinParams: (input, preview) => ({ ...input, besides_contribution_ids: preview.same_booked_contribution_ids ?? null }),
     },
   },
   run: (ctx, input, { dryRun }) =>
