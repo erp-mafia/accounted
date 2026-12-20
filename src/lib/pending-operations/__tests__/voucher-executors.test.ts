@@ -471,6 +471,7 @@ describe('commitPendingOperation: create_voucher', () => {
     // existing-IB check: no pointer on the year, no posted IB entry in it
     enqueue({ data: { opening_balances_set: false, opening_balance_entry_id: null, opening_balance_entry: null }, error: null })
     enqueue({ data: [], error: null })
+    enqueue({ data: [], error: null }) // no account the year opens on is left out
     enqueue({ data: null, error: null }) // the year's pointer to the new IB
     enqueue({ data: null, error: null }) // dispatcher's commit update
 
@@ -579,6 +580,62 @@ describe('commitPendingOperation: create_voucher', () => {
     // message only offers the storno path.
     expect(result.error).not.toMatch(/gnubok_correct_opening_balances/)
     expect(result.error).toMatch(/gnubok_reverse_journal_entry/)
+    expect(createJournalEntry).not.toHaveBeenCalled()
+  })
+
+  // #5524: an event on the first day booked as the IB put every account it did
+  // not name at zero, because the year opens on its IB's lines alone.
+  const partialIb = () =>
+    makePendingOp({
+      params: {
+        entry_date: '2026-01-01',
+        description: 'Aktieägartillskott',
+        fiscal_period_id: 'fp-1',
+        is_opening_balance: true,
+        lines: [
+          { account_number: '1930', debit_amount: 40000, credit_amount: 0 },
+          { account_number: '2093', debit_amount: 0, credit_amount: 40000 },
+        ],
+      },
+    })
+  const yearWithoutIb = (leftOut: { data: unknown; error: unknown }) => {
+    const mock = createQueuedMockSupabase()
+    mock.enqueue({ data: { id: 'op-1' }, error: null }) // CAS claim
+    mock.enqueue({ data: { period_start: '2026-01-01', name: '2026' }, error: null }) // fiscal_periods lookup
+    mock.enqueue({ data: { opening_balances_set: false, opening_balance_entry_id: null, opening_balance_entry: null }, error: null })
+    mock.enqueue({ data: [], error: null })
+    mock.enqueue(leftOut as never)
+    mock.enqueue({ data: null, error: null }) // dispatcher's reject update
+    return mock
+  }
+
+  it('opening_balance: refuses with 409 when the year opens on accounts the voucher does not name (#5524)', async () => {
+    const { supabase } = yearWithoutIb({
+      data: [{ account_number: '2440', balance: -100 }, { account_number: '1510', balance: 250 }],
+      error: null,
+    })
+
+    const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', partialIb())
+
+    expect(supabase.rpc).toHaveBeenCalledWith('opening_balance_accounts_left_out', {
+      p_company_id: 'company-1',
+      p_period_start: '2026-01-01',
+      p_accounts: ['1930', '2093'],
+    })
+    expect(result.status).toBe('rejected')
+    expect(result.http_status).toBe(409)
+    expect(result.code).toBe('OB_LEAVES_ACCOUNTS_OUT')
+    expect(result.error).toMatch(/inte har med: 1510, 2440\./)
+    expect(result.error).toMatch(/utan is_opening_balance/)
+    expect(createJournalEntry).not.toHaveBeenCalled()
+  })
+
+  it('opening_balance: posts nothing and stays pending when what the year opens on cannot be read', async () => {
+    const { supabase } = yearWithoutIb({ data: null, error: { message: 'connection reset' } })
+
+    const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', partialIb())
+
+    expect(result).toMatchObject({ status: 'failed', code: 'TRANSIENT_ERROR', operation_status: 'pending' })
     expect(createJournalEntry).not.toHaveBeenCalled()
   })
 

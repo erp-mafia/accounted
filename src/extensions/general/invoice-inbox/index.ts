@@ -33,6 +33,8 @@ import { inboxScope, type InkorgItem, type ReadingRetry } from '@/lib/inkorg/ite
 import { readingRetryOf } from './lib/provider-retry'
 import { readInboxPairings, type ListedItem } from '@/lib/operations/inbox-pairings'
 import { sameInvoiceItems, type SameInvoiceItem } from '@/lib/inkorg/same-invoice'
+import type { BookedPayment, BookedPaymentItem } from '@/lib/inkorg/booked-payment'
+import { readInboxBookedPayments } from '@/lib/operations/inbox-booked-payments'
 import { readSameFileOnEntry, type SameFileOnEntry } from '@/lib/inkorg/same-file'
 import { readInboxBankMatch, readInboxBankMatches, storedNoMatchReason, type BankMatch, type BankMatchItemRow } from '@/lib/documents/inbox-bank-match'
 import { readCardKnown, readCardOf, readKnownCards } from '@/lib/documents/bank-match/known-cards'
@@ -718,13 +720,32 @@ export const invoiceInboxExtension: Extension = {
         // A multi-page paper invoice photographed a page at a time is one
         // item per page: each open row names the others read as the same
         // supplier invoice, so it is registered once (lib/inkorg/same-invoice.ts).
-        const sameInvoice = sameInvoiceItems(items as unknown as SameInvoiceItem[])
+        // An invoice booked through its receipt counts as handled for its copies.
+        const sameInvoice = sameInvoiceItems(items as unknown as SameInvoiceItem[], {
+          bookedPurchase: (id) => pairings.get(id)?.role === 'booked_companion',
+        })
+
+        // An invoice or a receipt whose bank row is booked already, without
+        // underlag (lib/inkorg/booked-payment.ts): read for the open items
+        // nothing else answers yet (no bank-match proposal, no pair, no copy).
+        // A read that fails is none: the items ask as before.
+        const bookedPayments = await readInboxBookedPayments(
+          ctx.supabase,
+          ctx.companyId,
+          (items as unknown as BookedPaymentItem[]).filter(
+            (i) => !bankMatches.has(i.id) && !pairings.has(i.id) && !sameInvoice.get(i.id)?.handled_item_id,
+          ),
+        ).catch((err) => {
+          extensionLog.warn('inbox list booked payments read failed', { err: err instanceof Error ? err.message : String(err) })
+          return new Map<string, BookedPayment>()
+        })
 
         const withLogos = items.map((i) => ({
           ...i,
           logo_url: logos.get(i.id) ?? null,
           pairing: pairings.get(i.id) ?? null,
           same_invoice: sameInvoice.get(i.id) ?? null,
+          booked_payment: bookedPayments.get(i.id) ?? null,
           payment_card_known: readCardKnown(i.extracted_data, knownCards),
         }))
 

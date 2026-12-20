@@ -64,6 +64,13 @@ describe('palettePages: the shell tree is the page list', () => {
     expect(first(nav.v3_to_book.toLowerCase())).toBe('/att-gora')
   })
 
+  it('finds Inkorg by its name and its former name Inkommande where the decision inbox is on, and lists no inbox page of its own', () => {
+    const pages = pagesFor({ decisionInboxEnabled: true, inkorgV2Enabled: true })
+    expect(pages.find((p) => matches(p, nav.v3_incoming.toLowerCase()))?.href).toBe('/att-gora')
+    expect(pages.find((p) => matches(p, 'inkommande'))?.href).toBe('/att-gora')
+    expect(pages.some((p) => p.href === '/inkorg')).toBe(false)
+  })
+
   it('hides a row the sidebar hides for the company, and its alias with it', () => {
     const pages = pagesFor({ surface: { hidden: [], notForLegalForm: ['payroll'] }, agentsEnabled: false })
     expect(pages.some((p) => p.href === '/salary')).toBe(false)

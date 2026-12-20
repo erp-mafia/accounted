@@ -5,6 +5,7 @@ import { FOREIGN_CURRENCIES, type InvoiceExtractionResult } from '@/types'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { transactionTextSearchFilter } from '@/lib/transactions/text-search'
 import {
+  offeredBankRows,
   rankBankRowsForUnderlag,
   underlagPaymentFacts,
   underlagTotalSek,
@@ -19,9 +20,12 @@ const SEARCH_DEBOUNCE_MS = 300
 export interface UnderlagBankCandidates {
   /** What the underlag says about its payment (total, currency, date, supplier). */
   facts: UnderlagPaymentFacts
-  /** Ranked rows for the current search: the newest unbooked rows without
-   *  one, the database's matches across every date with one. */
+  /** Ranked rows for the current search: without one, the newest unbooked
+   *  rows the underlag gives evidence for (offeredBankRows); with one, the
+   *  database's matches across every date. */
   ranked: RankedBankRow[]
+  /** Loaded rows left out of the suggestions for want of evidence; 0 for a search. */
+  notSuggested: number
   /** Every row loaded since the dialog opened, by id: a picked row stays
    *  readable after a search stops listing it. */
   rowById: ReadonlyMap<string, UnbookedBankRow>
@@ -59,6 +63,8 @@ export function useUnderlagBankCandidates({
   const facts = useMemo(() => underlagPaymentFacts(extractedData), [extractedData])
   const [debouncedSearch, setDebouncedSearch] = useState('')
   const [rows, setRows] = useState<UnbookedBankRow[]>([])
+  // Whether `rows` answer a search: the suggestions offer only rows with evidence.
+  const [rowsSearched, setRowsSearched] = useState(false)
   const [rowById, setRowById] = useState<ReadonlyMap<string, UnbookedBankRow>>(() => new Map())
   // Starts true so the first paint after opening shows skeletons, not a flash
   // of the empty state before the fetch runs.
@@ -123,6 +129,7 @@ export function useUnderlagBankCandidates({
         }
         const loaded = (Array.isArray(json.data) ? json.data : []) as UnbookedBankRow[]
         setRows(loaded)
+        setRowsSearched(searchTerm !== '')
         setError(null)
         setRowById((previous) => {
           const next = new Map(previous)
@@ -142,11 +149,13 @@ export function useUnderlagBankCandidates({
     }
   }, [open, searchTerm, attempt])
 
-  const ranked = useMemo(() => rankBankRowsForUnderlag(rows, facts, fxRate), [rows, facts, fxRate])
+  const allRanked = useMemo(() => rankBankRowsForUnderlag(rows, facts, fxRate), [rows, facts, fxRate])
+  const ranked = useMemo(() => offeredBankRows(allRanked, rowsSearched), [allRanked, rowsSearched])
   const totalSek = underlagTotalSek(facts, fxRate)
   return {
     facts,
     ranked,
+    notSuggested: allRanked.length - ranked.length,
     rowById,
     loading,
     error,

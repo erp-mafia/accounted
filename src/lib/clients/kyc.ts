@@ -13,16 +13,19 @@
  * that left the team or was deleted, with the beneficial owner assessment each
  * links to (20261207150000, 5 kap. 3 §). The only service-role reads are the
  * authors' names (profiles RLS is self-only), a former client's name
- * (companies RLS leaves a deleted company out) and the client's org number
- * for the register check (./register-check), each for the ids read under RLS.
+ * (companies RLS leaves a deleted company out), the client's org number for
+ * the register check (./register-check), and what the client is set up for and
+ * its books say (./kyc-books), each for the ids read under RLS.
  */
 import { z } from 'zod'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { resolvePersonNames } from '@/lib/attribution/person-names'
 import { effectiveOrgNumber } from '@/lib/company/org-number'
 import { todayIsoStockholm } from '@/lib/dates/iso'
+import { createLogger } from '@/lib/logger'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { readInSlices } from '@/lib/supabase/read-in-slices'
+import { loadClientBooks } from './kyc-books'
 import { loadLinkedRegisterChecks, loadRegisterCheck } from './register-check'
 import {
   KYC_IDENTITY_METHODS,
@@ -33,11 +36,14 @@ import {
   type ClientSetUp,
   type FormerKycClient,
   type KycBeneficialOwners,
+  type KycBooks,
   type KycIdentityMethod,
   type KycRecord,
   type KycRiskLevel,
   type KycSummary,
 } from './kyc-fields'
+
+const log = createLogger('clients/kyc')
 
 const requiredText = z.string().trim().min(1).max(KYC_TEXT_MAX_LENGTH)
 const optionalText = z
@@ -137,11 +143,18 @@ export interface KycScope {
  */
 export async function loadClientKyc(
   supabase: SupabaseClient,
-  service: Pick<SupabaseClient, 'from'>,
+  service: SupabaseClient,
   scope: KycScope,
   { former = false }: { former?: boolean } = {},
 ): Promise<ClientKycView> {
-  const [rows, latest, writable, answer, register, setUp] = await Promise.all([
+  // The table's own write rule (a viewer of the client reads but writes none), asked rather than restated.
+  const writableRead = Promise.resolve(
+    supabase.rpc('byra_task_clients', { p_for_write: true }).eq('team_id', scope.teamId).eq('company_id', scope.companyId),
+  )
+  // What a new assessment starts from is read by the service role, so only for a caller who may make one: a
+  // team member who only handles the client's invoices sees the client, never what its books say.
+  const forAssessor = async <T>(read: () => Promise<T>): Promise<T | null> => (mayWrite(await writableRead) ? read() : null)
+  const [rows, latest, writable, answer, register, setUp, books] = await Promise.all([
     fetchAllRows<KycRow>(({ from, to }) =>
       supabase
         .from('byra_client_kyc')
@@ -162,12 +175,12 @@ export async function loadClientKyc(
           .order('created_at', { ascending: false })
           .order('id', { ascending: false })
           .limit(1),
-    // The table's own write rule (a viewer of the client reads but writes none), asked rather than restated.
-    supabase.rpc('byra_task_clients', { p_for_write: true }).eq('team_id', scope.teamId).eq('company_id', scope.companyId),
+    writableRead,
     // A former client's too: the team's owners and admins keep reading it (5 kap. 3 §).
     latestClientAnswer(supabase, scope),
     former ? { check: null, due: false } : loadRegisterCheck(supabase, service, scope),
-    former ? null : clientSetUp(service, scope.companyId),
+    former ? null : forAssessor(() => clientSetUp(service, scope.companyId)),
+    former ? null : forAssessor(() => clientBooks(service, scope.companyId)),
   ])
   if (latest.error) throw new Error(`beneficial_owner_assessments read failed: ${latest.error.message}`)
   if (writable.error) throw new Error(`byra_task_clients read failed: ${writable.error.message}`)
@@ -181,7 +194,7 @@ export async function loadClientKyc(
   const assessments = new Map(linked.data.map((a) => [a.id, ownersOf(a)]))
 
   const registerChecks = await loadLinkedRegisterChecks(supabase, scope, rows.map((r) => r.id))
-  const canWrite = Array.isArray(writable.data) && writable.data.length > 0
+  const canWrite = mayWrite(writable)
 
   const names = await resolvePersonNames(service, rows.map((r) => r.created_by))
   const records: KycRecord[] = rows.map((r) => ({
@@ -207,7 +220,23 @@ export async function loadClientKyc(
     can_write: canWrite,
     client_answer: answer,
     set_up_for: setUp,
+    books,
   }
+}
+
+/** The client's books, best effort: the assessment can be made without them, so a failed read leaves them out. */
+async function clientBooks(service: SupabaseClient, companyId: string): Promise<KycBooks | 'none' | null> {
+  try {
+    return (await loadClientBooks(service, companyId, todayIsoStockholm())) ?? 'none'
+  } catch (error) {
+    log.warn('client books not read for kundkännedom', { companyId, message: error instanceof Error ? error.message : String(error) })
+    return null
+  }
+}
+
+/** Whether byra_task_clients answered that the caller may write for the client; a failed read is no. */
+function mayWrite(writable: { data: unknown }): boolean {
+  return Array.isArray(writable.data) && writable.data.length > 0
 }
 
 /** What the client company is set up for. Service role: the caller has cleared the client. A failed read throws. */

@@ -865,7 +865,8 @@ export async function computeSHA256(buffer: ArrayBuffer): Promise<string> {
   return hashArray.map((b) => b.toString(16).padStart(2, '0')).join('')
 }
 
-async function deterministicDocumentId(
+/** The id uploadDocument gives a row archived with `idempotencyKey`: the same company, key and content give the same row. */
+export async function deterministicDocumentId(
   companyId: string,
   idempotencyKey: string,
   sha256Hash: string,

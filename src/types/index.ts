@@ -284,10 +284,17 @@ export interface UserUiState {
   // keyed per company (companyId -> ISO timestamp, lib/questions/consent).
   // Hides the ask for this person only; the company's answer is not touched.
   agent_questions_not_now?: Record<string, string>
+  // When this user answered Hem's offer of a weekly run, scheduled or not now,
+  // keyed per company (companyId -> ISO timestamp, lib/worklist/hem-step).
+  weekly_run_answered?: Record<string, string>
   // The newest mailed file this user has seen not saved, keyed per company
   // (companyId -> ISO timestamp of its arrival, lib/inkorg/unsaved-arrivals):
   // the line at the top of Inkommande shows only what came in after it.
   inbox_unsaved_seen?: Record<string, string>
+  // When this user answered the Inkorg's start step (where the books here
+  // begin), keyed per company (companyId -> ISO timestamp,
+  // lib/transactions/books-start-rows.ts): it is not asked again.
+  inkorg_start_answered?: Record<string, string>
   // One-time Discord invite card (components/community/DiscordInviteCard):
   // ISO timestamp of when the user closed it or clicked through. Per user,
   // not per company: it is one community.

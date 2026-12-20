@@ -7164,6 +7164,17 @@ const OPENING_BALANCE_IMPORT: Record<string, StructuredErrorEntry> = {
     message_sv: 'Räkenskapsperioden har redan ingående balanser.',
     message_en: 'Fiscal period already has opening balances set.',
   },
+  OB_LEAVES_ACCOUNTS_OUT: {
+    httpStatus: 409,
+    message_sv:
+      'Räkenskapsåret öppnar med saldon på konton som verifikationen inte har med, så den kan inte vara årets ingående balans. Bokför en händelse på årets första dag som en vanlig verifikation.',
+    message_en:
+      'The fiscal year opens on balances on accounts the voucher does not name, so it cannot be the opening balance of the year. Book an event on the first day as an ordinary voucher.',
+    remediation: {
+      description:
+        'Stage the voucher again without is_opening_balance when it is an event on the first day of the year. The balances of the year before carry over by themselves. When it is the whole opening balance from another system, set it with gnubok_set_opening_balances_manual.',
+    },
+  },
   OB_TOO_FEW_LINES: {
     httpStatus: 400,
     message_sv: 'Minst två rader med belopp krävs.',
@@ -8370,7 +8381,7 @@ const DOCUMENT: Record<string, StructuredErrorEntry> = {
       'None of the chosen inbox items can be booked: each lacks a matched bank transaction, is booked already or was not found.',
     remediation: {
       description:
-        'Match each item to the bank transaction that paid it first (gnubok_match_transaction_to_invoice, or "Matcha mot transaktion" under Dokument, Inkommande), then book it again. An item booked already needs nothing more.',
+        'Match each item to the bank transaction that paid it first (gnubok_match_transaction_to_invoice, or "Matcha mot transaktion" in Inkorg), then book it again. An item booked already needs nothing more.',
       tool: 'gnubok_match_transaction_to_invoice',
     },
     retryable: false,
@@ -10026,6 +10037,12 @@ const SALARY: Record<string, StructuredErrorEntry> = {
     httpStatus: 404,
     message_sv: 'Inloggningen finns inte längre.',
     message_en: 'This login no longer exists.',
+  },
+  // The employee's own page: not sent to them yet, pulled back, or replaced by a correction.
+  EMPLOYEE_PAYSLIP_NOT_FOUND: {
+    httpStatus: 404,
+    message_sv: 'Lönebeskedet finns inte här längre. Din arbetsgivare kan ha ersatt det med ett nytt.',
+    message_en: 'This payslip is no longer here. Your employer may have replaced it with a new one.',
   },
   EMPLOYEE_ABSENCE_CLOSED: {
     httpStatus: 409,

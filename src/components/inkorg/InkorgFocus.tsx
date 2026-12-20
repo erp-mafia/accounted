@@ -79,6 +79,7 @@ export function InkorgFocus({
   motionState,
   viewLabel,
   context,
+  keysHint = true,
   onStep,
   onBack,
   renderStage,
@@ -90,6 +91,8 @@ export function InkorgFocus({
   viewLabel: string
   /** What the one in focus is, beside where it is in the queue (the decision inbox's verb). */
   context?: ReactNode
+  /** The keys' hint beside the steps; a page that says it in its help leaves it out. */
+  keysHint?: boolean
   onStep: (step: 1 | -1) => void
   onBack: () => void
   /** The stage for the one in focus. */
@@ -137,7 +140,7 @@ export function InkorgFocus({
         )}
         {context && <span className="text-xs text-muted-foreground">{context}</span>}
         <span className="flex-1" />
-        <span className="hidden text-xs text-muted-foreground lg:inline">{t('keys_hint')}</span>
+        {keysHint && <span className="hidden text-xs text-muted-foreground lg:inline">{t('keys_hint')}</span>}
         <Button variant="ghost" size="icon" aria-label={t('previous')} disabled={!canPrevious} onClick={() => onStep(-1)}>
           <ChevronLeftIcon className="h-4 w-4" />
         </Button>

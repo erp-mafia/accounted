@@ -29,15 +29,24 @@ export function FocusDesk({
   finishing = false,
   className,
   ...props
-}: { sheet: ReactNode; children: ReactNode; finishing?: boolean } & HTMLAttributes<HTMLDivElement>) {
+}: {
+  /** The thing itself; null where the head over the answers already says all it would (a skattekonto event). */
+  sheet: ReactNode | null
+  children: ReactNode
+  finishing?: boolean
+} & HTMLAttributes<HTMLDivElement>) {
   const t = useTranslations('inkorg')
   return (
     <div className={cn('relative', className)} {...props}>
       {/* The sheet takes its width from its height (A4), so the document fills it; the answers take the rest. */}
-      <div className="flex flex-col gap-8 lg:grid lg:grid-cols-[auto_minmax(0,1fr)] lg:items-start lg:gap-10">
-        <div className="order-2 space-y-3 lg:order-1">{sheet}</div>
-        <div className="@container order-1 min-w-0 space-y-6 lg:order-2 lg:max-w-[36rem]">{children}</div>
-      </div>
+      {sheet === null ? (
+        <div className="@container min-w-0 space-y-6 lg:max-w-[36rem]">{children}</div>
+      ) : (
+        <div className="flex flex-col gap-8 lg:grid lg:grid-cols-[auto_minmax(0,1fr)] lg:items-start lg:gap-10">
+          <div className="order-2 space-y-3 lg:order-1">{sheet}</div>
+          <div className="@container order-1 min-w-0 space-y-6 lg:order-2 lg:max-w-[36rem]">{children}</div>
+        </div>
+      )}
       {finishing && (
         <div className="absolute inset-0 flex items-start justify-center bg-background/70 pt-12 animate-fade-in" aria-live="polite">
           <span className="flex items-center gap-2 rounded-md border border-border bg-background px-4 py-2 text-[13px] font-medium">

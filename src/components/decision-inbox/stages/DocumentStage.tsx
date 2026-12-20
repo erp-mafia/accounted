@@ -27,9 +27,12 @@ export default function DocumentStage({ inboxItemId, ctx }: { inboxItemId: strin
     return (
       <div className="space-y-3">
         {!item && <p className="text-[13px] text-muted-foreground">{t('row_gone')}</p>}
-        <Button asChild>
-          <Link href={inboxItemHref(inboxItemId, ctx.documentsOnDesk)}>{t('open_in_incoming')}</Link>
-        </Button>
+        {/* Where Inkorg is the one inbox (the documents open here), Inkommande's address leads back here: no link. */}
+        {!ctx.documentsOnDesk && (
+          <Button asChild>
+            <Link href={inboxItemHref(inboxItemId, ctx.documentsOnDesk)}>{t('open_in_incoming')}</Link>
+          </Button>
+        )}
       </div>
     )
   }

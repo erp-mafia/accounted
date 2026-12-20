@@ -101,9 +101,12 @@ import {
 } from '@/lib/bookkeeping/ledger-business-events'
 import { bankLineStornoBusinessEvent, ownRowsStornoBusinessEvent } from '@/lib/bookkeeping/bank-line-business-events'
 import {
+  accountsOpeningBalanceLeavesOut,
   existingOpeningBalanceMessage,
   findExistingOpeningBalance,
+  leavesAccountsOutMessage,
   OPENING_BALANCE_EXISTS_CODE,
+  OPENING_BALANCE_LEAVES_ACCOUNTS_OUT_CODE,
   type ExistingOpeningBalance,
 } from '@/lib/import/opening-balance/existing'
 import { linkOpeningBalance, OpeningBalanceExistsError } from '@/lib/import/opening-balance/existing'
@@ -1003,6 +1006,9 @@ async function commitCategorizeTransaction(
     const attachParams = {
       transaction_id: txId,
       document_id: params.document_id,
+      // Staged with copy: a document another row or verifikat holds by now
+      // stays there, and this row is booked on a copy of it.
+      ...(params.copy != null ? { copy: params.copy } : {}),
       ...(params.mismatch_reason != null ? { mismatch_reason: params.mismatch_reason } : {}),
     }
     const attachInput = transactionsAttachDocument.input.safeParse(attachParams)
@@ -1042,6 +1048,7 @@ async function commitCategorizeTransaction(
       document_id: pin.data?.document_id ?? attachInput.data.document_id,
       previous_document_id: pin.data?.previous_document_id ?? null,
       moved_from_transaction_ids: pin.data?.moved_from_transaction_ids ?? [],
+      ...(pin.data?.copy_of_document_id ? { copy_of_document_id: pin.data.copy_of_document_id } : {}),
     }
   }
 
@@ -5523,6 +5530,23 @@ async function commitCreateVoucher(
       return {
         error: existingOpeningBalanceMessage(existingIb),
         errorCode: OPENING_BALANCE_EXISTS_CODE,
+        status: 409,
+      }
+    }
+
+    // Constraint 4: it is the year's whole IB (#5524). The year is pointed at
+    // it below and opens on its lines alone, so an event on the first day
+    // marked as the IB put every other account at zero.
+    let leftOut: string[]
+    try {
+      leftOut = await accountsOpeningBalanceLeavesOut(supabase, companyId, period.period_start, lines.map((l) => l.account_number))
+    } catch (err) {
+      return readFailureKeepsPending(err, companyId, 'opening_balance_accounts_left_out')
+    }
+    if (leftOut.length > 0) {
+      return {
+        error: leavesAccountsOutMessage(leftOut),
+        errorCode: OPENING_BALANCE_LEAVES_ACCOUNTS_OUT_CODE,
         status: 409,
       }
     }

@@ -721,6 +721,8 @@ describe('POST /salary-runs/:id/unapprove', () => {
       payment_file_generated_at: APPROVED.payment_file_generated_at,
       payslips_already_sent: 2,
     })
+    // Counted by the one rule of what went out (PAYSLIP_SENT_STATUSES), never a failed or skipped one.
+    expect(writesTo(c, 'salary_payslip_deliveries', 'in').map((call) => call.args)).toEqual([['status', ['sent', 'delivered']]])
     expect(body.data.preview.warnings).toHaveLength(2)
     expect(wrote(c)).toBe(false)
     expect(mocks.emit).not.toHaveBeenCalled()

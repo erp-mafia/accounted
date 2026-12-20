@@ -19,6 +19,8 @@ export interface CountRowSpec {
   count: number
   /** What it adds to the headline: 0 for a row whose things another row already counts. */
   things: number
+  /** How many of them a waiting proposal already covers; absent when none. */
+  prepared?: number
   /** dashboard.<labelKey> and, when present, dashboard.<hintKey>. */
   labelKey: string
   hintKey?: string
@@ -56,14 +58,25 @@ export interface CountRowInput {
    * its bank row once. Without them it sums the triage counts.
    */
   toBook?: { bankRows: number; foundPairs: number } | null
+  /**
+   * Bank rows a waiting proposal would already book
+   * (lib/worklist/agent-preparation.ts): the row keeps its number, the one its
+   * list shows, but they are not counted as things to do by hand as well.
+   */
+  preparedBankRows?: number
 }
 
-export function countRowSpecs({ counts, inboxHref, invoiceSetRows, personAttestRows, openQuestions = 0, bookingScreen = false, toBook = null }: CountRowInput): CountRowSpec[] {
+export function countRowSpecs({ counts, inboxHref, invoiceSetRows, personAttestRows, openQuestions = 0, bookingScreen = false, toBook = null, preparedBankRows = 0 }: CountRowInput): CountRowSpec[] {
   const specs: CountRowSpec[] = []
   const add = (count: number, spec: Omit<CountRowSpec, 'count' | 'things'> & { things?: number }) => {
     if (count > 0) specs.push({ ...spec, count, things: spec.things ?? count })
   }
   const n = (category: WorklistCategory) => Math.max(0, counts[category] ?? 0)
+  // Never more than the bank rows the row itself counts.
+  const covered = (total: number, bankRows: number): { things: number; prepared?: number } => {
+    const prepared = Math.min(bankRows, Math.max(0, Math.floor(preparedBankRows)))
+    return prepared > 0 ? { things: total - prepared, prepared } : { things: total }
+  }
 
   add(attestRemainder(n('supplier_invoice_approval'), personAttestRows), {
     key: 'supplier-approval', items: 'attest', earliest: 'due', group: 'attest', href: '/supplier-invoices?tab=registered', labelKey: 'row_supplier_approval', category: 'supplier_invoice_approval',
@@ -72,11 +85,14 @@ export function countRowSpecs({ counts, inboxHref, invoiceSetRows, personAttestR
   if (bookingScreen) {
     const bankRows = toBook ? Math.max(0, toBook.bankRows) : n('book_transaction')
     const documents = Math.max(0, n('inbox_document') - (toBook ? Math.max(0, toBook.foundPairs) : 0))
-    add(bankRows + n('book_skattekonto') + documents, {
+    const total = bankRows + n('book_skattekonto') + documents
+    add(total, {
+      ...covered(total, bankRows),
       key: 'to-book', items: 'to_book', earliest: 'oldest', group: 'book', href: TO_BOOK_PATH, labelKey: 'row_to_book', category: 'book_transaction',
     })
   } else {
     add(n('book_transaction'), {
+      ...covered(n('book_transaction'), n('book_transaction')),
       key: 'book-transactions', items: 'bank_rows', earliest: 'oldest', group: 'book', href: '/transactions?view=inbox', labelKey: 'row_book_transactions', category: 'book_transaction',
     })
   }

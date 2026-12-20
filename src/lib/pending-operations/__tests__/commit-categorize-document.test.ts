@@ -177,6 +177,37 @@ describe('commitPendingOperation: categorize_transaction with document_id', () =
     expect(result).toMatchObject({ code: 'VALIDATION_ERROR' })
   })
 
+  it('checks and pins with copy when it was staged, and names the document it copied', async () => {
+    const COPY = '44444444-4444-4444-8444-444444444444'
+    attach.mockImplementation(async (_ctx: unknown, _tx: unknown, _doc: unknown, options: { dryRun?: boolean }) =>
+      options.dryRun
+        ? { ok: true, dryRun: true, preview: { ...PIN_PREVIEW, copy_of_document_id: DOC } }
+        : { ok: true, data: { ...PINNED, document_id: COPY, copy_of_document_id: DOC } },
+    )
+    const { supabase } = client()
+
+    const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', op({ document_id: DOC, copy: true }))
+
+    expect(attach.mock.calls.map((call) => call[3])).toEqual([
+      expect.objectContaining({ dryRun: true, copy: true }),
+      expect.objectContaining({ dryRun: false, copy: true }),
+    ])
+    expect(result).toMatchObject({
+      status: 'committed',
+      data: { journal_entry_id: 'je-1', attached_document: { document_id: COPY, copy_of_document_id: DOC } },
+    })
+  })
+
+  it('refuses a tampered copy before anything is checked, pinned or booked', async () => {
+    const { supabase } = client()
+
+    const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', op({ document_id: DOC, copy: 'yes' }))
+
+    expect(attach).not.toHaveBeenCalled()
+    expect(categorize).not.toHaveBeenCalled()
+    expect(result).toMatchObject({ code: 'VALIDATION_ERROR' })
+  })
+
   it('keeps a booking without document_id as it was: nothing is pinned', async () => {
     const { supabase } = client()
 

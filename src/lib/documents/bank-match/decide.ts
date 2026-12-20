@@ -88,6 +88,7 @@
  */
 import {
   CONVERTED_AMOUNT_TOLERANCE_PERCENT,
+  NAME_AGREEMENT,
   amountVarianceForMatch,
   calculateMerchantSimilarity,
 } from '@/lib/documents/core-receipt-matcher'
@@ -124,8 +125,8 @@ export interface BankMatchRival {
   amountSek: number | null
 }
 
-/** Name agreement for trolig: substring, token-subset or near-identical names (the receipt matcher's scale). */
-export const NAME_AGREEMENT = 0.8
+/** Name agreement for trolig: substring, token-subset or near-identical names (the receipt matcher's NAME_AGREEMENT). */
+export { NAME_AGREEMENT }
 
 const LEVEL_RANK: Record<BankMatchEvidenceLevel, number> = { exakt: 3, stark: 2, trolig: 1, mojlig: 0 }
 

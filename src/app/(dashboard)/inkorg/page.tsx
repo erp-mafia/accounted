@@ -1,5 +1,7 @@
 import { notFound, redirect } from 'next/navigation'
+import { isDecisionInboxEnabled } from '@/lib/env/att-gora-list-switch'
 import { LEGACY_INBOX_HREF } from '@/lib/inkorg/flag'
+import { decisionInboxHrefFromInkorg } from '@/lib/worklist/decision-inbox-address'
 import { companyInboxReads, whyNotNewInbox } from '@/lib/inkorg/inbox-page'
 import { readInkorgFocusCompany } from '@/lib/inkorg/focus-company'
 import { loadCompanyCapabilities } from '@/lib/modules/capabilities'
@@ -24,8 +26,12 @@ import { getDashboardAuthContext, getDashboardCompanyId, getDashboardSettings, r
  * every package on, as the start gate does. The company's cards and other
  * accounts no bank row comes in for (lib/inkorg/payment-accounts.ts) are read
  * beside the form, once; a failed read offers none of them.
+ *
+ * Where the decision inbox is on, Inkorg under Att göra is the company's one
+ * inbox and opens documents as this page does: the address leads there, to
+ * the row, tab or way in it named (decisionInboxHrefFromInkorg).
  */
-export default async function InkorgRoute() {
+export default async function InkorgRoute({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   // An invoicer goes to the invoices before the capability reads below.
   const [{ supabase, user }, companyId] = await Promise.all([getDashboardAuthContext(), getDashboardCompanyId(), redirectInvoicerOffPage()])
   if (!user) redirect('/login')
@@ -41,6 +47,7 @@ export default async function InkorgRoute() {
   ])
   if (why === 'no_extension') notFound()
   if (why !== null || !companyId) redirect(LEGACY_INBOX_HREF)
+  if (isDecisionInboxEnabled(companyId)) redirect(decisionInboxHrefFromInkorg(await searchParams))
 
   const settings = await getDashboardSettings()
   const { startable, ownerAccount, paymentAccounts } = await readInkorgFocusCompany(supabase, companyId, settings.data, capabilities)
