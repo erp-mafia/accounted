@@ -422,11 +422,13 @@ async function postStep(
   claim: { step: 'decision'; total: number; source: DividendSourceAccount } | { step: 'payout'; paidOn: string },
   entry: { entryDate: string; description: string; lines: CapitalLine[] },
 ): Promise<{ id: string } | null> {
-  const undo = async (draftId: string | null, named: boolean) => {
+  /** Takes the claim back; false only when it is sure that no row stood as asked. */
+  const undo = async (draftId: string | null, named: boolean): Promise<boolean> => {
     const cancelled = draftId === null ? null : await cancelDraft(ctx, draftId)
-    const back = await takeStepBack(ctx, dividendId, claim.step, named ? draftId : null)
+    const back = await takeStepBack(ctx, dividendId, claim.step, named ? draftId : null).select('id')
     const error = cancelled?.error ?? back.error
     if (error) ctx.log.error('[bolaget] dividend claim not released', new Error(error.message), { companyId: ctx.companyId, dividendId })
+    return back.error !== null || claimed(back)
   }
   let draft: { id: string }
   try {
@@ -462,9 +464,9 @@ async function postStep(
         .is('payout_entry_id', null)
         .select('id'))
   if (named.error) {
-    // The name may be written all the same: taken back by the name first, then as a claim without one.
-    await undo(draft.id, true)
-    await undo(null, false)
+    // The name may be written all the same: taken back by the name first. Only when the row did not have it is the
+    // claim still one without a name; taken back already, a claim without a name is somebody else's.
+    if (!(await undo(draft.id, true))) await undo(null, false)
     throw new Error(`dividends update failed: ${named.error.message}`)
   }
   if (!claimed(named)) {

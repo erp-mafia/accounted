@@ -725,7 +725,8 @@ export function CapitalEvents() {
                             {t('book_action')}
                           </Button>
                         )}
-                        <Button variant="row" onClick={() => void cancelDividend(d.dividend_id)}>
+                        {/* One whose booking is unfinished may have been booked since the page was read: previewed like a booked one. */}
+                        <Button variant="row" onClick={() => void (d.status === 'decided' ? cancelDividend(d.dividend_id) : openCancel(d))}>
                           {t('cancel_action')}
                         </Button>
                       </span>
@@ -1174,7 +1175,7 @@ export function CapitalEvents() {
                   ))}
                 </ul>
               ) : (
-                <p>{t('cancel_ledger_record')}</p>
+                <p>{t(cancelling.dividend.origin === 'ledger' ? 'cancel_ledger_record' : 'cancel_nothing_booked')}</p>
               )}
               <p className="text-muted-foreground">{t('cancel_leaves_ku31')}</p>
             </div>

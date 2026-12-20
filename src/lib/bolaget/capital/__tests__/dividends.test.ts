@@ -337,6 +337,24 @@ describe('bookDividend', () => {
     expect(mock.payloads('journal_entries', 'update')).toEqual([{ status: 'cancelled' }])
   })
 
+  it('an error to the naming takes its own claim back once, never one made since', async () => {
+    let named = false
+    for (const [written, releases] of [[true, 1], [false, 2]] as const) {
+      named = written
+      const from = mock.payloads('dividends', 'update').length
+      mock.setTable('dividends', (chain) => {
+        const update = chain.find((c) => c.method === 'update')
+        if (!update) return { data: decidedRow() }
+        if (!('status' in (update.args[0] as object))) return { data: null, error: { message: 'fetch failed' } }
+        // Named: the release by the name finds the row. Not named: only the one for a claim without a name does.
+        return { data: chain.some((c) => c.method === 'is') !== named ? [{ id: DIVIDEND }] : [] }
+      })
+      await expect(bookDividend(ctx, { dividend_id: DIVIDEND }, { dryRun: false })).rejects.toThrow('fetch failed')
+      expect(mock.payloads('dividends', 'update').slice(from)).toEqual([{ decision_entry_id: 'je-1' }, ...Array(releases).fill({ status: 'decided', decision_entry_id: null })])
+    }
+    expect(postingPort.commitJournalEntry).not.toHaveBeenCalled()
+  })
+
   describe('a booking that stopped before its verifikat was posted', () => {
     const claimedRow = (over: Record<string, unknown> = {}) => decidedRow({ status: 'booked', source_account: '2098', ...over })
     beforeEach(() => {
