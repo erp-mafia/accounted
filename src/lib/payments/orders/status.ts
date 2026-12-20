@@ -180,6 +180,22 @@ export const UNANSWERED_SIGNING_MINUTES = 60
 export const SCHEDULED_PAYMENT_READ_EVERY_MS = 6 * 60 * 60_000
 export const SCHEDULED_PAYMENT_AHEAD_DAYS = 1
 
+/** An executed order is swept for its debit this long after the bank executed it. */
+export const EXECUTED_ORDER_SWEEP_DAYS = 14
+/**
+ * A payment the bank does not answer about is not asked about at all once the
+ * bank has not answered for this many days and its execution date is this many days past:
+ * a bank that was only down for a while is asked again when it is back. By
+ * then the bank has paid it or never will, and its answer
+ * would change nothing the poll can do: a debit in the bank feed still
+ * settles one that was paid (ingest and the debit sweeps, which read no bank),
+ * and the order keeps its status. Betalningar keeps saying since when the
+ * bank has not answered (bankSilentSince), for a person to resolve, which the
+ * same days allow (resolvePaymentOrder). Two weeks,
+ * as long as an executed order is swept for its debit (EXECUTED_ORDER_SWEEP_DAYS).
+ */
+export const UNANSWERED_READ_STOP_DAYS = EXECUTED_ORDER_SWEEP_DAYS
+
 /**
  * The order's payment waits at the bank unsigned in a signing nobody is in
  * ('created'): its BankID never started (the bank refused the start), or it

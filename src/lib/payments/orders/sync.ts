@@ -84,8 +84,10 @@ import { paymentAccountContext } from './debtor'
 import { cancelForClosedInvoice, endFailedSigning, unpayableOrders } from './release'
 import {
   BANK_HELD_PAYMENT_ORDER_STATUSES,
+  EXECUTED_ORDER_SWEEP_DAYS,
   SCHEDULED_PAYMENT_AHEAD_DAYS,
   SCHEDULED_PAYMENT_READ_EVERY_MS,
+  UNANSWERED_READ_STOP_DAYS,
   UNANSWERED_SIGNING_MINUTES,
   type PaymentOrderStatus,
 } from './status'
@@ -119,8 +121,6 @@ export const UNANSWERED_READS_PER_BANK = 1
 export const SIGNING_PASS_RESERVE_MS = 90_000
 /** A planned payment someone asked the bank to cancel this recently is read on every run (cancelAskedRecently). */
 export const CANCEL_FOLLOW_DAYS = 7
-/** An executed order is swept for its debit this long after the bank executed it. */
-export const EXECUTED_ORDER_SWEEP_DAYS = 14
 /** How often the status cron runs: every 15 minutes (vercel.json, docker/crontab.self-hosted). */
 export const STATUS_RUN_EVERY_MS = 15 * 60_000
 /**
@@ -132,18 +132,6 @@ export const STATUS_RUN_EVERY_MS = 15 * 60_000
  * payment whose one read a run left for the next is not slowed down.
  */
 export const UNANSWERED_READ_BACKOFF_MS = 2 * SCHEDULED_PAYMENT_READ_EVERY_MS
-/**
- * Such a payment is not asked about at all once the bank has not answered
- * about it for this many days and its execution date is this many days past:
- * a bank that was only down for a while is asked again when it is back. By
- * then the bank has paid it or never will, and its answer
- * would change nothing the poll can do: a debit in the bank feed still
- * settles one that was paid (ingest and the debit sweeps, which read no bank),
- * and the order keeps its status. Betalningar keeps saying since when the
- * bank has not answered (bankSilentSince), for a person to resolve. Two weeks,
- * as long as an executed order is swept for its debit (EXECUTED_ORDER_SWEEP_DAYS).
- */
-export const UNANSWERED_READ_STOP_DAYS = EXECUTED_ORDER_SWEEP_DAYS
 /**
  * The debit read is bounded by booking date; the matcher then applies the
  * exact window to the booking date or the value date, which may lie a few
