@@ -3,11 +3,13 @@ import { z } from 'zod'
 import type { RouteContext } from '@/lib/api/with-route-context'
 import { withRouteContext } from '@/lib/api/with-route-context'
 import { validateBody } from '@/lib/api/validate'
-import { batchParamsSchema, COLLECTIONS_BATCH_TYPE, remainingBatchItems } from '@/lib/collections/batch'
+import { COLLECTIONS_BATCH_TYPE, remainingBatchItems } from '@/lib/collections/batch'
 import { loadBatchRemovals } from '@/lib/collections/batch-removals'
+import { batchParamsSchema } from '@/lib/collections/batch-schema'
 import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import { dailyBatchTypeOf, type DailyBatchType } from '@/lib/pending-operations/daily-batches'
-import { REMINDER_BATCH_ITEM_KIND, REMINDER_BATCH_TYPE, reminderBatchParamsSchema, remainingReminderItems } from '@/lib/reminders/batch'
+import { REMINDER_BATCH_ITEM_KIND, REMINDER_BATCH_TYPE, remainingReminderItems } from '@/lib/reminders/batch'
+import { reminderBatchParamsSchema } from '@/lib/reminders/batch-schema'
 
 const ParamsSchema = z.object({ id: z.uuid() })
 

@@ -9,7 +9,6 @@ import { roundOre } from '@/lib/money'
 import { createServiceClient } from '@/lib/supabase/server'
 import { loadCollectionsGateFacts } from './availability'
 import {
-  batchParamsSchema,
   batchSkipReason,
   remainingBatchItems,
   type BatchCommitResult,
@@ -18,6 +17,7 @@ import {
   type BatchSkip,
 } from './batch'
 import { loadBatchRemovals } from './batch-removals'
+import { batchParamsSchema } from './batch-schema'
 import { loadOpenCaseForInvoice } from './case'
 import { handOverInvoice, loadLedgerRemaining, runCaseAction, type CaseActionOutcome } from './case-actions'
 import { collectionsErrorMessage, isCollectionsError } from './errors'
