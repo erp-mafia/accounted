@@ -92,7 +92,7 @@ describe('Inkorg: remove several, copy and wiring', () => {
   // by item: the sentences are rendered here as the confirm renders them, from the rows a list holds.
   it('the confirm says how many, and what removalCanBePutBack allows: put back, cannot be undone, or how many of each, as the single removal does', () => {
     expect(sv.inkorg.bulk_drop_confirm_title).toContain('{count')
-    expect(sv.inkorg.bulk_drop_confirm_title).toContain('ur Inkommande?')
+    expect(sv.inkorg.bulk_drop_confirm_title).toContain('ur Inkorgen?')
 
     type Row = Parameters<typeof removalCanBePutBack>[0]
     // Two that carry their file, and two whose removal keeps nothing to put back: no file, and a bank row has it.
@@ -115,32 +115,32 @@ describe('Inkorg: remove several, copy and wiring', () => {
       translator(locale)(removalCanBePutBack(item) ? 'drop_confirm_body_put_back' : 'drop_confirm_body')
 
     // None of the picked can come back: the sentence the confirm always had.
-    expect(bulk('sv', lost)).toBe('Dokumenten sparas i arkivet men försvinner ur Inkommande. Det går inte att ångra.')
-    expect(bulk('en', lost)).toBe('The documents stay in the archive but leave Incoming. This cannot be undone.')
-    expect(bulk('sv', [lost[0]])).toBe('Dokumentet sparas i arkivet men försvinner ur Inkommande. Det går inte att ångra.')
+    expect(bulk('sv', lost)).toBe('Dokumenten sparas i arkivet men försvinner ur Inkorgen. Det går inte att ångra.')
+    expect(bulk('en', lost)).toBe('The documents stay in the archive but leave the Inbox. This cannot be undone.')
+    expect(bulk('sv', [lost[0]])).toBe('Dokumentet sparas i arkivet men försvinner ur Inkorgen. Det går inte att ångra.')
 
     // Every one can: Senast borttagna, and no word of "cannot be undone".
-    expect(bulk('sv', kept)).toBe('Dokumenten sparas i arkivet men försvinner ur Inkommande. Du kan lägga tillbaka dem från Senast borttagna.')
-    expect(bulk('en', kept)).toBe('The documents stay in the archive but leave Incoming. You can put them back from Recently removed.')
-    expect(bulk('sv', [kept[0]])).toBe('Dokumentet sparas i arkivet men försvinner ur Inkommande. Du kan lägga tillbaka det från Senast borttagna.')
+    expect(bulk('sv', kept)).toBe('Dokumenten sparas i arkivet men försvinner ur Inkorgen. Du kan lägga tillbaka dem från Senast borttagna.')
+    expect(bulk('en', kept)).toBe('The documents stay in the archive but leave the Inbox. You can put them back from Recently removed.')
+    expect(bulk('sv', [kept[0]])).toBe('Dokumentet sparas i arkivet men försvinner ur Inkorgen. Du kan lägga tillbaka det från Senast borttagna.')
 
     // A mix says how many of each, and promises nothing for all of them.
     expect(bulk('sv', [...kept, ...lost])).toBe(
-      'Dokumenten försvinner ur Inkommande. 2 kan du lägga tillbaka från Senast borttagna; 2 går inte att ångra.',
+      'Dokumenten försvinner ur Inkorgen. 2 kan du lägga tillbaka från Senast borttagna; 2 går inte att ångra.',
     )
     expect(bulk('sv', [...kept, lost[0]])).toBe(
-      'Dokumenten försvinner ur Inkommande. 2 kan du lägga tillbaka från Senast borttagna; 1 går inte att ångra.',
+      'Dokumenten försvinner ur Inkorgen. 2 kan du lägga tillbaka från Senast borttagna; 1 går inte att ångra.',
     )
     expect(bulk('en', [kept[0], ...lost])).toBe(
-      'The documents leave Incoming. You can put 1 of them back from Recently removed; 2 cannot be undone.',
+      'The documents leave the Inbox. You can put 1 of them back from Recently removed; 2 cannot be undone.',
     )
 
     // The single removal picks between the same two sentences by the same answer.
-    expect(single('sv', kept[0])).toBe('Dokumentet sparas i arkivet men försvinner ur Inkommande. Du kan lägga tillbaka det från Senast borttagna.')
-    expect(single('sv', lost[0])).toBe('Dokumentet sparas i arkivet men försvinner ur Inkommande. Det går inte att ångra.')
+    expect(single('sv', kept[0])).toBe('Dokumentet sparas i arkivet men försvinner ur Inkorgen. Du kan lägga tillbaka det från Senast borttagna.')
+    expect(single('sv', lost[0])).toBe('Dokumentet sparas i arkivet men försvinner ur Inkorgen. Det går inte att ångra.')
     expect(single('sv', lost[1])).toBe(single('sv', lost[0]))
-    expect(single('en', kept[0])).toBe('The document stays in the archive but leaves Incoming. You can put it back from Recently removed.')
-    expect(single('en', lost[0])).toBe('The document stays in the archive but leaves Incoming. This cannot be undone.')
+    expect(single('en', kept[0])).toBe('The document stays in the archive but leaves the Inbox. You can put it back from Recently removed.')
+    expect(single('en', lost[0])).toBe('The document stays in the archive but leaves the Inbox. This cannot be undone.')
   })
 
   // A removal is put back only when the item kept a copy and nothing has its document

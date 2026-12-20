@@ -1213,7 +1213,7 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   // putting an item it took out back in Inkommande (Ångra on a link, Lägg i
   // Inkommande on a task), and Klar on a task. No machine door makes or
   // undoes either yet.
-  'POST /api/inkorg/items/:id/return': gap('P3', 'put back in Inkommande what the inflow sorter linked to a supplier invoice or made a task'),
+  'POST /api/inkorg/items/:id/return': gap('P3', 'put back in Inkorg what the inflow sorter linked to a supplier invoice or made a task'),
   'POST /api/inkorg/items/:id/handled': gap('P3', 'mark a letter the inflow sorter made a task as handled, or undo it'),
   // The company's own supplier portals: where a supplier keeps its invoices
   // behind a login. Kvittojakten's worklist reads them (portal, next_step);

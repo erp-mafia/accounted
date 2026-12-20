@@ -20,16 +20,16 @@ describe('staged delete_inbox_item names the item (crm#1411)', () => {
     })
 
     expect(plan.pendingType).toBe('delete_inbox_item')
-    expect(plan.title.text).toBe('Ta bort post ur Inkommande: Synthetic Hosting Inc., synthetic-invoice-42.pdf')
+    expect(plan.title.text).toBe('Ta bort post ur Inkorgen: Synthetic Hosting Inc., synthetic-invoice-42.pdf')
     // The approval card reads the preview as the dry run gave it: no would_delete next to a document id.
     expect(plan.preview).not.toHaveProperty('would_delete')
     expect(plan.preview).toMatchObject({ inbox_item_deleted: true, document_kept: true })
   })
 
   it.each([
-    [{ email_subject: 'Ditt kvitto' }, 'Ta bort post ur Inkommande: Ditt kvitto'],
-    [{ supplier_name: '  ', file_name: null, email_subject: null }, 'Ta bort post ur Inkommande'],
-    [{}, 'Ta bort post ur Inkommande'],
+    [{ email_subject: 'Ditt kvitto' }, 'Ta bort post ur Inkorgen: Ditt kvitto'],
+    [{ supplier_name: '  ', file_name: null, email_subject: null }, 'Ta bort post ur Inkorgen'],
+    [{}, 'Ta bort post ur Inkorgen'],
   ])('falls back to the e-mail subject, then to the bare title (%j)', (preview, title) => {
     expect(deleteInboxItemTitle(preview).text).toBe(title)
   })

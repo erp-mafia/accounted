@@ -224,7 +224,7 @@ export default function PrivacyPolicyPage() {
           och meddelanden som brevlådan själv skickat, öppnas inte. Bara de meddelanden som valts ut
           hämtas i sin helhet, med text och bilagor. De hämtas via vår kopplingstjänst, som raderar
           sin kopia när vi har tagit emot den, och annars efter ungefär ett dygn. Det hämtade meddelandet
-          läggs i din dokumentinkorg (Inkommande) som det kom, med avsändare, mottagare, ämne, datum,
+          läggs i din dokumentinkorg (Inkorg) som det kom, med avsändare, mottagare, ämne, datum,
           text och bilagor. Bilagorna, och texten när den själv är kvittot, blir underlag och läses
           av AI-modellen inom EU (se punkt 9) för att läsa ut till exempel säljare, belopp och datum.
         </p>
