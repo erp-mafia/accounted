@@ -147,7 +147,11 @@ async function shareCapitalVoucher(ctx: OperationContext, service: SupabaseClien
       account: credit,
       side: 'credit',
       isLike: (v) => v.description === VOUCHER_TEXT && roundOre(v.amount) === amount,
-      named: async () => new Set(draftId ? [draftId] : []),
+      // The name as it stands now: another run may have named and posted its voucher since this one read it.
+      named: async () => {
+        const now = (await getFormation(service, formation.user_id, formation.id))?.setup_state?.voucher
+        return new Set([draftId, now].filter((id): id is string => typeof id === 'string'))
+      },
     })
     if (left.length > 0) throw codedRefusal('CAPITAL_VOUCHER_UNLINKED', `The share capital seems to be booked already, in ${left.join(', ')}, with no link to this formation.`)
     const withVoucher = (voucher: string | null) => {
