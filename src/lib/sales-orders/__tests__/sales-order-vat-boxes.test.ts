@@ -16,6 +16,7 @@ import type { Customer, Invoice, SalesOrder } from '@/types'
 import { convertToSalesOrder } from '../convert-to-sales-order'
 import { createInvoiceFromSalesOrder } from '../create-invoice-from-order'
 import { loadOrderConfirmation } from '../order-confirmation'
+import { sellsGoodsAbroad } from '../vat-statement'
 import { updateSalesOrder, type UpdateSalesOrderInput } from '../write'
 import { IDS, makeSalesOrder } from './fixtures'
 
@@ -93,6 +94,15 @@ async function toOrder(source: Awaited<ReturnType<typeof sourceDocument>>, custo
     status: 'confirmed',
     customer,
     items: lines.map((line, i) => ({ ...line, id: [IDS.item1, IDS.item2][i], delivered_qty: 0 })),
+  }
+}
+
+/** The document as the order's read embeds it. */
+function sourceVat(source: Awaited<ReturnType<typeof sourceDocument>>): SalesOrder['source_vat'] {
+  return {
+    customer_id: source.customer_id,
+    vat_treatment_override: source.vat_treatment_override,
+    delivery_country: source.delivery_country,
   }
 }
 
@@ -205,11 +215,7 @@ describe('an order made before the statement was recorded', () => {
     return {
       ...(await toOrder(source, customer)),
       vat_statement: null,
-      source_vat: {
-        customer_id: customer.id,
-        vat_treatment_override: source.vat_treatment_override,
-        delivery_country: source.delivery_country,
-      },
+      source_vat: sourceVat(source),
     }
   }
 
@@ -231,6 +237,17 @@ describe('an order made before the statement was recorded', () => {
 
     const answered = await edited(order, other, { delivery_country: null })
     expect(booked(await toInvoice(answered.order as SalesOrder, other))).toEqual([['3308', 'ruta39', 10000]])
+  })
+
+  it('keeps working when a construction order had already moved to another buyer', async () => {
+    const buyer = { ...swedish, id: IDS.otherCustomer }
+    const order = {
+      ...(await before(swedish, { vat_treatment: 'reverse_charge_domestic' })),
+      customer_id: buyer.id,
+      customer: buyer,
+    }
+    expect((await edited(order, buyer, { notes: 'Etapp 2' })).refusal).toBeUndefined()
+    expect(booked(await toInvoice(order, buyer))).toEqual([['3004', 'ruta42', 10000]])
   })
 
   it('follows the customer when it was made without a document', async () => {
@@ -268,6 +285,18 @@ describe('an order for goods sold abroad that gets another customer', () => {
     const items = (order.items ?? []).map((item) => ({ ...item, vat_rate: 25 }))
     const { refusal } = await edited({ ...order, items }, american, {})
     expect(refusal).toMatchObject({ code: 'INVOICE_CREATE_VAT_RULE_VIOLATION' })
+  })
+
+  it('asks again for the next customer, the first one included, after an answer that no country applies', async () => {
+    const source = await sourceDocument('quote', american, { delivery_country: 'US' })
+    const order = { ...(await toOrder(source, american)), source_vat: sourceVat(source) }
+    const moved = (await edited(order, other, { delivery_country: null })).order as SalesOrder
+    expect(sellsGoodsAbroad(moved)).toBe(true)
+
+    const back = await edited(moved, american, {})
+    expect(back.refusal).toMatchObject({ code: 'SALES_ORDER_GOODS_DESTINATION_REQUIRED' })
+    const answered = (await edited(moved, american, { delivery_country: 'US' })).order as SalesOrder
+    expect(booked(await toInvoice(answered, american))).toEqual([['3105', 'ruta36', 10000]])
   })
 
   it('keeps the statement through an edit that does not mention it', async () => {

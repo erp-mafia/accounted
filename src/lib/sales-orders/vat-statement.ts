@@ -45,9 +45,13 @@ function recordedVat(order: SalesOrderVatFacts): { customer_id: string; vat_stat
   }
 }
 
-/** Whether the order is for goods sold abroad, so the form asks where they go. */
+/**
+ * Whether the order is for goods sold abroad, by its own statement or its
+ * document's, so the form asks where they go. An order answered with "the
+ * card decides" still is: that answer was for one customer and can be changed.
+ */
 export function sellsGoodsAbroad(order: SalesOrderVatFacts): boolean {
-  return Boolean(recordedVat(order).vat_statement?.delivery_country)
+  return Boolean(recordedVat(order).vat_statement?.delivery_country || order.source_vat?.delivery_country)
 }
 
 /**
@@ -61,10 +65,16 @@ export function salesOrderVat(
 ): SalesOrderVat {
   const recorded = recordedVat(order)
   const stated = recorded.vat_statement
+  const otherCustomer = customerId !== recorded.customer_id
   const ownedElsewhere = stated !== null && !carriesOwnVat(stated)
-  if (ownedElsewhere && customerId !== recorded.customer_id) return { kind: 'customer_bound' }
+  if (ownedElsewhere && otherCustomer) {
+    // An order moved to another buyer before the statement was recorded left
+    // it behind then: its lines were checked against that buyer's card.
+    return order.customer_id === recorded.customer_id ? { kind: 'customer_bound' } : { kind: 'customer' }
+  }
   if (choice?.customer_id === customerId) return answeredGoodsDestination(choice)
   if (ownedElsewhere) return { kind: 'stated', pair: stated }
+  if (otherCustomer && sellsGoodsAbroad(order)) return { kind: 'choose' }
   return carriedInvoiceVat(recorded, customerId, null)
 }
 
