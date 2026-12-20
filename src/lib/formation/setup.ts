@@ -200,7 +200,8 @@ async function shareCapitalVoucher(ctx: OperationContext, service: SupabaseClien
       },
       // Only while the state names what this run read: another run's draft is never replaced.
       name: (id) => {
-        const write = formations().update({ setup_state: withVoucher(id) }).eq('id', formation.id).eq('user_id', formation.user_id)
+        // And only while the formation is this run's company: another setup may have made one of its own meanwhile.
+        const write = formations().update({ setup_state: withVoucher(id) }).eq('id', formation.id).eq('user_id', formation.user_id).eq('company_id', ctx.companyId)
         return (draftId ? write.eq('setup_state->>voucher', draftId) : write.is('setup_state->>voucher', null)).select('id')
       },
       // Only a draft cancelled for good gives its name up: one posted after all keeps it.
