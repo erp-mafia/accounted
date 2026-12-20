@@ -80,6 +80,7 @@ function yearsOf(files: FileEntry[]): string[] {
 export function SieStep({ ctx }: { ctx: BooksCtx }) {
   const t = useTranslations('books')
   const tNotice = useTranslations('import_notices')
+  const tExport = useTranslations('import.sie_upload')
   const locale = useLocale() === 'en' ? 'en' : 'sv'
   const { state, dispatch, flags, loadFindings } = ctx
   const { settings } = useCompanySettings()
@@ -511,6 +512,9 @@ export function SieStep({ ctx }: { ctx: BooksCtx }) {
         ) : (
           <p className="jny-qsub">{sieFirst ? t('sie_sub_first', { provider: provName ?? '' }) : t('sie_sub')}</p>
         )}
+        {/* Where the file is in the old system, as the import page says it. */}
+        {showDrop && state.provider === 'visma' ? <p className="jny-qsub">{tExport('help_visma')}</p> : null}
+        {showDrop && state.provider === 'bokio' ? <p className="jny-qsub">{tExport('help_bokio')}</p> : null}
       </div>
 
       {showDrop ? (

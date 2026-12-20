@@ -110,6 +110,27 @@ describe('POST /api/onboarding/books/exit', () => {
     expect(patch).toEqual({ initial_setup_completed_at: expect.any(String) })
   })
 
+  it('records the last answer when the one stored earlier in the act was changed', async () => {
+    enqueue({ data: { initial_setup_path: 'fresh', initial_setup_completed_at: null } })
+    enqueue({ data: { company_id: 'company-1' } })
+    const response = await POST(
+      createMockRequest('/api/onboarding/books/exit', { method: 'POST', body: { outcome: 'skipped', path: 'migration' } }),
+      CTX,
+    )
+    expect(response.status).toBe(200)
+    expect(findCall('company_settings', 'update')?.[0]).toEqual({ initial_setup_path: 'migration' })
+  })
+
+  it('leaves the answer of a finished setup alone', async () => {
+    enqueue({ data: { initial_setup_path: 'fresh', initial_setup_completed_at: '2026-09-01T00:00:00.000Z' } })
+    const response = await POST(
+      createMockRequest('/api/onboarding/books/exit', { method: 'POST', body: { outcome: 'done', path: 'migration' } }),
+      CTX,
+    )
+    expect(response.status).toBe(200)
+    expect(findCall('company_settings', 'update')).toBeUndefined()
+  })
+
   it('lets a member leave the act and says the outcome was not recorded', async () => {
     companyRoleMock.mockResolvedValue({ ok: true, role: 'member', companyId: 'company-1' })
     enqueue({ data: { initial_setup_path: null, initial_setup_completed_at: null } })
