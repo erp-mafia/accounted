@@ -352,7 +352,7 @@ export const dividendsBook = defineOperation({
       'DIVIDEND_EXCEEDS_FREE_EQUITY: lower the dividend; the stämma must decide again.',
       'DIVIDEND_STATUS_INVALID with origin ledger: the dividend is in the ledger already and its record was saved by half; cancel it and record who received it again.',
       'DIVIDEND_STEP_PERIOD_LOCKED: an earlier call stopped halfway and the fiscal year was locked since; the user unlocks it first.',
-      'DIVIDEND_STEP_IN_PROGRESS: an earlier call claimed this step and posted nothing yet; wait 15 minutes and call again, which books it once.',
+      'DIVIDEND_STEP_IN_PROGRESS: an earlier call claimed this step and posted nothing yet; wait 15 minutes and call again with a new Idempotency-Key, which books it once.',
       'DIVIDEND_VOUCHER_UNLINKED: a posted verifikat no dividend names seems to be this decision; reverse it first, or leave the dividend as it is.',
       'CAPITAL_EQUITY_UNCHECKED: no balance sheet before the decision is in the books; enter the earlier year or its opening balances first.',
       'DIVIDEND_FOREIGN_HOLDER: a recipient is resident abroad (a foreign address or a foreign id in the aktiebok); kupongskatt is not handled, so the dividend is not booked in Accounted.',
@@ -596,6 +596,9 @@ export const shareholderContributionsCreate = defineOperation({
       'CONTRIBUTION_REPAYMENT_EXCEEDS: more than what is left of the tillskott.',
       'CONTRIBUTION_REPAYMENT_DECISION_MISSING: a repayment needs the stämma (decided_by arsstamma or extra_stamma) and its decided_on.',
       'CONTRIBUTION_REPAYMENT_EXCEEDS_FREE_EQUITY: the fritt eget kapital on the decision day does not cover it.',
+      'CONTRIBUTION_ALREADY_BOOKED: the same shareholder, day and amount is booked already, most often by this request when its answer was lost. Only for another payment: send the ids a dry run gives in same_booked_contribution_ids as besides_contribution_ids, with a new Idempotency-Key.',
+      'CAPITAL_STEP_IN_PROGRESS: an earlier try may still be under way. Wait 15 minutes; one that posted nothing is then taken back by the next try, sent with a new Idempotency-Key.',
+      'CAPITAL_VOUCHER_UNLINKED: a posted verifikat that no contribution names looks like this one. Check it and reverse it before booking again, with a new Idempotency-Key.',
     ],
     example: { request: { party_id: '9c1e…', promised_on: '2026-03-01', amount: 50000, conditional: true }, response: { data: { shareholder_contribution_id: '2f4a…', kind: 'contribution', party_id: '9c1e…', amount: 50000, journal_entry_id: '7a2b…' }, meta: META } },
   },
@@ -615,6 +618,7 @@ export const shareholderContributionsCreate = defineOperation({
       decision_id: UUID.nullish(),
       document_id: UUID.nullish().describe('The tillskott agreement in the archive.'),
       counter_account: ContributionCounterAccount.nullish(),
+      besides_contribution_ids: z.array(UUID).nullish().describe('Only when the same shareholder, day and amount is booked already and this is another payment: the ids of those (same_booked_contribution_ids in the dry run).'),
       note: NOTE.nullish(),
     })
     .strict(),
@@ -625,7 +629,7 @@ export const shareholderContributionsCreate = defineOperation({
     amount: z.number(),
     journal_entry_id: z.string(),
   }),
-  errorCodes: [...GATE_CODES, 'CONTRIBUTION_NOT_FOUND', 'CONTRIBUTION_NOT_CONDITIONAL', 'CONTRIBUTION_REPAYMENT_EXCEEDS', 'CONTRIBUTION_REPAYMENT_DECISION_MISSING', 'CONTRIBUTION_REPAYMENT_EXCEEDS_FREE_EQUITY', 'CAPITAL_EQUITY_UNCHECKED', 'BOLAGET_DATES_INVALID', 'BOLAGET_PARTY_NOT_FOUND', 'BOLAGET_PARTY_INVALID', 'BOLAGET_PERSONNUMMER_IN_APP_ONLY', 'CAPITAL_NO_OPEN_PERIOD'],
+  errorCodes: [...GATE_CODES, 'CONTRIBUTION_NOT_FOUND', 'CONTRIBUTION_NOT_CONDITIONAL', 'CONTRIBUTION_REPAYMENT_EXCEEDS', 'CONTRIBUTION_REPAYMENT_DECISION_MISSING', 'CONTRIBUTION_REPAYMENT_EXCEEDS_FREE_EQUITY', 'CONTRIBUTION_ALREADY_BOOKED', 'CAPITAL_STEP_IN_PROGRESS', 'CAPITAL_STEP_PERIOD_LOCKED', 'CAPITAL_VOUCHER_UNLINKED', 'CAPITAL_EQUITY_UNCHECKED', 'BOLAGET_DATES_INVALID', 'BOLAGET_PARTY_NOT_FOUND', 'BOLAGET_PARTY_INVALID', 'BOLAGET_PERSONNUMMER_IN_APP_ONLY', 'CAPITAL_NO_OPEN_PERIOD'],
   http: { method: 'POST', path: '/api/v1/companies/:companyId/shareholder-contributions' },
   mcp: {
     name: 'gnubok_create_shareholder_contribution',
@@ -633,7 +637,10 @@ export const shareholderContributionsCreate = defineOperation({
     description: 'Stage an aktieägartillskott (villkorat or ovillkorat): booked D bank / K 2093 (K2 15.5); or the repayment of a villkorat one, D 2093 / K bank, on a stämma decision within fritt eget kapital.',
     visibility: 'search',
     keywords: ['aktieägartillskott', 'villkorat aktieägartillskott', 'ovillkorat aktieägartillskott', 'kapitaltillskott', 'återbetalning tillskott'],
-    stage: { pendingType: 'create_shareholder_contribution', title: (input) => (input.kind === 'repayment' ? stagedTitle('create_shareholder_contribution_repayment')`Återbetalning av aktieägartillskott` : stagedTitle('create_shareholder_contribution')`Aktieägartillskott`) },
+    stage: { pendingType: 'create_shareholder_contribution', title: (input) => (input.kind === 'repayment' ? stagedTitle('create_shareholder_contribution_repayment')`Återbetalning av aktieägartillskott` : stagedTitle('create_shareholder_contribution')`Aktieägartillskott`),
+      // The approver saw which ones are booked already: the approval books this one besides those, and no other.
+      pinParams: (input, preview) => ({ ...input, besides_contribution_ids: preview.same_booked_contribution_ids ?? null }),
+    },
   },
   run: (ctx, input, { dryRun }) =>
     gated(ctx, () =>
@@ -739,7 +746,7 @@ export const capitalChangesBook = defineOperation({
       'step payment (nyemission only): D bank / K 2082 Ej registrerat aktiekapital, 2087 Bunden överkursfond (the part the decision put there) and 2097 Fri överkursfond. step registration on the Bolagsverket registration day: nyemission D 2082 / K 2081 (13:29; payment must be booked first, 13:28), fondemission D the fund / K 2081 (12:10), minskning D 2081 / K 2091 or 2890 (20:20). Dry-runnable.',
     useWhen: 'The subscription money came in, or Bolagsverket registered the change.',
     doNotUseFor: 'Recording the decision (POST /capital-changes).',
-    pitfalls: ['CAPITAL_CHANGE_NOT_PAID: book the payment before the registration.', 'CAPITAL_REPAYMENT_NOT_REPORTED (warning) on the registration of a minskning för återbetalning: KU31 or KU32 and the K10 lines for it are not made by Accounted yet.'],
+    pitfalls: ['CAPITAL_CHANGE_NOT_PAID: book the payment before the registration.', 'CAPITAL_STEP_IN_PROGRESS: an earlier try may still be under way. Wait 15 minutes; one that posted nothing is then taken back by the next try, sent with a new Idempotency-Key.', 'CAPITAL_VOUCHER_UNLINKED: a posted verifikat that no change names looks like this step. Check it and reverse it before booking again, with a new Idempotency-Key.', 'CAPITAL_REPAYMENT_NOT_REPORTED (warning) on the registration of a minskning för återbetalning: KU31 or KU32 and the K10 lines for it are not made by Accounted yet.'],
     example: { request: { capital_change_id: '5e6f…', step: 'registration', date: '2026-10-01' }, response: { data: { capital_change_id: '5e6f…', step: 'registration', journal_entry_id: '7a2b…', status: 'registered' }, meta: META } },
   },
   input: CapitalChangeBookBody.extend({ capital_change_id: UUID }).strict(),
@@ -749,7 +756,7 @@ export const capitalChangesBook = defineOperation({
     journal_entry_id: z.string(),
     status: z.enum(['decided', 'registered', 'cancelled']),
   }),
-  errorCodes: [...GATE_CODES, 'CAPITAL_CHANGE_NOT_FOUND', 'CAPITAL_CHANGE_STATUS_INVALID', 'CAPITAL_CHANGE_NOT_PAID', 'BOLAGET_DATES_INVALID', 'CAPITAL_NO_OPEN_PERIOD'],
+  errorCodes: [...GATE_CODES, 'CAPITAL_CHANGE_NOT_FOUND', 'CAPITAL_CHANGE_STATUS_INVALID', 'CAPITAL_CHANGE_NOT_PAID', 'CAPITAL_STEP_IN_PROGRESS', 'CAPITAL_STEP_PERIOD_LOCKED', 'CAPITAL_VOUCHER_UNLINKED', 'BOLAGET_DATES_INVALID', 'CAPITAL_NO_OPEN_PERIOD'],
   http: { method: 'POST', path: '/api/v1/companies/:companyId/capital-changes/:id/book', pathParams: { id: 'capital_change_id' } },
   mcp: {
     name: 'gnubok_book_capital_change',

@@ -33,6 +33,7 @@ import { mapTrialBalancesToK2, type TrialBalanceRowLike } from '@/lib/bokslut/ix
 import { dividendExceedsFreeEquity } from '@/lib/bokslut/arsredovisning/dividend-equity'
 import { addDaysIso } from '@/lib/dates/iso'
 import { roundOre, sumOre } from '@/lib/money'
+import { unpostedEntries } from './steps'
 
 export interface FreeEquityCheck {
   /**
@@ -174,7 +175,7 @@ async function laterTransfers(supabase: SupabaseClient, companyId: string, balan
       .gt('decided_on', balanceDate),
     supabase
       .from('shareholder_contributions')
-      .select('id, amount, status, decided_on, promised_on')
+      .select('id, amount, status, decided_on, promised_on, journal_entry_id')
       .eq('company_id', companyId)
       .eq('kind', 'repayment')
       .eq('status', 'booked'),
@@ -182,6 +183,8 @@ async function laterTransfers(supabase: SupabaseClient, companyId: string, balan
   if (dividends.error) throw new Error(`dividends read failed: ${dividends.error.message}`)
   if (changes.error) throw new Error(`capital_changes read failed: ${changes.error.message}`)
   if (repayments.error) throw new Error(`shareholder_contributions read failed: ${repayments.error.message}`)
+  const repaid = (repayments.data ?? []) as Array<{ amount: number | string; status: string; decided_on: string | null; promised_on: string; journal_entry_id: string | null }>
+  const unposted = await unpostedEntries(supabase, companyId, repaid.map((r) => r.journal_entry_id))
   const amounts = [
     ...((dividends.data ?? []) as Array<{ id: string; total_amount: number | string; status: string }>)
       .filter((d) => d.status !== 'cancelled' && d.id !== excludeDividendId)
@@ -189,8 +192,8 @@ async function laterTransfers(supabase: SupabaseClient, companyId: string, balan
     ...((changes.data ?? []) as Array<{ share_capital_amount: number | string; status: string; source_account: string | null }>)
       .filter((c) => c.status !== 'cancelled' && (c.source_account === '2091' || c.source_account === '2097'))
       .map((c) => Number(c.share_capital_amount)),
-    ...((repayments.data ?? []) as Array<{ amount: number | string; status: string; decided_on: string | null; promised_on: string }>)
-      .filter((r) => r.status === 'booked' && (r.decided_on ?? r.promised_on) > balanceDate)
+    ...repaid
+      .filter((r) => r.status === 'booked' && !(r.journal_entry_id && unposted.has(r.journal_entry_id)) && (r.decided_on ?? r.promised_on) > balanceDate)
       .map((r) => Number(r.amount)),
   ]
   return sumOre(amounts)

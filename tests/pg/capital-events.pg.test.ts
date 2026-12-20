@@ -616,6 +616,102 @@ describe('capital_changes: a booking claims its step (20261130161300)', () => {
   })
 })
 
+describe('a capital step whose verifikat was never posted goes back (20261220203500)', () => {
+  const draftOf = (c: Company) => insertDraftJournalEntry({ userId: c.userId, companyId: c.companyId, fiscalPeriodId: c.fiscalPeriodId })
+  const cancel = (entry: string) => getPool().query(`UPDATE public.journal_entries SET status = 'cancelled' WHERE id = $1`, [entry])
+  const STEPS = {
+    payment: { name: `payment_entry_id = $2, booking_claim = NULL`, back: `payment_entry_id = NULL` },
+    registration: { name: `registration_entry_id = $2, registered_on = '2026-10-01', status = 'registered'`, back: `registration_entry_id = NULL, registered_on = NULL, status = 'decided'` },
+  } as const
+
+  async function changeNaming(c: Company, step: keyof typeof STEPS, entry: string): Promise<string> {
+    const { rows } = await getPool().query<{ id: string }>(
+      `INSERT INTO public.capital_changes (company_id, kind, decided_on, decided_by, share_count, share_capital_amount, price_per_share, premium_amount)
+       VALUES ($1, 'nyemission', '2026-09-01', 'extra_stamma', 100, 2500, 1000, 97500) RETURNING id`,
+      [c.companyId],
+    )
+    await getPool().query(`UPDATE public.capital_changes SET ${STEPS[step].name} WHERE id = $1`, [rows[0]!.id, entry])
+    return rows[0]!.id
+  }
+
+  async function contributionNaming(c: Company, entry: string): Promise<string> {
+    const { rows } = await getPool().query<{ id: string }>(
+      `INSERT INTO public.shareholder_contributions (company_id, party_id, kind, promised_on, amount, conditional, status, journal_entry_id)
+       VALUES ($1, $2, 'contribution', '2026-03-01', 500, true, 'booked', $3) RETURNING id`,
+      [c.companyId, await party(c, 'Anna Ek'), entry],
+    )
+    return rows[0]!.id
+  }
+
+  it.each(['payment', 'registration'] as const)('a %s once the draft it names is cancelled, with the name cleared and the figures kept', async (step) => {
+    const c = await seedCompany()
+    const entry = await draftOf(c)
+    const id = await changeNaming(c, step, entry)
+    const back = `UPDATE public.capital_changes SET ${STEPS[step].back}`
+    await expect(getPool().query(`${back} WHERE id = $1`, [id])).rejects.toThrow(/CAPITAL_CHANGE_FROZEN/)
+    await cancel(entry)
+    await expect(getPool().query(`${back}, share_capital_amount = 1 WHERE id = $1`, [id])).rejects.toThrow(/CAPITAL_CHANGE_FROZEN/)
+    await expect(getPool().query(`UPDATE public.capital_changes SET status = 'cancelled' ${step === 'registration' ? '' : ', payment_entry_id = NULL'} WHERE id = $1`, [id])).rejects.toThrow(/CAPITAL_CHANGE_FROZEN/)
+    await getPool().query(`${back} WHERE id = $1`, [id])
+    const { rows } = await getPool().query(`SELECT status, payment_entry_id, registration_entry_id, registered_on FROM public.capital_changes WHERE id = $1`, [id])
+    expect(rows).toEqual([{ status: 'decided', payment_entry_id: null, registration_entry_id: null, registered_on: null }])
+  })
+
+  it('a registered change never goes back with the name left', async () => {
+    const c = await seedCompany()
+    const entry = await draftOf(c)
+    const id = await changeNaming(c, 'registration', entry)
+    await cancel(entry)
+    await expect(getPool().query(`UPDATE public.capital_changes SET status = 'decided', registered_on = NULL WHERE id = $1`, [id])).rejects.toThrow(/CAPITAL_CHANGE_FROZEN/)
+  })
+
+  it('a tillskott is cancelled once the draft it names is, with its name and figures kept', async () => {
+    const c = await seedCompany()
+    const entry = await draftOf(c)
+    const id = await contributionNaming(c, entry)
+    const back = `UPDATE public.shareholder_contributions SET status = 'cancelled'`
+    await expect(getPool().query(`${back} WHERE id = $1`, [id])).rejects.toThrow(/CONTRIBUTION_FROZEN/)
+    await cancel(entry)
+    await expect(getPool().query(`${back}, amount = 1 WHERE id = $1`, [id])).rejects.toThrow(/CONTRIBUTION_FROZEN/)
+    await expect(getPool().query(`${back}, journal_entry_id = NULL WHERE id = $1`, [id])).rejects.toThrow(/CONTRIBUTION_FROZEN/)
+    await expect(getPool().query(`UPDATE public.shareholder_contributions SET status = 'registered' WHERE id = $1`, [id])).rejects.toThrow(/CONTRIBUTION_FROZEN/)
+    await getPool().query(`${back} WHERE id = $1`, [id])
+    await expect(getPool().query(`UPDATE public.shareholder_contributions SET status = 'booked' WHERE id = $1`, [id])).rejects.toThrow(/CONTRIBUTION_FROZEN/)
+  })
+
+  it.each(['posted', 'reversed', 'of another company'])('none whose verifikat is %s', async (kind) => {
+    const c = await seedCompany()
+    const owner = kind === 'of another company' ? await seedCompany() : c
+    const entry = await insertPostedJournalEntry({ userId: owner.userId, companyId: owner.companyId, fiscalPeriodId: owner.fiscalPeriodId, voucherNumber: 1 })
+    if (kind !== 'posted') {
+      const client = await getPool().connect()
+      try {
+        await client.query('BEGIN')
+        await client.query('SET LOCAL session_replication_role = replica')
+        await client.query(`UPDATE public.journal_entries SET status = $2 WHERE id = $1`, [entry, kind === 'reversed' ? 'reversed' : 'cancelled'])
+        await client.query('COMMIT')
+      } finally {
+        client.release()
+      }
+    }
+    for (const step of ['payment', 'registration'] as const) {
+      const id = await changeNaming(c, step, entry)
+      await expect(getPool().query(`UPDATE public.capital_changes SET ${STEPS[step].back} WHERE id = $1`, [id])).rejects.toThrow(/CAPITAL_CHANGE_FROZEN/)
+    }
+    const contribution = await contributionNaming(c, entry)
+    await expect(getPool().query(`UPDATE public.shareholder_contributions SET status = 'cancelled' WHERE id = $1`, [contribution])).rejects.toThrow(/CONTRIBUTION_FROZEN/)
+  })
+
+  it.each(['capital_changes_guard', 'shareholder_contributions_guard'])('%s runs as its caller, with a fixed search path, and nobody may call it', async (name) => {
+    const { rows } = await getPool().query(
+      `SELECT prosecdef, proconfig, has_function_privilege('anon', oid, 'EXECUTE') AS anon, has_function_privilege('authenticated', oid, 'EXECUTE') AS authenticated
+         FROM pg_proc WHERE oid = $1::regprocedure`,
+      [`public.${name}()`],
+    )
+    expect(rows).toEqual([{ prosecdef: false, proconfig: ['search_path=public'], anon: false, authenticated: false }])
+  })
+})
+
 describe('capital_changes: the stämma\'s approval of a board decision (20261130161400)', () => {
   it('holds an approval day only for a nyemission the board decided', async () => {
     const c = await seedCompany()

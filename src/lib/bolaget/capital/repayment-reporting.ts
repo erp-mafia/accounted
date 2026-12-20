@@ -26,6 +26,7 @@
  * lowers the kvotvärde has 0 (capital-changes.ts).
  */
 import type { OperationContext, OperationWarning } from '@/lib/operations/types'
+import { unpostedEntries } from './steps'
 
 const KU31_RULE_SV =
   'Skatteverket: "Utdelning inkluderar även utbetalning till aktieägarna vid minskning av aktiekapitalet, den bundna överkursfonden eller reservfonden, om minskningen genomförs utan indragning av aktier."'
@@ -62,7 +63,7 @@ export interface RegisteredRepayment {
 export async function loadRegisteredRepayments(ctx: OperationContext, year: number): Promise<RegisteredRepayment[]> {
   const { data, error } = await ctx.supabase
     .from('capital_changes')
-    .select('id, registered_on, share_count, share_capital_amount')
+    .select('id, registered_on, share_count, share_capital_amount, registration_entry_id')
     .eq('company_id', ctx.companyId)
     .eq('kind', 'minskning')
     .eq('purpose', 'aterbetalning')
@@ -71,7 +72,10 @@ export async function loadRegisteredRepayments(ctx: OperationContext, year: numb
     .lte('registered_on', `${year}-12-31`)
     .order('registered_on')
   if (error) throw new Error(`capital_changes read failed: ${error.message}`)
-  return ((data ?? []) as Array<Record<string, unknown>>).map((r) => ({
+  const rows = (data ?? []) as Array<Record<string, unknown> & { registration_entry_id: string | null }>
+  // A registration whose verifikat was never posted is not done (capital-changes.ts shows it as decided).
+  const unposted = await unpostedEntries(ctx.supabase, ctx.companyId, rows.map((r) => r.registration_entry_id))
+  return rows.filter((r) => !(r.registration_entry_id && unposted.has(r.registration_entry_id))).map((r) => ({
     capital_change_id: r.id as string,
     registered_on: r.registered_on as string,
     share_count: Number(r.share_count ?? 0),

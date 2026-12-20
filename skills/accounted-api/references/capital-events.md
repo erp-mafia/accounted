@@ -126,6 +126,8 @@ step payment (nyemission only): D bank / K 2082 Ej registrerat aktiekapital, 208
 
 **Pitfalls:**
 - CAPITAL_CHANGE_NOT_PAID: book the payment before the registration.
+- CAPITAL_STEP_IN_PROGRESS: an earlier try may still be under way. Wait 15 minutes; one that posted nothing is then taken back by the next try, sent with a new Idempotency-Key.
+- CAPITAL_VOUCHER_UNLINKED: a posted verifikat that no change names looks like this step. Check it and reverse it before booking again, with a new Idempotency-Key.
 - CAPITAL_REPAYMENT_NOT_REPORTED (warning) on the registration of a minskning för återbetalning: KU31 or KU32 and the K10 lines for it are not made by Accounted yet.
 
 | Parameter | In | Type | Required | Notes |
@@ -369,7 +371,7 @@ Posts the decision through the bookkeeping engine on the decision day: debit 209
 - DIVIDEND_EXCEEDS_FREE_EQUITY: lower the dividend; the stämma must decide again.
 - DIVIDEND_STATUS_INVALID with origin ledger: the dividend is in the ledger already and its record was saved by half; cancel it and record who received it again.
 - DIVIDEND_STEP_PERIOD_LOCKED: an earlier call stopped halfway and the fiscal year was locked since; the user unlocks it first.
-- DIVIDEND_STEP_IN_PROGRESS: an earlier call claimed this step and posted nothing yet; wait 15 minutes and call again, which books it once.
+- DIVIDEND_STEP_IN_PROGRESS: an earlier call claimed this step and posted nothing yet; wait 15 minutes and call again with a new Idempotency-Key, which books it once.
 - DIVIDEND_VOUCHER_UNLINKED: a posted verifikat no dividend names seems to be this decision; reverse it first, or leave the dividend as it is.
 - CAPITAL_EQUITY_UNCHECKED: no balance sheet before the decision is in the books; enter the earlier year or its opening balances first.
 - DIVIDEND_FOREIGN_HOLDER: a recipient is resident abroad (a foreign address or a foreign id in the aktiebok); kupongskatt is not handled, so the dividend is not booked in Accounted.
@@ -673,6 +675,9 @@ A tillskott is booked to balanserat resultat when promised (K2 15.5): D bank (or
 - CONTRIBUTION_REPAYMENT_EXCEEDS: more than what is left of the tillskott.
 - CONTRIBUTION_REPAYMENT_DECISION_MISSING: a repayment needs the stämma (decided_by arsstamma or extra_stamma) and its decided_on.
 - CONTRIBUTION_REPAYMENT_EXCEEDS_FREE_EQUITY: the fritt eget kapital on the decision day does not cover it.
+- CONTRIBUTION_ALREADY_BOOKED: the same shareholder, day and amount is booked already, most often by this request when its answer was lost. Only for another payment: send the ids a dry run gives in same_booked_contribution_ids as besides_contribution_ids, with a new Idempotency-Key.
+- CAPITAL_STEP_IN_PROGRESS: an earlier try may still be under way. Wait 15 minutes; one that posted nothing is then taken back by the next try, sent with a new Idempotency-Key.
+- CAPITAL_VOUCHER_UNLINKED: a posted verifikat that no contribution names looks like this one. Check it and reverse it before booking again, with a new Idempotency-Key.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
@@ -697,6 +702,7 @@ Request body:
   decision_id?: string | null,
   document_id?: string | null,
   counter_account?: string | null,
+  besides_contribution_ids?: string[] | null,
   note?: string | null
 }
 ```

@@ -7,12 +7,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createTableMockSupabase } from '@/tests/helpers'
 import type { OperationContext } from '@/lib/operations/types'
 
-vi.mock('@/lib/posting/port', () => ({ postingPort: { postJournalEntry: vi.fn() } }))
+vi.mock('@/lib/posting/port', () => ({ postingPort: { draftJournalEntry: vi.fn(), commitJournalEntry: vi.fn() } }))
 vi.mock('@/lib/bookkeeping/engine', () => ({ findFiscalPeriod: vi.fn() }))
 vi.mock('@/lib/bolaget/people', () => ({
   loadRegisterParties: vi.fn().mockResolvedValue(new Map()),
   ensureRegisterParty: vi.fn(),
   checkPartyRef: vi.fn(),
+  findRegisterPersonByName: vi.fn(),
 }))
 vi.mock('@/lib/bolaget/share-register', () => ({ registerShareEvent: vi.fn() }))
 vi.mock('../free-equity', () => ({ checkFreeEquity: vi.fn() }))
@@ -42,19 +43,20 @@ let mock: ReturnType<typeof createTableMockSupabase>
 let ctx: OperationContext
 
 function lines(call = 0) {
-  return vi.mocked(postingPort.postJournalEntry).mock.calls[call]![0].input.lines.map((l) => [l.account_number, l.debit_amount, l.credit_amount])
+  return vi.mocked(postingPort.draftJournalEntry).mock.calls[call]![0].input.lines.map((l) => [l.account_number, l.debit_amount, l.credit_amount])
 }
 
 beforeEach(() => {
   vi.clearAllMocks()
   mock = createTableMockSupabase({
-    shareholder_contributions: { data: { id: 'sc-1' } },
+    shareholder_contributions: (chain) => ({ data: chain.some((c) => c.method === 'update') ? [{ id: 'sc-1' }] : [] }),
     capital_changes: { data: { id: CHANGE } },
     company_settings: { data: { aktiekapital: 25_000, antal_aktier: 1_000 } },
   })
   ctx = { supabase: mock.supabase as never, companyId: COMPANY, userId: USER, log: { warn: vi.fn(), error: vi.fn(), info: vi.fn(), debug: vi.fn() } as never }
   vi.mocked(findFiscalPeriod).mockResolvedValue('fp-2026')
-  vi.mocked(postingPort.postJournalEntry).mockResolvedValue({ id: 'je-1' } as never)
+  vi.mocked(postingPort.draftJournalEntry).mockResolvedValue({ id: 'je-1' } as never)
+  vi.mocked(postingPort.commitJournalEntry).mockResolvedValue({ id: 'je-1' } as never)
   vi.mocked(ensureRegisterParty).mockResolvedValue(ANNA)
   vi.mocked(checkFreeEquity).mockResolvedValue({ exceeds: false, available: 1_000_000 } as never)
   vi.mocked(registerShareEvent).mockResolvedValue({ ok: true, dryRun: true, preview: {} })
@@ -68,9 +70,12 @@ describe('createShareholderContribution', () => {
       ['1930', 50_000, 0],
       ['2093', 0, 50_000],
     ])
-    expect(linesBalance(vi.mocked(postingPort.postJournalEntry).mock.calls[0]![0].input.lines)).toBe(true)
-    expect(vi.mocked(postingPort.postJournalEntry).mock.calls[0]![0].input).toMatchObject({ entry_date: '2026-03-01', source_type: 'manual' })
-    expect(mock.payloads('shareholder_contributions', 'insert')[0]).toMatchObject({ party_id: ANNA, kind: 'contribution', conditional: true, counter_account: '1930', journal_entry_id: 'je-1', status: 'booked' })
+    expect(linesBalance(vi.mocked(postingPort.draftJournalEntry).mock.calls[0]![0].input.lines)).toBe(true)
+    expect(vi.mocked(postingPort.draftJournalEntry).mock.calls[0]![0].input).toMatchObject({ entry_date: '2026-03-01', source_type: 'manual' })
+    expect(mock.payloads('shareholder_contributions', 'insert')[0]).toMatchObject({ party_id: ANNA, kind: 'contribution', conditional: true, counter_account: '1930', status: 'registered' })
+    // Named while it is a draft, then posted.
+    expect(mock.payloads('shareholder_contributions', 'update')).toEqual([{ journal_entry_id: 'je-1', status: 'booked' }])
+    expect(postingPort.commitJournalEntry).toHaveBeenCalledWith(expect.objectContaining({ entryId: 'je-1' }))
   })
 
   it('books a promised, unpaid tillskott against 1685 with a note', async () => {
@@ -88,7 +93,7 @@ describe('createShareholderContribution', () => {
   describe('repayment of a villkorat tillskott (a value transfer: ABL 17:1, 17:3)', () => {
     const tillskott = { id: ORIGINAL, party_id: ANNA, kind: 'contribution', amount: 200_000, conditional: true, status: 'booked', repays_contribution_id: null, promised_on: '2025-03-01' }
     beforeEach(() => {
-      mock.setTable('shareholder_contributions', (chain) => (chain.some((c) => c.method === 'insert') ? { data: { id: 'sc-2' } } : { data: [tillskott] }))
+      mock.setTable('shareholder_contributions', (chain) => ({ data: chain.some((c) => c.method === 'update') ? [{ id: 'sc-2' }] : [tillskott] }))
       vi.mocked(checkFreeEquity).mockResolvedValue({ basis: 'balance_sheet', adopted_on: '2026-05-01', exceeds: false, available: 1_000_000 } as never)
     })
 
@@ -108,7 +113,7 @@ describe('createShareholderContribution', () => {
         .toMatchObject({ ok: false, code: 'CONTRIBUTION_REPAYMENT_DECISION_MISSING' })
       expect(await createShareholderContribution(ctx, { kind: 'repayment', repays_contribution_id: ORIGINAL, promised_on: '2026-06-01', amount: 50_000, decided_by: 'styrelse', decided_on: '2026-05-01' }, { dryRun: false }))
         .toMatchObject({ ok: false, code: 'CONTRIBUTION_REPAYMENT_DECISION_MISSING' })
-      expect(postingPort.postJournalEntry).not.toHaveBeenCalled()
+      expect(postingPort.draftJournalEntry).not.toHaveBeenCalled()
       expect(checkFreeEquity).not.toHaveBeenCalled()
     })
 
@@ -117,7 +122,7 @@ describe('createShareholderContribution', () => {
       const outcome = await createShareholderContribution(ctx, { kind: 'repayment', repays_contribution_id: ORIGINAL, promised_on: '2026-06-01', amount: 150_000, decided_by: 'arsstamma', decided_on: '2026-05-01' }, { dryRun: false })
       expect(outcome).toMatchObject({ ok: false, code: 'CONTRIBUTION_REPAYMENT_EXCEEDS_FREE_EQUITY', details: { available: 20_000 } })
       expect(vi.mocked(checkFreeEquity).mock.calls[0]![2]).toBe('2026-05-01')
-      expect(postingPort.postJournalEntry).not.toHaveBeenCalled()
+      expect(postingPort.draftJournalEntry).not.toHaveBeenCalled()
     })
 
     it('refuses with no balance sheet to check against, and a payment before the decision', async () => {
@@ -127,6 +132,20 @@ describe('createShareholderContribution', () => {
       expect(await createShareholderContribution(ctx, { kind: 'repayment', repays_contribution_id: ORIGINAL, promised_on: '2026-04-01', amount: 1, decided_by: 'extra_stamma', decided_on: '2026-05-01' }, { dryRun: true }))
         .toMatchObject({ ok: false, code: 'BOLAGET_DATES_INVALID' })
     })
+  })
+
+  it('does not count a repayment whose verifikat was never posted', async () => {
+    mock.setTable('shareholder_contributions', (chain) => ({
+      data: chain.some((c) => c.method === 'update')
+        ? [{ id: 'r2' }]
+        : [
+            { id: ORIGINAL, party_id: ANNA, kind: 'contribution', amount: 50_000, conditional: true, status: 'booked', repays_contribution_id: null, journal_entry_id: 'je-o' },
+            { id: 'r1', party_id: ANNA, kind: 'repayment', amount: 40_000, conditional: true, status: 'booked', repays_contribution_id: ORIGINAL, journal_entry_id: 'je-d' },
+          ],
+    }))
+    mock.setTable('journal_entries', { data: [{ id: 'je-o', status: 'posted' }, { id: 'je-d', status: 'draft' }] })
+    vi.mocked(checkFreeEquity).mockResolvedValue({ basis: 'balance_sheet', adopted_on: '2026-05-01', exceeds: false, available: 1_000_000 } as never)
+    expect(await createShareholderContribution(ctx, { kind: 'repayment', repays_contribution_id: ORIGINAL, promised_on: '2026-10-01', amount: 50_000, decided_by: 'arsstamma', decided_on: '2026-05-01' }, { dryRun: true })).toMatchObject({ ok: true, dryRun: true })
   })
 
   it('refuses to repay more than is left, or an ovillkorat tillskott', async () => {
@@ -142,11 +161,12 @@ describe('createShareholderContribution', () => {
     expect(await createShareholderContribution(ctx, { kind: 'repayment', repays_contribution_id: ORIGINAL, promised_on: '2026-10-01', amount: 1, decided_by: 'arsstamma', decided_on: '2026-05-01' }, { dryRun: true })).toMatchObject({ ok: false, code: 'CONTRIBUTION_NOT_CONDITIONAL' })
   })
 
-  it('lets a locked period refuse the posting; nothing is recorded', async () => {
+  it('lets a locked period refuse the posting; what was recorded is withdrawn', async () => {
     const locked = Object.assign(new Error('Perioden är låst'), { code: 'PERIOD_LOCKED' })
-    vi.mocked(postingPort.postJournalEntry).mockRejectedValueOnce(locked)
+    vi.mocked(postingPort.draftJournalEntry).mockRejectedValueOnce(locked)
     await expect(createShareholderContribution(ctx, { holder: { party_id: ANNA }, promised_on: '2026-03-01', amount: 1 }, { dryRun: false })).rejects.toBe(locked)
-    expect(mock.payloads('shareholder_contributions', 'insert')).toEqual([])
+    expect(postingPort.commitJournalEntry).not.toHaveBeenCalled()
+    expect(mock.payloads('shareholder_contributions', 'update')).toEqual([{ status: 'cancelled' }])
   })
 })
 
@@ -164,7 +184,7 @@ describe('createCapitalChange', () => {
     expect(vi.mocked(registerShareEvent).mock.calls.at(-1)![1]).toMatchObject({ kind: 'nyemission', event_date: '2026-09-01', to_party_id: ANNA, share_count: 100, price_total: 100_000 })
     expect(mock.payloads('capital_changes', 'insert')[0]).toMatchObject({ kind: 'nyemission', share_capital_amount: 2_500, premium_amount: 97_500, status: 'decided' })
     expect(upsertCapitalDeadline).toHaveBeenCalledWith(ctx, expect.objectContaining({ sourceKey: `bolaget:capital:${CHANGE}:registration`, dueOn: '2027-03-01' }))
-    expect(postingPort.postJournalEntry).not.toHaveBeenCalled()
+    expect(postingPort.draftJournalEntry).not.toHaveBeenCalled()
   })
 
   it('nyemission: the överkurs goes to the fri överkursfond unless the decision puts part of it in the bunden', async () => {
@@ -286,7 +306,7 @@ describe('bookCapitalChange', () => {
       ['2082', 2_500, 0],
       ['2081', 0, 2_500],
     ])
-    // Each step claimed before posting, the verifikat id written with the claim cleared.
+    // Each step claimed, then its draft named with the claim cleared, before it is posted.
     expect(mock.payloads('capital_changes', 'update')).toEqual([
       { booking_claim: 'payment' },
       { payment_entry_id: 'je-1', booking_claim: null },
@@ -310,7 +330,7 @@ describe('bookCapitalChange', () => {
   it('refuses a registration before the payment (ABL 13:28)', async () => {
     mock.setTable('capital_changes', { data: nyemission() })
     expect(await bookCapitalChange(ctx, { capital_change_id: CHANGE, step: 'registration', date: '2026-10-01' }, { dryRun: false })).toMatchObject({ ok: false, code: 'CAPITAL_CHANGE_NOT_PAID' })
-    expect(postingPort.postJournalEntry).not.toHaveBeenCalled()
+    expect(postingPort.draftJournalEntry).not.toHaveBeenCalled()
   })
 
   it('books a fondemission from the fund and a minskning out of 2081', async () => {
@@ -344,17 +364,17 @@ describe('bookCapitalChange', () => {
   it('lets a locked period refuse the registration; the change stays decided', async () => {
     mock.setTable('capital_changes', (chain) => (chain.some((c) => c.method === 'update') ? { data: [{ id: CHANGE }] } : { data: nyemission({ payment_entry_id: 'je-0' }) }))
     const locked = Object.assign(new Error('Perioden är låst'), { code: 'PERIOD_LOCKED' })
-    vi.mocked(postingPort.postJournalEntry).mockRejectedValueOnce(locked)
+    vi.mocked(postingPort.draftJournalEntry).mockRejectedValueOnce(locked)
     await expect(bookCapitalChange(ctx, { capital_change_id: CHANGE, step: 'registration', date: '2026-10-01' }, { dryRun: false })).rejects.toBe(locked)
     // Claimed, then released; no verifikat id and no registration written.
-    expect(mock.payloads('capital_changes', 'update')).toEqual([{ booking_claim: 'registration' }, { booking_claim: null }])
+    expect(mock.payloads('capital_changes', 'update')).toEqual([{ booking_claim: 'registration' }, { registration_entry_id: null, registered_on: null, status: 'decided', booking_claim: null }])
   })
 
   it('posts nothing when another approval claimed the step first (two concurrent approvals)', async () => {
     mock.setTable('capital_changes', (chain) => (chain.some((c) => c.method === 'update') ? { data: [] } : { data: nyemission() }))
     expect(await bookCapitalChange(ctx, { capital_change_id: CHANGE, step: 'payment', date: '2026-09-10', bank_account: '1930' }, { dryRun: false }))
       .toMatchObject({ ok: false, code: 'CAPITAL_CHANGE_STATUS_INVALID' })
-    expect(postingPort.postJournalEntry).not.toHaveBeenCalled()
+    expect(postingPort.draftJournalEntry).not.toHaveBeenCalled()
     const claim = mock.findCalls('capital_changes', 'is').map((args) => args[0])
     expect(claim).toEqual(['booking_claim', 'payment_entry_id'])
   })
