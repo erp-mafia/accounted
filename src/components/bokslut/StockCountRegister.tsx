@@ -677,7 +677,7 @@ export function StockCountRegister() {
             // overflow-x-auto on a wrapper wide enough for the 8px bleed, so the
             // bleed is not clipped while a narrow screen scrolls the table.
             <div className="-mx-2 space-y-2 overflow-x-auto px-2">
-              <h2 className="text-sm font-medium text-muted-foreground">{t('booking_heading')}</h2>
+              <h2 className="text-xs font-medium text-muted-foreground">{t('booking_heading')}</h2>
               <table className="-mx-2 w-[calc(100%+1rem)] border-collapse text-[13px]">
                 <thead>
                   <tr>
@@ -705,7 +705,7 @@ export function StockCountRegister() {
 
           {counts.length > 1 && (
             <div className="-mx-2 space-y-2 overflow-x-auto px-2">
-              <h2 className="text-sm font-medium text-muted-foreground">{t('earlier_counts')}</h2>
+              <h2 className="text-xs font-medium text-muted-foreground">{t('earlier_counts')}</h2>
               <table className="-mx-2 w-[calc(100%+1rem)] border-collapse text-[13px]">
                 <thead>
                   <tr>
@@ -824,7 +824,7 @@ function TotalsTable({
   const total = sumOre(totals.map((row) => row.value))
   return (
     <div className="-mx-2 space-y-2 overflow-x-auto px-2">
-      <h2 className="text-sm font-medium text-muted-foreground">{t('totals_heading')}</h2>
+      <h2 className="text-xs font-medium text-muted-foreground">{t('totals_heading')}</h2>
       <table className="-mx-2 w-[calc(100%+1rem)] border-collapse text-[13px]">
         <thead>
           <tr>

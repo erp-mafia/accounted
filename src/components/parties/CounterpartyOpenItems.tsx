@@ -12,7 +12,7 @@ import { fetchCounterpartyOpenItems, type CounterpartyOpenItems as OpenItems } f
 import { payableLabel, SetoffDialog } from './SetoffDialog'
 
 function SectionTitle({ children }: { children: React.ReactNode }) {
-  return <h2 className="text-sm font-medium text-muted-foreground">{children}</h2>
+  return <h2 className="text-xs font-medium text-muted-foreground">{children}</h2>
 }
 
 /**

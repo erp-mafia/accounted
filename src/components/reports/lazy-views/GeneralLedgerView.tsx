@@ -451,7 +451,7 @@ function LedgerLinesTable({ account, lines, controls, found, loading = false }: 
   })
   return (
     <div className="overflow-x-auto -mx-2 px-2"><table className="w-full text-sm min-w-[500px]">
-      <thead className="[&_th]:font-medium [&_th]:text-xs [&_th]:tracking-wider [&_th]:text-muted-foreground">
+      <thead className="[&_th]:font-medium [&_th]:text-xs [&_th]:text-muted-foreground">
         <tr className="border-b-hairline text-left">
           <SortableTh label={t('th_voucher')} {...sortHead('voucher')} className={`${LEDGER_SORT_TH_START_CLASS} w-16`} />
           <SortableTh label={t('th_date')} {...sortHead('date')} className={`${LEDGER_SORT_TH_START_CLASS} w-24`} />

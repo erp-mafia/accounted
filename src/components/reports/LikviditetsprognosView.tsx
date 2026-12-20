@@ -464,7 +464,7 @@ export function LikviditetsprognosReport({
 
       {(forecast.overdue.receivables.invoices.length > 0 || forecast.overdue.payables.invoices.length > 0) && (
         <section className="space-y-3">
-          <h2 className="text-sm font-medium text-muted-foreground">{t('overdue_title')}</h2>
+          <h2 className="text-xs font-medium text-muted-foreground">{t('overdue_title')}</h2>
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
             <OverdueList
               title={t('overdue_receivables')}
@@ -496,7 +496,7 @@ export function LikviditetsprognosReport({
 
       {pastRows.length > 0 && (
         <section className="space-y-3">
-          <h2 className="text-sm font-medium text-muted-foreground">{t('past_title')}</h2>
+          <h2 className="text-xs font-medium text-muted-foreground">{t('past_title')}</h2>
           <div className="text-xs text-muted-foreground">{t('past_hint')}</div>
           <ul className="divide-y-hairline border-y border-border text-[13px]">
             {pastRows.map((row) => (
@@ -527,7 +527,7 @@ export function LikviditetsprognosReport({
 
       {caveats.length > 0 && (
         <section className="space-y-2">
-          <h2 className="text-sm font-medium text-muted-foreground">{t('caveats_title')}</h2>
+          <h2 className="text-xs font-medium text-muted-foreground">{t('caveats_title')}</h2>
           <ul className="space-y-1 text-xs text-muted-foreground">
             {caveats.map((c, i) => (
               <li key={`${c.code}:${i}`}>{locale === 'en' ? c.message_en : c.message_sv}</li>

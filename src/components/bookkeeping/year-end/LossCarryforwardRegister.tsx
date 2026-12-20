@@ -335,7 +335,7 @@ export function LossCarryforwardRegister({ periodId, onSaved }: { periodId: stri
         )}
 
         <div className="space-y-4 border-t-hairline pt-6">
-          <h3 className="text-xs text-muted-foreground">
+          <h3 className="text-xs text-muted-foreground font-medium">
             {t('year_heading', { name: proposal.fiscal_period.name })}
           </h3>
 

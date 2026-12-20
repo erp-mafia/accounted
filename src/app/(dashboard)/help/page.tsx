@@ -378,7 +378,7 @@ export default function HelpPage() {
 
       {/* Document templates */}
       <section>
-        <h2 className="flex items-center gap-2 px-1 pb-2 text-sm font-medium text-muted-foreground">
+        <h2 className="flex items-center gap-2 px-1 pb-2 text-xs font-medium text-muted-foreground">
           {t('templates_title')}
           <HelpPopover className="shrink-0">{t('templates_subtitle')}</HelpPopover>
         </h2>
@@ -400,7 +400,7 @@ export default function HelpPage() {
 
       {/* External resources */}
       <section>
-        <h2 className="px-1 pb-2 text-sm font-medium text-muted-foreground">
+        <h2 className="px-1 pb-2 text-xs font-medium text-muted-foreground">
           {t('external_resources_title')}
         </h2>
         <HelpLink

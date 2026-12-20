@@ -2752,7 +2752,7 @@ export default function NewSupplierInvoiceForm({
 
             <div className="overflow-x-auto">
               <table className="w-full min-w-[560px] border-collapse text-[13px]">
-                <thead className="[&_th]:font-medium [&_th]:text-xs [&_th]:tracking-wider [&_th]:text-muted-foreground">
+                <thead className="[&_th]:font-medium [&_th]:text-xs [&_th]:text-muted-foreground">
                   <tr className="border-b-hairline text-left">
                     <th className="w-28 pb-2 pr-2">{t('col_account')}</th>
                     <th className="pb-2 pr-2">{t('col_description')}</th>

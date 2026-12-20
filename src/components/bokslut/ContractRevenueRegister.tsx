@@ -430,7 +430,7 @@ export function ContractRevenueRegister() {
 
       {preview && preview.positions.length > 0 && (
         <section className="space-y-3">
-          <h2 className="text-sm font-medium text-muted-foreground">
+          <h2 className="text-xs font-medium text-muted-foreground">
             {t('preview_heading', { date: formatDate(preview.balansdag) })}
           </h2>
           <div className="-mx-2 overflow-x-auto">

@@ -204,6 +204,13 @@ describe('findInSource', () => {
     expect(rules(head + `function C() {\n  const { formatDateLong } = useFormat()\n  return formatDateLong(x)\n}`)).toEqual([])
   })
 
+  it('flags a tracked 12px label, not tracked code or a large field', () => {
+    expect(rules(`const h = <thead className="[&_th]:font-medium [&_th]:text-xs [&_th]:tracking-wider" />`)).toEqual(['tracked-label'])
+    expect(rules(`const l = <span className="text-xs tracking-wide text-muted-foreground" />`)).toEqual(['tracked-label'])
+    expect(rules(`const c = <code className="font-mono text-base tracking-wider" />`)).toEqual([])
+    expect(rules(`const i = <Input className="tracking-widest" />`)).toEqual([])
+  })
+
   it('reads class strings, not comments or import paths', () => {
     expect(rules(`// the old list used shadow-lg and duration-200\nimport x from './shadow-lg'`)).toEqual([])
   })

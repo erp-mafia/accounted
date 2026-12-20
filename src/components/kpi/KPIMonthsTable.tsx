@@ -21,7 +21,7 @@ export function KPIMonthsTable({ report }: { report: KPIReport }) {
   return (
     <div>
       <div className="mb-1 flex items-center gap-3 px-1">
-        <h2 className="text-xs text-muted-foreground">
+        <h2 className="text-xs text-muted-foreground font-medium">
           {t('trend_title')}
         </h2>
         <div className="h-px flex-1 bg-border/60" />

@@ -3194,7 +3194,7 @@ function FieldsRail({
       {/* WhatsApp chat context (see waCtx derivation above). */}
       {showWaBlock && (
         <div className="border-b-hairline px-4 py-3 text-xs space-y-1">
-          <h3 className="text-xs text-muted-foreground mb-2">
+          <h3 className="text-xs text-muted-foreground mb-2 font-medium">
             {t('wa_block_title')}
           </h3>
           {waCaption && (
@@ -3325,7 +3325,7 @@ function FieldsRail({
           the code can be copied out. */}
       {item.source === 'email' && !item.document_id && (
         <div className="border-b-hairline px-4 py-3">
-          <h3 className="text-xs text-muted-foreground mb-2">
+          <h3 className="text-xs text-muted-foreground mb-2 font-medium">
             {t('email_body_label')}
           </h3>
           {item.email_body_text?.trim() ? (

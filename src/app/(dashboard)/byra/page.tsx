@@ -76,7 +76,7 @@ export default async function ByraHomePage() {
       </p>
 
       <section className="space-y-4">
-        <h2 className="text-sm font-medium text-muted-foreground">
+        <h2 className="text-xs font-medium text-muted-foreground">
           {t('deadlines_title')}
         </h2>
         {deadlineRows.length === 0 ? (

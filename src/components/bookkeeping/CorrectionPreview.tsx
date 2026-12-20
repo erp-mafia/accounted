@@ -54,7 +54,7 @@ export default function CorrectionPreview({ originalLines, correctedLines }: Pro
 
       <div className="hidden sm:block overflow-hidden">
         <table className="w-full text-sm">
-          <thead className="[&_th]:font-medium [&_th]:text-xs [&_th]:tracking-wider [&_th]:text-muted-foreground bg-muted/30">
+          <thead className="[&_th]:font-medium [&_th]:text-xs [&_th]:text-muted-foreground bg-muted/30">
             <tr>
               <th className="px-3 py-2 text-left w-56">Konto</th>
               <th className="px-3 py-2 text-right">Original</th>

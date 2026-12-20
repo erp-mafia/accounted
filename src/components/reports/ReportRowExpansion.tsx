@@ -178,7 +178,7 @@ function ExpansionContent({
   return (
     <div className="px-4 py-2">
       <table className="w-full text-xs">
-        <thead className="[&_th]:font-medium [&_th]:text-xs [&_th]:tracking-wider [&_th]:text-muted-foreground">
+        <thead className="[&_th]:font-medium [&_th]:text-xs [&_th]:text-muted-foreground">
           <tr className="text-left">
             <th className="py-1 w-24">Verifikat</th>
             <th className="py-1 w-24">Datum</th>

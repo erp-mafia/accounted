@@ -196,7 +196,7 @@ export default function OpeningBalanceColumnMappingStep({
             <Label className="text-muted-foreground">Förhandsgranskning (5 första raderna)</Label>
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
-                <thead className="[&_th]:font-medium [&_th]:text-xs [&_th]:tracking-wider [&_th]:text-muted-foreground">
+                <thead className="[&_th]:font-medium [&_th]:text-xs [&_th]:text-muted-foreground">
                   <tr className="border-b-hairline">
                     {headers.map((h, i) => (
                       /* data-ph-mask: CSV headers are user data */

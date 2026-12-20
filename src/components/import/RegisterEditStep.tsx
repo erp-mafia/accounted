@@ -149,7 +149,7 @@ export default function RegisterEditStep({
 
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
-            <thead className="[&_th]:font-medium [&_th]:text-xs [&_th]:tracking-wider [&_th]:text-muted-foreground">
+            <thead className="[&_th]:font-medium [&_th]:text-xs [&_th]:text-muted-foreground">
               <tr className="border-b-hairline">
                 {config.columns.map((col) => (
                   <th key={col.key} className={cn('px-3 py-2 text-left', col.headClassName)}>

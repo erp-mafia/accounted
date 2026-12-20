@@ -29,6 +29,10 @@
  *   small-caps-label        `uppercase` beside tracking or a label size: every
  *                           label is 12px in sentence case (Stil v3), never
  *                           tracked capitals.
+ *   tracked-label           wide letter spacing (tracking-wide, -wider,
+ *                           -widest) on a 12px label, also through
+ *                           [&_th]:: the uppercase is gone (small-caps-label),
+ *                           and TH_CLASS sets labels without tracking.
  *   button-spinner          a SpinnerIcon rendered inside a <Button>. Pass
  *                           loading={...}; the button owns the spinner.
  *   off-token-duration      a duration other than 100 (the press), 150 (state
@@ -163,6 +167,13 @@ const FULL_DIVIDER_RE = /^(?:border-[tblr]|border-t-2|divide-y)$/
 // A border colour other than the default ones (border-border, border-input)
 // makes the line a different line: a red rule, a seam, a heavy result rule.
 const OWN_LINE_RE = /^border-(?!border$|input$|hairline$|[tblrxy]-|[tblrxy]$|0$|2$|solid$)[a-z]/
+
+/** True for wide tracking on a 12px label (with or without uppercase). */
+export function isTrackedLabel(tokens) {
+  const utilities = tokens.map((t) => splitVariants(t).utility)
+  if (utilities.includes('uppercase')) return false // small-caps-label says it
+  return utilities.some((u) => /^tracking-wide(?:r|st)?$/.test(u)) && utilities.some((u) => LABEL_SIZE_RE.test(u))
+}
 
 /** The divider in a class list that is drawn at 1px instead of a hairline, or null. */
 export function fullDivider(tokens) {
@@ -416,6 +427,7 @@ export function findInSource(file, text) {
           if (rule) push(node, rule, token)
         }
         if (isSmallCapsLabel(tokens)) push(node, 'small-caps-label', 'uppercase')
+        if (isTrackedLabel(tokens)) push(node, 'tracked-label', 'tracking-wide*')
         const divider = fullDivider(tokens)
         if (divider) push(node, 'full-divider', divider)
       }
@@ -565,6 +577,7 @@ export const UI_UNIFORMITY_HINTS = {
   'toolbar-button-size': 'a button in a toolbar or the top bar takes the toolbar height: size="toolbar" (or "icon-toolbar")',
   'pill-button': 'buttons are 6px rectangles: drop rounded-full, the radius lives in components/ui/button.tsx',
   'small-caps-label': 'labels are 12px/500 in sentence case: drop uppercase (and its tracking), use text-xs font-medium',
+  'tracked-label': 'labels are 12px/500 without tracking, like TH_CLASS: drop tracking-wide*',
   'button-spinner': 'pass loading={busy} to <Button>; it renders and spaces the spinner itself',
   'off-token-duration': 'use duration-100 for the press, duration-150 for state changes, duration-300 for layout changes',
   'literal-easing': 'use ease-out, ease-emphasized or ease-drawer',

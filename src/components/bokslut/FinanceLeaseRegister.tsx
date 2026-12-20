@@ -369,7 +369,7 @@ export function FinanceLeaseRegister() {
       {selected && (
         <section className="space-y-3">
           <div className="flex items-center justify-between gap-4">
-            <h2 className="text-sm font-medium text-muted-foreground" data-ph-mask="">
+            <h2 className="text-xs font-medium text-muted-foreground" data-ph-mask="">
               {t('schedule_heading', { name: selected.name })}
             </h2>
             <div className="flex items-center gap-4">

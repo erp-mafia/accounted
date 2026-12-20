@@ -22,7 +22,7 @@ import type { MergeCandidate } from './MergeDialog'
 import { displayNameFromVoucherText } from '@/lib/parties/ledger-key'
 
 function SectionTitle({ children }: { children: React.ReactNode }) {
-  return <h2 className="text-sm font-medium text-muted-foreground">{children}</h2>
+  return <h2 className="text-xs font-medium text-muted-foreground">{children}</h2>
 }
 
 function Row({ label, value, note }: { label: string; value: React.ReactNode; note?: React.ReactNode }) {

@@ -64,7 +64,7 @@ const PROSE =
   'prose-code:before:content-none prose-code:after:content-none ' +
   'prose-table:my-2 prose-table:text-xs [&_table]:w-full ' +
   '[&_th]:border-b-hairline [&_th]:py-1.5 [&_th]:px-2 [&_th]:text-left [&_th]:font-medium ' +
-  '[&_th]:text-muted-foreground [&_th]:tracking-wider [&_th]:text-xs ' +
+  '[&_th]:text-muted-foreground [&_th]:text-xs ' +
   '[&_td]:border-b-hairline [&_td]:py-1.5 [&_td]:px-2 [&_td]:align-top'
 
 export function AgentSkillsPanel() {

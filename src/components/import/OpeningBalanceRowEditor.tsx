@@ -351,7 +351,7 @@ export default function OpeningBalanceRowEditor({
       {/* Table */}
       <div className="overflow-x-auto">
         <table className="w-full text-sm">
-          <thead className="[&_th]:font-medium [&_th]:text-xs [&_th]:tracking-wider [&_th]:text-muted-foreground">
+          <thead className="[&_th]:font-medium [&_th]:text-xs [&_th]:text-muted-foreground">
             <tr className="border-b-hairline">
               <th className="px-3 py-2 text-left w-28">Konto</th>
               <th className="px-3 py-2 text-left">Kontonamn</th>

@@ -543,7 +543,7 @@ function TemplateSection({
                     <p className="mb-2 text-xs text-muted-foreground">{tt.description}</p>
                   )}
                   <table className="w-full text-xs">
-                    <thead className="[&_th]:font-medium [&_th]:text-xs [&_th]:tracking-wider [&_th]:text-muted-foreground">
+                    <thead className="[&_th]:font-medium [&_th]:text-xs [&_th]:text-muted-foreground">
                       <tr className="border-b-hairline">
                         <th className="w-14 py-1 text-left">{t('th_account')}</th>
                         <th className="py-1 text-left">{t('th_description')}</th>

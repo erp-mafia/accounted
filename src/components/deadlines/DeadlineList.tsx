@@ -143,7 +143,7 @@ export function DeadlineList({
   const renderSection = ({ key, label, items }: { key: string; label: string; items: Deadline[] }) => (
     <section key={key}>
       <div className="mb-1 flex items-center gap-3 px-1">
-        <h2 className="text-xs text-muted-foreground">
+        <h2 className="text-xs text-muted-foreground font-medium">
           {label}
         </h2>
         <span className="text-xs tabular-nums text-muted-foreground">

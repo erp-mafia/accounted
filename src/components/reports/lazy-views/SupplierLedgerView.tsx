@@ -122,7 +122,7 @@ export default function SupplierLedgerView({ periodId }: { periodId: string }) {
           </CardHeader>
           <CardContent>
             <div className="overflow-x-auto -mx-2 px-2"><table className="w-full text-sm tabular-nums min-w-[500px]">
-              <thead className="[&_th]:font-medium [&_th]:text-xs [&_th]:tracking-wider [&_th]:text-muted-foreground">
+              <thead className="[&_th]:font-medium [&_th]:text-xs [&_th]:text-muted-foreground">
                 <tr className="border-b-hairline text-left">
                   <th className="py-2 w-8"></th>
                   <th className="py-2">Leverantör</th>

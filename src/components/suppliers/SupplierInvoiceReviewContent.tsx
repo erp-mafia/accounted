@@ -241,7 +241,7 @@ export function SupplierInvoiceReviewContent({
       {/* Line items: table on desktop, cards on mobile */}
       <div className="hidden sm:block">
         <table className="w-full text-sm">
-          <thead className="[&_th]:font-medium [&_th]:text-xs [&_th]:tracking-wider [&_th]:text-muted-foreground">
+          <thead className="[&_th]:font-medium [&_th]:text-xs [&_th]:text-muted-foreground">
             <tr className="border-b-hairline text-left">
               <th className="py-2 w-20">{t('col_account')}</th>
               <th className="py-2">{t('col_description')}</th>

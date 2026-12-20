@@ -444,7 +444,7 @@ export function PaymentOrdersPage() {
 
   const filesSection = (
     <section className="space-y-3">
-      <h2 className="text-sm font-medium text-muted-foreground">{t('files_heading')}</h2>
+      <h2 className="text-xs font-medium text-muted-foreground">{t('files_heading')}</h2>
       <p className="text-[13px] text-muted-foreground">
         {t('files_body')}{' '}
         <Link href="/supplier-invoices/payment-files" className={QUIET_LINK_CLASS}>
@@ -527,7 +527,7 @@ export function PaymentOrdersPage() {
           return (
             <section key={section} className="space-y-3">
               <div className="flex items-center justify-between gap-4">
-                <h2 className="text-sm font-medium text-muted-foreground">
+                <h2 className="text-xs font-medium text-muted-foreground">
                   {t(`section_${section}`)} <span className="tabular-nums">({rows.length})</span>
                 </h2>
                 {isToApprove && canWrite && available && (

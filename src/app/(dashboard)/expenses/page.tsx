@@ -1533,13 +1533,13 @@ export default function ExpenseClaimsPage() {
           so the list doubles as the transfer checklist after booking. */}
       {payoutsFailed && payoutBatches.length === 0 && (
         <div className="space-y-2 pt-4">
-          <h2 className="text-sm font-medium text-muted-foreground">{t('payouts_heading')}</h2>
+          <h2 className="text-xs font-medium text-muted-foreground">{t('payouts_heading')}</h2>
           <AttnLine action={{ label: tCommon('retry'), onClick: loadPayouts }}>{tCommon('refresh_failed')}</AttnLine>
         </div>
       )}
       {payoutBatches.length > 0 && (
         <div className="space-y-2 pt-4">
-          <h2 className="text-sm font-medium text-muted-foreground">{t('payouts_heading')}</h2>
+          <h2 className="text-xs font-medium text-muted-foreground">{t('payouts_heading')}</h2>
           {payoutsFailed && (
             <AttnLine action={{ label: tCommon('retry'), onClick: loadPayouts }}>{tCommon('refresh_failed')}</AttnLine>
           )}
