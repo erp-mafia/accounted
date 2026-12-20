@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import {
+  createRowsMockSupabase,
   createMockRequest,
   parseJsonResponse,
   createMockRouteParams,
@@ -13,9 +14,11 @@ import { MandatoryDimensionMissingError } from '@/lib/bookkeeping/dimension-erro
 import { getActor, type CommitActor } from '@/lib/bookkeeping/actor-context'
 
 const { supabase: mockSupabase, enqueue, reset, findCalls } = createQueuedMockSupabase()
+// The restore of an unbooked draft asks the books on the service role first.
+const noBooks = createRowsMockSupabase({ journal_entries: [] })
 vi.mock('@/lib/supabase/server', () => ({
   createClient: () => Promise.resolve(mockSupabase),
-  createServiceClient: () => ({}),
+  createServiceClient: () => noBooks.supabase,
 }))
 
 vi.mock('@/lib/init', () => ({
