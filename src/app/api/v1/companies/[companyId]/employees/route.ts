@@ -36,6 +36,7 @@ import { maskPersonnummer } from '@/lib/salary/personnummer-format'
 import { decryptPersonnummer } from '@/lib/salary/personnummer'
 import { createEmployee, sealPersonnummer } from '@/lib/salary/employee-commands'
 import { findEmployeesByNumber } from '@/lib/salary/employee-number'
+import { resolveTaxColumn } from '@/lib/salary/resolve-tax-column'
 
 const EmploymentType = z.enum(['employee', 'company_owner', 'board_member'])
 const SalaryType = z.enum(['monthly', 'hourly'])
@@ -318,6 +319,7 @@ registerEndpoint({
     'employee_number (anställningsnummer, 1 to 30 characters) is the key a time system, a payroll app or a PAXml file (anstid) names the employee by. One per company whatever its case: a number another employee has, active or not, returns 409 EMPLOYEE_NUMBER_TAKEN with details.employee_id.',
     'Duplicate personnummer within a company returns 409 EMPLOYEE_DUPLICATE_PERSONNUMMER. Personnummer is unique per (company_id, personnummer).',
     'For A-skatt employees who are not sidoinkomst or idrottsersättning (sports_compensation), tax_table_number is required (29-42).',
+    'tax_column (1-6) is kept as sent. Left out, it is the column for salary at the person\'s age: 1, or 3 for a person who had turned the tax tables\' age limit when the year began (66 for 2026, 67 from 2027). meta.warnings says so when 3 was chosen (EMPLOYEE_TAX_COLUMN_SENIOR; a pension belongs in column 2), and when the personnummer gives no possible birth year and 1 was used (EMPLOYEE_TAX_COLUMN_UNKNOWN_AGE). Correct it with PATCH /employees/{id}.',
     'salary_type drives which salary field is required: monthly_salary for monthly, hourly_rate for hourly.',
     'personnel_category defaults to tjansteman (72xx wage accounts). Set arbetare for kollektivanställda so their wages book on 7010, vacation pay on 7082 and the vacation liability change on 7090. Ignored for company_owner and board_member.',
     'A worker reported to Fora every month (Avtalspension SAF-LO) needs fora_fok_id (FOK plus six digits, from Fora\'s Mina sidor) together with fora_fok_start_date; never on company_owner or board_member (400).',
@@ -409,13 +411,16 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string }> }>(
       })
     }
 
+    const taxColumn = resolveTaxColumn(fields, personnummer)
+    const warnings = taxColumn.warning ? [taxColumn.warning] : []
+
     // The rules (EF owner #782, bank details, jämkning) and the insert are
     // lib/salary/employee-commands.ts, shared with the dashboard and MCP; a
     // dry run runs them all and writes nothing. The row comes back masked.
     const result = await createEmployee(ctx.supabase, {
       companyId: ctx.companyId!,
       userId: ctx.userId,
-      input: { ...fields, ...sealed.identity },
+      input: { ...fields, tax_column: taxColumn.tax_column, ...sealed.identity },
       dryRun: ctx.dryRun,
       columns: EMPLOYEE_RESPONSE_COLUMNS,
     })
@@ -444,9 +449,9 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string }> }>(
     }
 
     if (ctx.dryRun) {
-      return dryRunPreview(result.data.row, { requestId: ctx.requestId, log: ctx.log })
+      return dryRunPreview(result.data.row, { requestId: ctx.requestId, log: ctx.log, warnings })
     }
-    return created(result.data.row, { requestId: ctx.requestId })
+    return created(result.data.row, { requestId: ctx.requestId, warnings })
   },
   { requireIdempotencyKey: true },
 )

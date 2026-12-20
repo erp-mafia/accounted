@@ -926,6 +926,35 @@ describe('gnubok_create_employee', () => {
     expect(inserted.title).not.toContain(SAMPLE_PERSONNUMMER)
   })
 
+  it.each([
+    // Skatteverket's published test personnummer, born 1950 and 1990; the last one has a mistyped century.
+    ['over the age limit, column left out', '195001182046', undefined, 3, /kolumn 3.*lön/],
+    ['over the age limit, column named', '195001182046', 1, 1, null],
+    ['under the age limit, column left out', '199001012385', undefined, 1, null],
+    ['no possible birth year, column left out', `20${'199001012385'.slice(2)}`, undefined, 1, /Kontrollera personnumret/],
+  ])('%s: stages the tax column and shows it, with the reason when it was a choice', async (_case, personnummer, tax_column, expected, note) => {
+    const supabaseMock = makeCapturingSupabase({
+      company_settings: { data: { entity_type: 'ab' } },
+      fiscal_periods: { data: null },
+      pending_operations: { data: { id: 'op-column' }, error: null },
+    })
+
+    const result = (await createEmployee.execute(
+      { ...validArgs, personnummer, ...(tax_column ? { tax_column } : {}) },
+      'company-1', 'user-1', supabaseMock as never, { type: 'mcp_oauth' },
+    )) as { message: string; preview: Record<string, unknown> }
+
+    const inserted = supabaseMock.inserts.pending_operations?.[0] as { params: Record<string, unknown> }
+    expect(inserted.params.tax_column).toBe(expected)
+    expect(result.preview.tax_column).toBe(expected)
+    if (note) {
+      expect(result.preview.compliance_warning).toMatch(note)
+      expect(result.message).toMatch(note)
+    } else {
+      expect(result.preview.compliance_warning).toBeUndefined()
+    }
+  })
+
   it.each([true, undefined])('shows the approver the stödområde tick when it is set (%s)', async (regional_support) => {
     const supabaseMock = makeCapturingSupabase({
       company_settings: { data: { entity_type: 'ab' } },
