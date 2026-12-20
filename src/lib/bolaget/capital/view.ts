@@ -8,7 +8,7 @@ import { loadRegisterParties } from '../people'
 import type { RegisterParty } from '../types'
 import { loadCapitalChanges } from './capital-changes'
 import { loadContributions } from './contributions'
-import { loadDistributions, loadDividends } from './dividends'
+import { loadDistributions, loadDividends, unpostedSteps } from './dividends'
 import { CAPITAL_CHANGE_LABELS_SV } from './types'
 
 function identity(p: RegisterParty | undefined): string | null {
@@ -18,7 +18,10 @@ function identity(p: RegisterParty | undefined): string | null {
 
 export async function loadCapitalView(ctx: OperationContext) {
   const [dividends, contributions, changes] = await Promise.all([loadDividends(ctx.supabase, ctx.companyId), loadContributions(ctx), loadCapitalChanges(ctx)])
-  const distributions = await loadDistributions(ctx.supabase, ctx.companyId, dividends.map((d) => d.id))
+  const [distributions, unposted] = await Promise.all([
+    loadDistributions(ctx.supabase, ctx.companyId, dividends.map((d) => d.id)),
+    unpostedSteps(ctx.supabase, ctx.companyId, dividends),
+  ])
   const partyIds = [
     ...[...distributions.values()].flat().map((r) => r.party_id),
     ...contributions.map((c) => c.party_id),
@@ -36,6 +39,7 @@ export async function loadCapitalView(ctx: OperationContext) {
       decided_by: d.decided_by,
       origin: d.origin,
       status: d.status,
+      unposted_step: unposted.get(d.id)?.step ?? null,
       amount_per_share: d.amount_per_share,
       total_amount: d.total_amount,
       record_date: d.record_date,

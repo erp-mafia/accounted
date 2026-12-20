@@ -19,6 +19,7 @@ vi.mock('@/lib/bolaget/capital/dividends', () => ({
   recordLedgerDividend: vi.fn(),
   loadDividend: vi.fn(),
   dividendPayoutCandidates: vi.fn(),
+  unpostedSteps: vi.fn(async () => new Map()),
 }))
 vi.mock('@/lib/bolaget/capital/ku31', () => ({ loadKu31Status: vi.fn(), saveKu31Settings: vi.fn(), generateKu31File: vi.fn(), generateKu31Statements: vi.fn() }))
 vi.mock('@/lib/bolaget/capital/ku-statements-pdf', () => ({ renderKuStatementsPdf: vi.fn().mockResolvedValue(Buffer.from('%PDF-ku31')) }))
@@ -29,7 +30,7 @@ vi.mock('@/lib/bolaget/capital/capital-changes', () => ({ createCapitalChange: v
 import { requireAuth } from '@/lib/auth/require-auth'
 import { bolagetGate } from '@/lib/bolaget/gate'
 import { loadCapitalView } from '@/lib/bolaget/capital/view'
-import { bookDividend, cancelDividend, createDividend, dividendPayoutCandidates, listPayoutsAwaitingRecipients, loadDividend, payDividend, recordLedgerDividend } from '@/lib/bolaget/capital/dividends'
+import { bookDividend, cancelDividend, createDividend, dividendPayoutCandidates, listPayoutsAwaitingRecipients, loadDividend, payDividend, recordLedgerDividend, unpostedSteps } from '@/lib/bolaget/capital/dividends'
 import { generateKu31File, generateKu31Statements, loadKu31Status, saveKu31Settings } from '@/lib/bolaget/capital/ku31'
 import { renderKuStatementsPdf } from '@/lib/bolaget/capital/ku-statements-pdf'
 import { setKuWithdrawalNeverFiled } from '@/lib/bolaget/capital/ku-file-identifiers'
@@ -226,6 +227,13 @@ describe('GET /api/bolaget/capital/dividends/{id}/payouts', () => {
     vi.mocked(loadDividend).mockResolvedValueOnce({ id: DIVIDEND, status: 'paid', decided_on: '2026-05-01', total_amount: 100000 } as never)
     expect((await (await getPayouts(req(url, undefined, 'GET'), idParams(DIVIDEND))).json()).data.payouts).toEqual([])
     expect(dividendPayoutCandidates).toHaveBeenCalledTimes(1)
+  })
+
+  it('answers them for a dividend marked paid whose payout was never posted', async () => {
+    vi.mocked(loadDividend).mockResolvedValueOnce({ id: DIVIDEND, status: 'paid', decided_on: '2026-05-01', total_amount: 100000 } as never)
+    vi.mocked(unpostedSteps).mockResolvedValueOnce(new Map([[DIVIDEND, { step: 'payout', draftId: null }]]))
+    vi.mocked(dividendPayoutCandidates).mockResolvedValueOnce([payout])
+    expect((await (await getPayouts(req(url, undefined, 'GET'), idParams(DIVIDEND))).json()).data.payouts).toEqual([payout])
   })
 })
 

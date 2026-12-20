@@ -25531,6 +25531,8 @@
     "col_date": "Date",
     "status_decided": "Decided",
     "status_booked": "Booked",
+    "status_unposted_decision": "Booking not finished",
+    "status_unposted_payout": "Payout not booked",
     "status_paid": "Paid",
     "status_cancelled": "Cancelled",
     "book_action": "Book",

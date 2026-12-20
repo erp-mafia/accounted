@@ -17074,6 +17074,28 @@ const BOLAGET_CAPITAL: Record<string, StructuredErrorEntry> = {
     message_en: 'The dividend has the wrong status for this step: a decision is booked once, paid after it is booked and cancelled once.',
     thrown_message_sv: true,
   },
+  // A step claimed moments ago: its verifikat may still be on its way (lib/bolaget/capital/dividends.ts).
+  DIVIDEND_STEP_IN_PROGRESS: {
+    httpStatus: 409,
+    message_sv: 'Utdelningen håller på att bokföras, eller så avbröts bokföringen nyss. Vänta en kvart och försök igen om den fortfarande inte är klar.',
+    message_en: 'The dividend is being booked, or the booking was interrupted just now. Wait 15 minutes and try again if it is still not finished.',
+  },
+  DIVIDEND_NOT_BOOKED: {
+    httpStatus: 409,
+    message_sv: 'Bokföringen av utdelningen blev inte klar, så den har inget verifikat. Bokför utdelningen igen först.',
+    message_en: 'The booking of the dividend did not finish, so it has no voucher. Book the dividend again first.',
+  },
+  DIVIDEND_STEP_PERIOD_LOCKED: {
+    httpStatus: 409,
+    message_sv: 'Bokföringen av utdelningen blev inte klar, och räkenskapsåret har låsts sedan dess. Lås upp räkenskapsåret under Inställningar › Bokföring › Räkenskapsår, så kan utdelningen bokföras igen eller avbrytas.',
+    message_en: 'The booking of the dividend did not finish, and the fiscal year has been locked since. Unlock the fiscal year under Settings › Bookkeeping › Fiscal years, and the dividend can be booked again or cancelled.',
+  },
+  DIVIDEND_VOUCHER_UNLINKED: {
+    httpStatus: 409,
+    message_sv: 'Utdelningen verkar redan vara bokförd i ett verifikat som den inte är kopplad till. Kontrollera om det är den här utdelningen. Återför i så fall verifikatet under Verifikationer, så kan utdelningen bokföras igen eller avbrytas.',
+    message_en: 'The dividend seems to be booked already in a voucher it is not linked to. Check whether it is this dividend. If so, reverse the voucher under Vouchers, and the dividend can be booked again or cancelled.',
+    thrown_message_sv: true,
+  },
   DIVIDEND_ABOVE_BOARD_PROPOSAL: {
     httpStatus: 409,
     message_sv: 'Årsstämman beslutade en större utdelning än styrelsens förslag i årsredovisningen. Stämman får besluta om mer än styrelsen föreslagit eller godkänt bara om bolagsordningen kräver det eller en minoritet begärt det (18 kap. 1 och 11 §§ ABL).',

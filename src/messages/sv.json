@@ -25531,6 +25531,8 @@
     "col_date": "Datum",
     "status_decided": "Beslutad",
     "status_booked": "Bokförd",
+    "status_unposted_decision": "Bokföringen blev inte klar",
+    "status_unposted_payout": "Utbetalningen blev inte bokförd",
     "status_paid": "Utbetald",
     "status_cancelled": "Avbruten",
     "book_action": "Bokför",

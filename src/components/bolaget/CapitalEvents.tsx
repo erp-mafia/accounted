@@ -708,14 +708,16 @@ export function CapitalEvents() {
                   <td className={cn(TD_CLASS, 'text-right tabular-nums')}>{formatRowAmount(d.total_amount)}</td>
                   <td className={cn(TD_CLASS, 'date-figures')}>{formatDate(d.payment_date)}</td>
                   <td className={TD_CLASS}>
-                    {d.status === 'paid' || d.status === 'cancelled' ? (
+                    {d.unposted_step !== null ? (
+                      <Badge variant="outline">{t(`status_unposted_${d.unposted_step}`)}</Badge>
+                    ) : d.status === 'paid' || d.status === 'cancelled' ? (
                       <span className="text-xs text-muted-foreground">{statusLabel(d.status)}</span>
                     ) : (
                       <Badge variant="outline">{statusLabel(d.status)}</Badge>
                     )}
                   </td>
                   <td className={ROW_ACTIONS_TD}>
-                    {canWrite && d.status === 'decided' && (
+                    {canWrite && (d.status === 'decided' || d.unposted_step === 'decision') && (
                       <span className="flex justify-end">
                         {/* One recorded from the ledger and saved by half is booked already: it is cancelled and recorded again. */}
                         {d.origin === 'ledger' ? null : (
@@ -728,9 +730,9 @@ export function CapitalEvents() {
                         </Button>
                       </span>
                     )}
-                    {canWrite && (d.status === 'booked' || d.status === 'paid') && (
+                    {canWrite && (d.status === 'booked' || d.status === 'paid') && d.unposted_step !== 'decision' && (
                       <span className="flex justify-end">
-                        {d.status === 'booked' && (
+                        {(d.status === 'booked' || d.unposted_step === 'payout') && (
                           <Button variant="row" onClick={() => void openPay(d)}>
                             {t('pay_action')}
                           </Button>
