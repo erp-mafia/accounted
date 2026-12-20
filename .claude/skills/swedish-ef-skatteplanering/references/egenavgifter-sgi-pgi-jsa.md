@@ -242,7 +242,7 @@ This is one of the largest specific incentives för aktiv-classification:
 - Aktiv NV inkomst → JA
 - Passiv NV inkomst → NEJ
 
-### Beräkning (för den som inte har fyllt 66 år vid beskattningsårets ingång, IL 67 kap 7 §)
+### Beräkning (för den som inte har fyllt 66 år, från 2027 67 år, vid beskattningsårets ingång, IL 67 kap 7 §)
 
 | Inkomstskikt (arbetsinkomst) | Underlag 2025, SFS 2024:1131 (× kommunalskattesats) | Underlag 2026, SFS 2025:1376 (× kommunalskattesats) |
 |---|---|---|
@@ -265,7 +265,7 @@ Använd alltid Skatteverkets aktuella jobbskatteavdragsräknare i implementation
 
 ### Förhöjt JSA för pensionärer (åldersgräns)
 
-Personer som vid beskattningsårets ingång har fyllt **66 år** (gäller 2025 och 2026, IL 67 kap 8 §) får utökat JSA. En höjning av åldersgränsen till 67 år fr.o.m. 2027 är bara föreslagen (promemoria "Höjd åldersgräns och förstärkning av jobbskatteavdraget för seniorer", maj 2026), inte beslutad. Skattereduktionen enligt IL 67 kap 8 § (lydelse SFS 2024:1131, gäller 2025 och 2026) multipliceras inte med kommunalskattesatsen:
+Personer som vid beskattningsårets ingång har fyllt **66 år** (2025 och 2026) eller **67 år** (från 2027, SFS 2026:2175) får utökat JSA (IL 67 kap 8 §). Samma steg och procentsatser gäller 2027. Skattereduktionen enligt IL 67 kap 8 § (lydelse SFS 2024:1131, gäller 2025 och 2026) multipliceras inte med kommunalskattesatsen:
 
 - Arbetsinkomst högst 1,75 PBB: 22 % av arbetsinkomsten
 - Arbetsinkomst över 1,75 men högst 5,24 PBB: 0,2635 PBB + 7 % av arbetsinkomsten
@@ -353,7 +353,7 @@ Insight: A passive näringsidkare and an active näringsidkare may end up at sim
 - [ ] Apply regional nedsättning if i stödområde A
 - [ ] Compute SGI based on aktiv NV-inkomst, ignoring P-fond/expansionsfond dispositions
 - [ ] Compute PGI including all dispositions
-- [ ] Compute JSA per skiktreglerna (not 66 at year start: IL 67 kap 7 §; 66 or older: 8 §)
+- [ ] Compute JSA per skiktreglerna (under the age limit at year start: IL 67 kap 7 §; at or over it: 8 §; the limit is 66 through 2026, 67 from 2027)
 - [ ] Warn vid underlag < 40 001 kr (lose nedsättning) eller < 24 873 kr 2025 / 25 042 kr 2026 (lose PGI)
 - [ ] Surface advice: "Höja inkomsten över 40 001 kr ger 3 000 kr lägre skatt; rekommendation: minska schablonavdrag eller P-fond avsättning"
 - [ ] Track per-year underlag history för SGI bedömning av FK (uppbyggnadsskede inom första 36 mån)

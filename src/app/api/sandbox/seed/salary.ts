@@ -46,7 +46,7 @@ import { stockholmYearMonth, todayIsoStockholm } from '@/lib/dates/iso'
 
 /**
  * Skatteverket tax table + column both demo employees are registered on.
- * Column 1 is ordinary employment income for someone below 66 (SKV 434).
+ * Column 1 is ordinary employment income for someone under the tables' age limit (SKV 434).
  * route.ts loads exactly this table and column for the booked year.
  */
 export const SANDBOX_TAX_TABLE_NUMBER = 34
