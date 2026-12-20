@@ -22,10 +22,16 @@
  * (findSupplierInvoiceMatch answers null): which one it paid is the person's
  * call, and the hint is what Att bokföra's ready list confirms with one
  * press.
+ *
+ * An invoice a person has turned down for the row
+ * (dismissSupplierInvoiceSuggestion) is no candidate when the row is re-read:
+ * neither hinted nor booked. Nothing has been turned down for a new row, so
+ * nothing is read for it.
  */
+import { readRejectedSupplierInvoices } from '@/lib/reconciliation/rejected-pairs'
 import type { IngestMatcher } from '@/lib/transactions/ingest-matcher'
 import { isSupplierPaymentAutoBookEnabled } from '@/lib/env/supplier-payment-auto-book-switch'
-import { findSupplierInvoiceMatch } from './supplier-invoice-matching'
+import { findSupplierInvoiceMatch, paysByReference } from './supplier-invoice-matching'
 import { autoBookSupplierPayment, supplierInvoiceNamedExactly } from './supplier-payment-auto-book'
 
 export const supplierInvoiceIngestMatcher: IngestMatcher = {
@@ -36,7 +42,13 @@ export const supplierInvoiceIngestMatcher: IngestMatcher = {
   onReread: true,
   async match(batch, _state, { tx, reread }) {
     if (batch.pools.supplierInvoices.length === 0) return 'none'
-    const match = findSupplierInvoiceMatch(tx, batch.pools.supplierInvoices)
+    const turnedDown = reread
+      ? (await readRejectedSupplierInvoices(batch.supabase, batch.companyId, [tx.id])).get(tx.id)
+      : undefined
+    const candidates = turnedDown
+      ? batch.pools.supplierInvoices.filter((inv) => !turnedDown.has(inv.id))
+      : batch.pools.supplierInvoices
+    const match = findSupplierInvoiceMatch(tx, candidates)
     if (!match || batch.claims.has('supplier_invoice', match.supplierInvoice.id)) return 'none'
 
     const invoiceId = match.supplierInvoice.id
@@ -45,7 +57,12 @@ export const supplierInvoiceIngestMatcher: IngestMatcher = {
     // is left on it: booked, where the company is switched on and the
     // booking takes it.
     if (match.matchMethod === 'payment_reference' && isSupplierPaymentAutoBookEnabled(batch.companyId)) {
-      const exact = supplierInvoiceNamedExactly(tx, batch.pools.supplierInvoices)
+      // An OCR number that an invoice turned down for the row carries too, in
+      // any spelling (paysByReference), never books the one that is left.
+      const sharedWithTurnedDown = batch.pools.supplierInvoices.some(
+        (inv) => turnedDown?.has(inv.id) && paysByReference(tx.reference, inv),
+      )
+      const exact = sharedWithTurnedDown ? null : supplierInvoiceNamedExactly(tx, batch.pools.supplierInvoices)
       if (exact && exact.id === invoiceId) {
         const booked = await autoBookSupplierPayment(
           { supabase: batch.supabase, companyId: batch.companyId, userId: batch.userId, log: batch.log },

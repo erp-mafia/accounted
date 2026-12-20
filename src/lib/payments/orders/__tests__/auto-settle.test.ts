@@ -223,6 +223,32 @@ describe('settleOrderWithDebit', () => {
     expect(mockCreateJournalEntry).not.toHaveBeenCalled()
   })
 
+  it('refuses a debit a person has said did not pay the invoice, unless the bank names the order by its end-to-end id', async () => {
+    const dismissed = { transaction_id: ARCIM.transactionId, supplier_invoice_id: ARCIM.invoiceId, previous_state: null }
+    for (const basis of ['amount_account_date', 'payee'] as const) {
+      seed()
+      db.setTable('payment_match_log', { data: [dismissed] })
+      expect(await settle({ basis })).toEqual({ ok: false, reason: 'turned_down' })
+      expect(db.findCalls('transactions', 'update')).toEqual([])
+    }
+    expect(mockCreateJournalEntry).not.toHaveBeenCalled()
+
+    seed()
+    db.setTable('payment_match_log', { data: [dismissed] })
+    expect(await settle({ basis: 'end_to_end_id' })).toMatchObject({ ok: true })
+
+    // Another invoice turned down for the row says nothing about this one.
+    seed()
+    db.setTable('payment_match_log', { data: [{ ...dismissed, supplier_invoice_id: 'another-invoice' }] })
+    expect(await settle()).toMatchObject({ ok: true })
+  })
+
+  it('books nothing when what a person has turned down cannot be read', async () => {
+    db.setTable('payment_match_log', { data: null, error: { code: '57014', message: 'timeout' } })
+    expect(await settle()).toMatchObject({ ok: false, reason: 'booking_failed' })
+    expect(mockCreateJournalEntry).not.toHaveBeenCalled()
+  })
+
   it('refuses a debit booked only through a voucher link (a samlingsverifikat), booking nothing (accounted#58)', async () => {
     // The pointer is empty, so the read above lets it through; the booking's
     // own gate sees the bank_line link to a posted verifikat.
@@ -371,7 +397,7 @@ describe('the debit of an order in a bank ingest a person started (their session
   let service: ReturnType<typeof createTableMockSupabase>
 
   /** A poll or a file import: the batch's client is the person's session. */
-  async function ingestDebit(tx: Transaction = debit) {
+  async function ingestDebit(tx: Transaction = debit, reread = false) {
     const batch: IngestBatch = {
       supabase: db.supabase as unknown as SupabaseClient,
       companyId: ARCIM.companyId,
@@ -383,7 +409,7 @@ describe('the debit of an order in a bank ingest a person started (their session
       pools: { customerInvoices: vi.fn(), supplierInvoices: [] },
       logMatch: vi.fn(),
     }
-    const outcome = await paymentOrderIngestMatcher.match(batch, { orders: [arcimOrder(accepted)] }, { tx, raw, reread: false })
+    const outcome = await paymentOrderIngestMatcher.match(batch, { orders: [arcimOrder(accepted)] }, { tx, raw, reread })
     return { batch, outcome }
   }
 
@@ -391,6 +417,42 @@ describe('the debit of an order in a bank ingest a person started (their session
     seed({ order: accepted, linkedAfter: false, debit, session: true })
     service = createTableMockSupabase({ payment_orders: { data: [{ id: ARCIM.orderId }] }, payment_order_events: { data: null } })
     mock.writer = service.supabase
+  })
+
+  it('neither books nor suggests the invoice a person turned down for the row, and leaves the order to its own debit', async () => {
+    db.setTable('payment_match_log', {
+      data: [{ transaction_id: ARCIM.transactionId, supplier_invoice_id: ARCIM.invoiceId, previous_state: null }],
+    })
+    const { batch, outcome } = await ingestDebit({ ...debit, potential_supplier_invoice_id: null }, true)
+
+    expect(outcome).toBe('none')
+    expect(mockCreateJournalEntry).not.toHaveBeenCalled()
+    expect(db.findCalls('transactions', 'update')).toEqual([])
+    expect(batch.claims.has('payment_order', ARCIM.orderId)).toBe(false)
+    expect(batch.claims.has('supplier_invoice', ARCIM.invoiceId)).toBe(false)
+  })
+
+  it('a refused booking does not write back the suggestion a person turned down for the row', async () => {
+    const dismissed = { transaction_id: ARCIM.transactionId, supplier_invoice_id: ARCIM.invoiceId, previous_state: null }
+    // Turning it down emptied the row's hint. The debit carries the order's own
+    // end-to-end id, so the booking is tried all the same.
+    const unhinted = { ...debit, potential_supplier_invoice_id: null, end_to_end_id: arcimOrder(accepted).end_to_end_id }
+    mockCreateJournalEntry.mockRejectedValue(new Error('booking refused'))
+
+    // Turned down, then the bank's re-read of the row: nothing is suggested.
+    db.setTable('payment_match_log', { data: [dismissed] })
+    const again = await ingestDebit(unhinted, true)
+    expect(mockCreateJournalEntry).toHaveBeenCalledTimes(1)
+    expect(again.outcome).toBe('none')
+    expect(again.batch.logMatch).not.toHaveBeenCalled()
+    expect(db.findCalls('transactions', 'update')).not.toContainEqual([{ potential_supplier_invoice_id: ARCIM.invoiceId }])
+
+    // Nothing turned down: the refused booking leaves the suggestion, as before.
+    seed({ order: accepted, linkedAfter: false, debit, session: true })
+    db.setTable('payment_match_log', { data: [] })
+    const first = await ingestDebit(unhinted, true)
+    expect(first.outcome).toBe('explained')
+    expect(db.findCalls('transactions', 'update')).toContainEqual([{ potential_supplier_invoice_id: ARCIM.invoiceId }])
   })
 
   it("books the debit with the session, as before, and links the order with the service writer, filtered to the order and the company it was read from", async () => {

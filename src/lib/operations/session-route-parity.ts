@@ -471,6 +471,7 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'POST /api/transactions/:id/match-batch': covered([`POST ${V}/transactions/:id/match-batch`, 'gnubok_match_batch_allocate']),
   'POST /api/transactions/:id/match-invoice': covered([`POST ${V}/transactions/:id/match-invoice`, 'gnubok_match_transaction_to_invoice']),
   'POST /api/transactions/:id/match-supplier-invoice': covered([`POST ${V}/transactions/:id/match-supplier-invoice`]),
+  'POST /api/transactions/:id/dismiss-supplier-suggestion': gap('P3', 'a person turns down a suggested supplier invoice for a bank row; an API client or agent books the row without the suggestion'),
   'POST /api/transactions/:id/match-expense-payout': covered([`POST ${V}/transactions/:id/match-expense-payout`, 'gnubok_match_expense_payout']),
   'POST /api/transactions/:id/match-rot-rut-payout': covered(['gnubok_settle_rot_rut_payout']),
   'POST /api/transactions/:id/refresh-exchange-rate': covered([`POST ${V}/transactions/:id/refresh-exchange-rate`]),
@@ -1463,5 +1464,7 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
  * like the single mark and the bulk booking beside it.
  * 181 -> 182: taking a wrong opening balance mark off a verifikat (#5524), a
  * gap like setting the mark.
+ * 182 -> 183: Avvisa förslaget for a supplier invoice suggested for a bank row,
+ * a person's answer in the match dialog.
  */
-export const GAP_CEILING = 182
+export const GAP_CEILING = 183

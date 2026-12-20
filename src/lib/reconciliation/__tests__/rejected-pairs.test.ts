@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import { createRowsMockSupabase, createTableMockSupabase } from '@/tests/helpers'
-import { readRejectedPairs } from '../rejected-pairs'
+import { readRejectedPairs, readRejectedSupplierInvoices } from '../rejected-pairs'
 
 const COMPANY = 'company-1'
 const cleared = (transactionId: string, entryId: string | null, companyId: string | null = COMPANY) => ({
@@ -69,5 +69,41 @@ describe('readRejectedPairs', () => {
     const { supabase } = createTableMockSupabase({ payment_match_log: { error: { message: 'boom', code: '57014' } } })
 
     await expect(readRejectedPairs(supabase as never, COMPANY, ['tx-1'])).rejects.toMatchObject({ message: 'boom', code: '57014' })
+  })
+})
+
+describe('readRejectedSupplierInvoices', () => {
+  const dismissed = (transactionId: string, invoiceId: string, companyId: string | null = COMPANY) => ({
+    company_id: companyId,
+    transaction_id: transactionId,
+    supplier_invoice_id: invoiceId,
+    action: 'suggestion_cleared',
+    previous_state: { potential_supplier_invoice_id: invoiceId },
+  })
+
+  it('answers the supplier invoices turned down, apart from the verifikat turned down for the same row', async () => {
+    const tables = {
+      payment_match_log: [
+        dismissed('tx-1', 'si-1'),
+        { ...cleared('tx-1', 'je-1'), supplier_invoice_id: null },
+        // Suggested once, never turned down.
+        { ...dismissed('tx-1', 'si-2'), action: 'auto_suggested' },
+      ],
+    }
+
+    expect(await readRejectedSupplierInvoices(createRowsMockSupabase(tables).supabase as never, COMPANY, ['tx-1'])).toEqual(
+      new Map([['tx-1', new Set(['si-1'])]]),
+    )
+    expect(await readRejectedPairs(createRowsMockSupabase(tables).supabase as never, COMPANY, ['tx-1'])).toEqual(
+      new Map([['tx-1', new Set(['je-1'])]]),
+    )
+  })
+
+  it('counts none that names another company or none', async () => {
+    const { supabase } = createRowsMockSupabase({
+      payment_match_log: [dismissed('tx-1', 'si-1', null), dismissed('tx-1', 'si-2', 'company-2')],
+    })
+
+    expect(await readRejectedSupplierInvoices(supabase as never, COMPANY, ['tx-1'])).toEqual(new Map())
   })
 })

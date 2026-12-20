@@ -435,6 +435,7 @@ export default function TransactionsPage() {
   const [matchDialogOpen, setMatchDialogOpen] = useState(false)
   const [selectedTransaction, setSelectedTransaction] = useState<TransactionWithInvoice | null>(null)
   const [isConfirmingMatch, setIsConfirmingMatch] = useState(false)
+  const [isDismissingSuggestion, setIsDismissingSuggestion] = useState(false)
   // The match refused a booked row (MATCH_SI_TX_ALREADY_BOOKED,
   // MATCH_INVOICE_TX_ALREADY_BOOKED): the dialog's soft block, for the row it
   // was refused for.
@@ -3374,6 +3375,66 @@ export default function TransactionsPage() {
     openInvoiceMatchPicker(tx)
   }
 
+  // The row pays no registered invoice: the category picker, as from the
+  // row's Kategori cell. The suggestion stays until it is dismissed.
+  function handleBookWithoutMatch() {
+    const tx = selectedTransaction
+    if (!tx) return
+    setMatchDialogOpen(false)
+    setMatchAlreadyBooked(null)
+    openCategoryDialog(tx)
+  }
+
+  // The suggested supplier invoice is not what the row paid: clear it, and it
+  // is not suggested for the row again. The row stays to be booked.
+  async function handleDismissSupplierSuggestion() {
+    const tx = selectedTransaction
+    const supplierInvoiceId = tx?.potential_supplier_invoice_id
+    if (!tx || !supplierInvoiceId) return
+    setIsDismissingSuggestion(true)
+    try {
+      const response = await fetch(`/api/transactions/${tx.id}/dismiss-supplier-suggestion`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ supplier_invoice_id: supplierInvoiceId }),
+      })
+      const payload = await response.json()
+      if (!response.ok) {
+        toast({
+          title: t('review_reject_failed'),
+          description: getErrorMessage(payload, { context: 'transaction' }),
+          variant: 'destructive',
+        })
+        return
+      }
+      // Att bokföra's cached read still offers the pair, with a one-press confirm.
+      forgetToBookRows()
+      setTransactions((prev) =>
+        prev.map((row) =>
+          row.id === tx.id && row.potential_supplier_invoice_id === supplierInvoiceId
+            ? { ...row, potential_supplier_invoice_id: null, potential_supplier_invoice: undefined }
+            : row,
+        ),
+      )
+      setMatchDialogOpen(false)
+      if (payload.data?.cleared === false) {
+        // Changed in another tab since the list was read: show what the row holds now.
+        toast({ title: t('suggestion_dismiss_changed') })
+        void refreshTransactions()
+        return
+      }
+      toast({ title: t('suggestion_dismissed_title'), description: t('suggestion_dismissed_description') })
+    } catch (error) {
+      toast({
+        title: t('review_reject_failed'),
+        description: getErrorMessage(error, { context: 'transaction' }),
+        variant: 'destructive',
+      })
+    } finally {
+      setIsDismissingSuggestion(false)
+    }
+  }
+
   function openInvoiceMatchPicker(transaction: TransactionWithInvoice) {
     if (transaction.amount >= 0) {
       setInvoicePickerTransaction(transaction)
@@ -5223,6 +5284,8 @@ export default function TransactionsPage() {
         <InvoiceMatchDialog
           open
           onOpenChange={(open) => {
+            // The answer closes the dialog: closed before it, the answer would close the next row's.
+            if (isDismissingSuggestion) return
             setMatchDialogOpen(open)
             if (!open) setMatchAlreadyBooked(null)
           }}
@@ -5232,6 +5295,9 @@ export default function TransactionsPage() {
           onLinkToExisting={handleLinkToExistingVoucher}
           onSplitAcrossInvoices={handleSplitFromMatchDialog}
           onPickAnother={handlePickAnotherFromMatchDialog}
+          onDismissSuggestion={() => void handleDismissSupplierSuggestion()}
+          isDismissing={isDismissingSuggestion}
+          onBookWithoutMatch={handleBookWithoutMatch}
           alreadyBooked={matchAlreadyBooked && matchAlreadyBooked.transactionId === selectedTransaction?.id ? matchAlreadyBooked : null}
         />
       )}

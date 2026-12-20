@@ -1548,6 +1548,28 @@ describe('a provider that takes supplier invoices', () => {
     expect(db.tables.transactions[0]).toMatchObject({ potential_supplier_invoice_id: 'si-1', journal_entry_id: null, supplier_invoice_id: null })
   })
 
+  it('does not suggest again the invoice a person turned down for the row', async () => {
+    db.tables.supplier_invoice_provider_handoffs = [handoff()]
+    db.tables.transactions = [stored_tx()]
+    const turnedDown = (supplierInvoiceId: string) => ({
+      id: 'log-1',
+      company_id: COMPANY,
+      transaction_id: stored_tx().id,
+      supplier_invoice_id: supplierInvoiceId,
+      action: 'suggestion_cleared',
+      previous_state: { potential_supplier_invoice_id: supplierInvoiceId },
+    })
+    const pays = () => transactionsAnswer([feedTransaction({ amount: -1250.5, settles: [{ ref: HANDOFF, amount: 1250.5, currency: 'SEK' }] })])
+
+    db.tables.payment_match_log = [turnedDown('si-1')]
+    expect((await run(connect(pays).deps)).transactions.suggested).toBe(0)
+    expect(db.tables.transactions[0].potential_supplier_invoice_id).toBeNull()
+
+    // Another invoice turned down for the row says nothing about this one.
+    db.tables.payment_match_log = [turnedDown('si-2')]
+    expect((await run(connect(pays).deps)).transactions.suggested).toBe(1)
+  })
+
   it('leaves a row a person has booked, a ref that is not ours and a row that pays several', async () => {
     db.tables.supplier_invoice_provider_handoffs = [handoff(), handoff({ id: '55555555-5555-4555-8555-555555555555', supplier_invoice_id: 'si-2' })]
     db.tables.transactions = [

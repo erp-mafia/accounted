@@ -45,6 +45,7 @@ import { dbError } from '@/lib/errors/db-error'
 import { createServiceClient } from '@/lib/supabase/server'
 import { bookSupplierBankMatch } from '@/lib/invoices/book-supplier-bank-match'
 import { unattendedSettlementMayMatch } from '@/lib/booking-review/check'
+import { readRejectedSupplierInvoices } from '@/lib/reconciliation/rejected-pairs'
 import { isMatchableSupplierInvoiceStatus } from '@/lib/bookkeeping/matchable-statuses'
 import type { SupplierInvoice, Transaction } from '@/types'
 import {
@@ -163,6 +164,8 @@ export async function withFinishedSignings<T extends Pick<PaymentOrderRow, 'comp
 export type SettleRefusal =
   | 'order_not_open'
   | 'transaction_not_open'
+  /** A person has said this debit did not pay the invoice (dismissSupplierInvoiceSuggestion). */
+  | 'turned_down'
   | 'amount_mismatch'
   | 'invoice_not_matchable'
   /** A block (Spärr) may hold what the settlement books: a person books it (accounted#145). */
@@ -244,6 +247,15 @@ export async function settleOrderWithDebit(
       !(transaction.amount < 0)
     ) {
       return { ok: false, reason: 'transaction_not_open' }
+    }
+
+    // A person has said this debit did not pay the invoice. The amount, the
+    // account, the day and the payee are what the suggestion they turned down
+    // was guessed from, so none of them outweighs the answer. The order's own
+    // end-to-end id does: there the bank itself names the payment.
+    if (basis !== 'end_to_end_id') {
+      const turnedDown = await readRejectedSupplierInvoices(supabase, companyId, [transaction.id])
+      if (turnedDown.get(transaction.id)?.has(order.supplier_invoice_id)) return { ok: false, reason: 'turned_down' }
     }
 
     // The debit must move exactly what the order said, in its currency (a

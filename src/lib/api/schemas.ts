@@ -3921,6 +3921,11 @@ export const MatchExpensePayoutSchema = z.object({
   claim_ids: z.array(uuid).min(1).max(200),
 })
 
+/** "Avvisa förslaget": the suggested supplier invoice the person saw. */
+export const DismissSupplierSuggestionSchema = z.object({
+  supplier_invoice_id: uuid,
+})
+
 export const MatchSupplierInvoiceSchema = z.object({
   supplier_invoice_id: uuid,
   // Same purpose as MatchInvoiceSchema.lines: user-edited rows override

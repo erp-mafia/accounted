@@ -21,7 +21,8 @@ export type MatchAction =
 
 /**
  * Log a payment match event to the append-only audit trail.
- * Never throws. Always await it: an un-awaited insert races the response,
+ * Never throws: answers whether the row was written, for a caller that reads
+ * it back. Always await it: an un-awaited insert races the response,
  * and a serverless function can freeze before the row lands
  * (__tests__/match-log-awaited.test.ts).
  */
@@ -43,7 +44,7 @@ export async function logMatchEvent(
     previousState?: Record<string, unknown>
     newState?: Record<string, unknown>
   }
-): Promise<void> {
+): Promise<boolean> {
   try {
     const { error } = await supabase.from('payment_match_log').insert({
       user_id: userId,
@@ -59,8 +60,10 @@ export async function logMatchEvent(
     })
     // supabase-js answers a refused insert (the action CHECK, RLS, a foreign key) with an error, never a throw.
     if (error) log.error('payment match audit row not written', { transactionId, action, code: error.code, message: error.message })
+    return !error
   } catch (err) {
     // The audit row must never break the match it records, but a lost row is a gap in the trail.
     log.error('payment match audit row not written', err as Error, { transactionId, action })
+    return false
   }
 }

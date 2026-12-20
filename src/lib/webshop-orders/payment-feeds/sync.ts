@@ -5,7 +5,8 @@ import { connectionFailureHealth, type ConnectionFailure } from '@/lib/connect/i
 import { addDaysIso, todayIsoStockholm } from '@/lib/dates/iso'
 import { isSaneDateString } from '@/lib/invariants'
 import type { Logger } from '@/lib/logger'
-import { ingestTransactions } from '@/lib/transactions/ingest'
+import { readRejectedSupplierInvoices } from '@/lib/reconciliation/rejected-pairs'
+import { fetchStoredExternalIds, ingestTransactions } from '@/lib/transactions/ingest'
 import type { IngestOptions, IngestResult, PaymentFeedPayoutPlatform, RawTransaction } from '@/types'
 import type { KustomSettlementRefusal } from '../kustom-settlement'
 import {
@@ -854,12 +855,23 @@ export async function syncPaymentFeedConnection(
               if (ingested.errors > 0) throw new StoreFailure(`${ingested.errors} payment feed rows were not stored`)
               // After the rows are stored, on a page read again too: the provider can name the invoice later than the row.
               const settled = await invoicesSettledByRows(admin, connection, answer.transactions.filter((tx) => tx.currency.toUpperCase() === cash.currency))
-              for (const [rowId, invoiceId] of settled) {
+              const invoiceByKey = new Map(
+                [...settled].map(([rowId, invoiceId]) => [
+                  paymentFeedTransactionExternalId(connection.provider, connection.merchant_ref, account.ref, rowId),
+                  invoiceId,
+                ]),
+              )
+              const storedIds = await fetchStoredExternalIds(admin, companyId, [...invoiceByKey.keys()])
+              const turnedDown = await readRejectedSupplierInvoices(admin, companyId, [...storedIds.values()].filter((id) => id !== null))
+              for (const [key, storedId] of storedIds) {
+                const invoiceId = invoiceByKey.get(key)
+                // An invoice a person has turned down for the row is not suggested there again.
+                if (!storedId || !invoiceId || turnedDown.get(storedId)?.has(invoiceId)) continue
                 const { data: suggested, error: suggestError } = await admin
                   .from('transactions')
                   .update({ potential_supplier_invoice_id: invoiceId })
                   .eq('company_id', companyId)
-                  .eq('external_id', paymentFeedTransactionExternalId(connection.provider, connection.merchant_ref, account.ref, rowId))
+                  .eq('id', storedId)
                   // A row a person has booked or matched is theirs.
                   .is('journal_entry_id', null)
                   .is('supplier_invoice_id', null)

@@ -14,6 +14,9 @@ vi.mock('../supplier-payment-auto-book', async (importOriginal) => ({
   autoBookSupplierPayment: mockAutoBook,
 }))
 
+const { mockTurnedDown } = vi.hoisted(() => ({ mockTurnedDown: vi.fn() }))
+vi.mock('@/lib/reconciliation/rejected-pairs', () => ({ readRejectedSupplierInvoices: mockTurnedDown }))
+
 const { supplierInvoiceIngestMatcher } = await import('../supplier-invoice-ingest-matcher')
 
 const log = { debug: () => {}, info: () => {}, warn: () => {}, error: () => {}, child: () => log } as never
@@ -65,6 +68,84 @@ const row = (description: string, overrides: Parameters<typeof makeTransaction>[
 
 beforeEach(() => {
   vi.clearAllMocks()
+  mockTurnedDown.mockResolvedValue(new Map())
+})
+
+describe('supplierInvoiceIngestMatcher, an invoice a person has turned down for the row', () => {
+  it('is not hinted again when the row is re-read', async () => {
+    mockTurnedDown.mockResolvedValue(new Map([['tx-1', new Set(['si-a'])]]))
+    const pool = [invoice('si-a')]
+    const { batch, updates, logMatch } = setup(pool)
+
+    expect(await supplierInvoiceIngestMatcher.match(batch, undefined, row('Bg-betalning', {}, true))).toBe('none')
+
+    expect(mockTurnedDown).toHaveBeenCalledWith(batch.supabase, 'company-1', ['tx-1'])
+    expect(updates).toEqual([])
+    expect(logMatch).not.toHaveBeenCalled()
+    // Still open for the row that did pay it.
+    expect(batch.pools.supplierInvoices).toBe(pool)
+    expect(batch.claims.has('supplier_invoice', 'si-a')).toBe(false)
+  })
+
+  it('no longer ties with the invoice the row did pay', async () => {
+    mockTurnedDown.mockResolvedValue(new Map([['tx-1', new Set(['si-a'])]]))
+    const { batch, updates } = setup([invoice('si-a'), invoice('si-b')])
+
+    expect(await supplierInvoiceIngestMatcher.match(batch, undefined, row('Bg-betalning', {}, true))).toBe('explained')
+
+    expect(updates).toEqual([{ potential_supplier_invoice_id: 'si-b' }])
+    expect(batch.pools.supplierInvoices.map((inv) => inv.id)).toEqual(['si-a'])
+  })
+
+  it('is not booked by its OCR number either', async () => {
+    vi.stubEnv('SUPPLIER_PAYMENT_AUTO_BOOK_COMPANY_IDS', 'company-1')
+    mockTurnedDown.mockResolvedValue(new Map([['tx-1', new Set(['si-a'])]]))
+    const { batch, updates } = setup([invoice('si-a', { payment_reference: '400123456789' })])
+
+    expect(await supplierInvoiceIngestMatcher.match(batch, undefined, row('Bg-betalning', { reference: '400123456789' }, true))).toBe('none')
+
+    expect(mockAutoBook).not.toHaveBeenCalled()
+    expect(updates).toEqual([])
+    vi.unstubAllEnvs()
+  })
+
+  it('leaves the other invoice with the same OCR number a suggestion, never a booking', async () => {
+    vi.stubEnv('SUPPLIER_PAYMENT_AUTO_BOOK_COMPANY_IDS', 'company-1')
+    mockTurnedDown.mockResolvedValue(new Map([['tx-1', new Set(['si-a'])]]))
+    const { batch, updates } = setup([
+      invoice('si-a', { payment_reference: '400123456789' }),
+      invoice('si-b', { payment_reference: '400123456789' }),
+    ])
+
+    expect(await supplierInvoiceIngestMatcher.match(batch, undefined, row('Bg-betalning', { reference: '400123456789' }, true))).toBe('explained')
+
+    expect(mockAutoBook).not.toHaveBeenCalled()
+    expect(updates).toEqual([{ potential_supplier_invoice_id: 'si-b' }])
+    vi.unstubAllEnvs()
+  })
+
+  it('holds for the same OCR number in another spelling on the invoice that was turned down', async () => {
+    vi.stubEnv('SUPPLIER_PAYMENT_AUTO_BOOK_COMPANY_IDS', 'company-1')
+    mockTurnedDown.mockResolvedValue(new Map([['tx-1', new Set(['si-a'])]]))
+    const { batch, updates } = setup([
+      invoice('si-a', { payment_reference: '4001-2345 6789' }),
+      invoice('si-b', { payment_reference: '400123456789' }),
+    ])
+
+    expect(await supplierInvoiceIngestMatcher.match(batch, undefined, row('Bg-betalning', { reference: '400123456789' }, true))).toBe('explained')
+
+    expect(mockAutoBook).not.toHaveBeenCalled()
+    expect(updates).toEqual([{ potential_supplier_invoice_id: 'si-b' }])
+    vi.unstubAllEnvs()
+  })
+
+  it('costs a new row no read: nothing has been turned down for it', async () => {
+    const { batch } = setup([invoice('si-a')])
+
+    await supplierInvoiceIngestMatcher.match(batch, undefined, row('Bg-betalning'))
+
+    expect(mockTurnedDown).not.toHaveBeenCalled()
+  })
 })
 
 describe('supplierInvoiceIngestMatcher', () => {

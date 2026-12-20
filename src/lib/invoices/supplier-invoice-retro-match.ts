@@ -3,6 +3,7 @@ import { isMatchableSupplierInvoiceStatus, MATCHABLE_SUPPLIER_INVOICE_STATUSES }
 import { addDaysIso } from '@/lib/dates/iso'
 import { createLogger, type Logger } from '@/lib/logger'
 import { roundOre } from '@/lib/money'
+import { readRejectedSupplierInvoices, type RejectedPairs } from '@/lib/reconciliation/rejected-pairs'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { readInSlices } from '@/lib/supabase/read-in-slices'
 import type { SupplierInvoice, Transaction } from '@/types'
@@ -50,6 +51,10 @@ const defaultLog = createLogger('supplier-invoice-retro-match')
  * proposed here: it may be the same purchase booked twice beside the
  * invoice's registration, which a proposal cannot answer.
  *
+ * An invoice a person has turned down for a row
+ * (dismissSupplierInvoiceSuggestion) is no candidate for that row: it is not
+ * proposed there again, and no longer ties with the invoice the row did pay.
+ *
  * Reads and writes on the client it is given, scoped by companyId on every
  * query. Reads throw; the callers log.
  */
@@ -89,12 +94,14 @@ function fitsAlone(row: Transaction, invoice: SupplierInvoice): boolean {
 /**
  * Which open row each invoice gets, if any (see the file header). Pure.
  * `rows` are the candidate open rows, `openInvoices` every open invoice of
- * the company (the forward match's pool). A row goes to one invoice at most.
+ * the company (the forward match's pool), `turnedDown` the invoices a person
+ * has said a row did not pay. A row goes to one invoice at most.
  */
 export function pickSupplierInvoicePayments(
   invoices: readonly SupplierInvoice[],
   rows: readonly Transaction[],
   openInvoices: SupplierInvoice[],
+  turnedDown: RejectedPairs = new Map(),
 ): SupplierPaymentProposal[] {
   const taken = new Set<string>()
   const out: SupplierPaymentProposal[] = []
@@ -103,7 +110,8 @@ export function pickSupplierInvoicePayments(
     let best: { row: Transaction; match: SupplierInvoiceMatch } | null = null
     for (const row of rows) {
       if (taken.has(row.id) || !fitsAlone(row, invoice)) continue
-      const match = findSupplierInvoiceMatch(row, openInvoices)
+      const not = turnedDown.get(row.id)
+      const match = findSupplierInvoiceMatch(row, not ? openInvoices.filter((inv) => !not.has(inv.id)) : openInvoices)
       if (!match || match.supplierInvoice.id !== invoice.id) continue
       const closer =
         best !== null &&
@@ -202,7 +210,9 @@ export async function proposeSupplierInvoicePayments(
 
   // The open invoices are read, as ingest reads its pool
   // (lib/transactions/ingest.ts), only when a row fits one of these alone.
-  if (!rows.some((row) => invoices.some((invoice) => fitsAlone(row, invoice)))) return []
+  const fitting = rows.filter((row) => invoices.some((invoice) => fitsAlone(row, invoice)))
+  if (fitting.length === 0) return []
+  const turnedDown = await readRejectedSupplierInvoices(supabase, companyId, fitting.map((row) => row.id))
   const pool = await fetchAllRows<SupplierInvoice>(({ from: first, to }) =>
     supabase
       .from('supplier_invoices')
@@ -215,7 +225,7 @@ export async function proposeSupplierInvoicePayments(
   )
 
   const written: SupplierPaymentProposal[] = []
-  for (const proposal of pickSupplierInvoicePayments(invoices, rows, pool)) {
+  for (const proposal of pickSupplierInvoicePayments(invoices, fitting, pool, turnedDown)) {
     // Guarded against a row linked or proposed between the read and this write.
     const { data, error } = await supabase
       .from('transactions')

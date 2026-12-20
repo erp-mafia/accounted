@@ -3,19 +3,22 @@ import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { readInSlices } from '@/lib/supabase/read-in-slices'
 import { dbError } from '@/lib/errors/db-error'
 
-/** Per bank row, the verifikat a person has turned down for it. */
+/** Per bank row, what a person has turned down for it: verifikat, or supplier invoices. */
 export type RejectedPairs = ReadonlyMap<string, ReadonlySet<string>>
 
 interface RejectionRow {
   transaction_id: string
+  supplier_invoice_id: string | null
   previous_state: { potential_journal_entry_id?: string | null } | null
 }
 
 /**
- * What a person has turned down for these bank rows. Rejecting a proposal
- * (rejectJournalEntrySuggestions, suggestions.ts) clears it from the row and
- * leaves a 'suggestion_cleared' row in the behandlingshistorik that names the
- * verifikat it proposed; nothing else writes that action.
+ * What a person has turned down for these bank rows. Turning a proposal down
+ * clears it from the row and leaves a 'suggestion_cleared' row in the
+ * behandlingshistorik that names what it proposed: the verifikat
+ * (rejectJournalEntrySuggestions, suggestions.ts) or the supplier invoice
+ * (dismissSupplierInvoiceSuggestion, lib/invoices). Nothing else writes that
+ * action, and each reader below takes its own kind.
  *
  * Only rows that carry the company count. The log takes a row without one from
  * any signed-in user, about any company's bank row, so one says nothing about
@@ -23,16 +26,17 @@ interface RejectionRow {
  * such a proposal comes once more. Reads every page and throws on a failed
  * read: a pair missed here would be proposed again.
  */
-export async function readRejectedPairs(
+async function readRejected(
   supabase: SupabaseClient,
   companyId: string,
   transactionIds: readonly string[],
+  turnedDown: (row: RejectionRow) => string | null | undefined,
 ): Promise<RejectedPairs> {
   const { data, error } = await readInSlices<RejectionRow>(transactionIds, async (slice) => ({
     data: await fetchAllRows<RejectionRow>(({ from, to }) =>
       supabase
         .from('payment_match_log')
-        .select('transaction_id, previous_state')
+        .select('transaction_id, supplier_invoice_id, previous_state')
         .eq('company_id', companyId)
         .eq('action', 'suggestion_cleared')
         .in('transaction_id', slice)
@@ -44,10 +48,28 @@ export async function readRejectedPairs(
   if (error) throw dbError(error, null)
   const rejected = new Map<string, Set<string>>()
   for (const row of data) {
-    const entryId = row.previous_state?.potential_journal_entry_id
-    if (!entryId) continue
-    const entries = rejected.get(row.transaction_id) ?? new Set<string>()
-    rejected.set(row.transaction_id, entries.add(entryId))
+    const id = turnedDown(row)
+    if (!id) continue
+    const ids = rejected.get(row.transaction_id) ?? new Set<string>()
+    rejected.set(row.transaction_id, ids.add(id))
   }
   return rejected
+}
+
+/** The verifikat a person has turned down for each bank row. */
+export async function readRejectedPairs(
+  supabase: SupabaseClient,
+  companyId: string,
+  transactionIds: readonly string[],
+): Promise<RejectedPairs> {
+  return readRejected(supabase, companyId, transactionIds, (row) => row.previous_state?.potential_journal_entry_id)
+}
+
+/** The supplier invoices a person has turned down for each bank row. */
+export async function readRejectedSupplierInvoices(
+  supabase: SupabaseClient,
+  companyId: string,
+  transactionIds: readonly string[],
+): Promise<RejectedPairs> {
+  return readRejected(supabase, companyId, transactionIds, (row) => row.supplier_invoice_id)
 }

@@ -13,6 +13,7 @@ import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { dbError } from '@/lib/errors/db-error'
 import { chunk } from '@/lib/utils'
 import { ID_READ_CHUNK } from '@/lib/reconciliation/limits'
+import { readRejectedSupplierInvoices } from '@/lib/reconciliation/rejected-pairs'
 import { amountToOre, BANK_REDATE_MAX_DAYS, bankFeedRowTitle, bridgesFormerPlaceholder, contentBucketKey, descriptionsBridge, FALLBACK_DESCRIPTION, normalizeImportedDescription, reconcileStableExternalIds } from '@/lib/transactions/external-id'
 import { addDaysIso } from '@/lib/dates/iso'
 import { classifyTransactionMethod } from '@/lib/transactions/transaction-method'
@@ -1326,8 +1327,8 @@ export async function ingestTransactions(
       customerInvoices: async () => (invoiceMatchPool ??= await OPEN_INVOICES.loadCustomerInvoicePool(supabase, companyId)),
       supplierInvoices: [],
     },
-    logMatch(transactionId, action, opts) {
-      return logMatchEvent(supabase, userId, transactionId, action, opts)
+    async logMatch(transactionId, action, opts) {
+      await logMatchEvent(supabase, userId, transactionId, action, opts)
     },
   }
   const matchers = startIngestMatchers(gateIngestMatchers(INGEST_MATCHERS, gate), batch, tallyPass)
@@ -1517,15 +1518,22 @@ export async function ingestTransactions(
    * part keeps today's single-invoice path. A deposit whose every part names
    * its invoice by OCR is booked as one samlingsverifikat when the company
    * switched auto_book_customer_payments on; everything else is a
-   * suggestion. A failure leaves the row as it was and never fails the batch.
+   * suggestion. A supplier invoice a person has turned down for the row is
+   * suggested for none of its parts; a new row has none, so nothing is read
+   * for it. A failure leaves the row as it was and never fails the batch.
    */
-  const storePartsForRow = async (tx: Transaction, raw: RawTransaction): Promise<boolean> => {
+  const storePartsForRow = async (tx: Transaction, raw: RawTransaction, reread: boolean): Promise<boolean> => {
     const parts = raw.parts
     if (!feedCarriesSplits(INGEST_FEEDS, raw.import_source) || !parts || parts.length === 0) return false
     try {
       const open =
         !options?.rawInsertOnly && !tx.journal_entry_id && !tx.invoice_id && !tx.supplier_invoice_id && !tx.is_ignored
       const customerPool = open && tx.amount > 0 ? await batch.pools.customerInvoices() : null
+      const claimed = claims.ids(tx.amount > 0 ? 'customer_invoice' : 'supplier_invoice')
+      const turnedDown =
+        open && reread && tx.amount < 0 && batch.pools.supplierInvoices.length > 0
+          ? (await readRejectedSupplierInvoices(supabase, companyId, [tx.id])).get(tx.id)
+          : undefined
       const { suggestions, complete } = await applyTransactionSplit(supabase, {
         companyId,
         userId,
@@ -1535,7 +1543,7 @@ export async function ingestTransactions(
           ? {
               customerInvoices: tx.amount > 0 ? customerPool?.invoices ?? [] : [],
               supplierInvoices: tx.amount < 0 ? batch.pools.supplierInvoices : [],
-              excludeInvoiceIds: claims.ids(tx.amount > 0 ? 'customer_invoice' : 'supplier_invoice'),
+              excludeInvoiceIds: turnedDown ? new Set([...claimed, ...turnedDown]) : claimed,
             }
           : null,
       })
@@ -1629,7 +1637,7 @@ export async function ingestTransactions(
       }
       // The split travels with the re-read whether or not the row's own
       // fields changed: the parts always mirror the bank's latest word.
-      const completeSplit = await storePartsForRow(merged, raw)
+      const completeSplit = await storePartsForRow(merged, raw, true)
       if (!patch || !keysChanged) return
       log.info('enrichment on re-read: matching keys changed', {
         transactionId: stored.id,
@@ -1902,7 +1910,7 @@ export async function ingestTransactions(
 
     // The Bankgirot split, when the row carries one: stored beside the row
     // whatever follows, with its per-part suggestions for an open row.
-    const completeSplit = await storePartsForRow(newTransaction as Transaction, raw)
+    const completeSplit = await storePartsForRow(newTransaction as Transaction, raw, false)
 
     // rawInsertOnly: skip invoice matching, and auto-categorization
     if (options?.rawInsertOnly) continue
