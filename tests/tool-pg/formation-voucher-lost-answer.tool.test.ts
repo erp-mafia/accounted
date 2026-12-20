@@ -199,6 +199,19 @@ describe('the share capital voucher of a formation', () => {
     expect((await vouchers(formation)).draft ?? 0).toBe(0)
   })
 
+  it('is not taken from another setup of the formation that made a company of its own', async () => {
+    const formation = await registeredFormation()
+    const other = await seedCompany()
+    const b = clientHeldAt((method, url) => method === 'PATCH' && url.includes('/company_formations?'))
+    const second = setUp(formation, b.client).catch((e: { code?: string }) => e.code)
+    await b.reached
+    // Meanwhile another setup made its own company and named a voucher there.
+    await getPool().query(`UPDATE public.company_formations SET company_id = $2::uuid, setup_state = jsonb_build_object('companyId', $3::text, 'voucher', gen_random_uuid()::text) WHERE id = $1`, [formation.formationId, other.companyId, other.companyId])
+    b.release()
+    expect(await second).toBe('FORMATION_SETUP_FAILED')
+    expect(await vouchers(formation)).toEqual({})
+  })
+
   it('is booked once by two setups that run at the same time', async () => {
     const formation = await registeredFormation()
     const held = clientHeldAt(committing)

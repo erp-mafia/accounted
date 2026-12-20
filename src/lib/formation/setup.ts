@@ -93,9 +93,19 @@ function isIsoDate(value: string): boolean {
   return isSaneDateString(value)
 }
 
+/** Another setup of the same formation that made a company of its own: its voucher is not this company's. */
+const otherCompany = () => codedRefusal('FORMATION_SETUP_FAILED', 'Another setup of this formation set up a different company; this one stops.')
+
+/** The voucher the formation names now, and the company it is for. */
+async function storedVoucher(service: SupabaseClient, formation: FormationRow): Promise<{ voucher: string | null; companyId: unknown }> {
+  const stored = (await getFormation(service, formation.user_id, formation.id))?.setup_state
+  return { voucher: typeof stored?.voucher === 'string' ? stored.voucher : null, companyId: stored?.companyId }
+}
+
 /**
  * Records the steps that have run. The whole state is written, but never over
- * a voucher another run named since this one read it: that name is taken in.
+ * a voucher another run named since this one read it: that name is taken in,
+ * when it is for this run's company.
  */
 async function saveState(service: SupabaseClient, formation: FormationRow, state: SetupState, extra: Record<string, unknown> = {}) {
   for (let attempt = 0; attempt < 3; attempt++) {
@@ -107,8 +117,9 @@ async function saveState(service: SupabaseClient, formation: FormationRow, state
     const { data, error } = await (state.voucher ? write.eq('setup_state->>voucher', state.voucher) : write.is('setup_state->>voucher', null)).select('id')
     if (error) throw error
     if ((data ?? []).length > 0) return
-    const named = (await getFormation(service, formation.user_id, formation.id))?.setup_state?.voucher
-    state.voucher = typeof named === 'string' ? named : undefined
+    const stored = await storedVoucher(service, formation)
+    if (stored.voucher && stored.companyId !== state.companyId) throw otherCompany()
+    state.voucher = stored.voucher ?? undefined
   }
   throw codedRefusal('FORMATION_SETUP_FAILED', 'The setup state changed under this run each time it was written.')
 }
@@ -149,8 +160,9 @@ async function shareCapitalVoucher(ctx: OperationContext, service: SupabaseClien
   const credit = template.credit_account
   const formations = () => service.from('company_formations')
   for (let attempt = 0; attempt < 3; attempt++) {
-    const named = (await getFormation(service, formation.user_id, formation.id))?.setup_state?.voucher
-    const draftId = typeof named === 'string' ? named : null
+    const stored = await storedVoucher(service, formation)
+    if (stored.companyId !== ctx.companyId) throw otherCompany()
+    const draftId = stored.voucher
     const entry = draftId ? (await entryStates(ctx.supabase, ctx.companyId, [draftId])).get(draftId) : undefined
     // A draft deleted by hand (delete_last_voucher) posted nothing: booked anew. One reversed, or deleted once it was
     // posted or with nothing to tell which, was booked as far as setup goes and is never booked again here.
