@@ -1017,6 +1017,27 @@ describe('a refused start says where it left the payments (crm#1357)', () => {
   })
 })
 
+describe('an invoice whose payment the books already hold', () => {
+  it('is refused before anything moves or reaches the bank, naming the invoice, and stays approved', async () => {
+    const provider = fakeProvider()
+    registerPaymentInitiationProvider(provider)
+    db.setTable('payment_orders', { data: [order('o1'), order('o2')] })
+    db.setTable('journal_entries', { data: [{ id: 'je-1', source_id: 'inv-o2', source_type: 'supplier_invoice_paid', voucher_series: 'A', voucher_number: 7 }] })
+    db.setTable('supplier_invoice_payments', { data: [] })
+
+    const result = await startPaymentSigning(ctx, { orderIds: ['o1', 'o2'], method: 'qr', signer: SIGNER })
+
+    expect(result).toEqual({
+      ok: false,
+      code: 'PAYMENT_ORDERS_INELIGIBLE',
+      details: { skipped: [{ supplier_invoice_id: 'inv-o2', reason: 'payment_already_booked' }] },
+    })
+    expect(db.supabase.rpc).not.toHaveBeenCalled()
+    expect(provider.createPayment).not.toHaveBeenCalled()
+    expect(orderPatches()).toEqual([])
+  })
+})
+
 describe('a payment day further ahead than the bank takes', () => {
   it('is refused before anything moves or reaches the bank, naming the orders, and stays approved', async () => {
     const provider = fakeProvider()

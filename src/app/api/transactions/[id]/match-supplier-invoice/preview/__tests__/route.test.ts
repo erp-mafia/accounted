@@ -6,6 +6,11 @@ import {
 } from '@/tests/helpers'
 
 const { supabase: mockSupabase, enqueue, reset } = createQueuedMockSupabase()
+// Nothing stands unlinked in these tests: unlinked-verifikat.test.ts covers the check itself.
+vi.mock('@/lib/invoices/unlinked-verifikat', () => ({
+  unlinkedVerifikatRefusal: vi.fn(async () => null),
+  unlinkedVerifikat: vi.fn(async () => new Map()),
+}))
 vi.mock('@/lib/supabase/server', () => ({
   createClient: () => Promise.resolve(mockSupabase),
 }))
@@ -31,6 +36,7 @@ import { GET } from '../route'
 import { buildSupplierInvoicePaymentLines } from '@/lib/bookkeeping/supplier-invoice-entries'
 import { fetchExchangeRate } from '@/lib/currency/riksbanken'
 import { planRegistrationBeforeSettlement } from '@/lib/supplier-invoices/registration-first'
+import { unlinkedVerifikatRefusal } from '@/lib/invoices/unlinked-verifikat'
 
 const mockUser = { id: 'user-1', email: 'test@test.se' }
 const TX_UUID = '11111111-1111-4111-8111-111111111111'
@@ -47,6 +53,19 @@ function makeReq() {
     `http://localhost/api/transactions/${TX_UUID}/match-supplier-invoice/preview?supplier_invoice_id=${SI_UUID}`,
   )
 }
+
+it('refuses a payment the books already hold, as the match does', async () => {
+  vi.mocked(unlinkedVerifikatRefusal).mockResolvedValueOnce({ code: 'VOUCHER_POSTED_NOT_LINKED' as const, details: { journal_entry_id: 'je-1', voucher: 'A7', invoice_id: SI_UUID } })
+  enqueue({ data: { id: TX_UUID, date: '2026-02-01', amount: -1001, currency: 'SEK', amount_sek: null, cash_account_id: null }, error: null })
+  enqueue({ data: { id: SI_UUID, currency: 'SEK', exchange_rate: null, total: 1001, remaining_amount: 1001, registration_journal_entry_id: 'je-registered', items: [] }, error: null })
+
+  const { status, body } = await parseJsonResponse<{ error: { code: string; details: unknown } }>(
+    await GET(makeReq(), createMockRouteParams({ id: TX_UUID })),
+  )
+
+  expect(status).toBe(409)
+  expect(body.error).toMatchObject({ code: 'VOUCHER_POSTED_NOT_LINKED', details: { journal_entry_id: 'je-1', voucher: 'A7' } })
+})
 
 // Regression: the sticky company_settings.last_supplier_payment_account
 // (written whenever a supplier invoice is marked paid "with private funds",

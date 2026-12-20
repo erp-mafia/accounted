@@ -24,6 +24,7 @@ import { releaseDoubtfulReserveAfterChange } from '@/lib/customer-loss/doubtful'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { clearSettledInvoiceSuggestions } from '@/lib/invoices/clear-settled-invoice-suggestions'
 import { emitInvoicePaidIfSettled, emitSupplierInvoicePaidIfSettled } from '@/lib/invoices/paid-events'
+import { unlinkedVerifikatRefusal } from '@/lib/invoices/unlinked-verifikat'
 import { linkBasisColumns } from '@/lib/links/stamp'
 import type { OperationContext, OperationOutcome, OperationWarning } from '@/lib/operations/types'
 import { postingPort } from '@/lib/posting/port'
@@ -168,6 +169,18 @@ export async function bookCounterpartySetoff(
   const { plan } = planned
   if (input.expectedPartyId && input.expectedPartyId !== plan.partyId) {
     return { ok: false, code: 'SETOFF_PARTY_MISMATCH', details: { expected_party_id: input.expectedPartyId } }
+  }
+
+  // A payment of either invoice that the books already hold: the set-off
+  // would settle the same fordran or skuld a second time.
+  try {
+    const standing =
+      (await unlinkedVerifikatRefusal(supabase, companyId, [plan.supplierInvoice.id], 'supplier_payment')) ??
+      (await unlinkedVerifikatRefusal(supabase, companyId, [plan.invoice.id], 'payment'))
+    if (standing) return { ok: false, code: standing.code, details: { ...standing.details } }
+  } catch (err) {
+    log.error('counterparty set-off stopped: a verifikat already posted could not be ruled out', err as Error)
+    return { ok: false, code: 'SETOFF_BOOKING_FAILED' }
   }
 
   const lock = await checkPeriodLock(supabase, companyId, setoffDate)

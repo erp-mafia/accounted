@@ -93,7 +93,7 @@ import { recordVerificationCheck } from './verification-record'
 import { verificationRequiredFor } from './readiness'
 import { buildPartyContext, ownerSignsAccount, type SignerInput } from './party'
 import { paymentAccountContext } from './debtor'
-import { cancelForClosedInvoice, endFailedSigning, releasePaymentOrder, stopSigningOrders, unpayableOrders, type RefusedPayment, type StoppedSigning } from './release'
+import { cancelForClosedInvoice, endFailedSigning, ordersAlreadyBooked, releasePaymentOrder, stopSigningOrders, unpayableOrders, type RefusedPayment, type StoppedSigning } from './release'
 import { secondSignatureHere, secondSignatureViaApi } from './second-signature'
 import { logPaymentOrderEvents, sanitizedProviderMessage, signingTargetOf, type PaymentOrderBatchRow, type PaymentOrderBatchStatus, type PaymentOrderRow } from './types'
 
@@ -1128,6 +1128,15 @@ export async function startPaymentSigning(
     if (previewOrders.length > 1) return { ok: false, code: 'PAYMENT_ABROAD_ONE_AT_A_TIME' }
     const payees = await loadAbroadPayees(ctx.supabase, ctx.companyId, previewOrders)
     if (!payees.ok) return payees.outcome
+  }
+  // An invoice whose payment the books already hold gets no payment at the
+  // bank: the claim below asks only what the invoice itself says.
+  const booked = await ordersAlreadyBooked(ctx.supabase, previewOrders)
+  if (booked.size > 0) {
+    const skipped = previewOrders
+      .filter((o) => booked.has(o.id))
+      .map((o) => ({ supplier_invoice_id: o.supplier_invoice_id, reason: 'payment_already_booked' }))
+    return { ok: false, code: 'PAYMENT_ORDERS_INELIGIBLE', details: { skipped } }
   }
   // A day further ahead than the bank takes is refused while the order is
   // still only approved: the bank would refuse its create, which fails it for

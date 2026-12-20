@@ -229,6 +229,23 @@ describe('preparePaymentOrders', () => {
     expect(result.data.warnings).toContainEqual({ supplier_invoice_id: 'c', code: 'unattested' })
   })
 
+  it('leaves out an invoice whose payment the books already hold, and stops when they cannot be read', async () => {
+    db.setTable('supplier_invoices', { data: [invoice('a', { paid_amount: 0, payment_journal_entry_id: null }), invoice('b')] })
+    db.setTable('journal_entries', { data: [{ id: 'je-1', source_id: 'a', source_type: 'supplier_invoice_paid', voucher_series: 'A', voucher_number: 7 }] })
+    db.setTable('supplier_invoice_payments', { data: [] })
+    db.setTable('rpc:create_payment_orders', { data: { ok: true, orders: [{ id: 'order-b', supplier_invoice_id: 'b' }] } })
+    const ask = () => preparePaymentOrders(ctx, { supplierInvoiceIds: ['a', 'b'], cashAccountId: 'acct-1', today: '2026-09-30' })
+
+    const result = await ask()
+    if (!result.ok || result.dryRun) throw new Error('unexpected')
+    expect(result.data.skipped).toEqual([{ supplier_invoice_id: 'a', reason: 'payment_already_booked' }])
+    const [args] = db.findCall('rpc:create_payment_orders', 'rpc') as [{ p_orders: Array<Record<string, unknown>> }]
+    expect(args.p_orders.map((o) => o.supplier_invoice_id)).toEqual(['b'])
+
+    db.setTable('journal_entries', { data: null, error: { message: 'timeout' } })
+    await expect(ask()).rejects.toThrow()
+  })
+
   it('stops when the attest policy cannot be read: it never reads as no policy', async () => {
     const failed = { message: 'policy read failed' }
     db.setTable('company_attest_policies', { data: null, error: failed })

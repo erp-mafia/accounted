@@ -32,6 +32,11 @@ const mocks = vi.hoisted(() => ({
   })),
 }))
 
+// Nothing stands unlinked in these tests: unlinked-verifikat.test.ts covers the check itself.
+vi.mock('@/lib/invoices/unlinked-verifikat', () => ({
+  unlinkedVerifikatRefusal: vi.fn(async () => null),
+  unlinkedVerifikat: vi.fn(async () => new Map()),
+}))
 vi.mock('@/lib/payments/orders/signed-payment', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/payments/orders/signed-payment')>()),
   findSignedBankPayment: (...args: unknown[]) => mocks.signed(...args),
@@ -76,6 +81,7 @@ vi.mock('@/lib/supplier-invoices/registration-first', () => ({
 }))
 
 import { postingPort } from '@/lib/posting/port'
+import { unlinkedVerifikatRefusal } from '@/lib/invoices/unlinked-verifikat'
 import {
   bookSupplierSettlement,
   planSupplierSettlement,
@@ -138,6 +144,20 @@ describe('planSupplierSettlement: what every door refuses', () => {
       details: { payment_account: '3740' },
     })
     expect(db.supabase.from).not.toHaveBeenCalled()
+  })
+
+  it('a payment the books already hold, naming its verifikat', async () => {
+    const refusal = { code: 'VOUCHER_POSTED_NOT_LINKED' as const, details: { journal_entry_id: 'je-1', voucher: 'A7', invoice_id: 'si-1' } }
+    vi.mocked(unlinkedVerifikatRefusal).mockResolvedValueOnce(refusal)
+    const { outcome } = await plan(invoice(), { paymentDate: '2026-05-12' })
+    expect(outcome).toEqual({ ok: false, ...refusal })
+    expect(vi.mocked(unlinkedVerifikatRefusal).mock.calls[0].slice(1)).toEqual(['company-1', ['si-1'], 'supplier_payment'])
+  })
+
+  it('a payment while the books cannot be read', async () => {
+    vi.mocked(unlinkedVerifikatRefusal).mockRejectedValueOnce(new Error('timeout'))
+    const { outcome } = await plan(invoice(), { paymentDate: '2026-05-12' })
+    expect(outcome).toMatchObject({ ok: false, code: 'SI_PAID_FAILED' })
   })
 
   it('refuses every class from 3 to 8, and a class-9 account', async () => {

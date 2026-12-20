@@ -5,6 +5,7 @@ import { UpdateSupplierInvoiceSchema } from '@/lib/api/schemas'
 import { deleteSupplierInvoice } from '@/lib/supplier-invoices/manage'
 import { updateSupplierInvoiceHeader } from '@/lib/supplier-invoices/update-header'
 import { sessionFailureResponse } from '@/lib/operations/session'
+import { unlinkedVerifikat } from '@/lib/invoices/unlinked-verifikat'
 import { unlinkablePaymentIds, type UnlinkablePaymentRow } from '@/lib/invoices/supplier-voucher-unlink'
 import { releasesItsUnderlag, releasesItsUnderlagNow } from '@/lib/supplier-invoices/released-underlag'
 import { readAttestHold } from '@/lib/supplier-invoices/attest-hold'
@@ -71,11 +72,19 @@ export const GET = withRouteContext<{ params: Promise<{ id: string }> }>(
   // page's bank-app code waits for the same attest. Null when the policy
   // cannot be read: the page then offers no code.
   let waitsForAttest: boolean | null = false
+  // A payment verifikat the invoice does not know of: it may be paid already,
+  // so the page's bank-app code waits for this too. Null as above.
+  let paymentAlreadyBooked: boolean | null = false
   if (!SETTLED_SUPPLIER_INVOICE_STATUSES.has(invoice.status)) {
     try {
       waitsForAttest = (await readAttestHold(supabase, companyId, { strict: true }))(invoice)
     } catch {
       waitsForAttest = null
+    }
+    try {
+      paymentAlreadyBooked = (await unlinkedVerifikat(supabase, companyId, [invoice.id], 'supplier_payment')).size > 0
+    } catch {
+      paymentAlreadyBooked = null
     }
   }
 
@@ -86,6 +95,7 @@ export const GET = withRouteContext<{ params: Promise<{ id: string }> }>(
       credited_original: creditedOriginal,
       register_again_inbox_item_id: registerAgainInboxItemId,
       waits_for_attest: waitsForAttest,
+      payment_already_booked: paymentAlreadyBooked,
     },
   })
   },

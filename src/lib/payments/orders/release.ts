@@ -18,6 +18,7 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Logger } from '@/lib/logger'
+import { unlinkedVerifikat } from '@/lib/invoices/unlinked-verifikat'
 import {
   PaymentProviderError,
   providerWriteOutcome,
@@ -91,7 +92,28 @@ export async function releasePaymentOrder(
 }
 
 /**
- * Orders whose invoice no longer needs paying: paid, credited, reversed, gone, or reduced below the order.
+ * Orders whose invoice has a payment verifikat it does not know of: the money
+ * may have left already, so nothing more is sent until a person links or
+ * reverses it. Throws when the books cannot be read.
+ */
+export async function ordersAlreadyBooked(
+  supabase: SupabaseClient,
+  orders: ReadonlyArray<Pick<PaymentOrderRow, 'id' | 'company_id' | 'purpose' | 'supplier_invoice_id'>>,
+): Promise<Set<string>> {
+  const invoices = new Map<string, Set<string>>()
+  const ofInvoices = orders.filter((order) => order.purpose === 'supplier_invoice' && order.supplier_invoice_id)
+  for (const { company_id, supplier_invoice_id } of ofInvoices) {
+    invoices.set(company_id, (invoices.get(company_id) ?? new Set()).add(supplier_invoice_id!))
+  }
+  const booked = await Promise.all(
+    [...invoices].map(([companyId, ids]) => unlinkedVerifikat(supabase, companyId, [...ids], 'supplier_payment')),
+  )
+  return new Set(ofInvoices.filter((order) => booked.some((found) => found.has(order.supplier_invoice_id!))).map((order) => order.id))
+}
+
+/**
+ * Orders whose invoice no longer needs paying: paid, credited, reversed, gone, reduced below the order, or
+ * with its payment in the books already (ordersAlreadyBooked).
  * Only an order that pays a supplier invoice can be one. A skattekonto or salary payment has no invoice
  * that could close under it, so it stays payable here, in the signing and in the status sync alike
  * (release_payment_order sends it back to approved for the same reason).
@@ -110,11 +132,13 @@ export async function unpayableOrders(writer: SupabaseClient, orders: PaymentOrd
       (invoice) => [invoice.id, invoice],
     ),
   )
+  const booked = await ordersAlreadyBooked(writer, invoiceOrders)
   return new Set(
     invoiceOrders
       .filter((order) => {
         const invoice = order.supplier_invoice_id ? invoices.get(order.supplier_invoice_id) : undefined
         return (
+          booked.has(order.id) ||
           !invoice ||
           invoice.company_id !== order.company_id ||
           Boolean(invoice.is_credit_note) ||
@@ -429,7 +453,8 @@ export async function endFailedSigning(
 /**
  * An order's payment waits unsigned at the bank and its invoice no longer
  * needs paying: cancel the payment there. A confirmed cancel cancels the
- * order (release_payment_order finds the invoice closed). A cancel that never
+ * order (release_payment_order finds the invoice closed), or lets it go back
+ * to approved when only the books say the invoice is paid. A cancel that never
  * reached the bank is tried again later ('retry'); any other answer holds the
  * order for a person ('held'), recorded as a cancel_requested event that the
  * status sync does not repeat.

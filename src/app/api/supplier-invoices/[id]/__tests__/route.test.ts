@@ -21,6 +21,9 @@ vi.mock('@/lib/payments/provider-handoffs', async (importOriginal) => ({
   ...handoffs,
 }))
 
+const unlinkedVerifikatMock = vi.hoisted(() => vi.fn(async () => new Map<string, unknown>()))
+vi.mock('@/lib/invoices/unlinked-verifikat', () => ({ unlinkedVerifikat: unlinkedVerifikatMock }))
+
 vi.mock('@/lib/auth/require-auth', () => ({
   requireAuth: (...args: unknown[]) => requireAuthMock(...args),
 }))
@@ -510,6 +513,22 @@ describe('GET /api/supplier-invoices/[id]', () => {
     const { status, body } = await parseJsonResponse<{ data: { waits_for_attest: boolean | null } }>(await getRequest('si-1'))
     expect(status).toBe(200)
     expect(body.data.waits_for_attest).toBeNull()
+  })
+
+  it.each([
+    ['true when they do', () => unlinkedVerifikatMock.mockResolvedValueOnce(new Map([['si-1', {}]])), true],
+    ['false when they do not', () => undefined, false],
+    ['null when they cannot be read, so the page offers no code', () => unlinkedVerifikatMock.mockRejectedValueOnce(new Error('timeout')), null],
+  ])('says whether the books hold a payment the invoice does not know of: %s', async (_label, books, expected) => {
+    books()
+    readAttestHoldMock.mockResolvedValue(() => false)
+    enqueue({
+      data: { id: 'si-1', status: 'registered', approved_at: null, is_credit_note: false, credited_invoice_id: null, items: [], payments: [] },
+      error: null,
+    })
+    const { status, body } = await parseJsonResponse<{ data: { payment_already_booked: boolean | null } }>(await getRequest('si-1'))
+    expect(status).toBe(200)
+    expect(body.data.payment_already_booked).toBe(expected)
   })
 
   it('holds no settled invoice and reads no policy for it', async () => {

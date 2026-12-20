@@ -232,6 +232,10 @@ export async function syncInvoiceStatusFromPaymentEntry(
     ...resolved.transactionIds,
     ...resolved.paymentRows.map((r) => r.transaction_id),
   ]
+  const release = async (invoiceColumn: 'invoice_id' | 'supplier_invoice_id') => {
+    await releaseLinkedTransactions(supabase, companyId, entryId, releaseTransactionIds, invoiceColumn)
+    if (reversedAmount === null) await releaseRowsLeftNamingInvoice(supabase, companyId, entry)
+  }
 
   if (entry.source_type.startsWith('supplier_invoice')) {
     // Column is `total`, not `total_amount` (supplier_invoices has never had a
@@ -278,11 +282,15 @@ export async function syncInvoiceStatusFromPaymentEntry(
         // the restore would reopen it at its full total.
         const neverPaid = unrowed === 0 && !['paid', 'partially_paid'].includes(supplierInvoice.status)
         if (unrowed === 'nothing_to_revert' || neverPaid) {
-          await releaseLinkedTransactions(supabase, companyId, entryId, releaseTransactionIds, 'supplier_invoice_id')
+          await release('supplier_invoice_id')
           return
         }
         if (unrowed === 'unread') return
         paymentAmount = unrowed
+      } else {
+        const counted = await countedOfRows(supabase, companyId, entry, supplierInvoice.paid_amount, paymentRowIds, paymentAmount)
+        if (counted === 'unread') return
+        paymentAmount = counted
       }
       const unclampedPaid = roundOre(supplierInvoice.paid_amount - paymentAmount)
       // Clamped at zero on the invoice's own side: an invoice below zero (a
@@ -338,7 +346,7 @@ export async function syncInvoiceStatusFromPaymentEntry(
     // by entry id left it behind in the invoice's payment history.
     await deletePaymentRows(supabase, companyId, 'supplier_invoice_payments', paymentRowIds, entryId)
 
-    await releaseLinkedTransactions(supabase, companyId, entryId, releaseTransactionIds, 'supplier_invoice_id')
+    await release('supplier_invoice_id')
   } else {
     const { data: customerInvoice, error: customerInvoiceError } = await supabase
       .from('invoices')
@@ -398,7 +406,7 @@ export async function syncInvoiceStatusFromPaymentEntry(
       if (paymentAmount === null) {
         const unrowed = await paidWithoutRow(supabase, companyId, entry, customerInvoice.paid_amount)
         if (unrowed === 'nothing_to_revert') {
-          await releaseLinkedTransactions(supabase, companyId, entryId, releaseTransactionIds, 'invoice_id')
+          await release('invoice_id')
           return
         }
         if (unrowed === 'unread') return
@@ -517,7 +525,7 @@ export async function syncInvoiceStatusFromPaymentEntry(
     // A removed payment on an invoice under collection must be dropped at the provider too.
     if (removedPaymentRowIds.length > 0) scheduleCollectionForwardDrain(companyId)
 
-    await releaseLinkedTransactions(supabase, companyId, entryId, releaseTransactionIds, 'invoice_id')
+    await release('invoice_id')
 
     // The credit is the customer's again, so it lowers what is open on the
     // original again (invoice-open-amount.ts). Nothing moves while payments
@@ -532,6 +540,42 @@ export async function syncInvoiceStatusFromPaymentEntry(
         })
       }
     }
+  }
+}
+
+/**
+ * Frees the bank rows a stopped match left naming the invoice: it claimed the
+ * row for its verifikat and wrote no payment row, and the storno has already
+ * taken the verifikat off the row (release_reversed_entry_transactions), so
+ * nothing but the invoice on it is left. Unbooked and naming an invoice, the
+ * row could be matched to nothing again. One statement, on a row still in
+ * that state: a booking made since is left alone. Best-effort, as the release.
+ */
+async function releaseRowsLeftNamingInvoice(
+  supabase: SupabaseClient,
+  companyId: string,
+  entry: Pick<JournalEntry, 'id' | 'source_type' | 'source_id'>,
+): Promise<void> {
+  const { error } = entry.source_type.startsWith('supplier_invoice')
+    ? await supabase
+        .from('transactions')
+        .update({ supplier_invoice_id: null })
+        .eq('company_id', companyId)
+        .eq('supplier_invoice_id', entry.source_id)
+        .is('journal_entry_id', null)
+        .is('is_business', null)
+    : await supabase
+        .from('transactions')
+        .update({ invoice_id: null })
+        .eq('company_id', companyId)
+        .eq('invoice_id', entry.source_id)
+        .is('journal_entry_id', null)
+        .is('is_business', null)
+  if (error) {
+    log.error('Failed to free the bank rows a reversed payment left on its invoice', error, {
+      companyId,
+      journalEntryId: entry.id,
+    })
   }
 }
 
@@ -578,7 +622,7 @@ async function paidWithoutRow(
 
 /**
  * How much of its payment rows' amount a reversed verifikat had put on the
- * customer invoice. All of it, except for a payment that stopped between its
+ * invoice. All of it, except for a payment that stopped between its
  * row and paid_amount (unlinkedVerifikatRefusal names it, and this storno is
  * the way out): then only what the other payments leave unexplained, so they
  * keep their share. Only rows on a posted verifikat are other payments.
@@ -586,16 +630,22 @@ async function paidWithoutRow(
 async function countedOfRows(
   supabase: SupabaseClient,
   companyId: string,
-  entry: Pick<JournalEntry, 'id' | 'source_id'>,
+  entry: Pick<JournalEntry, 'id' | 'source_type' | 'source_id'>,
   paidAmount: number | null,
   ownRowIds: readonly string[],
   ownAmount: number,
 ): Promise<number | 'unread'> {
-  const { data, error } = await supabase
-    .from('invoice_payments')
-    .select('id, amount, journal_entry:journal_entries!journal_entry_id(status)')
-    .eq('invoice_id', entry.source_id)
-    .eq('company_id', companyId)
+  const { data, error } = entry.source_type.startsWith('supplier_invoice')
+    ? await supabase
+        .from('supplier_invoice_payments')
+        .select('id, amount, journal_entry:journal_entries!journal_entry_id(status)')
+        .eq('supplier_invoice_id', entry.source_id)
+        .eq('company_id', companyId)
+    : await supabase
+        .from('invoice_payments')
+        .select('id, amount, journal_entry:journal_entries!journal_entry_id(status)')
+        .eq('invoice_id', entry.source_id)
+        .eq('company_id', companyId)
   if (error) {
     log.error('Failed to read the other payments for payment reversal: aborting status sync', error, {
       companyId,

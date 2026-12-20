@@ -32,6 +32,7 @@ const REASONS = [
   'payee_rejected',
   'reference_missing',
   'attest_required',
+  'payment_already_booked',
   'auto_debit',
   'not_found',
   'in_bank_payment',
