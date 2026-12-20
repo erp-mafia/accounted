@@ -238,8 +238,8 @@ export async function resolveInvoicePaymentAccount(
 }
 
 export interface PrintedDefaultPayee {
-  /** The company default for the invoice's currency that the document was rendered with. */
-  cashAccountId: string
+  /** The selected currency default, or null when the document printed legacy details. */
+  cashAccountId: string | null
   payee: InvoicePaymentAccount
 }
 

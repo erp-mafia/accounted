@@ -448,6 +448,21 @@ describe('remove_cash_account: what the books keep', () => {
         { status: 'draft', payment_cash_account_id: null, payment_details: null },
         { status: 'draft', payment_cash_account_id: null, payment_details: null },
       ])
+
+    const legacy = await draft('PG-PIN-4')
+    const issueLegacy = () => client.query(
+      "UPDATE invoices SET status = 'sent', payment_details = $2 WHERE id = $1",
+      [legacy, JSON.stringify(printed)],
+    )
+    // A default committed between preparing the legacy PDF and issuing it.
+    await client.query("INSERT INTO invoice_payee_defaults(company_id, currency, cash_account_id) VALUES ($1, 'SEK', $2)", [owner.companyId, second])
+    await client.query('SAVEPOINT s3')
+    await expect(issueLegacy()).rejects.toThrow('INVOICE_PAYEE_CHANGED')
+    await client.query('ROLLBACK TO SAVEPOINT s3')
+    await client.query("DELETE FROM invoice_payee_defaults WHERE company_id = $1 AND currency = 'SEK'", [owner.companyId])
+    await issueLegacy()
+    expect((await client.query('SELECT status, payment_cash_account_id, payment_details FROM invoices WHERE id=$1', [legacy])).rows[0])
+      .toEqual({ status: 'sent', payment_cash_account_id: null, payment_details: printed })
   })
 
   it('posted lines on its ledger stay, counted in the dry run', async () => {

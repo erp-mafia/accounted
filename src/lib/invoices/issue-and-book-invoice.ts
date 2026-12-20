@@ -386,9 +386,12 @@ export async function markInvoiceSentAndBook(
     .eq('id', id)
     .eq('company_id', companyId)
     .eq('status', 'draft')
-  const { data: updatedRows, error: updateError } = await (expectedAccount
+  const matchingAccount = expectedAccount
     ? draft.eq('payment_cash_account_id', expectedAccount)
-    : draft.is('payment_cash_account_id', null)).select('id')
+    : draft.is('payment_cash_account_id', null)
+  const { data: updatedRows, error: updateError } = await (printed
+    ? matchingAccount.is('payment_details', null)
+    : matchingAccount).select('id')
 
   if (updateError) {
     // The trigger's refusal, or the pinned account deleted under it (FK).
@@ -400,6 +403,13 @@ export async function markInvoiceSentAndBook(
     return { ok: false, errorCode: 'INVOICE_MARK_SENT_STATUS_FAILED' }
   }
   if (!updatedRows || updatedRows.length === 0) {
+    const { data: current, error } = await supabase.from('invoices')
+      .select('status,payment_cash_account_id,payment_details').eq('company_id', companyId).eq('id', id).maybeSingle()
+    if (error) return { ok: false, errorCode: 'INVOICE_MARK_SENT_STATUS_FAILED' }
+    if (current?.status === 'draft' &&
+      ((current.payment_cash_account_id ?? null) !== expectedAccount || (printed && current.payment_details != null))) {
+      return { ok: false, errorCode: 'INVOICE_PAYEE_CHANGED' }
+    }
     return { ok: false, errorCode: 'INVOICE_MARK_SENT_RACE' }
   }
 

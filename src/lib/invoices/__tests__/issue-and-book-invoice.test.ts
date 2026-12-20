@@ -466,6 +466,23 @@ describe('issueAndBookInvoice', () => {
     expect(mockUploadDocument).not.toHaveBeenCalled()
   })
 
+  it('reports the removed payee when the invoice is still a draft', async () => {
+    enqueue({ data: [], error: null }) // CAS update matches no row
+    enqueue({ data: { status: 'draft', payment_cash_account_id: null }, error: null })
+
+    const result = await markInvoiceSentAndBook({
+      supabase: mockSupabase as never,
+      companyId: 'company-1',
+      userId: 'user-1',
+      invoice: makeDraft({ payment_cash_account_id: 'removed-account' }) as never,
+      settings,
+      log,
+    })
+
+    expect(result).toEqual({ ok: false, errorCode: 'INVOICE_PAYEE_CHANGED' })
+    expect(mockCreateInvoiceJournalEntry).not.toHaveBeenCalled()
+  })
+
   it('restores the draft and fails closed when the journal entry cannot be created', async () => {
     enqueue({ data: [{ id: 'inv-1' }], error: null }) // CAS flip
     const refusal = new Error('Period locked')

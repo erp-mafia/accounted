@@ -48,7 +48,7 @@ import {
   resolveInvoiceEmailRecipients,
   resolveInvoiceReplyTo,
 } from '@/lib/invoices/email-recipients'
-import { invoiceRequiresPaymentAccount } from '@/lib/cash-accounts/invoice-payment-accounts'
+import { invoiceRequiresPaymentAccount, resolveInvoicePaymentAccount } from '@/lib/cash-accounts/invoice-payment-accounts'
 import { invoiceLacksCustomer } from '@/lib/invoices/invoice-customer'
 import { errorResponse, errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import { guardSandbox } from '@/lib/sandbox/guard'
@@ -195,7 +195,7 @@ export const POST = withRouteContext(
     }
 
     // Read the default first so a removed default cannot fall back to older company settings.
-    const printedDefaultPayee = isCreditNote ? null : await readPrintedDefaultPayee(supabase, companyId!, invoice as Invoice)
+    const configuredPayee = isCreditNote ? null : await readPrintedDefaultPayee(supabase, companyId!, invoice as Invoice)
 
     const { data: company, error: companyError } = await supabase
       .from('company_settings')
@@ -385,6 +385,11 @@ export const POST = withRouteContext(
     // once here, render with exactly it, and issue with it pinned, so the
     // email and the stored invoice name the same account (or the issue is
     // refused when the default changed in between).
+    const typedInvoice = invoice as Invoice
+    const legacyPayee = paymentAccountRequired && !typedInvoice.payment_cash_account_id && !typedInvoice.payment_details
+      ? resolveInvoicePaymentAccount(company as CompanySettings, typedInvoice.currency)
+      : null
+    const printedDefaultPayee = configuredPayee ?? (legacyPayee ? { cashAccountId: null, payee: legacyPayee } : null)
     const renderableInvoice = {
       ...(invoice as Invoice),
       status: 'sent' as const,
