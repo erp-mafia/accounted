@@ -151,7 +151,7 @@ describe('GET /api/reports/general-ledger/lines', () => {
   })
 
   describe('with sort, search or offset: the arranged page', () => {
-    const arrangedPage = { lines: [], line_count: 0, next_offset: null, matched: null }
+    const arrangedPage = { lines: [], line_count: 0, closing_balance: null, next_offset: null, matched: null }
 
     it('returns 400 for a sort it does not know', async () => {
       for (const sort of ['balance_asc', 'date', 'date_up', 'date_asc,voucher_asc', "date_asc' or 1=1"]) {
@@ -204,6 +204,7 @@ describe('GET /api/reports/general-ledger/lines', () => {
           },
         ],
         line_count: 501,
+        closing_balance: 2000,
         next_offset: null,
         matched: { debit: 0, credit: 6262500 },
       }

@@ -65,14 +65,14 @@ export function accountHistoryLedgerHref(
  * changes it. A page from another count must not be appended to the earlier
  * offset chain, which would repeat or skip rows at the page boundary.
  * A posting in an earlier period leaves line_count unchanged but moves every
- * running saldo in the window, so the newest line's saldo must match too.
+ * running saldo in the window, so the page-independent closing saldo must
+ * match too.
  */
 export function accountHistorySameSnapshot(
-  first: { line_count?: number | null; lines?: { balance: number }[] },
-  page: { line_count?: number | null; lines?: { balance: number }[] },
+  first: { line_count: number; closing_balance: number | null },
+  page: { line_count: number; closing_balance: number | null },
 ): boolean {
-  if ((first.line_count ?? null) !== (page.line_count ?? null)) return false
-  return first.lines?.[0]?.balance === page.lines?.[0]?.balance
+  return first.line_count === page.line_count && first.closing_balance === page.closing_balance
 }
 
 /**

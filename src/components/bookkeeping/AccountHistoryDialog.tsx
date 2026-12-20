@@ -25,7 +25,8 @@ import type { GeneralLedgerLine } from '@/lib/reports/general-ledger'
 export interface AccountHistoryPage {
   lines: GeneralLedgerLine[]
   next_offset?: number | null
-  line_count?: number
+  line_count: number
+  closing_balance: number | null
 }
 
 interface AccountHistoryDialogProps {

@@ -1091,7 +1091,7 @@ describe('generateGeneralLedgerArrangedPage', () => {
 
     expect(arranged.lines).toEqual(paged.lines)
     expect(arranged.lines.map((l) => l.balance)).toEqual(BALANCES)
-    expect(arranged).toMatchObject({ line_count: 4, next_offset: null, matched: null })
+    expect(arranged).toMatchObject({ line_count: 4, closing_balance: 6454.5, next_offset: null, matched: null })
   })
 
   it('reads the account in the window, under the filter, from its first line', async () => {
@@ -1127,6 +1127,7 @@ describe('generateGeneralLedgerArrangedPage', () => {
     expect(page.lines.map((l) => [l.voucher_number, l.balance])).toEqual([
       [9, 6454.5], [7, 14454.5], [4, 14500], [3, 22500],
     ])
+    expect(page.closing_balance).toBe(6454.5)
     expect(page.matched).toBeNull()
   })
 
@@ -1148,14 +1149,25 @@ describe('generateGeneralLedgerArrangedPage', () => {
       search: 'a', sort: { column: 'credit', ascending: false }, limit: 3,
     })
     expect(first.lines.map((l) => l.voucher_number)).toEqual([4, 9, 7])
-    expect(first).toMatchObject({ line_count: 4, next_offset: 3, matched: { debit: 12500, credit: 16045.5 } })
+    expect(first).toMatchObject({
+      line_count: 4,
+      closing_balance: 6454.5,
+      next_offset: 3,
+      matched: { debit: 12500, credit: 16045.5 },
+    })
 
     accountMocks([{ lines: ROWS }])
     const second = await generateGeneralLedgerArrangedPage(supabase, 'company-1', 'period-1', '1930', {
       search: 'a', sort: { column: 'credit', ascending: false }, limit: 3, offset: 3,
     })
     expect(second.lines.map((l) => l.voucher_number)).toEqual([3])
-    expect(second).toMatchObject({ line_count: 4, next_offset: null, matched: { debit: 12500, credit: 16045.5 } })
+    expect(second).toMatchObject({
+      line_count: 4,
+      closing_balance: 6454.5,
+      next_offset: null,
+      matched: { debit: 12500, credit: 16045.5 },
+    })
+    expect(first.lines[0].balance).not.toBe(second.lines[0].balance)
   })
 
   it('reads a long account to its end, continuing the balance over the reads', async () => {
@@ -1173,6 +1185,7 @@ describe('generateGeneralLedgerArrangedPage', () => {
     expect(page.line_count).toBe(5001)
     // 10 000 + 5 000 - 250, then the line before it.
     expect(page.lines.map((l) => [l.voucher_number, l.balance])).toEqual([[5001, 14750], [5000, 15000]])
+    expect(page.closing_balance).toBe(14750)
     expect(page.next_offset).toBe(2)
   })
 

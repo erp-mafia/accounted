@@ -73,20 +73,28 @@ describe('accountHistoryLedgerHref', () => {
 })
 
 describe('accountHistorySameSnapshot', () => {
-  it('keeps a page with the same line_count and closing saldo as the first', () => {
+  it('keeps a later page with a different first-row saldo and the same closing saldo', () => {
+    const first = {
+      line_count: 600,
+      closing_balance: -250.5,
+      lines: [{ balance: -250.5 }],
+    }
+    const later = {
+      line_count: 600,
+      closing_balance: -250.5,
+      lines: [{ balance: 1000 }],
+    }
+    expect(first.lines[0].balance).not.toBe(later.lines[0].balance)
     expect(
-      accountHistorySameSnapshot(
-        { line_count: 600, lines: [{ balance: -250.5 }] },
-        { line_count: 600, lines: [{ balance: -250.5 }] },
-      ),
+      accountHistorySameSnapshot(first, later),
     ).toBe(true)
   })
 
   it('does not keep a page whose line_count changed while paging', () => {
     expect(
       accountHistorySameSnapshot(
-        { line_count: 600, lines: [{ balance: -250.5 }] },
-        { line_count: 601, lines: [{ balance: -250.5 }] },
+        { line_count: 600, closing_balance: -250.5 },
+        { line_count: 601, closing_balance: -250.5 },
       ),
     ).toBe(false)
   })
@@ -94,8 +102,8 @@ describe('accountHistorySameSnapshot', () => {
   it('does not keep a page whose running saldo moved without a change in line_count', () => {
     expect(
       accountHistorySameSnapshot(
-        { line_count: 600, lines: [{ balance: -250.5 }] },
-        { line_count: 600, lines: [{ balance: -1250.5 }] },
+        { line_count: 600, closing_balance: -250.5 },
+        { line_count: 600, closing_balance: -1250.5 },
       ),
     ).toBe(false)
   })

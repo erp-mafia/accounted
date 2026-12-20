@@ -882,6 +882,8 @@ export interface GeneralLedgerArrangedPage {
   lines: GeneralLedgerLine[]
   /** How many lines the arrangement holds over all its pages: the account's window lines, or those the search found. */
   line_count: number
+  /** The balance after the account's last ledger-order line in the window, independent of this page and any search. */
+  closing_balance: number | null
   /** Where the next page starts, or null when this one ends the arrangement. */
   next_offset: number | null
   /** With a search: the debit and credit of every line it found, on all pages. Null without one. */
@@ -932,9 +934,11 @@ export async function generateGeneralLedgerArrangedPage(
   const arranged = arrangeLedgerRows(lines, { sort: options.sort, search: options.search })
   const offset = options.offset ?? 0
   const end = offset + (options.limit ?? GENERAL_LEDGER_PAGE_SIZE)
+  const closingBalance = lines.at(-1)?.balance ?? null
   return {
     lines: arranged.rows.slice(offset, end),
     line_count: arranged.rows.length,
+    closing_balance: closingBalance,
     next_offset: end < arranged.rows.length ? end : null,
     matched: arranged.matched,
   }
