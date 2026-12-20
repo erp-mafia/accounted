@@ -55,4 +55,18 @@ describe('MatchVerifikationPicker', () => {
     expect(listed(verifikat(7, '2026-03-16', 500, 0))).toContain('Stark träff')
     expect(listed(verifikat(8, '2026-03-13', 500, 0))).toContain('Trolig träff')
   })
+
+  it('cuts no description, in the list or on a picked verifikat', () => {
+    const line = verifikat(7, '2026-03-16', 500, 0)
+    const html = renderInLocale(
+      createElement(MatchVerifikationPicker, {
+        glLines: [line],
+        selectedIds: [line.journal_entry_id],
+        onToggle: () => {},
+      }),
+      'sv',
+    )
+    expect(visibleText(html).filter((text) => text === 'Verifikat 7')).toHaveLength(2)
+    expect(html).not.toMatch(/truncate|line-clamp|text-ellipsis/)
+  })
 })
