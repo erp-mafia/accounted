@@ -239,6 +239,31 @@ describe('analyseSource: what a text is on the page', () => {
     expect(roleOf(`<Button title={t('title')} aria-label={t('paid')} />`)).toEqual(['d', 'b'])
   })
 
+  it('marks the label and the value of a listed fact as shown only, however the list is written', () => {
+    const { refs } = analyseSource(
+      'components/Confirm.tsx',
+      `import { useTranslations } from 'next-intl'
+       export function Confirm({ number }) {
+         const t = useTranslations('invoices')
+         const confirmRows = []
+         confirmRows.push({ label: t('title'), value: number ? t('paid', { number }) : t('unpaid') })
+         return <SendConfirmDialog rows={confirmRows} />
+       }`,
+    )
+    expect(refs.map((r) => r.role)).toEqual(['i', 'i', 'i'])
+    expect(roleOf(`<PaneFacts rows={[{ label: t('title'), value: t('paid') }, x && { label: t('unpaid'), value: 1 }]} />`)).toEqual(['i', 'i', 'i'])
+    expect(roleOf(`<div><dt>{t('title')}</dt><dd>{n ? t('paid') : t('unpaid')}</dd></div>`)).toEqual(['i', 'i', 'i'])
+  })
+
+  it('does not call an option, a button in a fact, or the name of a field a fact', () => {
+    expect(roleOf(`<Picker options={[{ value: 'a', label: t('paid') }]} />`)).toEqual([undefined])
+    expect(roleOf(`<div><dt>{t('title')}</dt><dd><Button>{t('new_invoice')}</Button></dd></div>`)).toEqual(['i', 'b'])
+    expect(roleOf(`<div><dt>{t('title')}</dt><dd><Input name="number" /></dd></div>`)).toEqual([undefined])
+    expect(
+      roleOf(`<div><dt>{t('title')}</dt><dd><AttnLine action={href ? { label: t('new_invoice'), href } : undefined}>{t('unpaid')}</AttnLine></dd></div>`),
+    ).toEqual(['i', undefined, 'i'])
+  })
+
   it('gives no role to a text the source does not place', () => {
     expect(roleOf(`<div><p>{t('title')}</p></div>`)).toEqual([undefined])
     expect(analyseSource('lib/x.ts', `import { getTranslations } from 'next-intl/server'

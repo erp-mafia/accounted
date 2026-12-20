@@ -42,11 +42,26 @@ export const PAGE_TEXT_ROLES = {
   l: 'länk',
   d: 'hjälptext',
   s: 'status',
+  i: 'uppgift',
 } as const
 
 export type PageTextRole = keyof typeof PAGE_TEXT_ROLES
 
 export const NO_PAGE_TEXT_ROLE = '-'
+
+/**
+ * The role of a text found in two places. The first one the source shows
+ * holds, except that a fact that is only shown (`uppgift`) gives way: the
+ * same words on a field or a button are something the user can act on, and
+ * the assistant must not be told otherwise.
+ */
+export function mergedPageTextRole(
+  known: PageTextRole | undefined,
+  found: PageTextRole | undefined,
+): PageTextRole | undefined {
+  if (known === undefined || known === 'i') return found ?? known
+  return known
+}
 
 export function isPageTextRole(code: string | undefined): code is PageTextRole {
   return !!code && code in PAGE_TEXT_ROLES
