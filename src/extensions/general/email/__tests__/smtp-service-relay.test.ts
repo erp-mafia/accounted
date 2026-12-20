@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 vi.mock('@/lib/branding/service', () => ({ getBranding: () => ({ appName: 'Accounted' }) }))
 
 import { SmtpEmailService, resetSmtpTransportForTests } from '../lib/smtp-service'
+import { sendOutcome } from '@/lib/email/send-outcome'
 
 const COMPANY = 'faktura@nordvik.se'
 const PLATFORM = 'noreply@example.se'
@@ -25,10 +26,14 @@ interface Relay {
 
 /**
  * A minimal SMTP relay: no TLS, no AUTH, no PIPELINING. `mailFrom` answers
- * MAIL FROM, `endOfData` answers the end of the message data or, with
+ * MAIL FROM, `rcptTo` answers RCPT TO, `endOfData` answers the end of the message data or, with
  * 'drop', takes the message and closes the connection before its reply.
  */
-function startRelay(script: { mailFrom?: (sender: string) => string; endOfData?: (sender: string) => string }): Promise<Relay> {
+function startRelay(script: {
+  mailFrom?: (sender: string) => string
+  rcptTo?: (recipient: string) => string
+  endOfData?: (sender: string) => string
+}): Promise<Relay> {
   const taken: string[] = []
   const sockets = new Set<net.Socket>()
   const server = net.createServer((socket) => {
@@ -66,7 +71,7 @@ function startRelay(script: { mailFrom?: (sender: string) => string; endOfData?:
         else if (verb.startsWith('MAIL FROM:')) {
           sender = /<([^>]*)>/.exec(line)?.[1] ?? ''
           reply(script.mailFrom?.(sender) ?? '250 2.1.0 Ok')
-        } else if (verb.startsWith('RCPT TO:')) reply('250 2.1.5 Ok')
+        } else if (verb.startsWith('RCPT TO:')) reply(script.rcptTo?.(/<([^>]*)>/.exec(line)?.[1] ?? '') ?? '250 2.1.5 Ok')
         else if (verb === 'DATA') {
           inData = true
           reply('354 End data with <CR><LF>.<CR><LF>')
@@ -157,6 +162,41 @@ describe('SmtpEmailService against a relay', () => {
     const r = await useRelay({ endOfData: (sender) => (sender === COMPANY ? 'drop' : '250 2.0.0 Ok: queued') })
     const result = await sendAsCompany()
     expect(r.taken).toEqual([COMPANY])
+    expect(result).toMatchObject({ success: false, provider: 'smtp', outcomeUnknown: true })
+  })
+
+  it('does not report a send as made when the relay took it for only some recipients: the outcome is unknown', async () => {
+    // The customer's address is refused at RCPT TO, the copy is taken: the
+    // relay takes the message for the copy alone, and nodemailer resolves.
+    const r = await useRelay({ rcptTo: (recipient) => (recipient === 'kund@example.se' ? '550 5.1.1 User unknown' : '250 2.1.5 Ok') })
+    const result = await new SmtpEmailService().sendEmail({
+      to: 'kund@example.se',
+      cc: 'kopia@nordvik.se',
+      subject: 'Faktura 1010',
+      html: '<p>Hej</p>',
+      text: 'Hej',
+    })
+    expect(r.taken).toEqual([PLATFORM])
+    expect(result).toMatchObject({ success: false, provider: 'smtp', outcomeUnknown: true })
+    expect(sendOutcome(result)).toBe('unknown')
+    expect(result.error).toContain('1 of 2')
+  })
+
+  it('reads a partial acceptance of the retry as the platform sender as unknown too', async () => {
+    const r = await useRelay({
+      mailFrom: (sender) => (sender === COMPANY ? '553 5.7.1 Sender address rejected: not owned by user' : '250 2.1.0 Ok'),
+      rcptTo: (recipient) => (recipient === 'kund@example.se' ? '550 5.1.1 User unknown' : '250 2.1.5 Ok'),
+    })
+    const result = await new SmtpEmailService().sendEmail({
+      to: 'kund@example.se',
+      cc: 'kopia@nordvik.se',
+      subject: 'Faktura 1010',
+      html: '<p>Hej</p>',
+      text: 'Hej',
+      fromName: 'Nordvik',
+      from: { name: 'Nordvik Bygg AB', address: COMPANY },
+    })
+    expect(r.taken).toEqual([PLATFORM])
     expect(result).toMatchObject({ success: false, provider: 'smtp', outcomeUnknown: true })
   })
 
