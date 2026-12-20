@@ -174,6 +174,10 @@ test.describe('server-seeded voucher details', () => {
     await page.route(`**/api/bookkeeping/journal-entries/${entry.id}/references`, async route => {
       retries++
       await firstReadRequested
+      if (retries === 1) {
+        await route.fulfill({ status: 503, json: { error: 'REFERENCE_READ_FAILED' } })
+        return
+      }
       await route.fulfill({ json: { data: { references: [{ type: 'supplier_invoice', id: invoice.id, number: 'E2E-RECOVERED', document_id: documentId }] } } })
     })
     await page.route(`**/api/documents?journal_entry_id=${entry.id}&current_only=true`, async route => {
@@ -191,7 +195,13 @@ test.describe('server-seeded voucher details', () => {
       // A reconnect is a real refresh after the server seed, rather than a duplicate mount read.
       // This child effect proves the hydrated parent has installed its SWR reconnect listener.
       await firstReadRequested
+      const failedReferences = page.waitForResponse(response => new URL(response.url()).pathname.endsWith(`/${entry.id}/references`) && response.status() === 503)
       await page.evaluate(() => window.dispatchEvent(new Event('online')))
+      await failedReferences
+      const retry = page.getByRole('alert').filter({ has: page.getByRole('heading', { name: 'Kunde inte hämta underlagen', exact: true }) }).getByRole('button', { name: 'Försök igen', exact: true })
+      await retry.waitFor({ state: 'visible' })
+      await retry.evaluate(element => element.scrollIntoView({ block: 'center', behavior: 'instant' }))
+      await retry.click()
       await page.locator(`a[href="/supplier-invoices/${invoice.id}"]`).filter({ hasText: 'E2E-RECOVERED' }).waitFor({ state: 'visible' })
       await page.getByRole('button', { name: 'recovered-source-document.pdf', exact: true }).waitFor({ state: 'visible' })
       const olderRead = page.waitForResponse(response => response.headers()['x-e2e-document-read'] === '1')
@@ -202,7 +212,7 @@ test.describe('server-seeded voucher details', () => {
       await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
       await expect(page.getByRole('button', { name: 'recovered-source-document.pdf', exact: true })).toBeVisible()
     })
-    expect(retries).toBe(1)
+    expect(retries).toBeGreaterThan(1)
   })
 })
 
