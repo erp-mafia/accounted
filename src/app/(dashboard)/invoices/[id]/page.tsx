@@ -548,7 +548,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
   const [peppolAttachmentsBusy, setPeppolAttachmentsBusy] = useState(false)
   // The send dialog's own check (a dry run of the send: every gate and BIS
   // rule, nothing written, no network): Send waits for it and stays off while
-  // the invoice would be refused. The reason is the footer's peppolRefusal.
+  // the invoice would be refused. The reason stays visible on the page too.
   const [peppolCheck, setPeppolCheck] = useState<'idle' | 'checking' | 'clear' | 'refused'>('idle')
   // Bumped as a real send starts: a check begun before it answers for an
   // older state and is dropped, so it never overwrites the send's answer.
@@ -560,9 +560,8 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
   // into it, the send runs as a dry run, so a refusal (a BIS rule such as no
   // Märkning or Er referens, a gate) is said before Send is pressed. A usage
   // cap, a server error or a check that does not answer do not hold Send: the
-  // send itself answers those. A clean check leaves a shown reason alone (a
-  // refusal only a real send reaches, such as an unreachable recipient, is
-  // not answered by a dry run): it goes at the next press or opening.
+  // send itself answers those. A clean check clears a dry-run refusal: the
+  // invoice has changed enough for the preview gates to pass.
   const peppolCheckInvoiceId = invoice?.id ?? null
   useEffect(() => {
     if (!showPeppolSendDialog || peppolAttachmentsBusy || !peppolCheckInvoiceId) return
@@ -581,9 +580,21 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
           // A stalled check lands in the catch below and lets Send go.
           signal: AbortSignal.timeout(PEPPOL_CHECK_TIMEOUT_MS),
         })
-        const body = await response.json().catch(() => null) as { error?: { code?: string } } | null
+        let body: { error?: { code?: string } } | null = null
+        try {
+          body = await response.json() as { error?: { code?: string } } | null
+        } catch {
+          // Best effort: if the refusal envelope stalls past the timeout, the
+          // check must not hold Send on status alone.
+          if (!stale()) {
+            setPeppolRefusal(null)
+            setPeppolCheck('clear')
+          }
+          return
+        }
         if (stale()) return
         if (response.ok || !peppolSendRefused(response.status, body?.error?.code)) {
+          setPeppolRefusal(null)
           setPeppolCheck('clear')
           return
         }
@@ -595,7 +606,10 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
         setPeppolCheck('refused')
       } catch {
         // Best effort: an unreachable or stalled check never holds Send.
-        if (!stale()) setPeppolCheck('clear')
+        if (!stale()) {
+          setPeppolRefusal(null)
+          setPeppolCheck('clear')
+        }
       }
     })()
     return () => {
@@ -3163,6 +3177,17 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
       {loadFailed && (
         <AttnLine action={{ label: tCommon('retry'), onClick: () => void fetchInvoice() }}>
           {tCommon('refresh_failed')}
+        </AttnLine>
+      )}
+
+      {peppolRefusal && !showPeppolSendDialog && (
+        <AttnLine
+          action={isEditableDraft && canWrite
+            ? { label: t('edit_draft'), href: `/invoices/${invoice.id}/edit` }
+            : undefined}
+        >
+          <span className="font-medium">{t('peppol_send_failed_title')}.</span>{' '}
+          <span data-ph-mask="">{peppolRefusal}</span>
         </AttnLine>
       )}
 
