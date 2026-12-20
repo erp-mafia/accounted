@@ -14214,6 +14214,13 @@ const WEBSHOP_ORDERS: Record<string, StructuredErrorEntry> = {
     message_en:
       'The payment method is marked as invoice flow in the store settings. Create an invoice from the order instead, or book it individually.',
   },
+  WEBSHOP_ORDER_NOT_BOOKED_HERE_METHOD: {
+    httpStatus: 409,
+    message_sv:
+      'Betalsättet är inställt på Bokförs inte här i butiksinställningarna. Bokför ordern enskilt om den inte redan är bokförd på annat sätt.',
+    message_en:
+      'The payment method is set to Not booked here in the store settings. Book the order individually if it is not already booked some other way.',
+  },
   WEBSHOP_ORDER_UNSUPPORTED_VAT_RATE: {
     httpStatus: 422,
     message_sv:
@@ -14284,8 +14291,8 @@ const WEBSHOP_ORDERS: Record<string, StructuredErrorEntry> = {
   },
   WEBSHOP_DAY_NOTHING_BOOKABLE: {
     httpStatus: 422,
-    message_sv: 'Ingen av dagens ordrar kan bokföras automatiskt. Se skälet för varje order och bokför dem en och en.',
-    message_en: 'None of the day\'s orders can be booked automatically. See the reason for each order and book them one by one.',
+    message_sv: 'Ingen av dagens ordrar kan bokföras automatiskt. Se skälet för varje order och bokför dem en och en, om försäljningen inte redan är bokförd.',
+    message_en: 'None of the day\'s orders can be booked automatically. See the reason for each order and book them one by one, unless the sale is already booked.',
   },
   WEBSHOP_DAY_CHANGED: {
     httpStatus: 409,
