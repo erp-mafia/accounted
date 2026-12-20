@@ -741,6 +741,12 @@ export const invoiceInboxExtension: Extension = {
           return receipt && knownCards.has(receipt) ? receipt : null
         }
 
+        // The company's payment accounts, for the card purchases below: read
+        // beside the booked payments, which that step needs too, rather than after them.
+        const paymentAccountsRead = items.some((i) => companyCardOf(i) !== null)
+          ? readInkorgPaymentAccounts(ctx.supabase, ctx.companyId).catch(() => [])
+          : null
+
         // An invoice or a receipt whose bank row is booked already, without
         // underlag (lib/inkorg/booked-payment.ts): read for the open items
         // nothing else answers yet (no bank-match proposal, no pair, no copy).
@@ -770,10 +776,9 @@ export const invoiceInboxExtension: Extension = {
           return card ? [{ ...(i as unknown as BookedPaymentItem), card }] : []
         })
         const cardPayments =
-          cardPurchases.length === 0
+          cardPurchases.length === 0 || paymentAccountsRead === null
             ? new Map<string, CardPayment>()
-            : await readInkorgPaymentAccounts(ctx.supabase, ctx.companyId)
-                .catch(() => [])
+            : await paymentAccountsRead
                 .then((paymentAccounts) =>
                   readInboxCardPayments(ctx.supabase, ctx.companyId, cardPurchases, {
                     paymentAccounts,
