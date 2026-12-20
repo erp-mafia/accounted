@@ -1,7 +1,13 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { describe, expect, it } from 'vitest'
 import { createTableMockSupabase } from '@/tests/helpers'
-import { CONNECTION_STUCK_AFTER_MS, failureBookkeeping, updateConnectionIfUnchanged, writeProviderMetaIfUnchanged } from '../connections'
+import {
+  CONNECTION_STUCK_AFTER_MS,
+  failureBookkeeping,
+  listReceivingConnections,
+  updateConnectionIfUnchanged,
+  writeProviderMetaIfUnchanged,
+} from '../connections'
 
 const NOW = Date.parse('2026-11-13T12:00:00Z')
 const hoursAgo = (h: number) => new Date(NOW - h * 60 * 60_000).toISOString()
@@ -38,6 +44,16 @@ describe('failureBookkeeping', () => {
       report: false,
     })
     expect(failureBookkeeping(connection(null), NOW)).toBeNull()
+  })
+})
+
+describe('listReceivingConnections', () => {
+  it('leaves out the mailboxes of an archived company', async () => {
+    const mock = createTableMockSupabase({ digital_mailbox_connections: { data: [{ id: 'conn-1' }] } })
+    expect(await listReceivingConnections(mock.supabase as unknown as SupabaseClient)).toEqual([{ id: 'conn-1' }])
+    // The inner join is what makes the filter drop the connection and not only the joined company.
+    expect(mock.findCalls('digital_mailbox_connections', 'select')).toEqual([['*, companies!inner(archived_at)']])
+    expect(mock.findCalls('digital_mailbox_connections', 'is')).toEqual([['companies.archived_at', null]])
   })
 })
 
