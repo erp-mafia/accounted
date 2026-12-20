@@ -15,6 +15,11 @@ import { readInSlices } from '@/lib/supabase/read-in-slices'
  * Not every job asks. One that follows what is already under way goes on: a
  * payment at the bank, a filing that waits for its receipt, a consent to end,
  * a retention or integrity duty, the clean-up of a job's own leftovers.
+ *
+ * Work lists chosen inside the database hold the same rule in SQL (reading
+ * documents, the document job queue and the completion of imported invoice
+ * rows, migration 20261220190500): keep them alike. The functions are listed
+ * in scripts/checks/one-definition/sweep-live-companies.mjs.
  */
 
 /**
