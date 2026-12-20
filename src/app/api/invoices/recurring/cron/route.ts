@@ -3,6 +3,7 @@ import { cronCommitActor, withCronContext } from '@/lib/api/with-cron-context'
 import { runWithActor } from '@/lib/bookkeeping/actor-context-node'
 import { createServiceClient } from '@/lib/supabase/server'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
+import { ofLiveCompanies } from '@/lib/company/live-company'
 import {
   computeNextRunDate,
   rollNextRunDateForward,
@@ -38,6 +39,9 @@ export const maxDuration = 300
  *    occurrence WITHOUT generating anything.
  *  - Paused schedules are ignored (status filter). Existing schedules were
  *    paused on deploy so nothing resumes sending behind the user's back.
+ *  - Never bill for an archived (deleted) company: its schedules are left as
+ *    they are (lib/company/live-company.ts). Taken back from the archive, a
+ *    missed date rolls forward like any other.
  *  - Never bill after the schedule's end_date, the last day a run may create
  *    an invoice (runDateAfterEnd): a run dated after it creates nothing and
  *    pauses the schedule. The run that bills the last date on or before it
@@ -106,9 +110,11 @@ export const GET = withCronContext(OPERATION, async (_request, ctx) => {
   let schedules: DueSchedule[]
   try {
     schedules = await fetchAllRows<DueSchedule>(({ from, to }) =>
-      supabase
-        .from('recurring_invoice_schedules')
-        .select('*, items:recurring_invoice_schedule_items(*)')
+      ofLiveCompanies(
+        supabase
+          .from('recurring_invoice_schedules')
+          .select('*, items:recurring_invoice_schedule_items(*), companies!inner(archived_at)'),
+      )
         .eq('status', 'active')
         .lte('next_run_date', todayStockholm)
         .order('next_run_date', { ascending: true })

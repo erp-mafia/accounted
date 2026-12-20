@@ -8,6 +8,11 @@ vi.mock('@/lib/auth/cron', () => ({ verifyCronSecret: vi.fn(() => null) }))
 vi.mock('@/lib/supabase/service-client', () => ({ createServiceRoleClient: vi.fn(() => mockSupabase) }))
 vi.mock('@/lib/arkiv/lint/run', () => ({ lintCompanies: vi.fn() }))
 vi.mock('@/lib/arkiv/graph/snapshot', () => ({ markCompanyGraphStale: vi.fn(), refreshStaleGraphs: vi.fn(async () => ({ refreshed: 0, failed: 0 })) }))
+// Asks the real question of a real database in tests/tool-pg/archived-company-sweeps.tool.test.ts.
+vi.mock('@/lib/company/live-company', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/company/live-company')>()),
+  liveCompanyIds: async (_supabase: unknown, ids: readonly string[]) => new Set(ids.filter((id) => id !== 'co-archived')),
+}))
 
 // Only the error level is swapped: the run's one error line is asserted.
 const logError = vi.hoisted(() => vi.fn())
@@ -63,6 +68,13 @@ describe('GET /api/arkiv/lint/cron', () => {
       companies: ['co-2'],
       firstReason: 'facts fetch failed: timeout',
     })
+  })
+
+  it('does not lint an archived company in the rollout', async () => {
+    process.env.ARKIV_BRAIN_COMPANY_IDS = 'co-archived,co-1'
+    ;(lintCompanies as ReturnType<typeof vi.fn>).mockResolvedValue({})
+    await call()
+    expect(lintCompanies).toHaveBeenCalledWith(mockSupabase, ['co-1'], expect.any(String))
   })
 
   it('logs no error on a clean night', async () => {

@@ -7,6 +7,7 @@
  * Reads that answer a member take their own client (RLS).
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { ofLiveCompanies } from '@/lib/company/live-company'
 import type { DigitalMailboxProviderId } from './types'
 
 export type ReceiveState = 'off' | 'pending' | 'active' | 'ended'
@@ -164,11 +165,8 @@ export async function listReceivingConnections(
   service: SupabaseClient,
   provider?: DigitalMailboxProviderId,
 ): Promise<DigitalMailboxConnection[]> {
-  let query = service
-    .from('digital_mailbox_connections')
-    .select('*, companies!inner(archived_at)')
+  let query = ofLiveCompanies(service.from('digital_mailbox_connections').select('*, companies!inner(archived_at)'))
     .in('receive_state', ['pending', 'active'])
-    .is('companies.archived_at', null)
     .order('last_synced_at', { ascending: true, nullsFirst: true })
   if (provider) query = query.eq('provider', provider)
   const { data, error } = await query
@@ -176,16 +174,19 @@ export async function listReceivingConnections(
   return (data as DigitalMailboxConnection[] | null) ?? []
 }
 
-/** The live receiving row for a provider account (Kivra company_key, Billo enrolment). */
+/**
+ * The live receiving row for a provider account (Kivra company_key, Billo
+ * enrolment): what a webhook files an announced document on. Not an archived
+ * company's, as in the sweep's list above: the sweep files the document if
+ * the company is taken back.
+ */
 export async function findReceivingConnection(
   service: SupabaseClient,
   provider: DigitalMailboxProviderId,
   ref: { accountRef?: string | null; mailboxRef?: string | null },
 ): Promise<DigitalMailboxConnection | null> {
   if (!ref.accountRef && !ref.mailboxRef) return null
-  let query = service
-    .from('digital_mailbox_connections')
-    .select('*')
+  let query = ofLiveCompanies(service.from('digital_mailbox_connections').select('*, companies!inner(archived_at)'))
     .eq('provider', provider)
     .in('receive_state', ['pending', 'active'])
   if (ref.accountRef) query = query.eq('account_ref', ref.accountRef)
@@ -253,11 +254,13 @@ export async function updateConnectionIfUnchanged(
   return ((data as DigitalMailboxConnection[] | null) ?? [])[0] ?? null
 }
 
-/** The rows whose sender access request waits for the provider: the cron follows them up. */
+/**
+ * The rows whose sender access request waits for the provider: the cron
+ * follows them up. Not an archived company's: an accepted request would
+ * switch sending on for it.
+ */
 export async function listPendingSenderConnections(service: SupabaseClient): Promise<DigitalMailboxConnection[]> {
-  const { data, error } = await service
-    .from('digital_mailbox_connections')
-    .select('*')
+  const { data, error } = await ofLiveCompanies(service.from('digital_mailbox_connections').select('*, companies!inner(archived_at)'))
     .eq(`provider_meta->${SENDER_REQUEST_KEY}->>status`, 'pending')
     .neq('send_state', 'active')
   if (error) throw new Error(`digital mailbox connections read failed: ${error.message}`)

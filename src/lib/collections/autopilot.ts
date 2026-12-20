@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { CollectionsFeatures } from '@accounted/connect-contract'
+import { ofLiveCompanies } from '@/lib/company/live-company'
 import { addDaysIso, todayIsoStockholm } from '@/lib/dates/iso'
 import { createLogger, type Logger } from '@/lib/logger'
 import { roundOre } from '@/lib/money'
@@ -550,9 +551,9 @@ export async function runLadderCron(deps: LadderCronDeps): Promise<LadderCronSum
   // connection or the ladder setting no longer let it be approved.
   summary.expired += await expireStaleBatches(deps.db, null, deps.now ? deps.now() : new Date())
 
-  const { data, error } = await deps.db
-    .from('collection_connections')
-    .select('*')
+  // Not an archived company's: nobody is left who can open the batch. Its
+  // cases already at the provider are followed by the sync (sync.ts).
+  const { data, error } = await ofLiveCompanies(deps.db.from('collection_connections').select('*, companies!inner(archived_at)'))
     .eq('state', 'active')
     .eq('ladder_mode', 'staged')
   if (error) throw new Error(`collection_connections lookup failed: ${error.message}`)

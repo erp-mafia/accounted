@@ -34,6 +34,7 @@
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { ofLiveCompanies } from '@/lib/company/live-company'
 import { downloadDocumentObject } from '@/lib/core/documents/storage-key'
 import { getAiStatus } from '@/lib/ai'
 import { hasCapability } from '@/lib/entitlements/has-capability'
@@ -152,7 +153,7 @@ interface Candidate {
 }
 
 const CANDIDATE_COLUMNS =
-  'id, company_id, document_id, correlation_id, created_at, updated_at, extracted_data, matched_supplier_id, email_subject, email_received_at, document_attachments!inner(id, company_id, storage_path, mime_type, file_name, extraction_model, extracted_at)'
+  'id, company_id, document_id, correlation_id, created_at, updated_at, extracted_data, matched_supplier_id, email_subject, email_received_at, document_attachments!inner(id, company_id, storage_path, mime_type, file_name, extraction_model, extracted_at), companies!inner(archived_at)'
 
 function documentOf(row: Candidate): CandidateDocument | null {
   const doc = row.document_attachments
@@ -164,16 +165,15 @@ function documentOf(row: Candidate): CandidateDocument | null {
  * the failed call (no person's correction on the item, no reading on the
  * document), filed within the window, whose document's last attempt was a
  * provider failure older than that attempt's gap. One select per attempt
- * number, each with its own gap; nothing is selected at the cap.
+ * number, each with its own gap; nothing is selected at the cap, nor for an
+ * archived company (lib/company/live-company.ts).
  */
 async function selectCandidates(supabase: SupabaseClient, now: number): Promise<Candidate[]> {
   const since = new Date(now - PROVIDER_RETRY_WINDOW_MS).toISOString()
   const due: Candidate[] = []
   for (let attempt = 1; attempt < PROVIDER_RETRY_MAX_ATTEMPTS; attempt++) {
     const cutoff = new Date(now - PROVIDER_RETRY_GAPS_MS[attempt - 1]).toISOString()
-    const { data, error } = await supabase
-      .from('invoice_inbox_items')
-      .select(CANDIDATE_COLUMNS)
+    const { data, error } = await ofLiveCompanies(supabase.from('invoice_inbox_items').select(CANDIDATE_COLUMNS))
       .eq('status', 'received')
       .eq('extraction_skipped', false)
       .is('created_supplier_invoice_id', null)

@@ -25,6 +25,7 @@ vi.mock('@/lib/supabase/server', () => ({
       chain.select = vi.fn(() => chain)
       chain.eq = vi.fn(() => chain)
       chain.lte = vi.fn(() => chain)
+      chain.is = vi.fn(() => chain)
       chain.order = vi.fn(() => chain)
       chain.range = vi.fn((f: number, t: number) => {
         from = f

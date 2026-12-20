@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { withCronContext } from '@/lib/api/with-cron-context'
 import { createServiceClientNoCookies } from '@/lib/auth/api-keys'
+import { ofLiveCompanies } from '@/lib/company/live-company'
 import { isPosConnectConfigured } from '@/lib/pos-sales/connect-client'
 import { syncPosConnection, type PosSyncResult } from '@/lib/pos-sales/sync'
 
@@ -23,7 +24,8 @@ const BATCH = 200
  * next run is due (the morning after each day, catch-up runs hourly while
  * days are missing, backoff after failures; lib/pos-sales/sync.ts). Each
  * connection is leased for the run, so this and a person's "Hämta" never
- * call the provider for the same venue at once. Nothing is booked.
+ * call the provider for the same venue at once. Nothing is booked, and
+ * nothing is fetched for an archived company (lib/company/live-company.ts).
  *
  * Without a connector key the capability does not exist on this
  * installation, and the run ends at once.
@@ -35,9 +37,7 @@ export const GET = withCronContext('cron.pos_sales', async (_request, ctx) => {
   const supabase = createServiceClientNoCookies()
   const deadlineMs = ctx.startedAt + TIME_BUDGET_MS
 
-  const { data, error } = await supabase
-    .from('pos_connections')
-    .select('id')
+  const { data, error } = await ofLiveCompanies(supabase.from('pos_connections').select('id, companies!inner(archived_at)'))
     .eq('status', 'active')
     .lte('next_run_at', new Date().toISOString())
     .order('next_run_at', { ascending: true })

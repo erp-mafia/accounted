@@ -25,6 +25,7 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { aggregatorOf } from '@/lib/bank-sync/aggregator'
+import { liveCompanyIds } from '@/lib/company/live-company'
 import { daysBetweenIso, todayIsoStockholm } from '@/lib/dates/iso'
 import { getCompanyIdsWithCapability } from '@/lib/entitlements/has-capability'
 import { CAPABILITY } from '@/lib/entitlements/keys'
@@ -229,17 +230,19 @@ export async function switchStateFor(
  * The companies among `companyIds` the door admits, asked as a batch: the
  * pilot list answers alone when it names companies, and one capability read
  * covers every company when it says `*` (the door's grants, startingGrants).
+ * An archived company is never admitted, on the list or not.
  */
 export async function admittedCompanyIds(supabase: SupabaseClient, companyIds: readonly string[], env: BankFeedEnv = process.env): Promise<Set<string>> {
   const ids = [...new Set(companyIds)]
   if (ids.length === 0 || !getBankFeedConnect()) return new Set()
-  const admitted = new Set<string>()
+  const listed: string[] = []
   const needCapability: string[] = []
   for (const id of ids) {
     const answer = bankFeedPilotAdmits(id, env)
-    if (answer === 'yes') admitted.add(id)
+    if (answer === 'yes') listed.push(id)
     else if (answer === 'with_capability') needCapability.push(id)
   }
+  const admitted = listed.length > 0 ? await liveCompanyIds(supabase, listed) : new Set<string>()
   if (needCapability.length > 0) {
     const entitled = await getCompanyIdsWithCapability(supabase, needCapability, CAPABILITY.bank_sync, startingGrants(env))
     for (const id of entitled) admitted.add(id)

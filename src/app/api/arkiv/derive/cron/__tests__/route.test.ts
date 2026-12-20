@@ -10,6 +10,11 @@ vi.mock('@/lib/arkiv/agreements/observe', () => ({ observeObligations: vi.fn() }
 vi.mock('@/lib/documents/jobs/queue', () => ({ enqueueDocumentJob: vi.fn() }))
 vi.mock('@/lib/arkiv/facts/derive-company', () => ({ deriveCompanyFacts: vi.fn(async () => ({ recorded: 3, retired: 1, predicates: ['revenue_12m'] })) }))
 vi.mock('@/lib/commitments/agreements', () => ({ refreshManualAgreements: vi.fn() }))
+// Asks the real question of a real database in tests/tool-pg/archived-company-sweeps.tool.test.ts.
+vi.mock('@/lib/company/live-company', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/company/live-company')>()),
+  liveCompanyIds: async (_supabase: unknown, ids: readonly string[]) => new Set(ids.filter((id) => id !== 'co-archived')),
+}))
 
 // Only the error level is swapped: the run's one error line is asserted.
 const logError = vi.hoisted(() => vi.fn())
@@ -29,6 +34,7 @@ import { verifyCronSecret } from '@/lib/auth/cron'
 import { observeObligations } from '@/lib/arkiv/agreements/observe'
 import { enqueueDocumentJob } from '@/lib/documents/jobs/queue'
 import { refreshManualAgreements } from '@/lib/commitments/agreements'
+import { deriveCompanyFacts } from '@/lib/arkiv/facts/derive-company'
 
 const call = () => GET(new Request('http://localhost/api/arkiv/derive/cron'))
 const weekAgo = new Date(Date.now() - 8 * 86_400_000).toISOString()
@@ -71,6 +77,22 @@ describe('GET /api/arkiv/derive/cron', () => {
     expect(observeObligations).toHaveBeenCalledWith(mockSupabase, 'co-1', expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/))
     expect(enqueueDocumentJob).toHaveBeenCalledTimes(1)
     expect(enqueueDocumentJob).toHaveBeenCalledWith(mockSupabase, 'co-1', 'doc-old', 'derive')
+  })
+
+  it('leaves an archived company in the rollout out of all three passes', async () => {
+    process.env.ARKIV_BRAIN_COMPANY_IDS = 'co-archived,co-1'
+    process.env.BOLAGET_COMPANY_IDS = 'co-archived,co-1'
+    enqueue({
+      data: ['co-archived', 'co-1'].map((company_id) => ({ company_id, source_document_id: `doc-${company_id}`, derived_at: weekAgo })),
+    })
+    enqueue({ data: [{ company_id: 'co-archived' }, { company_id: 'co-1' }] })
+    ;(observeObligations as ReturnType<typeof vi.fn>).mockResolvedValue({ checked: 0, matched: 0, missed: 0 })
+    ;(enqueueDocumentJob as ReturnType<typeof vi.fn>).mockResolvedValue(true)
+    ;(refreshManualAgreements as ReturnType<typeof vi.fn>).mockResolvedValue(1)
+    expect((await parseJsonResponse(await call())).status).toBe(200)
+    for (const work of [observeObligations, enqueueDocumentJob, refreshManualAgreements, deriveCompanyFacts]) {
+      expect([...new Set((work as ReturnType<typeof vi.fn>).mock.calls.map((args) => args[1]))]).toEqual(['co-1'])
+    }
   })
 
   it('reads agreements past the 1000-row page, so a rollout company on the second page is observed', async () => {

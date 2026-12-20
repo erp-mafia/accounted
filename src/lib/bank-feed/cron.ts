@@ -41,6 +41,7 @@ import { OPEN_PAYMENTS_AGGREGATOR } from '@/lib/bank-sync/aggregator'
 import { sendConsentExpiryNotification } from '@/lib/bank-sync/consent-expiry-notification'
 import { isSyncedAccount } from '@/lib/bank-sync/mirror-card-account'
 import { persistBankSyncFailure } from '@/lib/bank-sync/persist-sync-result'
+import { liveCompanyIds } from '@/lib/company/live-company'
 import { mapWithConcurrency } from '@/lib/concurrency'
 import { getCompanyIdsWithCapability } from '@/lib/entitlements/has-capability'
 import { CAPABILITY } from '@/lib/entitlements/keys'
@@ -325,11 +326,13 @@ export async function runOpenPaymentsCron(
   result.connector = true
   const syncable = live.filter((c) => c.status === 'active' || c.status === 'error')
   const entitled = await getCompanyIdsWithCapability(supabase, syncable.map((c) => c.company_id), CAPABILITY.bank_sync)
+  // The delete ends the connection at the bank; one it could not end is not read either.
+  const unarchived = await liveCompanyIds(supabase, syncable.map((c) => c.company_id))
   const due: CronConnection[] = []
   const catchUp: CronConnection[] = []
   for (const connection of syncable) {
     const admitted = bankFeedPilotAdmits(connection.company_id)
-    if (admitted === 'no') { result.skipped.notAdmitted++; continue }
+    if (admitted === 'no' || !unarchived.has(connection.company_id)) { result.skipped.notAdmitted++; continue }
     if (admitted === 'with_capability' && !entitled.has(connection.company_id)) { result.skipped.notEntitled++; continue }
     if (!(connection.accounts_data ?? []).some((a) => isSyncedAccount(a))) { result.skipped.noAccounts++; continue }
     const synced = connection.last_synced_at ? new Date(connection.last_synced_at).getTime() : null

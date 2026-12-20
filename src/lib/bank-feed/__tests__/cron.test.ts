@@ -25,6 +25,11 @@ vi.mock('@/lib/bank-sync/persist-sync-result', async (importOriginal) => ({
 }))
 vi.mock('@/lib/bank-sync/consent-expiry-notification', () => ({ sendConsentExpiryNotification: (...a: unknown[]) => mocks.notify(...a) }))
 vi.mock('@/lib/entitlements/has-capability', () => ({ getCompanyIdsWithCapability: (...a: unknown[]) => mocks.entitled(...a) }))
+// Asks the real question of a real database in tests/tool-pg/archived-company-sweeps.tool.test.ts.
+vi.mock('@/lib/company/live-company', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/company/live-company')>()),
+  liveCompanyIds: async (_supabase: unknown, ids: readonly string[]) => new Set(ids.filter((id) => id !== 'co-archived')),
+}))
 vi.mock('../connect', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../connect')>()),
   getBankFeedConnect: () => mocks.connect(),
@@ -426,6 +431,15 @@ describe('runOpenPaymentsCron', () => {
     const { supabase } = stub({ bank_connections: [{ data: [], error: null }, { data: [connection({}, now), connection({ id: 'unpaid', company_id: 'co-free' }, now)], error: null }] })
     const result = await runOpenPaymentsCron(supabase, log, { now })
     expect(result).toMatchObject({ due: 1, synced: 0, failed: 1, skipped: expect.objectContaining({ notEntitled: 1 }) })
+  })
+
+  it('does not read the bank for an archived company whose connection the delete could not end', async () => {
+    vi.stubEnv('OPENPAYMENTS_READING_COMPANY_IDS', 'co-archived')
+    const now = nextScheduledTime('conn-1', NOW)
+    const { supabase } = stub({ bank_connections: [{ data: [], error: null }, { data: [connection({ company_id: 'co-archived' }, now)], error: null }] })
+    const result = await runOpenPaymentsCron(supabase, log, { now })
+    expect(result).toMatchObject({ due: 0, skipped: expect.objectContaining({ notAdmitted: 1 }) })
+    expect(mocks.run).not.toHaveBeenCalled()
   })
 
   it('counts the budget from the start of the route, and hands every sync the same deadline', async () => {

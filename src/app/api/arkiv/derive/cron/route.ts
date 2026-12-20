@@ -4,6 +4,7 @@ import type { Logger } from '@/lib/logger'
 import { withCronContext } from '@/lib/api/with-cron-context'
 import { createServiceRoleClient } from '@/lib/supabase/service-client'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
+import { liveCompanyIds } from '@/lib/company/live-company'
 import { arkivBrainRollout, isArkivBrainEnabled } from '@/lib/arkiv/flag'
 import { deriveCompanyFacts } from '@/lib/arkiv/facts/derive-company'
 import { getBASReference } from '@/lib/bookkeeping/bas-reference'
@@ -27,6 +28,8 @@ import { getErrorMessage } from '@/lib/errors/get-error-message'
  * keep their schedule rolling (expected payments a year ahead, notice and
  * end dates) and are observed against the bank too, also for a company
  * outside the brain rollout. The brain's own pass is unchanged.
+ *
+ * An archived company is left out of every pass (lib/company/live-company.ts).
  *
  * One company failing never stops the others: before, the first company
  * whose observation threw ended the run for every company after it, the same
@@ -85,7 +88,9 @@ export const GET = withCronContext('arkiv.derive', async (_request, ctx) => {
         .order('id', { ascending: true })
         .range(range.from, range.to),
     )
-    const agreements = data.filter((a) => isArkivBrainEnabled(a.company_id))
+    const inBrain = data.filter((a) => isArkivBrainEnabled(a.company_id))
+    const live = await liveCompanyIds(supabase, inBrain.map((a) => a.company_id))
+    const agreements = inBrain.filter((a) => live.has(a.company_id))
     const companies = rotatedForDay([...new Set(agreements.map((a) => a.company_id))], today)
 
     const totals = { companies: companies.length, checked: 0, matched: 0, missed: 0, rederived: 0, failed: 0, skipped: 0 }
@@ -116,7 +121,7 @@ export const GET = withCronContext('arkiv.derive', async (_request, ctx) => {
     const manual = commitmentsRolloutConfigured() ? await refreshManualCompanies(supabase, today, observed, ctx.log, failedCompanies, outOfTime) : null
     // Company facts for every company in the rollout: a listed rollout names them; `*` waits for the brain to open to everyone.
     const rollout = arkivBrainRollout()
-    const factsFor = rollout === 'all' ? [] : rotatedForDay(rollout, today)
+    const factsFor = rollout === 'all' ? [] : rotatedForDay([...(await liveCompanyIds(supabase, rollout))], today)
     const facts = { companies: factsFor.length, recorded: 0, retired: 0, failed: 0, skipped: 0 }
     for (const companyId of factsFor) {
       if (outOfTime()) {
@@ -187,7 +192,8 @@ async function refreshManualCompanies(
     log.warn('manual agreements not read', { reason: err instanceof Error ? err.message : String(err) })
     return out
   }
-  const companies = rotatedForDay([...new Set(rows.map((r) => r.company_id))].filter((id) => commitmentsEnabledFor(id)), today)
+  const live = await liveCompanyIds(supabase, rows.map((r) => r.company_id).filter((id) => commitmentsEnabledFor(id)))
+  const companies = rotatedForDay([...live], today)
   out.companies = companies.length
   for (const companyId of companies) {
     if (outOfTime()) {

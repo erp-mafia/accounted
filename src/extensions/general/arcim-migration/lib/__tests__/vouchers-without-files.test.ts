@@ -41,7 +41,7 @@ describe('countVouchersWithoutFiles', () => {
     expect(findCalls('extension_data', 'contains')).toEqual([
       ['value', { complete: true, unreachableSources: [{ source: 'voucher_files', reason: 'permission' }] }],
     ])
-    expect(findCalls('extension_data', 'is')).toEqual([['value->>vouchersWithoutFiles', null], ['companies.archived_at', null]])
+    expect(findCalls('extension_data', 'is')).toEqual([['companies.archived_at', null], ['value->>vouchersWithoutFiles', null]])
   })
 
   it('marks a run that cannot be counted, so it is not picked again, and goes on to the next', async () => {
