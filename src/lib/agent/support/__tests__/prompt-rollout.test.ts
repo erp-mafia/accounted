@@ -82,6 +82,11 @@ describe('supportSystemPrompt', () => {
     expect(full).toContain('när du först säger nej')
   })
 
+  it('never offers a fact that is only shown as a field, and looks for the real one', () => {
+    expect(full).toContain('En text märkt (uppgift) visas bara')
+    expect(full).toContain('sök med find_in_app efter en text märkt (fält) för samma sak')
+  })
+
   it('names a text as a button or a tab only when read_page marks it so', () => {
     expect(full).toContain('Kalla bara en text för knapp, flik eller liknande när den är märkt så')
     expect(full).toContain('i stället för att välja bland de omärkta texterna')

@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest'
 import type { MessageTree, PageTextIndex } from '../page-text-index'
-import { isPageTextIndex } from '../page-text-index'
+import { isPageTextIndex, mergedPageTextRole } from '../page-text-index'
 import {
   examplePath,
   loadMessageTree,
@@ -168,6 +168,20 @@ const parts = [{ name: 'page', texts: [{ text: 'x'.repeat(40) }, { text: 'y'.rep
   })
 })
 
+describe('a fact that is only shown', () => {
+  it('is marked as one, so the assistant does not offer it as a field', () => {
+    expect(withRole({ text: 'Nummer', role: 'i' })).toBe('Nummer (uppgift)')
+  })
+
+  it('gives way to a role the user can act on, in either order', () => {
+    expect(mergedPageTextRole('i', 'f')).toBe('f')
+    expect(mergedPageTextRole('f', 'i')).toBe('f')
+    expect(mergedPageTextRole('i', undefined)).toBe('i')
+    expect(mergedPageTextRole(undefined, 'i')).toBe('i')
+    expect(mergedPageTextRole('b', 'h')).toBe('b')
+  })
+})
+
 describe('the credit page', () => {
   // The assistant answers "how do I credit part of an invoice" from this text.
   // Each row's Antal is a field there, except on an invoice that can only be
@@ -186,7 +200,7 @@ describe('the credit page', () => {
 
 describe('stripRoleMarks', () => {
   it('takes out every mark withRole writes, and leaves the text', () => {
-    for (const role of ['b', 't', 'h', 'f', 'p', 'c', 'm', 'o', 'l', 'd', 's'] as const) {
+    for (const role of ['b', 't', 'h', 'f', 'p', 'c', 'm', 'o', 'l', 'd', 's', 'i'] as const) {
       expect(stripRoleMarks(`Öppna ${withRole({ text: 'Alla', role })}.`)).toBe('Öppna Alla.')
     }
   })
