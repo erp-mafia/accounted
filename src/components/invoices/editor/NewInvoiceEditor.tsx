@@ -156,7 +156,7 @@ export default function NewInvoiceEditor({ copyFromId, selfBilled, inboxItemId, 
           items = await fetchAllRows<Record<string, unknown>>(({ from, to }) =>
             supabase
               .from('invoice_items')
-              .select('*')
+              .select('*, article:articles(active)')
               .eq('invoice_id', copyFromId)
               .order('id', { ascending: true })
               .range(from, to),
