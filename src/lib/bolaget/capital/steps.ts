@@ -128,7 +128,7 @@ export async function postStep(ctx: OperationContext, step: ClaimedStep): Promis
     return null
   }
   try {
-    return await postNamedDraft(ctx, draft.id)
+    return await postNamedDraft(ctx, draft.id, { table: step.table, rowId: step.id })
   } catch (error) {
     await undo(draft.id, true)
     throw error
@@ -140,13 +140,13 @@ export async function postStep(ctx: OperationContext, step: ClaimedStep): Promis
  * it first: an error to the posting is no refusal when the verifikat stands,
  * its answer was lost or another call posted it meanwhile.
  */
-export async function postNamedDraft(ctx: OperationContext, draftId: string): Promise<{ id: string }> {
+export async function postNamedDraft(ctx: OperationContext, draftId: string, row: { table: string; rowId: string }): Promise<{ id: string }> {
   try {
     return await postingPort.commitJournalEntry({ supabase: ctx.supabase, companyId: ctx.companyId, userId: ctx.userId, entryId: draftId })
   } catch (error) {
     const posted = await postedDespiteCommitError(ctx.supabase, draftId)
     if (!posted) throw error
-    ctx.log.warn('[bolaget] the posting answered an error but the verifikat stands', { companyId: ctx.companyId, entryId: draftId })
+    ctx.log.warn('[bolaget] the posting answered an error but the verifikat stands', { companyId: ctx.companyId, ...row, entryId: draftId })
     return posted
   }
 }

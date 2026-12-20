@@ -93,13 +93,24 @@ function isIsoDate(value: string): boolean {
   return isSaneDateString(value)
 }
 
+/**
+ * Records the steps that have run. The whole state is written, but never over
+ * a voucher another run named since this one read it: that name is taken in.
+ */
 async function saveState(service: SupabaseClient, formation: FormationRow, state: SetupState, extra: Record<string, unknown> = {}) {
-  const { error } = await service
-    .from('company_formations')
-    .update({ setup_state: state, ...extra })
-    .eq('id', formation.id)
-    .eq('user_id', formation.user_id)
-  if (error) throw error
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const write = service
+      .from('company_formations')
+      .update({ setup_state: state, ...extra })
+      .eq('id', formation.id)
+      .eq('user_id', formation.user_id)
+    const { data, error } = await (state.voucher ? write.eq('setup_state->>voucher', state.voucher) : write.is('setup_state->>voucher', null)).select('id')
+    if (error) throw error
+    if ((data ?? []).length > 0) return
+    const named = (await getFormation(service, formation.user_id, formation.id))?.setup_state?.voucher
+    state.voucher = typeof named === 'string' ? named : undefined
+  }
+  throw codedRefusal('FORMATION_SETUP_FAILED', 'The setup state changed under this run each time it was written.')
 }
 
 function unwrap<T>(outcome: { ok: true; data?: T } | { ok: false; code: string }, step: string): T {
@@ -127,8 +138,9 @@ async function shareCapitalVoucher(ctx: OperationContext, service: SupabaseClien
     const named = (await getFormation(service, formation.user_id, formation.id))?.setup_state?.voucher
     const draftId = typeof named === 'string' ? named : null
     const entry = draftId ? (await entryStates(ctx.supabase, ctx.companyId, [draftId])).get(draftId) : undefined
-    if (draftId && entry?.status === 'posted') return draftId
-    if (draftId && entry?.status === 'draft') return (await postNamedDraft(ctx, draftId)).id
+    // Reversed by hand after it was posted: booked all the same, never again here.
+    if (draftId && (entry?.status === 'posted' || entry?.status === 'reversed')) return draftId
+    if (draftId && entry?.status === 'draft') return (await postNamedDraft(ctx, draftId, { table: 'company_formations', rowId: formation.id })).id
     // Named none, or one never posted that is cancelled for good.
     if (draftId && entry?.status !== 'cancelled') throw codedRefusal('FORMATION_SETUP_FAILED', `The share capital voucher ${draftId} is ${entry?.status ?? 'missing'}.`)
     const left = await unnamedVouchers(ctx, {
@@ -159,10 +171,11 @@ async function shareCapitalVoucher(ctx: OperationContext, service: SupabaseClien
         const write = formations().update({ setup_state: withVoucher(id) }).eq('id', formation.id).eq('user_id', formation.user_id)
         return (draftId ? write.eq('setup_state->>voucher', draftId) : write.is('setup_state->>voucher', null)).select('id')
       },
-      takeBack: (id) =>
-        id === null
-          ? Promise.resolve({ data: [], error: null })
-          : formations().update({ setup_state: withVoucher(null) }).eq('id', formation.id).eq('user_id', formation.user_id).eq('setup_state->>voucher', id).select('id'),
+      // Only a draft cancelled for good gives its name up: one posted after all keeps it.
+      takeBack: async (id) => {
+        if (id === null || (await entryStates(ctx.supabase, ctx.companyId, [id])).get(id)?.status !== 'cancelled') return { data: [], error: null }
+        return formations().update({ setup_state: withVoucher(null) }).eq('id', formation.id).eq('user_id', formation.user_id).eq('setup_state->>voucher', id).select('id')
+      },
     })
     if (posted) return posted.id
     // Another run named its own draft first: that one is the voucher.

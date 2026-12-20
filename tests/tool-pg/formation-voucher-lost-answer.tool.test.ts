@@ -30,6 +30,14 @@ beforeAll(async () => {
 
 const TEXT = 'Aktiekapital vid bolagets bildande'
 const committing = (_: string, url: string) => url.includes('/rpc/commit_journal_entry')
+/** The write that names the draft: the first to the formation after a draft is made. */
+function namingTheDraft() {
+  let drafted = false
+  return (method: string, url: string) => {
+    if (method === 'POST' && url.includes('/journal_entries')) drafted = true
+    return drafted && method === 'PATCH' && url.includes('/company_formations?')
+  }
+}
 const silent = { warn() {}, error() {}, info() {}, debug() {} } as never
 
 /** A registered formation whose company exists, with every step before the voucher still to run and the documents archived. */
@@ -119,7 +127,7 @@ describe('the share capital voucher of a formation', () => {
 
   it('is posted from its named draft by the next setup when the process stopped before posting it', async () => {
     const formation = await registeredFormation()
-    await setUp(formation, clientDyingAfter((method, url) => method === 'PATCH' && url.includes('voucher'))).catch(() => undefined)
+    await setUp(formation, clientDyingAfter(namingTheDraft())).catch(() => undefined)
     expect(await vouchers(formation)).toEqual({ draft: 1 })
     await setUp(formation)
     expect(await vouchers(formation)).toEqual({ posted: 1 })
@@ -127,7 +135,7 @@ describe('the share capital voucher of a formation', () => {
 
   it('is booked anew, once, when the draft it names was cancelled for good', async () => {
     const formation = await registeredFormation()
-    await setUp(formation, clientDyingAfter((method, url) => method === 'PATCH' && url.includes('voucher'))).catch(() => undefined)
+    await setUp(formation, clientDyingAfter(namingTheDraft())).catch(() => undefined)
     await getPool().query(`UPDATE public.journal_entries SET status = 'cancelled' WHERE company_id = $1 AND description = $2`, [formation.companyId, TEXT])
     await setUp(formation)
     expect(await vouchers(formation)).toEqual({ posted: 1, cancelled: 1 })
@@ -142,6 +150,24 @@ describe('the share capital voucher of a formation', () => {
     await getPool().query(`UPDATE public.company_formations SET status = 'submitted', set_up_at = NULL, setup_state = setup_state - 'voucher' WHERE id = $1`, [formation.formationId])
     await expect(setUp(formation)).rejects.toMatchObject({ code: 'CAPITAL_VOUCHER_UNLINKED' })
     expect(await vouchers(formation)).toEqual({ posted: 1 })
+  })
+
+  it('keeps its name when a setup that read the state before it was named saves its own steps', async () => {
+    const formation = await registeredFormation()
+    // B has run every step before the voucher and is about to save the last of them (parties twice, aktiebok, roles,
+    // signatory, owners); A then names its draft and waits before posting it.
+    const b = clientHeldAt((method, url) => method === 'PATCH' && url.includes('/company_formations?'), 6)
+    const second = setUp(formation, b.client).then(() => 'done', (e: Error) => e.message)
+    await b.reached
+    const a = clientHeldAt(committing)
+    const first = setUp(formation, a.client).then(() => 'done', (e: Error) => e.message)
+    expect(await Promise.race([a.reached.then(() => 'named'), first])).toBe('named')
+    b.release()
+    await second
+    a.release()
+    await first
+    expect(await vouchers(formation)).toMatchObject({ posted: 1 })
+    expect((await vouchers(formation)).draft ?? 0).toBe(0)
   })
 
   it('is booked once by two setups that run at the same time', async () => {
