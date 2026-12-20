@@ -82,6 +82,9 @@ export default function BulkOrderBookingDialog({
   // Client-side mirror of the server's review guards, so the confirmation
   // describes exactly what will book (convention 10) instead of promising a
   // sweep the server then partially refuses:
+  // - a method set to Bokförs inte här: the sale may be booked already, in the
+  //   till's daily report for one. First, since the reasons below all say to
+  //   book the order individually;
   // - empty vat_breakdown: the prefill would be the order lines' split, or
   //   none, that only the single dialog's editable form may show;
   // - a destination outside Sweden that the store's country rules do not
@@ -100,21 +103,25 @@ export default function BulkOrderBookingDialog({
     skippedCountryUnknown,
     skippedUnsupportedRate,
     skippedInvoiceMode,
+    skippedNotBookedHere,
   } = useMemo(() => {
     const missing: WebshopOrder[] = []
     const notRouted: WebshopOrder[] = []
     const countryUnknown: WebshopOrder[] = []
     const badRate: WebshopOrder[] = []
     const invoiceMode: WebshopOrder[] = []
+    const notBookedHere: WebshopOrder[] = []
     const bookable: WebshopOrder[] = []
     for (const order of orders) {
       const settings = settingsFor(order)
       const routing = routeOrder(order, settings)
-      if (order.vat_breakdown.length === 0) missing.push(order)
+      const payment = resolvePaymentAccount(order, settings)
+      if (payment.notBookedHere) notBookedHere.push(order)
+      else if (order.vat_breakdown.length === 0) missing.push(order)
       else if (routing.unroutedRates.length > 0) notRouted.push(order)
       else if (routing.destinationUnknown) countryUnknown.push(order)
       else if (unsupportedSwedishRates(routing).length > 0) badRate.push(order)
-      else if (resolvePaymentAccount(order, settings).invoiceMode) invoiceMode.push(order)
+      else if (payment.invoiceMode) invoiceMode.push(order)
       else bookable.push(order)
     }
     return {
@@ -124,6 +131,7 @@ export default function BulkOrderBookingDialog({
       skippedCountryUnknown: countryUnknown,
       skippedUnsupportedRate: badRate,
       skippedInvoiceMode: invoiceMode,
+      skippedNotBookedHere: notBookedHere,
     }
   }, [orders, settingsFor])
 
@@ -576,6 +584,13 @@ export default function BulkOrderBookingDialog({
                 })}
               </p>
             )}
+            {skippedNotBookedHere.length > 0 && (
+              <p className="attn text-xs" data-ph-mask="">
+                {t('bulk_skipped_not_booked_here', {
+                  numbers: skippedNotBookedHere.map((o) => o.order_number).join(', '),
+                })}
+              </p>
+            )}
             {/* Advisory only (soft-guard rule): the sweep still books these;
                 the named orders are better reviewed one by one. */}
             {warningOrderNumbers.length > 0 && (
@@ -584,7 +599,9 @@ export default function BulkOrderBookingDialog({
               </p>
             )}
             {bookableOrders.length === 0 && (
-              <p className="text-sm text-muted-foreground">{t('bulk_none_bookable')}</p>
+              <p className="text-sm text-muted-foreground">
+                {t(skippedNotBookedHere.length > 0 ? 'bulk_none_bookable_unless_booked' : 'bulk_none_bookable')}
+              </p>
             )}
           </div>
         )}

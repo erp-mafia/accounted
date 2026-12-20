@@ -125,7 +125,7 @@ describe('deriveUnattendedOrderLines', () => {
         id: 'refund-1', row_type: 'refund', parent_order_id: 'order-0', status: 'refund',
         total: -125, total_tax: -25, total_sek: -125, customer_country: 'DE', ...over,
       })
-    async function deriveRefund(refund: WebshopOrder, booked: ReturnType<typeof bookedOrder>) {
+    async function deriveRefund(refund: WebshopOrder, booked: ReturnType<typeof bookedOrder>, extra: Partial<WebshopStoreSettings> = {}) {
       const db = createFakeDb({
         webshop_orders: [booked.parent, refund] as unknown as Record<string, unknown>[],
         journal_entries: booked.entries,
@@ -135,7 +135,7 @@ describe('deriveUnattendedOrderLines', () => {
         supabase: db.client as never,
         companyId: COMPANY,
         order: refund,
-        settings: { country_account_rules: ossRules } as WebshopStoreSettings,
+        settings: { country_account_rules: ossRules, ...extra } as WebshopStoreSettings,
         log,
       })
     }
@@ -166,6 +166,22 @@ describe('deriveUnattendedOrderLines', () => {
       })
     })
 
+    it('leaves the refund of an order booked here to a person when the store does not book the method here', async () => {
+      // The setting names no account: 1686 would not take back the sale on 1930.
+      const outcome = await deriveRefund(refundOf(), bookedOrder(['1930', '3106', '2670']), {
+        payment_method_account_map: { shopify_payments: { mode: 'not_booked' } },
+      })
+      expect(outcome).toMatchObject({ ok: false, code: 'WEBSHOP_ORDER_NOT_BOOKED_HERE_METHOD' })
+    })
+
+    it('refuses a refund by another method of an order the store does not book here', async () => {
+      const hidden = bookedOrder([], { journal_entry_id: null, hidden_at: '2026-12-01T10:00:00Z', hidden_by_payment_method: true })
+      const outcome = await deriveRefund(refundOf({ payment_method: 'cash' }), hidden, {
+        payment_method_account_map: { shopify_payments: { mode: 'not_booked' } },
+      })
+      expect(outcome).toMatchObject({ ok: false, code: 'WEBSHOP_ORDER_NOT_BOOKED_HERE_METHOD' })
+    })
+
     it('books a refund on the accounts its order was booked on, as before', async () => {
       expect(accountsOf(await deriveRefund(refundOf(), bookedOrder(['3106', '2670'])))).toEqual([
         ['1686', 0, 125],
@@ -183,6 +199,32 @@ describe('deriveUnattendedOrderLines', () => {
   it('refuses a payment method the store sends through the invoice flow', async () => {
     const settings = { payment_method_account_map: { shopify_payments: { mode: 'invoice' } } }
     expect(await derive(order(), settings as never)).toMatchObject({ ok: false, code: 'WEBSHOP_ORDER_INVOICE_MODE_METHOD' })
+  })
+
+  it('refuses a payment method the store does not book here, also with an account chosen', async () => {
+    // Shown again by a person, or its verifikat reversed: the till's daily
+    // report may hold the sale, and a second verifikat would double it.
+    const settings = { payment_method_account_map: { shopify_payments: { mode: 'not_booked' } } }
+    const refusal = { ok: false, code: 'WEBSHOP_ORDER_NOT_BOOKED_HERE_METHOD' }
+    expect(await derive(order(), settings as never)).toMatchObject(refusal)
+    expect(await derive(order(), settings as never, { paymentAccount: '1930' })).toMatchObject(refusal)
+  })
+
+  it('names that reason first: every other one says to book the order individually', async () => {
+    const alone = {
+      country_account_rules: [
+        { country: 'DE', vat_rate: null, mode: 'accounts', revenue_account: '3106', vat_account: '2670' },
+      ],
+    }
+    const settings = { ...alone, payment_method_account_map: { shopify_payments: { mode: 'not_booked' } } }
+    for (const [row, otherwise] of [
+      [order({ vat_breakdown: [], line_items: [] }), 'WEBSHOP_ORDER_VAT_BREAKDOWN_MISSING'],
+      [order({ customer_country: null }), 'WEBSHOP_ORDER_COUNTRY_UNKNOWN'],
+      [order({ status: 'cancelled', refunded_total: 0 }), 'WEBSHOP_ORDER_CANCELLED_IN_STORE'],
+    ] as const) {
+      expect(await derive(row, alone as never)).toMatchObject({ ok: false, code: otherwise })
+      expect(await derive(row, settings as never)).toMatchObject({ ok: false, code: 'WEBSHOP_ORDER_NOT_BOOKED_HERE_METHOD' })
+    }
   })
 
   it('refuses a 0 % template account the order\'s country contradicts', async () => {

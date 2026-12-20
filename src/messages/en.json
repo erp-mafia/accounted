@@ -3012,6 +3012,10 @@
         "swish": "Swish",
         "payment_link": "Payment link",
         "none": "No QR code"
+      },
+      "warnings": {
+        "not_booked_here_method": "This payment method is set to Not booked here for the store. Check that the sale is not already booked some other way.",
+        "not_booked_here_refund": "This payment method is set to Not booked here for the store. Book the refund only if its order is booked here, and on the same payment account as the order."
       }
     },
     "preview_entries_heading": "Vouchers to be posted: {count}",
@@ -13930,6 +13934,7 @@
     "status_voided_store_changed": "Voided, changed in the store",
     "status_cancelled": "Cancelled",
     "status_hidden": "Hidden",
+    "status_not_booked_here": "Not booked here",
     "action_book": "Book",
     "action_create_invoice": "Create invoice",
     "action_create_cash_invoice": "Create cash invoice",
@@ -13986,6 +13991,8 @@
     "action_create_underlag": "Create order underlag",
     "close": "Close",
     "invoice_mode_hint": "This payment method is marked as invoice flow for the store. Consider Create invoice instead of booking directly.",
+    "not_booked_here_hint": "This payment method is set to Not booked here for the store. Check that the sale is not already booked some other way.",
+    "not_booked_here_refund_hint": "This payment method is set to Not booked here for the store. Book the refund only if its order is booked here, and on the same payment account as the order.",
     "payment_account_label": "Payment account",
     "remember_account": "Remember the account for {method}",
     "warning_country_not_routed": "The order ships to a country outside Sweden without chosen accounts, so the suggestion uses the Swedish accounts. Change the lines, or choose accounts for the country under {platform, select, api {Import and migration > Orders over the API} woocommerce {Settings > Connections > WooCommerce} nyehandel {Settings > Connections > Nyehandel} other {Settings > Connections > Shopify}}.",
@@ -14032,6 +14039,8 @@
     "mapping_mode_unmapped": "Default (1686)",
     "mapping_mode_book": "Book to account",
     "mapping_mode_invoice": "Invoiced",
+    "mapping_mode_not_booked": "Not booked here",
+    "mapping_not_booked_note": "Not booked here: the orders are booked some other way, such as with the till's daily report. Unbooked orders move to Hidden when you save, and new ones go straight there. Switch back and they show again. A refund of an order booked here still shows.",
     "mapping_account_aria": "Account for {method}",
     "mapping_series_aria": "Voucher series for {method}",
     "mapping_series_company": "Company series",
@@ -14065,8 +14074,10 @@
     "bulk_close": "Close",
     "bulk_skipped_missing_breakdown": "Skipped (no VAT breakdown, book individually): {numbers}",
     "bulk_skipped_invoice_mode": "Skipped (invoice flow per store settings): {numbers}",
+    "bulk_skipped_not_booked_here": "Skipped (payment method not booked here per store settings): {numbers}",
     "bulk_warning_orders": "VAT warning on order {numbers}. Book them individually if you want to review the lines.",
     "bulk_none_bookable": "None of the selected orders can be booked in a sweep. Book them individually.",
+    "bulk_none_bookable_unless_booked": "None of the selected orders can be booked in a sweep. Book them individually, unless the sale is already booked.",
     "bulk_skipped_unsupported_rate": "Skipped (non-Swedish VAT rate, book individually): {numbers}",
     "bulk_skipped_country_not_routed": "Skipped (country without chosen accounts, choose them for the store under Settings > Connections or book individually): {numbers}",
     "bulk_skipped_country_unknown": "Skipped (destination country missing, book individually): {numbers}",

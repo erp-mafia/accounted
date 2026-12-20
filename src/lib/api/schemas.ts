@@ -3334,6 +3334,7 @@ export const WebshopStoreSettingsUpdateSchema = z
             voucher_series: z.string().regex(/^[A-Z]$/, 'Verifikationsserie måste vara en bokstav A-Z').nullish(),
           }),
           z.object({ mode: z.literal('invoice') }),
+          z.object({ mode: z.literal('not_booked') }),
         ]),
       )
       .optional(),

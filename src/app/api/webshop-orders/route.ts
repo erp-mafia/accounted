@@ -19,8 +19,8 @@ const DEFAULT_LIMIT = 50
  * bookable rows) and grouped client-side under their parent. Each row says
  * whether a storno released it from the verifikat it names
  * (booking_released, isWebshopBookingReleased): such a row books again.
- * Rows a person hid (Dölj) are left out; hidden=only lists just them (the
- * Dolda tab).
+ * Hidden rows (a person's Dölj, or the store's Bokförs inte här for the
+ * payment method) are left out; hidden=only lists just them (the Dolda tab).
  */
 export const GET = withRouteContext(
   'webshop_order.list',

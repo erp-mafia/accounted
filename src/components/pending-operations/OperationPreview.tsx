@@ -1090,8 +1090,8 @@ function GenericPreview({ data, detail = false }: { data: Record<string, unknown
     if (typeof value === 'boolean') return value ? t('preview_yes') : t('preview_no')
     if (typeof value === 'number') return formatPreviewNumber(key, value, scope)
     // A code (customer_type: eu_business) reads as its word where one exists.
-    if (typeof value === 'string' && t.has(`preview_value.${key}.${value}`)) return t(`preview_value.${key}.${value}`)
-    return Array.isArray(value) ? value.join(', ') : value
+    const word = (code: string) => (t.has(`preview_value.${key}.${code}`) ? t(`preview_value.${key}.${code}`) : code)
+    return Array.isArray(value) ? value.map(word).join(', ') : word(value)
   }
   const factRow = (key: string, value: string | number | boolean | string[], scope: Record<string, unknown>, nested = false) => (
     <Fact key={key} label={t(`preview_field.${key}`)} mono={typeof value === 'number'} nested={nested}>

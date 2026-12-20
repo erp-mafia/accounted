@@ -14,7 +14,10 @@ import { isHideable } from '@/lib/webshop-orders/booking-status'
  * to-book set (Att bokföra, the bulk and day bookings) without a verifikat and
  * without the manual mark, and the booking, invoice and mark routes refuse it
  * until it is shown again. The row is never deleted: the store sync would
- * fetch it back, and its writes never touch hidden_at.
+ * fetch it back, and its writes never touch hidden_at. A row hidden while its
+ * store sets the payment method to Bokförs inte här counts as hidden by that
+ * setting, so an undone Visa igen is as it was (the database keeps it:
+ * webshop_order_follow_payment_method).
  *
  * Only an open row can be hidden (isHideable): one that names a verifikat,
  * links an invoice or carries the mark is refused. The hide is a conditional

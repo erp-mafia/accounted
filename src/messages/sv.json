@@ -3012,6 +3012,10 @@
         "swish": "Swish",
         "payment_link": "Betallänk",
         "none": "Ingen QR-kod"
+      },
+      "warnings": {
+        "not_booked_here_method": "Betalsättet är inställt på Bokförs inte här för butiken. Kontrollera att försäljningen inte redan är bokförd på annat sätt.",
+        "not_booked_here_refund": "Betalsättet är inställt på Bokförs inte här för butiken. Bokför återbetalningen bara om ordern är bokförd här, och på samma betalkonto som ordern."
       }
     },
     "preview_entries_heading": "Verifikat som bokförs: {count}",
@@ -13930,6 +13934,7 @@
     "status_voided_store_changed": "Makulerad, ändrad i butiken",
     "status_cancelled": "Avbruten",
     "status_hidden": "Dold",
+    "status_not_booked_here": "Bokförs inte här",
     "action_book": "Bokför",
     "action_create_invoice": "Skapa faktura",
     "action_create_cash_invoice": "Skapa kontantfaktura",
@@ -13986,6 +13991,8 @@
     "action_create_underlag": "Skapa orderunderlag",
     "close": "Stäng",
     "invoice_mode_hint": "Betalsättet är markerat som fakturaflöde för butiken. Överväg Skapa faktura i stället för att bokföra direkt.",
+    "not_booked_here_hint": "Betalsättet är inställt på Bokförs inte här för butiken. Kontrollera att försäljningen inte redan är bokförd på annat sätt.",
+    "not_booked_here_refund_hint": "Betalsättet är inställt på Bokförs inte här för butiken. Bokför återbetalningen bara om ordern är bokförd här, och på samma betalkonto som ordern.",
     "payment_account_label": "Betalkonto",
     "remember_account": "Kom ihåg kontot för {method}",
     "warning_country_not_routed": "Ordern skickas till ett land utanför Sverige som saknar valda konton, så förslaget använder de svenska kontona. Ändra raderna, eller välj konton för landet under {platform, select, api {Import och flytt > Ordrar via API} woocommerce {Inställningar > Kopplingar > WooCommerce} nyehandel {Inställningar > Kopplingar > Nyehandel} other {Inställningar > Kopplingar > Shopify}}.",
@@ -14032,6 +14039,8 @@
     "mapping_mode_unmapped": "Standard (1686)",
     "mapping_mode_book": "Bokför mot konto",
     "mapping_mode_invoice": "Faktureras",
+    "mapping_mode_not_booked": "Bokförs inte här",
+    "mapping_not_booked_note": "Bokförs inte här: ordrarna bokförs på annat sätt, till exempel med kassans dagsrapport. Obokförda ordrar flyttas till Dolda när du sparar, och nya hamnar där direkt. Byter du tillbaka visas de igen. En återbetalning av en order som är bokförd här visas ändå.",
     "mapping_account_aria": "Konto för {method}",
     "mapping_series_aria": "Verifikationsserie för {method}",
     "mapping_series_company": "Företagets serie",
@@ -14065,8 +14074,10 @@
     "bulk_close": "Stäng",
     "bulk_skipped_missing_breakdown": "Hoppas över (saknar momsuppdelning, bokför enskilt): {numbers}",
     "bulk_skipped_invoice_mode": "Hoppas över (fakturaflöde enligt butiksinställningarna): {numbers}",
+    "bulk_skipped_not_booked_here": "Hoppas över (betalsättet bokförs inte här enligt butiksinställningarna): {numbers}",
     "bulk_warning_orders": "Momsvarning på order {numbers}. Bokför dem enskilt om du vill granska raderna.",
     "bulk_none_bookable": "Inga av de markerade ordrarna kan bokföras i svep. Bokför dem enskilt.",
+    "bulk_none_bookable_unless_booked": "Inga av de markerade ordrarna kan bokföras i svep. Bokför dem enskilt, om försäljningen inte redan är bokförd.",
     "bulk_skipped_unsupported_rate": "Hoppas över (momssats som inte är svensk, bokför enskilt): {numbers}",
     "bulk_skipped_country_not_routed": "Hoppas över (land utan valda konton, välj dem för butiken under Inställningar > Kopplingar eller bokför enskilt): {numbers}",
     "bulk_skipped_country_unknown": "Hoppas över (leveransland saknas, bokför enskilt): {numbers}",

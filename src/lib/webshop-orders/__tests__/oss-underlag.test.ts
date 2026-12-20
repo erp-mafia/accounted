@@ -59,6 +59,7 @@ function order(id: string, overrides: Partial<OssOrder> = {}): OssOrder {
     manually_booked_at: null,
     invoice_id: null,
     legacy_transaction_id: null,
+    hidden_at: null,
     is_paid: true,
     paid_date: '2026-08-15',
     order_date: '2026-08-15',
@@ -621,6 +622,19 @@ describe('classifyOssBookings + finalizeOssUnderlag', () => {
     // Orders known to be missing: an empty underlag is not a nil return yet.
     expect(result.rows).toEqual([])
     expect(result.nil_return).toBe(false)
+  })
+
+  it('names a hidden order on its own, without the advice to book it', () => {
+    const result = underlag(input({
+      quarterOrders: [order('u1'), order('h1', { hidden_at: '2026-08-20T08:00:00Z' })],
+    }))
+    expect(result.warnings.map((w) => [w.code, w.order_numbers])).toEqual([
+      ['unbooked_orders', ['#u1']],
+      ['hidden_orders', ['#h1']],
+    ])
+    expect(result.warnings[1].message_sv).not.toContain('Bokför')
+    // The sale may still have to be declared: not a quarter without sales.
+    expect(underlag(input({ quarterOrders: [order('h1', { hidden_at: '2026-08-20T08:00:00Z' })] })).nil_return).toBe(false)
   })
 
   it('warns about an order a storno released in the quarter, and counts one whose verifikat is reversed only later', () => {
