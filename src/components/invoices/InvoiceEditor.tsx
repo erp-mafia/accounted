@@ -37,6 +37,7 @@ import {
 } from '@/lib/invoices/vat-rules'
 import { buildSummaryVatLines } from '@/lib/invoices/editor/summary-vat'
 import {
+  lineArticleFacts,
   lineArticleType,
   rateForArticlePick,
   rateForLineFactsChange,
@@ -908,7 +909,7 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
   // its deduction, so a snap judges goods and ROT/RUT lines on their own
   // default (lineDefaultRate).
   const withArticleTypes = <T extends { article_id?: string | null }>(items: T[] | undefined) =>
-    (items ?? []).map((item) => ({ ...item, article_type: articleTypeOf(item?.article_id) }))
+    (items ?? []).map((item) => ({ ...item, ...lineArticleFacts(item?.article_id, articlesRef.current) }))
   const [savingArticleIndex, setSavingArticleIndex] = useState<number | null>(null)
   // Active balance-sheet, revenue and interest-income accounts (PH 246) for
   // the optional per-line posting override, plus which rows show that picker.

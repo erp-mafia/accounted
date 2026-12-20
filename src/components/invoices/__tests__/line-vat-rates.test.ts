@@ -13,6 +13,7 @@ import { describe, it, expect } from 'vitest'
 import {
   FALLBACK_VAT_RATE,
   articleLineRate,
+  lineArticleFacts,
   lineArticleType,
   planCustomerSwitchVatSnap,
   planVatPlanSnap,
@@ -366,15 +367,16 @@ describe('services supplied abroad (ML 6 kap. 58-59 §§): goods and ROT/RUT lin
     expect(snaps).toEqual([{ index: 1, rate: 25 }])
   })
 
-  it('leaves no line on 0 % when the customer is switched from services supplied abroad to a Swedish one', () => {
+  it('leaves no service line on 0 % when the customer is switched from services supplied abroad to a Swedish one', () => {
     const snapsTo = (next: Parameters<typeof resolveLineVatRates>[0]) =>
       planCustomerSwitchVatSnap({
         items: [
           // A copied service line before the article list has loaded: counted as goods.
-          { vat_rate: 0, article_type: lineArticleType('service', []) },
-          { vat_rate: 0, article_type: 'tjanst' },
-          // A rate that is neither default was chosen: it stays.
-          { vat_rate: 12, article_type: 'vara' },
+          { vat_rate: 0, ...lineArticleFacts('service', []) },
+          { vat_rate: 0, ...lineArticleFacts('service', [{ id: 'service', type: 'tjanst' }]) },
+          // 0 % on a goods line the list holds, or a rate that is neither default, was chosen: it stays.
+          { vat_rate: 0, ...lineArticleFacts('goods', [{ id: 'goods', type: 'vara' }]) },
+          { vat_rate: 12, ...lineArticleFacts('service', []) },
         ],
         previousDefaultRate: 0,
         nextDefaultRate: resolveLineVatRates(next).defaultRate,

@@ -21,7 +21,7 @@ import { useToast } from '@/components/ui/use-toast'
 import ArticleCombobox from '@/components/invoices/ArticleCombobox'
 import {
   articleLineRate,
-  lineArticleType,
+  lineArticleFacts,
   resolveLineVatRates,
   planCustomerSwitchVatSnap,
   FALLBACK_VAT_RATE,
@@ -313,7 +313,7 @@ export default function SalesOrderForm({ mode, initial, formId, onSubmittingChan
         items: prev.map((l) => ({
           vat_rate: l.vat_rate,
           line_type: l.line_type,
-          article_type: lineArticleType(l.article_id, articles),
+          ...lineArticleFacts(l.article_id, articles),
         })),
         previousDefaultRate: previousDefault,
         nextDefaultRate: nextPlan.defaultRate,
