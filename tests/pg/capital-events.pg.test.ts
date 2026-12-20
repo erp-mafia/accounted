@@ -1,8 +1,8 @@
 /**
  * pg-real tests for 20261030020000_bolaget_capital.sql (and the VALIDATE in
  * 20261030020100) and the capital migrations after it: RLS keeps the capital registers to their company, a
- * viewer only reads, a booked dividend keeps its figures and its split per
- * holder, the status only moves forward (a booking's claim is released
+ * viewer only reads, a dividend is booked together with its split per holder
+ * and keeps its figures and that split, the status only moves forward (a booking's claim is released
  * only while no verifikat is written), nothing is deleted, booked
  * tillskott and registered capital changes are frozen, field 570 is unique
  * per year, the staged capital types are accepted, no capital table
@@ -166,6 +166,129 @@ describe('dividends: frozen once booked', () => {
     await expect(distribution(a, id, anna)).rejects.toMatchObject({ code: '23505' })
     const other = await party(b, 'Annan Bolag')
     await expect(distribution(b, id, other)).rejects.toMatchObject({ code: '23503' })
+  })
+})
+
+describe('dividends: booked together with the split (20261220153000)', () => {
+  const CLAIM = `SELECT public.claim_dividend_booking($1, $2, '2098', 100000, true, '{"exceeds": false}'::jsonb, $3::jsonb) AS claimed`
+  const split = (...rows: Array<[partyId: string, shares: number, amount: number]>) =>
+    JSON.stringify(rows.map(([party_id, share_count, amount]) => ({ party_id, share_count, amount, by_class: [{ code: 'A', shares: share_count }] })))
+  const recipients = async (id: string) =>
+    (await getPool().query(`SELECT party_id, share_count::int, amount::int, by_class FROM public.dividend_distributions WHERE dividend_id = $1 ORDER BY amount DESC`, [id])).rows
+  const statusOf = async (id: string) =>
+    (await getPool().query(`SELECT status, source_account, prudence_confirmed, equity_check FROM public.dividends WHERE id = $1`, [id])).rows[0]
+
+  it('replaces the split and books in one call, as a member of the company, and answers false once booked', async () => {
+    const id = await dividend(a)
+    const anna = await party(a, 'Anna Delar')
+    const bo = await party(a, 'Bo Delar')
+    const sold = await party(a, 'Carl Sålde')
+    await distribution(a, id, sold)
+    const rows = split([anna, 600, 60000], [bo, 400, 40000])
+    await withUserContext(a.userId, async (client) => {
+      expect((await client.query(CLAIM, [a.companyId, id, rows])).rows).toEqual([{ claimed: true }])
+      // Rolled back with the rest of this block; booked for good below.
+    })
+    expect(await statusOf(id)).toMatchObject({ status: 'decided' })
+
+    expect((await getPool().query(CLAIM, [a.companyId, id, rows])).rows).toEqual([{ claimed: true }])
+    const booked = [
+      { party_id: anna, share_count: 600, amount: 60000, by_class: [{ code: 'A', shares: 600 }] },
+      { party_id: bo, share_count: 400, amount: 40000, by_class: [{ code: 'A', shares: 400 }] },
+    ]
+    expect(await statusOf(id)).toEqual({ status: 'booked', source_account: '2098', prudence_confirmed: true, equity_check: { exceeds: false } })
+    expect(await recipients(id)).toEqual(booked)
+
+    expect((await getPool().query(CLAIM, [a.companyId, id, split([sold, 1000, 100000])])).rows).toEqual([{ claimed: false }])
+    expect(await recipients(id)).toEqual(booked)
+  })
+
+  it('of two at once, the second waits for the first and changes nothing', async () => {
+    const id = await dividend(a)
+    const anna = await party(a, 'Anna Samtidigt')
+    const bo = await party(a, 'Bo Samtidigt')
+    const first = await getClient()
+    const second = await getClient()
+    try {
+      await first.query('BEGIN')
+      expect((await first.query(CLAIM, [a.companyId, id, split([anna, 1000, 100000])])).rows).toEqual([{ claimed: true }])
+      const pid = (await second.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')).rows[0]!.pid
+      const waiting = second.query(CLAIM, [a.companyId, id, split([bo, 1000, 100000])])
+      // Held by the first one's row lock before that one commits.
+      await expect.poll(async () => (await getPool().query(`SELECT wait_event_type FROM pg_stat_activity WHERE pid = $1`, [pid])).rows[0]?.wait_event_type, { timeout: 5000 }).toBe('Lock')
+      await first.query('COMMIT')
+      expect((await waiting).rows).toEqual([{ claimed: false }])
+    } finally {
+      await first.query('ROLLBACK').catch(() => {})
+      first.release()
+      second.release()
+    }
+    expect(await statusOf(id)).toMatchObject({ status: 'booked' })
+    expect((await recipients(id)).map((r) => r.party_id)).toEqual([anna])
+  })
+
+  it('leaves the dividend decided with the split it had when a recipient is refused', async () => {
+    const id = await dividend(a)
+    const anna = await party(a, 'Anna Kvar')
+    await distribution(a, id, anna)
+    const stranger = await party(b, 'Annat Bolag')
+    await expect(getPool().query(CLAIM, [a.companyId, id, split([stranger, 1000, 100000])])).rejects.toMatchObject({ code: '23503' })
+    expect(await statusOf(id)).toMatchObject({ status: 'decided' })
+    expect((await recipients(id)).map((r) => r.party_id)).toEqual([anna])
+  })
+
+  it('refuses a split that is empty or does not add up to the total, and changes nothing', async () => {
+    const id = await dividend(a)
+    const anna = await party(a, 'Anna Hel')
+    await distribution(a, id, anna)
+    const before = await recipients(id)
+    for (const rows of [split(), null, split([anna, 1000, 99999.99])]) {
+      await expect(getPool().query(CLAIM, [a.companyId, id, rows])).rejects.toMatchObject({ code: '23514', message: expect.stringContaining('DIVIDEND_SPLIT_MISMATCH') })
+    }
+    expect(await statusOf(id)).toMatchObject({ status: 'decided' })
+    expect(await recipients(id)).toEqual(before)
+  })
+
+  it('keeps no split when the caller may no longer write the dividend once the split is in', async () => {
+    const id = await dividend(a)
+    const anna = await party(a, 'Anna Utan Behörighet')
+    // Stands in for a membership taken away between the split and the claim: row security then leaves the dividend out of the update.
+    await expect(
+      withUserContext(a.userId, async (client) => {
+        await client.query('RESET ROLE')
+        await client.query(
+          `CREATE POLICY test_lost_access ON public.dividends AS RESTRICTIVE FOR UPDATE
+             USING (NOT EXISTS (SELECT 1 FROM public.dividend_distributions d WHERE d.dividend_id = dividends.id))`,
+        )
+        await client.query('SET LOCAL ROLE authenticated')
+        return client.query(CLAIM, [a.companyId, id, split([anna, 1000, 100000])])
+      }),
+    ).rejects.toMatchObject({ code: '42501', message: expect.stringContaining('DIVIDEND_NOT_CLAIMED') })
+    expect(await statusOf(id)).toMatchObject({ status: 'decided' })
+    expect(await recipients(id)).toEqual([])
+  })
+
+  it('books nothing for another company, a viewer or a visitor', async () => {
+    const id = await dividend(a)
+    const anna = await party(a, 'Anna Skyddad')
+    await distribution(a, id, anna)
+    const args = [a.companyId, id, split([anna, 1000, 100000])]
+    expect(await withUserContext(b.userId, async (client) => (await client.query(CLAIM, args)).rows)).toEqual([{ claimed: false }])
+    // The company named is the dividend's own.
+    expect((await getPool().query(CLAIM, [b.companyId, id, args[2]])).rows).toEqual([{ claimed: false }])
+    const viewerId = await insertAuthUser()
+    await insertCompanyMember({ companyId: a.companyId, userId: viewerId, role: 'viewer' })
+    await expect(withUserContext(viewerId, (client) => client.query(CLAIM, args))).rejects.toMatchObject({ code: '42501' })
+    const visitor = await getClient()
+    try {
+      await visitor.query('BEGIN')
+      await visitor.query('SET LOCAL ROLE anon')
+      await expect(visitor.query(CLAIM, args)).rejects.toMatchObject({ code: '42501' })
+    } finally {
+      await visitor.query('ROLLBACK').catch(() => {})
+      visitor.release()
+    }
+    expect(await statusOf(id)).toMatchObject({ status: 'decided' })
   })
 })
 
