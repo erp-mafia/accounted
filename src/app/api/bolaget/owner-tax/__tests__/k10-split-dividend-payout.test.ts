@@ -415,6 +415,18 @@ describe('another dividend of the year that K10 has at 0 kr, beside one recorded
     await expectK10(recorded, [], 80_000)
     expect((await recorded.k10()).owners.flatMap((o) => o.warnings.map((w) => w.code))).toEqual([])
   })
+
+  it('decided by hand and unpaid when the year ended: K10 is made, and every owner is told by its verifikat, until it is paid and recorded', async () => {
+    const hand = decided('by hand', '2026-12-10', 60_000)
+    const books = open({ ledger: [...BOOKS, hand], register: [FIRST] })
+    await expectK10(books, [], 50_000)
+    const told = (await books.k10()).owners.map((o) => o.warnings.map((w) => [w.code, w.message_sv]))
+    const warning = ['K10_UNPAID_DIVIDEND', expect.stringContaining('60 000 kr av utdelningen som bokfördes som beslutad i verifikat A3 (2026-12-10) var inte utbetalt när 2026 tog slut')]
+    expect(told).toEqual([[warning], [warning]])
+    const recorded = open({ ledger: [...BOOKS, hand, paid('january', '2027-01-10', 60_000)], register: [FIRST, { id: 'h', day: '2026-12-10', total: 60_000, status: 'paid', payout: 'january', origin: 'ledger' }] })
+    await expectK10(recorded, [], 80_000)
+    expect((await recorded.k10()).owners.flatMap((o) => o.warnings.map((w) => w.code))).toEqual([])
+  })
 })
 
 describe('a dividend of December paid with a transfer to each holder in January', () => {

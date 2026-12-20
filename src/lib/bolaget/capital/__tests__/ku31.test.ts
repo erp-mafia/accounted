@@ -17,6 +17,8 @@ vi.mock('@/lib/reports/trial-balance', () => ({ generateTrialBalance: vi.fn() })
 vi.mock('@/lib/bookkeeping/entry-lines', () => ({ fetchEntryLines: vi.fn() }))
 vi.mock('../free-equity', () => ({ checkFreeEquity: vi.fn() }))
 vi.mock('../deadlines', () => ({ syncKu31Deadline: vi.fn(), upsertCapitalDeadline: vi.fn() }))
+// Read over whole books in unpaid-dividend.test.ts; the other reads of the ledger here are answered in their order.
+vi.mock('../dividends', async (importOriginal) => ({ ...(await importOriginal<typeof import('../dividends')>()), dividendsUnpaidAtYearEnd: vi.fn() }))
 vi.mock('../ku-file-identifiers', () => ({ loadKuWithdrawals: vi.fn(), loadKuBorttag: vi.fn(), recordKuFile: vi.fn() }))
 vi.mock('@/lib/dates/iso', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/dates/iso')>()),
@@ -28,6 +30,7 @@ const { fetchEntryLines } = await import('@/lib/bookkeeping/entry-lines')
 const { loadRegisterParties, loadFullPersonnummer } = await import('@/lib/bolaget/people')
 const { requireCompanyAdmin } = await import('@/lib/operations/access')
 const { loadKuWithdrawals, loadKuBorttag, recordKuFile } = await import('../ku-file-identifiers')
+const { dividendsUnpaidAtYearEnd } = await import('../dividends')
 const { loadKu31Status, generateKu31File, saveKu31Settings, splitName } = await import('../ku31')
 
 function withCheck(nine: string): string {
@@ -135,6 +138,7 @@ beforeEach(() => {
   vi.mocked(loadKuWithdrawals).mockResolvedValue([])
   vi.mocked(loadKuBorttag).mockResolvedValue([])
   vi.mocked(fetchEntryLines).mockResolvedValue([] as never)
+  vi.mocked(dividendsUnpaidAtYearEnd).mockResolvedValue(null)
   vi.mocked(loadShareRegisterData).mockResolvedValue({
     summary: { holders: [{ party_id: ANNA, votes: 600 }, { party_id: BO, votes: 400 }] },
   } as never)
@@ -531,6 +535,17 @@ describe('splitName', () => {
   })
 })
 
+
+describe('loadKu31Status: dividends only the ledger has, unpaid when the year ended', () => {
+  it('warns about them by their verifikat without blocking the file: the ledger does not say which day they could be drawn', async () => {
+    setup([{ dividend_id: 'd1', party_id: ANNA, amount: 100_000 }])
+    vi.mocked(dividendsUnpaidAtYearEnd).mockResolvedValue({ amount: 60_000, decisions: [{ voucher: 'A31', decided_on: '2026-12-10' }] })
+    const status = await loadKu31Status(ctx, 2026)
+    expect(status.warnings).toEqual([{ code: 'KU31_UNPAID_DIVIDEND', message_sv: expect.stringContaining('så det är inte med i filen'), vouchers: 'A31 (2026-12-10)', amount: 60_000 }])
+    expect(status.ready).toBe(true)
+    expect(vi.mocked(dividendsUnpaidAtYearEnd).mock.calls[0]!.slice(1, 3)).toEqual([COMPANY, 2026])
+  })
+})
 
 describe('loadKu31Status: a dividend paid straight from eget kapital (D 2091 / K bank, no 2898)', () => {
   const line = (id: string, account: string, debit: number, credit: number) => ({

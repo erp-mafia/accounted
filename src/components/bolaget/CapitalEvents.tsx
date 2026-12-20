@@ -148,7 +148,12 @@ export function CapitalEvents() {
   const [busy, setBusy] = useState(false)
 
   const [ku31Year, setKu31Year] = useState<number>(() => incomeYearToFile(todayIsoStockholm()))
-  const [ku31, setKu31] = useState<Ku31Status | null>(null)
+  const [ku31Read, setKu31] = useState<Ku31Status | null>(null)
+  // Only the chosen year's: until it is read, the figures and the form of the year before it would be saved and downloaded as its own.
+  const ku31 = ku31Read?.income_year === ku31Year ? ku31Read : null
+  const [ku31Reads, setKu31Reads] = useState(0)
+  /** Reads the chosen year's KU31 again, whichever year was chosen when the caller was made. */
+  const loadKu31 = useCallback(() => setKu31Reads((reads) => reads + 1), [])
   const [ku31Form, setKu31Form] = useState<FormState>({ famansforetag: '', contact_name: '', contact_phone: '', contact_email: '' })
 
   const [dividendForm, setDividendForm] = useState<FormState | null>(null)
@@ -187,31 +192,37 @@ export function CapitalEvents() {
     }
   }, [])
 
-  const loadKu31 = useCallback(async () => {
-    const res = await fetch(`/api/bolaget/capital/ku31/${ku31Year}`).catch(() => null) // unreachable: ku31Failed
-    const body = res ? await res.json().catch(() => ({})) : {}
-    // A year that could not be read must not show another year's figures.
-    setKu31Failed(!res?.ok)
-    if (!res?.ok) return
-    const status = body.data as Ku31Status
-    setKu31(status)
-    setKu31Form({
-      famansforetag: status.famansforetag === null ? '' : String(status.famansforetag),
-      contact_name: status.contact.name ?? '',
-      contact_phone: status.contact.phone ?? '',
-      contact_email: status.contact.email ?? '',
-    })
-  }, [ku31Year])
-
   useEffect(() => {
     void load()
   }, [load])
   useEffect(() => {
-    void loadKu31()
-  }, [loadKu31])
+    // A slow answer is dropped once another year, or the same one again, is asked for.
+    let current = true
+    void (async () => {
+      const res = await fetch(`/api/bolaget/capital/ku31/${ku31Year}`).catch(() => null) // unreachable: ku31Failed
+      const body = res ? await res.json().catch(() => ({})) : {}
+      if (!current) return
+      // A year that could not be read must not show another year's figures.
+      setKu31Failed(!res?.ok)
+      if (!res?.ok) return
+      const status = body.data as Ku31Status
+      setKu31(status)
+      setKu31Form({
+        famansforetag: status.famansforetag === null ? '' : String(status.famansforetag),
+        contact_name: status.contact.name ?? '',
+        contact_phone: status.contact.phone ?? '',
+        contact_email: status.contact.email ?? '',
+      })
+    })()
+    return () => {
+      current = false
+    }
+  }, [ku31Year, ku31Reads])
 
   const years = useMemo(() => {
-    const set = new Set([...(data?.dividend_years ?? []), ku31Year])
+    // This year and the last too: a dividend of December paid in January is entered on this year's payout and belongs to the last.
+    const thisYear = Number(todayIsoStockholm().slice(0, 4))
+    const set = new Set([...(data?.dividend_years ?? []), ku31Year, thisYear, thisYear - 1])
     return [...set].sort((a, b) => b - a)
   }, [data, ku31Year])
 
@@ -235,7 +246,7 @@ export function CapitalEvents() {
     toast({ title, ...(note ? { description: note } : {}) })
     setPreview(null)
     void load()
-    void loadKu31()
+    loadKu31()
   }
 
   // ── Dividends ──────────────────────────────────────────────────────
@@ -333,8 +344,9 @@ export function CapitalEvents() {
       })
       const body = await res.json().catch(() => ({}))
       if (!res.ok) return fail(t('ku31_save_failed'), body)
-      setKu31(body.data as Ku31Status)
       toast({ title: t('ku31_saved') })
+      // Read again and not taken from the answer: another year can be chosen by now, or a read from before the save under way.
+      loadKu31()
     } finally {
       setBusy(false)
     }
@@ -749,7 +761,7 @@ export function CapitalEvents() {
           />
         </div>
         {ku31Failed ? (
-          <LoadError onRetry={() => void loadKu31()} />
+          <LoadError onRetry={loadKu31} />
         ) : ku31 && (
           <div className="space-y-4">
             {/* Nothing to report and nothing filed to take back (the KU31_NO_RECIPIENTS rule): no deadline, gaps or file, one line.
@@ -830,7 +842,7 @@ export function CapitalEvents() {
               </table>
 </div>
             )}
-            <KuWithdrawals withdrawals={ku31.withdrawals ?? []} canAdmin={Boolean(data?.can_download_ku31)} onChanged={() => void loadKu31()} />
+            <KuWithdrawals withdrawals={ku31.withdrawals ?? []} canAdmin={Boolean(data?.can_download_ku31)} onChanged={loadKu31} />
             {(ku31.blockers.length > 0 || (ku31.warnings ?? []).length > 0) && !ku31NothingToFile(ku31) && (
               <AttnLine
                 action={

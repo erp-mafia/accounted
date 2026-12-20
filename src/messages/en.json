@@ -25602,6 +25602,7 @@
     "blocker_payer_org_number": "the company's organisation number is missing in the company settings",
     "warning_repayment_not_included": "{count, plural, one {a reduction of share capital for repayment registered in {year} is not included (you file KU31 or KU32 for it yourself)} other {# reductions of share capital for repayment registered in {year} are not included (you file KU31 or KU32 for them yourself)}}",
     "warning_equity_payout": "{count, plural, one {a voucher reduces equity against an asset without recipients (if it is a dividend not already in the register, give who received it and it is included)} other {# vouchers reduce equity against an asset without recipients (if they are dividends not already in the register, give who received them and they are included)}}",
+    "warning_unpaid_dividend": "SEK {amount, number} of the dividend booked as decided in voucher {vouchers} was unpaid when {year} ended and belongs to no dividend the register has for {year} (if the money could be drawn in {year}, give who received it on the payout, with the day it was decided and a payment day in {year}, or include it by hand if it is not paid yet)",
     "changes_heading": "New issues, bonus issues and reductions",
     "changes_empty": "No changes of share capital recorded.",
     "change_kind_nyemission": "New issue",

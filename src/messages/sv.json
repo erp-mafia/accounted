@@ -25602,6 +25602,7 @@
     "blocker_payer_org_number": "bolagets organisationsnummer saknas i företagsinställningarna",
     "warning_repayment_not_included": "{count, plural, one {en minskning av aktiekapitalet för återbetalning registrerad {year} finns inte med (KU31 eller KU32 för den lämnar du själv)} other {# minskningar av aktiekapitalet för återbetalning registrerade {year} finns inte med (KU31 eller KU32 för dem lämnar du själv)}}",
     "warning_equity_payout": "{count, plural, one {ett verifikat minskar eget kapital mot en tillgång utan mottagare (är det en utdelning som inte redan finns i registret, ange vem som fick den så kommer den med)} other {# verifikat minskar eget kapital mot en tillgång utan mottagare (är det utdelningar som inte redan finns i registret, ange vem som fick dem så kommer de med)}}",
+    "warning_unpaid_dividend": "{amount, number} kr av utdelning bokförd som beslutad i verifikat {vouchers} var inte utbetalt när {year} tog slut och hör inte till någon utdelning som registret har för {year} (kunde pengarna tas ut {year}, ange vem som fick dem på utbetalningen, med dagen utdelningen beslutades och en betalningsdag {year}, eller räkna med dem för hand om de inte är utbetalda än)",
     "changes_heading": "Nyemission, fondemission och minskning",
     "changes_empty": "Inga ändringar av aktiekapitalet registrerade.",
     "change_kind_nyemission": "Nyemission",
