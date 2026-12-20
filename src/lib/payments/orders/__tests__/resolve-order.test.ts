@@ -112,7 +112,45 @@ describe('a person saying that a payment the bank was given is not at the bank',
     expect(getErrorMessage({ error }, { locale: 'en' })).toContain('2027-01-04')
   })
 
-  it.each(['awaiting_signature', 'executed', 'cancelled'] as const)('names no day for one that is %s: it is never let go this way', async (status) => {
+  describe('an order left awaiting its signature after its BankID finished', () => {
+    const left = (daysAgo: number) =>
+      waitingOrder('o1', 1, { status: 'awaiting_signature', requested_execution_date: paymentDay(daysAgo), provider_status_at: null })
+    // The BankID finished: the signing reads signed, the bank never reported on the payment.
+    const finishedBankId = (daysAgo: number) => batch({ status: 'signed', signing_started_at: new Date(Date.now() - daysAgo * 86_400_000).toISOString() })
+
+    it('keeps it, naming the day, before two weeks have passed since its BankID', async () => {
+      bankDoesNotFindIt()
+      db.setTable('payment_orders', { data: [left(60)] })
+      db.setTable('payment_order_batches', { data: finishedBankId(3) })
+
+      expect(await resolvePaymentOrder(ctx, { orderId: 'o1', resolution: 'not_at_bank', checkedOnlineBank: true })).toMatchObject({
+        ok: false,
+        code: 'PAYMENT_RELEASE_NEEDS_BANK_CHECK',
+        details: { bank_answer: 'not_found', releasable_from: addDaysIso(todayIsoStockholm(new Date(Date.now() - 3 * 86_400_000)), 15) },
+      })
+      expect(rpc).not.toHaveBeenCalled()
+    })
+
+    it('keeps it on the person\'s word alone, whatever the time', async () => {
+      bankDoesNotFindIt()
+      db.setTable('payment_orders', { data: [left(60)] })
+      db.setTable('payment_order_batches', { data: finishedBankId(30) })
+
+      expect(await resolvePaymentOrder(ctx, { orderId: 'o1', resolution: 'not_at_bank' })).toMatchObject({ ok: false, code: 'PAYMENT_RELEASE_NEEDS_BANK_CHECK' })
+      expect(rpc).not.toHaveBeenCalled()
+    })
+
+    it('lets it go once the payment day and its BankID are more than two weeks past and the person has looked in the online bank', async () => {
+      bankDoesNotFindIt()
+      db.setTable('payment_orders', { data: [left(20)] })
+      db.setTable('payment_order_batches', { data: finishedBankId(20) })
+
+      expect(await resolvePaymentOrder(ctx, { orderId: 'o1', resolution: 'not_at_bank', checkedOnlineBank: true })).toEqual({ ok: true, data: { status: 'cancelled' } })
+      expect(rpc).toHaveBeenCalledWith('resolve_payment_order', expect.objectContaining({ p_resolution: 'not_at_bank', p_bank_answer: 'not_found' }))
+    })
+  })
+
+  it.each(['executed', 'cancelled'] as const)('names no day for one that is %s: it is never let go this way', async (status) => {
     bankDoesNotFindIt()
     db.setTable('payment_orders', { data: [waitingOrder('o1', 1, { status })] })
 

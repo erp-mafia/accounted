@@ -1138,6 +1138,24 @@ describe('resolve_payment_order', () => {
     expect(rows[0]).toEqual({ status: 'cancelled', provider_payment_id: 'op-pay-s1' })
   })
 
+  it('cancels a payment left awaiting its signature on the same terms, and records who and what the bank said', async () => {
+    const ctx = await claimedOrder('op-pay-w1')
+    await setStatus(ctx.orderId, 'awaiting_signature')
+    expect(await resolve(ctx, 'not_at_bank')).toMatchObject({ ok: false, code: 'not_resolvable' })
+    expect(await resolve(ctx, 'not_at_bank', { bankAnswer: 'still_there' })).toMatchObject({ ok: false, code: 'not_resolvable' })
+    expect(await resolve(ctx, 'not_at_bank', { bankAnswer: 'not_found' })).toEqual({ ok: true, status: 'cancelled' })
+
+    const { rows } = await getPool().query(`SELECT status, cancelled_by, provider_payment_id FROM public.payment_orders WHERE id = $1`, [ctx.orderId])
+    expect(rows[0]).toEqual({ status: 'cancelled', cancelled_by: ctx.userId, provider_payment_id: 'op-pay-w1' })
+    const { rows: events } = await getPool().query(
+      `SELECT from_status, actor_user_id, detail FROM public.payment_order_events WHERE payment_order_id = $1 AND event_type = 'cancelled'`,
+      [ctx.orderId],
+    )
+    expect(events).toEqual([
+      { from_status: 'awaiting_signature', actor_user_id: ctx.userId, detail: { resolution: 'not_at_bank', by: 'person', bank_answer: 'not_found', provider_payment_id: 'op-pay-w1' } },
+    ])
+  })
+
   it('settles an order a person confirms paid against the payment row on its invoice', async () => {
     const ctx = await claimedOrder(null)
     await getPool().query(`UPDATE public.payment_orders SET outcome_unknown_at = now() WHERE id = $1`, [ctx.orderId])

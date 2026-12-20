@@ -755,7 +755,9 @@ export async function cancelPaymentOrder(
  *     the bank's last answer and the last BankID start are all more than
  *     UNANSWERED_READ_STOP_DAYS past: by then a payment that went out shows
  *     there. Signed or not: our record misses a BankID the bank never
- *     answered about.
+ *     answered about. So also an order left awaiting its signature after
+ *     its BankID finished, which the bank never reported on and no status
+ *     read closes once the sync stops asking.
  *   paid: the bank paid it; the person names the payment row on the invoice
  *     that booked it (an outcome-unknown order paid in the online bank, a
  *     stranded payment whose debit was matched by hand).
@@ -806,7 +808,7 @@ export async function resolvePaymentOrder(
     const releasableFrom = addDaysIso(countedFrom, UNANSWERED_READ_STOP_DAYS + 1)
     if (!input.checkedOnlineBank || todayIsoStockholm() < releasableFrom) {
       // resolve_payment_order never lets go of one in any other status: no day to name.
-      if (!['submitted', 'awaiting_second_signer', 'accepted'].includes(order.status)) {
+      if (!['submitted', 'awaiting_signature', 'awaiting_second_signer', 'accepted'].includes(order.status)) {
         return { ok: false, code: 'PAYMENT_ORDER_NOT_RESOLVABLE', details: { payment_order_id: order.id, status: order.status } }
       }
       return {
