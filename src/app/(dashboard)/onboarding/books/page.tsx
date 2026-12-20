@@ -9,6 +9,7 @@ import { availableBooksMoveStop, storedBooksMoveStop } from '@/lib/onboarding-bo
 import { digitalMailboxAvailability } from '@/lib/digital-mailboxes/providers'
 import BooksJourney from '@/components/onboarding/books/BooksJourney'
 import type { UserUiState } from '@/types'
+import { getDashboardSettings } from '../../request-context'
 
 export const dynamic = 'force-dynamic'
 
@@ -29,7 +30,8 @@ export const dynamic = 'force-dynamic'
  * after one opens on the genomlysning (lib/onboarding-books/resume). Where
  * this person's move waits is read too (lib/onboarding-books/move-stop): the
  * act keeps it current and reopens there, and a bank taken first returns to
- * it after a round trip.
+ * it after a round trip. A business stored as new is not asked again where
+ * its books were.
  */
 export default async function BooksPage({
   searchParams,
@@ -47,7 +49,7 @@ export default async function BooksPage({
   }
 
   const companyId = await getActiveCompanyId(supabase, user.id)
-  const [{ data: latestJob, error: jobError }, { count: postedEntries, error: entriesError }, { data: preferences }] = await Promise.all([
+  const [{ data: latestJob, error: jobError }, { count: postedEntries, error: entriesError }, { data: preferences }, { data: settings }] = await Promise.all([
     supabase
       .from('sie_imports')
       .select('id, job_state, job_kind')
@@ -65,6 +67,8 @@ export default async function BooksPage({
       .in('status', ['posted', 'reversed']),
     // A failed read is no stop: the act then opens as it did before the stop was kept.
     supabase.from('user_preferences').select('ui_state').eq('user_id', user.id).maybeSingle(),
+    // The layout's own read. Failed: the act asks, and only its exit records the answer.
+    getDashboardSettings(),
   ])
   // An unavailable read is not an empty company. Let the route boundary retry.
   if (jobError || entriesError) throw new Error('Unable to load onboarding progress')
@@ -77,6 +81,8 @@ export default async function BooksPage({
       draftScope={`books:${user.id}:${companyId}`}
       companyId={companyId}
       moveStop={companyId ? availableBooksMoveStop(storedBooksMoveStop(preferences?.ui_state as UserUiState | null | undefined, companyId), ENABLED_EXTENSION_IDS.has('arcim-migration')) : null}
+      startsFresh={settings?.initial_setup_path === 'fresh'}
+      setupOpen={!!settings && !settings.initial_setup_completed_at && !settings.initial_setup_dismissed_at}
       resumeImportId={resume.kind === 'active' ? resume.importId : null}
       hasBooks={resume.kind === 'books'}
       initialStation={first('station') ?? null}

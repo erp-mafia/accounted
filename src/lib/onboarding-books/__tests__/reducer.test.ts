@@ -324,3 +324,38 @@ describe('the bank first while the move waits (BANK_FIRST)', () => {
     expect(booksReducer(landed, { type: 'AFTER_BANK', flags: ALL }).step).toBe('skv')
   })
 })
+
+describe('a business stored as new (freshStart)', () => {
+  it('keeps the answer through a bank or Skatteverket that reloads the act', () => {
+    expect(initialState(entry({ station: 'bank', freshStart: 'bank' }))).toMatchObject({ step: 'bank', path: 'fresh' })
+    expect(initialState(entry({ station: 'bank', selectAccounts: 'conn-1', freshStart: 'bank' }))).toMatchObject({ step: 'bank', bankPhase: 'authed', path: 'fresh' })
+    expect(initialState(entry({ station: 'skv', skvConnected: true, freshStart: 'bank' }))).toMatchObject({ step: 'skv', skvPhase: 'back', path: 'fresh' })
+  })
+
+  it('opened again it goes on after the books, and Tillbaka still reaches the question', () => {
+    const s = initialState(entry({ freshStart: 'bank' }))
+    expect(s).toMatchObject({ step: 'bank', path: 'fresh' })
+    expect(booksReducer(s, { type: 'GO_BACK', flags: ALL }).step).toBe('source')
+  })
+
+  it('without a bank step it goes on at the first step the deployment has', () => {
+    const next = stepAfterBooks(NONE)
+    expect(initialState(entry({ freshStart: next })).step).toBe(next)
+  })
+
+  it('verifikat booked here do not turn a new business into a moved one', () => {
+    expect(initialState(entry({ hasBooks: true, freshStart: 'bank' }))).toMatchObject({ step: 'insight', path: 'fresh' })
+    expect(initialState(entry({ hasBooks: true }))).toMatchObject({ step: 'insight', path: 'migration' })
+  })
+
+  it('a move picked since, a link to one or a running import wins', () => {
+    expect(initialState(entry({ freshStart: 'bank', pendingMove: { step: 'sie', provider: 'visma' } }))).toMatchObject({ step: 'sie', path: 'migration' })
+    expect(initialState(entry({ freshStart: 'bank', provider: 'fortnox' }))).toMatchObject({ step: 'provider', path: 'migration' })
+    expect(initialState(entry({ freshStart: 'bank', station: 'sie' }))).toMatchObject({ step: 'sie', path: 'migration' })
+    expect(initialState(entry({ freshStart: 'bank', resumeImportId: 'job-1' }))).toMatchObject({ step: 'resume', path: 'migration' })
+  })
+
+  it('a company that has not answered is asked', () => {
+    expect(initialState(entry({ freshStart: null }))).toMatchObject({ step: 'source', path: null })
+  })
+})
