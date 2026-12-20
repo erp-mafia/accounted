@@ -179,8 +179,8 @@ async function readLiveCopies(
  * Per verifikat, the supplier invoices a person has turned down for a bank row
  * it books: the row's money did not pay them, so neither did the verifikat.
  * The unattended link of an open invoice to a verifikat already in the ledger
- * (reconcileSupplierInvoiceVouchers) leaves these out. A person can still make
- * the link by hand. A row holds a verifikat through its own pointer or through
+ * (reconcileSupplierInvoiceVouchers, and the settle phase of a provider
+ * migration) leaves these out. A person can still make the link by hand. A row holds a verifikat through its own pointer or through
  * a voucher link. Throws on a failed read, as above.
  */
 export async function readRejectedInvoicesOfVouchers(

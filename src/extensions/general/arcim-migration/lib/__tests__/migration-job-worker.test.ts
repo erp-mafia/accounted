@@ -12,6 +12,7 @@ import { mapVismaToSalesInvoice } from '@/lib/providers/visma/mapper'
 import { enrichBokioSupplierInvoice } from '@/lib/providers/bokio/supplier-evidence'
 import { encryptCustomerPersonalNumber } from '@/lib/customers/protect-personal-number'
 const mocks = vi.hoisted(() => ({ resolve: vi.fn(), page: vi.fn(), hydrate: vi.fn(), probe: vi.fn(), link: vi.fn(), reconcile: vi.fn(), warn: vi.fn(), error: vi.fn(),
+  dismissed: vi.fn(async (..._args: unknown[]): Promise<ReadonlyMap<string, ReadonlySet<string>>> => new Map()),
   // A provider whose customer list carries the terms: the pass hands the list form back untouched.
   hydrateCustomers: vi.fn(async (_provider: string, _token: string, _company: unknown, customers: unknown[], _budgetMs?: number) =>
     ({ customers, unhydratedIds: new Set<string>(), hydration: {} })),
@@ -25,6 +26,7 @@ vi.mock('@/lib/providers/provider-data-fetcher', () => ({ fetchMigrationPage: mo
   fetchCompanyInfoDirect: mocks.probe }))
 vi.mock('@/lib/invoices/link-migrated-registration-vouchers', () => ({ linkMigratedRegistrationVouchers: mocks.link }))
 vi.mock('@/lib/invoices/bulk-reconcile-supplier-vouchers', () => ({ reconcileSupplierInvoiceVouchers: mocks.reconcile }))
+vi.mock('@/lib/reconciliation/rejected-pairs', () => ({ readRejectedInvoicesOfVouchers: mocks.dismissed }))
 // The phone rides along only when the record has one, so every other row stays { name }.
 type MappedParty = { party: { name: string; contact?: { telephone?: string } } }
 const mappedParty = (dto: MappedParty) => ({ name: dto.party.name, ...(dto.party.contact?.telephone ? { phone: dto.party.contact.telephone } : {}) })
@@ -1592,6 +1594,43 @@ describe('records the review lists', () => {
       p_records: [{ id: 'chunk', payment: null, error: 'MIGRATION_PAYMENT_REVIEW',
         review: { kind: 'payment', reason: 'multiple_candidates' } }],
     }))
+  })
+  describe('a planned payment whose invoice a person has dismissed for the bank row of the verifikat', () => {
+    const planned = (id: string, entryId: string | null) => ({ id, source_id: id, resource: 'supplierInvoices', state: 'planned',
+      target_id: `invoice-${id}`, payload: '', receipt: { payment: entryId && { journal_entry_id: entryId } } })
+
+    it('is planned all the same, so an invoice of another batch that claims the verifikat still sees the tie', async () => {
+      const db = database({ phase: 'reconcile', resources: ['supplierInvoices'] })
+      withFollowup(db, 'done')
+      db.rows.push({ ...planned('a', null), state: 'linked', receipt: {} })
+      mocks.reconcile.mockResolvedValueOnce({ links: [], review: [] })
+      await runProviderMigrationWorker({ supabase: db.supabase, jobId: db.job.id })
+      expect(mocks.reconcile).toHaveBeenCalledWith(expect.objectContaining({ dryRun: true, keepDismissed: true }))
+    })
+
+    it('goes to review when it would settle, and the rest of the batch settles', async () => {
+      const db = database({ phase: 'settle', resources: ['supplierInvoices'] })
+      withFollowup(db, 'done')
+      db.rows.push(planned('a', 'je-1'), planned('b', 'je-2'), planned('c', null))
+      mocks.dismissed.mockResolvedValueOnce(new Map([['je-1', new Set(['invoice-a'])], ['je-2', new Set(['invoice-a'])]]))
+      await runProviderMigrationWorker({ supabase: db.supabase, jobId: db.job.id })
+      expect(mocks.dismissed).toHaveBeenCalledWith(expect.anything(), 'company', ['je-1', 'je-2'])
+      expect(db.rpc).toHaveBeenCalledWith('commit_provider_migration_followup', expect.objectContaining({
+        p_records: [{ id: 'a', error: 'MIGRATION_PAYMENT_REVIEW', review: { kind: 'payment', reason: 'dismissed_for_bank_row' } },
+          { id: 'b' }, { id: 'c' }],
+      }))
+    })
+
+    it('settles nothing of the batch when the dismissals cannot be read', async () => {
+      const db = database({ phase: 'settle', resources: ['supplierInvoices'] })
+      withFollowup(db, 'done')
+      db.rows.push(planned('a', 'je-1'))
+      mocks.dismissed.mockRejectedValueOnce(new Error('statement timeout'))
+      await runProviderMigrationWorker({ supabase: db.supabase, jobId: db.job.id })
+      expect(db.rpc).not.toHaveBeenCalledWith('commit_provider_migration_followup', expect.anything())
+      expect(db.rows[0].state).toBe('planned')
+      expect(db.job.state).toBe('retry_wait')
+    })
   })
   it.each(['paid_before_invoice', 'names_other_invoice'] as const)(
     'leaves an invoice open without a review when no verifikat can be its payment (%s)', async reason => {

@@ -55,7 +55,7 @@ const heldBySplit = {
   transaction_voucher_links: [{ id: 'link-1', company_id: COMPANY, transaction_id: 'tx-1', journal_entry_id: 'je-1' }],
 }
 
-const run = (supabase: unknown, options: { dryRun?: boolean; invoiceIds?: string[] } = {}) =>
+const run = (supabase: unknown, options: { dryRun?: boolean; invoiceIds?: string[]; keepDismissed?: boolean } = {}) =>
   reconcileSupplierInvoiceVouchers({ supabase: supabase as never, companyId: COMPANY, userId: 'user-1', ...options })
 const books = (tables: Record<string, Record<string, unknown>[]>) =>
   createRowsMockSupabase({
@@ -77,7 +77,7 @@ describe('reconcileSupplierInvoiceVouchers: a verifikat the dismissed bank row h
   it.each([
     ['its own pointer', heldByPointer, {}],
     ['a voucher link', heldBySplit, {}],
-    ['its own pointer, in the plan a provider migration settles later', heldByPointer, { dryRun: true, invoiceIds: ['si-1'] }],
+    ['its own pointer, in a dry run', heldByPointer, { dryRun: true }],
   ])('is left to a person when the row holds it through %s', async (_how, held, options) => {
     const result = await run(books({ ...held, payment_match_log: [dismissed('tx-1', 'si-1')] }), options)
 
@@ -99,6 +99,16 @@ describe('reconcileSupplierInvoiceVouchers: a verifikat the dismissed bank row h
 
     expect(result).toMatchObject({ autoLinked: 1, review: [] })
     expect(link).toHaveBeenCalledWith(expect.anything(), 'user-1', COMPANY, expect.objectContaining({ supplierInvoiceId: 'si-1', journalEntryId: 'je-1' }))
+  })
+
+  it('stays in the plan of a provider migration, which asks about the dismissal when it settles', async () => {
+    const result = await run(books({ ...heldByPointer, payment_match_log: [dismissed('tx-1', 'si-1')] }), {
+      dryRun: true,
+      invoiceIds: ['si-1'],
+      keepDismissed: true,
+    })
+
+    expect(result).toMatchObject({ links: [{ supplier_invoice_id: 'si-1', journal_entry_id: 'je-1' }], review: [] })
   })
 
   it('breaks no tie: another invoice that fits the verifikat as well still goes to review', async () => {
