@@ -19,7 +19,7 @@ export interface ClientConnectCell {
   skatteverket: 'appointed' | 'waiting' | 'none'
   kivra: 'active' | 'waiting' | 'none'
   /** The latest link not ended by a newer one; null when none was sent. */
-  link: { sentAt: string; openedAt: string | null; finishedAt: string | null; expired: boolean } | null
+  link: { sentAt: string; openedAt: string | null; finishedAt: string | null; expired: boolean; asksKyc: boolean } | null
 }
 
 export async function loadClientConnectCells(
@@ -68,7 +68,13 @@ export async function loadClientConnectCells(
       skatteverket: appointment === 'appointed' ? 'appointed' : appointment === 'waiting' ? 'waiting' : 'none',
       kivra: receive === 'active' ? 'active' : receive === 'pending' ? 'waiting' : 'none',
       link: link
-        ? { sentAt: link.created_at, openedAt: link.opened_at, finishedAt: link.finished_at, expired: Date.parse(link.expires_at) <= now }
+        ? {
+            sentAt: link.created_at,
+            openedAt: link.opened_at,
+            finishedAt: link.finished_at,
+            expired: Date.parse(link.expires_at) <= now,
+            asksKyc: link.steps.includes('kyc'),
+          }
         : null,
     }
   }

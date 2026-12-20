@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { usePublishNeedCount } from './need-count'
-import { countThings } from './need-model'
+import { countThings, countUrgentThings } from './need-model'
 import dynamic from 'next/dynamic'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
@@ -24,6 +24,7 @@ import { useFormat } from '@/lib/hooks/use-format'
 import { switchDeepLink } from '@/lib/bank-feed/switch-link'
 import { useBookingScreenEnabled, useCompany } from '@/contexts/CompanyContext'
 import type { AiTaskCategory } from '@/lib/worklist/ai-task'
+import { pickHemStep, type AgentPreparation } from '@/lib/worklist/hem-step'
 import type { DocumentToSignDue, PaymentFailedDue, PaymentsVerificationDue, SuggestedMatch, SupplierPayeeChangeDue } from '@/lib/worklist/types'
 import type { AllocationTransaction } from '@/components/transactions/MatchAllocationDialog'
 import { HEM_HREF } from '@/lib/navigation/hem-address'
@@ -109,6 +110,18 @@ interface ExpiringBankConnection {
   id: string
   bank_name: string
   days_left: number
+}
+
+export interface HemNextStepFacts {
+  /** The client a chat can be opened in for this company. */
+  client: AiClient | null
+  preparation: AgentPreparation
+  /** Where this company approves proposals: Inkorg's Godkänn, or Att godkänna. */
+  approveHref: string
+  /** When this person last answered the offer of a weekly run (ISO). */
+  weeklyAnsweredAt: string | null
+  /** When the page was read (ISO). */
+  now: string
 }
 
 interface AttGoraSectionProps {
@@ -243,6 +256,18 @@ interface AttGoraSectionProps {
    * steps itself, and the row would repeat them.
    */
   showKopplingar?: boolean
+  /**
+   * What Hem's next step is read from where it is switched on
+   * (lib/env/hem-next-step-switch.ts, lib/worklist/hem-step.ts); null keeps
+   * Hem as it is.
+   */
+  nextStep?: HemNextStepFacts | null
+  /**
+   * Open bank rows a waiting proposal would already take off the list, where
+   * the next step is switched on; 0 counts every row as before. Read for Hem
+   * and Börja alike, so both publish one number to the sidebar.
+   */
+  preparedBankRows?: number
   /** Which face of the rows to draw: Hem (the summary), Behöver dig (the list), Börja (one at a time). */
   view?: HemView
   /** Börja: the step to open on. */
@@ -365,6 +390,8 @@ export default function AttGoraSection({
   skvOmbudEnabled = false,
   skvOmbudWaiting = false,
   showKopplingar = false,
+  nextStep = null,
+  preparedBankRows = 0,
   view = 'hem',
   initialStep = null,
   todayIso,
@@ -494,6 +521,8 @@ export default function AttGoraSection({
         setCounts(json.data.counts)
         setOverdueInvoices(json.data.overdueInvoices ?? null)
         setCountsIncomplete(json.data.incomplete === true)
+        // What the next step is picked from comes with the page: read it with the new counts.
+        if (nextStep) router.refresh()
       }
     } catch (err) {
       // Stale counts self-correct on the next page load: never block the
@@ -579,6 +608,7 @@ export default function AttGoraSection({
       openQuestions,
       bookingScreen,
       toBook: worklist.toBook,
+      preparedBankRows,
     }).map((spec) => [spec.key, spec]),
   )
   // A step that is many things names them: its heading says how many of what
@@ -597,6 +627,7 @@ export default function AttGoraSection({
       icon,
       label: t(spec.labelKey),
       hint: spec.hintKey ? t(spec.hintKey) : undefined,
+      detail: spec.prepared ? tHem('row_prepared', { count: spec.prepared }) : undefined,
       href: spec.href,
       count: spec.count,
       things: spec.things,
@@ -1113,11 +1144,34 @@ export default function AttGoraSection({
         : { label: tHem('lead_import_statement'), href: '/import?mode=bank' }
       : null
 
+  // Where the work stands and what moves it on, from the counts above.
+  const bankRows = worklist.toBook ? worklist.toBook.bankRows : counts.book_transaction
+  const step =
+    nextStep && view === 'hem'
+      ? pickHemStep({
+          urgent: countUrgentThings(rows, todayIso),
+          proposals: counts.pending_operations,
+          bankRows,
+          preparedRows: preparedBankRows,
+          client: nextStep.client,
+          agentConnected: aiConnection.connected,
+          preparation: nextStep.preparation,
+          weeklyAnsweredAt: nextStep.weeklyAnsweredAt,
+          now: new Date(nextStep.now),
+          canWrite,
+          incomplete: countsIncomplete,
+          setupOpen: !showKopplingar,
+          notStarted,
+        })
+      : null
+
   const connections =
     showKopplingar || firstTaskClient ? (
       <KopplingarChips
         aiConnection={aiConnection}
-        firstTask={firstTaskClient}
+        // The next step asks the same client for the same first run.
+        firstTask={step?.kind === 'prepare' ? null : firstTaskClient}
+        agentAsked={step?.kind === 'connect_ai'}
         firstTaskOnly={!showKopplingar}
         hasBank={hasActiveBankConnection}
         hasSkatteverket={hasSkatteverketConnection}
@@ -1136,6 +1190,8 @@ export default function AttGoraSection({
       ) : (
         <HemCalm
           rows={rows}
+          step={step}
+          approveHref={nextStep?.approveHref}
           todayIso={todayIso}
           pendingCount={counts.pending_operations}
           // Under the headline the Kom igång steps follow at once while they

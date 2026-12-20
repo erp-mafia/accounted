@@ -126,8 +126,10 @@ const SESSION_SIGNING_CLIENT: SigningClient = {
 interface BankIdSigningFlowProps {
   /** Approved orders to sign, all from one account and one currency (the server refuses otherwise). */
   orders: SigningOrderSummary[]
-  /** The person has a BankID login on file (availability.signer_known); otherwise a personnummer is typed. */
+  /** The person has a number on file (availability.signer_known); otherwise a personnummer is typed. */
   signerKnown: boolean
+  /** The number on file was typed in this company before and may be somebody else's (availability.signer_remembered): the flow never starts by itself on it. */
+  signerRemembered?: boolean
   /** Payments from the paying account are signed by the company's owner alone (ownerMustSignFor): asked for a number, the flow says whose. */
   ownerMustSign?: boolean
   /** Rendered in the footer next to the flow's own buttons (the dialog's close button). */
@@ -138,8 +140,10 @@ interface BankIdSigningFlowProps {
   onStageChange?: (stage: SigningFlowStage) => void
   /**
    * Start the QR signing at once when the person has a BankID login on file:
-   * no method step to click through. A computer only: a phone opens on the
-   * method step with BankID on this device first (signing-method).
+   * no method step to click through. Not on a remembered number
+   * (signerRemembered), where the method step asks who signs. A computer
+   * only: a phone opens on the method step with BankID on this device first
+   * (signing-method).
    */
   autoStart?: boolean
   /** The bank the payments leave from, named with its mark on the signing step. */
@@ -224,6 +228,7 @@ function resumedView(batchId: string): SigningView {
 export function BankIdSigningFlow({
   orders,
   signerKnown,
+  signerRemembered = false,
   ownerMustSign = false,
   closeButton,
   onSentToBank,
@@ -333,8 +338,12 @@ export function BankIdSigningFlow({
   const currency = orders[0]?.currency ?? 'SEK'
   /** The server answered a start that it needs a number: the field is shown whatever the flow was told. */
   const [numberRequired, setNumberRequired] = useState(false)
+  /** Signerar någon annan: the number on file is not the signer's, so theirs is typed for this signing. */
+  const [otherSigner, setOtherSigner] = useState(false)
   // The other signatory is named by their own number, whoever holds the screen.
-  const needsPersonalNumber = asksForPersonalNumber({ signerKnown, secondSignature: second !== null, numberRequired })
+  const needsPersonalNumber = asksForPersonalNumber({ signerKnown: signerKnown && !otherSigner, secondSignature: second !== null, numberRequired })
+  // A signing the bank already holds keeps the number it was created with: only a new one can be somebody else's.
+  const otherSignerOffered = !needsPersonalNumber && !ownerMustSign && pendingBatchId === null && signing === null
   const typedNumber = personalNumber.trim() || null
   // The paying account's bank is known by name here: Nordea gets the optional
   // Corporate Netbank logon id, sent with each call of this signing, never kept.
@@ -520,7 +529,7 @@ export function BankIdSigningFlow({
   // runs only in the browser.
   const autoStarted = useRef(false)
   useEffect(() => {
-    if (!autoStart || needsPersonalNumber || autoStarted.current || orders.length === 0) return
+    if (!autoStart || needsPersonalNumber || (signerRemembered && !ownerMustSign) || autoStarted.current || orders.length === 0) return
     const chosen = autoStartSigningMethod(detectBankIdDevice())
     if (!chosen) return
     autoStarted.current = true
@@ -730,6 +739,17 @@ export function BankIdSigningFlow({
         </p>
         {needsPersonalNumber && ownerMustSign && !second && <p className="text-[13px] leading-relaxed">{t('signing_account_holder_signs')}</p>}
         {needsPersonalNumber && personalNumberField}
+        {otherSignerOffered && (
+          <p className="text-xs text-muted-foreground">
+            {t.rich(signerRemembered ? 'remembered_signer' : 'other_signer', {
+              link: (chunks) => (
+                <button type="button" className={QUIET_LINK_CLASS} onClick={() => setOtherSigner(true)}>
+                  {chunks}
+                </button>
+              ),
+            })}
+          </p>
+        )}
         {psuAuthoriserField}
         {second && canSendLink && (
           <p className="text-xs text-muted-foreground">

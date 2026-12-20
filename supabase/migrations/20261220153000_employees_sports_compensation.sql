@@ -13,7 +13,7 @@
 -- calculated whatever the tick says later. The old CHECK is the one
 -- 20260415120000 added inline; the new one allows everything it did, so the
 -- stored rows cannot break it. NOT VALID skips the scan under this file's
--- lock; 20261219200100 validates in a transaction of its own.
+-- lock; 20261220153100 validates in a transaction of its own.
 --
 -- The tick decides a booking and a declaration, so it belongs to the
 -- behandlingshistorik (BFL 5 kap 11 §, BFNAR 2013:2 p. 9.16) like the rest of

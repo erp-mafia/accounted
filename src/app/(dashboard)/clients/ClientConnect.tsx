@@ -109,7 +109,8 @@ export function ClientLinkDialog({
 }: {
   target: { companyId: string; name: string } | null
   onClose: () => void
-  onSent: (companyId: string) => void
+  /** A link went out, and whether it asks for the byrå's kundkännedom. */
+  onSent: (companyId: string, asksKyc: boolean) => void
 }) {
   return (
     <Dialog open={target !== null} onOpenChange={(open) => !open && onClose()}>
@@ -125,7 +126,7 @@ function ClientLinkDialogBody({
 }: {
   target: { companyId: string; name: string }
   onClose: () => void
-  onSent: (companyId: string) => void
+  onSent: (companyId: string, asksKyc: boolean) => void
 }) {
   const t = useTranslations('clients')
   const locale = useLocale() as ErrorLocale
@@ -178,7 +179,7 @@ function ClientLinkDialogBody({
         return
       }
       setSent({ url: body.data.url, emailSent: body.data.email_sent })
-      onSent(target.companyId)
+      onSent(target.companyId, chosen.has('kyc'))
     } catch (caught) {
       setError(getErrorMessage(caught, { locale }))
     } finally {
@@ -200,7 +201,7 @@ function ClientLinkDialogBody({
       <>
         <DialogHeader>
           <DialogTitle>{t(sent.emailSent ? 'connect_sent_title' : 'connect_not_mailed_title')}</DialogTitle>
-          <DialogDescription>{sent.emailSent ? t('connect_sent_body', { email: email.trim() }) : t('connect_not_mailed_body')}</DialogDescription>
+          <DialogDescription>{sent.emailSent ? t(chosen.has('kyc') ? 'connect_sent_body_kyc' : 'connect_sent_body', { email: email.trim() }) : t('connect_not_mailed_body')}</DialogDescription>
         </DialogHeader>
         <div className="flex items-center gap-2 rounded-lg bg-secondary/50 px-3 py-2">
           <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground" data-ph-mask="">

@@ -141,7 +141,7 @@ describe('payments routes with no provider registered (dark installation)', () =
       await availability(createMockRequest('/api/payments/availability'), { params: Promise.resolve({}) }),
     )
     expect(status).toBe(200)
-    expect(body.data).toEqual({ available: false, reason: 'no_provider', provider: null, accounts: [], signer_known: false, cross_border: false, verification: null, readiness: 'unavailable', payment_providers: [] })
+    expect(body.data).toEqual({ available: false, reason: 'no_provider', provider: null, accounts: [], signer_known: false, signer_remembered: false, cross_border: false, verification: null, readiness: 'unavailable', payment_providers: [] })
   })
 
   it('availability names the connected payment providers that take supplier invoices, and shows none when they can not be read', async () => {
@@ -588,7 +588,7 @@ describe('cancelling an order the bank may hold', () => {
     enqueue({ data: [atBank({ status: 'submitted', submitted_at: '2026-10-19T07:15:48Z' })] })
     enqueue({ data: { org_number: '5566778899' } })
     enqueue({ data: null }) // bankid_identities
-    enqueue({ data: null }) // payment_signers
+    enqueue({ data: null }) // company_payment_signers
     enqueue({ data: null }) // cancel_requested
     enqueue({ data: null }) // the refusal's error event
     enqueue({ data: [{ id: ORDER }] })
@@ -642,7 +642,7 @@ describe('cancelling an order the bank may hold', () => {
       enqueue({ data: [unsigned()] })
       enqueue({ data: { org_number: '5566778899' } })
       enqueue({ data: null }) // bankid_identities
-      enqueue({ data: null }) // payment_signers
+      enqueue({ data: null }) // company_payment_signers
       enqueue({ data: null }) // cancel_requested
       enqueue({ data: null }) // the refusal's error event
       enqueue({ data: [{ id: ORDER }] })
@@ -678,7 +678,7 @@ describe('cancelling an order the bank may hold', () => {
     enqueue({ data: [atBank()] })
     enqueue({ data: { org_number: '5566778899' } })
     enqueue({ data: null }) // bankid_identities
-    enqueue({ data: null }) // payment_signers
+    enqueue({ data: null }) // company_payment_signers
     enqueue({ data: null }) // cancel_requested
     enqueue({ data: [{ id: ORDER }] })
 
@@ -752,7 +752,7 @@ describe('a person resolving what the bank cannot', () => {
     enqueue({ data: [stranded()] })
     enqueue({ data: { org_number: '5566778899' } })
     enqueue({ data: null }) // bankid_identities
-    enqueue({ data: null }) // payment_signers
+    enqueue({ data: null }) // company_payment_signers
     enqueue({ data: { ok: true, status: 'cancelled' } })
     expect((await resolve({ resolution: 'not_at_bank' })).status).toBe(200)
     expect(mockSupabase.rpc).toHaveBeenLastCalledWith('resolve_payment_order', expect.objectContaining({ p_bank_answer: 'not_found' }))
@@ -889,7 +889,7 @@ describe('payments routes with a provider registered', () => {
       await availability(createMockRequest('/api/payments/availability'), { params: Promise.resolve({}) }),
     )
     expect(status).toBe(200)
-    expect(body.data).toEqual({ available: false, reason: 'subscription', provider: null, accounts: [], signer_known: false, cross_border: false, verification: null, readiness: 'unavailable', payment_providers: [] })
+    expect(body.data).toEqual({ available: false, reason: 'subscription', provider: null, accounts: [], signer_known: false, signer_remembered: false, cross_border: false, verification: null, readiness: 'unavailable', payment_providers: [] })
 
     vi.mocked(hasCapability).mockResolvedValueOnce(false)
     const prepared = await parseJsonResponse<{ error: { code: string; details?: { reason?: string } } }>(

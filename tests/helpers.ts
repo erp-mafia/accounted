@@ -1028,6 +1028,9 @@ export function createRowsMockSupabase(
     if (op === 'gt') return String(cell) > value
     if (op === 'gte') return String(cell) >= value
     if (op === 'is') return value === 'null' ? (cell ?? null) === null : String(cell) === value
+    // not.in.(a,b): NOT IN, which a NULL fails, as in SQL.
+    const notIn = op === 'not' ? /^in\.\((.*)\)$/.exec(value) : null
+    if (notIn) return (cell ?? null) !== null && !notIn[1].split(',').includes(String(cell))
     return true
   }
   const anyOf = (row: Row, list: string): boolean => terms(list).some((t) => holds(row, t))

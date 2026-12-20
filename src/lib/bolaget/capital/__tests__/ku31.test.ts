@@ -258,7 +258,7 @@ describe('loadKu31Status', () => {
       expect(codes).toContain('KU31_LEDGER_PAYOUT')
       expect(codes).not.toContain('KU31_NO_RECIPIENTS')
       expect(status.blockers.find((b) => b.code === 'KU31_LEDGER_PAYOUT')?.message_sv).toBe(
-        'En utbetalning på 2898 under 2026 saknar mottagare. Ange vem som fick den under Bolaget, Kapital, innan filen skapas.',
+        'En utbetalning på 2898 under 2026 saknar mottagare. Ange vem som fick den under Bolaget, Kapital, innan filen skapas. Ange inte en utdelning som är registrerad med Ny utdelning: då kommer den med två gånger.',
       )
       expect(status.ready).toBe(false)
     })
@@ -283,6 +283,26 @@ describe('loadKu31Status', () => {
       const status = await loadKu31Status(ctx, 2026)
       expect(status.ledger_payouts).toEqual([])
       expect(status.blockers.map((b) => b.code)).toContain('KU31_NO_RECIPIENTS')
+    })
+
+    it('a payout annulled by a verifikat imported by SIE (both posted, no storno links them) is no payout', async () => {
+      setup([], [])
+      vi.mocked(fetchEntryLines)
+        .mockResolvedValueOnce([
+          { ...payoutLine('je-pay', 15_000, '2026-03-02'), credit_amount: '0' },
+          { ...payoutLine('je-annul', 0, '2026-03-02'), credit_amount: '15000' },
+        ] as never)
+        .mockResolvedValueOnce([] as never) // no payout straight from eget kapital
+        .mockResolvedValueOnce([] as never) // nothing on 2898 the year before
+        .mockResolvedValueOnce([
+          { journal_entry_id: 'je-pay', account_number: '2898', debit_amount: 15_000, credit_amount: 0 },
+          { journal_entry_id: 'je-pay', account_number: '1932', debit_amount: 0, credit_amount: 15_000 },
+          { journal_entry_id: 'je-annul', account_number: '1932', debit_amount: 15_000, credit_amount: 0 },
+          { journal_entry_id: 'je-annul', account_number: '2898', debit_amount: 0, credit_amount: 15_000 },
+        ] as never)
+      const status = await loadKu31Status(ctx, 2026)
+      expect(status.ledger_payouts).toEqual([])
+      expect(status.blockers.map((b) => b.code)).not.toContain('KU31_LEDGER_PAYOUT')
     })
 
     it('leaves the payout of a booked dividend not yet paid to its pay step: it is reported from the register', async () => {

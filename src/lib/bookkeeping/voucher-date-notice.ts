@@ -1,9 +1,9 @@
 /**
  * A new verifikat's date against where the person is working: a notice beside
  * the form, never a refusal. The date alone decides the räkenskapsår, and a
- * new verifikat opens on today's date, so with last year picked in the
- * sidebar it lands in this year and is missing from the list the person
- * returns to.
+ * new verifikat opens on today's date when there is no better one
+ * (suggested-voucher-date.ts), so with last year picked in the sidebar it can
+ * land in this year and be missing from the list the person returns to.
  *
  * Silent when the date was stated by what is being booked (a bank row, a
  * skattekonto row, an order, a momsperiod): that date is the event's own, not
@@ -50,7 +50,7 @@ export function voucherDateNotice(input: {
 /**
  * The month of the last verifikat booked on a date the person chose, per
  * company, until the page is loaded anew (a company switch does that). Kept
- * here and not in the form: the form closes after each booking, so a value in
+ * here and not in the form: every verifikat gets a new form, so a value in
  * its own state was gone before the next verifikat could be compared with it.
  */
 const postedMonths = new Map<string, string>()

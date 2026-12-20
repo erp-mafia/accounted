@@ -7,6 +7,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import type { ReactElement } from 'react'
 import { createTableMockSupabase } from '@/tests/helpers'
+import { parsePlace } from '@/lib/worklist/decision-inbox-address'
 
 // React's cache() memoizes only inside a server render: the same per-module
 // memo stands in for one request (as in request-context.test.ts).
@@ -31,6 +32,11 @@ const reads = vi.hoisted(() => ({
   listSupplierInvoiceAttestsDue: vi.fn(async () => []),
   listDocumentsToSign: vi.fn(async () => []),
   questionsEnabled: vi.fn(() => false),
+  nextStepEnabled: vi.fn(() => false),
+  decisionInboxEnabled: vi.fn(() => false),
+  loadAiClientsBoundTo: vi.fn(),
+  readAgentPreparation: vi.fn(),
+  countPreparedBankRows: vi.fn(),
 }))
 
 vi.mock('../request-context', () => ({
@@ -42,6 +48,13 @@ vi.mock('@/lib/supabase/server', () => ({ createServiceClient: () => SERVICE_CLI
 vi.mock('@/lib/onboarding/ai-clients.server', () => ({
   readAiConnection: reads.readAiConnection,
   readFirstTaskClient: reads.readFirstTaskClient,
+  loadAiClientsBoundTo: reads.loadAiClientsBoundTo,
+}))
+vi.mock('@/lib/env/hem-next-step-switch', () => ({ isHemNextStepEnabled: reads.nextStepEnabled }))
+vi.mock('@/lib/env/att-gora-list-switch', () => ({ isDecisionInboxEnabled: reads.decisionInboxEnabled }))
+vi.mock('@/lib/worklist/agent-preparation', () => ({
+  readAgentPreparation: reads.readAgentPreparation,
+  countPreparedBankRows: reads.countPreparedBankRows,
 }))
 vi.mock('@/lib/skatteverket/ombud-access', () => ({
   hasSkatteverketOmbudReadAccess: reads.hasSkatteverketOmbudReadAccess,
@@ -101,6 +114,8 @@ beforeEach(() => {
   reads.readFirstTaskClient.mockResolvedValue('claude')
   reads.hasSkatteverketOmbudReadAccess.mockResolvedValue(false)
   reads.questionsEnabled.mockReturnValue(false)
+  reads.nextStepEnabled.mockReturnValue(false)
+  reads.decisionInboxEnabled.mockReturnValue(false)
 })
 
 describe("Hem's shared reads", () => {
@@ -172,6 +187,45 @@ describe('what Hem reads reaches what shows it', () => {
 
     request.settings = { agent_questions_decided_at: '2026-12-01T08:00:00Z' }
     expect((await panes()).props.afterHeadline).toBe('Kom igång')
+  })
+
+  it('reads nothing for the next step of a company it is not switched on for', async () => {
+    expect((await panes()).props).toMatchObject({ nextStep: null, preparedBankRows: 0 })
+    expect(reads.nextStepEnabled).toHaveBeenCalledWith('company-1')
+    expect(db.findCalls('user_preferences', 'eq')).toEqual([])
+    expect(reads.loadAiClientsBoundTo).not.toHaveBeenCalled()
+    expect(reads.readAgentPreparation).not.toHaveBeenCalled()
+    expect(reads.countPreparedBankRows).not.toHaveBeenCalled()
+  })
+
+  it('hands Hem what the next step is picked from, and Hem and Börja the same count of prepared rows', async () => {
+    const preparation = { lastPreparedAt: '2026-12-02T08:00:00Z', regular: false }
+    reads.nextStepEnabled.mockReturnValue(true)
+    reads.loadAiClientsBoundTo.mockResolvedValue(['chatgpt', 'claude'])
+    reads.readAgentPreparation.mockResolvedValue(preparation)
+    reads.countPreparedBankRows.mockResolvedValue(11)
+    db.setTable('user_preferences', { data: { ui_state: { weekly_run_answered: { 'company-1': '2026-12-05T08:00:00Z' } } } })
+
+    const hem = (await panes()).props
+    expect(hem.nextStep).toEqual({ client: 'claude', preparation, approveHref: '/pending', weeklyAnsweredAt: '2026-12-05T08:00:00Z', now: '2026-12-11T08:00:00.000Z' })
+    expect(hem.preparedBankRows).toBe(11)
+    expect(reads.readAgentPreparation).toHaveBeenCalledWith(db.supabase, 'company-1', new Date('2026-12-11T08:00:00Z'))
+    expect(reads.countPreparedBankRows).toHaveBeenCalledWith(db.supabase, 'company-1', { untriagedOnly: true })
+    // The clients whose connection starts in this company: the run's prompt names none.
+    expect(reads.loadAiClientsBoundTo).toHaveBeenCalledWith(SERVICE_CLIENT, 'user-1', 'company-1')
+    expect((await panes('borja')).props).toMatchObject({ nextStep: null, preparedBankRows: 11 })
+  })
+
+  it('approves in the Godkänn group of Inkorg where the decision inbox is the one inbox', async () => {
+    reads.nextStepEnabled.mockReturnValue(true)
+    reads.decisionInboxEnabled.mockReturnValue(true)
+    reads.loadAiClientsBoundTo.mockResolvedValue([])
+    reads.readAgentPreparation.mockResolvedValue({ lastPreparedAt: null, regular: false })
+    reads.countPreparedBankRows.mockResolvedValue(0)
+
+    const { approveHref } = (await panes()).props.nextStep as { approveHref: string }
+    expect(approveHref).toBe('/att-gora?grupp=godkann')
+    expect(parsePlace(new URL(approveHref, 'https://example.test').searchParams.get('grupp'))).toBe('godkann')
   })
 
   it.each([true, false])('ticks off the connect step of Kom igång once an agent is connected (%s)', async (connected) => {

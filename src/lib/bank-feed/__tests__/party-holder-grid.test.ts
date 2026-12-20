@@ -45,7 +45,7 @@ async function partyBefore(supabase: SupabaseClient, input: PartyInput): Promise
   const accountContext = accountContextOf(input.psuType)
   const stored = input.connectionId && !input.coSigner ? await storedConnectionPsu(input.connectionId) : null
   const holder = !stored && !typed && !input.coSigner ? await privateAccountHolderBefore(supabase, input.companyId, orgNumber, accountContext) : null
-  const onFile = !stored && !typed && !holder && input.userId && input.signer.lookupOnFile !== false ? await signerPersonalNumberOnFile(input.userId) : null
+  const onFile = !stored && !typed && !holder && input.userId && input.signer.lookupOnFile !== false ? await signerPersonalNumberOnFile(input.userId, input.companyId) : null
   const personalNumber = stored?.personalNumber ?? typed ?? holder ?? onFile
   if (input.requireSigner && !personalNumber) return { ok: false, outcome: { ok: false, code: 'BANK_CONSENT_PERSONAL_NUMBER_REQUIRED' } }
   const source: ConnectionPsuSource | null = stored

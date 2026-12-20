@@ -1,5 +1,5 @@
 /**
- * pg-real tests for 20261219200000_employees_sports_compensation.sql
+ * pg-real tests for 20261220153000_employees_sports_compensation.sql
  * (idrottsersättning, lib/salary/sports-compensation.ts).
  *
  * Verifies:

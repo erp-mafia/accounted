@@ -4,7 +4,7 @@
  * customer): what the payment dialog needs before it offers anything.
  */
 
-import { hasSignerOnFile, signerPersonalNumberOnFile } from '@/lib/auth/bankid-signer'
+import { signerPersonalNumberOnFile, signerSourceOnFile } from '@/lib/auth/bankid-signer'
 import { accountOwnerKey, certainOwnerNumber } from '@/lib/bank-feed/private-account-holder'
 import { companyOrgNumber } from '@/lib/company/org-number'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
@@ -40,8 +40,10 @@ export interface PaymentsAvailability {
   reason: PaymentsUnavailableReason | null
   provider: string | null
   accounts: PayableAccount[]
-  /** The person has a BankID login on file, so signing needs no typed personnummer. Never the number itself. */
+  /** The person has a number on file (their BankID login, or one typed in this company before), so signing needs no typed personnummer. Never the number itself. */
   signer_known: boolean
+  /** The number on file is one typed in this company before, which may be somebody else's: the signing asks before it starts. */
+  signer_remembered: boolean
   /** Supplier invoices in another currency can be paid abroad from a SEK account (the cross-border pilot, crossBorderPaymentsAdmitted). */
   cross_border: boolean
 }
@@ -49,7 +51,7 @@ export interface PaymentsAvailability {
 /** The availability and the provider behind it, for the readers that go on to the verification. */
 async function openAvailability(ctx: OperationContext): Promise<{ availability: PaymentsAvailability; provider: PaymentInitiationProvider | null }> {
   const unavailable = (reason: PaymentsUnavailableReason) => ({
-    availability: { available: false, reason, provider: null, accounts: [], signer_known: false, cross_border: false },
+    availability: { available: false, reason, provider: null, accounts: [], signer_known: false, signer_remembered: false, cross_border: false },
     provider: null,
   })
   if (!(await getPaymentInitiationProvider(ctx.companyId))) return unavailable('no_provider')
@@ -58,13 +60,15 @@ async function openAvailability(ctx: OperationContext): Promise<{ availability: 
   const door = await openPaymentsDoor(ctx)
   if (!door.ok) return unavailable(door.reason)
   const accounts = await withOwnerSigns(ctx, await readPaymentAccounts(ctx.supabase, ctx.companyId))
+  const signerSource = await signerSourceOnFile(ctx.userId, ctx.companyId)
   return {
     availability: {
       available: true,
       reason: null,
       provider: door.provider.id,
       accounts,
-      signer_known: await hasSignerOnFile(ctx.userId),
+      signer_known: signerSource !== null,
+      signer_remembered: signerSource === 'remembered',
       cross_border: crossBorderPaymentsAdmitted(ctx.companyId),
     },
     provider: door.provider,
@@ -90,7 +94,7 @@ export async function withOwnerSigns(ctx: Pick<OperationContext, 'supabase' | 'c
   let certain: string | null
   try {
     ownerKey = accountOwnerKey(await companyOrgNumber(ctx.supabase, ctx.companyId))
-    certain = ownerKey ? await certainOwnerNumber(ownerKey, () => signerPersonalNumberOnFile(ctx.userId)) : null
+    certain = ownerKey ? await certainOwnerNumber(ownerKey, () => signerPersonalNumberOnFile(ctx.userId, ctx.companyId)) : null
   } catch (error) {
     // The availability still answers: unmarked, the signing asks for a number and decides there.
     ctx.log.warn("payments availability: the company's number could not be read, so the owner's accounts are not marked", { error: error instanceof Error ? error.message : String(error) })

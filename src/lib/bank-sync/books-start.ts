@@ -10,9 +10,9 @@
  *   - the day after the company's last imported verifikat (an SIE import or a
  *     provider migration, both journal_entries.source_type 'import'), else
  *     the start of its first fiscal period;
- *   - never later than its first own verifikat (anything but an import or an
- *     opening balance, and a mailed SIE file's verifikat, which are imported
- *     but the books kept here: imported-entries.ts): bookkeeping lags, and a
+ *   - never later than its first own verifikat (lib/bookkeeping/own-entries.ts:
+ *     anything but an import or an opening balance, and a mailed SIE file's
+ *     verifikat, which are imported but the books kept here): bookkeeping lags, and a
  *     company that books here what the imported years left open shows the
  *     books reach back that far;
  *   - never earlier than the first fiscal period, never later than today.
@@ -25,10 +25,8 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { addDaysIso, todayIsoStockholm } from '@/lib/dates/iso'
 import { IMPORTED_VOUCHER_SCAN, importedVoucherDatedAhead } from '@/lib/bookkeeping/imported-voucher-dated-ahead'
-import { IMPORTED_ENTRIES, mailedFilesOnly, previousSystemEntries } from '@/lib/bookkeeping/imported-entries'
-
-/** Sources that are not the company's own bookkeeping here. */
-const NOT_OWN_SOURCES = ['import', 'opening_balance'] as const
+import { previousSystemEntries } from '@/lib/bookkeeping/imported-entries'
+import { fetchFirstOwnEntryDate } from '@/lib/bookkeeping/own-entries'
 
 export interface BooksStartFacts {
   /** period_start of the company's first fiscal period, null when it has none. */
@@ -106,31 +104,12 @@ export async function resolveBooksStart(
     const lastImported = ((imported ?? []) as Array<{ entry_date: string; created_at: string | null }>)
       .find((e) => !importedVoucherDatedAhead(e))
 
-    const [{ data: own, error: ownError }, { data: mailed, error: mailedError }] = await Promise.all([
-      supabase
-        .from('journal_entries')
-        .select('entry_date')
-        .eq('company_id', companyId)
-        .in('status', ['posted', 'reversed'])
-        .not('source_type', 'in', `(${NOT_OWN_SOURCES.join(',')})`)
-        .order('entry_date', { ascending: true })
-        .limit(1)
-        .maybeSingle(),
-      // A mailed SIE file's verifikat are the company's own books here, kept
-      // by the system that mailed them (imported-entries.ts).
-      mailedFilesOnly(supabase.from(IMPORTED_ENTRIES).select('entry_date'))
-        .eq('company_id', companyId)
-        .in('status', ['posted', 'reversed'])
-        .order('entry_date', { ascending: true })
-        .limit(1)
-        .maybeSingle(),
-    ])
-    if (ownError) return failed('own_vouchers', ownError)
-    if (mailedError) return failed('mailed_file_vouchers', mailedError)
-    const firstOwn = [own, mailed]
-      .map((row) => (row as { entry_date?: string } | null)?.entry_date ?? null)
-      .filter((day): day is string => day !== null)
-      .sort()[0] ?? null
+    let firstOwn: string | null
+    try {
+      firstOwn = await fetchFirstOwnEntryDate(supabase, companyId)
+    } catch (error) {
+      return failed('own_vouchers', error)
+    }
 
     return booksStartFrom({
       firstPeriodStart,

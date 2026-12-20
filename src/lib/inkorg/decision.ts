@@ -56,6 +56,16 @@
  *     the verifikat, the purchase is booked. Taking the copy out of the Inkorg
  *     is the first answer and open_booked_entry the second; nothing is removed
  *     by itself, and the verifikat editor stays reachable under them.
+ *   - attach_to_payment: an invoice or a receipt whose bank row is booked already,
+ *     without underlag (./booked-payment.ts): matched to that row
+ *     (POST /items/:id/match-transaction with the fit check), which completes
+ *     it on the row's verifikat for good (no Ångra: underlag on a booked
+ *     verifikat stays); never registered or booked again;
+ *   - a copy of a supplier invoice already registered or booked (./same-invoice.ts
+ *     handled_item_id: the same supplier and invoice number, also when that
+ *     invoice is booked through its receipt): never asked to be paid or
+ *     registered again. Taking the copy out is the one answer; the editor stays
+ *     reachable for a reading that took another invoice's number.
  *   - a letter from Skatteverket about the skattekonto (./skatteverket-letter.ts:
  *     the besked om slutlig skatt, or a myndighetsbrev naming the skattekonto's
  *     bankgiro) is no purchase and asks nobody who paid it: what it asks for is
@@ -135,6 +145,7 @@ export type DecisionAction =
   | 'book_sale'
   | 'file_letter'
   | 'open_skattekonto'
+  | 'attach_to_payment'
 
 export type DecisionQuestion =
   | 'already_paid'
@@ -152,6 +163,8 @@ export type DecisionQuestion =
   | 'supplier_invoice_done'
   | 'already_booked_with'
   | 'same_file_booked'
+  | 'same_invoice_handled'
+  | 'payment_booked'
   | 'final_tax'
   | 'skatteverket_letter'
 
@@ -200,6 +213,16 @@ export type DecisionEvidence =
       kind: 'same_file_on'
       voucher: string
       journalEntryId: string
+    }
+  | {
+      /** The bank row that paid it is booked already, on this verifikat, without underlag (./booked-payment.ts). */
+      kind: 'payment_booked'
+      transactionId: string
+      journalEntryId: string
+      voucher: string | null
+      date: string
+      amount: number
+      currency: string
     }
   | {
       kind: 'bank_match'
@@ -547,6 +570,38 @@ export function focusDecision(
       evidence: { kind: 'tax_account', finalTax: letter.finalTax, ownTax, payment: letter.payment },
       actions: ownTax ? ['file_letter'] : ['file_letter', 'open_skattekonto'],
       quietActions: [],
+      editorEscape: true,
+    }
+  }
+
+  // A copy (or another page) of a supplier invoice that is registered or
+  // booked already: the invoice is in the books, so this one is never paid,
+  // registered or matched to a payment again. A bank row that looks like its
+  // payment is that invoice's payment, not this copy's.
+  if (item.same_invoice?.handled_item_id) {
+    return { question: 'same_invoice_handled', evidence: null, actions: ['not_underlag'], quietActions: [], editorEscape: true }
+  }
+
+  // Paid and booked already: the bank row that paid it is on a posted verifikat
+  // without underlag (./booked-payment.ts). This is that booking's document, so
+  // the one answer puts it there; registering or booking it again would book
+  // the purchase twice. Another row stays one pick away, and a bank row the
+  // check proposes (an open one) comes first.
+  if (!context.bankMatch && item.booked_payment && !item.pairing) {
+    const paid = item.booked_payment
+    return {
+      question: 'payment_booked',
+      evidence: {
+        kind: 'payment_booked',
+        transactionId: paid.transaction_id,
+        journalEntryId: paid.journal_entry_id,
+        voucher: paid.voucher,
+        date: paid.date,
+        amount: paid.amount,
+        currency: paid.currency,
+      },
+      actions: ['attach_to_payment', 'match_purchase'],
+      quietActions: ['not_underlag'],
       editorEscape: true,
     }
   }

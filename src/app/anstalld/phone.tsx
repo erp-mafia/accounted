@@ -28,6 +28,8 @@ export const PHONE_TEXT = 'text-base text-foreground'
 export const PHONE_LEAD = 'text-base text-muted-foreground'
 /** A row that is pressed says so: a finger gets no hover. */
 export const PHONE_PRESS = 'transition-colors duration-150 hover:bg-secondary/35 active:bg-secondary/60'
+/** A row of a list, pressed as a whole: its lines to the left, its icon to the right. */
+export const PHONE_LIST_ROW = `flex min-h-16 w-full items-center gap-3 py-2.5 text-left ${PHONE_PRESS}`
 
 /**
  * One screen of the page: it settles in when it is opened. Keyed by the

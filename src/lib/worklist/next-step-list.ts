@@ -23,7 +23,8 @@
  *     underlag, one Saknar underlag does not ask a document for, a
  *     skattekonto event, and the documents the Inkorg asks to book;
  *   - Hitta: a bank purchase Saknar underlag lists, whose document is not on
- *     its way;
+ *     its way, and that is a purchase at all: a payment no receipt exists for
+ *     (lib/bookkeeping/receiptless-payments.ts) is booked under Bokför;
  *   - Godkänn: a proposal in Att godkänna.
  * På väg: a document still being read, and a purchase whose document the
  * Inkorg expects to arrive by itself (its expectations).
@@ -60,7 +61,9 @@ import { openTask } from '@/lib/intake/sorted-place'
 import { focusDecision, rowStatus, type DecisionQuestion } from '@/lib/inkorg/decision'
 import { itemHeadline, stillInInbox, type InkorgItem } from '@/lib/inkorg/items'
 import { claimedTransactionIds } from '@/lib/pending-operations/claimed-rows'
-import { proposalRowKey, questionRowKey } from './decision-inbox-address'
+import { feedProviderName, isFeedConnectorRow } from '@/lib/bookkeeping/feed-rows'
+import { receiptlessPayment } from '@/lib/bookkeeping/receiptless-payments'
+import { portalFoldId, proposalRowKey, questionRowKey } from './decision-inbox-address'
 
 /** The groups, in the order the list runs them. */
 export const NEXT_STEP_GROUPS = ['svara', 'hantera', 'betala', 'koppla', 'bokfor', 'hitta', 'godkann'] as const
@@ -85,6 +88,29 @@ export type NextStepSubject =
     }
   | { kind: 'question'; questionId: string }
   | { kind: 'proposal'; operationId: string }
+  /** Several rows with one way through them, listed as one that unfolds (foldRows). */
+  | { kind: 'fold'; fold: RowFold }
+
+/**
+ * Rows that are dealt with together, never one at a time:
+ *   - feed: a payment provider's balance events on one cash account (a
+ *     Stripe fee, a sale, a payout; lib/bookkeeping/feed-rows.ts). They are
+ *     booked together, a samlingsverifikat per day, and none of them asks
+ *     for a receipt of its own, so they are one row under Bokför;
+ *   - portal: purchases whose invoices wait behind one supplier's login
+ *     (Saknar underlag's portal): fetched in one visit, so they are one row
+ *     under Hitta.
+ * Each member is still the row it was, and opens as it did.
+ */
+export type RowFold =
+  | { kind: 'feed'; cashAccountId: string | null; source: string; members: NextStepRow[] }
+  | { kind: 'portal'; vendor: string; url: string; members: NextStepRow[] }
+  /**
+   * Bank rows from before the company's imported books end, which the
+   * previous system already booked (lib/transactions/previous-system-rows.ts):
+   * one row under Bokför, whose answer marks them as booked there.
+   */
+  | { kind: 'previous'; cutoff: string; members: NextStepRow[] }
 
 /** How the amount is written: as Att bokföra writes a row of this kind (toBookAmountLabel). */
 export type NextStepFigure = Pick<ToBookRow, 'kind' | 'amount' | 'currency'>
@@ -160,6 +186,8 @@ export interface NextStepSources {
   proposals: readonly NextStepProposal[]
   /** The Stockholm calendar day (yyyy-MM-dd) a due date is judged against. */
   today: string
+  /** Where a purchase's invoice waits behind a login (Saknar underlag's portal), by its bank row's id. */
+  portalOf?: ReadonlyMap<string, { vendor: string; url: string }>
 }
 
 export interface NextStepList {
@@ -180,6 +208,8 @@ const DOCUMENT_PLACE: Readonly<Record<DecisionQuestion, NextStepPlace | null>> =
   already_paid: 'koppla',
   already_booked_with: 'koppla',
   same_file_booked: 'koppla',
+  same_invoice_handled: 'koppla',
+  payment_booked: 'koppla',
   underlag_off_entry: 'koppla',
   invoice_paid: 'betala',
   who_paid: 'svara',
@@ -211,14 +241,23 @@ export function documentPlace(item: InkorgItem, today: string): NextStepPlace | 
  */
 export function toBookPlace(
   row: ToBookRow,
-  context: Pick<NextStepSources, 'missingUnderlag' | 'onTheWay' | 'today'> & { item: InkorgItem | null },
+  context: Pick<NextStepSources, 'missingUnderlag' | 'onTheWay' | 'today'> & {
+    item: InkorgItem | null
+    /** The bank row as read, for what its text says it is. */
+    bank?: Pick<ToBookBankRow, 'amount' | 'description' | 'merchant_name'> | null
+  },
 ): NextStepPlace | null {
   if (row.kind === 'skattekonto') return 'bokfor'
   if (row.kind === 'document') return context.item ? documentPlace(context.item, context.today) : 'bokfor'
   if (row.suggestion) return row.suggestion.kind === 'salary_to_book' ? 'bokfor' : 'koppla'
   if (row.underlag === 'found') return 'koppla'
   const id = row.transactionId as string
-  if (row.underlag === 'missing' && context.missingUnderlag?.has(id)) return context.onTheWay.has(id) ? 'pa_vag' : 'hitta'
+  if (row.underlag === 'missing' && context.missingUnderlag?.has(id)) {
+    // A payment no receipt exists for (Skatteverket, the bank's fees, a salary, a supplier payment
+    // file, an utlägg) is booked, never hunted for: lib/bookkeeping/receiptless-payments.ts.
+    if (context.bank && receiptlessPayment(context.bank)) return 'bokfor'
+    return context.onTheWay.has(id) ? 'pa_vag' : 'hitta'
+  }
   return 'bokfor'
 }
 
@@ -269,6 +308,7 @@ export function buildNextStepList(sources: NextStepSources): NextStepList {
     if (row.kind === 'document' && row.inboxItemId) byDocument.set(row.inboxItemId, row)
   }
 
+  const bankById = new Map(sources.bankRows.map((bank) => [bank.id, bank]))
   const rows: NextStepRow[] = []
   const takenKeys = new Set<string>()
   const take = (found: Array<ToBookRow | undefined>): ToBookRow[] => {
@@ -321,7 +361,8 @@ export function buildNextStepList(sources: NextStepSources): NextStepList {
   for (const row of sources.toBook) {
     if (takenKeys.has(row.key)) continue
     const item = row.kind === 'document' && row.inboxItemId ? (items.get(row.inboxItemId) ?? null) : null
-    const place = toBookPlace(row, { ...sources, item })
+    const bank = row.kind === 'bank' && row.transactionId ? (bankById.get(row.transactionId) ?? null) : null
+    const place = toBookPlace(row, { ...sources, item, bank })
     if (place === null) continue
     // An unpaid invoice in the Inkorg is listed by when it falls due, as the Inkorg's row says it.
     const status = place === 'betala' && item ? rowStatus(item, item.bank_match, sources.today) : null
@@ -417,11 +458,143 @@ export function buildNextStepList(sources: NextStepSources): NextStepList {
     })
   }
 
+  const { kept, folds } = foldRows(rows, sources)
+  // Each group's own rows in its order, then what it gathered into folds: the rows a person decides come first.
   const groups = NEXT_STEP_GROUPS.map((group) => ({
     group,
-    rows: rows.filter((row) => row.place === group).sort(orderOf(group)),
+    rows: [...kept.filter((row) => row.place === group).sort(orderOf(group)), ...folds.filter((row) => row.place === group).sort(newestFirst)],
   })).filter((entry) => entry.rows.length > 0)
-  return { groups, onTheWay: rows.filter((row) => row.place === 'pa_vag').sort(orderOf('pa_vag')) }
+  return { groups, onTheWay: kept.filter((row) => row.place === 'pa_vag').sort(orderOf('pa_vag')) }
+}
+
+/** The fewest purchases from one portal listed as one row: a single one is listed as it is. */
+export const PORTAL_FOLD_MIN = 2
+
+/** The bank row a list row is, when it is a bank row and nothing was found for it. */
+function plainBankRow(row: NextStepRow): ToBookRow | null {
+  const subject = row.subject
+  return subject.kind === 'to_book' && subject.row.kind === 'bank' && subject.row.transactionId && !subject.row.inboxItemId ? subject.row : null
+}
+
+/**
+ * The rows that are dealt with together, gathered (RowFold): a feed's rows
+ * under Bokför or Hitta into one row per cash account under Bokför, and under
+ * Hitta the purchases of one portal, when there are at least PORTAL_FOLD_MIN
+ * of them. A bank row something was found for, and every other row, stays
+ * as it is.
+ */
+function foldRows(
+  rows: readonly NextStepRow[],
+  sources: Pick<NextStepSources, 'bankRows' | 'portalOf'>,
+): { kept: NextStepRow[]; folds: NextStepRow[] } {
+  const feedOf = new Map<string, string>()
+  for (const bank of sources.bankRows) {
+    if (bank.import_source && isFeedConnectorRow(bank)) feedOf.set(bank.id, bank.import_source)
+  }
+  const feeds = new Map<string, { cashAccountId: string | null; source: string; members: NextStepRow[] }>()
+  const portals = new Map<string, { vendor: string; url: string; members: NextStepRow[] }>()
+  const kept: NextStepRow[] = []
+  for (const row of rows) {
+    const bank = plainBankRow(row)
+    const id = bank?.transactionId ?? null
+    const source = id ? feedOf.get(id) : undefined
+    if (bank && source && (row.place === 'bokfor' || row.place === 'hitta')) {
+      const key = bank.cashAccountId ?? source
+      const entry = feeds.get(key) ?? { cashAccountId: bank.cashAccountId, source, members: [] }
+      // A feed's rows are booked, not hunted for one receipt each: every one of them opens as the bank row it is.
+      entry.members.push({ ...row, place: 'bokfor' })
+      feeds.set(key, entry)
+      continue
+    }
+    const portal = id && row.place === 'hitta' ? sources.portalOf?.get(id) : undefined
+    if (portal) {
+      const key = portalFoldId(portal.vendor)
+      const entry = portals.get(key) ?? { vendor: portal.vendor, url: portal.url, members: [] }
+      entry.members.push(row)
+      portals.set(key, entry)
+      continue
+    }
+    kept.push(row)
+  }
+
+  const folds: NextStepRow[] = []
+  const foldRow = (key: string, place: NextStepPlace, name: string, fold: RowFold): NextStepRow => {
+    const members = [...fold.members].sort(newestFirst)
+    return {
+      key,
+      place,
+      subject: { kind: 'fold', fold: { ...fold, members } },
+      date: members[0]?.date ?? null,
+      name,
+      figure: NO_FIGURE,
+      overdue: false,
+      exact: false,
+      takenIn: [],
+    }
+  }
+  for (const [key, feed] of feeds) {
+    const name = feedProviderName(feed.source) ?? feed.members[0]?.name ?? feed.source
+    folds.push(foldRow(`feed:${key}`, 'bokfor', name, { kind: 'feed', ...feed }))
+  }
+  for (const [key, portal] of portals) {
+    if (portal.members.length < PORTAL_FOLD_MIN) {
+      kept.push(...portal.members)
+      continue
+    }
+    folds.push(foldRow(`portal:${key}`, 'hitta', portal.vendor, { kind: 'portal', ...portal }))
+  }
+  return { kept, folds }
+}
+
+/**
+ * The list with the bank rows the previous system already booked gathered
+ * into one row under Bokför (RowFold 'previous'), from wherever they were
+ * listed. A row already in another fold, or one a question or a proposal
+ * took in, stays where it is. Unchanged when there are none.
+ */
+export function foldPreviousSystem(
+  list: NextStepList,
+  rows: { cutoff: string; transactionIds: readonly string[] } | null,
+): NextStepList {
+  if (!rows || rows.transactionIds.length === 0) return list
+  const wanted = new Set(rows.transactionIds)
+  const members: NextStepRow[] = []
+  const keep = (row: NextStepRow) => {
+    const bank = plainBankRow(row)
+    if (bank && wanted.has(bank.transactionId as string)) {
+      members.push({ ...row, place: 'bokfor' })
+      return false
+    }
+    return true
+  }
+  const groups = list.groups.map((entry) => ({ group: entry.group, rows: entry.rows.filter(keep) }))
+  const onTheWay = list.onTheWay.filter(keep)
+  if (members.length === 0) return list
+  members.sort(newestFirst)
+  const fold: NextStepRow = {
+    key: `prev:${rows.cutoff}`,
+    place: 'bokfor',
+    subject: { kind: 'fold', fold: { kind: 'previous', cutoff: rows.cutoff, members } },
+    date: members[0]?.date ?? null,
+    name: '',
+    figure: NO_FIGURE,
+    overdue: false,
+    exact: false,
+    takenIn: [],
+  }
+  const bokfor = groups.find((entry) => entry.group === 'bokfor')
+  if (bokfor) bokfor.rows = [...bokfor.rows, fold]
+  else groups.push({ group: 'bokfor', rows: [fold] })
+  const order = (group: NextStepGroup) => NEXT_STEP_GROUPS.indexOf(group)
+  return {
+    groups: groups.filter((entry) => entry.rows.length > 0).sort((a, b) => order(a.group) - order(b.group)),
+    onTheWay,
+  }
+}
+
+/** The rows a fold gathered, or none for any other row. */
+export function foldMembers(row: NextStepRow): readonly NextStepRow[] {
+  return row.subject.kind === 'fold' ? row.subject.fold.members : []
 }
 
 /** The bank rows the Koppla press confirms: the exact matches among the rows listed. */

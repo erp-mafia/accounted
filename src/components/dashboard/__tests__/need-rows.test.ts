@@ -45,6 +45,20 @@ describe('countRowSpecs: with the booking screen switched on', () => {
   })
 })
 
+describe('countRowSpecs: bank rows a waiting proposal already covers', () => {
+  it('keeps the number its list shows, and counts only the rest as things to do', () => {
+    expect(countRowSpecs(input({ book_transaction: 17 }, { preparedBankRows: 11 }))[0]).toMatchObject({ count: 17, things: 6, prepared: 11 })
+    expect(
+      countRowSpecs(input({ book_transaction: 17, inbox_document: 4 }, { bookingScreen: true, toBook: { bankRows: 20, foundPairs: 1 }, preparedBankRows: 11 }))[0],
+    ).toMatchObject({ key: 'to-book', count: 23, things: 12, prepared: 11 })
+  })
+
+  it('never takes off more than the bank rows the row counts', () => {
+    expect(countRowSpecs(input({ book_transaction: 3 }, { preparedBankRows: 9 }))[0]).toMatchObject({ count: 3, things: 0 })
+    expect(countRowSpecs(input({ book_skattekonto: 2, book_transaction: 3 }, { bookingScreen: true, preparedBankRows: 9 }))[0]).toMatchObject({ count: 5, things: 2 })
+  })
+})
+
 describe('countRowSpecs: which count rows Att göra has', () => {
   it('has none when every count is zero', () => {
     expect(countRowSpecs(input({}))).toEqual([])

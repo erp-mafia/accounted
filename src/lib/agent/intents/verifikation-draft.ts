@@ -311,7 +311,7 @@ export const verifikationDraft = defineAgentIntent<
     }
     lines.push('')
     lines.push('Arbetssätt:')
-    lines.push('1. UNDERLAG FÖRST. Saknas underlaget i sammanhanget ovan: leta bland underlagen (menyn: Dokument → Inkommande) med gnubok_list_inbox_items (och gnubok_list_unmatched_documents). Läs det relevanta underlaget med gnubok_get_inbox_item / gnubok_get_document_content och dra fram datum, belopp, moms och motpart INNAN du föreslår konton. Användaren ser ofta inte underlagets innehåll själv: det är just det du hjälper till med.')
+    lines.push('1. UNDERLAG FÖRST. Saknas underlaget i sammanhanget ovan: leta bland underlagen (menyn: Dokument → Inkorg) med gnubok_list_inbox_items (och gnubok_list_unmatched_documents). Läs det relevanta underlaget med gnubok_get_inbox_item / gnubok_get_document_content och dra fram datum, belopp, moms och motpart INNAN du föreslår konton. Användaren ser ofta inte underlagets innehåll själv: det är just det du hjälper till med.')
     lines.push('2. Föreslå rätt BAS-konton utifrån underlaget och beskrivningen. Syns en motpart: kolla historiken med gnubok_query_journal({ text: "<motpartens namn>", limit: 5 }) och följ tidigare mönster.')
     lines.push('3. Säkerställ att debet = kredit. Förklara varje rad kort (i kategori-/kontonamn, inte kontonummer).')
     lines.push('4. Är detta egentligen en kund-/leverantörsfaktura eller en bankrad? Be användaren matcha den istället: direktbokning skapar dubbletter. Har någon betalat köpet privat (utlägg), och Utlägg finns i menyn? Be användaren registrera det där istället: en verifikation bokför skulden, men visar inte vem som ska få tillbaka pengarna.')

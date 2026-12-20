@@ -6,8 +6,10 @@ const session = createTableMockSupabase()
 const mocks = vi.hoisted(() => ({ requireAuth: vi.fn(), membership: vi.fn(), run: vi.fn(), limit: vi.fn() }))
 vi.mock('@/lib/auth/require-auth', () => ({ requireAuth: (...a: unknown[]) => mocks.requireAuth(...a) }))
 vi.mock('@/lib/clients/fetch-client-overview', () => ({ getByraMembership: (...a: unknown[]) => mocks.membership(...a) }))
-vi.mock('@/lib/auth/rate-limit-http', () => ({ checkRateLimit: (...a: unknown[]) => mocks.limit(...a) }))
-vi.mock('@/lib/clients/register-check', () => ({ runRegisterCheck: (...a: unknown[]) => mocks.run(...a) }))
+vi.mock('@/lib/clients/register-check', () => ({
+  registerAskAllowed: (...a: unknown[]) => mocks.limit(...a),
+  runRegisterCheck: (...a: unknown[]) => mocks.run(...a),
+}))
 vi.mock('@/lib/supabase/server', () => ({ createServiceClient: vi.fn(() => 'service') }))
 
 import { POST } from '../route'
@@ -25,7 +27,7 @@ beforeEach(() => {
   session.setTable('companies', { data: { id: CLIENT } })
   session.setTable('rpc:byra_task_clients', { data: [{ team_id: 'team-1', company_id: CLIENT }] })
   mocks.run.mockResolvedValue({ status: 'checked', check: { id: 'check-1' } })
-  mocks.limit.mockResolvedValue({ ok: true })
+  mocks.limit.mockResolvedValue(true)
 })
 
 describe('POST /api/clients/:companyId/kyc/register-check', () => {
@@ -66,10 +68,10 @@ describe('POST /api/clients/:companyId/kyc/register-check', () => {
   })
 
   it('stops after two asks about one client in a day, counted for the team, and spends no read (429)', async () => {
-    mocks.limit.mockResolvedValue({ ok: false })
+    mocks.limit.mockResolvedValue(false)
     const { status, body } = await parseJsonResponse<ErrorBody>(await post())
     expect([status, body.error.code]).toEqual([429, 'RATE_LIMITED'])
-    expect(mocks.limit).toHaveBeenCalledWith({ prefix: 'kyc:register-check', identifier: `team-1:${CLIENT}`, maxRequests: 2, windowMs: 86_400_000 })
+    expect(mocks.limit).toHaveBeenCalledWith({ teamId: 'team-1', companyId: CLIENT })
     expect(mocks.run).not.toHaveBeenCalled()
   })
 

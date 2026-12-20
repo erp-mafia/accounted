@@ -524,6 +524,13 @@ export const VoucherSequenceNextQuerySchema = z.object({
     .optional(),
 })
 
+/** The date a new typed verifikat opens on (lib/bookkeeping/suggested-voucher-date.ts). */
+export const SuggestedVoucherDateQuerySchema = z.object({
+  series: z.string().regex(/^[A-Z]$/, 'Verifikationsserie måste vara en bokstav A-Z'),
+  // The räkenskapsår picked in the sidebar; without it, the one holding today.
+  period_id: uuid.optional(),
+})
+
 // Mirrors chart_of_accounts_account_type_check. untaxed_reserves is the 21xx
 // group (obeskattade reserver); without it every 21xx account the Kontoplan
 // dialog derived was refused (#2514).
@@ -3267,6 +3274,16 @@ export const MarkWebshopOrderBookedSchema = z
     path: ['journal_entry_id'],
   })
 
+/**
+ * Mark several webshop orders as booked outside the integration, with an
+ * optional reference to the one posted verifikat that covers them all. Max 50
+ * = one orders-page of selection, like the bulk booking.
+ */
+export const BulkMarkWebshopOrdersBookedSchema = z.object({
+  order_ids: z.array(uuid).min(1).max(50),
+  journal_entry_id: uuid.optional(),
+})
+
 /** Hide an open webshop order row from the Orders page (Dölj), or show it again. */
 export const SetWebshopOrderHiddenSchema = z.object({
   hidden: z.boolean(),
@@ -5785,7 +5802,7 @@ const EmployeeSchemaBase = z.object({
   // while the company's salary_regional_support is on. No default here: left
   // out, the database says false.
   regional_support: z.boolean().optional(),
-  // Idrottsersättning (migration 20261219200000, lib/salary/sports-compensation.ts):
+  // Idrottsersättning (migration 20261220153000, lib/salary/sports-compensation.ts):
   // no skatteavdrag and no avgifter, declared in FK131. Only an ideell
   // förening; the form is checked in employee-commands.ts. No default here
   // either.

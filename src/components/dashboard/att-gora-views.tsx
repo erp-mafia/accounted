@@ -15,7 +15,9 @@ import { CountTile } from '@/components/ui/count-tile'
 import { cn, formatAmount, formatCurrency, formatDate } from '@/lib/utils'
 import { useClockValue } from '@/lib/hooks/use-clock-value'
 import { HEM_HREF } from '@/lib/navigation/hem-address'
+import type { HemStep } from '@/lib/worklist/hem-step'
 import { HEM_ACTION_SLOT_ID } from './hem-slot'
+import { HemNextStep, clientOf, startPreparation, useRefreshOnReturn, useWeeklyRun } from './HemNextStep'
 import { HemPrimaryTaken, StepSummarySink } from './need-count'
 import {
   countThings,
@@ -137,10 +139,41 @@ function startLabel(rows: NeedRow[], t: T): string {
   return things > 0 ? t('start_count', { count: things }) : t('start')
 }
 
-/** Where the page's primary goes and what it says: Börja at the first row, else the way to a first row. */
-export interface LeadAction {
-  label: string
-  href: string
+/**
+ * Where the page's primary goes and what it says: the next step where Hem
+ * names it, else Börja at the first row, else the way to a first row.
+ */
+export type LeadAction = { label: string } & ({ href: string } | { run: () => void; logo: string })
+
+/** The next step's button; null for a step that is an offer in the line (HemNextStep). */
+function stepLead(step: HemStep | null, t: T, approveHref: string, prompt: string, onHandedOff: () => void): LeadAction | null {
+  if (step?.kind === 'approve') return { label: t('step_approve_action', { count: step.proposals }), href: approveHref }
+  if (step?.kind === 'prepare') {
+    const client = clientOf(step.client)
+    return { label: t('step_prepare_action', { client: client.name }), logo: client.logo, run: () => {
+      startPreparation(step.client, prompt)
+      onHandedOff()
+    } }
+  }
+  return null
+}
+
+/** The element a Button draws itself as (asChild), so it has to be the link or the button itself. */
+function leadElement(lead: LeadAction, labelClass: string) {
+  // data-ph-mask: the name is a counterparty or a document title.
+  const label = (
+    <span className={labelClass} data-ph-mask="">
+      {lead.label}
+    </span>
+  )
+  if ('href' in lead) return <Link href={lead.href}>{label}</Link>
+  return (
+    <button type="button" onClick={lead.run}>
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src={lead.logo} alt="" className="h-3.5 w-3.5 shrink-0 rounded-full" />
+      {label}
+    </button>
+  )
 }
 
 function leadOf(rows: NeedRow[], fallback: LeadAction | null | undefined, t: T): LeadAction | null {
@@ -154,12 +187,7 @@ function StartButton({ lead }: { lead: LeadAction | null }) {
   return (
     <TopBarAction>
       <Button size="toolbar" asChild className="hidden md:inline-flex">
-        <Link href={lead.href}>
-          {/* data-ph-mask: the name is a counterparty or a document title. */}
-          <span className="max-w-[40ch] truncate" data-ph-mask="">
-            {lead.label}
-          </span>
-        </Link>
+        {leadElement(lead, 'max-w-[40ch] truncate')}
       </Button>
     </TopBarAction>
   )
@@ -169,11 +197,7 @@ function PhoneStartButton({ lead }: { lead: LeadAction | null }) {
   if (!lead) return null
   return (
     <Button size="lg" asChild className="w-full md:hidden">
-      <Link href={lead.href}>
-        <span className="min-w-0 truncate" data-ph-mask="">
-          {lead.label}
-        </span>
-      </Link>
+      {leadElement(lead, 'min-w-0 truncate')}
     </Button>
   )
 }
@@ -194,7 +218,13 @@ export function HemCalm({
   resume,
   connections,
   incomplete = false,
+  step = null,
+  approveHref = '/pending',
 }: {
+  /** The next step of the work where Hem names it (lib/worklist/hem-step.ts); null keeps Hem's own button. */
+  step?: HemStep | null
+  /** Where the approve step leads (HemNextStepFacts.approveHref). */
+  approveHref?: string
   rows: NeedRow[]
   todayIso: string
   /** The company has not got going (nothing booked, nothing on its way): an empty list is then not "all done". */
@@ -221,11 +251,13 @@ export function HemCalm({
   const t = useTranslations('hem')
   const tCommon = useTranslations('common')
   const tPending = useTranslations('pending')
+  const tDashboard = useTranslations('dashboard')
   const router = useRouter()
   const locale = useLocale()
   const dateLine = useClockValue((now, timeZone) => weekdayLine(now, timeZone, locale))
+  const { canWrite } = useViewerLock()
   // The headline counts things, not rows: "Betala 5 leverantörsfakturor" is five.
-  const headline = headlineOf(countUrgentThings(rows, todayIso), countThings(rows), !notStarted)
+  const headline = headlineOf(countUrgentThings(rows, todayIso), countThings(rows), !notStarted, incomplete || !canWrite ? 0 : pendingCount)
   const first = firstRows(rows, todayIso)
   // A row in Först is not listed again below it.
   const firstKeys = new Set(first.map((row) => row.key))
@@ -234,7 +266,9 @@ export function HemCalm({
   const listedGroups = new Set(listed.map((row) => row.group))
   const anchorOf = (row: NeedRow, index: number) =>
     !listedGroups.has(row.group) && first.findIndex((other) => other.group === row.group) === index ? row.group : undefined
-  const primary = leadOf(rows, lead, t)
+  const handedOff = useRefreshOnReturn()
+  const weekly = useWeeklyRun(handedOff)
+  const primary = stepLead(step, t, approveHref, tDashboard('first_thing_book_prompt'), handedOff) ?? leadOf(rows, lead, t)
   // Kom igång leads the page until something is
   // urgent; then the three blocks (Först, Behöver dig, Rutin) come first and
   // it follows.
@@ -244,6 +278,7 @@ export function HemCalm({
   return (
     <div className="stagger-enter space-y-8">
       <StartButton lead={primary} />
+      {weekly.dialog}
       <section>
         <p className="text-xs font-medium text-muted-foreground">{dateLine.charAt(0).toLocaleUpperCase('sv-SE') + dateLine.slice(1)}</p>
         {/* The one 20px heading: a template with counts, never a sentence about
@@ -251,15 +286,20 @@ export function HemCalm({
             live region is around it, not on it (a role would unseat the heading). */}
         <div role="status" aria-live="polite">
           <h2 className="mt-1.5 text-xl text-strong">
-            {headline.kind === 'clear'
-              ? t(incomplete ? 'headline_incomplete' : 'headline_clear')
-              : headline.kind === 'not_started'
-                ? t('headline_not_started')
-                : headline.kind === 'waiting'
-                  ? t('headline_waiting', { count: headline.total })
-                  : headline.kind === 'urgent_only'
-                    ? t('headline_urgent_only', { urgent: headline.urgent })
-                    : t('headline_urgent', { urgent: headline.urgent, rest: headline.rest })}
+            {/* With work prepared, that is what the page is about; the rest is said under it. */}
+            {step?.kind === 'approve'
+              ? t('headline_proposals', { count: step.proposals })
+              : headline.kind === 'clear'
+                ? t(incomplete ? 'headline_incomplete' : 'headline_clear')
+                : headline.kind === 'not_started'
+                  ? t('headline_not_started')
+                  : headline.kind === 'proposals'
+                    ? t('headline_proposals', { count: pendingCount })
+                    : headline.kind === 'waiting'
+                      ? t('headline_waiting', { count: headline.total })
+                      : headline.kind === 'urgent_only'
+                        ? t('headline_urgent_only', { urgent: headline.urgent })
+                        : t('headline_urgent', { urgent: headline.urgent, rest: headline.rest })}
           </h2>
         </div>
         {facts}
@@ -271,8 +311,9 @@ export function HemCalm({
             </button>
           </div>
         ) : (
-          (headline.kind === 'clear' || headline.kind === 'not_started') && clearBody && <div className="mt-1.5 max-w-[560px] text-[13px] text-muted-foreground">{clearBody}</div>
+          (headline.kind === 'clear' || headline.kind === 'not_started') && step?.kind !== 'approve' && clearBody && <div className="mt-1.5 max-w-[560px] text-[13px] text-muted-foreground">{clearBody}</div>
         )}
+        {step && <HemNextStep step={step} rest={countThings(rows)} onWeekly={weekly.open} bookHref={rows.find((row) => row.group === 'book')?.href ?? '/transactions'} />}
         {primary && (
           <div className="mt-4 md:hidden">
             <PhoneStartButton lead={primary} />
@@ -306,7 +347,8 @@ export function HemCalm({
         </section>
       )}
 
-      {pendingCount > 0 && (
+      {/* The next step already says it and holds its button. */}
+      {pendingCount > 0 && step?.kind !== 'approve' && (
         <section aria-label={t('rutin_title')}>
           <h2 className={SECTION_TITLE_CLASS}>{t('rutin_title')}</h2>
           <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2">
