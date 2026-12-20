@@ -16311,6 +16311,17 @@ const PAYMENT_ORDERS: Record<string, StructuredErrorEntry> = {
         'The order is unchanged and still counts as a payment in progress. "Not found" (details.provider_code PAYMENT_NOT_FOUND) is no confirmation of a cancel: a bank has answered it about payments of a finished BankID signing. Never prepare a replacement on this answer. Call the cancel again later, with a new Idempotency-Key (the same key answers this refusal again without asking the bank); a person checks upcoming and completed payments in the online bank meanwhile.',
     },
   },
+  // resolvePaymentOrder (lib/payments/orders/lifecycle.ts): the same answer to
+  // a person who says that the payment is not at the bank.
+  PAYMENT_RELEASE_NEEDS_BANK_CHECK: {
+    httpStatus: 409,
+    message_sv: 'Banken har inte bekräftat att betalningen är stoppad. Har den signerats kan den redan vara betald eller betalas senare. Därför ligger den kvar här. Gör ingen ny betalning. Kontrollera i internetbanken, tidigast två veckor efter betalningsdagen och bankens senaste svar, att den inte finns bland kommande, genomförda eller osignerade betalningar.',
+    message_en: 'The bank has not confirmed that the payment is stopped. If it was signed, it may already be paid or be paid later. So it stays here. Do not make a new payment. Check in the online bank, at the earliest two weeks after the payment day and the last answer from the bank, that it is not among the upcoming, completed or unsigned payments.',
+    remediation: {
+      description:
+        'The order is unchanged and still counts as a payment in progress. The person may let it go from details.releasable_from (more than two weeks after the payment day, the last answer from the bank and the last BankID start), with checked_online_bank true, when the payment is in none of those lists in the online bank. A supplier invoice that the online bank shows as paid is settled with resolution paid instead.',
+    },
+  },
   PAYMENT_ORDER_AT_BANK: {
     httpStatus: 409,
     message_sv: 'Banken har betalningen. Makulera den i stället, så att banken bekräftar makuleringen.',

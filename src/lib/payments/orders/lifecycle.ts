@@ -25,10 +25,10 @@ import { createServiceClient } from '@/lib/supabase/server'
 import { applyProviderState } from './apply-state'
 import { APPROVAL_NOTE_DETAIL_KEY } from './approval-note'
 import { buildPartyContext } from './party'
-import { BANK_HELD_PAYMENT_ORDER_STATUSES, SIGNING_FINISHED_BATCH_STATUSES, type PaymentOrderStatus } from './status'
+import { BANK_HELD_PAYMENT_ORDER_STATUSES, SIGNING_FINISHED_BATCH_STATUSES, UNANSWERED_READ_STOP_DAYS, type PaymentOrderStatus } from './status'
 import { logPaymentOrderEvents, type PaymentOrderRow } from './types'
 import { executionDateFor } from '@/lib/payments/bank-days'
-import { todayIsoStockholm } from '@/lib/dates/iso'
+import { addDaysIso, todayIsoStockholm } from '@/lib/dates/iso'
 import { dayTakenRefusal, isDayTakenError, skattekontoDayRefusal } from './skattekonto-day'
 import { payeeAccountGroups, payeeAccountShown, type PayeeAccountFields } from './person-approval'
 
@@ -44,6 +44,7 @@ export interface CancelSigning {
   status: string
   signing_started_at: string | null
   signed_at: string | null
+  created_at?: string
 }
 
 /** The order's signing; null without one, or when it cannot be read. */
@@ -51,7 +52,7 @@ async function readSigning(ctx: OperationContext, order: PaymentOrderRow): Promi
   if (!order.batch_id) return null
   const { data, error } = await ctx.supabase
     .from('payment_order_batches')
-    .select('status, signing_started_at, signed_at')
+    .select('status, signing_started_at, signed_at, created_at')
     .eq('company_id', ctx.companyId)
     .eq('id', order.batch_id)
     .maybeSingle()
@@ -746,8 +747,15 @@ export async function cancelPaymentOrder(
  * about. Only the session route calls this, behind MFA; there is no machine
  * door, so an agent never resolves an order.
  *   not_at_bank: the payment never reached the bank or is no longer there.
- *     For an order with a payment id the bank is asked first, and only its
- *     "not found", or no provider to ask, lets this through.
+ *     For an order with a payment id the bank is asked first, and one it
+ *     knows is cancelled there. Its "not found", or no provider to ask, is no
+ *     proof that the payment is stopped (PAYMENT_CANCEL_NOT_FOUND_AT_BANK),
+ *     so the order is let go only when the person also says that they looked
+ *     in the online bank (checkedOnlineBank), and only once the payment day,
+ *     the bank's last answer and the last BankID start are all more than
+ *     UNANSWERED_READ_STOP_DAYS past: by then a payment that went out shows
+ *     there. Signed or not: our record misses a BankID the bank never
+ *     answered about.
  *   paid: the bank paid it; the person names the payment row on the invoice
  *     that booked it (an outcome-unknown order paid in the online bank, a
  *     stranded payment whose debit was matched by hand).
@@ -758,6 +766,8 @@ export async function resolvePaymentOrder(
     orderId: string
     resolution: 'not_at_bank' | 'paid'
     supplierInvoicePaymentId?: string
+    /** not_at_bank: the person found the payment neither among upcoming, completed nor unsigned payments in the online bank. */
+    checkedOnlineBank?: boolean
     signer?: { ipAddress: string | null; userAgent: string | null }
   },
 ): Promise<OperationOutcome<{ status: string }>> {
@@ -780,6 +790,31 @@ export async function resolvePaymentOrder(
       } catch (error) {
         if (!(error instanceof PaymentProviderError && error.code === PAYMENT_NOT_FOUND)) return { ok: false, ...providerFailure(error) }
         bankAnswer = 'not_found'
+      }
+    }
+    // The latest of the payment day, the bank's last answer (the two the status
+    // sync counts from before it stops asking, isDueForStatusRead) and the last
+    // BankID start, which may have signed it late. A signing made anew does
+    // not carry the start of the one before it, so its own making counts too,
+    // and a signing that cannot be read may have started now.
+    const signing = await readSigning(ctx, order)
+    const unreadable = order.batch_id && !signing ? new Date().toISOString() : null
+    const countedFrom = [order.provider_status_at, signing?.created_at, signing?.signing_started_at, unreadable]
+      .filter((at): at is string => Boolean(at))
+      .map((at) => todayIsoStockholm(new Date(at)))
+      .reduce((latest, day) => (day > latest ? day : latest), order.requested_execution_date)
+    const releasableFrom = addDaysIso(countedFrom, UNANSWERED_READ_STOP_DAYS + 1)
+    if (!input.checkedOnlineBank || todayIsoStockholm() < releasableFrom) {
+      // resolve_payment_order never lets go of one in any other status: no day to name.
+      if (!['submitted', 'awaiting_second_signer', 'accepted'].includes(order.status)) {
+        return { ok: false, code: 'PAYMENT_ORDER_NOT_RESOLVABLE', details: { payment_order_id: order.id, status: order.status } }
+      }
+      return {
+        ok: false,
+        code: 'PAYMENT_RELEASE_NEEDS_BANK_CHECK',
+        details: { payment_order_id: order.id, bank_answer: bankAnswer, releasable_from: releasableFrom },
+        messageSv: `Banken har inte bekräftat att betalningen är stoppad. Har den signerats kan den redan vara betald eller betalas senare. Därför ligger den kvar här. Gör ingen ny betalning. Kontrollera i internetbanken den ${releasableFrom} eller senare att den inte finns bland kommande, genomförda eller osignerade betalningar.`,
+        messageEn: `The bank has not confirmed that the payment is stopped. If it was signed, it may already be paid or be paid later. So it stays here. Do not make a new payment. Check in the online bank on ${releasableFrom} or later that it is not among the upcoming, completed or unsigned payments.`,
       }
     }
   }
