@@ -605,7 +605,7 @@ describe('classifyOssBookings + finalizeOssUnderlag', () => {
         order('u1'),
         order('u2', { is_paid: false }),
         order('u3', { manually_booked_at: '2026-08-20T08:00:00Z' }),
-        order('u4', { vat_breakdown: [{ rate: 0, net: 100, tax: 0 }] }),
+        order('u4', { vat_breakdown: [{ rate: 0, net: 100, tax: 0 }], total: 100, total_tax: 0 }),
         // No split from the store: its lines give the VAT, as in the booking.
         order('u5', { vat_breakdown: [], line_items: LINES_19 }),
         order('b1', { journal_entry_id: 'elsewhere' }),
@@ -635,6 +635,37 @@ describe('classifyOssBookings + finalizeOssUnderlag', () => {
     expect(result.warnings[1].message_sv).not.toContain('Bokför')
     // The sale may still have to be declared: not a quarter without sales.
     expect(underlag(input({ quarterOrders: [order('h1', { hidden_at: '2026-08-20T08:00:00Z' })] })).nil_return).toBe(false)
+  })
+
+  it('names an unbooked order that carries VAT but no split of it, and answers no nil return', () => {
+    // The store sent no split (a blocked tax endpoint), and the lines are
+    // missing or name no rate: the booking has no buckets to read.
+    const withoutLines = order('u1', { vat_breakdown: [] })
+    const withoutRate = order('u2', { vat_breakdown: [], line_items: [{ ...LINES_19[0], vat_rate: null }] })
+    // A refund of such an order, and a split that lost the VAT the order states.
+    const refund = order('u3', { row_type: 'refund', vat_breakdown: [], total: -1190, total_tax: -190 })
+    const lostVat = order('u4', { vat_breakdown: [{ rate: 19, net: 1000, tax: 0 }] })
+    for (const missing of [withoutLines, withoutRate, refund, lostVat]) {
+      const result = underlag(input({ quarterOrders: [missing] }))
+      expect(result.warnings.map((w) => [w.code, w.order_numbers])).toEqual([['unbooked_orders', [missing.order_number]]])
+      expect(result.nil_return).toBe(false)
+    }
+
+    // A hidden one is named among the hidden orders, as one with a split is.
+    const hidden = underlag(input({ quarterOrders: [order('h1', { vat_breakdown: [], hidden_at: '2026-08-20T08:00:00Z' })] }))
+    expect(hidden.warnings.map((w) => [w.code, w.order_numbers])).toEqual([['hidden_orders', ['#h1']]])
+    expect(hidden.nil_return).toBe(false)
+
+    // Without VAT, unpaid or handled elsewhere it is no more a sale to declare than one with a split.
+    const nothingMissing = underlag(input({
+      quarterOrders: [
+        order('n1', { vat_breakdown: [], total: 1000, total_tax: 0 }),
+        order('n2', { vat_breakdown: [], is_paid: false }),
+        order('n3', { vat_breakdown: [], manually_booked_at: '2026-08-20T08:00:00Z' }),
+      ],
+    }))
+    expect(nothingMissing.warnings).toEqual([])
+    expect(nothingMissing.nil_return).toBe(true)
   })
 
   it('warns about an order a storno released in the quarter, and counts one whose verifikat is reversed only later', () => {
