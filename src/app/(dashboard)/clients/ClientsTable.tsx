@@ -2,6 +2,7 @@
 
 import { useMemo, useRef, useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
+import { ClientLinkDialog } from '@/components/client-link/ClientLinkDialog'
 import { PaperAirplaneIcon, SpinnerIcon } from '@/components/icons'
 import { ToolbarSearch, TOOLBAR_SEARCH_END_CLASS } from '@/components/ui/toolbar-search'
 import { cn, formatDate } from '@/lib/utils'
@@ -34,7 +35,7 @@ import type { ClientsAccessView } from '@/lib/byra-billing/view'
 import { awaitsAssessment, CLIENTS_KYC_PARAM, type KycSummary } from '@/lib/clients/kyc-fields'
 import { AccessCell, AccessDialog } from './ClientAccess'
 import { ClientKycDrawer, KycCell } from './ClientKyc'
-import { ClientLinkDialog, ConnectCell } from './ClientConnect'
+import { ConnectCell } from './ClientConnect'
 import type { ClientConnectCell } from '@/lib/clients/connect-link/overview'
 
 /** The bank connection switch campaign as the page passes it: on with its deadline, or null. */
