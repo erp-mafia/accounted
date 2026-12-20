@@ -41,14 +41,22 @@ type PendingT = (key: string, values?: Record<string, string | number>) => strin
 /**
  * A batch send answers per draft (commitBulkSendInvoices): the proposal
  * leaving the list says the batch ran, so the drafts that did not go out are
- * said in a toast, or nobody would know. Null when every draft went out, or
- * for any other operation.
+ * said in a toast, or nobody would know. So are approved payslips the mail
+ * provider gave no clear answer to: they may have arrived. Null when every
+ * draft went out, or for any other operation.
  */
 export function bulkSendPartialToast(
   op: PendingOperation,
-  data: { summary?: { sent?: unknown; failed?: unknown; unconfirmed?: unknown }; results?: unknown } | null | undefined,
+  data: { summary?: { sent?: unknown; failed?: unknown; unconfirmed?: unknown }; results?: unknown; unconfirmed?: unknown } | null | undefined,
   t: PendingT,
 ): { title: string; description: string; variant: 'destructive' } | null {
+  if (op.operation_type === 'send_payslips' && typeof data?.unconfirmed === 'number' && data.unconfirmed > 0) {
+    return {
+      title: t('payslips_unclear_title'),
+      description: t('payslips_unclear_description', { count: data.unconfirmed }),
+      variant: 'destructive',
+    }
+  }
   const summary = op.operation_type === 'bulk_send_invoices' ? data?.summary : undefined
   if (typeof summary?.failed !== 'number' || summary.failed <= 0) return null
   // Mails that may have arrived are no failures: their own lines say to check.

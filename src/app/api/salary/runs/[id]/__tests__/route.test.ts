@@ -6,6 +6,7 @@ import {
   parseJsonResponse,
   createMockRouteParams,
 } from '@/tests/helpers'
+import { PAYSLIP_SEND_UNCONFIRMED } from '@/lib/salary/payslips/delivery-status'
 
 // Route path ids are uuids: the route answers its 404 to anything else before it reads.
 const RUN_1 = 'ebdc9458-7643-58fb-bdd9-6b0e8334baa0'
@@ -658,6 +659,9 @@ describe('GET /api/salary/runs/[id] — additive detail fields', () => {
           { employee_id: 'emp-1', status: 'sent', sent_at: '2026-07-01T10:00:00Z' },
           { employee_id: 'emp-1', status: 'failed', sent_at: '2026-06-30T10:00:00Z' },
           { employee_id: 'emp-2', status: 'skipped', sent_at: '2026-07-01T10:00:00Z' },
+          // May have arrived, and a refusal: both failed in the table.
+          { employee_id: 'emp-3', status: 'failed', sent_at: '2026-07-01T10:00:00Z', error_message: PAYSLIP_SEND_UNCONFIRMED },
+          { employee_id: 'emp-4', status: 'failed', sent_at: '2026-07-01T10:00:00Z', error_message: 'rejected' },
         ],
       },
     ])
@@ -678,7 +682,8 @@ describe('GET /api/salary/runs/[id] — additive detail fields', () => {
     // Latest attempt per employee: emp-1 sent (failure superseded), emp-2 skipped
     expect(body.data.payslip_deliveries_summary).toMatchObject({
       sent: 1,
-      failed: 0,
+      failed: 2,
+      unconfirmed: 1,
       skipped: 1,
     })
   })
