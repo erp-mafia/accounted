@@ -8,7 +8,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { NAV_V3_AREAS, areaItems, resolveNavPlace } from '../nav-v3'
+import { NAV_V3_AREAS, areaItems, gateAreas, resolveNavPlace } from '../nav-v3'
 
 const read = (p: string) => readFileSync(join(process.cwd(), p), 'utf8')
 
@@ -20,6 +20,14 @@ describe('the cockpit on the rail', () => {
     expect(nav).toContain('byraArea.groups.map((group) => group.items.map(railRow))')
     // A gated or coming page is inert on the rail by the test that greys it in a sidebar.
     expect(nav).toContain('href: rowOpens(item) ? item.href : null,')
+  })
+
+  it('shows no row for Automationer while every automation is still coming, and keeps its page', () => {
+    const shown = gateAreas(NAV_V3_AREAS, (item) => !item.hidden).find((area) => area.id === 'byra')!
+    expect(areaItems(shown).map((item) => item.href)).toEqual(['/byra', '/clients', '/byra/activity', '/byra/access', '/byra/tasks', '/byra/kpi'])
+    // The gate every menu asks (the rail, the phone, the palette, the assistant's map) drops a hidden row.
+    expect(read('src/lib/navigation/nav-gates.ts')).toContain('if (item.hidden) return false')
+    expect(read('src/app/(dashboard)/byra/automations/page.tsx')).toContain("t('automations_title')")
   })
 
   it('lights the page the address belongs to', () => {

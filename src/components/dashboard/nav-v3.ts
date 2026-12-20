@@ -522,7 +522,8 @@ export const NAV_V3_AREAS: NavV3Area[] = [
           { href: '/byra/activity', module: 'byra', labelKey: 'byra_activity', icon: QueueListIcon },
           { href: '/byra/access', module: 'byra', labelKey: 'byra_access', icon: ShieldCheckIcon, byraManagersOnly: true },
           { href: '/byra/tasks', module: 'byra', labelKey: 'tasks', icon: ClipboardDocumentCheckIcon },
-          { href: '/byra/automations', module: 'byra', labelKey: 'automations', icon: BoltIcon },
+          // No menu shows it until the first automation works; the page keeps its address.
+          { href: '/byra/automations', module: 'byra', labelKey: 'automations', icon: BoltIcon, hidden: true },
           { href: '/byra/kpi', module: 'byra', labelKey: 'kpi', icon: ArrowTrendingUpIcon },
         ],
       },
