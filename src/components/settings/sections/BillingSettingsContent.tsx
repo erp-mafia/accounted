@@ -273,7 +273,7 @@ function BillingCoreContent({ reason }: { reason: UpgradeReason | null }) {
       .then((body: { data?: { enabled?: unknown; pilot?: unknown } } | null) => {
         if (active) setCollectionsOffered(body?.data?.enabled === true && body.data.pilot === true)
       })
-      .catch(() => {})
+      .catch(() => {}) // no answer: collections is left off the paid list, as before the read lands
     return () => {
       active = false
     }

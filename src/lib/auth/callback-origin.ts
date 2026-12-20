@@ -22,6 +22,9 @@ export function resolveCallbackOrigin(requestOrigin: string): string {
       }
       return configuredUrl.origin
     } catch {
+      // A NEXT_PUBLIC_APP_URL that does not parse is treated as unset, as the
+      // docstring's self-hosted case: the provider still accepts only the
+      // redirect URIs registered with it, so this grants nothing.
       return requestOrigin
     }
   }

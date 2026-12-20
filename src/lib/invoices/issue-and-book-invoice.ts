@@ -24,8 +24,10 @@ import { invoiceRequiresPaymentAccount } from '@/lib/cash-accounts/invoice-payme
 import { issuable, type IssueRefusal } from '@/lib/invoices/issuable'
 import { invoiceLacksCustomer } from '@/lib/invoices/invoice-customer'
 import { uploadDocument } from '@/lib/core/documents/document-service'
+import { dbError } from '@/lib/errors/db-error'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { roundOre } from '@/lib/money'
+import { createServiceClient } from '@/lib/supabase/server'
 import type { Logger } from '@/lib/logger'
 import type {
   CompanySettings,
@@ -626,12 +628,22 @@ async function settleAtIssue(
 
 /**
  * Put an issued invoice back to draft when nothing is booked for it: the
- * compare-and-set only matches status 'sent' with no journal_entry_id, so it
- * can never strand a posted verifikat. Used when the verifikat was refused
+ * compare-and-set only matches status 'sent' with no journal_entry_id. Used when the verifikat was refused
  * (above) and when an email to an invoice that books nothing at issue
  * (kontantmetoden, deferred booking, a proforma) failed: nothing irreversible
  * happened, so the send can simply be retried. Returns whether the draft was
  * restored.
+ *
+ * A verifikat can be posted without being linked (its answer was lost, or a
+ * payment's cancellation failed), and a draft put back would then be booked a
+ * second time. So the books are asked first; one that stands, or books that
+ * cannot be read, leave the invoice issued.
+ *
+ * What refused the verifikat can refuse the way back too: a session whose
+ * active company was switched in another tab, or whose membership was taken
+ * away, no longer sees the invoice it just issued. It would stay issued with
+ * no verifikat, so the books are read on the service role, and the step this
+ * process took is undone there when the caller's own client matches no row.
  */
 export async function restoreUnbookedDraft(
   supabase: SupabaseClient,
@@ -639,6 +651,39 @@ export async function restoreUnbookedDraft(
   invoiceId: string,
   log: Logger,
   /** The issue pinned the printed default (printedDefaultPayee): the draft chooses no account again. */
+  options: { unpinPayee?: boolean } = {},
+): Promise<boolean> {
+  try {
+    const service = createServiceClient()
+    const { data: posted, error } = await service
+      .from('journal_entries')
+      .select('id')
+      .eq('company_id', companyId)
+      .eq('source_id', invoiceId)
+      .eq('status', 'posted')
+      // A storno names the sale it reversed, which then stands no more.
+      .neq('source_type', 'storno')
+      .limit(1)
+    if (error) throw dbError(error)
+    if (posted && posted.length > 0) {
+      log.error('an unlinked verifikat stands for the invoice: left issued', undefined, { invoiceId, journalEntryId: posted[0]!.id })
+      return false
+    }
+    if (await setBackToDraft(supabase, companyId, invoiceId, log, options)) return true
+    const restored = await setBackToDraft(service, companyId, invoiceId, log, options)
+    if (restored) log.warn('restored the draft of an unbooked invoice its own session no longer reached', { invoiceId })
+    return restored
+  } catch (err) {
+    log.error('could not tell whether the invoice is booked, or restore its draft: left issued', err as Error, { invoiceId })
+    return false
+  }
+}
+
+async function setBackToDraft(
+  supabase: SupabaseClient,
+  companyId: string,
+  invoiceId: string,
+  log: Logger,
   options: { unpinPayee?: boolean } = {},
 ): Promise<boolean> {
   const invoices = () => supabase.from('invoices')

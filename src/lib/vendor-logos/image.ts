@@ -195,6 +195,7 @@ export async function normaliseIcon(bytes: Buffer): Promise<NormalisedIcon | Nor
       .toBuffer()
     return { png, sha256: createHash('sha256').update(png).digest('hex'), width }
   } catch {
+    // The typed outcome for an image sharp cannot read.
     return 'undecodable'
   }
 }

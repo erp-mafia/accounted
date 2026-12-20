@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { AiTier } from '@/lib/ai/types'
 import { downloadDocumentObject } from '@/lib/core/documents/document-service'
+import { isObjectNotFound, storageErrorDetail } from '@/lib/core/documents/storage-key'
 import { getAiStatus } from '@/lib/ai'
 import { withAiMeter } from '@/lib/ai/meter'
 import { createLogger } from '@/lib/logger'
@@ -12,7 +13,7 @@ import { historyReaderTier, readLaneFor, readPlanFor, isActingType, isBooked, ty
 import { READ_GAVE_UP, READ_GIVE_UP_AFTER, READ_RETRY_WAIT_MINUTES, READER_UNAVAILABLE, ReaderUnavailableError, UNAVAILABLE_IN_A_ROW, readerForMime, type ReadOutcome } from './types'
 import { AI_CALL_LIMIT_MS, currentAiDeadline, isRunDeadlineCut } from '@/lib/ai/call-limit'
 import { aiCallLimitMs } from '@/lib/ai/config'
-import { classifyExtractionError } from '@/lib/documents/inbox-extraction/extraction-failure'
+import { classifyExtractionError, isInputRefusal } from '@/lib/documents/inbox-extraction/extraction-failure'
 
 const log = createLogger('documents/read')
 
@@ -36,7 +37,12 @@ export interface ReadableDocumentRow {
 export type StoreOutcome =
   | { status: 'read'; pages: number; reader: string; partial?: string }
   | { status: 'skipped'; reason: string }
-  | { status: 'error'; reason: string }
+  /**
+   * final: no later attempt of this reading can end otherwise. Storage holds
+   * no object at the key, or the provider refused the file (isInputRefusal).
+   * The job queue ends the read job at once instead of trying four more times.
+   */
+  | { status: 'error'; reason: string; final?: true }
 
 export const isReaderUnavailable = (out: StoreOutcome) => out.status === 'error' && out.reason.startsWith(READER_UNAVAILABLE)
 
@@ -74,16 +80,20 @@ export async function readAndStoreDocument(
     bytes = preview
     mime = 'image/jpeg'
   } else {
-    const { blob, error } = await downloadDocumentObject(supabase, doc.storage_path, doc.company_id)
+    const { blob, error, errors } = await downloadDocumentObject(supabase, doc.storage_path, doc.company_id)
     if (error || !blob) {
-      const reason = `download_failed: ${error?.message ?? 'no data'}`
+      // What storage answered, not only its message: a gateway timeout's message is Cloudflare's status text "<none>".
+      const reason = `download_failed: ${storageErrorDetail(error).slice(0, 300)}`
+      // Gone only when every key answered "not found": no later attempt finds the object. A 5xx, 429 or no answer
+      // is storage failing for a moment, and the job tries again.
+      const missing = !!errors?.length && errors.every(isObjectNotFound)
       // The stored file could not be fetched: a storage fault, or an archived document whose object is gone. It was
       // stamped without a word, so nobody knew the document had no text. Stamped still, so the backfill moves on,
       // and reported once: a retry of the same failure (the job's later attempts) only warns.
-      const fields = { doc: doc.id, company: doc.company_id, storagePath: doc.storage_path, reason }
+      const fields = { doc: doc.id, company: doc.company_id, storagePath: doc.storage_path, reason, missing }
       if (doc.read_error?.startsWith('download_failed')) log.warn('document file could not be downloaded, again', fields)
       else log.error('document file could not be downloaded, left without page text', fields)
-      return stamp(supabase, doc.id, { status: 'error', reason }, null)
+      return stamp(supabase, doc.id, { status: 'error', reason, ...(missing ? { final: true as const } : {}) }, null)
     }
     bytes = Buffer.from(await blob.arrayBuffer())
   }
@@ -117,8 +127,18 @@ export async function readAndStoreDocument(
       log.warn('reader unavailable, document left unread', { doc: doc.id, mime: doc.mime_type, reason, ...(unanswered ? { unanswered: unanswered.failures, counted: unanswered.counted } : {}) })
       return { status: 'error', reason: `${READER_UNAVAILABLE}: ${reason.slice(0, 300)}` }
     }
+    const readError = `read_failed: ${reason.slice(0, 300)}`
+    if (isInputRefusal(err)) {
+      // The provider refused this file (a 400 "Could not process image", a 413): the same file gets the same answer
+      // every time, so the job ends here. Reported once, as a give-up is; the document already stamped with the same
+      // refusal (a question reading it again) only warns.
+      const fields = { doc: doc.id, company: doc.company_id, mime: doc.mime_type, reason }
+      if (doc.read_error === readError) log.warn('document refused by the reader again', fields)
+      else log.error('document refused by the reader, left without page text', fields)
+      return stamp(supabase, doc.id, { status: 'error', reason: readError, final: true }, null)
+    }
     log.warn('read failed', { doc: doc.id, mime: doc.mime_type, reason })
-    return stamp(supabase, doc.id, { status: 'error', reason: `read_failed: ${reason.slice(0, 300)}` }, null)
+    return stamp(supabase, doc.id, { status: 'error', reason: readError }, null)
   }
   if (!outcome.ok) {
     // Stamped with the reason: the backfill's retry pass picks ai_* rows up

@@ -78,7 +78,7 @@ describe('commitPendingOperation: link_transaction_journal_entry', () => {
   it('returns 404 when transaction not found', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: { id: 'op-1' }, error: null }) // CAS claim
-    enqueue({ data: null, error: { message: 'not found' } }) // tx fetch
+    enqueue({ data: null, error: null }) // tx fetch: no row
     enqueue({ data: null, error: null }) // dispatcher's auto-reject update
 
     const op = makePendingOp({
@@ -91,6 +91,20 @@ describe('commitPendingOperation: link_transaction_journal_entry', () => {
     // result for the caller to inspect.
     expect(result.status).toBe('rejected')
     expect(result.http_status).toBe(404)
+  })
+
+  it('keeps the proposal pending when the transaction read fails, instead of rejecting it as not found', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'op-1' }, error: null }) // CAS claim
+    enqueue({ data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } }) // tx fetch
+    enqueue({ data: null, error: null }) // dispatcher: back to pending
+
+    const op = makePendingOp({
+      params: { transaction_id: TX_UUID, journal_entry_id: JE_UUID },
+    })
+    const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', op)
+
+    expect(result).toMatchObject({ status: 'failed', code: 'TRANSIENT_ERROR', operation_status: 'pending' })
   })
 
   it('returns 400 when transaction already linked to a LIVE (posted) entry', async () => {

@@ -3,7 +3,6 @@ import { withRouteContext } from '@/lib/api/with-route-context'
 import { validateBody } from '@/lib/api/validate'
 import { BulkBookWebshopOrdersSchema } from '@/lib/api/schemas'
 import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
-import { getErrorEntry } from '@/lib/errors/structured-errors'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { findFiscalPeriod } from '@/lib/bookkeeping/engine'
 import {
@@ -19,6 +18,11 @@ import {
 import { getBoxForAccount, type MomsBox } from '@/lib/vat/moms-box-mapping'
 import { isEuMemberCountry } from '@/lib/vat/eu-countries'
 import { bookOrderThroughEngine } from '@/lib/webshop-orders/book-order'
+import {
+  failureFromCode,
+  failureFromError,
+  type BulkOrderFailure,
+} from '@/lib/webshop-orders/bulk-failure'
 import { failedForCompanyContext } from '@/lib/company/company-context-refusal'
 import { ACTIVE_COMPANY_CHANGED } from '@/lib/company/active-company-changed'
 import type { WebshopOrder, WebshopStoreSettings } from '@/types'
@@ -29,13 +33,6 @@ import type { WebshopOrder, WebshopStoreSettings } from '@/types'
 // uncommitted draft (skeptic finding). Same budget as the other batch routes.
 export const maxDuration = 300
 
-interface BulkBookFailure {
-  code: string
-  message: string
-  message_en: string
-  details?: Record<string, unknown>
-}
-
 interface BulkBookOrderResult {
   order_id: string
   order_number: string | null
@@ -45,36 +42,7 @@ interface BulkBookOrderResult {
   voucher_number?: number | null
   /** Orderunderlag PDF archived on the verifikat (#1881); never fatal. */
   underlag_archived?: boolean
-  error?: BulkBookFailure
-}
-
-/** Failure envelope for a known structured-error code. */
-function failureFromCode(
-  code: string,
-  details?: Record<string, unknown>,
-): BulkBookFailure {
-  const entry = getErrorEntry(code)
-  return {
-    code,
-    message: entry?.message_sv ?? code,
-    message_en: entry?.message_en ?? code,
-    ...(details ? { details } : {}),
-  }
-}
-
-/** Failure envelope for a thrown (usually typed bookkeeping) error. */
-function failureFromError(err: unknown): BulkBookFailure {
-  const code =
-    (typeof err === 'object' &&
-      err !== null &&
-      typeof (err as { code?: unknown }).code === 'string' &&
-      (err as { code: string }).code) ||
-    'WEBSHOP_ORDER_BOOKING_FAILED'
-  return {
-    code,
-    message: getErrorMessage(err, { context: 'transaction' }),
-    message_en: getErrorMessage(err, { context: 'transaction', locale: 'en' }),
-  }
+  error?: BulkOrderFailure
 }
 
 /**
@@ -371,7 +339,7 @@ export const POST = withRouteContext(
           success: false,
           error:
             derived.code === null
-              ? failureFromError(derived.error)
+              ? failureFromError(derived.error, 'WEBSHOP_ORDER_BOOKING_FAILED')
               : failureFromCode(derived.code, derived.details),
         })
         continue
@@ -379,7 +347,14 @@ export const POST = withRouteContext(
       const { order: resolvedOrder, lines } = derived
 
       const entryDate = resolvedOrder.paid_date ?? resolvedOrder.order_date
-      const fiscalPeriodId = await findFiscalPeriod(supabase, companyId, entryDate)
+      // A failed period read fails this order, not the batch.
+      let fiscalPeriodId: string | null
+      try {
+        fiscalPeriodId = await findFiscalPeriod(supabase, companyId, entryDate)
+      } catch (error) {
+        results.push({ order_id: id, order_number: order.order_number, success: false, error: failureFromError(error, 'WEBSHOP_ORDER_BOOKING_FAILED') })
+        continue
+      }
       if (!fiscalPeriodId) {
         results.push({
           order_id: id,
@@ -438,7 +413,7 @@ export const POST = withRouteContext(
               ? failureFromCode('WEBSHOP_ORDER_ALREADY_BOOKED')
               : outcome.kind === 'not_bookable'
                 ? failureFromCode(outcome.failure.code, outcome.failure.details)
-                : failureFromError(outcome.error),
+                : failureFromError(outcome.error, 'WEBSHOP_ORDER_BOOKING_FAILED'),
         })
         continue
       }

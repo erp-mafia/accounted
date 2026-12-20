@@ -290,6 +290,12 @@ describe('prepareSalaryBankPayment', () => {
     ).toEqual({ ok: false, code: 'VALIDATION_ERROR', details: { field: 'execution_date', reason: 'in_the_past' } })
   })
 
+  it('makes no payment for a day further ahead than the bank takes', async () => {
+    expect(
+      await prepareSalaryBankPayment(ctx, { salaryRunId: RUN, cashAccountId: 'acct-1', executionDate: '2027-10-18', today: TODAY }),
+    ).toEqual({ ok: false, code: 'PAYMENT_DATE_TOO_FAR_AHEAD', details: { execution_date: '2027-10-18', latest_execution_date: '2027-10-15' } })
+  })
+
   it('is unavailable without a payments provider, and in the sandbox', async () => {
     resetPaymentInitiationProviders()
     expect(await prepareSalaryBankPayment(ctx, { salaryRunId: RUN, cashAccountId: 'acct-1', today: TODAY })).toMatchObject({

@@ -10,7 +10,8 @@ import {
 } from '@/lib/invoices/ensure-invoice-number'
 import { buildInvoiceWriteData } from '@/lib/invoices/build-invoice-write'
 import { resolveInvoicePayeeChoice } from '@/lib/invoices/invoice-payee'
-import { createCreditNoteDraft, creditNoteRefusal } from '@/lib/invoices/credit-invoice'
+import { createCreditNoteDraft, creditNoteRefusal, draftPartialCredit } from '@/lib/invoices/credit-invoice'
+import type { PartialCreditLine } from '@/lib/invoices/partial-credit'
 import { withRouteContext } from '@/lib/api/with-route-context'
 import { errorResponse, errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import type { Logger } from '@/lib/logger'
@@ -274,6 +275,7 @@ export const POST = withRouteContext(
         // flip status='cancelled' so the row (and any allocated number) is
         // retained for audit. Log loudly if the cancel itself fails so an
         // operator can clean up.
+        // read-error-ignored: the number only goes into the log lines below; the soft-cancel and the refusal do not depend on it
         const { data: latest } = await supabase
           .from('invoices')
           .select('invoice_number')
@@ -308,11 +310,21 @@ export const POST = withRouteContext(
       }
     }
 
-    const { data: completeInvoice } = await supabase
+    const { data: completeInvoice, error: refetchError } = await supabase
       .from('invoices')
       .select('*, customer:customers(*), items:invoice_items(*)')
       .eq('id', invoice.id)
       .single()
+
+    // The invoice is saved, but without the row read back invoice.created
+    // cannot be emitted (audit log, webhooks) and the editor gets no id: say
+    // so, so the person reloads instead of saving a second invoice.
+    if (refetchError || !completeInvoice) {
+      log.error('invoice saved but its re-read failed; invoice.created not emitted', refetchError as Error, {
+        invoiceId: invoice.id,
+      })
+      return errorResponseFromCode('INVOICE_SAVED_UNREAD', log, { requestId, details: { invoice_id: invoice.id } })
+    }
 
     // Emit event only for real, issued invoices. Unnumbered drafts (save_as_draft)
     // are not issued yet: the invoice.created event (which drives webhooks and the
@@ -340,10 +352,31 @@ async function createCreditNote(
   supabase: SupabaseClient,
   companyId: string,
   userId: string,
-  input: { credited_invoice_id: string; reason?: string },
+  input: { credited_invoice_id: string; reason?: string; lines?: PartialCreditLine[] },
   log: Logger,
   requestId: string,
 ) {
+  // Chosen rows and quantities: a partial credit (lib/invoices/partial-credit.ts),
+  // checked and written as a draft the way the v1 credit writes it; sending
+  // it or marking it sent issues it, as a full credit's draft.
+  if (input.lines) {
+    const partial = await draftPartialCredit({ supabase, companyId, userId, log }, input.credited_invoice_id, {
+      reason: input.reason,
+      lines: input.lines,
+    })
+    if (!partial.ok) {
+      if (partial.code === 'UNKNOWN_ERROR') {
+        return errorResponse(partial.error ?? new Error('Partial credit note draft failed'), log, { requestId })
+      }
+      return errorResponseFromCode(partial.code, log, {
+        requestId,
+        ...(partial.details ? { details: partial.details } : {}),
+        ...(partial.messageSv ? { messageSv: partial.messageSv, messageEn: partial.messageEn } : {}),
+      })
+    }
+    return NextResponse.json({ data: maskEmbeddedCustomer(partial.creditNote) })
+  }
+
   const { data: originalInvoice, error: originalError } = await supabase
     .from('invoices')
     .select('*, items:invoice_items(*), credit_notes:invoices!credited_invoice_id(id, status, creation_complete, total, deduction_total)')

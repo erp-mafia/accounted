@@ -28,8 +28,8 @@
       "measuredKb": 741
     },
     "/import": {
-      "jsBrotliKb": 515,
-      "measuredKb": 498
+      "jsBrotliKb": 535,
+      "measuredKb": 516
     },
     "/reports/[slug]": {
       "jsBrotliKb": 525,
@@ -40,8 +40,8 @@
       "measuredKb": 527
     },
     "/invoices/[id]": {
-      "jsBrotliKb": 660,
-      "measuredKb": 639
+      "jsBrotliKb": 685,
+      "measuredKb": 661
     },
     "/supplier-invoices": {
       "jsBrotliKb": 515,

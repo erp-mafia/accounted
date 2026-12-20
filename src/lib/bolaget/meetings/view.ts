@@ -152,6 +152,7 @@ function boardOn(roles: RolesView): Array<{ party_id: string; role: (typeof BOAR
 }
 
 async function signingSummary(ctx: OperationContext, requestId: string): Promise<MeetingDetail['signing']> {
+  // read-error-ignored: signers only lists who signs on the meeting page; nothing is decided or written from it
   const [request, signers] = await Promise.all([
     ctx.supabase.from('signing_requests').select('status, expires_at').eq('company_id', ctx.companyId).eq('id', requestId).maybeSingle(),
     ctx.supabase

@@ -97,6 +97,7 @@ export async function POST(request: Request) {
     try {
       form = await request.formData()
     } catch {
+      // A body that cannot be read as form data is the caller's error: answered as a 400.
       return NextResponse.json(
         { error: getErrorMessage('Invalid request body', { statusCode: 400 }) },
         { status: 400 }
@@ -112,6 +113,7 @@ export async function POST(request: Request) {
     try {
       body = await request.json()
     } catch {
+      // A body that cannot be read as JSON is the caller's error: answered as a 400.
       return NextResponse.json(
         { error: getErrorMessage('Invalid request body', { statusCode: 400 }) },
         { status: 400 }

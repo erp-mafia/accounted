@@ -1069,7 +1069,7 @@ function SIEImportWizard({
       setIssues(data.parsed.issues)
       setSieAccounts(data.parsed.accounts)
 
-      const accounts = await fetchAccounts(false).catch(() => null)
+      const accounts = await fetchAccounts(false).catch(() => null) // null: the chart could not be read; the error below says so
       if (!accounts) {
         const message = flowT('chart_load_failed')
         setErrorType('parse')
@@ -1364,7 +1364,7 @@ function SIEImportWizard({
       // New accounts exist now: refresh every cached chart (pickers app-wide)
       // and re-read the full chart for the VAT review below.
       await invalidateReferenceData('ref:accounts')
-      const accounts = await fetchAccounts(false).catch(() => null)
+      const accounts = await fetchAccounts(false).catch(() => null) // null: the chart could not be read; the toast below says so
       if (!accounts) {
         toast({ title: flowT('create_accounts_failed'), description: flowT('chart_load_failed'), variant: 'destructive' })
         return
@@ -1615,7 +1615,7 @@ function SIEImportWizard({
           onMappingChange={handleMappingChange} onVatTreatmentChange={handleVatTreatmentChange}
           onConfirmAllVatTreatments={handleConfirmAllVatTreatments}
           onSourceChartSelected={handleSourceChartSelected} sourceChart={sourceChart}
-          onContinue={confirmVatReview} onBack={goBack} />
+          vatRegistered={vatRegistered} onContinue={confirmVatReview} onBack={goBack} />
       )}
       {duplicateImportId && (step === 'mapping' || step === 'review') && (
         <SIEExistingYearChoice mode={existingYearMode} onModeChange={setExistingYearMode} appendOnly={appendOnly}

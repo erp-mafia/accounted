@@ -3,18 +3,22 @@
  * to document_classifications, which only the service role writes: its RLS
  * has a SELECT policy and nothing else (migration 20260914190000). Dokument's
  * "Ändra typ" route and the MCP door write it with a service-role client. The
- * app's approval handed the operation the approver's own session instead, so
+ * app's approval once handed the operation the approver's own session, so
  * the retiring UPDATE matched no row and the INSERT was refused: every
  * in-app approval of the tool failed with a 500 and closed the proposal.
  *
- * The approval now writes through the service role, and only after it has
- * checked that the approver keeps the books of the company (a viewer is
- * refused even when a door let the approval through). The document is still
- * looked up in the approver's company only.
+ * The operation writes the type through its own service-role client, and
+ * only after it has checked that the approver keeps the books of the company
+ * (a viewer is refused even when a door let the approval through). The
+ * document is still looked up in the approver's company only.
  *
  * The route, the dispatcher, the operation and the classification service run
- * for real; the two clients stand in for the database, the session one
- * refusing what RLS refuses.
+ * for real; three clients stand in for the database: the session (the door's
+ * read of the proposal), the client the approval commits through, pinned to
+ * the door's company (lib/pending-operations/approval-client.ts), and the
+ * operation's own service-role client. The pinned one refuses the
+ * classification writes, so a write that reaches the table can only have
+ * come through the operation's own client.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import {
@@ -29,8 +33,11 @@ import { eventBus } from '@/lib/events/bus'
 
 const DOC = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd'
 
-// The approver's session: RLS applies.
+// The approver's session: RLS applies. The door reads the proposal on it.
 const session = createTableMockSupabase()
+// The client the approval commits through: the claim, the role read, the
+// document read, the status writes.
+const pinned = createTableMockSupabase()
 // The service role: no RLS, so the company filter is the only fence.
 const writes: { table: string; method: string; row: unknown }[] = []
 let service = createRowsMockSupabase({})
@@ -52,6 +59,9 @@ vi.mock('@/lib/auth/require-write', async (importOriginal) => ({
 }))
 vi.mock('@/lib/pending-operations/record-app-approval', () => ({
   recordAppApproval: vi.fn(async () => undefined),
+}))
+vi.mock('@/lib/pending-operations/approval-client', () => ({
+  pinnedApprovalClient: () => pinned.supabase,
 }))
 
 import { POST } from '../route'
@@ -97,12 +107,14 @@ function sessionAs(role: string) {
   session.reset()
   session.supabase.auth.getUser.mockResolvedValue({ data: { user: { id: 'user-1', email: 'test@test.se' } } })
   session.setTable('pending_operations', pendingOperations)
-  session.setTable('company_members', (chain) => {
+  pinned.reset()
+  pinned.setTable('pending_operations', pendingOperations)
+  pinned.setTable('company_members', (chain) => {
     const asked = Object.fromEntries(chain.filter(({ method }) => method === 'eq').map(({ args }) => args))
     return asked.company_id === 'company-1' && asked.user_id === 'user-1' ? { data: { role } } : { data: null }
   })
-  session.setTable('document_attachments', { data: { id: DOC, company_id: 'company-1', doc_type: 'supplier_invoice', user_id: 'user-1', file_name: 'faktura-1042.pdf', page_count: 1, admission_state: 'admitted' } })
-  session.setTable('document_classifications', rlsRefusesClassificationWrites)
+  pinned.setTable('document_attachments', { data: { id: DOC, company_id: 'company-1', doc_type: 'supplier_invoice', user_id: 'user-1', file_name: 'faktura-1042.pdf', page_count: 1, admission_state: 'admitted' } })
+  pinned.setTable('document_classifications', rlsRefusesClassificationWrites)
 }
 
 function serviceHolding(documentCompanyId: string) {
@@ -153,9 +165,9 @@ describe('POST /api/pending-operations/:id/commit: set_document_type', () => {
       decided_by_user_id: 'user-1',
       is_current: true,
     })
-    // Nothing went through the session the table refuses.
-    expect(session.findCalls('document_classifications', 'insert')).toHaveLength(0)
-    expect(session.payloads('pending_operations', 'update').at(-1)).toMatchObject({ status: 'committed' })
+    // Nothing went through the client the table refuses.
+    expect(pinned.findCalls('document_classifications', 'insert')).toHaveLength(0)
+    expect(pinned.payloads('pending_operations', 'update').at(-1)).toMatchObject({ status: 'committed' })
   })
 
   it('refuses a viewer with 403 and writes nothing, even when the door let the approval through', async () => {
@@ -170,12 +182,12 @@ describe('POST /api/pending-operations/:id/commit: set_document_type', () => {
     expect(service.supabase.from).not.toHaveBeenCalled()
     expect(service.supabase.rpc).not.toHaveBeenCalled()
     // An authorization refusal keeps the proposal for someone who may approve it.
-    expect(session.payloads('pending_operations', 'update').at(-1)).toEqual({ status: 'pending' })
+    expect(pinned.payloads('pending_operations', 'update').at(-1)).toEqual({ status: 'pending' })
   })
 
   it('refuses an approver with no membership in the company, writing nothing', async () => {
     sessionAs('member')
-    session.setTable('company_members', { data: null })
+    pinned.setTable('company_members', { data: null })
     serviceHolding('company-1')
 
     const { status } = await approve()

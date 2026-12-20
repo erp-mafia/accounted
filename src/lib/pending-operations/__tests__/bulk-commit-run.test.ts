@@ -153,6 +153,20 @@ describe('runBulkCommit', () => {
     expect(results.map((r) => r.status)).toEqual(['not_started', 'not_started', 'not_started'])
   })
 
+  it("keeps the route's reason when it starts nothing: the person may no longer approve here", async () => {
+    const error = 'Du har inte behörighet att göra det här i företaget.'
+    const send = vi.fn(async (chunk: string[]): Promise<BulkCommitSendResult> => ({
+      ok: true,
+      results: chunk.map((id) => ({ id, status: 'not_started' as const, error })),
+    }))
+
+    const results = await runBulkCommit({ ids: ids(51), send, readStatuses: noLookup })
+
+    expect(send).toHaveBeenCalledTimes(1)
+    expect(results[0]).toEqual({ id: 'op-1', status: 'not_started', error })
+    expect(results[50]).toEqual({ id: 'op-51', status: 'not_started' })
+  })
+
   it('sends an id the answer left out again, with the held ones', async () => {
     const send = vi
       .fn<(chunk: string[]) => Promise<BulkCommitSendResult>>()

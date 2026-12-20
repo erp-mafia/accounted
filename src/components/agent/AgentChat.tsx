@@ -446,6 +446,7 @@ export default function AgentChat({
           try {
             parsed = JSON.parse(line)
           } catch {
+            // a malformed line (a proxy split it): skipped, the next well-formed line is read
             continue
           }
           // First user-visible event lazily mounts the bubble. `conversation`
@@ -555,6 +556,7 @@ export default function AgentChat({
             // all we need.
             return res.ok || res.status === 409
           } catch {
+            // false: counted as not withdrawn, and the check below says so
             return false
           }
         }),

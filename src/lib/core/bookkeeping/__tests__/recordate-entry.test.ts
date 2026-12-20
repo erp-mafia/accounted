@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { eventBus } from '@/lib/events/bus'
 import { makeJournalEntry, makeJournalEntryLine } from '@/tests/helpers'
 import {
+  BookkeepingDatabaseError,
   CannotCorrectNonPostedError,
   K3TransitionCorrectionOwnFlowError,
   NoOpenPeriodForDateError,
@@ -105,6 +106,16 @@ describe('recordateEntry', () => {
     ).rejects.toMatchObject({ code: 'MEANINGLESS_CORRECTION', reason: 'no_date_change' })
     // Classification is never reached for a no-op move.
     expect(mockResolve).not.toHaveBeenCalled()
+  })
+
+  it('answers a failed read of the original as a database error, not "no such verifikat", and writes nothing', async () => {
+    results = [{ data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } }]
+    const supabase = makeClient()
+    await expect(
+      recordateEntry(supabase as never, 'company-1', 'user-1', 'orig-1', '2025-07-03')
+    ).rejects.toBeInstanceOf(BookkeepingDatabaseError)
+    expect(inserts).toEqual([])
+    expect(supabase.rpc).not.toHaveBeenCalled()
   })
 
   it('rejects a non-posted entry', async () => {

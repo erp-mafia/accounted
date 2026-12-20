@@ -4,10 +4,19 @@ import { createMockRequest, createMockRouteParams, createQueuedMockSupabase, par
 const { supabase: mockSupabase, reset } = createQueuedMockSupabase()
 vi.mock('@/lib/supabase/server', () => ({ createClient: () => Promise.resolve(mockSupabase) }))
 
-const mocks = vi.hoisted(() => ({ read: vi.fn(), book: vi.fn() }))
+const mocks = vi.hoisted(() => ({
+  read: vi.fn(),
+  book: vi.fn(),
+  referencedNumber: vi.fn(async (..._args: unknown[]): Promise<string | null> => null),
+}))
 vi.mock('@/lib/invoices/supplier-credit-setoff/book', () => ({
+  OFFERED_INVOICES_MAX: 3,
   readCreditSetoff: (...args: unknown[]) => mocks.read(...args),
   bookCreditSetoff: (...args: unknown[]) => mocks.book(...args),
+}))
+vi.mock('@/lib/supplier-invoices/credit-reference', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/supplier-invoices/credit-reference')>()),
+  readCreditReferencedNumber: (...args: unknown[]) => mocks.referencedNumber(...args),
 }))
 
 vi.mock('@/lib/company/context', () => ({
@@ -42,7 +51,50 @@ describe('GET /api/supplier-invoices/[id]/setoff', () => {
     mocks.read.mockResolvedValue({ ok: true, data: { credit: { supplier_invoice_id: CREDIT }, invoices: [] } })
     const { status, body } = await parseJsonResponse<{ data: unknown }>(await GET(createMockRequest(url), params()))
     expect(status).toBe(200)
-    expect(body.data).toEqual({ credit: { supplier_invoice_id: CREDIT }, invoices: [] })
+    expect(body.data).toEqual({ credit: { supplier_invoice_id: CREDIT }, invoices: [], referenced_invoice_id: null })
+  })
+
+  it('names the invoice the credit note refers to, among those it can be set off against', async () => {
+    mocks.read.mockResolvedValue({
+      ok: true,
+      data: {
+        credit: { supplier_invoice_id: CREDIT },
+        invoices: [
+          { supplier_invoice_id: 'inv-old', number: 'F-090' },
+          { supplier_invoice_id: INVOICE, number: 'F-100' },
+        ],
+      },
+    })
+    mocks.referencedNumber.mockResolvedValueOnce('f-100')
+    const { status, body } = await parseJsonResponse<{ data: { referenced_invoice_id: string | null } }>(await GET(createMockRequest(url), params()))
+    expect(status).toBe(200)
+    expect(body.data.referenced_invoice_id).toBe(INVOICE)
+    expect(mocks.referencedNumber).toHaveBeenCalledWith(expect.anything(), 'company-1', CREDIT)
+  })
+
+  it('names none when the offered list is full: an invoice past it may carry the same number', async () => {
+    mocks.read.mockResolvedValue({
+      ok: true,
+      data: {
+        credit: { supplier_invoice_id: CREDIT },
+        invoices: [
+          { supplier_invoice_id: 'inv-1', number: 'F-090' },
+          { supplier_invoice_id: 'inv-2', number: 'F-095' },
+          { supplier_invoice_id: INVOICE, number: 'F-100' },
+        ],
+      },
+    })
+    mocks.referencedNumber.mockResolvedValue('F-100')
+    const { status, body } = await parseJsonResponse<{ data: { referenced_invoice_id: string | null } }>(await GET(createMockRequest(url), params()))
+    expect(status).toBe(200)
+    expect(body.data.referenced_invoice_id).toBeNull()
+    expect(mocks.referencedNumber).not.toHaveBeenCalled()
+  })
+
+  it('answers a failure, not "refers to nothing", when the reading cannot be read', async () => {
+    mocks.read.mockResolvedValue({ ok: true, data: { credit: { supplier_invoice_id: CREDIT }, invoices: [] } })
+    mocks.referencedNumber.mockRejectedValueOnce(new Error('down'))
+    expect((await GET(createMockRequest(url), params())).status).toBe(500)
   })
 
   it('answers 404 for an id that is none and for an invoice that does not exist', async () => {

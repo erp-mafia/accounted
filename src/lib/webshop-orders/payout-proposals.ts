@@ -3,6 +3,7 @@ import { isCashLedger } from '@/lib/bookkeeping/bank-leg'
 import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
 import { accountProposal, clearingReasonSv, type BookingProposal, type WebshopPayoutEvidence } from '@/lib/bookkeeping/proposal'
 import { addDaysIso, daysBetweenIso, todayIsoStockholm } from '@/lib/dates/iso'
+import { dbError } from '@/lib/errors/db-error'
 import { createLogger } from '@/lib/logger'
 import { equalOre } from '@/lib/money'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
@@ -190,10 +191,15 @@ async function loadStores(
 /** The clearing account the payout's orders were booked against; null when it is a cash ledger (the row's own side). */
 function clearingAccountOf(payout: PayoutRow, settings: ClearingSettings): string | null {
   const store = settings.stores.get(`${payout.platform}:${payout.store_scope}`) ?? null
-  const { account, invoiceMode, mapped } = resolvePaymentAccount({ payment_method: PAYMENT_METHOD[payout.platform] }, store)
+  const { account, invoiceMode, notBookedHere, mapped } = resolvePaymentAccount(
+    { payment_method: PAYMENT_METHOD[payout.platform] },
+    store,
+  )
   // Orders the store invoices book on the customer's receivable, never on a
-  // clearing account: the payout has nothing there to clear.
-  if (invoiceMode) return null
+  // clearing account: the payout has nothing there to clear. Nor has one
+  // whose orders are booked some other way (Bokförs inte här), on an account
+  // the store does not name.
+  if (invoiceMode || notBookedHere) return null
   // A store that maps the method books its orders there, so its payouts clear
   // that account; without a mapping the connection's choice says where the
   // sales wait.
@@ -202,7 +208,10 @@ function clearingAccountOf(payout: PayoutRow, settings: ClearingSettings): strin
 }
 
 async function vatRegisteredOf(supabase: SupabaseClient, companyId: string): Promise<boolean> {
-  const { data } = await supabase.from('company_settings').select('vat_registered').eq('company_id', companyId).maybeSingle()
+  const { data, error } = await supabase.from('company_settings').select('vat_registered').eq('company_id', companyId).maybeSingle()
+  // A failed read is not a missing value: it would plan VAT on the fees for a
+  // company outside the VAT register.
+  if (error) throw dbError(error, 'company VAT registration read failed')
   // A missing value counts as registered, as for the collections settlement.
   return (data as { vat_registered?: boolean | null } | null)?.vat_registered !== false
 }
@@ -434,6 +443,7 @@ async function settle(
     }
     const payout = normalize(data[0] as PayoutRow)
     const { buildPayoutUnderlagModel, renderWebshopPayoutUnderlagPdf } = await import('./payout-underlag')
+    // read-error-ignored: the company name and org number only head the specification, which is valid without them (as the order underlag's header)
     const { data: company } = await supabase
       .from('company_settings')
       .select('company_name, org_number')

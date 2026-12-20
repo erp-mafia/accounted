@@ -19,7 +19,7 @@
  * FX: `paymentAmountInInvoiceCurrency` MUST already be in the invoice's currency.
  * The caller owns any conversion, keeping this helper FX-agnostic.
  */
-import { roundOre, ORE_TOLERANCE, ORE_ROUNDING_SETTLEMENT_MAX } from '@/lib/money'
+import { multiplyDivideOre, roundOre, ORE_TOLERANCE, ORE_ROUNDING_SETTLEMENT_MAX } from '@/lib/money'
 import { RESIDUAL_MAX_AMOUNT } from '@/lib/reconciliation/residual'
 import { cashPartialBlockReason, supplierRowsRefusal } from '@/lib/bookkeeping/booking-mode'
 import { isKronorCurrency, sekOfForeign } from '@/lib/bookkeeping/currency-utils'
@@ -101,7 +101,7 @@ export function splitSupplierBankFee(args: {
 
   const feeSek =
     args.bankSek != null
-      ? roundOre((args.bankSek * excess) / args.paymentAmount)
+      ? multiplyDivideOre(args.bankSek, excess, args.paymentAmount)
       : args.invoiceRate != null && args.invoiceRate > 0
         ? sekOfForeign(excess, args.invoiceRate)
         : null

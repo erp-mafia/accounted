@@ -24,6 +24,8 @@ export interface LedgerEntry {
   /** All lines: [account, debit, credit]. */
   lines: Array<[string, number, number]>
   description?: string
+  /** 'manual' unless it says otherwise. */
+  source?: string
 }
 
 /** What get_entries_with_account_lines answers: the verifikat, posted. */
@@ -35,7 +37,7 @@ export function ledgerAnswer(entries: LedgerEntry[]): Answer {
     entry_date: entry.date,
     description: entry.description ?? `Verifikat ${entry.voucher}`,
     status: 'posted',
-    source_type: 'manual',
+    source_type: entry.source ?? 'manual',
     source_id: null,
     reverses_id: null,
     correction_of_id: null,

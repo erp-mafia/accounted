@@ -70,6 +70,7 @@ import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import type { z } from 'zod'
 import type { StrikeLinesSchema } from '@/lib/api/schemas'
 import { toError } from '@/lib/errors/to-error'
+import { dbError } from '@/lib/errors/db-error'
 import { voucherDatedAheadWarning } from '@/lib/bookkeeping/voucher-dated-ahead'
 import type { VoucherWarning } from '@/lib/bookkeeping/voucher-plausibility'
 
@@ -605,7 +606,7 @@ async function previewLineRattelse(
     if (open.period.opening_balance_entry_id !== entry.id) {
       return refused('Verifikationen är inte periodens aktuella ingående balans.')
     }
-    const { data: yearEnd } = await supabase
+    const { data: yearEnd, error: yearEndError } = await supabase
       .from('journal_entries')
       .select('id')
       .eq('company_id', companyId)
@@ -613,6 +614,10 @@ async function previewLineRattelse(
       .eq('source_type', 'year_end')
       .eq('status', 'posted')
       .limit(1)
+    if (yearEndError) {
+      ctx.log.error('failed to read the year-end entry for rättelse preview', new Error(yearEndError.message), { entryId })
+      return { ok: false, code: 'JOURNAL_RATTELSE_FAILED' }
+    }
     if ((yearEnd ?? []).length > 0) {
       return refused('Perioden har ett bokslut. Återför bokslutet innan ingående balanser kan rättas.')
     }
@@ -646,12 +651,16 @@ async function previewLineRattelse(
     return refused(FOREIGN_STRIKE_NEEDS_CURRENCY)
   }
   if (strikeIds.length > 0) {
-    const { data: linkedDocs } = await supabase
+    const { data: linkedDocs, error: linkedDocsError } = await supabase
       .from('document_attachments')
       .select('id')
       .eq('company_id', companyId)
       .in('journal_entry_line_id', strikeIds)
       .limit(1)
+    if (linkedDocsError) {
+      ctx.log.error('failed to read linked underlag for rättelse preview', new Error(linkedDocsError.message), { entryId })
+      return { ok: false, code: 'JOURNAL_RATTELSE_FAILED' }
+    }
     if ((linkedDocs ?? []).length > 0) {
       return refused(`En rad som ska strykas har ett kopplat underlag: ${STORNO_HINT}`)
     }
@@ -750,6 +759,10 @@ async function previewLineRattelse(
   const changedAccounts = [...netDelta.entries()].filter(([, d]) => Math.abs(roundOre(d)) >= 0.005).map(([acc]) => acc)
 
   const anchors = await loadAnchors(supabase, companyId, entry.id)
+  if (!anchors) {
+    ctx.log.error('failed to read reconciliation anchors for rättelse preview', new Error('anchor read failed'), { entryId })
+    return { ok: false, code: 'JOURNAL_RATTELSE_FAILED' }
+  }
   for (const acc of changedAccounts) {
     if ((anchors.customerPayment && acc.startsWith('15')) || (anchors.supplierPayment && acc.startsWith('24'))) {
       return refused(
@@ -874,17 +887,20 @@ async function loadAnchors(
   supabase: SupabaseClient,
   companyId: string,
   entryId: string,
-): Promise<{ bank: boolean; customerPayment: boolean; supplierPayment: boolean; cashLedgerAccounts: string[] }> {
+): Promise<{ bank: boolean; customerPayment: boolean; supplierPayment: boolean; cashLedgerAccounts: string[] } | null> {
   const [tx, links, invoicePayments, supplierPayments] = await Promise.all([
     supabase.from('transactions').select('id').eq('company_id', companyId).eq('journal_entry_id', entryId).limit(1),
     supabase.from('transaction_voucher_links').select('id').eq('company_id', companyId).eq('journal_entry_id', entryId).limit(1),
     supabase.from('invoice_payments').select('id').eq('journal_entry_id', entryId).limit(1),
     supabase.from('supplier_invoice_payments').select('id').eq('journal_entry_id', entryId).limit(1),
   ])
+  // A failed read is not "no anchor": null, and the preview refuses.
+  if (tx.error || links.error || invoicePayments.error || supplierPayments.error) return null
   const bank = (tx.data ?? []).length > 0 || (links.data ?? []).length > 0
   let cashLedgerAccounts: string[] = []
   if (bank) {
-    const { data } = await supabase.from('cash_accounts').select('ledger_account').eq('company_id', companyId)
+    const { data, error } = await supabase.from('cash_accounts').select('ledger_account').eq('company_id', companyId)
+    if (error) return null
     cashLedgerAccounts = (data ?? []).map((r) => r.ledger_account as string).filter(Boolean)
   }
   return {
@@ -979,10 +995,12 @@ async function previewRedate(
     .eq('id', entryId)
     .eq('company_id', companyId)
     .maybeSingle()
-  if (error || !data) {
-    if (error) ctx.log.error('failed to load journal entry for redate preview', new Error(error.message), { entryId })
-    return bookkeepingFailure(new JournalEntryNotFoundError())
+  if (error && error.code !== '22P02') {
+    ctx.log.error('failed to load journal entry for redate preview', new Error(error.message), { entryId })
+    // Not bookkeepingFailure: dbError carries the SQLSTATE as its code.
+    return { ok: false, code: 'BOOKKEEPING_DATABASE_ERROR', error: dbError(error, 'Failed to load the journal entry for the redate preview') }
   }
+  if (!data) return bookkeepingFailure(new JournalEntryNotFoundError())
   const original = await withAllLines(
     supabase,
     data as PostedEntryRow & {

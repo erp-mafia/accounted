@@ -68,6 +68,7 @@ import {
   type SigningStep,
 } from '@/lib/payments/initiation/provider'
 import { bankPaymentsAllowanceRefusal } from '@/lib/payments/allowance'
+import { ordersTooFarAhead } from '@/lib/payments/bank-days'
 import { resolveDomesticBankAccount } from '@/lib/payments/bank-account'
 import { openPaymentsDoor } from './switched-on'
 import { crossBorderPaymentsAdmitted } from './pilot'
@@ -538,8 +539,11 @@ async function beginCreate(writer: SupabaseClient, ctx: OperationContext, batchI
       .is('outcome_unknown_at', null)
       .is('create_started_at', null)
       .select('id')
+    if (error) ctx.log.warn('payment order create marker could not be written', { orderId: order.id, batchId, error: error.message })
     return !error && (data ?? []).length === 1
-  } catch {
+  } catch (err) {
+    // Nothing is sent for the order (see above), so a failed marker stops the create.
+    ctx.log.warn('payment order create marker could not be written', { orderId: order.id, batchId, error: err instanceof Error ? err.message : String(err) })
     return false
   }
 }
@@ -574,6 +578,7 @@ async function storeProviderPayment(writer: SupabaseClient, ctx: OperationContex
       // read back below
     }
     try {
+      // read-error-ignored: a failed read-back counts as not stored, like a missing id: the store is tried again, then false
       const { data } = await writer.from('payment_orders').select('provider_payment_id').eq('id', order.id).eq('company_id', ctx.companyId).maybeSingle()
       if ((data as { provider_payment_id: string | null } | null)?.provider_payment_id === created.providerPaymentId) return true
     } catch {
@@ -1114,6 +1119,12 @@ export async function startPaymentSigning(
     const payees = await loadAbroadPayees(ctx.supabase, ctx.companyId, previewOrders)
     if (!payees.ok) return payees.outcome
   }
+  // A day further ahead than the bank takes is refused while the order is
+  // still only approved: the bank would refuse its create, which fails it for
+  // good. Nothing moves the day; the order can be signed once it is near enough.
+  const today = input.today ?? todayIsoStockholm()
+  const tooFarAhead = ordersTooFarAhead(previewOrders, today)
+  if (tooFarAhead) return tooFarAhead
   // The month's cap on bank payments, before anything moves or reaches the
   // bank (lib/payments/allowance.ts). Read outside the claim: two signings
   // started at the same moment can pass it by a few payments, accepted.
@@ -1127,7 +1138,7 @@ export async function startPaymentSigning(
     ? await buildPartyContext(ctx, previewOrders[0]!, input.signer, { requireSigner: true })
     : null
   if (settled && !settled.ok) return settled.outcome
-  const reattested = await reattestWithBankDay(ctx, previewOrders, input.today ?? todayIsoStockholm())
+  const reattested = await reattestWithBankDay(ctx, previewOrders, today)
   if (!reattested.ok) return reattested
 
   const built = settled ?? (await buildPartyContext(ctx, previewOrders[0]!, input.signer, { requireSigner: true }))
@@ -1226,7 +1237,7 @@ async function withSigningAsItStands(ctx: OperationContext, batchId: string, ref
 
 /**
  * A number the person typed is remembered once the bank accepted a signing
- * start with it, so the next payment asks for nothing. Best effort: a failed
+ * start with it, so their next payment in this company asks for nothing. Best effort: a failed
  * write costs one more typing, never the signing. Never on the payment
  * signing link (lookupOnFile false): the number is the firmatecknare's, and
  * the context's user is the sender.
@@ -1236,7 +1247,7 @@ async function rememberTypedSigner(ctx: OperationContext, signer: SignerInput): 
   const typed = normalizeSignerPersonalNumber(signer.personalNumber)
   if (!typed) return
   try {
-    await rememberSignerPersonalNumber(ctx.userId, typed)
+    await rememberSignerPersonalNumber(ctx.userId, ctx.companyId, typed)
   } catch (error) {
     ctx.log.warn('could not remember the signer', { error: error instanceof Error ? error.message : String(error) })
   }

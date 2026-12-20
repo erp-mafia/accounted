@@ -487,13 +487,19 @@ export function useSupplierInvoiceSubmit({
         description: t('invoice_registered_and_matched_description', { number: answer.arrival_number }),
       })
     } else {
+      // An EF registration is attested at once (handleDirectSubmit); a paid one has nothing left to attest.
+      // An attest that did not land is said in the same toast (one toast shows at a time).
+      const attested = isEF
+        ? (await fetch(`/api/supplier-invoices/${answer.supplier_invoice_id}/approve`, { method: 'POST' }).catch(() => null))?.ok === true // null: not attested, said below
+        : true
       toast({
         title: t('invoice_registered_match_failed_title'),
-        description: getErrorMessage({ error: answer.settlement_error }, { context: 'supplier_invoice' }),
+        description: [
+          getErrorMessage({ error: answer.settlement_error }, { context: 'supplier_invoice' }),
+          attested ? null : t('auto_approve_failed_description'),
+        ].filter(Boolean).join(' '),
         variant: 'destructive',
       })
-      // An EF registration is attested at once (handleDirectSubmit); a paid one has nothing left to attest.
-      if (isEF) await fetch(`/api/supplier-invoices/${answer.supplier_invoice_id}/approve`, { method: 'POST' }).catch(() => undefined)
     }
     finishCreate(answer.supplier_invoice_id)
     setIsSubmitting(false)

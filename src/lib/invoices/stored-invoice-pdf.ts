@@ -46,7 +46,7 @@ export type StoredInvoicePdfRefusal =
 export type StoredInvoicePdfResult =
   | { ok: true; buffer: Buffer; filename: string; invoice: Invoice }
   | { ok: false; code: StoredInvoicePdfRefusal; details?: Record<string, unknown> }
-  /** The invoice read itself failed: the caller maps the database error. */
+  /** The invoice or company settings read failed: the caller maps the database error. */
   | { ok: false; code: 'DB_ERROR'; error: unknown }
 
 export async function renderStoredInvoicePdf(
@@ -87,7 +87,8 @@ export async function renderStoredInvoicePdf(
     .eq('company_id', companyId)
     .maybeSingle()
 
-  if (companyErr || !company) {
+  if (companyErr) return { ok: false, code: 'DB_ERROR', error: companyErr }
+  if (!company) {
     log.warn('invoice pdf: company settings missing', { invoiceId, companyId })
     return { ok: false, code: 'INVOICE_SEND_COMPANY_SETTINGS_MISSING' }
   }
@@ -101,14 +102,16 @@ export async function renderStoredInvoicePdf(
   // Credit-note back-reference per ML 17 kap 22-23§. Best-effort: if the
   // original invoice was somehow deleted, the PDF template tolerates an
   // undefined value (the back-reference field is omitted from the layout).
+  // A read that fails is no such case: the PDF is not made without it.
   let originalInvoiceNumber: string | undefined
   if (typed.credited_invoice_id) {
-    const { data: orig } = await supabase
+    const { data: orig, error: origErr } = await supabase
       .from('invoices')
       .select('invoice_number')
       .eq('id', typed.credited_invoice_id)
       .eq('company_id', companyId)
       .maybeSingle()
+    if (origErr) return { ok: false, code: 'DB_ERROR', error: origErr }
     if (orig) {
       originalInvoiceNumber = (orig as { invoice_number?: string }).invoice_number ?? undefined
     }

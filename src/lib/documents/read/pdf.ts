@@ -108,7 +108,7 @@ export async function readPdfTextLayer(bytes: Buffer): Promise<PdfReadResult> {
     return { pages, pagesNeedingVision, pagesWithImages, pageCount: doc.numPages }
   } finally {
     // Frees the parsed document; the worker-less serverless build keeps everything in this process.
-    await doc.loadingTask.destroy().catch(() => {})
+    await doc.loadingTask.destroy().catch(() => {}) // cleanup only: the pages are already read or the read already failed
   }
 }
 

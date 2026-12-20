@@ -59,6 +59,7 @@ function order(id: string, overrides: Partial<OssOrder> = {}): OssOrder {
     manually_booked_at: null,
     invoice_id: null,
     legacy_transaction_id: null,
+    hidden_at: null,
     is_paid: true,
     paid_date: '2026-08-15',
     order_date: '2026-08-15',
@@ -623,6 +624,19 @@ describe('classifyOssBookings + finalizeOssUnderlag', () => {
     expect(result.nil_return).toBe(false)
   })
 
+  it('names a hidden order on its own, without the advice to book it', () => {
+    const result = underlag(input({
+      quarterOrders: [order('u1'), order('h1', { hidden_at: '2026-08-20T08:00:00Z' })],
+    }))
+    expect(result.warnings.map((w) => [w.code, w.order_numbers])).toEqual([
+      ['unbooked_orders', ['#u1']],
+      ['hidden_orders', ['#h1']],
+    ])
+    expect(result.warnings[1].message_sv).not.toContain('Bokför')
+    // The sale may still have to be declared: not a quarter without sales.
+    expect(underlag(input({ quarterOrders: [order('h1', { hidden_at: '2026-08-20T08:00:00Z' })] })).nil_return).toBe(false)
+  })
+
   it('warns about an order a storno released in the quarter, and counts one whose verifikat is reversed only later', () => {
     // r1: e1 and its storno s1 in the quarter cancel; the order waits to be
     // booked again. r2: e2 is reversed after the quarter, which held it.
@@ -765,6 +779,20 @@ describe('verifikat placed by the country their accounts name', () => {
     ])
     expect(result.totals.vat_sek).toBe(508.01)
     expect(result.ledger_vat_sek).toBe(508.01)
+  })
+
+  it('shares a VAT line on the decimal proportions, a refund mirroring the sale', () => {
+    // 75.05 x 2 251.50 / 7 505.00 is exactly 22.515: 22.52 to 19 %, and 7 % takes what is left, 52.53.
+    const sale = underlag(byAccount({ entries: [voucher('e1', [['3149', 118.5], ['3151', 750.5], ['2671', 75.05]])] }))
+    expect(sale.rows.map((row) => [row.country, row.vat_rate, row.net_sek, row.vat_sek, row.rate_mismatch])).toEqual([
+      ['DE', 7, 750.5, 52.53, false],
+      ['DE', 19, 118.5, 22.52, false],
+    ])
+    const refund = underlag(byAccount({ entries: [voucher('e1', [['3149', -118.5], ['3151', -750.5], ['2671', -75.05]])] }))
+    expect(refund.rows.map((row) => [row.country, row.vat_rate, row.net_sek, row.vat_sek])).toEqual([
+      ['DE', 7, -750.5, -52.53],
+      ['DE', 19, -118.5, -22.52],
+    ])
   })
 
   it('shares a VAT line by unrounded proportions, so sales of a few öre still carry their part', () => {

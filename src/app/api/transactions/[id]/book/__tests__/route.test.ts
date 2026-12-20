@@ -1514,6 +1514,18 @@ describe('POST /api/transactions/[id]/book with a payout (clearing_ref)', () => 
     expect(mockCreateJournalEntry).not.toHaveBeenCalled()
   })
 
+  it('books nothing when the VAT registration cannot be read, instead of taking it as registered', async () => {
+    enqueue({ data: payoutRow(), error: null })
+    enqueue({ data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } })
+
+    const { status } = await parseJsonResponse(await book())
+
+    expect(status).toBeGreaterThanOrEqual(500)
+    expect(clearing.booking.lines).not.toHaveBeenCalled()
+    expect(clearing.booking.claim).not.toHaveBeenCalled()
+    expect(mockCreateJournalEntry).not.toHaveBeenCalled()
+  })
+
   it("answers the proposer's refusal when the payout does not fit the row, before any claim or draft", async () => {
     enqueue({ data: payoutRow(), error: null })
     enqueue({ data: { vat_registered: true }, error: null })

@@ -1,3 +1,4 @@
+import { dbError } from '@/lib/errors/db-error'
 import { z } from 'zod'
 import { ACCOUNTING_TASKS, ACCOUNTING_TASK_INSTRUCTIONS, MAX_HANDOFF_RECORDS, type AccountingTaskKind } from '@/lib/ai-handoff/tasks'
 import { codedError, resolveMcpCompanyContext } from './company-routing'
@@ -292,6 +293,7 @@ async function loadCompanyName(supabase: SupabaseClient, companyId: string): Pro
     const { data, error } = await supabase.from('companies').select('name').eq('id', companyId).maybeSingle()
     return error ? null : (data?.name as string | null | undefined) ?? null
   } catch {
+    // The name only labels the task; the company id still routes it.
     return null
   }
 }
@@ -307,6 +309,7 @@ async function storedClient(supabase: SupabaseClient, caller: TaskCaller): Promi
     if (error) return null
     return connectedAiClients([{ client: (data?.client as string | null | undefined) ?? null }])[0] ?? null
   } catch {
+    // Unknown client: the task takes Claude's harness, as for a key minted without one.
     return null
   }
 }
@@ -330,8 +333,10 @@ async function ownItemCompany(
   const match = OWN_ITEM.exec(id)
   if (!match || !userId) return null
   const { data, error } = await supabase.from('company_skills').select('company_id').eq('id', match[1]).maybeSingle()
+  // A failed read is not "no such item": the agent would be told it is not found.
+  if (error && error.code !== '22P02') throw dbError(error, 'company_skills read failed')
   const owner = (data?.company_id as string | null | undefined) ?? null
-  if (error || !owner || owner === companyId) return null
+  if (!owner || owner === companyId) return null
   try {
     // The same membership, allowlist, archive and seat checks as an explicit
     // company_id: a restricted or pinned connection never reaches the owner

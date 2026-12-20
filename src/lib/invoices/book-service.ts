@@ -137,13 +137,18 @@ export async function bookInvoice(
 ): Promise<OperationOutcome<BookInvoiceResult>> {
   const { supabase, companyId, userId, log } = ctx
 
-  const { data: invoice } = await supabase
+  const { data: invoice, error: invoiceError } = await supabase
     .from('invoices')
     .select('*, customer:customers(name), items:invoice_items(*)')
     .eq('id', invoiceId)
     .eq('company_id', companyId)
-    .single()
+    .maybeSingle()
 
+  // A failed read is no answer on whether the invoice is booked: fail closed.
+  if (invoiceError) {
+    log.error('failed to load the invoice to book', invoiceError, { invoiceId })
+    return { ok: false, code: 'INVOICE_BOOK_FAILED' }
+  }
   if (!invoice) return { ok: false, code: 'INVOICE_NOT_FOUND' }
   if (invoice.journal_entry_id) return { ok: false, code: 'INVOICE_BOOK_ALREADY_BOOKED' }
   if (!isRealInvoice(invoice) || isCreditNoteDocument(invoice)) {
@@ -317,8 +322,12 @@ export async function bulkBookInvoices(
     .from('company_settings')
     .select('*')
     .eq('company_id', companyId)
-    .single()
-  if (settingsError || !settings) return { ok: false, code: 'INVOICE_SEND_COMPANY_SETTINGS_MISSING' }
+    .maybeSingle()
+  if (settingsError) {
+    log.error('failed to read company settings for bulk book', settingsError)
+    return { ok: false, code: 'INTERNAL_ERROR' }
+  }
+  if (!settings) return { ok: false, code: 'INVOICE_SEND_COMPANY_SETTINGS_MISSING' }
   // Under kontantmetoden nothing books before payment, so the whole request
   // is a no-op: reject it instead of issuing drafts nobody asked to send.
   if ((settings.accounting_method || 'accrual') !== 'accrual') {

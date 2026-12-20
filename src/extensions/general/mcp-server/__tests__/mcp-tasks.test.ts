@@ -13,6 +13,8 @@ const mocks = vi.hoisted(() => ({
   taskInserts: [] as Record<string, unknown>[],
   taskUpdates: [] as Record<string, unknown>[],
   taskRow: null as Record<string, unknown> | null,
+  // A task read that fails (no row comes back with it).
+  taskReadError: null as { message: string; code: string } | null,
   // What a guarded mcp_tasks update answers: the rows it moved, or an error.
   updateResult: { data: null, error: null } as { data: unknown; error: unknown },
   logError: vi.fn(),
@@ -99,7 +101,9 @@ vi.mock('@/lib/auth/api-keys', async (importOriginal) => {
       makeChain(
         mocks.taskRow
           ? { data: mocks.taskRow, error: null }
-          : { data: null, error: { message: 'not found' } }
+          : mocks.taskReadError
+            ? { data: null, error: mocks.taskReadError }
+            : { data: null, error: null }
       ),
   }
 
@@ -165,6 +169,7 @@ describe('MCP Tasks extension', () => {
     mocks.taskInserts.length = 0
     mocks.taskUpdates.length = 0
     mocks.taskRow = null
+    mocks.taskReadError = null
     mocks.updateResult = { data: null, error: null }
   })
 
@@ -384,6 +389,14 @@ describe('MCP Tasks extension', () => {
       const { error } = await readBody(mcpRequest('tasks/get', {}))
       expect(error?.code).toBe(-32602)
     })
+
+    it('answers a failed task read as an internal error, never as an unknown task', async () => {
+      mocks.taskReadError = { message: 'canceling statement due to statement timeout', code: '57014' }
+      const { error } = await readBody(mcpRequest('tasks/get', { taskId: 'task-1' }))
+      expect(error?.code).toBe(-32603)
+      expect(error?.message).not.toMatch(/not found/i)
+      expect(error?.message).toMatch(/could not be read/)
+    })
   })
 
   describe('tasks/cancel and tasks/update', () => {
@@ -406,6 +419,14 @@ describe('MCP Tasks extension', () => {
       expect(result?.resultType).toBe('complete')
       expect(mocks.taskUpdates).toHaveLength(1)
       expect(mocks.taskUpdates[0].status).toBe('cancelled')
+    })
+
+    it('does not acknowledge a cancellation whose task could not be read', async () => {
+      mocks.taskReadError = { message: 'canceling statement due to statement timeout', code: '57014' }
+      const { result, error } = await readBody(mcpRequest('tasks/cancel', { taskId: 'task-1' }))
+      expect(result).toBeUndefined()
+      expect(error?.code).toBe(-32603)
+      expect(mocks.taskUpdates).toHaveLength(0)
     })
 
     it('acknowledges tasks/update as a no-op (no input_required flows yet)', async () => {

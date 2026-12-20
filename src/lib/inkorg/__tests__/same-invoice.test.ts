@@ -41,6 +41,16 @@ describe('sameInvoiceItems', () => {
     expect(sameInvoiceItems([page('page-1'), other]).get('page-1')?.item_ids).toEqual(['page-2'])
   })
 
+  it('counts an invoice booked through its receipt as handled for its copies, and names no handled twin to itself', () => {
+    // The invoice came with its receipt, and the receipt is booked: the invoice is that booking's companion.
+    const booked = page('page-2', {}, 1250)
+    const result = sameInvoiceItems([page('page-1'), booked], { bookedPurchase: (id) => id === 'page-2' })
+    expect(result.get('page-1')).toEqual({ item_ids: ['page-2'], handled_item_id: 'page-2' })
+    expect(result.get('page-2')).toEqual({ item_ids: ['page-1'], handled_item_id: null })
+    // Without the pairing read, neither is handled.
+    expect(sameInvoiceItems([page('page-1'), booked]).get('page-1')?.handled_item_id).toBeNull()
+  })
+
   it('names the page already registered, and says nothing on the registered one', () => {
     const registered = page('page-2', { created_supplier_invoice_id: 'si-1' }, 1250)
     const result = sameInvoiceItems([page('page-1'), registered])

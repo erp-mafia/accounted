@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { withRouteContext } from '@/lib/api/with-route-context'
 import { errorResponse, errorResponseFromCode } from '@/lib/errors/get-structured-error'
+import { dbError } from '@/lib/errors/db-error'
 import { loadAnnualReportRowAccounts } from '@/lib/bokslut/arsredovisning/flow/load-row-accounts'
 
 /**
@@ -12,12 +13,14 @@ import { loadAnnualReportRowAccounts } from '@/lib/bokslut/arsredovisning/flow/l
  */
 
 async function ownsPeriod(supabase: SupabaseClient, companyId: string, fiscalPeriodId: string): Promise<boolean> {
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from('fiscal_periods')
     .select('id')
     .eq('id', fiscalPeriodId)
     .eq('company_id', companyId)
     .maybeSingle()
+  // An unread period is a failure, not a period that is not there.
+  if (error) throw dbError(error, 'Fiscal period')
   return Boolean(data)
 }
 

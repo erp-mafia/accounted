@@ -18,6 +18,7 @@ import { refundCreditNote, type RefundCreditNoteRow, type RefundCustomLine } fro
 import type { RouteContext } from '@/lib/api/with-route-context'
 import type { Logger } from '@/lib/logger'
 import type { Invoice } from '@/types'
+import { roundOre } from '@/lib/money'
 
 /**
  * The refund of a kreditfaktura (follow-up of crm#1435): the body is the
@@ -251,8 +252,8 @@ export const POST = withRouteContext(
         })
       : paymentAmount
 
-    const paidRounded = Math.round(paymentAmountInInvoiceCurrency * 100) / 100
-    const remainingRounded = Math.round(remainingAmount * 100) / 100
+    const paidRounded = roundOre(paymentAmountInInvoiceCurrency)
+    const remainingRounded = roundOre(remainingAmount)
     const guardApplies = paidRounded >= remainingRounded
     if (!force && guardApplies) {
       const customerName = (invoice as Invoice & { customer?: { name?: string } }).customer?.name

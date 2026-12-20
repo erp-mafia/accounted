@@ -9,7 +9,8 @@ import { createLogger } from '@/lib/logger'
 import { incomeTaxApiEnvironment } from '@/lib/skatteverket/income-tax-api'
 import { skvUnavailableAnswer, skvUnreachable } from './api-client'
 import { uploadIncomeTaxUnderlag, type IncomeTaxFilframstallare } from './income-tax-client'
-import { recordIncomeTaxSubmission, type IncomeTaxUploadResult } from './income-tax-submissions'
+import { ink2UnderlagCheck, ink3UnderlagCheck, type IncomeTaxUnderlagCheck } from './income-tax-send-check'
+import { MAY_BE_SAVED, recordIncomeTaxSubmission, type IncomeTaxUploadResult } from './income-tax-submissions'
 
 const log = createLogger('skatteverket-income-tax-upload')
 
@@ -32,6 +33,14 @@ export function incomeTaxUploadUnansweredSv(): string {
   return `${skvUnavailableAnswer().messageSv} Det är oklart om underlaget hann sparas hos Skatteverket; ett nytt underlag ersätter det förra.`
 }
 
+/** The year's return as it would be sent. */
+export interface IncomeTaxUnderlag {
+  xbrl: string
+  companyName: string
+  /** What the send step answers to before it is sent (income-tax-send-check.ts). */
+  check: IncomeTaxUnderlagCheck
+}
+
 /**
  * The year's INK2 or INK3 as the XBRL instance Skatteverket takes, read from
  * the books inside the SIE import's read lease: no underlag is built from books
@@ -44,14 +53,14 @@ export function incomeTaxUploadUnansweredSv(): string {
 export async function buildIncomeTaxUnderlag(
   ctx: Pick<ExtensionContext, 'supabase' | 'companyId'>,
   year: IncomeTaxYear,
-): Promise<{ xbrl: string; companyName: string }> {
+): Promise<IncomeTaxUnderlag> {
   return withSIEPeriodRead(ctx.supabase, ctx.companyId, 'report_export', async () => {
     if (year.form === 'INK3') {
       const underlag = await generateInk3Underlag(ctx.supabase, ctx.companyId, year.fiscalPeriodId)
-      return { xbrl: buildInk3Xbrl(underlag), companyName: underlag.companyInfo.companyName }
+      return { xbrl: buildInk3Xbrl(underlag), companyName: underlag.companyInfo.companyName, check: ink3UnderlagCheck(underlag) }
     }
     const declaration = await generateINK2Declaration(ctx.supabase, ctx.companyId, year.fiscalPeriodId)
-    return { xbrl: buildInk2Xbrl(declaration), companyName: declaration.companyInfo.companyName }
+    return { xbrl: buildInk2Xbrl(declaration), companyName: declaration.companyInfo.companyName, check: ink2UnderlagCheck(declaration) }
   })
 }
 
@@ -95,8 +104,7 @@ export async function uploadIncomeTaxReturn(
 
   // Archived only when the package may be at Skatteverket: saved, or an
   // answer that leaves it open. A refusal kept nothing there.
-  const mayHaveReachedSkatteverket = result.kind === 'saved' || result.kind === 'unknown' || result.kind === 'skv_failing'
-  const documentId = mayHaveReachedSkatteverket ? await archivePackage(ctx, year, pkg.base64) : null
+  const documentId = MAY_BE_SAVED.includes(result.kind) ? await archivePackage(ctx, year, pkg.base64) : null
 
   await recordIncomeTaxSubmission(ctx.supabase, {
     companyId: ctx.companyId,

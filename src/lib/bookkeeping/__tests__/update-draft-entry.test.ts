@@ -23,7 +23,7 @@ const balancedInput: CreateJournalEntryInput = {
 describe('updateDraftEntry', () => {
   it('throws JournalEntryNotFoundError when the entry does not exist', async () => {
     const q = createQueuedMockSupabase()
-    q.enqueue({ data: null, error: { message: 'not found' } })
+    q.enqueue({ data: null, error: { code: 'PGRST116', message: 'not found' } })
     await expect(
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       updateDraftEntry(q.supabase as any, 'company-1', 'user-1', 'missing', balancedInput)

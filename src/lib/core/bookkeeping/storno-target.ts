@@ -92,7 +92,9 @@ export async function assertStornoTarget(
     .eq('id', original.fiscal_period_id)
     .eq('company_id', companyId)
     .maybeSingle()
-  if (error || !period) throw new FiscalPeriodNotFoundError()
+  // A failed read is not "no such period": the database error, retried.
+  if (error) throw new BookkeepingDatabaseError('load_open_periods', error.message, error.code)
+  if (!period) throw new FiscalPeriodNotFoundError()
 
   if (target < period.period_start || target > period.period_end) {
     throw new EntryDateOutsideFiscalPeriodError(target, period.name, period.period_start, period.period_end)

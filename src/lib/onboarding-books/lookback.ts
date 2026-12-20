@@ -1,3 +1,5 @@
+import { ISO_DATE_RE } from '@/lib/invariants/iso-date'
+
 /**
  * Where the bank history starts, said as one sentence. On the migration
  * path the day after the last imported verifikat (the bank takes over where
@@ -44,8 +46,6 @@ export function daysBetween(fromIso: string, toIso: string): number {
   return Math.max(0, Math.round((b - a) / DAY_MS))
 }
 
-const ISO = /^\d{4}-\d{2}-\d{2}$/
-
 export function resolveLookback(input: LookbackInput): LookbackResult {
   const ninety = (): LookbackResult => ({
     body: { initial_lookback_days: 90 },
@@ -64,16 +64,16 @@ export function resolveLookback(input: LookbackInput): LookbackResult {
     case '90':
       return ninety()
     case 'fy':
-      return input.fiscalYearStart && ISO.test(input.fiscalYearStart) && input.fiscalYearStart < input.today
+      return input.fiscalYearStart && ISO_DATE_RE.test(input.fiscalYearStart) && input.fiscalYearStart < input.today
         ? fromDate(input.fiscalYearStart, 'fiscal_year')
         : ninety()
     case 'date':
-      return input.customDate && ISO.test(input.customDate) && input.customDate < input.today
+      return input.customDate && ISO_DATE_RE.test(input.customDate) && input.customDate < input.today
         ? fromDate(input.customDate, 'date')
         : ninety()
     case 'auto':
     default: {
-      if (input.lastEntryDate && ISO.test(input.lastEntryDate)) {
+      if (input.lastEntryDate && ISO_DATE_RE.test(input.lastEntryDate)) {
         const next = isoAddDays(input.lastEntryDate, 1)
         // A last verifikat in the future (or today) means nothing to fill: 90 days.
         if (next < input.today) return fromDate(next, 'after_last_entry')

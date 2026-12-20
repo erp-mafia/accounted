@@ -18,13 +18,15 @@ export const INK2_OUTSIDE_FILE_ITEMS = ['property', 'avkastningsskatt', 'n3b', '
 
 export type Ink2OutsideFileItem = (typeof INK2_OUTSIDE_FILE_ITEMS)[number]
 
+/** What the books can show the declaration needs; INK2 and INK3 each word it for their own form. */
+export type OutsideFileTrigger = 'property' | 'pension_provision' | 'partnership_share' | 'partnership_result' | 'replacement_reserve'
+
 interface BookTrigger {
-  item: Ink2OutsideFileItem
+  trigger: OutsideFileTrigger
   /** The BAS accounts that show the trigger. */
   accounts: (accountNumber: string) => boolean
   /** Balance-sheet accounts count when they hold a balance at the start or end of the year; result accounts when they moved. */
   kind: 'balance' | 'result'
-  message: (accounts: string) => string
 }
 
 const inRange = (from: number, to: number) => (accountNumber: string) => {
@@ -33,47 +35,30 @@ const inRange = (from: number, to: number) => (accountNumber: string) => {
 }
 
 const BOOK_TRIGGERS: readonly BookTrigger[] = [
-  {
-    item: 'property',
-    // 111x Byggnader, 113x Mark.
-    accounts: (a) => inRange(1110, 1119)(a) || inRange(1130, 1139)(a),
-    kind: 'balance',
-    message: (accounts) =>
-      `Konto ${accounts} visar byggnader eller mark. Underlaget för fastighetsavgift och fastighetsskatt (punkt 1.8-1.15) finns inte i SRU-filen. Skatteverket förifyller underlaget för de fastigheter företaget äger den 1 januari: kontrollera det förifyllda underlaget. ${fileInEtjanstInstead('underlaget i punkt 1.8-1.15')}`,
-  },
-  {
-    item: 'avkastningsskatt',
-    // 2210 Avsättningar för pensioner enligt tryggandelagen.
-    accounts: inRange(2210, 2219),
-    kind: 'balance',
-    message: (accounts) =>
-      `Konto ${accounts} visar avsättningar för pensioner enligt tryggandelagen. Underlag för avkastningsskatt tas upp i punkt 1.6a ("Det gäller t.ex. arbetsgivare som med avdragsrätt gjort en avsättning enligt tryggandelagen", SKV 294), och punkten finns inte i SRU-filen. ${fileInEtjanstInstead('underlaget i punkt 1.6a')}`,
-  },
-  {
-    item: 'n3b',
-    // 1357 Andelar i handelsbolag.
-    accounts: (a) => a === '1357',
-    kind: 'balance',
-    message: (accounts) =>
-      `Konto ${accounts} visar andelar i handelsbolag. Bilaga N3B lämnas om företaget är delägare i ett handelsbolag eller kommanditbolag, och SRU-filen har ingen N3B. ${fileInEtjanstInstead('bilaga N3B')}`,
-  },
-  {
-    item: 'n3b',
-    // 8030, 8130-8133 and 8240 Resultatandelar från handelsbolag.
-    accounts: (a) => a === '8030' || inRange(8130, 8133)(a) || a === '8240',
-    kind: 'result',
-    message: (accounts) =>
-      `Konto ${accounts} visar resultatandelar från handelsbolag. Bilaga N3B lämnas om företaget är delägare i ett handelsbolag eller kommanditbolag, och SRU-filen har ingen N3B. ${fileInEtjanstInstead('bilaga N3B')}`,
-  },
-  {
-    item: 'n12',
-    // 216x Ersättningsfond.
-    accounts: inRange(2160, 2169),
-    kind: 'balance',
-    message: (accounts) =>
-      `Konto ${accounts} visar en ersättningsfond. Bilaga N12 lämnas om företaget begär avdrag för avsättning till ersättningsfond, nyttjar ersättningsfond eller återför ersättningsfond, och SRU-filen har ingen N12.`,
-  },
+  // 111x Byggnader, 113x Mark.
+  { trigger: 'property', accounts: (a) => inRange(1110, 1119)(a) || inRange(1130, 1139)(a), kind: 'balance' },
+  // 2210 Avsättningar för pensioner enligt tryggandelagen.
+  { trigger: 'pension_provision', accounts: inRange(2210, 2219), kind: 'balance' },
+  // 1357 Andelar i handelsbolag.
+  { trigger: 'partnership_share', accounts: (a) => a === '1357', kind: 'balance' },
+  // 8030, 8130-8133 and 8240 Resultatandelar från handelsbolag.
+  { trigger: 'partnership_result', accounts: (a) => a === '8030' || inRange(8130, 8133)(a) || a === '8240', kind: 'result' },
+  // 216x Ersättningsfond.
+  { trigger: 'replacement_reserve', accounts: inRange(2160, 2169), kind: 'balance' },
 ]
+
+const INK2_MESSAGES: Record<OutsideFileTrigger, (accounts: string) => string> = {
+  property: (accounts) =>
+    `Konto ${accounts} visar byggnader eller mark. Underlaget för fastighetsavgift och fastighetsskatt (punkt 1.8-1.15) finns inte i SRU-filen. Skatteverket förifyller underlaget för de fastigheter företaget äger den 1 januari: kontrollera det förifyllda underlaget. ${fileInEtjanstInstead('underlaget i punkt 1.8-1.15')}`,
+  pension_provision: (accounts) =>
+    `Konto ${accounts} visar avsättningar för pensioner enligt tryggandelagen. Underlag för avkastningsskatt tas upp i punkt 1.6a ("Det gäller t.ex. arbetsgivare som med avdragsrätt gjort en avsättning enligt tryggandelagen", SKV 294), och punkten finns inte i SRU-filen. ${fileInEtjanstInstead('underlaget i punkt 1.6a')}`,
+  partnership_share: (accounts) =>
+    `Konto ${accounts} visar andelar i handelsbolag. Bilaga N3B lämnas om företaget är delägare i ett handelsbolag eller kommanditbolag, och SRU-filen har ingen N3B. ${fileInEtjanstInstead('bilaga N3B')}`,
+  partnership_result: (accounts) =>
+    `Konto ${accounts} visar resultatandelar från handelsbolag. Bilaga N3B lämnas om företaget är delägare i ett handelsbolag eller kommanditbolag, och SRU-filen har ingen N3B. ${fileInEtjanstInstead('bilaga N3B')}`,
+  replacement_reserve: (accounts) =>
+    `Konto ${accounts} visar en ersättningsfond. Bilaga N12 lämnas om företaget begär avdrag för avsättning till ersättningsfond, nyttjar ersättningsfond eller återför ersättningsfond, och SRU-filen har ingen N12.`,
+}
 
 function holdsBalance(row: TrialBalanceRow): boolean {
   const opening = roundOre(row.opening_debit - row.opening_credit)
@@ -86,18 +71,24 @@ function moved(row: TrialBalanceRow): boolean {
 }
 
 /**
- * The warnings for what the books show the declaration needs outside the
- * file. `closedRows` is the closed trial balance (balances), `preClosingRows`
- * the year before the resultatavslut (result accounts).
+ * What the books show the declaration needs, with the accounts that show it.
+ * `closedRows` is the closed trial balance (balances), `preClosingRows` the
+ * year before the resultatavslut (result accounts).
  */
-export function outsideFileWarnings(closedRows: readonly TrialBalanceRow[], preClosingRows: readonly TrialBalanceRow[]): string[] {
-  const warnings: string[] = []
-  for (const trigger of BOOK_TRIGGERS) {
-    const rows = trigger.kind === 'balance' ? closedRows : preClosingRows
+export function outsideFileTriggers(
+  closedRows: readonly TrialBalanceRow[],
+  preClosingRows: readonly TrialBalanceRow[],
+): Array<{ trigger: OutsideFileTrigger; accounts: string }> {
+  return BOOK_TRIGGERS.flatMap(({ trigger, accounts: shows, kind }) => {
+    const rows = kind === 'balance' ? closedRows : preClosingRows
     const accounts = rows
-      .filter((row) => trigger.accounts(row.account_number) && (trigger.kind === 'balance' ? holdsBalance(row) : moved(row)))
+      .filter((row) => shows(row.account_number) && (kind === 'balance' ? holdsBalance(row) : moved(row)))
       .map((row) => row.account_number)
-    if (accounts.length > 0) warnings.push(trigger.message([...new Set(accounts)].sort().join(', ')))
-  }
-  return warnings
+    return accounts.length > 0 ? [{ trigger, accounts: [...new Set(accounts)].sort().join(', ') }] : []
+  })
+}
+
+/** The INK2's warnings for what the books show it needs outside the SRU file. */
+export function outsideFileWarnings(closedRows: readonly TrialBalanceRow[], preClosingRows: readonly TrialBalanceRow[]): string[] {
+  return outsideFileTriggers(closedRows, preClosingRows).map(({ trigger, accounts }) => INK2_MESSAGES[trigger](accounts))
 }

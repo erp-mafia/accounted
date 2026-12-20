@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { AgiSubmissionState } from '@/lib/salary/agi-submission-state'
 import { readAgiKvittensReceipts } from './agi-kvittens-history'
+import { dbError } from '@/lib/errors/db-error'
 
 /**
  * The AGI submission record the run page renders, read from the two places
@@ -49,6 +50,7 @@ export function parseCachedAgiSubmission(cached: unknown): AgiSubmissionState | 
     const parsed = JSON.parse(cached) as unknown
     return parsed && typeof parsed === 'object' ? (parsed as AgiSubmissionState) : null
   } catch {
+    // A corrupt cache reads as no record; the receipt still comes from agi_declarations (below).
     return null
   }
 }
@@ -145,13 +147,15 @@ export async function readAgiSubmissionStatus(
   if (fromCache) {
     record = { ...fromCache, source: 'cache' }
   } else {
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from('agi_declarations')
       .select('salary_run_id, status, kvittensnummer, submitted_at, response_data')
       .eq('company_id', companyId)
       .eq('period_year', periodYear)
       .eq('period_month', periodMonth)
       .maybeSingle()
+    // An unread declaration is not "never filed": the panel would offer to file a filed period again.
+    if (error) throw dbError(error, 'agi_declarations read failed')
     record = agiSubmissionFromDeclaration((data as AgiDeclarationReceiptRow | null) ?? null)
   }
 

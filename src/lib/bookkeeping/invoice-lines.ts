@@ -23,10 +23,10 @@ import {
 } from './dimension-resolver'
 import { splitGrossVat, statedVatFitsRate, treatmentForRate } from './gross-split'
 import { getVatRate } from './vat-entries'
-import { isOutsideScopeInvoiceTreatment, isZeroRatedInvoiceTreatment, resolveLineVatTreatment } from './invoice-line-vat-treatment'
+import { foreignInvoiceVatRate, isOutsideScopeInvoiceTreatment, isZeroRatedInvoiceTreatment, resolveLineVatTreatment } from './invoice-line-vat-treatment'
 import { computeLineDeductions, DEDUCTION_TYPE_LABELS } from '@/lib/bookkeeping/rot-rut-rules'
 import { creditNatural } from './line-side'
-import { InvoiceFxRateMissingError, getOutputVatAccount, getRevenueAccount } from './invoice-accounts'
+import { InvoiceForeignVatRateError, InvoiceFxRateMissingError, getOutputVatAccount, getRevenueAccount } from './invoice-accounts'
 import { fxDifferenceLine, oreRoundingLine, oreSettlementResidual } from './ore-rounding'
 import { getDisplayTotal, headerOreRounding } from './invoice-rounding'
 import { fxDeviationTooLarge } from './fx-settlement'
@@ -188,6 +188,12 @@ export function generatePerRateLines(
   // grouping so they can't produce a zero-amount revenue line.
   items = items.filter((item) => item.line_type !== 'text')
 
+  // A line at a rate no Swedish treatment stands for (an imported OSS row)
+  // is refused, never read as standard_25: every booking of an invoice's
+  // rows (issue, deferred, credit note, cash) builds them here.
+  const foreignRate = foreignInvoiceVatRate(items)
+  if (foreignRate !== null) throw new InvoiceForeignVatRateError(foreignRate)
+
   // Helper: convert item amount to SEK when dealing with foreign currency.
   // Refuses (InvoiceFxRateMissingError) rather than relabelling the foreign
   // number as kronor: see itemToSekOrThrow above.
@@ -283,18 +289,18 @@ export function generatePerRateLines(
     // independent per-bucket rounding can never introduce a 1-öre imbalance
     // against the 1510 debit: every bucket but the last rounds normally; the
     // last absorbs the remainder.
-    const rateSubtotalSek = Math.round(
-      toSek(Array.from(group.buckets.values()).reduce((sum, b) => sum + b.subtotal, 0)) * 100
-    ) / 100
+    const rateSubtotalSek = roundOre(
+      toSek(Array.from(group.buckets.values()).reduce((sum, b) => sum + b.subtotal, 0))
+    )
 
     const buckets = Array.from(group.buckets.values())
     let allocated = 0
     buckets.forEach((bucket, idx) => {
       const isLast = idx === buckets.length - 1
       const credit = isLast
-        ? Math.round((rateSubtotalSek - allocated) * 100) / 100
-        : Math.round(toSek(bucket.subtotal) * 100) / 100
-      allocated = Math.round((allocated + credit) * 100) / 100
+        ? roundOre(rateSubtotalSek - allocated)
+        : roundOre(toSek(bucket.subtotal))
+      allocated = roundOre(allocated + credit)
       // A bucket that nets below zero (rabatt row, negative correction row)
       // books as a debit of the absolute value: every line carries exactly
       // one non-negative side (creditNatural), never a negative credit.
@@ -306,7 +312,7 @@ export function generatePerRateLines(
       })
     })
 
-    const roundedVat = Math.round(toSek(group.vatAmount) * 100) / 100
+    const roundedVat = roundOre(toSek(group.vatAmount))
     if (roundedVat !== 0) {
       const vatAccount = getOutputVatAccount(treatment)
       lines.push({
@@ -401,7 +407,7 @@ export function generateRotRutLines(
     if (!item.deduction_type) continue
     const amount = amounts[index]
     if (amount <= 0) continue
-    const amountSek = Math.round(toSek(amount) * 100) / 100
+    const amountSek = roundOre(toSek(amount))
     if (amountSek <= 0) continue
     totalSek += amountSek
     // 'ROT-avdrag', 'RUT-avdrag' or 'Skattereduktion grön teknik'.
@@ -418,7 +424,7 @@ export function generateRotRutLines(
     })
   }
 
-  return { lines, totalSek: Math.round(totalSek * 100) / 100 }
+  return { lines, totalSek: roundOre(totalSek) }
 }
 
 /**
@@ -528,6 +534,9 @@ export function scaleDeductionItems(deductionItems: InvoiceItem[], paidSek: numb
   const total = sumOre(amounts)
   const paid = roundOre(Math.max(0, paidSek))
   if (paid >= total) return deductionItems
+  // roundOre on the float share, not multiplyDivideOre: a credit note
+  // reverses exactly what the payout booked by calling this again
+  // (creditNoteDeductionSplit), so it must split as the posted payout did.
   const shares = amounts.map((amount) => (total > 0 ? roundOre((amount * paid) / total) : 0))
   const residual = roundOre(paid - sumOre(shares))
   if (residual !== 0 && shares.length > 0) {
@@ -684,7 +693,7 @@ export function buildInvoiceRegistrationLines(
   // to 1513 instead.
   const totalCredits = creditLines.reduce((sum, l) => sum + l.credit_amount - l.debit_amount, 0)
   const debitAmount = isForeign
-    ? Math.round(totalCredits * 100) / 100
+    ? roundOre(totalCredits)
     : headerToSekOrThrow(invoice.total, invoice.total_sek, invoice.currency, invoice.exchange_rate)
   const exactAmount = roundOre(debitAmount - rotRut.totalSek)
   // Öresavrundning is for SEK only, so the delta is already kronor. A ROT/RUT
@@ -1204,7 +1213,7 @@ export function buildInvoiceCashLines(
   // NET of the revenue/VAT lines: a negative row sits on the debit side.
   const totalCredits = creditLines.reduce((sum, l) => sum + l.credit_amount - l.debit_amount, 0)
   const cashDebit = isForeign
-    ? Math.round(totalCredits * 100) / 100
+    ? roundOre(totalCredits)
     : headerToSekOrThrow(invoice.total, invoice.total_sek, invoice.currency, invoice.exchange_rate)
   const customerShare = roundOre(cashDebit - rotRut.totalSek)
   const knowsBank = !isForeign && customerShare > 0 && knownBankSek != null && knownBankSek > 0
@@ -1344,6 +1353,10 @@ function cumulativeCashRecognition(
 ): number[] {
   if (paid <= 0) return amounts.map(() => 0)
   if (paid >= total) return [...amounts]
+  // roundOre on the float share, not multiplyDivideOre: the installments
+  // already posted were split this way, and checkPriorCashRecognition compares
+  // the `before` of the next installment with them per account. Another
+  // rounding here would refuse every part payment after one booked under it.
   const shares = amounts.map((amount) => roundOre((amount * paid) / total))
   const residual = roundOre(paid - sumOre(shares))
   shares[anchor] = roundOre(shares[anchor] + residual)

@@ -11,6 +11,10 @@
 
 import { createServiceClientNoCookies } from '@/lib/auth/api-keys'
 import { withTimeout } from '@/lib/utils'
+import { createLogger } from '@/lib/logger'
+import { toError } from '@/lib/errors/to-error'
+
+const log = createLogger('auth/gotrue-providers')
 
 export type ExternalProvider =
   | 'apple'
@@ -200,7 +204,11 @@ export async function fetchAuthSettings(): Promise<GoTrueAuthSettings> {
       registrationEnabled: !data.disable_signup,
       samlEnabled: data.saml_enabled,
     }
-  } catch {
+  } catch (err) {
+    // The safe default the docstring names, so the login page still renders.
+    // It decides only which buttons show: GoTrue itself refuses a sign-up or
+    // a password login it has switched off.
+    log.warn('auth settings not read; the login page shows the defaults', toError(err))
     return { providers: [], passwordLoginEnabled: true, registrationEnabled: true, samlEnabled: false }
   }
 }

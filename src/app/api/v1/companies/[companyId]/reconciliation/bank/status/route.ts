@@ -9,9 +9,12 @@ import { z } from 'zod'
 import { ok } from '@/lib/api/v1/response'
 import { registerEndpoint, dataEnvelope } from '@/lib/api/v1/registry'
 import { withApiV1 } from '@/lib/api/v1/with-api-v1'
-import { v1ErrorResponse, v1ErrorResponseFromCode, v1ValidationError } from '@/lib/api/v1/errors'
+import { v1ErrorResponse, v1ValidationError } from '@/lib/api/v1/errors'
 import { getReconciliationStatus } from '@/lib/reconciliation/bank-reconciliation'
 import { DEFAULT_SETTLEMENT_ACCOUNT } from '@/lib/reconciliation/cash-account-scope'
+import { readSettlementCashAccount } from '@/lib/api/v1/settlement-cash-account'
+import { ISO_DATE_MESSAGE, ISO_DATE_RE } from '@/lib/invariants/iso-date'
+import { ACCOUNT_NUMBER_MESSAGE, ACCOUNT_NUMBER_RE } from '@/lib/invariants/account-number'
 
 // Mirrors ReconciliationStatus from lib/reconciliation/bank-reconciliation.ts:
 // the handler passes that object straight through. This schema previously
@@ -73,18 +76,18 @@ const StatusResponse = z.object({
 const StatusQuery = z.object({
   date_from: z
     .string()
-    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .regex(ISO_DATE_RE, ISO_DATE_MESSAGE)
     .optional()
     .describe('YYYY-MM-DD. Window start (inclusive). Omit for no lower bound.'),
   date_to: z
     .string()
-    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .regex(ISO_DATE_RE, ISO_DATE_MESSAGE)
     .optional()
     .describe('YYYY-MM-DD. Window end (inclusive). Omit for no upper bound.'),
   // Settlement account (BAS code), e.g. '1930' / '1932'. Defaults to 1930.
   account_number: z
     .string()
-    .regex(/^\d{4}$/)
+    .regex(ACCOUNT_NUMBER_RE, ACCOUNT_NUMBER_MESSAGE)
     .optional()
     .describe('Settlement account (4-digit BAS number of a bank account, e.g. 1932). Default: 1930. Any other number must belong to one of the company\'s cash accounts.'),
 })
@@ -153,20 +156,9 @@ export const GET = withApiV1<{ params: Promise<{ companyId: string }> }>(
     if (!parsed.success) return v1ValidationError(ctx, parsed.error)
 
     const accountNumber = parsed.data.account_number ?? DEFAULT_SETTLEMENT_ACCOUNT
-    const { data: cashAccount } = await ctx.supabase
-      .from('cash_accounts')
-      .select('id, currency, is_primary')
-      .eq('company_id', ctx.companyId!)
-      .eq('ledger_account', accountNumber)
-      .maybeSingle()
-    if (!cashAccount && accountNumber !== DEFAULT_SETTLEMENT_ACCOUNT) {
-      return v1ErrorResponseFromCode('VALIDATION_ERROR', ctx.log, {
-        requestId: ctx.requestId,
-        details: {
-          issues: [{ field: 'account_number', message: 'Okänt kassakonto för det här företaget' }],
-        },
-      })
-    }
+    const settlement = await readSettlementCashAccount(ctx, accountNumber)
+    if (!settlement.ok) return settlement.response
+    const { cashAccount } = settlement
 
     try {
       const status = await getReconciliationStatus(

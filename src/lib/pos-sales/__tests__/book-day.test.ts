@@ -216,6 +216,31 @@ describe('bookPosSalesDay', () => {
     expect(h.db.tables.journal_entries[0].status).toBe('cancelled')
   })
 
+  it('unlinks the day and cancels the draft when the claim applied but answered an error', async () => {
+    const client = h.db.client as { from: (table: string) => Record<string, unknown> }
+    const from = client.from
+    client.from = (table: string) => {
+      const chain = from(table)
+      if (table !== 'pos_sales_days') return chain
+      const update = chain.update as (patch: Record<string, unknown>) => Record<string, unknown>
+      chain.update = (patch: Record<string, unknown>) => {
+        update(patch)
+        if (patch.journal_entry_id === 'je-1') {
+          // The claim lands, but its answer is lost.
+          const then = chain.then as (resolve: (value: unknown) => void, reject?: (err: unknown) => void) => void
+          chain.then = (resolve: (value: unknown) => void, reject?: (err: unknown) => void) =>
+            then(() => resolve({ data: null, error: { code: '08006', message: 'connection lost' } }), reject)
+        }
+        return chain
+      }
+      return chain
+    }
+    expect(await bookPosSalesDay(ctx(), { day_id: 'day-1' })).toMatchObject({ ok: false, code: 'POS_DAY_BOOKING_FAILED' })
+    expect(h.db.tables.pos_sales_days[0]).toMatchObject({ journal_entry_id: null, status: 'ready' })
+    expect(h.db.tables.journal_entries[0].status).toBe('cancelled')
+    expect(h.commitEntry).not.toHaveBeenCalled()
+  })
+
   it('finishes the booking when the commit posted but its answer was lost', async () => {
     h.commitEntry.mockImplementation(async () => {
       Object.assign(h.db.tables.journal_entries[0], { status: 'posted', voucher_series: 'F', voucher_number: 13 })

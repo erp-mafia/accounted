@@ -32,6 +32,7 @@ import path from 'path'
 import { fileURLToPath } from 'url'
 import ts from 'typescript'
 import {
+  mergedPageTextRole,
   NO_PAGE_TEXT_ROLE,
   type MessageTree,
   type PageTextIndex,
@@ -127,6 +128,15 @@ const TAG_ROLES: Record<string, PageTextRole> = {
   SettingsRowNote: 'd',
 }
 
+/** A term and its value in a description list: facts the page states. */
+const FACT_TAGS = new Set(['dt', 'dd'])
+
+/** What lets a user change a value: a description list row that holds one is not a fact, it is a form row. */
+const CONTROL_TAG = /^(?:input|select|textarea)$|(?:Input|Select|Textarea|Switch|Checkbox|Picker|Combobox|Editor|Field)$/
+
+/** The names a list of label/value facts goes by: confirmRows, rows, facts. */
+const FACT_LIST_NAME = /(?:rows|facts)$/i
+
 /** Attributes that carry an explanation of the element, whatever the element is. */
 const HELP_ATTRIBUTES = new Set(['description', 'help', 'helpText', 'hint', 'tooltip'])
 
@@ -136,6 +146,54 @@ const ROLE_LOOKUP_DEPTH = 3
 function tagName(node: ts.JsxElement | ts.JsxSelfClosingElement): string {
   const tag = ts.isJsxElement(node) ? node.openingElement.tagName : node.tagName
   return ts.isPropertyAccessExpression(tag) ? tag.name.text : tag.getText()
+}
+
+function holdsControl(node: ts.Node): boolean {
+  if ((ts.isJsxElement(node) || ts.isJsxSelfClosingElement(node)) && CONTROL_TAG.test(tagName(node))) return true
+  return ts.forEachChild(node, (child) => holdsControl(child) || undefined) ?? false
+}
+
+/** The name of the list an object literal is put in: `confirmRows.push({..})`, `const rows = [{..}]`, `rows={[{..}]}`. */
+function listNameOf(object: ts.ObjectLiteralExpression): string | undefined {
+  let node: ts.Node = object.parent
+  while (
+    ts.isArrayLiteralExpression(node) ||
+    ts.isConditionalExpression(node) ||
+    ts.isParenthesizedExpression(node) ||
+    ts.isBinaryExpression(node) ||
+    ts.isSpreadElement(node) ||
+    ts.isJsxExpression(node)
+  ) {
+    node = node.parent
+  }
+  if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === 'push') {
+    return rootIdentifier(node.expression.expression)
+  }
+  if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name)) return node.name.text
+  if (ts.isJsxAttribute(node)) return node.name.getText()
+  return undefined
+}
+
+/**
+ * Whether a property belongs to a fact a dialog or a panel lists: an object
+ * with a `label` and a `value`, in a list named as rows or facts. The options
+ * of a select have the same two properties and another name.
+ */
+function isFactProperty(property: ts.PropertyAssignment): boolean {
+  const object = property.parent
+  if (!ts.isObjectLiteralExpression(object)) return false
+  const has = (name: string) => object.properties.some((p) => p.name !== undefined && p.name.getText() === name)
+  const own = property.name.getText()
+  if ((own !== 'label' && own !== 'value') || !has('label') || !has('value')) return false
+  return FACT_LIST_NAME.test(listNameOf(object) ?? '')
+}
+
+/** Whether an object literal describes a link or a button: `action={{ label, href }}`, `{ label, onClick }`. */
+function isActionObject(node: ts.Node): boolean {
+  return (
+    ts.isObjectLiteralExpression(node) &&
+    node.properties.some((p) => p.name !== undefined && /^(?:href|onClick)$/.test(p.name.getText()))
+  )
 }
 
 /**
@@ -148,6 +206,8 @@ function roleOfCall(call: ts.Node): PageTextRole | undefined {
   let elements = 0
   // The attribute the text is given to, when it is not rendered as a child.
   let attribute: string | undefined
+  // The text names a link or a button that is written as an object.
+  let isAction = false
   for (let node = call.parent; node && !ts.isSourceFile(node); node = node.parent) {
     if (ts.isJsxAttribute(node)) {
       const name = node.name.getText()
@@ -155,7 +215,13 @@ function roleOfCall(call: ts.Node): PageTextRole | undefined {
       if (HELP_ATTRIBUTES.has(name)) return 'd'
       attribute ??= name
     }
+    isAction ||= isActionObject(node)
+    if (ts.isPropertyAssignment(node) && isFactProperty(node)) return isAction ? undefined : 'i'
     if (ts.isJsxElement(node) || ts.isJsxSelfClosingElement(node)) {
+      // The row is the list item around the pair: a <dt> whose <dd> holds a
+      // field names that field, and has no role the source shows. Nor has the
+      // name of a link beside the value.
+      if (FACT_TAGS.has(tagName(node))) return isAction || holdsControl(node.parent) ? undefined : 'i'
       const role = TAG_ROLES[tagName(node)]
       if (role) {
         // A title on anything but a heading is its tooltip, and the name of a
@@ -572,12 +638,12 @@ export function buildPageTextIndex(pages: string[], reader: SourceReader, messag
     }
     analyses.set(relative, result)
     if (result) {
-      // A key the file reads twice is listed once, with the first role the
-      // source shows for it.
+      // A key the file reads twice is listed once, with the role
+      // mergedPageTextRole settles on.
       const roleOfKey = new Map<string, PageTextRole | undefined>()
       for (const ref of [...result.refs, ...importedPropertyRefs(relative, result)]) {
         for (const key of expandKeyRef(ref, messages)) {
-          if (!roleOfKey.has(key) || (roleOfKey.get(key) === undefined && ref.role)) roleOfKey.set(key, ref.role)
+          roleOfKey.set(key, mergedPageTextRole(roleOfKey.get(key), ref.role))
         }
       }
       const keys = [...roleOfKey.keys()]

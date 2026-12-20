@@ -20,7 +20,7 @@ vi.mock('@/lib/support/dock', async (importOriginal) => {
 })
 
 import { SupportLink } from '@/components/ui/support-link'
-import { closeSupportDock, mountSupportDock, openSupportDock } from '@/lib/support/dock'
+import { closeSupportDock, minimizeSupportDock, mountSupportDock, openSupportDock } from '@/lib/support/dock'
 import { SupportDock } from '../SupportDock'
 
 let release: (() => void) | null = null
@@ -84,6 +84,31 @@ describe('SupportDock', () => {
       const text = visibleText(dock({ pillHidden }))
       expect(text).toContain(sv.support_link.dialog_title)
       expect(text).not.toContain(sv.support_link.ask_fab)
+    }
+  })
+
+  it('open: a minimize button beside the close button, in both languages', () => {
+    openSupportDock({}, true)
+    const swedish = dock()
+    expect(swedish).toContain('data-attr="support-panel-minimize"')
+    expect(visibleText(swedish)).toContain(sv.support_link.minimize)
+    const english = visibleText(renderInLocale(createElement(SupportDock), 'en'))
+    expect(english).toContain(en.support_link.minimize)
+    expect(english).toContain(en.common.close)
+  })
+
+  it('minimized: the panel stays mounted but undrawn, and the button is back without its X, also for a person who hid it', () => {
+    openSupportDock({}, true)
+    minimizeSupportDock()
+    for (const pillHidden of [false, true]) {
+      const html = dock({ pillHidden })
+      // Mounted, so the conversation is there when it unfolds; never drawn.
+      expect(html).toContain('data-attr="support-panel-minimize"')
+      expect(html).not.toContain('md:grid')
+      const text = visibleText(html)
+      expect(text).toContain(sv.support_link.ask_fab)
+      expect(text).not.toContain(sv.support_link.ask_fab_hide)
+      expect(html).toContain('data-attr="support-panel-restore"')
     }
   })
 })

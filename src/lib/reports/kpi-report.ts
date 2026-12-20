@@ -39,6 +39,7 @@ import {
   fetchKpiAccountOverrides,
   fetchPaymentDaysInRange,
   kpiReceivablesAsOf,
+  kpiExpenseAccounts,
   type KpiSupplierInvoiceRow,
   type PaymentDaysTotals,
 } from '@/lib/reports/kpi'
@@ -251,37 +252,31 @@ async function buildReport(
     accountOverrides['vatLiability']
   )
 
-  // Expense composition by BAS class (4-7). Expense accounts have a debit
-  // normal balance, so amount = closing_debit - closing_credit. Negative
-  // values (rare reclassifications) are clamped to 0 so the donut renders
-  // sensibly.
-  const expenseComposition = (filteredTrialBalance ?? trialBalanceResult).rows.reduce(
+  // What each cost account (classes 4-7) cost, read once for both widgets
+  // below so the donut and the list cannot disagree about an account.
+  const expenseAccounts = kpiExpenseAccounts((filteredTrialBalance ?? trialBalanceResult).rows)
+
+  // Expense composition by BAS class (4-7). Negative values (rare
+  // reclassifications) are clamped to 0 so the donut renders sensibly.
+  const expenseComposition = expenseAccounts.reduce(
     (acc, r) => {
-      if (r.account_class < 4 || r.account_class > 7) return acc
-      const amount = r.closing_debit - r.closing_credit
-      if (amount <= 0) return acc
-      if (r.account_class === 4) acc.class4 += amount
-      else if (r.account_class === 5) acc.class5 += amount
-      else if (r.account_class === 6) acc.class6 += amount
-      else if (r.account_class === 7) acc.class7 += amount
+      if (r.amount <= 0) return acc
+      if (r.account_class === 4) acc.class4 += r.amount
+      else if (r.account_class === 5) acc.class5 += r.amount
+      else if (r.account_class === 6) acc.class6 += r.amount
+      else if (r.account_class === 7) acc.class7 += r.amount
       return acc
     },
     { class4: 0, class5: 0, class6: 0, class7: 0 }
   )
 
   // Top expense accounts (classes 4-7) for the period: the concept's
-  // "Största kostnaderna" list. Same debit-normal reading as the class
-  // composition above.
-  const topExpenseAccounts = (filteredTrialBalance ?? trialBalanceResult).rows
-    .filter((r) => r.account_class >= 4 && r.account_class <= 7)
-    .map((r) => ({
-      account_number: r.account_number,
-      account_name: r.account_name,
-      total: roundOre(r.closing_debit - r.closing_credit),
-    }))
-    .filter((r) => r.total > 0)
-    .sort((a, b) => b.total - a.total)
+  // "Största kostnaderna" list.
+  const topExpenseAccounts = expenseAccounts
+    .filter((r) => r.amount > 0)
+    .sort((a, b) => b.amount - a.amount)
     .slice(0, 5)
+    .map((r) => ({ account_number: r.account_number, account_name: r.account_name, total: r.amount }))
 
   // Top suppliers by spend within the fiscal period, in SEK. The per-row SEK
   // resolution and the FX exclusion count both live in aggregateTopSuppliers,

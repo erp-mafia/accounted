@@ -127,7 +127,7 @@ const SV = {
       ? `Klart! Ditt nummer är kopplat till *${companyName}*.`
       : 'Klart! Ditt nummer är kopplat till *Accounted*.'
     const tips =
-      'Skicka kvitton, fakturor, avtal och annan post hit som foto eller PDF så lägger jag dem rätt i Accounted: kvitton och fakturor i *Inkommande*, resten i *Arkiv*. ' +
+      'Skicka kvitton, fakturor, avtal och annan post hit som foto eller PDF så lägger jag dem rätt i Accounted: kvitton och fakturor i *Inkorgen*, resten i *Arkiv*. ' +
       'Två tips: skicka som _dokument_ (gem-ikonen) för bästa skärpa, och en fil per dokument. Flersidiga dokument skickas som PDF.'
     // The words for the question list only where it can reach the person.
     const outro = questionList
@@ -147,20 +147,20 @@ const SV = {
   m4Ack: ({ merchant, amount, date }: LinkedTemplateArgs) => {
     const who = merchant ? `${merchant}, ` : ''
     const when = date ? ` (${date})` : ''
-    return `*Kvitto mottaget:* ${who}${amount}${when}. Ligger i Inkommande, granska och bokför i appen.`
+    return `*Kvitto mottaget:* ${who}${amount}${when}. Ligger i Inkorgen, granska och bokför i appen.`
   },
 
   m4AckEmpty: () =>
-    '*Mottaget.* Inget belopp att läsa av, så jag läser dokumentet och lägger det där det hör hemma: kvitton i Inkommande, annat i Arkiv.',
+    '*Mottaget.* Inget belopp att läsa av, så jag läser dokumentet och lägger det där det hör hemma: kvitton i Inkorgen, annat i Arkiv.',
 
   // The reading was skipped: nothing will fill the fields in, so say so
   // instead of promising a reading or asking for the file again (crm#1779).
   m4AckUnread: () =>
-    '*Mottaget.* Det ligger i Inkommande men lästes inte av automatiskt, så fyll i belopp och datum i appen när du bokför det.',
+    '*Mottaget.* Det ligger i Inkorgen men lästes inte av automatiskt, så fyll i belopp och datum i appen när du bokför det.',
 
   // One short line: when the earlier copy came in and where it is now, the
   // upload's answer in the chat's words: the same two places every other
-  // message of the chat names (Inkommande, Arkiv).
+  // message of the chat names (Inkorg, Arkiv).
   m4Duplicate: ({ date, place }: DuplicateCopyArgs) => {
     const where =
       place.kind === 'voucher' && place.voucher
@@ -171,14 +171,14 @@ const SV = {
             ? 'är bokförd'
             : place.kind === 'document'
               ? 'ligger i Arkiv'
-              : 'ligger i Inkommande'
+              : 'ligger i Inkorgen'
     return date ? `Den finns redan: den kom in ${date} och ${where}.` : `Den finns redan och ${where}.`
   },
 
   m5BurstAck: ({ lines }: { lines: string[] }) =>
     `Fick *${lines.length}* kvitton:\n` +
     lines.map((line, i) => `${i + 1}. ${line}`).join('\n') +
-    '\nAlla ligger i Inkommande i Accounted.',
+    '\nAlla ligger i Inkorgen i Accounted.',
 
   // The receipt is not ingested yet when this is asked (the item is created
   // only after the company answer), so merchant/amount are unknown here.
@@ -217,13 +217,13 @@ const SV = {
   m8RepPartial: () =>
     'Tack! Jag har sparat ditt svar som anteckning på kvittot. Kolla att deltagare och syfte kom med när du bokför i appen.',
 
-  m8RepDenied: () => 'Okej, ingen representation. Kvittot ligger i Inkommande som vanligt.',
+  m8RepDenied: () => 'Okej, ingen representation. Kvittot ligger i Inkorgen som vanligt.',
 
   m9Resend: ({ ordinal }: { ordinal?: number | null } = {}) =>
     ordinal != null
       ? `Kvitto ${ordinal} blev för lågupplöst för att läsas av, WhatsApp komprimerar foton hårt. Skicka gärna det igen som *dokument* (gem-ikonen -> _Dokument_) så behålls full skärpa.`
       : 'Bilden blev för lågupplöst för att läsas av, WhatsApp komprimerar foton hårt.\n\n' +
-        'Skicka gärna samma kvitto igen som *dokument*: gem-ikonen -> _Dokument_ -> välj bilden. Då behålls full skärpa. Kvittot ligger kvar i Inkommande så länge.',
+        'Skicka gärna samma kvitto igen som *dokument*: gem-ikonen -> _Dokument_ -> välj bilden. Då behålls full skärpa. Kvittot ligger kvar i Inkorgen så länge.',
 
   // Text arrived while a re-send question is open: the words cannot replace
   // the file, so they are kept as a note and the question stays open.
@@ -265,10 +265,10 @@ const SV = {
   // The 500/day company quota resets at midnight, so "cirka 10 minuter" is
   // simply wrong there: never promise a minute count we cannot keep.
   m17RateLimitedDay: () =>
-    'Dagens gräns för mottagna filer är nådd för det här företaget. Jag tar emot fler i morgon, eller ladda upp direkt i appen under *Inkommande* så kommer de in nu.',
+    'Dagens gräns för mottagna filer är nådd för det här företaget. Jag tar emot fler i morgon, eller ladda upp direkt i *Inkorgen* i appen så kommer de in nu.',
 
   m18Error: () =>
-    'Något gick fel när jag tog emot filen. Försök igen om en stund, eller ladda upp kvittot direkt i appen under *Inkommande*. Skriv *hjälp* om det fortsätter.',
+    'Något gick fel när jag tog emot filen. Försök igen om en stund, eller ladda upp kvittot direkt i *Inkorgen* i appen. Skriv *hjälp* om det fortsätter.',
 
   // The company question could not even be asked: the linked user has fewer
   // than 2 companies to choose between, so the receipt cannot be filed and
@@ -388,7 +388,7 @@ const EN: typeof SV = {
       ? `Done! Your number is linked to *${companyName}*.`
       : 'Done! Your number is linked to *Accounted*.'
     const tips =
-      'Send receipts, invoices, agreements and other post here as a photo or PDF and I will file them where they belong in Accounted: receipts and invoices under *Inkommande*, the rest in *Arkiv*. ' +
+      'Send receipts, invoices, agreements and other post here as a photo or PDF and I will file them where they belong in Accounted: receipts and invoices in the *Inbox*, the rest in *Arkiv*. ' +
       'Two tips: send as a _document_ (the paperclip icon) for full sharpness, and one file per document. Multi-page documents go as PDF.'
     const outro = questionList
       ? 'I am an AI assistant. Type *hjälp* for human support, *stopp* to disconnect and *inga frågor* to skip questions about the bookkeeping.'
@@ -404,14 +404,14 @@ const EN: typeof SV = {
   m4Ack: ({ merchant, amount, date }: LinkedTemplateArgs) => {
     const who = merchant ? `${merchant}, ` : ''
     const when = date ? ` (${date})` : ''
-    return `*Receipt received:* ${who}${amount}${when}. It is in Inkommande, review and book it in the app.`
+    return `*Receipt received:* ${who}${amount}${when}. It is in the Inbox, review and book it in the app.`
   },
 
   m4AckEmpty: () =>
-    '*Received.* No amount to read, so I am reading the document and filing it where it belongs: receipts under Inkommande, the rest in Arkiv.',
+    '*Received.* No amount to read, so I am reading the document and filing it where it belongs: receipts in the Inbox, the rest in Arkiv.',
 
   m4AckUnread: () =>
-    '*Received.* It is in Inkommande but was not read automatically, so fill in the amount and date in the app when you book it.',
+    '*Received.* It is in the Inbox but was not read automatically, so fill in the amount and date in the app when you book it.',
 
   m4Duplicate: ({ date, place }: DuplicateCopyArgs) => {
     const where =
@@ -423,14 +423,14 @@ const EN: typeof SV = {
             ? 'is booked'
             : place.kind === 'document'
               ? 'is in Arkiv'
-              : 'is in Inkommande'
+              : 'is in the Inbox'
     return date ? `Already here: it came in on ${date} and ${where}.` : `Already here, and it ${where}.`
   },
 
   m5BurstAck: ({ lines }: { lines: string[] }) =>
     `Got *${lines.length}* receipts:\n` +
     lines.map((line, i) => `${i + 1}. ${line}`).join('\n') +
-    '\nAll of them are in Inkommande in Accounted.',
+    '\nAll of them are in the Inbox in Accounted.',
 
   m6CompanyQuestion: ({ count = 1 }: { count?: number }) =>
     count > 1
@@ -467,13 +467,13 @@ const EN: typeof SV = {
   m8RepPartial: () =>
     'Thanks! I saved your reply as a note on the receipt. Check that attendees and purpose came through when you book it in the app.',
 
-  m8RepDenied: () => 'Okay, no representation. The receipt is in Inkommande as usual.',
+  m8RepDenied: () => 'Okay, no representation. The receipt is in the Inbox as usual.',
 
   m9Resend: ({ ordinal }: { ordinal?: number | null } = {}) =>
     ordinal != null
       ? `Receipt ${ordinal} came through at too low a resolution to read, WhatsApp compresses photos hard. Please send it again as a *document* (paperclip icon -> _Document_) to keep full sharpness.`
       : 'The image came through at too low a resolution to read, WhatsApp compresses photos hard.\n\n' +
-        'Please send the same receipt again as a *document*: paperclip icon -> _Document_ -> pick the image. That keeps full sharpness. The receipt stays in Inkommande meanwhile.',
+        'Please send the same receipt again as a *document*: paperclip icon -> _Document_ -> pick the image. That keeps full sharpness. The receipt stays in the Inbox meanwhile.',
 
   m9NoteSaved: () =>
     'Thanks! Saved as a note on the receipt. Please send the same receipt again as a *document* (paperclip icon -> _Document_) so I can read the amounts.',
@@ -508,10 +508,10 @@ const EN: typeof SV = {
     `That was a lot of files in a short time, I am pausing intake for a bit. Try again in about ${minutes} minutes.`,
 
   m17RateLimitedDay: () =>
-    'This company has reached its daily limit for received files. I will accept more tomorrow, or upload directly in the app under *Inkommande* to get them in now.',
+    'This company has reached its daily limit for received files. I will accept more tomorrow, or upload directly to the *Inbox* in the app to get them in now.',
 
   m18Error: () =>
-    'Something went wrong receiving the file. Try again in a moment, or upload the receipt directly in the app under *Inkommande*. Type *hjälp* if it keeps happening.',
+    'Something went wrong receiving the file. Try again in a moment, or upload the receipt directly to the *Inbox* in the app. Type *hjälp* if it keeps happening.',
 
   m19NoCompany: () =>
     'I could not assign the receipt to any company. Open Accounted and check the WhatsApp linking under *Settings → Connections → WhatsApp*, then send the receipt again.',

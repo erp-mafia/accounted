@@ -9,6 +9,7 @@ import { roundOre } from '@/lib/money'
 import { isKronorCurrency } from '@/lib/bookkeeping/currency-utils'
 import { ISO_DATE_RE } from '@/lib/invariants'
 import { createLogger } from '@/lib/logger'
+import { dbError } from '@/lib/errors/db-error'
 import { matchPairs, unmatchLink, type AppliedLink, type SkippedPair } from './actions'
 import { parseAccountKey } from './schemas'
 import { todayIsoStockholm } from '@/lib/dates/iso'
@@ -187,12 +188,14 @@ export async function bookResidualAndLink(
     throw new ReconciliationResidualError('Ogiltigt datum. Ange ÅÅÅÅ-MM-DD.', 'RESIDUAL_INVALID_DATE')
   }
 
-  const { data: account } = await supabase
+  const { data: account, error: accountError } = await supabase
     .from('cash_accounts')
     .select('id, ledger_account, currency')
     .eq('company_id', companyId)
     .eq('id', parsed.cashAccountId)
     .maybeSingle<{ id: string; ledger_account: string; currency: string | null }>()
+  // An unread account is not a missing one: a retry, not a 404.
+  if (accountError) throw dbError(accountError, 'Kunde inte läsa kassakontot')
   if (!account) return null
   const ledgerAccount = account.ledger_account
   const currency = account.currency ?? 'SEK'
@@ -217,6 +220,9 @@ export async function bookResidualAndLink(
     .select('id, date, amount, description, journal_entry_id, is_ignored, cash_account_id')
     .eq('company_id', companyId)
     .in('id', ids)
+  // A failed read is no answer about the rows; an id that is no uuid (22P02)
+  // matches none and stays not found.
+  if (txError && txError.code !== '22P02') throw dbError(txError, 'Kunde inte läsa banktransaktionerna')
   if (txError || !txRows || txRows.length !== ids.length) {
     throw new ReconciliationResidualError('Någon av banktransaktionerna hittades inte.', 'RESIDUAL_ROWS_NOT_FOUND')
   }
@@ -239,6 +245,7 @@ export async function bookResidualAndLink(
       description: string | null
       lines: Array<{ account_number: string; debit_amount: number | string; credit_amount: number | string }> | null
     }>()
+  if (entryError && entryError.code !== '22P02') throw dbError(entryError, 'Kunde inte läsa verifikatet')
   if (entryError || !entry) {
     throw new ReconciliationResidualError('Verifikatet hittades inte.', 'RESIDUAL_ENTRY_NOT_FOUND')
   }

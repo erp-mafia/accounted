@@ -155,15 +155,20 @@ export async function releaseReceiveSync(
   if (error) throw new Error(`digital mailbox run release failed: ${error.message}`)
 }
 
-/** The rows the sync reads: receiving switched on or waiting for the provider's confirmation. */
+/**
+ * The rows the sync reads: receiving switched on or waiting for the provider's
+ * confirmation. Not those of an archived company: its members were told it is
+ * gone, and nobody can open the page that ends the connection.
+ */
 export async function listReceivingConnections(
   service: SupabaseClient,
   provider?: DigitalMailboxProviderId,
 ): Promise<DigitalMailboxConnection[]> {
   let query = service
     .from('digital_mailbox_connections')
-    .select('*')
+    .select('*, companies!inner(archived_at)')
     .in('receive_state', ['pending', 'active'])
+    .is('companies.archived_at', null)
     .order('last_synced_at', { ascending: true, nullsFirst: true })
   if (provider) query = query.eq('provider', provider)
   const { data, error } = await query

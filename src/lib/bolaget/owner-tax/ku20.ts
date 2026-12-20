@@ -17,7 +17,7 @@
  * longer gives (interest removed, a lender gone, a corrected personnummer) is
  * withdrawn by the next file with a borttag (capital/ku-file-identifiers.ts).
  */
-import { sumOre, roundOre, truncateToWholeKronor } from '@/lib/money'
+import { multiplyOre, roundOre, sumOre, truncateToWholeKronor } from '@/lib/money'
 import { getKontrolluppgifterLastDay } from '@/lib/tax/deadline-config'
 import { requireCompanyAdmin } from '@/lib/operations/access'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
@@ -118,7 +118,7 @@ export async function loadKu20Status(ctx: OperationContext, year: number): Promi
       reported_interest: truncateToWholeKronor(t.interest),
       reported_tax: truncateToWholeKronor(t.tax),
       delagare,
-      expected_tax: roundOre(t.interest * OWNER_INTEREST_WITHHOLDING),
+      expected_tax: multiplyOre(t.interest, OWNER_INTEREST_WITHHOLDING),
       reason: p?.personnummer_masked ? null : 'personnummer_missing',
     })
   }

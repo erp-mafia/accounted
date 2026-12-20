@@ -134,6 +134,7 @@ export function SessionTimeoutController() {
       channelRef.current?.postMessage({ type: 'heartbeat', state: payload.data })
       return true
     } catch {
+      // false: the heartbeat did not land, so the warning stays and the next one tries again
       return false
     } finally {
       heartbeatInFlightRef.current = false

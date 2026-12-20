@@ -65,12 +65,18 @@ interface SuggestionRow {
   cash_account_id: string | null
 }
 
+/** A read that failed: the row is skipped as link_failed, never taken for an answer. */
+const READ_FAILED = 'read_failed' as const
+
+/** Said on a row whose read failed: nothing was linked or cleared, a retry may. */
+const READ_FAILED_MESSAGE = 'Kunde inte läsa förslaget. Försök igen.'
+
 async function fetchSuggestionRow(
   supabase: SupabaseClient,
   companyId: string,
   transactionId: string,
-): Promise<SuggestionRow | null> {
-  const { data } = await supabase
+): Promise<SuggestionRow | null | typeof READ_FAILED> {
+  const { data, error } = await supabase
     .from('transactions')
     .select(
       'id, amount, currency, journal_entry_id, potential_journal_entry_id, potential_match_method, potential_match_confidence, cash_account_id',
@@ -78,6 +84,7 @@ async function fetchSuggestionRow(
     .eq('id', transactionId)
     .eq('company_id', companyId)
     .maybeSingle()
+  if (error) return READ_FAILED
   return (data as SuggestionRow | null) ?? null
 }
 
@@ -96,11 +103,14 @@ async function resolveSettlementAccount(
   supabase: SupabaseClient,
   companyId: string,
   cashAccountId: string | null,
-): Promise<string> {
+): Promise<string | typeof READ_FAILED> {
   const query = supabase.from('cash_accounts').select('ledger_account').eq('company_id', companyId)
-  const { data } = cashAccountId
+  const { data, error } = cashAccountId
     ? await query.eq('id', cashAccountId).maybeSingle()
     : await query.eq('is_primary', true).maybeSingle()
+  // An unread account is not a missing one: 1930 would stand in for it, and
+  // the link would be checked against another account's line.
+  if (error) return READ_FAILED
   return (data?.ledger_account as string | undefined) ?? DEFAULT_SETTLEMENT_ACCOUNT
 }
 
@@ -114,12 +124,13 @@ async function verifySuggestedAmount(
   supabase: SupabaseClient,
   tx: SuggestionRow,
   accountNumber: string,
-): Promise<string | null> {
-  const { data: lines } = await supabase
+): Promise<string | null | typeof READ_FAILED> {
+  const { data: lines, error } = await supabase
     .from('journal_entry_lines')
     .select('debit_amount, credit_amount, currency, amount_in_currency')
     .eq('journal_entry_id', tx.potential_journal_entry_id)
     .eq('account_number', accountNumber)
+  if (error) return READ_FAILED
 
   return suggestionAmountProblem(lines ?? [], tx, accountNumber)
 }
@@ -152,6 +163,10 @@ export async function confirmJournalEntrySuggestions(
   // second reads its (trigger-cleared) suggestion as gone instead of racing.
   for (const transactionId of transactionIds) {
     const tx = await fetchSuggestionRow(supabase, companyId, transactionId)
+    if (tx === READ_FAILED) {
+      result.skipped.push({ transactionId, reason: 'link_failed', message: READ_FAILED_MESSAGE })
+      continue
+    }
     if (!tx) {
       result.skipped.push({ transactionId, reason: 'not_found' })
       continue
@@ -192,12 +207,20 @@ export async function confirmJournalEntrySuggestions(
     }
 
     const accountNumber = await resolveSettlementAccount(supabase, companyId, tx.cash_account_id)
+    if (accountNumber === READ_FAILED) {
+      result.skipped.push({ transactionId, reason: 'link_failed', message: READ_FAILED_MESSAGE })
+      continue
+    }
 
     // Amount/direction revalidation: a suggestion is a snapshot, and the
     // voucher's bank leg can legally change after it was computed (inline
     // rattelse strike-and-replace keeps status 'posted', so no invalidation
     // trigger fires). Never link on a stale snapshot.
     const amountProblem = await verifySuggestedAmount(supabase, tx, accountNumber)
+    if (amountProblem === READ_FAILED) {
+      result.skipped.push({ transactionId, reason: 'link_failed', message: READ_FAILED_MESSAGE })
+      continue
+    }
     if (amountProblem) {
       result.skipped.push({ transactionId, reason: 'amount_mismatch', message: amountProblem })
       continue
@@ -273,6 +296,10 @@ export async function rejectJournalEntrySuggestions(
 
   for (const transactionId of transactionIds) {
     const tx = await fetchSuggestionRow(supabase, companyId, transactionId)
+    if (tx === READ_FAILED) {
+      result.skipped.push({ transactionId, reason: 'link_failed', message: READ_FAILED_MESSAGE })
+      continue
+    }
     if (!tx) {
       result.skipped.push({ transactionId, reason: 'not_found' })
       continue

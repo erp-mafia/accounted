@@ -190,6 +190,7 @@ export const reportsInk2 = defineOperation({
           ink2s: { '7650': 146000, '7651': 38200, '7670': 184200 },
           totals: { totalAssets: 910000, totalEquityLiabilities: 910000, operatingResult: 190000, aretsResultat: 146000 },
           resultWithOre: 145998.35,
+          resultNotInEquity: 0,
           warnings: [],
           sru_file: { download: '/api/v1/companies/…/reports/ink2/sru?period_id=7c2b…', content_type: 'application/zip', files: ['INFO.SRU', 'BLANKETTER.SRU'] },
         },
@@ -213,7 +214,10 @@ export const reportsInk2 = defineOperation({
       }),
       resultWithOre: z
         .number()
-        .describe('Årets resultat in the books, with its öre: what konto 2099 must hold in a closed year. totals.aretsResultat is the filed figure, whose rows each drop their öre.'),
+        .describe('Årets resultat in the books, with its öre: what the resultatavslut of a closed year must have put into fritt eget kapital (2090-2099). It lacks an account that no row takes, which sruBlockers then names. totals.aretsResultat is the filed figure, whose rows each drop their öre.'),
+      resultNotInEquity: z
+        .number()
+        .describe('How much of årets resultat is not moved to equity: all of it before the bokslut, 0 after. INK2R lacks it, totals.totalEquityLiabilities has it added.'),
       companyInfo: CompanyInfo,
       warnings: z.array(z.string()),
       sru_file: SruFileRef,
@@ -369,6 +373,7 @@ export const reportsInk3 = defineOperation({
       'A field with needsInput true has no final figure yet: a shared or unclassified account feeds it. The treatments and overrides are set in the app, not over v1 or MCP.',
       'allmannyttig null means the company has not stated it; INK3SUF is left out of filing until it says yes.',
       'complete stays false for an allmännyttig förening until INK3SUF names at least one ändamål enligt stadgarna.',
+      'A non-empty blockers list says what to put right before anything is filed: the INK3R does not tie to the books (correct the entries, accounts or overrides), or something is left to fill in (complete is then false). The same sentences come first in warnings.',
       'Amounts are whole kronor with öre dropped.',
     ],
     example: {
@@ -382,7 +387,9 @@ export const reportsInk3 = defineOperation({
           blanketter: ['INK3R', 'INK3S', 'INK3SUF'],
           filing: { '8640': 42000, '8650': 42000, '8653': 120000, '8673': 120000, '8663': 18000, '8685': 9000, '8686': 9000, '8695': 9000, '8822': 'X' },
           totals: { totalAssets: 310000, totalEquityLiabilities: 310000, bookkeepingResult: 18000, taxableResult: 9000, taxableSurplus: 9000 },
+          resultNotInEquity: 0,
           complete: true,
+          blockers: [],
           warnings: [],
         },
         meta: META,
@@ -433,7 +440,13 @@ export const reportsInk3 = defineOperation({
         taxableResult: z.number(),
         taxableSurplus: z.number(),
       }),
+      resultNotInEquity: z
+        .number()
+        .describe('How much of årets resultat is not moved to equity: all of it before the bokslut, 0 after. INK3R lacks it, totals.totalEquityLiabilities has it added.'),
       complete: z.boolean(),
+      blockers: z
+        .array(z.string())
+        .describe('What to put right before anything is filed, in Swedish: the INK3R does not tie to the books, or something is left to fill in. Empty when there is nothing. Also first in warnings.'),
       warnings: z.array(z.string()),
     })
     .loose(),

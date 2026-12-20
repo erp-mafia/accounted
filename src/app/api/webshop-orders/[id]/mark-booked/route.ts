@@ -8,13 +8,21 @@ import {
   isCancelledInStore,
   isCancelledWithoutRefund,
 } from '@/lib/webshop-orders/booking-status'
+import {
+  closedOrderRefusal,
+  markLinkRefusal,
+  markOrderBooked,
+  markOrderRefusal,
+  type MarkCandidate,
+} from '@/lib/webshop-orders/mark-booked'
 
 /**
  * POST /api/webshop-orders/[id]/mark-booked
  *
  * Mark one order/refund row as already booked/handled OUTSIDE the
  * integration (typically booked by hand before the store was connected), so
- * it leaves the "Att bokfora" list without creating a verifikat. An optional
+ * it leaves the "Att bokfora" list without creating a verifikat. The rules
+ * are lib/webshop-orders/mark-booked.ts, shared with bulk-mark-booked. An optional
  * journal_entry_id records which existing posted verifikat covers the order;
  * the link is informational (the entry was not produced by this row), so the
  * financial freeze deliberately does not apply.
@@ -41,7 +49,7 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
 
     const { data: order, error: fetchError } = await supabase
       .from('webshop_orders')
-      .select('id, row_type, status, refunded_total, journal_entry_id, invoice_id, manually_booked_at, manually_voided, hidden_at, legacy_transaction_id')
+      .select('id, order_number, row_type, status, refunded_total, journal_entry_id, invoice_id, manually_booked_at, manually_voided, hidden_at, legacy_transaction_id')
       .eq('id', id)
       .eq('company_id', companyId)
       .single()
@@ -49,128 +57,38 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
     if (fetchError || !order) {
       return errorResponseFromCode('WEBSHOP_ORDER_NOT_FOUND', log, { requestId })
     }
-    if (order.journal_entry_id) {
-      return errorResponseFromCode('WEBSHOP_ORDER_ALREADY_BOOKED', log, {
-        requestId,
-        details: { journal_entry_id: order.journal_entry_id },
-      })
-    }
-    if (order.invoice_id) {
-      return errorResponseFromCode('WEBSHOP_ORDER_ALREADY_INVOICED', log, {
-        requestId,
-        details: { invoice_id: order.invoice_id },
-      })
-    }
-    // Hidden (Dölj): neither marked nor voided until Visa igen shows it.
-    if (order.hidden_at) {
-      return errorResponseFromCode('WEBSHOP_ORDER_HIDDEN', log, { requestId })
-    }
 
     if (voided) {
       return voidOrder(order, { supabase, user, companyId, log, requestId })
     }
-    // A voided row is not booked outside: marking it booked, or linking a
-    // verifikat to it, waits until the void is undone.
-    if (order.manually_voided) {
-      return errorResponseFromCode('WEBSHOP_ORDER_VOIDED', log, { requestId })
-    }
 
-    // Same open-twin gate as the book/create-invoice routes (skeptic
-    // finding): when the money event also sits as an OPEN row in the legacy
-    // transactions inbox, marking the order would hide the twin while it is
-    // still bookable there, so the sale could reach the ledger twice. The
-    // user must book or ignore the feed row first; an ignored or booked feed
-    // row unlocks the mark (no open path to a duplicate remains).
-    if (order.legacy_transaction_id) {
-      const { data: legacyTxn } = await supabase
-        .from('open_bank_rows')
-        .select('id')
-        .eq('id', order.legacy_transaction_id)
-        .eq('company_id', companyId)
-        .maybeSingle()
-      if (legacyTxn) {
-        return errorResponseFromCode('WEBSHOP_ORDER_LEGACY_TRANSACTION_OPEN', log, {
+    try {
+      if (journal_entry_id) {
+        const refusal = markOrderRefusal(order) ?? (await markLinkRefusal(supabase, companyId, journal_entry_id))
+        if (refusal) {
+          return errorResponseFromCode(refusal.code, log, { requestId, details: refusal.details })
+        }
+      }
+      const outcome = await markOrderBooked(
+        supabase,
+        { companyId, userId: user.id, markedAt: new Date().toISOString() },
+        order,
+        journal_entry_id ?? null,
+      )
+      if (!outcome.ok) {
+        return errorResponseFromCode(outcome.refusal.code, log, {
           requestId,
-          details: { transaction_id: legacyTxn.id },
+          details: outcome.refusal.details,
         })
       }
-    }
-
-    // The optional verifikat reference must be a real, posted entry in this
-    // company: linking a draft/cancelled entry would assert underlag that
-    // does not exist in the ledger.
-    if (journal_entry_id) {
-      const { data: entry } = await supabase
-        .from('journal_entries')
-        .select('id, status')
-        .eq('id', journal_entry_id)
-        .eq('company_id', companyId)
-        .maybeSingle()
-      if (!entry) {
-        return errorResponseFromCode('WEBSHOP_ORDER_MARK_ENTRY_NOT_FOUND', log, {
-          requestId,
-          details: { journal_entry_id },
-        })
-      }
-      if (entry.status !== 'posted') {
-        return errorResponseFromCode('WEBSHOP_ORDER_MARK_ENTRY_NOT_POSTED', log, {
-          requestId,
-          details: { journal_entry_id, status: entry.status },
-        })
-      }
-    }
-
-    if (order.manually_booked_at) {
-      // Idempotent for a bare re-mark (mirrors the transactions ignore
-      // route). A re-mark WITH a verifikat reference updates the link
-      // instead of silently dropping it (skeptic finding): the row is only
-      // marked, not booked, so refining the informational link is safe.
-      if (!journal_entry_id) {
-        return NextResponse.json({ success: true, already_marked: true })
-      }
-      const { error: linkError } = await supabase
-        .from('webshop_orders')
-        .update({ manually_booked_journal_entry_id: journal_entry_id })
-        .eq('id', id)
-        .eq('company_id', companyId)
-        .is('journal_entry_id', null)
-        .is('invoice_id', null)
-      if (linkError) {
-        log.error('failed to update manual booking link', linkError, { orderId: id })
-        return errorResponse(linkError, log, { requestId })
-      }
-      return NextResponse.json({ success: true, already_marked: true, link_updated: true })
-    }
-
-    // Conditional claim: a concurrent book/create-invoice between our read
-    // and this update must win cleanly (zero rows matched here).
-    const { data: marked, error: markError } = await supabase
-      .from('webshop_orders')
-      .update({
-        manually_booked_at: new Date().toISOString(),
-        manually_booked_by: user.id,
-        manually_booked_journal_entry_id: journal_entry_id ?? null,
+      return NextResponse.json({
+        success: true,
+        ...(outcome.alreadyMarked ? { already_marked: true } : {}),
+        ...(outcome.linkUpdated ? { link_updated: true } : {}),
       })
-      .eq('id', id)
-      .eq('company_id', companyId)
-      .is('journal_entry_id', null)
-      .is('invoice_id', null)
-      .is('manually_booked_at', null)
-      .is('hidden_at', null)
-      .select('id')
-
-    if (markError) {
-      log.error('failed to mark webshop order as manually booked', markError, {
-        orderId: id,
-      })
-      return errorResponse(markError, log, { requestId })
+    } catch (error) {
+      return errorResponse(error, log, { requestId })
     }
-    if (!marked || marked.length === 0) {
-      // Raced: the row was booked, invoiced or marked concurrently.
-      return errorResponseFromCode('WEBSHOP_ORDER_ALREADY_BOOKED', log, { requestId })
-    }
-
-    return NextResponse.json({ success: true })
   },
   { requireWrite: true },
 )
@@ -214,16 +132,6 @@ export const DELETE = withRouteContext<{ params: Promise<{ id: string }> }>(
 
 type MarkContext = Pick<RouteContext, 'supabase' | 'user' | 'companyId' | 'log' | 'requestId'>
 
-interface VoidCandidate {
-  id: string
-  row_type: 'order' | 'refund'
-  status: string
-  refunded_total: number
-  manually_booked_at: string | null
-  manually_voided: boolean | null
-  legacy_transaction_id: string | null
-}
-
 /**
  * Void an order the store cancelled (Markera som makulerad). The status
  * comes from the store: a row it does not report cancelled is refused, and so
@@ -233,9 +141,11 @@ interface VoidCandidate {
  * concurrent booking out.
  */
 async function voidOrder(
-  order: VoidCandidate,
+  order: MarkCandidate,
   { supabase, user, companyId, log, requestId }: MarkContext,
 ): Promise<NextResponse> {
+  const closed = closedOrderRefusal(order)
+  if (closed) return errorResponseFromCode(closed.code, log, { requestId, details: closed.details })
   if (order.manually_booked_at) {
     if (order.manually_voided) return NextResponse.json({ success: true, already_marked: true })
     return errorResponseFromCode('WEBSHOP_ORDER_MANUALLY_BOOKED', log, {

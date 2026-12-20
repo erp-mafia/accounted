@@ -105,6 +105,7 @@ function decodePemEnv(name: string): string | null {
     const decoded = Buffer.from(raw, 'base64').toString('utf8')
     return decoded.includes('-----BEGIN') ? decoded : null
   } catch {
+    // Not base64 PEM: read as not configured, which the status endpoint reports.
     return null
   }
 }
@@ -198,6 +199,7 @@ export function getSystemCertInfo(): SystemCertInfo | null {
       expiresSoon: daysUntilExpiry <= CERT_EXPIRY_WARNING_DAYS,
     }
   } catch {
+    // Unparseable certificate: token minting fails on it and says so (see above).
     return null
   }
 }

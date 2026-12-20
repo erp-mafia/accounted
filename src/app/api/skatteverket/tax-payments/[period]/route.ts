@@ -62,13 +62,15 @@ export const GET = withRouteContext<{ params: Promise<{ period: string }> }>(
   const periodYear = parseInt(periodMatch[1], 10)
   const periodMonth = parseInt(periodMatch[2], 10)
 
-  const { data: agi } = await supabase
+  const { data: agi, error: agiError } = await supabase
     .from('agi_declarations')
     .select('total_tax, total_avgifter, tax_payment_file_generated_at, tax_payment_file_format, tax_paid_at, status, salary_run_id')
     .eq('company_id', companyId)
     .eq('period_year', periodYear)
     .eq('period_month', periodMonth)
-    .single()
+    .maybeSingle()
+  // Thrown, not read as "no AGI for the period", like the settings read below.
+  if (agiError) throw agiError
 
   if (!agi) {
     return NextResponse.json({ data: null })

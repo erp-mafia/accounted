@@ -5,7 +5,7 @@ import { fetchEntriesWithAccountLines, fetchLinesByEntryIds } from '@/lib/bookke
 import { netVat } from '@/lib/bookkeeping/gross-split'
 import { fetchEcbEuroRate, type EcbRateLookup } from '@/lib/currency/ecb'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
-import { roundOre } from '@/lib/money'
+import { multiplyDivideOre, roundOre, sumOre } from '@/lib/money'
 import type { OperationContext, OperationOutcome, OperationWarning } from '@/lib/operations/types'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { isVatBoxAccount } from '@/lib/vat/account-vat-box'
@@ -288,6 +288,7 @@ export type OssOrder = Pick<
   | 'manually_booked_at'
   | 'invoice_id'
   | 'legacy_transaction_id'
+  | 'hidden_at'
   | 'is_paid'
   | 'paid_date'
   | 'order_date'
@@ -382,6 +383,12 @@ const WARNING_TEXT: Record<string, { sv: string; en: string }> = {
   unbooked_orders: {
     sv: 'Ordrar till andra EU-länder som betalades under kvartalet är inte bokförda än och finns inte med i underlaget. Bokför dem på Ordrar först.',
     en: 'Orders to other EU countries paid during the quarter are not booked yet and are not in the report. Book them on Orders first.',
+  },
+  // Hidden (Dölj, or the store's Bokförs inte här for the payment method): the
+  // row may be booked some other way, so nothing here says to book it.
+  hidden_orders: {
+    sv: 'Dolda ordrar och återbetalningar till andra EU-länder från kvartalet finns inte med i underlaget. Kontrollera om de ska med i deklarationen.',
+    en: 'Hidden orders and refunds to other EU countries from the quarter are not in the report. Check whether they belong in the return.',
   },
   foreign_vat_not_oss: {
     sv: 'Ordrar med utländsk moms är bokförda utan OSS-konton och finns inte med i underlaget. Välj OSS-konton under Konton per land och rätta verifikaten.',
@@ -536,13 +543,17 @@ type LedgerPlacementResult =
  * proportion: the last one takes the line, and the rate check marks its row.
  */
 function shareVatLine(placements: LedgerPlacement[], lineSek: number): void {
-  const weights = placements.map((placement) => Math.abs(placement.net_sek) * placement.vat_rate)
-  const total = weights.reduce((sum, weight) => sum + weight, 0)
+  // Net (öre) times rate (a percent to two decimals) has at most four
+  // decimals, so taken ÷ 0,01 it is whole öre and multiplyDivideOre returns
+  // it exactly: the weights and their sum are the decimal figures, not float
+  // products that can tip a share across a half öre.
+  const weights = placements.map((placement) => multiplyDivideOre(Math.abs(placement.net_sek), placement.vat_rate, 0.01))
+  const total = sumOre(weights)
   let left = lineSek
   placements.forEach((placement, i) => {
     // The last one takes what is left, so the shares sum to the line.
     const last = i === placements.length - 1
-    const share = last ? left : total === 0 ? 0 : roundOre((lineSek * weights[i]) / total)
+    const share = last ? left : total === 0 ? 0 : multiplyDivideOre(lineSek, weights[i], total)
     placement.vat_sek = roundOre(placement.vat_sek + share)
     left = roundOre(left - share)
   })
@@ -855,6 +866,7 @@ export function classifyOssBookings(input: OssClassifyInput): OssClassification 
 
   const warnings: OssUnderlagWarning[] = []
   const unbooked: string[] = []
+  const hidden: string[] = []
   const foreignNotOss: string[] = []
   for (const order of input.quarterOrders) {
     if (!destinationOf(order)) continue
@@ -864,12 +876,15 @@ export function classifyOssBookings(input: OssClassifyInput): OssClassification 
     const released = !!linked && !!input.releasedEntryIds?.has(linked) && !booked.has(order.id)
     if (!linked || released) {
       const handledElsewhere = !!order.manually_booked_at || !!order.invoice_id || !!order.legacy_transaction_id
-      if (order.is_paid && !handledElsewhere && vatBuckets.length > 0) unbooked.push(order.order_number)
+      if (order.is_paid && !handledElsewhere && vatBuckets.length > 0) {
+        ;(order.hidden_at ? hidden : unbooked).push(order.order_number)
+      }
     } else if (!byId.has(linked) && vatBuckets.some((bucket) => !isSwedishRate(bucket.rate))) {
       foreignNotOss.push(order.order_number)
     }
   }
   if (unbooked.length > 0) warnings.push(warning('unbooked_orders', unbooked))
+  if (hidden.length > 0) warnings.push(warning('hidden_orders', hidden))
   if (foreignNotOss.length > 0) warnings.push(warning('foreign_vat_not_oss', foreignNotOss))
   if (notPlaceable.length > 0) warnings.push(warning('orders_not_placeable', notPlaceable))
   if (refundsWithoutOssParent.length > 0) warnings.push(warning('refund_parent_not_oss', refundsWithoutOssParent))
@@ -1296,13 +1311,13 @@ async function loadLinkedOrders(supabase: SupabaseClient, companyId: string, ent
   for (const chunk of chunks(entryIds, ID_CHUNK)) {
     const booked = await supabase
       .from('webshop_orders')
-      .select('id, platform, row_type, parent_order_id, order_number, customer_country, currency, exchange_rate, vat_breakdown, total, total_tax, line_items, journal_entry_id, manually_booked_journal_entry_id, manually_booked_at, invoice_id, legacy_transaction_id, is_paid, paid_date, order_date, ships_nothing, ships_everything')
+      .select('id, platform, row_type, parent_order_id, order_number, customer_country, currency, exchange_rate, vat_breakdown, total, total_tax, line_items, journal_entry_id, manually_booked_journal_entry_id, manually_booked_at, invoice_id, legacy_transaction_id, hidden_at, is_paid, paid_date, order_date, ships_nothing, ships_everything')
       .eq('company_id', companyId)
       .in('journal_entry_id', chunk)
     keep(booked.data, booked.error)
     const marked = await supabase
       .from('webshop_orders')
-      .select('id, platform, row_type, parent_order_id, order_number, customer_country, currency, exchange_rate, vat_breakdown, total, total_tax, line_items, journal_entry_id, manually_booked_journal_entry_id, manually_booked_at, invoice_id, legacy_transaction_id, is_paid, paid_date, order_date, ships_nothing, ships_everything')
+      .select('id, platform, row_type, parent_order_id, order_number, customer_country, currency, exchange_rate, vat_breakdown, total, total_tax, line_items, journal_entry_id, manually_booked_journal_entry_id, manually_booked_at, invoice_id, legacy_transaction_id, hidden_at, is_paid, paid_date, order_date, ships_nothing, ships_everything')
       .eq('company_id', companyId)
       .in('manually_booked_journal_entry_id', chunk)
     keep(marked.data, marked.error)
@@ -1376,7 +1391,7 @@ async function loadQuarterOrders(supabase: SupabaseClient, companyId: string, st
     fetchAllRows<QuarterOrder>(({ from, to }) =>
       supabase
         .from('webshop_orders')
-        .select('id, platform, row_type, parent_order_id, order_number, customer_country, customer_country_taxed, currency, exchange_rate, vat_breakdown, total, total_tax, line_items, journal_entry_id, manually_booked_journal_entry_id, manually_booked_at, invoice_id, legacy_transaction_id, is_paid, paid_date, order_date, ships_nothing, ships_everything')
+        .select('id, platform, row_type, parent_order_id, order_number, customer_country, customer_country_taxed, currency, exchange_rate, vat_breakdown, total, total_tax, line_items, journal_entry_id, manually_booked_journal_entry_id, manually_booked_at, invoice_id, legacy_transaction_id, hidden_at, is_paid, paid_date, order_date, ships_nothing, ships_everything')
         .eq('company_id', companyId)
         .in('platform', [...COUNTRY_RULE_PLATFORMS])
         .in('customer_country', EU_DESTINATIONS)
@@ -1388,7 +1403,7 @@ async function loadQuarterOrders(supabase: SupabaseClient, companyId: string, st
     fetchAllRows<QuarterOrder>(({ from, to }) =>
       supabase
         .from('webshop_orders')
-        .select('id, platform, row_type, parent_order_id, order_number, customer_country, customer_country_taxed, currency, exchange_rate, vat_breakdown, total, total_tax, line_items, journal_entry_id, manually_booked_journal_entry_id, manually_booked_at, invoice_id, legacy_transaction_id, is_paid, paid_date, order_date, ships_nothing, ships_everything')
+        .select('id, platform, row_type, parent_order_id, order_number, customer_country, customer_country_taxed, currency, exchange_rate, vat_breakdown, total, total_tax, line_items, journal_entry_id, manually_booked_journal_entry_id, manually_booked_at, invoice_id, legacy_transaction_id, hidden_at, is_paid, paid_date, order_date, ships_nothing, ships_everything')
         .eq('company_id', companyId)
         .in('platform', [...COUNTRY_RULE_PLATFORMS])
         .in('customer_country', EU_DESTINATIONS)

@@ -42,6 +42,7 @@ import {
   type SkattekontoRowForDeadlines,
 } from './skattekonto-decided-charges'
 import { formatDateISO, parseDate } from '@/lib/calendar/utils'
+import { FISCAL_YEAR_RE } from '@/lib/invariants/fiscal-year'
 
 /**
  * Rolling generation horizons. Recurring skattekonto obligations (monthly
@@ -1091,7 +1092,7 @@ export function createLinkedReportPeriod(
   }
 
   // Annual: "2025"
-  if (/^\d{4}$/.test(period)) {
+  if (FISCAL_YEAR_RE.test(period)) {
     return { year: parseInt(period) }
   }
 

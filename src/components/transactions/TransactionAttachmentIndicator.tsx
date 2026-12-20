@@ -29,6 +29,9 @@ interface Props {
   /** Opens the attach dialog from the negative state. Omit for viewers:
    *  the badge then renders non-interactive. */
   onAttach?: () => void
+  /** On the visible word beside an attached underlag's icon: hide it where the
+   *  row is short of room. The aria-label and title still say it. */
+  labelClassName?: string
   className?: string
 }
 
@@ -56,6 +59,7 @@ export function TransactionAttachmentIndicator({
   missing,
   earlierSystem,
   onAttach,
+  labelClassName,
   className,
 }: Props) {
   const t = useTranslations('tx_underlag')
@@ -111,7 +115,7 @@ export function TransactionAttachmentIndicator({
           ) : (
             <PaperClipIcon className="h-3 w-3" />
           )}
-          {t('attached_label')}
+          <span className={labelClassName}>{t('attached_label')}</span>
         </Badge>
       </button>
     )
@@ -128,7 +132,7 @@ export function TransactionAttachmentIndicator({
       >
         <Badge variant="secondary" className={badgeClass}>
           <PaperClipIcon className="h-3 w-3" />
-          {t('attached_label')}
+          <span className={labelClassName}>{t('attached_label')}</span>
         </Badge>
       </Link>
     )

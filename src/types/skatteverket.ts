@@ -184,6 +184,27 @@ export interface SkattekontoLedgerCoverInfo {
   entry_count: number
 }
 
+/** Why one skattekonto row was not booked (SkattekontoBookingError's code). */
+export type SkattekontoBookingErrorCode =
+  | 'NO_COUNTER_ACCOUNT'
+  | 'NO_FISCAL_PERIOD'
+  | 'PERIOD_LOCKED'
+  | 'ALREADY_BOOKED'
+  | 'NOT_SETTLED'
+  | 'ROW_IGNORED'
+  | 'TRANSACTION_NOT_FOUND'
+  | 'LEDGER_TWIN_EXISTS'
+  | 'LEDGER_COVER_EXISTS'
+  | 'LEDGER_DIRECT_EXISTS'
+  /** A balance the counter account depends on could not be read: retry. */
+  | 'SKATTEKONTO_LEDGER_READ_FAILED'
+  /** The row could not be linked to its new verifikat; the draft was cancelled: retry. */
+  | 'CLAIM_FAILED'
+  /** The rot/rut begäran a set-off matched was deleted before it could be settled: book the row another way. */
+  | 'ROT_RUT_REQUEST_NOT_FOUND'
+  /** The rot/rut begäran a set-off matched was cancelled or rejected before it could be settled: book the row another way. */
+  | 'ROT_RUT_REQUEST_CANCELLED_OR_REJECTED'
+
 /**
  * Per-row outcome from POST /skattekonto/transaktioner/bokfor-batch.
  * `journal_entry_id` is present on success AND on COMMIT_FAILED (the draft
@@ -200,19 +221,7 @@ export interface SkattekontoBatchRowResult {
   journal_entry_id?: string
   voucher_number?: number | null
   voucher_series?: string | null
-  error_code?:
-    | 'NO_COUNTER_ACCOUNT'
-    | 'NO_FISCAL_PERIOD'
-    | 'PERIOD_LOCKED'
-    | 'ALREADY_BOOKED'
-    | 'NOT_SETTLED'
-    | 'ROW_IGNORED'
-    | 'TRANSACTION_NOT_FOUND'
-    | 'LEDGER_TWIN_EXISTS'
-    | 'LEDGER_COVER_EXISTS'
-    | 'LEDGER_DIRECT_EXISTS'
-    | 'COMMIT_FAILED'
-    | 'UNKNOWN'
+  error_code?: SkattekontoBookingErrorCode | 'COMMIT_FAILED' | 'UNKNOWN'
   error_message?: string
   ledger_twins?: SkattekontoLedgerTwin[]
   ledger_cover?: SkattekontoLedgerCoverInfo

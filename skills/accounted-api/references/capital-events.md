@@ -367,6 +367,7 @@ Posts the decision through the bookkeeping engine on the decision day: debit 209
 
 **Pitfalls:**
 - DIVIDEND_EXCEEDS_FREE_EQUITY: lower the dividend; the stämma must decide again.
+- DIVIDEND_STATUS_INVALID with origin ledger: the dividend is in the ledger already and its record was saved by half; cancel it and record who received it again.
 - CAPITAL_EQUITY_UNCHECKED: no balance sheet before the decision is in the books; enter the earlier year or its opening balances first.
 - DIVIDEND_FOREIGN_HOLDER: a recipient is resident abroad (a foreign address or a foreign id in the aktiebok); kupongskatt is not handled, so the dividend is not booked in Accounted.
 - A locked or closed period refuses the posting; the decision day decides the period.
@@ -498,7 +499,7 @@ Example response `200`:
 **Mark a booked dividend paid: book D 2898 / K bank, or link the payout verifikat already booked from the bank.**
 `scope:bookkeeping:write · risk:high · idempotent · dry-run`
 
-With journal_entry_id, links a posted verifikat that debits 2898 (what the bank feed books as Utbetald utdelning) instead of booking a second one; otherwise posts the payout through the engine on paid_on (the betalningsdag when omitted). Booking is refused while an unlinked verifikat already debits 2898 with the dividend's amount, unless book_new is true. A verifikat belongs to one dividend only. The KU31 deadline for the year is raised. Dry-runnable.
+With journal_entry_id, links a posted verifikat that debits 2898 (what the bank feed books as Utbetald utdelning) instead of booking a second one; otherwise posts the payout through the engine on paid_on (the betalningsdag when omitted). Booking is refused while unlinked verifikat already pay the dividend's amount on 2898, one or several adding up to it, unless book_new is true. A verifikat belongs to one dividend only. The KU31 deadline for the year is raised. Dry-runnable.
 
 **Use when:** The dividend left the bank.
 **Do not use for:** A dividend not yet booked (POST /dividends/{id}/book first).
@@ -587,8 +588,9 @@ The dividends with a betalningsdag in the year (booked or paid), each recipient 
 **Pitfalls:**
 - KU31_PERSONNUMMER_MISSING: the person's personnummer is added in Accounted (Aktiebok), never through the API.
 - A recipient with reason foreign_resident is taxed by kupongskatt and left out of the file without blocking it.
-- KU31_UNBOOKED_DIVIDEND: a dividend with a betalningsdag in the year is only decided; book or cancel it first.
-- KU31_LEDGER_PAYOUT: a payout on 2898 in the year (ledger_payouts) has no recipients; accounted_record_ledger_dividend stages who received it, starting from the aktiebok's split (or Bolaget, Kapital in Accounted).
+- KU31_UNBOOKED_DIVIDEND: a dividend with a betalningsdag in the year is only decided; book or cancel it first. One recorded from the ledger and saved by half is refused by the booking: cancel it and record the recipients again.
+- KU31_LEDGER_PAYOUT: a payout on 2898 in the year (ledger_payouts) has no recipients; accounted_record_ledger_dividend stages who received it, starting from the aktiebok's split (or Bolaget, Kapital in Accounted). Not when it pays a dividend decided in the register (accounted_create_dividend), such as one transfer in December with the rest in January: that dividend is in KU31 already and would be in it twice.
+- KU31_EQUITY_PAYOUT (a warning): a verifikat debits 2091 or 2098 against an asset (equity_payouts) and no dividend names it. Ask whether it was a dividend not already in the register; if so, record who received it with accounted_record_ledger_dividend, or the file leaves it out.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
@@ -605,7 +607,8 @@ Response `200`:
     file_supported: boolean,
     dividends: { dividend_id: string, decided_on: string, payment_date: string, status: string, total_amount: number, origin: string }[],
     unbooked_dividends: number,
-    ledger_payouts: { journal_entry_id: string, voucher: string, entry_date: string, description: string, amount: number }[],
+    ledger_payouts: { journal_entry_id: string, voucher: string, entry_date: string, description: string, amount: number, account: string }[],
+    equity_payouts: { journal_entry_id: string, voucher: string, entry_date: string, description: string, amount: number, account: string }[],
     recipients: { party_id: string, name: string, kind: "person" | "company", identity: string | null, amount: number, reported_amount: number, reported: boolean, reason: "legal_person" | "foreign_resident" | "personnummer_missing" | null }[],
     withdrawals: { specification_number: number, identity: string, name: string, party_id: string | null, last_in_file_at: string, withdrawn_in_file_at: string | null, never_filed: boolean }[],
     famansforetag: boolean | null,

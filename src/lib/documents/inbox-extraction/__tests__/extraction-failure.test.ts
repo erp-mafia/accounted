@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { APIConnectionError, APIError, APIUserAbortError } from '@anthropic-ai/sdk'
 import { AiCallTimeoutError } from '@/lib/ai/call-limit'
-import { classifyExtractionError } from '../extraction-failure'
+import { classifyExtractionError, isInputRefusal } from '../extraction-failure'
 
 /**
  * A provider that could not take the call is the one failure worth reading
@@ -97,5 +97,44 @@ describe('classifyExtractionError', () => {
     const b: Record<string, unknown> = { message: 'b', cause: a }
     a.cause = b
     expect(classifyExtractionError(a)).toBe('error')
+  })
+})
+
+describe('isInputRefusal', () => {
+  it('reads the 2026-12-18 answer for an image the provider cannot process as a refusal of the file', () => {
+    // The Bedrock SDK error as logged: the body carries only a message.
+    const err = APIError.generate(400, { message: 'Could not process image' }, undefined, new Headers())
+    expect(err.message).toBe('400 Could not process image')
+    expect(isInputRefusal(err)).toBe(true)
+  })
+
+  it.each([413, 415, 422])('reads a %i as a refusal of the file', (status) => {
+    expect(isInputRefusal(sdkError(status, 'refused', 'invalid_request_error'))).toBe(true)
+  })
+
+  it('reads a refusal inside the AI SDK retry wrapper, a cause or an AWS-shaped error', () => {
+    const badRequest = Object.assign(new Error('Bad Request'), { name: 'AI_APICallError', statusCode: 400 })
+    expect(isInputRefusal(Object.assign(new Error('Failed'), { lastError: badRequest }))).toBe(true)
+    expect(isInputRefusal(new Error('read failed', { cause: badRequest }))).toBe(true)
+    expect(isInputRefusal(Object.assign(new Error('Could not process image'), { name: 'ValidationException', $metadata: { httpStatusCode: 400 } }))).toBe(true)
+  })
+
+  it('never reads throttling, a timeout or an outage as a refusal: those are tried again', () => {
+    expect(isInputRefusal(sdkError(429, 'Too many requests', 'rate_limit_error'))).toBe(false)
+    expect(isInputRefusal(sdkError(408, 'Request timeout'))).toBe(false)
+    expect(isInputRefusal(sdkError(500, 'Internal server error'))).toBe(false)
+    expect(isInputRefusal(sdkError(529, 'Overloaded', 'overloaded_error'))).toBe(false)
+    expect(isInputRefusal(new AiCallTimeoutError('call_limit', 120_000, new APIUserAbortError()))).toBe(false)
+    expect(isInputRefusal(new APIConnectionError({ message: 'Connection error.' }))).toBe(false)
+  })
+
+  it('does not read a 400 about the account as a refusal of the file', () => {
+    expect(isInputRefusal(sdkError(400, 'Your credit balance is too low to access the Anthropic API.', 'invalid_request_error'))).toBe(false)
+    expect(isInputRefusal(Object.assign(new Error('The provided model identifier is invalid.'), { name: 'ValidationException', $metadata: { httpStatusCode: 400 } }))).toBe(false)
+  })
+
+  it('reads an error without a status as no refusal', () => {
+    expect(isInputRefusal(new Error('unsupported input'))).toBe(false)
+    expect(isInputRefusal(null)).toBe(false)
   })
 })

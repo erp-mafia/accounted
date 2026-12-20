@@ -139,7 +139,7 @@ describe('POST /api/v1/companies/:companyId/invoices/:id/send-payment-confirmati
   })
 
   it('404 INVOICE_PAID_NOT_FOUND for an invoice outside the company', async () => {
-    const client = makeClient({ company_members: MEMBER, invoices: { data: null, error: { message: 'no rows' } } })
+    const client = makeClient({ company_members: MEMBER, invoices: { data: null, error: null } })
     mockServiceClient.mockReturnValue(client)
     const res = await post()
     expect(res.status).toBe(404)
@@ -223,6 +223,21 @@ describe('POST /api/v1/companies/:companyId/invoices/:id/send-payment-confirmati
     expect(res.status).toBe(502)
     expect((await res.json()).error.code).toBe('INVOICE_SEND_PROVIDER_FAILED')
     expect(releaseFreeEmails).toHaveBeenCalledWith({ companyId: COMPANY_ID, period: '2026-12', count: 1 })
+  })
+
+  it('answers 502 INVOICE_PAYMENT_CONFIRMATION_UNCONFIRMED and keeps the place when the outcome is unknown', async () => {
+    sendEmailMock.mockResolvedValue({ success: false, error: 'lost reply', outcomeUnknown: true })
+    mockServiceClient.mockReturnValue(
+      makeClient({
+        company_members: MEMBER,
+        invoices: { data: invoice(), error: null },
+        company_settings: { data: company, error: null },
+      }),
+    )
+    const res = await post()
+    expect(res.status).toBe(502)
+    expect((await res.json()).error.code).toBe('INVOICE_PAYMENT_CONFIRMATION_UNCONFIRMED')
+    expect(releaseFreeEmails).not.toHaveBeenCalled()
   })
 
   it('emails the paid copy to the customer and writes nothing', async () => {

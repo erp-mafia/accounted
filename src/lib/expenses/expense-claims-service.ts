@@ -62,6 +62,7 @@ import { expensePayoutBusinessEvent, type PayoutClaimFacts } from '@/lib/bookkee
 import { chunk } from '@/lib/utils'
 import { hintedRefusalCode } from '@/lib/errors/get-structured-error'
 import { refuseWhenPairBooked } from '@/lib/operations/inbox-pair-guard'
+import { dbError } from '@/lib/errors/db-error'
 
 const log = createLogger('expenses/claims')
 
@@ -217,23 +218,27 @@ export async function planExpenseClaim(
   // account, same resolver as the privately-paid supplier-invoice path:
   // AB owners are creditors (2893), enskild firma owners make egna
   // insättningar (2018); employees are 2820 regardless of entity type.
-  const { data: company } = await supabase
+  // A failed read throws, as the account read below does: read as no company
+  // or no employee, the claim would be refused for a reason that is not true.
+  const { data: company, error: companyError } = await supabase
     .from('companies')
     .select('entity_type')
     .eq('id', companyId)
-    .single()
+    .maybeSingle()
+  if (companyError) throw dbError(companyError, 'Failed to read the company')
   if (!company?.entity_type) return { ok: false, code: 'COMPANY_NOT_FOUND' }
   const ownerLiability = ownerSettlementAccount(parseEntityType(company.entity_type), 'contribution')
   let claimantName = input.claimant_name?.trim() ?? ''
   let employeeId: string | null = null
   let liability: string = ownerLiability
   if (input.employee_id) {
-    const { data: emp } = await supabase
+    const { data: emp, error: empError } = await supabase
       .from('employees')
       .select('id, first_name, last_name')
       .eq('id', input.employee_id)
       .eq('company_id', companyId)
       .maybeSingle()
+    if (empError) throw dbError(empError, 'Failed to read the employee')
     if (!emp) return { ok: false, code: 'EMPLOYEE_NOT_FOUND' }
     employeeId = emp.id
     // The employee row is the authority: a caller must not be able to pair
@@ -945,12 +950,15 @@ export async function deleteExpenseClaim(
   // delete the register row, the entry is already 'reversed' and
   // reverseEntry would refuse it (CannotReverseNonPostedError). Reuse the
   // existing reversal and finish the delete instead of dead-ending the row.
-  const { data: entry } = await supabase
+  const { data: entry, error: entryError } = await supabase
     .from('journal_entries')
     .select('status, reversed_by_id')
     .eq('id', entryId)
     .eq('company_id', companyId)
     .maybeSingle()
+  // Unread, a storno already posted would read as none. Everything before
+  // this is safe to run again (the payslip line is gone or never was).
+  if (entryError) return { ok: false, code: 'DELETE_FAILED', detail: entryError.message }
 
   let reversalEntryId: string | null
   if (entry?.status === 'reversed') {
@@ -1010,7 +1018,6 @@ export type CreatePayoutBatchFailureCode =
   | 'CLAIMS_NOT_FOUND'
   | 'ALREADY_PAID'
   | 'MIXED_CLAIMANTS'
-  | 'MIXED_LIABILITY'
   | 'FISCAL_PERIOD_NOT_FOUND'
   | 'PERIOD_LOCKED'
   | 'ACCOUNT_NOT_IN_CHART'
@@ -1046,7 +1053,6 @@ const PAYOUT_RPC_CODES: ReadonlySet<string> = new Set<CreatePayoutBatchFailureCo
   'CLAIMS_NOT_FOUND',
   'ALREADY_PAID',
   'MIXED_CLAIMANTS',
-  'MIXED_LIABILITY',
   'FISCAL_PERIOD_NOT_FOUND',
   'PERIOD_LOCKED',
   'ACCOUNT_NOT_IN_CHART',

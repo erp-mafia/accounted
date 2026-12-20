@@ -43,6 +43,9 @@ export function hasBankFeed(input: { activeBankConnections: number; transactionC
 /**
  * What an empty Att göra list says.
  *
+ * "Booked" is booked here (lib/bookkeeping/own-entries.ts): books imported
+ * from another system do not count.
+ *
  * - 'new_ledger': the getting-started steps are still open and nothing is
  *   booked: the steps above the list are what fills it.
  * - 'no_bank_feed': the steps are closed, nothing is booked and no bank row
@@ -56,6 +59,17 @@ export type AttGoraEmptyState = 'new_ledger' | 'no_bank_feed' | 'all_done'
 export function attGoraEmptyState(input: { emptyLedger: boolean; noBankFeed: boolean }): AttGoraEmptyState {
   if (input.emptyLedger) return 'new_ledger'
   return input.noBankFeed ? 'no_bank_feed' : 'all_done'
+}
+
+/**
+ * What the last step of the books act may say about the bookkeeping: that it
+ * is running once a verifikat is booked here, that it is not when none is and
+ * no bank row can arrive (what Hem then says too), and nothing in between
+ * (bank rows are in, none is booked): the rows that wait speak for themselves.
+ */
+export function booksVerdict(input: { bookedHere: boolean; hasBankFeed: boolean }): 'running' | 'not_started' | null {
+  if (input.bookedHere) return 'running'
+  return input.hasBankFeed ? null : 'not_started'
 }
 
 /**

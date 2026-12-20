@@ -22,6 +22,7 @@ import {
 import { Switch } from '@/components/ui/switch'
 import { KPI_DEFINITIONS, getDefaultPreferences } from '@/lib/reports/kpi-definitions'
 import type { KPIPreferences } from '@/types'
+import { ACCOUNT_NUMBER_RE } from '@/lib/invariants/account-number'
 
 interface KPISettingsDialogProps {
   preferences: KPIPreferences
@@ -64,7 +65,7 @@ export function KPISettingsDialog({ preferences, onSave, saving }: KPISettingsDi
     const accounts = value
       .split(',')
       .map((s) => s.trim())
-      .filter((s) => /^\d{4}$/.test(s))
+      .filter((s) => ACCOUNT_NUMBER_RE.test(s))
 
     setDraft((prev) => ({
       ...prev,

@@ -108,6 +108,41 @@ describe('proposeSupplierInvoicePayments', () => {
     expect(booked.writes).toEqual([])
   })
 
+  it('never proposes an invoice again for the row a person turned it down for, and another row may still take it', async () => {
+    const turnedDown = {
+      company_id: COMPANY,
+      transaction_id: 'tx-no',
+      supplier_invoice_id: 'si-1',
+      action: 'suggestion_cleared',
+      previous_state: { potential_supplier_invoice_id: 'si-1' },
+    }
+    const tables = { supplier_invoices: [invoice('si-1')], payment_match_log: [turnedDown] }
+    const no = bankRow('tx-no', { counterparty_account: '999-0003' })
+
+    const alone = await run({ ...tables, open_bank_rows: [no] }, ['si-1'])
+    expect(alone.proposals).toEqual([])
+    expect(alone.writes).toEqual([])
+
+    const beside = await run(
+      { ...tables, open_bank_rows: [no, bankRow('tx-yes', { date: '2026-10-21', counterparty_account: '999-0003' })] },
+      ['si-1'],
+    )
+    expect(beside.proposals.map((p) => p.transactionId)).toEqual(['tx-yes'])
+  })
+
+  it('a recurring invoice: with the later month turned down, the earlier one is proposed instead of a tie', async () => {
+    const november = invoice('si-nov', { invoice_date: '2026-11-06', due_date: '2026-11-30' })
+    const december = invoice('si-dec', { invoice_date: '2026-11-25', due_date: '2026-12-31' })
+    const tables = { supplier_invoices: [november, december], open_bank_rows: [bankRow('tx-nov', { date: '2026-11-27' })] }
+
+    expect((await run(tables, ['si-nov'])).proposals).toEqual([])
+
+    const turnedDown = { company_id: COMPANY, transaction_id: 'tx-nov', supplier_invoice_id: 'si-dec', action: 'suggestion_cleared', previous_state: null }
+    expect((await run({ ...tables, payment_match_log: [turnedDown] }, ['si-nov'])).proposals).toMatchObject([
+      { invoiceId: 'si-nov', transactionId: 'tx-nov' },
+    ])
+  })
+
   it('reads nothing more for an invoice that takes no payment', async () => {
     const { supabase, calls } = createRowsMockSupabase({ supplier_invoices: [invoice('si-1', { status: 'paid', remaining_amount: 0 })] })
     expect(await proposeSupplierInvoicePayments(supabase as never, COMPANY, ['si-1'], { userId: 'user-1' })).toEqual([])

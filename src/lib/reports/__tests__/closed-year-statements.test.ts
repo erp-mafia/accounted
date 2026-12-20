@@ -71,7 +71,7 @@ function makeSupabase(entityType: 'aktiebolag' | 'enskild_firma') {
 
   function chain(result: unknown): Record<string, unknown> {
     const c: Record<string, unknown> = {}
-    for (const m of ['select', 'eq', 'in', 'gte', 'lte', 'lt', 'neq', 'or', 'order', 'limit', 'contains']) {
+    for (const m of ['select', 'eq', 'in', 'gte', 'lte', 'lt', 'neq', 'or', 'order', 'limit', 'contains', 'not']) {
       c[m] = () => c
     }
     c.single = async () => result

@@ -24,6 +24,7 @@
  */
 import { ACCOUNT_NUMBER_RE } from '@/lib/invariants'
 import { INK2R_ACCOUNT_MAPPINGS, isAccountInMapping } from '@/lib/reports/ink2/account-mappings'
+import type { INK2AccountMapping } from '@/lib/reports/ink2/types'
 
 /**
  * 899x (resultat, årets resultat) is not range-mapped by the engine because
@@ -45,4 +46,44 @@ export function computeSRUCode(accountNumber: string): string | null {
     if (isAccountInMapping(num, mapping)) return mapping.sruCode
   }
   return null
+}
+
+/** The side of INK2R an account of each BAS class sits on. */
+const INK2R_SECTION_BY_CLASS: Readonly<Record<string, INK2AccountMapping['section']>> = {
+  '1': 'assets',
+  '2': 'equity_liabilities',
+  '3': 'income_statement',
+  '4': 'income_statement',
+  '5': 'income_statement',
+  '6': 'income_statement',
+  '7': 'income_statement',
+  '8': 'income_statement',
+}
+
+/**
+ * INK2R fields whose accounts other parts of the product find by BAS range,
+ * not by the saved code: periodiseringsfonder (7321) for the schablonintäkt
+ * and the uppräkning on INK2S 4.6a and 4.6d (schablonintakt.ts,
+ * periodiseringsfond-uppraekning.ts), and skatt på årets resultat (7528) for
+ * the year-end's result before tax (income-tax-accounts.ts). An account
+ * outside BAS put on one of them by a code from outside would be on the form
+ * but missing from those figures, with no warning.
+ */
+const INK2R_FIELDS_FOUND_BY_RANGE: ReadonlySet<string> = new Set(['7321', '7528'])
+
+/**
+ * Whether a code from outside, such as an SIE file's #SRU, may be kept on an
+ * account: an INK2R field on the account's side of the form (the assets for
+ * class 1, equity and liabilities for class 2, the income statement for
+ * classes 3-8), and not one of INK2R_FIELDS_FOUND_BY_RANGE. The INK2 engine
+ * files an account no BAS range covers on the code saved for it
+ * (ink2-engine.ts findMappingForAccount).
+ */
+export function isKeepableInk2rCode(accountNumber: string, code: string): boolean {
+  const num = String(accountNumber).trim()
+  if (!ACCOUNT_NUMBER_RE.test(num)) return false
+  const section = INK2R_SECTION_BY_CLASS[num.charAt(0)]
+  const field = code.trim()
+  if (!section || INK2R_FIELDS_FOUND_BY_RANGE.has(field)) return false
+  return INK2R_ACCOUNT_MAPPINGS.some((mapping) => mapping.sruCode === field && mapping.section === section)
 }

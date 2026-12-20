@@ -68,10 +68,10 @@ export async function generateBokslutsbilagor(
     today: balansdag,
     windowFrom: period.period_start,
     windowTo: balansdag,
-    balanceSheet: snapshotRead.catch((): BalanceSheetSnapshot | null => null),
+    balanceSheet: snapshotRead.catch((): BalanceSheetSnapshot | null => null), // logged where the snapshot is awaited below
   })
   // The checklist degrades on a failed list; the pärm itself fails below.
-  accountsRead.catch(() => undefined)
+  accountsRead.catch(() => undefined) // only stops an unhandled rejection: awaited below, where it fails the pärm
   const [accounts, snapshot, balansdagSignoffs, latestSignoffs, attachmentRows, checklist] = await Promise.all([
     accountsRead,
     snapshotRead.catch((err): BalanceSheetSnapshot | null => {

@@ -642,8 +642,8 @@ export function computeDeductionTotalsByKind(items: ItemForDeduction[]): Deducti
     else if (item.deduction_type === 'gron_teknik') gronTeknik = (gronTeknik ?? 0) + amount
   }
   const totals: DeductionTotalsByKind = {
-    rot: Math.round(rot * 100) / 100,
-    rut: Math.round(rut * 100) / 100,
+    rot: roundOre(rot),
+    rut: roundOre(rut),
   }
   if (gronTeknik !== null) totals.gron_teknik = roundOre(gronTeknik)
   return totals

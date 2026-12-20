@@ -30,6 +30,20 @@ import {
   creditNoteNumber,
   creditNoteOriginalReference,
 } from '@/lib/invoices/build-credit-note'
+import {
+  asksForSameCredit,
+  partialCreditLedgerRefusal,
+  partialCreditNoteFields,
+  partialCreditNoteItems,
+  partialCreditNoteLines,
+  partialCreditNoteNumber,
+  partialCreditOriginalRefusal,
+  planPartialCredit,
+  readEarlierCreditNotes,
+  unfinishedPartialCredit,
+  type EarlierCreditNote,
+} from '@/lib/invoices/partial-credit'
+import { creditBooksOriginalFirst, creditNoteNeedsJournalEntry } from '@/lib/bookkeeping/booking-mode'
 import { fetchExchangeRate } from '@/lib/currency/riksbanken'
 import { isKronorCurrency, sekOfForeign } from '@/lib/bookkeeping/currency-utils'
 import { roundOre } from '@/lib/money'
@@ -172,6 +186,7 @@ function previewPaymentLink(value: string | null | undefined): string | null {
   try {
     return new URL(trimmed).protocol === 'https:' ? trimmed : null
   } catch {
+    // Not a URL: no link, as the write path stores none.
     return null
   }
 }
@@ -187,8 +202,10 @@ async function loadPreviewCustomer(
     .select('*')
     .eq('id', customerId)
     .eq('company_id', companyId)
-    .single()
-  if (error || !data) return { ok: false, code: 'INVOICE_CUSTOMER_NOT_FOUND' }
+    .maybeSingle()
+  // A failed read is not a missing customer; an id that is no uuid (22P02) is.
+  if (error && error.code !== '22P02') return { ok: false, code: 'UNKNOWN_ERROR' }
+  if (!data) return { ok: false, code: 'INVOICE_CUSTOMER_NOT_FOUND' }
   return { ok: true, customer: data as Customer }
 }
 
@@ -270,8 +287,9 @@ export async function buildInvoicePreviewDraft(params: {
     .from('company_settings')
     .select('*')
     .eq('company_id', companyId)
-    .single()
-  if (companyError || !companyRow) return { ok: false, code: 'INVOICE_SEND_COMPANY_SETTINGS_MISSING' }
+    .maybeSingle()
+  if (companyError) return { ok: false, code: 'UNKNOWN_ERROR' }
+  if (!companyRow) return { ok: false, code: 'INVOICE_SEND_COMPANY_SETTINGS_MISSING' }
   const company = companyRow as CompanySettings
 
   return params.input.credited_invoice_id
@@ -294,8 +312,9 @@ async function buildCreditNotePreview(params: {
     .select('*, items:invoice_items(*)')
     .eq('id', params.creditedInvoiceId)
     .eq('company_id', companyId)
-    .single()
-  if (error || !data) return { ok: false, code: 'INVOICE_CREDIT_ORIGINAL_NOT_FOUND' }
+    .maybeSingle()
+  if (error && error.code !== '22P02') return { ok: false, code: 'UNKNOWN_ERROR' }
+  if (!data) return { ok: false, code: 'INVOICE_CREDIT_ORIGINAL_NOT_FOUND' }
   const original = data as Invoice & { items?: InvoiceItem[] | null }
 
   // The same refusals as creating it: only a real faktura with a number can
@@ -311,32 +330,78 @@ async function buildCreditNotePreview(params: {
   const { customer } = customerResult
 
   const nowIso = new Date().toISOString()
-  const fields = buildCreditNoteFields(original, {
-    originalReference,
-    // The credit page sends its reason as the note.
-    reason: optionalTrimmed(input.notes),
-    today: params.today,
-  })
-  const items = [...(original.items ?? [])]
+  // The credit page sends its reason as the note.
+  const reason = optionalTrimmed(input.notes)
+  let fields = buildCreditNoteFields(original, { originalReference, reason, today: params.today })
+  let invoiceNumber = creditNoteNumber(originalReference)
+  let creditRows = [...(original.items ?? [])]
     .sort((a, b) => a.sort_order - b.sort_order)
-    .map((item, index) => ({
-      ...buildCreditNoteItem('preview', item),
-      id: `preview-${index}`,
-      created_at: nowIso,
-    })) as InvoiceItem[]
+    .map((item) => buildCreditNoteItem('preview', item))
+  const partialLines = input.lines?.length ? input.lines : null
+  if (partialLines) {
+    // A partial credit: the chosen rows for their quantities, planned against
+    // the credit notes the original already has and numbered after them, as
+    // POST /api/invoices with lines writes it (partial-credit.ts). It prints
+    // its exact amounts (ore_rounding false).
+    const accountingMethod = company.accounting_method === 'cash' ? 'cash' : 'accrual'
+    const journalEntryRequired = creditNoteNeedsJournalEntry(accountingMethod, original)
+    let earlier: EarlierCreditNote[]
+    try {
+      earlier = await readEarlierCreditNotes(supabase, companyId, original.id)
+    } catch {
+      return { ok: false, code: 'UNKNOWN_ERROR' }
+    }
+    // As creditInvoice reads it: a partial credit started and not finished
+    // is the one these rows finish (its own rows only), planned without it
+    // and under its own number; other rows wait for it.
+    const unfinished = unfinishedPartialCredit(original, earlier, { journalEntryRequired })
+    if (unfinished && !asksForSameCredit(unfinished, partialLines)) {
+      return {
+        ok: false,
+        code: 'INVOICE_CREDIT_PARTIAL_UNFINISHED',
+        details: {
+          credit_note_id: unfinished.id,
+          credit_note_number: unfinished.invoice_number ?? null,
+          lines: partialCreditNoteLines(unfinished),
+        },
+      }
+    }
+    if (!unfinished) {
+      const refusal = partialCreditOriginalRefusal(original, { journalEntryRequired })
+      if (refusal) return { ok: false, code: refusal.code, details: refusal.details }
+      try {
+        const ledgerRefusal = await partialCreditLedgerRefusal(supabase, companyId, original, {
+          booksOriginalFirst: creditBooksOriginalFirst(company, original),
+        })
+        if (ledgerRefusal) return { ok: false, code: ledgerRefusal.code, details: ledgerRefusal.details }
+      } catch {
+        return { ok: false, code: 'UNKNOWN_ERROR' }
+      }
+    }
+    const plan = planPartialCredit(original, partialLines, unfinished ? earlier.filter((note) => note.id !== unfinished.id) : earlier)
+    if (!plan.ok) return { ok: false, code: plan.code, details: plan.details }
+    fields = partialCreditNoteFields(original, plan, { originalReference, reason, today: params.today })
+    invoiceNumber = unfinished?.invoice_number ?? partialCreditNoteNumber(originalReference, earlier.length + 1)
+    creditRows = partialCreditNoteItems('preview', plan).sort((a, b) => a.sort_order - b.sort_order)
+  }
+  const items = creditRows.map((row, index) => ({
+    ...row,
+    id: `preview-${index}`,
+    created_at: nowIso,
+  })) as InvoiceItem[]
 
   const invoice = {
     ...fields,
     id: 'preview',
     user_id: params.userId,
-    invoice_number: creditNoteNumber(originalReference),
+    invoice_number: invoiceNumber,
     status: 'draft',
     document_type: 'invoice',
     converted_from_id: null,
     paid_at: null,
     paid_amount: null,
     qr_mode: null,
-    ore_rounding: null,
+    ore_rounding: partialLines ? false : null,
     payment_link_url: null,
     valid_until: null,
     created_at: nowIso,

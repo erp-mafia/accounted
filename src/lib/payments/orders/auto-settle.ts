@@ -39,11 +39,13 @@
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js'
-import type { Logger } from '@/lib/logger'
+import { createLogger, type Logger } from '@/lib/logger'
 import { roundOre } from '@/lib/money'
+import { dbError } from '@/lib/errors/db-error'
 import { createServiceClient } from '@/lib/supabase/server'
 import { bookSupplierBankMatch } from '@/lib/invoices/book-supplier-bank-match'
 import { unattendedSettlementMayMatch } from '@/lib/booking-review/check'
+import { readRejectedSupplierInvoices } from '@/lib/reconciliation/rejected-pairs'
 import { isMatchableSupplierInvoiceStatus } from '@/lib/bookkeeping/matchable-statuses'
 import type { SupplierInvoice, Transaction } from '@/types'
 import {
@@ -59,6 +61,8 @@ import {
 } from './debit-match'
 import { SIGNING_FINISHED_BATCH_STATUSES } from './status'
 import { logPaymentOrderEvents, type PaymentOrderBatchRow, type PaymentOrderRow } from './types'
+
+const log = createLogger('payments/orders/auto-settle')
 
 /** How far back an open order is still a candidate for a debit in a new batch. */
 export const OPEN_ORDER_LOOKBACK_DAYS = 60
@@ -111,10 +115,13 @@ export async function loadOpenPaymentOrders(
       .gte('created_at', since)
       .order('created_at', { ascending: true })
       .limit(500)
-    if (error) return []
+    // Logged with the thrown failures below.
+    if (error) throw new Error(error.message)
     const orders = await withFinishedSignings(supabase, Array.isArray(data) ? (data as PaymentOrderRow[]) : [])
     return orders.filter((order) => isDebitSettleableOrder(order) || isDebitLinkableOrder(order))
-  } catch {
+  } catch (err) {
+    // Never throws (see above): the batch's other heuristics run without the orders.
+    log.warn('open payment orders could not be read', { companyId, error: err instanceof Error ? err.message : String(err) })
     return []
   }
 }
@@ -157,6 +164,8 @@ export async function withFinishedSignings<T extends Pick<PaymentOrderRow, 'comp
 export type SettleRefusal =
   | 'order_not_open'
   | 'transaction_not_open'
+  /** A person has said this debit did not pay the invoice (dismissSupplierInvoiceSuggestion). */
+  | 'turned_down'
   | 'amount_mismatch'
   | 'invoice_not_matchable'
   /** A block (Spärr) may hold what the settlement books: a person books it (accounted#145). */
@@ -206,12 +215,14 @@ export async function settleOrderWithDebit(
   try {
     // The order, as it is now: another debit or a person may have settled it
     // since the caller read it.
-    const { data: orderData } = await supabase
+    // A failed read throws to the catch below: booking_failed, never "not open".
+    const { data: orderData, error: orderError } = await supabase
       .from('payment_orders')
       .select('*')
       .eq('id', args.order.id)
       .eq('company_id', companyId)
       .maybeSingle()
+    if (orderError) throw dbError(orderError)
     const order = (orderData ?? null) as PaymentOrderRow | null
     if (!order || !isDebitSettleableOrder(order) || !order.supplier_invoice_id) {
       return { ok: false, reason: 'order_not_open' }
@@ -220,12 +231,13 @@ export async function settleOrderWithDebit(
     // The debit, as it is now: unbooked, unlinked, not ignored, an expense.
     // A row booked only through voucher links passes this read; the booking
     // below refuses it (MATCH_SI_TX_ALREADY_BOOKED, accounted#58).
-    const { data: txData } = await supabase
+    const { data: txData, error: txError } = await supabase
       .from('transactions')
       .select('*')
       .eq('id', args.transaction.id)
       .eq('company_id', companyId)
       .maybeSingle()
+    if (txError) throw dbError(txError)
     const transaction = (txData ?? null) as Transaction | null
     if (
       !transaction ||
@@ -235,6 +247,15 @@ export async function settleOrderWithDebit(
       !(transaction.amount < 0)
     ) {
       return { ok: false, reason: 'transaction_not_open' }
+    }
+
+    // A person has said this debit did not pay the invoice. The amount, the
+    // account, the day and the payee are what the suggestion they turned down
+    // was guessed from, so none of them outweighs the answer. The order's own
+    // end-to-end id does: there the bank itself names the payment.
+    if (basis !== 'end_to_end_id') {
+      const turnedDown = await readRejectedSupplierInvoices(supabase, companyId, [transaction.id])
+      if (turnedDown.get(transaction.id)?.has(order.supplier_invoice_id)) return { ok: false, reason: 'turned_down' }
     }
 
     // The debit must move exactly what the order said, in its currency (a
@@ -252,12 +273,13 @@ export async function settleOrderWithDebit(
 
     // The invoice with its supplier and items (the cash-method builder books
     // the items), and still open for at least the order's amount.
-    const { data: invoiceData } = await supabase
+    const { data: invoiceData, error: invoiceError } = await supabase
       .from('supplier_invoices')
       .select('*, supplier:suppliers(*), items:supplier_invoice_items(*)')
       .eq('id', order.supplier_invoice_id)
       .eq('company_id', companyId)
       .maybeSingle()
+    if (invoiceError) throw dbError(invoiceError)
     const invoice = (invoiceData ?? null) as InvoiceRow | null
     const remaining = invoice ? Number(invoice.remaining_amount ?? invoice.total - (invoice.paid_amount || 0)) : 0
     if (!invoice || !isMatchableSupplierInvoiceStatus(invoice.status) || remaining + 0.005 < Number(order.amount)) {
@@ -355,7 +377,7 @@ async function linkOrderToPayment(
   }
   if (after.supplier_invoice_payment_id) return 'trigger'
 
-  const { data: paymentData } = await supabase
+  const { data: paymentData, error: paymentError } = await supabase
     .from('supplier_invoice_payments')
     .select('id')
     .eq('company_id', order.company_id)
@@ -363,10 +385,11 @@ async function linkOrderToPayment(
     .eq('supplier_invoice_id', order.supplier_invoice_id as string)
     .maybeSingle()
   const paymentId = (paymentData as { id: string } | null)?.id
-  if (!paymentId) {
+  if (paymentError || !paymentId) {
     evidence.log.error('payment row of a debit-settled order not found; order left unsettled', undefined, {
       orderId: order.id,
       transactionId: transaction.id,
+      error: paymentError?.message ?? null,
     })
     return null
   }
@@ -460,22 +483,24 @@ export interface LinkOrderToDebitArgs {
 export async function linkOrderToDebit(supabase: SupabaseClient, args: LinkOrderToDebitArgs): Promise<LinkOrderToDebitResult> {
   const companyId = args.order.company_id
   try {
-    const { data: orderData } = await supabase
+    const { data: orderData, error: orderError } = await supabase
       .from('payment_orders')
       .select('*')
       .eq('id', args.order.id)
       .eq('company_id', companyId)
       .maybeSingle()
+    if (orderError) return { ok: false, reason: 'link_failed' }
     const read = (orderData ?? null) as PaymentOrderRow | null
     const [order] = read ? await withFinishedSignings(supabase, [read]) : []
     if (!order || !isDebitLinkableOrder(order)) return { ok: false, reason: 'order_not_linkable' }
 
-    const { data: txData } = await supabase
+    const { data: txData, error: txError } = await supabase
       .from('transactions')
       .select('*')
       .eq('id', args.transaction.id)
       .eq('company_id', companyId)
       .maybeSingle()
+    if (txError) return { ok: false, reason: 'link_failed' }
     const transaction = (txData ?? null) as Transaction | null
     if (!transaction || transaction.is_ignored || transaction.supplier_invoice_id || !(transaction.amount < 0)) {
       return { ok: false, reason: 'transaction_not_open' }

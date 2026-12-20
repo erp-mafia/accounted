@@ -32,6 +32,9 @@ import { detectLedgerDuplicateVoucher, resolveTransactionAmountSek } from '@/lib
 import { findExactCoveringSet } from '@/lib/reconciliation/covering-set'
 import { roundOre } from '@/lib/money'
 import { isMissingRpcSignature } from '@/lib/bookkeeping/actor-rpc'
+import { createLogger } from '@/lib/logger'
+
+const log = createLogger('invoices/duplicate-payment-detection')
 
 /** BAS "kassa och bank" range. 1910-1919 = kassa, 1920-1949 = bank/giro. */
 const BANK_ACCOUNT_LOW = 1910
@@ -715,12 +718,18 @@ export async function detectExplainingVoucherSets(
       // wrapper exists, the set-returning read as before (at most 1000
       // legs). Delete this branch once 20261202131700 has run everywhere.
       const fallback = await supabase.rpc('get_unexplained_bank_legs', legArgs)
-      if (fallback.error) return result
+      // Logged with the thrown failures below.
+      if (fallback.error) throw new Error(fallback.error.message)
       legRows = (fallback.data ?? []) as UnexplainedLegRow[]
     } else {
-      return result
+      throw new Error(error.message)
     }
-  } catch {
+  } catch (err) {
+    // Fails open (see above): no row is proposed as explained, so nothing is settled on it.
+    log.warn('unexplained bank legs could not be read; no explaining set is proposed', {
+      companyId: args.companyId,
+      error: err instanceof Error ? err.message : String(err),
+    })
     return result
   }
   const legs: BankLegRow[] = legRows.map((r) => ({

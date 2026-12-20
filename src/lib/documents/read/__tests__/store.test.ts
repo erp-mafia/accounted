@@ -138,6 +138,55 @@ describe('readAndStoreDocument', () => {
     expect(log.warn).toHaveBeenCalledWith(expect.stringContaining('could not be downloaded'), expect.objectContaining({ doc: 'doc-1' }))
   })
 
+  it("stores what storage answered when the error's message says nothing (a Cloudflare 522, 2026-12-18), and leaves it to a retry", async () => {
+    const timeout = Object.assign(new Error('<none>'), { name: 'StorageApiError', status: 522, statusCode: '522' })
+    asMock(downloadDocumentObject).mockResolvedValue({ blob: null, error: timeout, errors: [timeout], resolvedPath: null })
+    const { supabase, calls } = makeSupabase()
+    const out = await readAndStoreDocument(supabase, doc)
+    expect(out).toEqual({ status: 'error', reason: 'download_failed: StorageApiError 522: <none>' })
+    expect(calls[0].payload).toMatchObject({ read_error: 'download_failed: StorageApiError 522: <none>' })
+  })
+
+  it('reads an object storage does not hold at any key as final: no later attempt finds it', async () => {
+    const missing = Object.assign(new Error('Object not found'), { name: 'StorageApiError', status: 400, statusCode: '404' })
+    asMock(downloadDocumentObject).mockResolvedValue({ blob: null, error: missing, errors: [missing, missing], resolvedPath: null })
+    const { supabase, calls } = makeSupabase()
+    const out = await readAndStoreDocument(supabase, doc)
+    expect(out).toEqual({ status: 'error', reason: 'download_failed: StorageApiError 400 (404): Object not found', final: true })
+    expect(calls[0].payload).toMatchObject({ read_error: 'download_failed: StorageApiError 400 (404): Object not found' })
+  })
+
+  it('reads a missing object as final only when every key answered not found', async () => {
+    const missing = Object.assign(new Error('Object not found'), { name: 'StorageApiError', status: 400, statusCode: '404' })
+    const timeout = Object.assign(new Error('<none>'), { name: 'StorageApiError', status: 522, statusCode: '522' })
+    asMock(downloadDocumentObject).mockResolvedValue({ blob: null, error: missing, errors: [missing, timeout], resolvedPath: null })
+    const { supabase } = makeSupabase()
+    expect(await readAndStoreDocument(supabase, doc)).not.toHaveProperty('final')
+  })
+
+  it('stamps a file the provider refused (400 "Could not process image") as final and reports it once', async () => {
+    asMock(downloadDocumentObject).mockResolvedValue({ blob: new Blob([Buffer.from('png')]), error: null, resolvedPath: 'p' })
+    asMock(readDocumentBytes).mockRejectedValue(Object.assign(new Error('400 Could not process image'), { status: 400 }))
+    const { supabase, calls } = makeSupabase()
+    const out = await readAndStoreDocument(supabase, { ...doc, mime_type: 'image/png' })
+    expect(out).toEqual({ status: 'error', reason: 'read_failed: 400 Could not process image', final: true })
+    // The document says why it has no text, as before.
+    expect(calls[0].payload).toMatchObject({ read_error: 'read_failed: 400 Could not process image' })
+    expect(log.error).toHaveBeenCalledTimes(1)
+    expect(log.error).toHaveBeenCalledWith(expect.stringContaining('refused by the reader'), expect.objectContaining({ doc: 'doc-1', reason: '400 Could not process image' }))
+    await readAndStoreDocument(supabase, { ...doc, mime_type: 'image/png', read_error: 'read_failed: 400 Could not process image' })
+    expect(log.error).toHaveBeenCalledTimes(1)
+  })
+
+  it('never reads a throttled reading (429) as final: it is not stamped and is tried again', async () => {
+    asMock(downloadDocumentObject).mockResolvedValue({ blob: new Blob([Buffer.from('png')]), error: null, resolvedPath: 'p' })
+    asMock(readDocumentBytes).mockRejectedValue(Object.assign(new Error('429 Too many requests'), { status: 429 }))
+    const { supabase, calls } = makeSupabase()
+    const out = await readAndStoreDocument(supabase, { ...doc, mime_type: 'image/png' })
+    expect(out).toEqual({ status: 'error', reason: 'reader_unavailable: 429 Too many requests' })
+    expect(calls).toEqual([])
+  })
+
   it('never stamps a document because the reader itself could not be loaded', async () => {
     asMock(downloadDocumentObject).mockResolvedValue({ blob: new Blob([Buffer.from('x')]), error: null, resolvedPath: 'p' })
     asMock(readDocumentBytes).mockRejectedValue(new ReaderUnavailableError('pdf_text', new Error('Cannot find native binding')))

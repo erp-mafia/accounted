@@ -103,6 +103,8 @@ function mockSupabase(opts: {
   accountingMethod?: string | null
   // company_settings.company_name: the name edited in Inställningar.
   settingsCompanyName?: string | null
+  // The company_settings read fails (a statement timeout).
+  settingsReadFails?: boolean
   // company_settings.vat_registered and moms_period. undefined → not on the row.
   vat?: { registered: boolean | null; period: string | null }
   // fiscal_periods rows. undefined → the read fails (unexpected table).
@@ -226,7 +228,7 @@ function mockSupabase(opts: {
         return {
           select: vi.fn(() => ({
             eq: vi.fn(() => ({
-              maybeSingle: vi.fn().mockResolvedValue({
+              maybeSingle: vi.fn().mockResolvedValue(opts.settingsReadFails ? { data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } } : {
                 data:
                   opts.accountingMethod === undefined &&
                   opts.dimensionsEnabled === undefined &&
@@ -593,6 +595,20 @@ describe('gnubok_get_agent_briefing tool', () => {
       company: { name: string | null }
     }
     expect(result.company.name).toBe('Exempelbolaget')
+  })
+
+  it('names no company when the settings cannot be read, never the onboarding snapshot alone', async () => {
+    const tool = tools.find((t) => t.name === 'gnubok_get_agent_briefing')!
+    const supabase = mockSupabase({
+      profile: null,
+      company: { name: 'Piteå kyl & hushåll', org_number: '556677-8899', entity_type: 'aktiebolag' },
+      settingsReadFails: true,
+    })
+    const result = (await tool.execute({}, 'company-1', 'user-1', supabase as never, { type: 'api_key' })) as {
+      company: { name: string | null; org_number: string | null }
+    }
+    expect(result.company.name).toBeNull()
+    expect(result.company.org_number).toBe('556677-8899')
   })
 
   it('always returns the company id even when the company/settings rows are missing', async () => {
@@ -1369,6 +1385,33 @@ describe('skatteverket_connection health block', () => {
       { type: 'api_key' }
     )) as Record<string, unknown>
     expect('skatteverket_connection' in result).toBe(false)
+  })
+
+  it.each([
+    ['answers an error', () => {
+      const answer = { data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } }
+      const chain: Record<string, unknown> = {}
+      for (const m of ['select', 'eq', 'order']) chain[m] = () => chain
+      chain.then = (resolve: (v: unknown) => void) => resolve(answer)
+      return chain
+    }],
+    ['throws', () => { throw new Error('fetch failed') }],
+  ])('says the status is unknown when the token read %s, instead of leaving the block out (never connected)', async (_case, tokens) => {
+    const base = withServiceReads(mockSupabase({ profile: null, skvTokenRows: [] }))
+    const baseFrom = base.from
+    const supabase = {
+      ...base,
+      from: vi.fn((table: string) => (table === 'skatteverket_tokens' ? tokens() : baseFrom(table))),
+    }
+    const result = (await tool().execute(
+      {},
+      'company-1',
+      'user-1',
+      supabase as never,
+      { type: 'api_key' }
+    )) as { skatteverket_connection?: { status: string; message: string } }
+    expect(result.skatteverket_connection).toMatchObject({ status: 'unknown' })
+    expect(result.skatteverket_connection?.message).toContain('gnubok_connect_skatteverket')
   })
 
   it('omits the block when the skatteverket extension is disabled, even with a token row', async () => {

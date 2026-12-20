@@ -217,6 +217,7 @@ export async function createSalaryRunWithEmployees(
       // The partial unique index (status != 'corrected') guarantees at most
       // one live run per period; surface it so the caller can continue with
       // gnubok_get_salary_run / the run page instead of guessing.
+      // read-error-ignored: the insert was already refused and nothing is written; the read only names the existing run in the 409, which answers without one
       const { data: existing } = await supabase
         .from('salary_runs')
         .select('id, status')

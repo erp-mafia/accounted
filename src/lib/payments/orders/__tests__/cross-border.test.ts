@@ -3,7 +3,7 @@ import { createTableMockSupabase } from '@/tests/helpers'
 import { PaymentProviderError } from '@/lib/payments/initiation/provider'
 import { abroadQuoteLapsed, isAbroadOrder, loadAbroadPayees, quoteAbroadOrder, ABROAD_QUOTE_SIGN_WITHIN_MINUTES } from '../cross-border'
 import { findOrderForDebit, orderDebitAmount } from '../debit-match'
-import { COMPANY, claimedOrder, fakeProvider, order } from './fixtures'
+import { claimedOrder, COMPANY, EXECUTION_DAY, fakeProvider, order } from './fixtures'
 
 const DE_IBAN = 'DE89370400440532013000'
 const abroad = (id: string, overrides = {}) =>
@@ -54,7 +54,7 @@ describe('payments abroad: the order', () => {
 
   it('matches the SEK debit of a payment abroad by its quote\'s total', () => {
     const sent = abroad('o1', { status: 'executed', provider_payment_id: 'pay-1', fx_total_amount: 1441.23 })
-    const debit = { amount: -1441.23, currency: 'SEK', date: '2031-10-21', end_to_end_id: null, cash_account_id: 'acct-1', counterparty_name: null }
+    const debit = { amount: -1441.23, currency: 'SEK', date: EXECUTION_DAY, end_to_end_id: null, cash_account_id: 'acct-1', counterparty_name: null }
     expect(findOrderForDebit(debit as never, [sent])).toMatchObject({ order: { id: 'o1' }, basis: 'amount_account_date' })
     expect(findOrderForDebit({ ...debit, amount: -130, currency: 'EUR' } as never, [sent])).toBeNull()
   })
@@ -99,7 +99,7 @@ describe('quoteAbroadOrder', () => {
     const target = claimedOrder('o1', { currency: 'EUR', amount: 130, payee_type: 'iban', payee_iban: DE_IBAN, payee_bic: 'COBADEFFXXX' })
     const quoted = await quoteAbroadOrder(db.supabase as never, { companyId: COMPANY, batchId: 'batch-1', log: log as never }, provider, {} as never, target, payee)
     expect(quoted).toMatchObject({ ok: true, quote: { fxQuoteId: 'Q-1', totalAmount: 1441.23 } })
-    expect(provider.createFxQuote).toHaveBeenCalledWith({}, { sourceCurrency: 'SEK', targetCurrency: 'EUR', countryCode: 'DE', amount: 130, requestedExecutionDate: '2031-10-21' })
+    expect(provider.createFxQuote).toHaveBeenCalledWith({}, { sourceCurrency: 'SEK', targetCurrency: 'EUR', countryCode: 'DE', amount: 130, requestedExecutionDate: EXECUTION_DAY })
     const [patch] = db.findCalls('payment_orders', 'update')[0] as [Record<string, unknown>]
     expect(patch).toMatchObject({ fx_quote_id: 'Q-1', fx_rate: 11.0748, fx_fee: 1.5, fx_total_amount: 1441.23 })
     expect(typeof patch.fx_quoted_at).toBe('string')

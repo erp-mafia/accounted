@@ -235,6 +235,14 @@ describe('POST /api/webshop-orders/[id]/book', () => {
     expect(mockCreateDraftEntry).not.toHaveBeenCalled()
   })
 
+  it('books nothing when the legacy feed transaction cannot be read', async () => {
+    enqueue({ data: makeOrderRow({ legacy_transaction_id: 'txn-1' }) })
+    enqueue({ data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } })
+    const { status } = await parseJsonResponse(await postBook())
+    expect(status).toBeGreaterThanOrEqual(500)
+    expect(mockCreateDraftEntry).not.toHaveBeenCalled()
+  })
+
   it('returns 409 when the legacy feed transaction is already booked', async () => {
     enqueue({ data: makeOrderRow({ legacy_transaction_id: 'txn-1' }) })
     enqueue({ data: { id: 'txn-1', journal_entry_id: 'je-77', is_ignored: false } })

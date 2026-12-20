@@ -89,6 +89,7 @@ function extractEbCode(body: string): string | undefined {
       : undefined
     return candidate !== undefined && EB_CODE_RE.test(candidate) ? candidate : undefined
   } catch {
+    // Not an envelope: no code, a diagnostic bonus only (docstring).
     return undefined
   }
 }
@@ -98,6 +99,7 @@ function extractProviderToken(body: string): string | undefined {
     const parsed = JSON.parse(body) as { error?: unknown } | null
     return typeof parsed?.error === 'string' && EB_CODE_RE.test(parsed.error) ? parsed.error : undefined
   } catch {
+    // Not JSON: no provider token for the diagnostic.
     return undefined
   }
 }

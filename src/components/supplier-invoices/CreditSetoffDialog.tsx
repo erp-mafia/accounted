@@ -16,15 +16,19 @@ import { getErrorMessage, getResponseErrorMessage, type ErrorLocale } from '@/li
 import { isIsoDateShaped } from '@/lib/invariants'
 import { formatAmountInput, parseAmountInput, roundOre, sumOre } from '@/lib/money'
 import type { CreditSetoffView } from '@/lib/invoices/supplier-credit-setoff/book'
-import { suggestCreditSetoff } from '@/lib/invoices/supplier-credit-setoff/plan'
+import { referencedFirst, suggestReferencedSetoff } from '@/lib/invoices/supplier-credit-setoff/plan'
 import { formatCurrency, formatDate } from '@/lib/utils'
+
+/** The route's answer: the set-off view and the invoice the credit note names (lib/supplier-invoices/credit-reference.ts). */
+type SetoffDialogView = CreditSetoffView & { referenced_invoice_id?: string | null }
 
 /**
  * "Kvitta mot fakturor": a supplier's credit set off against the same
  * supplier's open invoices, in whole or in part
  * (lib/invoices/supplier-credit-setoff/book.ts). Opens with the credit spread over
- * the invoices, oldest due first; the person changes the amounts, and nothing
- * is booked before they confirm. Mounted per opening.
+ * the invoices: first the one the credit note says it credits, then oldest due
+ * first. The person changes the amounts, and nothing is booked before they
+ * confirm. Mounted per opening.
  */
 export function CreditSetoffDialog({
   invoiceId,
@@ -43,7 +47,7 @@ export function CreditSetoffDialog({
   const tCommon = useTranslations('common')
   const locale = useLocale() as ErrorLocale
   const { toast } = useToast()
-  const [view, setView] = useState<CreditSetoffView | null>(null)
+  const [view, setView] = useState<SetoffDialogView | null>(null)
   const [loadFailed, setLoadFailed] = useState(false)
   const [amounts, setAmounts] = useState<Record<string, string>>({})
   const today = todayIsoStockholm()
@@ -55,14 +59,15 @@ export function CreditSetoffDialog({
     try {
       const res = await fetch(`/api/supplier-invoices/${invoiceId}/setoff`, { cache: 'no-store' })
       if (!res.ok) throw new Error(String(res.status))
-      const { data } = (await res.json()) as { data: CreditSetoffView }
+      const { data } = (await res.json()) as { data: SetoffDialogView }
       const eligible = data.invoices.filter((i) => !i.ineligible_reason)
       setView(data)
       setAmounts(
         Object.fromEntries(
-          suggestCreditSetoff(
+          suggestReferencedSetoff(
             data.credit.remaining_amount,
             eligible.map((i) => ({ id: i.supplier_invoice_id, remaining: i.remaining_amount })),
+            data.referenced_invoice_id ?? null,
           ).map((a) => [a.supplierInvoiceId, formatAmountInput(a.amount)]),
         ),
       )
@@ -75,7 +80,13 @@ export function CreditSetoffDialog({
     void load()
   }, [load])
 
-  const eligible = view?.credit.ineligible_reason ? [] : (view?.invoices ?? []).filter((i) => !i.ineligible_reason)
+  const referencedId = view?.referenced_invoice_id ?? null
+  const eligible = view?.credit.ineligible_reason
+    ? []
+    : referencedFirst(
+        (view?.invoices ?? []).filter((i) => !i.ineligible_reason).map((i) => ({ ...i, id: i.supplier_invoice_id })),
+        referencedId,
+      )
   const blocked = (view?.invoices ?? []).filter((i) => i.ineligible_reason)
   // An emptied field is an invoice left out; anything else has to be an amount.
   const rows = eligible.map((invoice) => {
@@ -152,6 +163,7 @@ export function CreditSetoffDialog({
                     <Label htmlFor={inputId} className="min-w-0 flex-1 font-normal">
                       <span className="block truncate text-[13px] font-medium">{labelOf(invoice)}</span>
                       <span className="block text-xs text-muted-foreground tabular-nums">
+                        {invoice.supplier_invoice_id === referencedId ? t('setoff_row_referenced') + ' · ' : ''}
                         {invoice.due_date ? t('setoff_row_due', { date: formatDate(invoice.due_date) }) + ' · ' : ''}
                         {t('setoff_row_left', { amount: formatCurrency(invoice.remaining_amount) })}
                       </span>
@@ -195,7 +207,9 @@ export function CreditSetoffDialog({
           <ul className="space-y-1 text-xs text-muted-foreground">
             {blocked.map((invoice) => (
               <li key={invoice.supplier_invoice_id}>
-                {labelOf(invoice)}: {t(`setoff_reason_${invoice.ineligible_reason!}`)}
+                {labelOf(invoice)}
+                {invoice.supplier_invoice_id === referencedId ? ' · ' + t('setoff_row_referenced') : ''}:{' '}
+                {t(`setoff_reason_${invoice.ineligible_reason!}`)}
               </li>
             ))}
           </ul>

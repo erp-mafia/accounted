@@ -52,7 +52,7 @@ describe('DELETE /api/invoices/[id]', () => {
   })
 
   it('returns 404 when invoice not found', async () => {
-    enqueue({ data: null, error: { message: 'not found' } })
+    enqueue({ data: null, error: null })
 
     const response = await DELETE(
       createMockRequest('/api/invoices/inv-1', { method: 'DELETE' }),

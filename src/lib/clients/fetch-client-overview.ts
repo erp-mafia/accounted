@@ -303,7 +303,10 @@ export async function fetchOverviewRowsForCompanies(
   // the column empty rather than failing the cockpit.
   let switchStates: Awaited<ReturnType<typeof switchStatesForCompanies>> | null = null
   if (options.includeBankSwitch && switchCampaign().on) {
-    switchStates = await switchStatesForCompanies(supabase, companyIds).catch(() => null)
+    switchStates = await switchStatesForCompanies(supabase, companyIds).catch((error) => {
+      log.warn('bank switch states read failed; the column stays empty', { error })
+      return null
+    })
   }
 
   // 9. The attest queues (lib/supplier-invoices/attest-queues.ts), the same

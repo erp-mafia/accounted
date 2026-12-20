@@ -18,9 +18,10 @@ import {
   lineItemAccount,
   vacationLiabilityChangeAccount,
 } from '@/lib/salary/account-mapping'
+import { roundOre } from '@/lib/money'
 
 /** Money rounding, per the project rule: never toFixed(). */
-const ore = (n: number) => Math.round(n * 100) / 100
+const ore = (n: number) => roundOre(n)
 
 /**
  * The net pay's bank account. The real booking resolves it per company

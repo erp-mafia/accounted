@@ -1,4 +1,5 @@
 import type { NextResponse } from 'next/server'
+import { dbError } from '@/lib/errors/db-error'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { privateNoStore } from '@/lib/api/private-no-store'
 import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
@@ -55,17 +56,19 @@ export async function fetchPeppolRecordRows(
     `)
     .eq('id', invoiceId)
     .eq('company_id', companyId)
-    .single()
+    .maybeSingle()
 
-  if (invoiceError || !invoice) return { ok: false, code: 'INVOICE_NOT_FOUND' }
+  if (invoiceError && invoiceError.code !== '22P02') throw dbError(invoiceError, 'Failed to read the invoice for its Peppol document')
+  if (!invoice) return { ok: false, code: 'INVOICE_NOT_FOUND' }
 
   const { data: company, error: companyError } = await supabase
     .from('company_settings')
     .select('*')
     .eq('company_id', companyId)
-    .single()
+    .maybeSingle()
 
-  if (companyError || !company) return { ok: false, code: 'INVOICE_SEND_COMPANY_SETTINGS_MISSING' }
+  if (companyError) throw dbError(companyError, 'Failed to read the company settings for the Peppol document')
+  if (!company) return { ok: false, code: 'INVOICE_SEND_COMPANY_SETTINGS_MISSING' }
 
   return { ok: true, invoice: invoice as PeppolInvoiceRecord, company: company as CompanySettings }
 }

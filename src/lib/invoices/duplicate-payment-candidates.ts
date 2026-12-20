@@ -1,3 +1,4 @@
+import { dbError } from '@/lib/errors/db-error'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import {
   COUNTERPARTY_NEEDLE_SHAPE,
@@ -927,7 +928,7 @@ async function findAggregateCandidates(
   const dateLow = new Date(dateMs - AGGREGATE_DATE_WINDOW_DAYS * dayMs).toISOString().split('T')[0]
   const dateHigh = new Date(dateMs + AGGREGATE_DATE_WINDOW_DAYS * dayMs).toISOString().split('T')[0]
 
-  const { data: rowsData } = await supabase
+  const { data: rowsData, error: rowsError } = await supabase
     .from('open_bank_rows')
     .select('id, date, amount, description, merchant_name, reference')
     .eq('company_id', companyId)
@@ -940,6 +941,8 @@ async function findAggregateCandidates(
     .lte('date', dateHigh)
     .order('date', { ascending: false })
     .limit(AGGREGATE_MAX_ROWS)
+  // Thrown, so runAggregateSweep logs the blind spot instead of reading it as no rows.
+  if (rowsError) throw dbError(rowsError, 'open bank rows')
   // Defensive shape check: a client that answers a list query with a single
   // object (older test doubles do) must read as "no rows", not throw.
   const rows = (Array.isArray(rowsData) ? rowsData : []) as AggregateRow[]
@@ -949,9 +952,10 @@ async function findAggregateCandidates(
     supabase.from('invoices').select('id, invoice_number, remaining_amount, total, due_date').eq('company_id', companyId),
   ).or('currency.is.null,currency.eq.SEK')
   if (invoiceNumber) othersQuery = othersQuery.neq('invoice_number', invoiceNumber)
-  const { data: othersData } = await othersQuery
+  const { data: othersData, error: othersError } = await othersQuery
     .order('due_date', { ascending: true })
     .limit(AGGREGATE_MAX_OPEN_INVOICES)
+  if (othersError) throw dbError(othersError, 'open invoices')
   const others = ((Array.isArray(othersData) ? othersData : []) as OpenInvoiceRow[]).filter(
     (inv) => inv.invoice_number && Number(inv.remaining_amount ?? inv.total ?? 0) > 0,
   )

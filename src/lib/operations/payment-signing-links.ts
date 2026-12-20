@@ -51,6 +51,7 @@ export const paymentSigningLinksCreate = defineOperation({
       'PAYMENT_SIGNING_LINK_ALREADY_OPEN: another open link covers an order (details.signing_link_ids); it is cancelled on the Betalningar page.',
       'PAYMENT_ORDERS_MIXED_ACCOUNTS / PAYMENT_ORDERS_MIXED_CURRENCY: one link is one signing, from one account in one currency.',
       'PAYMENT_ORDERS_PLUSGIRO_ACCOUNT_REQUIRED: the payments in details.payment_order_ids leave from an account Nordea takes no bankgiro or plusgiro payment from; cancel them and prepare them again from details.suggested_cash_account_id.',
+      'PAYMENT_DATE_TOO_FAR_AHEAD: the payments in details.payment_order_ids are to be paid more than twelve months ahead, which the bank refuses. They stay approved; make the link when their day is nearer.',
     ],
     example: {
       request: { payment_order_ids: ['7c2e…'], recipient_email: 'anna@example.se', note: 'Leverantörsbetalningar för oktober.' },
@@ -95,6 +96,7 @@ export const paymentSigningLinksCreate = defineOperation({
     'PAYMENT_ORDERS_MIXED_ACCOUNTS',
     'PAYMENT_ORDERS_MIXED_CURRENCY',
     'PAYMENT_ORDERS_PLUSGIRO_ACCOUNT_REQUIRED',
+    'PAYMENT_DATE_TOO_FAR_AHEAD',
     'PAYMENT_SIGNING_LINK_ALREADY_OPEN',
     'FORBIDDEN',
   ],

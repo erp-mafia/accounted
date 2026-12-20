@@ -5,6 +5,7 @@ import type { Locale } from '@/i18n/config'
 import {
   isPageTextIndex,
   isPageTextRole,
+  mergedPageTextRole,
   PAGE_TEXT_ROLES,
   type MessageTree,
   type PageTextIndex,
@@ -183,8 +184,10 @@ function resolvedTexts(index: PageTextIndex, messages: MessageTree, locale: Loca
       const role = isPageTextRole(roles[i]) ? roles[i] : undefined
       const known = seen.get(text)
       // The same words under two keys are one text; a role found for either holds.
-      if (known) known.role ??= role
-      else seen.set(text, role ? { text, role } : { text })
+      if (known) {
+        const merged = mergedPageTextRole(known.role, role)
+        if (merged) known.role = merged
+      } else seen.set(text, role ? { text, role } : { text })
     })
     return [...seen.values()]
   })
@@ -393,7 +396,7 @@ export function searchAppTexts(
       for (const item of texts[position] ?? []) {
         if (!includesAll(item.text, words)) continue
         const hit: AppTextHit = hits.get(item.text) ?? { text: item.text, places: [] }
-        hit.role ??= item.role
+        hit.role = mergedPageTextRole(hit.role, item.role)
         if (hit.places.length < MAX_PLACES_PER_HIT && !hit.places.some((p) => p.route === pattern)) {
           hit.places.push({ route: pattern, part: partName(index.files[position]) })
         }

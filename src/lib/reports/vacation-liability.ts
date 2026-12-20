@@ -11,6 +11,7 @@ import {
 import { computeVacationLiability, type VacationLiabilityValuation } from '@/lib/salary/vacation-liability-valuation'
 import { roundOre } from '@/lib/money'
 import { isAdvanceOnlyOpening } from '@/lib/salary/opening-row'
+import { ISO_DATE_RE } from '@/lib/invariants/iso-date'
 
 /**
  * Semesterlöneskuld: Vacation liability report per BFNAR 2016:10.
@@ -210,11 +211,11 @@ export async function generateBookedVacationSpec(
   companyId: string,
   asOfDate: string
 ): Promise<VacationLiabilityReport> {
-  const r = (x: number) => Math.round(x * 100) / 100
+  const r = (x: number) => roundOre(x)
 
   // Every window below compares ISO strings: a malformed date would compare
   // wrongly and silently misstate the liability, so refuse it up front.
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(asOfDate) || Number.isNaN(Date.parse(`${asOfDate}T00:00:00Z`))) {
+  if (!ISO_DATE_RE.test(asOfDate) || Number.isNaN(Date.parse(`${asOfDate}T00:00:00Z`))) {
     throw new Error(`Invalid as-of date: ${asOfDate}`)
   }
 
@@ -563,7 +564,7 @@ export function vacationLiabilityCheck(
   report: VacationLiabilityReport,
   booked: { booked2920: number; booked2940: number },
 ): VacationLiabilityCheck {
-  const r = (x: number) => Math.round(x * 100) / 100
+  const r = (x: number) => roundOre(x)
   return {
     booked2920: booked.booked2920,
     booked2940: booked.booked2940,

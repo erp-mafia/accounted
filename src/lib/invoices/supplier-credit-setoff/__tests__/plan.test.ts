@@ -3,7 +3,9 @@ import {
   creditSetoffIneligibility,
   isStandaloneSupplierCredit,
   planCreditSetoff,
+  referencedFirst,
   suggestCreditSetoff,
+  suggestReferencedSetoff,
   type CreditSetoffFacts,
 } from '../plan'
 
@@ -146,5 +148,45 @@ describe('planCreditSetoff', () => {
         ],
       }),
     ).toMatchObject({ ok: false, code: 'SETOFF_AMOUNT_EXCEEDS_REMAINING', details: { supplier_invoice_id: 'cre-1' } })
+  })
+})
+
+describe('referencedFirst', () => {
+  const offered = [
+    { id: 'inv-1', remaining: 300 },
+    { id: 'inv-2', remaining: 1000 },
+  ]
+
+  it('puts the invoice the credit note refers to first, so the suggestion settles it first', () => {
+    const ordered = referencedFirst(offered, 'inv-2')
+    expect(ordered.map((i) => i.id)).toEqual(['inv-2', 'inv-1'])
+    expect(suggestCreditSetoff(500, ordered)).toEqual([{ supplierInvoiceId: 'inv-2', amount: 500 }])
+  })
+
+  it('keeps the order given when it names none, or one not offered', () => {
+    expect(referencedFirst(offered, null).map((i) => i.id)).toEqual(['inv-1', 'inv-2'])
+    expect(referencedFirst(offered, 'inv-9').map((i) => i.id)).toEqual(['inv-1', 'inv-2'])
+  })
+})
+
+describe('suggestReferencedSetoff', () => {
+  const eligible = [
+    { id: 'inv-1', remaining: 300 },
+    { id: 'inv-2', remaining: 1000 },
+  ]
+
+  it('fills the named invoice first', () => {
+    expect(suggestReferencedSetoff(500, eligible, 'inv-2')).toEqual([{ supplierInvoiceId: 'inv-2', amount: 500 }])
+  })
+
+  it('spreads oldest first when the credit note names none', () => {
+    expect(suggestReferencedSetoff(500, eligible, null)).toEqual([
+      { supplierInvoiceId: 'inv-1', amount: 300 },
+      { supplierInvoiceId: 'inv-2', amount: 200 },
+    ])
+  })
+
+  it('suggests nothing when the named invoice cannot take it now, rather than another invoice', () => {
+    expect(suggestReferencedSetoff(500, eligible, 'inv-blocked')).toEqual([])
   })
 })

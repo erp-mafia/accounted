@@ -173,6 +173,12 @@ describe('GET /api/transactions', () => {
     expect(String(findCall('transactions', 'select')?.[0])).not.toContain('potential_invoice_id')
   })
 
+  it("answers the feed an open row came from, so the underlag pickers tell a provider's own feed from a bank row", async () => {
+    enqueue({ data: [], error: null })
+    await GET(createMockRequest('/api/transactions?unmatched=true'), createMockRouteParams({}))
+    expect(String(findCall('open_bank_rows', 'select')?.[0])).toContain('import_source')
+  })
+
   it('reads ignored rows off the table with the embed: unmatched=true&only_ignored=true is no open list', async () => {
     enqueue({ data: [], error: null })
 
@@ -295,6 +301,19 @@ describe('GET /api/transactions', () => {
       ['description.ilike.%Acme%,merchant_name.ilike.%Acme%'],
       [`date.lt.2026-10-29,and(date.eq.2026-10-29,id.gt.${id})`],
     ])
+  })
+
+  it("does not list every account's rows when the account cannot be read", async () => {
+    enqueue({ data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } })
+    enqueue({ data: [makeTransaction({ id: 'tx-other-account' })], error: null })
+
+    const response = await GET(
+      createMockRequest('/api/transactions?unmatched=true&account_number=1930'),
+      createMockRouteParams({}),
+    )
+
+    expect(response.status).toBe(500)
+    expect(findCalls('open_bank_rows', 'or')).toEqual([])
   })
 
   it('refuses a half cursor, an impossible date or an id that is not a uuid, before reading anything', async () => {

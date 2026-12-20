@@ -58,8 +58,9 @@ describe('list scrollers bleed exactly the page padding', () => {
 
 // Measured at 390px the Att bokföra table was 793px wide: the description
 // showed five characters and both Belopp and the row's Bokför were off-screen.
-// Below sm a row is the description, the amount and Bokför; the drawer a tap
-// opens shows Datum, Kategori, Konto and the ⋯ actions.
+// On a phone a row is the description, the amount and Bokför; the drawer a tap
+// opens shows Datum, Kategori, Konto and the ⋯ actions. Which columns a list
+// has room for is in list-widths.test.ts.
 describe('Att bokföra rows on a phone', () => {
   const bankRow = readFileSync(join(root, 'src/components/transactions/TransactionInboxCard.tsx'), 'utf8')
   const skvRow = readFileSync(join(root, 'src/components/transactions/SkattekontoInboxCard.tsx'), 'utf8')
@@ -69,34 +70,17 @@ describe('Att bokföra rows on a phone', () => {
     return src.slice(start, src.indexOf('>', src.indexOf('<t', start)))
   }
 
-  it('hides Datum, Kategori and Konto below sm, in the head and in both kinds of row', () => {
-    for (const src of [page, bankRow, skvRow]) {
-      for (const column of ['date', 'category', 'account']) {
-        const cell = cellOf(src, column)
-        expect(cell).toContain('hidden')
-        expect(cell).toContain('sm:table-cell')
-      }
-    }
-  })
-
   it('keeps the description, Belopp and the row action on every width', () => {
     expect(cellOf(bankRow, 'amount')).not.toContain('hidden')
     expect(bankRow).toContain("'max-w-0 w-full overflow-hidden'")
     expect(bankRow).toContain('{primaryLabel}')
   })
 
-  it('shows a skattekonto row its date below sm, where Datum is hidden and there is no drawer', () => {
+  it('shows a skattekonto row its date under the text where Datum is hidden, since it has no drawer', () => {
     // "Debiterad preliminärskatt" and "Slutlig skatt" don't name a month or a
     // year; on a phone the rows were three bare texts and amounts.
     const textCell = skvRow.slice(skvRow.indexOf('{row.transaktionstext}'), skvRow.indexOf("columns.has('category')"))
-    expect(textCell).toMatch(/<span className="[^"]*\bsm:hidden\b[^"]*">\s*\{formatDate\(row\.transaktionsdatum\)\}/)
-  })
-
-  it('hides the column chooser below sm, where the columns it toggles are hidden', () => {
-    const chooser = page.indexOf("aria-label={t('columns_button')}")
-    const button = page.slice(page.lastIndexOf('<Button', chooser), chooser)
-    expect(button).toContain('hidden')
-    expect(button).toContain('sm:inline-flex')
+    expect(textCell).toMatch(/<span className=\{NARROW_LINE_CLASS\}>\s*<span className="date-figures">\{formatDate\(row\.transaktionsdatum\)\}/)
   })
 
   it("hides the bank row's ⋯ below sm; the drawer lists the same actions", () => {

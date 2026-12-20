@@ -169,7 +169,10 @@ export async function POST(request: Request) {
   let payload: SendEmailHookPayload
   try {
     payload = JSON.parse(rawBody) as SendEmailHookPayload
-  } catch {
+  } catch (err) {
+    // The signature held, so this is Supabase's own payload: an auth mail
+    // (sign-up, reset, invite) is not sent, and the 400 tells Supabase so.
+    log.error('signed send-email hook payload is not JSON', err as Error)
     return NextResponse.json({ error: 'Invalid payload' }, { status: 400 })
   }
 

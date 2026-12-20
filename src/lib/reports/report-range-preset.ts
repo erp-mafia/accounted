@@ -36,6 +36,26 @@ export function clampToPeriod(date: string, periodStart: string, periodEnd: stri
 }
 
 /**
+ * The window a custom from/to in the picker applies. An empty end reads as
+ * the period's own bound, reversed dates are ordered, and a range that only
+ * partly lies in the period is clamped to it. A range that shares no day with
+ * the period is `null`: clamping it would show one boundary day of this year
+ * in place of the dates typed, so the picker says the year is wrong instead.
+ */
+export function resolveCustomRange(
+  from: string,
+  to: string,
+  periodStart: string,
+  periodEnd: string,
+): { fromDate: string; toDate: string } | null {
+  const a = from || periodStart
+  const b = to || periodEnd
+  const [lo, hi] = a <= b ? [a, b] : [b, a]
+  if (hi < periodStart || lo > periodEnd) return null
+  return { fromDate: clampToPeriod(lo, periodStart, periodEnd), toDate: clampToPeriod(hi, periodStart, periodEnd) }
+}
+
+/**
  * Resolve a preset to a concrete range inside the fiscal period.
  *
  * Endpoints are always clamped to the period: e.g. "this month" outside the
@@ -134,6 +154,7 @@ export function parseStoredRangeChoice(raw: string | null): StoredRangeChoice | 
     try {
       parsed = JSON.parse(raw)
     } catch {
+      // Unparseable: null, as the docstring says.
       return null
     }
   }

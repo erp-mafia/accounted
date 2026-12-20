@@ -25,6 +25,8 @@ import { formatCurrency } from '@/lib/utils'
 import { parseAmountInput } from '@/lib/money'
 import type { PayingAccountSummary } from '@/lib/payments/paying-account'
 import { payingAccountName } from '@/lib/payments/paying-account-label'
+import type { OpenSupplierCredit } from '@/lib/supplier-invoices/open-credits'
+import { OpenSupplierCreditNotice } from './OpenSupplierCreditNotice'
 
 interface PreviewLine {
   id: string
@@ -49,6 +51,8 @@ interface Preview {
   debtor_missing?: 'iban' | 'bic' | 'org_number' | 'swedbank_ids' | 'nordea_signer_id' | 'nordea_agreement_id' | 'bankgiro'
   /** With debtor_missing iban or bic: the paying account (the primary bank account) that lacks it. */
   debtor_account?: PayingAccountSummary
+  /** The paid suppliers' credits still open. Absent from servers before it. */
+  open_credits?: OpenSupplierCredit[]
 }
 
 /** The sentence for each company setting the file cannot be made without. */
@@ -249,6 +253,10 @@ export default function PaymentFileDialog({
                     })
                   : t(DEBTOR_MISSING_MESSAGE[preview.debtor_missing ?? 'iban'])}
               </AttnLine>
+            )}
+
+            {preview.eligible.length > 0 && (
+              <OpenSupplierCreditNotice credits={preview.open_credits} onLeave={() => onOpenChange(false)} disabled={creating} />
             )}
 
             {preview.eligible.length > 0 && (

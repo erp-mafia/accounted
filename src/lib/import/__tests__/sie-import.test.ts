@@ -5,6 +5,7 @@ import {
   isBalanceSheetAccount,
   ensureFiscalPeriod,
   precheckFiscalPeriod,
+  checkDuplicateImport,
   prepareSIEVouchers,
   seriesNumberedInOrder,
   buildSIEOpeningBalanceEntry,
@@ -1850,5 +1851,49 @@ describe('prepareSIEVouchers: a number missing from the file keeps its place (ag
     expect(result.preparedEntries[0].numberGap?.count).toBe(3)
     expect(result.preparedEntries[0].numberGap?.explanation).toContain('A2 (makulerat i källsystemet), A3-A4 (finns inte i filen) bokfördes')
     expect(result.preparedEntries[0].numberGap?.explanation).not.toContain('till')
+  })
+})
+
+describe('SIE import: a failed read stops instead of reading as nothing', () => {
+  type Supabase = Parameters<typeof precheckFiscalPeriod>[0]
+  const TIMEOUT = { data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } }
+  const seeded = {
+    id: 'seeded-2026',
+    period_start: '2026-01-01',
+    period_end: '2026-12-31',
+    name: 'Räkenskapsår 2026',
+    is_closed: false,
+    locked_at: null,
+    opening_balances_set: false,
+  }
+
+  it('checkDuplicateImport throws instead of calling the file new', async () => {
+    const { supabase, enqueueMany } = createQueuedMockSupabase()
+    enqueueMany([TIMEOUT])
+    await expect(checkDuplicateImport(supabase as unknown as Supabase, 'company-id', '#FLAGGA 0')).rejects.toMatchObject({ code: '57014' })
+  })
+
+  it('precheckFiscalPeriod throws when the containing year cannot be read', async () => {
+    const { supabase, enqueueMany } = createQueuedMockSupabase()
+    enqueueMany([TIMEOUT, { data: [], error: null }, { data: [], error: null }, { data: { entity_type: 'aktiebolag' }, error: null }])
+    await expect(precheckFiscalPeriod(supabase as unknown as Supabase, 'company-id', '2025-01-01', '2025-12-31')).rejects.toMatchObject({ code: '57014' })
+  })
+
+  it('precheckFiscalPeriod throws when the overlapping years cannot be read', async () => {
+    const { supabase, enqueueMany } = createQueuedMockSupabase()
+    enqueueMany([{ data: null, error: null }, TIMEOUT, { data: [], error: null }, { data: { entity_type: 'aktiebolag' }, error: null }])
+    await expect(precheckFiscalPeriod(supabase as unknown as Supabase, 'company-id', '2025-01-01', '2025-12-31')).rejects.toMatchObject({ code: '57014' })
+  })
+
+  it('precheckFiscalPeriod throws instead of calling a year with unread entries empty and replaceable', async () => {
+    const { supabase, enqueueMany } = createQueuedMockSupabase()
+    enqueueMany([
+      { data: null, error: null },
+      { data: [seeded], error: null },
+      TIMEOUT, // journal_entries
+      { data: [{ id: 'seeded-2026', period_start: '2026-01-01' }], error: null },
+      { data: { entity_type: 'aktiebolag' }, error: null },
+    ])
+    await expect(precheckFiscalPeriod(supabase as unknown as Supabase, 'company-id', '2025-10-20', '2026-12-31')).rejects.toMatchObject({ code: '57014' })
   })
 })

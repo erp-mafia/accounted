@@ -313,6 +313,7 @@ import {
   type KontantmetodCutoffAssessment,
 } from '../kontantmetod-cutoff'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
+import { errorResponse } from '@/lib/errors/get-structured-error'
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -397,6 +398,60 @@ describe('validateYearEndReadiness', () => {
     expect(codes).toContain('PERIOD_ALREADY_CLOSED')
     expect(codes).toContain('CLOSING_ENTRY_EXISTS')
     expect(codes).toContain('CONTINUITY_MISMATCH')
+  })
+
+  it('answers a second close of a closed year with 409 and the reason, not an internal error', async () => {
+    results = noGapResults(makeFiscalPeriod({ id: 'fp-1', is_closed: true, closing_entry_id: 'ce-1' }))
+    vi.mocked(generateTrialBalance).mockResolvedValue({
+      rows: [],
+      isBalanced: true,
+      totalDebit: 0,
+      totalCredit: 0,
+    } as never)
+
+    const thrown = await executeYearEndClosing(makeClient() as never, 'company-1', 'user-1', 'fp-1').catch((e: unknown) => e)
+    const response = errorResponse(thrown, { error: vi.fn(), warn: vi.fn() })
+    const body = (await response.json()) as { error: { code: string; message: string } }
+
+    expect(response.status).toBe(409)
+    expect(body.error.code).toBe('PERIOD_ALREADY_CLOSED')
+    expect(body.error.message).toContain('Perioden är redan stängd')
+    expect(createJournalEntry).not.toHaveBeenCalled()
+  })
+
+  it('answers any other readiness refusal with a 4xx that names it', async () => {
+    results = noGapResults(makeFiscalPeriod({ id: 'fp-1', is_closed: false, closing_entry_id: 'ce-1' }))
+    vi.mocked(generateTrialBalance).mockResolvedValue({
+      rows: [],
+      isBalanced: true,
+      totalDebit: 0,
+      totalCredit: 0,
+    } as never)
+
+    const thrown = await executeYearEndClosing(makeClient() as never, 'company-1', 'user-1', 'fp-1').catch((e: unknown) => e)
+    const response = errorResponse(thrown, { error: vi.fn(), warn: vi.fn() })
+    const body = (await response.json()) as { error: { code: string; message: string } }
+
+    expect(response.status).toBe(400)
+    expect(body.error.code).toBe('YEAR_END_FAILED')
+    expect(body.error.message).toMatch(/^Bokslutet kan inte verkställas: /)
+  })
+
+  it('keeps a readiness check that could not read its data a server error, not a 4xx', async () => {
+    results = noGapResults(makeFiscalPeriod({ id: 'fp-1', is_closed: false, closing_entry_id: null }))
+    results[1] = { data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' }, count: null }
+    vi.mocked(generateTrialBalance).mockResolvedValue({
+      rows: [],
+      isBalanced: true,
+      totalDebit: 0,
+      totalCredit: 0,
+    } as never)
+
+    const thrown = await executeYearEndClosing(makeClient() as never, 'company-1', 'user-1', 'fp-1').catch((e: unknown) => e)
+    const response = errorResponse(thrown, { error: vi.fn(), warn: vi.fn() })
+
+    expect(response.status).toBeGreaterThanOrEqual(500)
+    expect(createJournalEntry).not.toHaveBeenCalled()
   })
 
   // executeYearEndClosing posts the closing entry INTO the period before it
@@ -1509,6 +1564,15 @@ describe('generateOpeningBalances: one IB per year', () => {
     expect(generateTrialBalance).not.toHaveBeenCalled()
     expect(createJournalEntry).not.toHaveBeenCalled()
   })
+
+  it('throws the read error, posting nothing, when the next year cannot be read', async () => {
+    results = [{ data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } }]
+
+    await expect(
+      generateOpeningBalances(makeClient() as never, 'company-1', 'user-1', 'fp-1', 'fp-2'),
+    ).rejects.toMatchObject({ code: '57014' })
+    expect(createJournalEntry).not.toHaveBeenCalled()
+  })
 })
 
 describe('validateYearEndReadiness: kontantmetoden cut-off gate', () => {
@@ -2451,6 +2515,50 @@ describe('previewYearEndClosing', () => {
     expect(preview.bolagsskattMissing).toBe(false)
   })
 
+  it('flags bolagsskattMissing when only an earlier year\'s tax is booked (8920)', async () => {
+    results = [
+      { data: { entity_type: 'aktiebolag' }, error: null },
+      { data: { period_end: '2024-12-31' }, error: null },
+    ]
+    vi.mocked(generateTrialBalance).mockResolvedValue({
+      rows: [
+        { account_number: '3001', account_name: 'Tjänsteintäkter', account_class: 3, closing_debit: 0, closing_credit: 500000 },
+        { account_number: '5010', account_name: 'Lokalhyra', account_class: 5, closing_debit: 100000, closing_credit: 0 },
+        { account_number: '8920', account_name: 'Skatt på grund av ändrad beskattning', account_class: 8, closing_debit: 5000, closing_credit: 0 },
+      ],
+      isBalanced: true,
+      totalDebit: 105000,
+      totalCredit: 500000,
+    } as never)
+
+    const supabase = makeClient()
+    const preview = await previewYearEndClosing(supabase as never, 'company-1', 'user-1', 'fp-1')
+
+    expect(preview.netResult).toBe(395000)
+    expect(preview.bolagsskattMissing).toBe(true)
+  })
+
+  it.each(['8900', '8911'])('does not flag bolagsskattMissing when the year\'s tax is booked on %s', async (account) => {
+    results = [
+      { data: { entity_type: 'aktiebolag' }, error: null },
+      { data: { period_end: '2024-12-31' }, error: null },
+    ]
+    vi.mocked(generateTrialBalance).mockResolvedValue({
+      rows: [
+        { account_number: '3001', account_name: 'Tjänsteintäkter', account_class: 3, closing_debit: 0, closing_credit: 500000 },
+        { account_number: account, account_name: 'Skatt', account_class: 8, closing_debit: 103000, closing_credit: 0 },
+      ],
+      isBalanced: true,
+      totalDebit: 103000,
+      totalCredit: 500000,
+    } as never)
+
+    const supabase = makeClient()
+    const preview = await previewYearEndClosing(supabase as never, 'company-1', 'user-1', 'fp-1')
+
+    expect(preview.bolagsskattMissing).toBe(false)
+  })
+
   it('does not flag bolagsskattMissing for a loss year or for EF', async () => {
     // Loss year, AB
     results = [
@@ -2618,6 +2726,39 @@ describe('previewYearEndClosing: the omföring it discloses', () => {
     })
     expect(inClose.resultAppropriation).toBeNull()
     expect(findNextPeriod).not.toHaveBeenCalled()
+  })
+})
+
+describe('previewYearEndClosing: a failed read of the year', () => {
+  const TIMEOUT = { data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } }
+
+  it('throws instead of disclosing no revaluation and no omföring', async () => {
+    results = [{ data: { entity_type: 'aktiebolag' }, error: null }, TIMEOUT]
+    vi.mocked(generateTrialBalance).mockResolvedValue({
+      rows: [{ account_number: '3001', account_name: 'Tjänsteintäkter', account_class: 3, closing_debit: 0, closing_credit: 50000 }],
+      isBalanced: true,
+      totalDebit: 0,
+      totalCredit: 50000,
+    } as never)
+
+    await expect(previewYearEndClosing(makeClient() as never, 'company-1', 'user-1', 'fp-1')).rejects.toMatchObject({
+      code: '57014',
+    })
+  })
+
+  it('goes on inside the close itself, which reads neither figure and has already posted its revaluation', async () => {
+    results = [{ data: { entity_type: 'aktiebolag' }, error: null }, TIMEOUT]
+    vi.mocked(generateTrialBalance).mockResolvedValue({
+      rows: [{ account_number: '3001', account_name: 'Tjänsteintäkter', account_class: 3, closing_debit: 0, closing_credit: 50000 }],
+      isBalanced: true,
+      totalDebit: 0,
+      totalCredit: 50000,
+    } as never)
+
+    const preview = await previewYearEndClosing(makeClient() as never, 'company-1', 'user-1', 'fp-1', {
+      resultAppropriation: false,
+    })
+    expect(preview.closingLines).toHaveLength(2)
   })
 })
 

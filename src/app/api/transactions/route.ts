@@ -11,7 +11,7 @@ import { isUuid } from '@/lib/invariants/uuid'
 
 const MAX_ROWS = 500
 const LIST_COLUMNS =
-  'id, date, description, merchant_name, amount, currency, amount_sek, exchange_rate, reference, journal_entry_id, reconciliation_method, is_ignored, cash_account_id, document_id'
+  'id, date, description, merchant_name, amount, currency, amount_sek, exchange_rate, reference, journal_entry_id, reconciliation_method, is_ignored, cash_account_id, document_id, import_source'
 // An open row also answers what the matcher pointed it at, so a list of open
 // work can name the suggestion beside the row (components/transactions/
 // potential-matches.ts revalidates the pointers before they are shown), and
@@ -63,12 +63,17 @@ export const GET = withRouteContext('transaction.list', async (request, { supaba
   // pooling the primary's unassigned rows. See scopeTransactionsToAccount.
   let includeUnassigned = true
   if (accountNumberParam) {
-    const { data: cashAccount } = await supabase
+    const { data: cashAccount, error: cashAccountError } = await supabase
       .from('cash_accounts')
       .select('id, currency, is_primary')
       .eq('company_id', companyId)
       .eq('ledger_account', accountNumberParam)
       .maybeSingle()
+    // An unread account is not an unknown one: the list would show every
+    // account's rows as this account's.
+    if (cashAccountError) {
+      return NextResponse.json({ error: getUserErrorMessage(cashAccountError) }, { status: 500 })
+    }
     if (cashAccount) {
       cashAccountId = cashAccount.id as string
       includeUnassigned = Boolean(cashAccount.is_primary)

@@ -65,6 +65,8 @@ export function verifyOAuthState(
     if (Date.now() > payload.e) return null
     return { userId: payload.u, companyId: payload.c, origin: payload.o ?? null }
   } catch {
+    // Fails closed: a state that does not decrypt is no state, and the
+    // callback refuses the flow.
     return null
   }
 }

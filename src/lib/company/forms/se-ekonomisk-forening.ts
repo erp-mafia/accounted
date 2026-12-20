@@ -46,6 +46,7 @@ export const SE_EKONOMISK_FORENING: LegalFormProfile = {
     booksCurrentTax: true,
     corporateTaxDispositions: true,
     arsredovisning: true,
+    eflArsredovisning: true,
     frameworks: ['K2'],
     ixbrl: false,
     // The K3 document's equity specification follows the aktiebolag's.

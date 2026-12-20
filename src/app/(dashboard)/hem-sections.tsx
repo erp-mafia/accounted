@@ -2,6 +2,7 @@ import { after } from 'next/server'
 import { cache, type ReactNode } from 'react'
 import Link from 'next/link'
 import { getTranslations } from 'next-intl/server'
+import { hasOwnEntry } from '@/lib/bookkeeping/own-entries'
 import { filterOpenDeadlines } from '@/lib/deadlines/open'
 import { formatDate } from '@/lib/utils'
 import type { HemView } from '@/components/dashboard/att-gora-views'
@@ -22,7 +23,7 @@ import {
   hasSkatteverketOmbudReadAccess,
   isSkatteverketOmbudEnabled,
 } from '@/lib/skatteverket/ombud-access'
-import AttGoraSection from '@/components/dashboard/AttGoraSection'
+import AttGoraSection, { type HemNextStepFacts } from '@/components/dashboard/AttGoraSection'
 import { HemAgentQuestions } from '@/components/dashboard/HemAgentQuestions'
 import ResumePane from '@/components/dashboard/ResumePane'
 import { HemNotices } from '@/components/dashboard/HemNotices'
@@ -43,6 +44,13 @@ import {
 } from '@/lib/worklist'
 import { listResumeItems } from '@/lib/worklist/resume'
 import { listMissingUnderlagSample } from '@/lib/worklist/missing-underlag'
+import { countPreparedBankRows, readAgentPreparation } from '@/lib/worklist/agent-preparation'
+import { DECISION_INBOX_PATH, DECISION_INBOX_PLACE_PARAM } from '@/lib/worklist/decision-inbox-address'
+import { isBookingScreenEnabled } from '@/lib/env/booking-screen-switch'
+import { isDecisionInboxEnabled } from '@/lib/env/att-gora-list-switch'
+import { isHemNextStepEnabled } from '@/lib/env/hem-next-step-switch'
+import { loadAiClientsBoundTo } from '@/lib/onboarding/ai-clients.server'
+import { pickConnectedAiClient } from '@/lib/onboarding/ai-clients'
 import { listOpenSuggestions } from '@/lib/suggestions/list'
 import { countOpenQuestions } from '@/lib/questions/app-answer'
 import { loadGrantReview } from '@/lib/grants/review'
@@ -315,6 +323,26 @@ export async function HemChecklistSection({
   )
 }
 
+/**
+ * What Hem's next step is picked from, where it is switched on
+ * (lib/env/hem-next-step-switch.ts); nothing is read for any other company.
+ * Only a client whose connection starts in this company is named: the run's
+ * prompt names none (lib/onboarding/ai-clients.ts aiClientsBoundTo).
+ */
+async function readNextStepFacts(companyId: string, userId: string, now: Date): Promise<HemNextStepFacts | null> {
+  if (!isHemNextStepEnabled(companyId)) return null
+  const { supabase } = await getDashboardAuthContext()
+  const [clients, preparation, { data: preferences }] = await Promise.all([
+    loadAiClientsBoundTo(createServiceClient(), userId, companyId),
+    readAgentPreparation(supabase, companyId, now),
+    supabase.from('user_preferences').select('ui_state').eq('user_id', userId).maybeSingle(),
+  ])
+  const weeklyAnsweredAt = (preferences?.ui_state as UserUiState | null | undefined)?.weekly_run_answered?.[companyId] ?? null
+  // Where the decision inbox is the company's one inbox, proposals are approved in its Godkänn group.
+  const approveHref = isDecisionInboxEnabled(companyId) ? `${DECISION_INBOX_PATH}?${DECISION_INBOX_PLACE_PARAM}=godkann` : '/pending'
+  return { client: pickConnectedAiClient(clients), preparation, approveHref, weeklyAnsweredAt, now: now.toISOString() }
+}
+
 export async function HemPanesSection({
   companyId,
   userId,
@@ -382,12 +410,16 @@ export async function HemPanesSection({
   // last review (one indexed probe for a company that never had a rule), with
   // the agent that booked each posting.
   const grantReviewPromise = loadGrantReview(supabase, companyId, { withAgents: true })
-  // Whether the company has one posted entry: asked as "is there one", never
-  // "how many" (the exact count walked every verifikat of the company on each
-  // Hem load: 154 000 for the largest, 230 ms). Two places read it, each only
-  // in the one state it matters in.
-  const firstPostedEntry = () =>
-    supabase.from('journal_entries').select('id').eq('company_id', companyId).in('status', ['posted', 'reversed']).limit(1)
+  // Whether the company has booked anything here: imported books are the
+  // previous system's work, not a bookkeeping that has got going. Two places
+  // read it, each only in the one state it matters in. A failed read must NOT
+  // read as "nothing booked": that would tell a company with real bookkeeping
+  // that it has not started, so it keeps the ordinary copy.
+  const bookedHere = () =>
+    hasOwnEntry(supabase, companyId).catch((err: unknown) => {
+      log.warn('whether the company has booked here is unavailable', { companyId, error: err instanceof Error ? err.message : String(err) })
+      return true
+    })
   const [
     worklist,
     expensePayouts,
@@ -400,7 +432,7 @@ export async function HemPanesSection({
     grantReview,
     resumeItems,
     bankConnectionsRes,
-    postedEntries,
+    bookedDuringSetup,
     attestsDue,
     suggestedMatches,
     documentsToSign,
@@ -413,6 +445,8 @@ export async function HemPanesSection({
     firstTaskClient,
     hasSkatteverketConnected,
     asksAboutQuestions,
+    nextStep,
+    preparedBankRows,
   ] =
     await Promise.all([
       // Pending-work counts come from lib/worklist: the same source as the
@@ -442,10 +476,10 @@ export async function HemPanesSection({
       // In-progress work for the Fortsätt pane: pure draft-state derivation.
       listResumeItems(supabase, companyId, now),
       supabase.from('bank_connections').select('id, status, consent_expires, bank_name, last_sie_sweep').eq('company_id', companyId).eq('status', 'active'),
-      // One posted entry distinguishes "brand-new empty ledger" from "all
+      // A verifikat booked here distinguishes "not got going" from "all
       // caught up" in the Att göra empty state, read only while the setup
       // checklist is open.
-      setupOpen ? firstPostedEntry() : null,
+      setupOpen ? bookedHere() : null,
       attestsDuePromise,
       // The several-invoice payments among them get rows of their own.
       suggestedMatchesPromise,
@@ -470,30 +504,41 @@ export async function HemPanesSection({
       readHemFirstTaskClient(userId),
       readSkatteverketConnected(companyId, userId),
       view === 'hem' ? asksAboutAgentQuestions(companyId, userId) : false,
+      view === 'hem' ? readNextStepFacts(companyId, userId, now) : null,
+      // Counted as the row itself counts: every open row on Att bokföra, else the untriaged ones.
+      isHemNextStepEnabled(companyId)
+        ? countPreparedBankRows(supabase, companyId, { untriagedOnly: !isBookingScreenEnabled(companyId) })
+        : 0,
     ])
-
-  // "Empty ledger" only matters while the setup checklist is still open; once
-  // it is completed or dismissed the ordinary all-clear copy applies. A failed
-  // count must NOT read as empty: that would tell a company with real
-  // bookkeeping that its ledger is blank, so errors degrade to the normal copy.
-  const emptyLedger = !!postedEntries && !postedEntries.error && (postedEntries.data ?? []).length === 0
 
   const bankConnections = bankConnectionsRes.data
   // Same degrade-on-error rule as emptyLedger: a failed fetch must NOT tell a
   // connected company that no bank is connected, so errors read as connected.
   const hasActiveBankConnection = !!bankConnectionsRes.error || (bankConnections ?? []).length > 0
 
-  // Once the getting-started steps are closed, an empty list on an empty
-  // ledger with no bank row on its way is not "all done": finishing the books
-  // act without a bank lands exactly here. Asked only for that company (no
-  // posted entry, no active connection), so nobody else pays for the count,
-  // and a failed read keeps the ordinary copy, as above. The list above asks
-  // for a posted entry only while the checklist is open, so a company with a
-  // closed checklist and no active connection asks for it here (one row).
+  // "Empty ledger" (nothing booked here) only matters while the setup
+  // checklist is still open; once it is completed or dismissed noBankFeed
+  // below decides. Imported books with bank rows on their way are under way:
+  // an empty list there means every row is dealt with. Both reads are the
+  // checklist's own (request-cached), and a failed one keeps the ordinary copy.
+  let emptyLedger = false
+  if (bookedDuringSetup === false) {
+    const [imports, transactions] = await Promise.all([countCompletedSieImports(companyId), countTransactions(companyId)])
+    const bankFeed = hasBankFeed({ activeBankConnections: hasActiveBankConnection ? 1 : 0, transactionCount: transactions.count || 0 })
+    emptyLedger = !imports.error && !transactions.error && !((imports.count || 0) > 0 && bankFeed)
+  }
+
+  // Once the getting-started steps are closed, an empty list in a company that
+  // has booked nothing here and has no bank row on its way is not "all done":
+  // finishing the books act without a bank lands exactly here, with imported
+  // books or without. Asked only for that company (nothing booked here, no
+  // active connection), so nobody else pays for the count, and a failed read
+  // keeps the ordinary copy, as above. The list above asks whether anything is
+  // booked only while the checklist is open, so a company with a closed
+  // checklist and no active connection asks for it here (one row).
   let noBankFeed = false
   if (!setupOpen && !hasActiveBankConnection) {
-    const posted = await firstPostedEntry()
-    if (!posted.error && (posted.data ?? []).length === 0) {
+    if (!(await bookedHere())) {
       const { count: transactionCount, error: transactionCountError } = await countTransactions(companyId)
       noBankFeed = !transactionCountError && !hasBankFeed({ activeBankConnections: 0, transactionCount: transactionCount || 0 })
     }
@@ -557,6 +602,8 @@ export async function HemPanesSection({
   return (
     <AttGoraSection
       view={view}
+      nextStep={nextStep}
+      preparedBankRows={preparedBankRows}
       initialStep={initialStep}
       todayIso={todayIsoStockholm(now)}
       afterHeadline={afterHeadline}

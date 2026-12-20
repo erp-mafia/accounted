@@ -287,3 +287,13 @@ describe('quotePartNote', () => {
     ).toBe('Partial invoice of quote OF-012: 12,500.00 of 25,000.00 SEK excl. VAT (50%). Previously invoiced: 12,500.00 SEK.')
   })
 })
+
+describe('quote parts on their decimals', () => {
+  it('takes a percent of the quote exactly: 30 % of 1 024,35 is 307,305, so 307,31', () => {
+    expect(resolveQuotePart({ subtotal: 1024.35 }, [], { percent: 30 })).toMatchObject({ ok: true, amount: 307.31, rest: false })
+  })
+
+  it('splits by weight on the decimals: 926,37 x 141,44 / 541,44 is 241,995, so 242', () => {
+    expect(splitByWeight(926.37, [141.44, 400])).toEqual([242, 684.37])
+  })
+})

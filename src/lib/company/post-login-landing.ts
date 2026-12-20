@@ -26,6 +26,7 @@ export async function resolvePostLoginDestination(): Promise<'/clients' | StartP
     if (destination === '/clients') return '/clients'
     return isStartPagePath(destination) ? destination : '/'
   } catch {
+    // Any failure degrades to '/', as the docstring says.
     return '/'
   }
 }

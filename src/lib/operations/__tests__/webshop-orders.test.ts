@@ -73,6 +73,7 @@ function order(overrides: Partial<WebshopOrder> = {}): WebshopOrder {
     manually_voided: false,
     hidden_at: null,
     hidden_by: null,
+    hidden_by_payment_method: false,
     created_at: '2026-10-14T10:00:00Z',
     updated_at: '2026-10-14T10:00:00Z',
     ...overrides,
@@ -219,6 +220,17 @@ describe('webshopOrderWarnings', () => {
       codes(order({ customer_country: 'US', vat_breakdown: [{ rate: 0, net: 125, tax: 0 }], total_tax: 0 })),
     ).toEqual(['country_outside_sweden', 'zero_rate_foreign'])
     expect(codes(order({ currency: 'EUR' }))).toEqual(['foreign_vat'])
+  })
+
+  it('flags a payment method the store does not book straight from the order', () => {
+    const withMode = (mode: string) =>
+      ({ payment_method_account_map: { shopify_payments: { mode } } }) as unknown as WebshopStoreSettings
+    expect(codes(order(), withMode('invoice'))).toEqual(['invoice_mode_method'])
+    expect(codes(order(), withMode('not_booked'))).toEqual(['not_booked_here_method'])
+    // A refund is shown when its order is booked here: it says which account.
+    const refund = order({ row_type: 'refund', total: -125, total_tax: -25, total_sek: -125, vat_breakdown: [{ rate: 25, net: -100, tax: -25 }] })
+    expect(codes(refund, withMode('invoice'))).toEqual([])
+    expect(codes(refund, withMode('not_booked'))).toEqual(['not_booked_here_refund'])
   })
 
   it('flags a non-Swedish VAT rate and a missing VAT split', () => {

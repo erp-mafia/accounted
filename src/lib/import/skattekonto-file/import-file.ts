@@ -23,6 +23,7 @@ import { generateFileHash } from '@/lib/import/bank-file/parser'
 import { checkSourceOrgNumber } from '@/lib/company/org-number'
 import { decodeFileContent } from '@/lib/import/shared/encoding'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
+import { dbError } from '@/lib/errors/db-error'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import {
   assignFileDedupKeys,
@@ -188,12 +189,14 @@ export async function importSkattekontoFile(
     const content = decodeFileContent(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length) as ArrayBuffer)
     fileHash = generateFileHash(content)
 
-    const { data: existingImport } = await supabase
+    const { data: existingImport, error: existingError } = await supabase
       .from('skattekonto_file_imports')
       .select('id, status, imported_count, created_at')
       .eq('company_id', companyId)
       .eq('file_hash', fileHash)
       .maybeSingle()
+    // An unread earlier import is not "never imported".
+    if (existingError) throw dbError(existingError, 'skattekonto_file_imports read failed')
     if (existingImport && existingImport.status === 'completed') {
       return {
         ok: false,

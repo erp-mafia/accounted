@@ -26,6 +26,7 @@ export async function readStoredProfile(supabase: SupabaseClient, companyId: str
     const row = data as { profile_id?: string | null; profile_version?: number | null }
     return row.profile_id ? { id: row.profile_id, version: row.profile_version ?? null } : null
   } catch {
+    // A thrown read resolves to Standard like a failed one above: a reader never hides a package on a guess.
     return null
   }
 }

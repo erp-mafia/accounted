@@ -265,6 +265,14 @@ describe('previewVacationYearClose: beredning math', () => {
     expect(result.ok).toBe(false)
     if (!result.ok) expect(result.code).toBe('VACATION_YEAR_ALREADY_CLOSED')
   })
+
+  it('stops on a failed closure read instead of resyncing the ledger of a year that may be closed', async () => {
+    mock.enqueue({ data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } })
+    queuePreview()
+    const result = await previewVacationYearClose(supabase, COMPANY_ID, '2025-01-01')
+    expect(result).toMatchObject({ ok: false, code: 'INTERNAL_ERROR' })
+    expect(mockSync).not.toHaveBeenCalled()
+  })
 })
 
 describe('commitVacationYearClose', () => {

@@ -6,7 +6,8 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import type { ReactElement } from 'react'
-import { createTableMockSupabase } from '@/tests/helpers'
+import { createRowsMockSupabase, createTableMockSupabase, withImportedEntries } from '@/tests/helpers'
+import { parsePlace } from '@/lib/worklist/decision-inbox-address'
 
 // React's cache() memoizes only inside a server render: the same per-module
 // memo stands in for one request (as in request-context.test.ts).
@@ -31,6 +32,11 @@ const reads = vi.hoisted(() => ({
   listSupplierInvoiceAttestsDue: vi.fn(async () => []),
   listDocumentsToSign: vi.fn(async () => []),
   questionsEnabled: vi.fn(() => false),
+  nextStepEnabled: vi.fn(() => false),
+  decisionInboxEnabled: vi.fn(() => false),
+  loadAiClientsBoundTo: vi.fn(),
+  readAgentPreparation: vi.fn(),
+  countPreparedBankRows: vi.fn(),
 }))
 
 vi.mock('../request-context', () => ({
@@ -42,6 +48,13 @@ vi.mock('@/lib/supabase/server', () => ({ createServiceClient: () => SERVICE_CLI
 vi.mock('@/lib/onboarding/ai-clients.server', () => ({
   readAiConnection: reads.readAiConnection,
   readFirstTaskClient: reads.readFirstTaskClient,
+  loadAiClientsBoundTo: reads.loadAiClientsBoundTo,
+}))
+vi.mock('@/lib/env/hem-next-step-switch', () => ({ isHemNextStepEnabled: reads.nextStepEnabled }))
+vi.mock('@/lib/env/att-gora-list-switch', () => ({ isDecisionInboxEnabled: reads.decisionInboxEnabled }))
+vi.mock('@/lib/worklist/agent-preparation', () => ({
+  readAgentPreparation: reads.readAgentPreparation,
+  countPreparedBankRows: reads.countPreparedBankRows,
 }))
 vi.mock('@/lib/skatteverket/ombud-access', () => ({
   hasSkatteverketOmbudReadAccess: reads.hasSkatteverketOmbudReadAccess,
@@ -101,6 +114,8 @@ beforeEach(() => {
   reads.readFirstTaskClient.mockResolvedValue('claude')
   reads.hasSkatteverketOmbudReadAccess.mockResolvedValue(false)
   reads.questionsEnabled.mockReturnValue(false)
+  reads.nextStepEnabled.mockReturnValue(false)
+  reads.decisionInboxEnabled.mockReturnValue(false)
 })
 
 describe("Hem's shared reads", () => {
@@ -174,6 +189,45 @@ describe('what Hem reads reaches what shows it', () => {
     expect((await panes()).props.afterHeadline).toBe('Kom igång')
   })
 
+  it('reads nothing for the next step of a company it is not switched on for', async () => {
+    expect((await panes()).props).toMatchObject({ nextStep: null, preparedBankRows: 0 })
+    expect(reads.nextStepEnabled).toHaveBeenCalledWith('company-1')
+    expect(db.findCalls('user_preferences', 'eq')).toEqual([])
+    expect(reads.loadAiClientsBoundTo).not.toHaveBeenCalled()
+    expect(reads.readAgentPreparation).not.toHaveBeenCalled()
+    expect(reads.countPreparedBankRows).not.toHaveBeenCalled()
+  })
+
+  it('hands Hem what the next step is picked from, and Hem and Börja the same count of prepared rows', async () => {
+    const preparation = { lastPreparedAt: '2026-12-02T08:00:00Z', regular: false }
+    reads.nextStepEnabled.mockReturnValue(true)
+    reads.loadAiClientsBoundTo.mockResolvedValue(['chatgpt', 'claude'])
+    reads.readAgentPreparation.mockResolvedValue(preparation)
+    reads.countPreparedBankRows.mockResolvedValue(11)
+    db.setTable('user_preferences', { data: { ui_state: { weekly_run_answered: { 'company-1': '2026-12-05T08:00:00Z' } } } })
+
+    const hem = (await panes()).props
+    expect(hem.nextStep).toEqual({ client: 'claude', preparation, approveHref: '/pending', weeklyAnsweredAt: '2026-12-05T08:00:00Z', now: '2026-12-11T08:00:00.000Z' })
+    expect(hem.preparedBankRows).toBe(11)
+    expect(reads.readAgentPreparation).toHaveBeenCalledWith(db.supabase, 'company-1', new Date('2026-12-11T08:00:00Z'))
+    expect(reads.countPreparedBankRows).toHaveBeenCalledWith(db.supabase, 'company-1', { untriagedOnly: true })
+    // The clients whose connection starts in this company: the run's prompt names none.
+    expect(reads.loadAiClientsBoundTo).toHaveBeenCalledWith(SERVICE_CLIENT, 'user-1', 'company-1')
+    expect((await panes('borja')).props).toMatchObject({ nextStep: null, preparedBankRows: 11 })
+  })
+
+  it('approves in the Godkänn group of Inkorg where the decision inbox is the one inbox', async () => {
+    reads.nextStepEnabled.mockReturnValue(true)
+    reads.decisionInboxEnabled.mockReturnValue(true)
+    reads.loadAiClientsBoundTo.mockResolvedValue([])
+    reads.readAgentPreparation.mockResolvedValue({ lastPreparedAt: null, regular: false })
+    reads.countPreparedBankRows.mockResolvedValue(0)
+
+    const { approveHref } = (await panes()).props.nextStep as { approveHref: string }
+    expect(approveHref).toBe('/att-gora?grupp=godkann')
+    expect(parsePlace(new URL(approveHref, 'https://example.test').searchParams.get('grupp'))).toBe('godkann')
+  })
+
   it.each([true, false])('ticks off the connect step of Kom igång once an agent is connected (%s)', async (connected) => {
     reads.readAiConnection.mockResolvedValue({ connected, clients: [] })
     const { sections } = await freshRequest()
@@ -189,5 +243,77 @@ describe('what Hem reads reaches what shows it', () => {
 
     expect(checklist.props.hasMcpKey).toBe(connected)
     expect(reads.readAiConnection).toHaveBeenCalledWith(SERVICE_CLIENT, 'user-1')
+  })
+})
+
+describe('an empty list in a company that has booked nothing here', () => {
+  type Row = Record<string, unknown>
+  const verifikat = (source_type: string, extra: Row = {}): Row => ({
+    id: `je-${source_type}`, company_id: 'company-1', status: 'posted', entry_date: '2026-03-01', source_type, ...extra,
+  })
+  const IMPORTED = [verifikat('import', { import_batch_id: 'imp-1' }), verifikat('opening_balance', { import_batch_id: 'imp-1' })]
+  const BANK_ROW = { id: 't-1', company_id: 'company-1' }
+
+  const emptyStateProps = async (rows: { journal_entries: Row[]; transactions?: Row[]; bank_connections?: Row[] }, setupOpen: boolean) => {
+    request.supabase = createRowsMockSupabase(withImportedEntries({
+      sie_imports: rows.journal_entries.includes(IMPORTED[0]) ? [{ id: 'imp-1', company_id: 'company-1', status: 'completed' }] : [],
+      transactions: [],
+      bank_connections: [],
+      ...rows,
+    })).supabase
+    const { sections } = await freshRequest()
+    const { props } = (await sections.HemPanesSection({
+      companyId: 'company-1',
+      userId: 'user-1',
+      now: new Date('2026-12-11T08:00:00Z'),
+      setupOpen,
+    })) as ReactElement<{ emptyLedger: boolean; noBankFeed: boolean }>
+    return { emptyLedger: props.emptyLedger, noBankFeed: props.noBankFeed }
+  }
+
+  it('does not count the imported books as got going, with Kom igång closed or open', async () => {
+    expect(await emptyStateProps({ journal_entries: IMPORTED }, false)).toEqual({ emptyLedger: false, noBankFeed: true })
+    expect(await emptyStateProps({ journal_entries: IMPORTED }, true)).toEqual({ emptyLedger: true, noBankFeed: false })
+  })
+
+  it('counts a verifikat booked here, beside imported books or alone', async () => {
+    const done = { emptyLedger: false, noBankFeed: false }
+    const booked = verifikat('manual', { entry_date: '2026-04-01' })
+    for (const setupOpen of [false, true]) {
+      expect(await emptyStateProps({ journal_entries: [...IMPORTED, booked] }, setupOpen)).toEqual(done)
+      expect(await emptyStateProps({ journal_entries: [booked] }, setupOpen)).toEqual(done)
+    }
+  })
+
+  it('leaves imported books whose bank rows can arrive the ordinary empty list, with Kom igång closed or open', async () => {
+    const done = { emptyLedger: false, noBankFeed: false }
+    for (const setupOpen of [false, true]) {
+      expect(await emptyStateProps({ journal_entries: IMPORTED, transactions: [BANK_ROW] }, setupOpen)).toEqual(done)
+      expect(await emptyStateProps({
+        journal_entries: IMPORTED,
+        bank_connections: [{ id: 'b-1', company_id: 'company-1', status: 'active' }],
+      }, setupOpen)).toEqual(done)
+    }
+  })
+
+  it('still points a company with no books at all to the open Kom igång, with a bank or without', async () => {
+    const notStarted = { emptyLedger: true, noBankFeed: false }
+    expect(await emptyStateProps({ journal_entries: [] }, true)).toEqual(notStarted)
+    expect(await emptyStateProps({ journal_entries: [], transactions: [BANK_ROW] }, true)).toEqual(notStarted)
+  })
+
+  it('never reads a failed ledger read as nothing booked', async () => {
+    const failing = createTableMockSupabase()
+    failing.setTable('journal_entries', { data: null, error: { message: 'timeout', code: '57014' } })
+    failing.setTable('transactions', { data: [], count: 0 })
+    failing.setTable('bank_connections', { data: [] })
+    for (const setupOpen of [false, true]) {
+      request.supabase = failing.supabase
+      const { sections } = await freshRequest()
+      const { props } = (await sections.HemPanesSection({
+        companyId: 'company-1', userId: 'user-1', now: new Date('2026-12-11T08:00:00Z'), setupOpen,
+      })) as ReactElement<Record<string, unknown>>
+      expect(props).toMatchObject({ emptyLedger: false, noBankFeed: false })
+    }
   })
 })

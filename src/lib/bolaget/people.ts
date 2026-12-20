@@ -15,6 +15,7 @@ import crypto from 'crypto'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { decryptStoredPersonalNumber, encryptPersonalNumberForStorage, maskPersonalNumber } from '@/lib/auth/bankid'
 import { normalizeSignerPersonalNumber } from '@/lib/auth/bankid-signer'
+import { dbError } from '@/lib/errors/db-error'
 import { looksLikeSwedishPersonalNumber } from '@/lib/invariants/personal-number-shape'
 import { formatOrgNumberDisplay, isValidOrgNumber, normalizeOrgNumber } from '@/lib/invariants/org-number'
 import { createServiceClient } from '@/lib/supabase/server'
@@ -346,13 +347,15 @@ export async function savePersonPrivate(companyId: string, partyId: string, inpu
       const full = normalizeSignerPersonalNumber(input.personnummer)
       if (!full) return { ok: false, code: 'BOLAGET_PERSONNUMMER_INVALID' }
       hmac = personnummerHmac(full)
-      const { data: other } = await service
+      const { data: other, error: otherError } = await service
         .from('party_person_private')
         .select('party_id')
         .eq('company_id', companyId)
         .eq('personnummer_hmac', hmac)
         .neq('party_id', partyId)
         .maybeSingle()
+      // Unread is not "nobody else has it": the same person would be registered twice.
+      if (otherError) throw dbError(otherError, 'party_person_private lookup failed')
       if (other) return { ok: false, code: 'BOLAGET_PERSONNUMMER_TAKEN' }
       masked = maskPersonalNumber(full)
       encrypted = encryptPersonalNumberForStorage(full)
@@ -393,6 +396,7 @@ export async function savePersonPrivate(companyId: string, partyId: string, inpu
     if (tinError && !isMissingColumn(tinError)) throw new Error(`party_person_private tin update failed: ${tinError.message}`)
   }
   if (masked === undefined) {
+    // read-error-ignored: the person is saved; the masked number only echoes back what is stored
     const { data } = await service.from('party_person_private').select('personnummer_masked').eq('party_id', partyId).maybeSingle()
     masked = (data as { personnummer_masked: string | null } | null)?.personnummer_masked ?? null
   }

@@ -3,6 +3,7 @@ import {
   isCreditableInvoiceStatus,
   isCreditableSupplierInvoiceStatus,
 } from '@/lib/bookkeeping/creditable-statuses'
+import { dbError } from '@/lib/errors/db-error'
 import { createLogger } from '@/lib/logger'
 import { correctionChainRoot } from './correction-chain'
 
@@ -217,12 +218,13 @@ async function readSourceColumns(
   entry: VoucherOwnerEntry,
 ): Promise<VoucherOwnerEntry | null> {
   if (entry.source_type !== undefined) return entry
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from('journal_entries')
     .select('id, source_type, source_id, correction_of_id, reverses_id')
     .eq('company_id', companyId)
     .eq('id', entry.id)
     .maybeSingle()
+  if (error) throw dbError(error, 'voucher owner: voucher')
   return (data as VoucherOwnerEntry | null) ?? null
 }
 
@@ -239,12 +241,13 @@ async function findOwner(
     switch (source.kind) {
       case 'invoice':
       case 'credit_note': {
-        const { data } = await supabase
+        const { data, error } = await supabase
           .from('invoices')
           .select('id, invoice_number, status')
           .eq('company_id', companyId)
           .eq('id', root.source_id)
           .maybeSingle()
+        if (error) throw dbError(error, 'voucher owner: invoice')
         const row = data as { id: string; invoice_number: string | null; status: string } | null
         if (!row) return null
         const credit = source.kind === 'invoice' && isCreditableInvoiceStatus(row.status)
@@ -259,12 +262,13 @@ async function findOwner(
       }
       case 'supplier_invoice':
       case 'supplier_credit_note': {
-        const { data } = await supabase
+        const { data, error } = await supabase
           .from('supplier_invoices')
           .select('id, supplier_invoice_number, status, credited_invoice_id')
           .eq('company_id', companyId)
           .eq('id', root.source_id)
           .maybeSingle()
+        if (error) throw dbError(error, 'voucher owner: supplier invoice')
         const row = data as {
           id: string
           supplier_invoice_number: string | null
@@ -301,12 +305,13 @@ async function findOwner(
         }
       }
       case 'accrual_schedule': {
-        const { data } = await supabase
+        const { data, error } = await supabase
           .from('accrual_schedules')
           .select('id, description')
           .eq('company_id', companyId)
           .eq('id', root.source_id)
           .maybeSingle()
+        if (error) throw dbError(error, 'voucher owner: accrual schedule')
         const row = data as { id: string; description: string | null } | null
         if (!row) return null
         return {
@@ -319,12 +324,13 @@ async function findOwner(
         }
       }
       case 'salary_run': {
-        const { data } = await supabase
+        const { data, error } = await supabase
           .from('salary_runs')
           .select('id, period_year, period_month')
           .eq('company_id', companyId)
           .eq('id', root.source_id)
           .maybeSingle()
+        if (error) throw dbError(error, 'voucher owner: salary run')
         const row = data as { id: string; period_year: number; period_month: number } | null
         if (!row) return null
         return {
@@ -342,7 +348,7 @@ async function findOwner(
   }
 
   // Register rows that point at the voucher (no owner id on the voucher).
-  const { data } =
+  const { data, error } =
     source.via === 'depreciation_schedules'
       ? await supabase
           .from('depreciation_schedules')
@@ -358,28 +364,31 @@ async function findOwner(
           .eq('disposal_journal_entry_id', root.id)
           .limit(1)
           .maybeSingle()
+  if (error) throw dbError(error, 'voucher owner: asset')
   let found = data as { asset?: unknown; id?: string; name?: string } | null
   // A K3 component replacement is a system voucher too, owned by the asset
   // whose component it took off the books (asset_components).
   if (!found && source.via === 'asset_disposal') {
-    const { data: component } = await supabase
+    const { data: component, error: componentError } = await supabase
       .from('asset_components')
       .select('asset:assets!asset_components_asset_id_fkey(id, name)')
       .eq('company_id', companyId)
       .eq('derecognition_journal_entry_id', root.id)
       .limit(1)
       .maybeSingle()
+    if (componentError) throw dbError(componentError, 'voucher owner: asset component')
     found = component as { asset?: unknown } | null
   }
   // So is a nedskrivning or its reversal (asset_value_adjustments).
   if (!found && source.via === 'asset_disposal') {
-    const { data: adjustment } = await supabase
+    const { data: adjustment, error: adjustmentError } = await supabase
       .from('asset_value_adjustments')
       .select('asset:assets!asset_value_adjustments_asset_id_fkey(id, name)')
       .eq('company_id', companyId)
       .eq('journal_entry_id', root.id)
       .limit(1)
       .maybeSingle()
+    if (adjustmentError) throw dbError(adjustmentError, 'voucher owner: asset value adjustment')
     found = adjustment as { asset?: unknown } | null
   }
   const embedded = found && 'asset' in found ? found.asset : found
@@ -397,8 +406,8 @@ async function findOwner(
 
 /**
  * The object that owns a verifikat, or null when it has none (a manual
- * verifikat, a payment voucher, an import) or the owner cannot be read. Every
- * read is company-scoped.
+ * verifikat, a payment voucher, an import). A read that fails throws: a
+ * failed read is not "no owner". Every read is company-scoped.
  */
 export async function resolveVoucherOwner(
   supabase: SupabaseClient,

@@ -132,6 +132,7 @@ export function isAllowedDeepLinkUrl(raw: string): boolean {
   try {
     url = new URL(raw)
   } catch {
+    // Not a URL: refused, as any link outside skatteverket.se.
     return false
   }
   if (url.protocol !== 'https:') return false

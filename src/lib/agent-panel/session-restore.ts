@@ -43,6 +43,7 @@ export function readAgentSheetSession(): AgentSheetSession | null {
     if (!raw) return null
     return parseAgentSheetSession(JSON.parse(raw))
   } catch {
+    // Unreadable storage or malformed JSON: nothing to restore, the panel opens fresh.
     return null
   }
 }

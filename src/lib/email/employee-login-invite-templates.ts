@@ -46,7 +46,7 @@ function bodyLines(data: EmployeeLoginInviteEmailData, appName: string): string[
   }
   return [
     `${data.companyName} sköter lönen i ${appName}. Med en egen inloggning rapporterar du själv din arbetade tid och din frånvaro, till exempel sjukdom eller vård av barn. Din arbetsgivare godkänner det du rapporterar innan det kommer med i lönen.`,
-    `Du ser bara det du själv rapporterar, inget annat i företaget.`,
+    `Du ser också dina egna lönebesked när din arbetsgivare har skickat dem, och inget annat i företaget.`,
     data.bankIdEnabled
       ? `Logga in med BankID, eller logga in eller skapa ett konto med e-postadressen ${data.email}.`
       : `Logga in eller skapa ett konto med e-postadressen ${data.email}.`,

@@ -7,7 +7,7 @@
  * the verifikationsserie the commit numbers the verifikat in.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { createFakeDb, type FakeDb } from '@/lib/pos-sales/__tests__/fake-db'
+import { createFakeDb, failReads, type FakeDb } from '@/lib/pos-sales/__tests__/fake-db'
 
 const h = vi.hoisted(() => ({ findFiscalPeriod: vi.fn() }))
 
@@ -123,6 +123,12 @@ describe('gnubok_get_webshop_order', () => {
     const outcome = await webshopOrdersGet.run(ctx(), { webshop_order_id: 'released' }, { dryRun: false })
     if (!outcome.ok || outcome.dryRun) throw new Error('expected an order')
     expect(outcome.data).toMatchObject({ booking_status: 'to_book', journal_entry_id: 'je-rev' })
+  })
+
+  it('answers a failed read of the store settings as one, not with the default payment account as the prefill', async () => {
+    failReads(db, 'webshop_store_settings')
+    const outcome = await webshopOrdersGet.run(ctx(), { webshop_order_id: 'fresh' }, { dryRun: false })
+    expect(outcome).toMatchObject({ ok: false, code: 'WEBSHOP_ORDER_READ_FAILED' })
   })
 })
 

@@ -157,6 +157,15 @@ interface InvoiceMatchDialogProps {
    * or tick several (the invoice picker, then the batch allocation).
    */
   onPickAnother?: () => void
+  /**
+   * Supplier match only: the suggested invoice is not what the row paid.
+   * Offered for the suggestion the row carries, never for an invoice the
+   * person picked. Clears it, and it is not suggested for the row again.
+   */
+  onDismissSuggestion?: () => void
+  isDismissing?: boolean
+  /** Supplier match only: book the row on an account, with no invoice (the category picker). */
+  onBookWithoutMatch?: () => void
   /** Set after the match was refused for a booked row: a soft block in place of the confirm. */
   alreadyBooked?: MatchAlreadyBooked | null
 }
@@ -231,6 +240,9 @@ export default function InvoiceMatchDialog({
   onLinkToExisting,
   onSplitAcrossInvoices,
   onPickAnother,
+  onDismissSuggestion,
+  isDismissing = false,
+  onBookWithoutMatch,
   alreadyBooked = null,
 }: InvoiceMatchDialogProps) {
   const t = useTranslations('tx_invoice_match')
@@ -570,8 +582,17 @@ export default function InvoiceMatchDialog({
             ? t('consequence_partial')
             : t('consequence_book')
 
+  // Only the suggestion the row itself carries can be turned down: an invoice
+  // the person picked by hand is their own choice.
+  const showDismiss =
+    !!onDismissSuggestion &&
+    !alreadyBooked &&
+    !!supplierInvoiceId &&
+    transaction?.potential_supplier_invoice_id === supplierInvoiceId
+
   const confirmDisabled =
     isConfirming ||
+    isDismissing ||
     isCheckingDuplicate ||
     // What the bank holds for the invoice is said before the confirm.
     bankPayments.pending ||
@@ -680,7 +701,7 @@ export default function InvoiceMatchDialog({
                     <Button
                       variant="outline"
                       onClick={() => handleConfirm({ storno_existing: true })}
-                      disabled={isConfirming || bankPayments.pending || !editor.validation.isValid}
+                      disabled={isConfirming || isDismissing || bankPayments.pending || !editor.validation.isValid}
                     >
                       {t('already_booked_storno_and_match', { label: alreadyBooked.voucher })}
                     </Button>
@@ -751,7 +772,7 @@ export default function InvoiceMatchDialog({
                           expected_journal_entry_id: candidate.journal_entry_id,
                         })
                       }
-                      disabled={isConfirming || bankPayments.pending || !editor.validation.isValid}
+                      disabled={isConfirming || isDismissing || bankPayments.pending || !editor.validation.isValid}
                       className="-ml-2.5 text-muted-foreground"
                     >
                       {t('create_new_anyway')}
@@ -763,7 +784,7 @@ export default function InvoiceMatchDialog({
                     <Button
                       variant="outline"
                       onClick={() => onLinkToExisting(candidate.journal_entry_id)}
-                      disabled={isConfirming}
+                      disabled={isConfirming || isDismissing}
                     >
                       {t('link_to_existing', { label: candidate.voucher_label })}
                     </Button>
@@ -775,7 +796,7 @@ export default function InvoiceMatchDialog({
                           expected_journal_entry_id: candidate.journal_entry_id,
                         })
                       }
-                      disabled={isConfirming}
+                      disabled={isConfirming || isDismissing}
                     >
                       {t('create_new_anyway')}
                     </Button>
@@ -1149,7 +1170,7 @@ export default function InvoiceMatchDialog({
                 type="button"
                 className={cn(QUIET_LINK_CLASS, 'block text-left')}
                 onClick={onSplitAcrossInvoices}
-                disabled={isConfirming}
+                disabled={isConfirming || isDismissing}
               >
                 {t('split_across_invoices')}
               </button>
@@ -1162,10 +1183,27 @@ export default function InvoiceMatchDialog({
                 type="button"
                 className={cn(QUIET_LINK_CLASS, 'block text-left')}
                 onClick={onPickAnother}
-                disabled={isConfirming}
+                disabled={isConfirming || isDismissing}
               >
                 {t('pick_another')}
               </button>
+            )}
+            {/* The row pays no registered invoice, or not this one: the two
+                ways on that match nothing. */}
+            {isSupplierInvoice && onBookWithoutMatch && !alreadyBooked && (
+              <button
+                type="button"
+                className={cn(QUIET_LINK_CLASS, 'block text-left')}
+                onClick={onBookWithoutMatch}
+                disabled={isConfirming || isDismissing}
+              >
+                {t('book_without_match')}
+              </button>
+            )}
+            {showDismiss && (
+              <Button variant="outline" onClick={onDismissSuggestion} loading={isDismissing} disabled={isConfirming || isDismissing}>
+                {t('dismiss_suggestion')}
+              </Button>
             )}
           </div>
         )}
@@ -1173,7 +1211,7 @@ export default function InvoiceMatchDialog({
 
         <DialogFooter>
           {consequence && <DialogConsequence>{consequence}</DialogConsequence>}
-          <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={isConfirming}>
+          <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={isConfirming || isDismissing}>
             {t('cancel')}
           </Button>
           <Button onClick={() => handleConfirm()} loading={isConfirming} disabled={confirmDisabled}>

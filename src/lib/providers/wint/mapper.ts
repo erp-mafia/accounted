@@ -8,7 +8,7 @@ import type {
 } from '../dto';
 import { salesDocumentNumber } from '../dto';
 import { documentPayment, documentState, type DocumentState } from '../document-state';
-import { roundOre } from '@/lib/money';
+import { multiplyOre, roundOre } from '@/lib/money';
 
 // Field names follow WINT's v1 swagger exactly (PascalCase). Amounts arrive as
 // JSON numbers; account numbers arrive as INTEGERS and must leave every mapper
@@ -148,7 +148,7 @@ export function mapWintToSalesInvoice(raw: Record<string, unknown>): SalesInvoic
   const lines: SalesInvoiceLineDto[] = rows.map((row, idx) => {
     const quantity = num(row['Quantity']);
     const unitPrice = num(row['OverriddenUnitPrice']) ?? num(row['UnitPrice']);
-    const lineTotal = quantity != null && unitPrice != null ? roundOre(quantity * unitPrice) : 0;
+    const lineTotal = quantity != null && unitPrice != null ? multiplyOre(quantity, unitPrice) : 0;
     const unit = row['Unit'] as Record<string, unknown> | undefined;
     return {
       id: String(row['Id'] ?? idx + 1),

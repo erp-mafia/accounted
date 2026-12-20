@@ -89,7 +89,8 @@ import { eventBus } from '@/lib/events'
 
 export type BookRunResult<T> =
   | { ok: true; data: T }
-  | { ok: false; code: string; details?: Record<string, unknown>; dbError?: unknown }
+  /** readFailed: a read before anything was written failed (an approval stays pending). */
+  | { ok: false; code: string; details?: Record<string, unknown>; dbError?: unknown; readFailed?: true }
 
 export interface BookedRunData {
   run: Record<string, unknown>
@@ -833,9 +834,10 @@ export async function advanceAndBookSalaryRun(
     .select('*')
     .eq('id', salaryRunId)
     .eq('company_id', companyId)
-    .single()
+    .maybeSingle()
 
-  if (runError || !run) {
+  if (runError && runError.code !== '22P02') return { ok: false, code: 'SALARY_RUN_BOOK_FAILED', dbError: runError, readFailed: true }
+  if (!run) {
     return { ok: false, code: 'SALARY_RUN_NOT_FOUND' }
   }
 
@@ -849,7 +851,8 @@ export async function advanceAndBookSalaryRun(
   }
 
   const rosterResult = await loadRoster(supabase, salaryRunId)
-  if (!rosterResult.ok) return rosterResult
+  // Before any status moves: a failed read wrote nothing.
+  if (!rosterResult.ok) return { ...rosterResult, readFailed: true }
   const roster = rosterResult.data
 
   const warnings: string[] = []

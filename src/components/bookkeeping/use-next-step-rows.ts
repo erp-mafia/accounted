@@ -222,6 +222,11 @@ export function useNextStepRows({ questionsEnabled }: { questionsEnabled: boolea
   )
   const purchases = useSWR(PURCHASES_KEY, readPurchases)
   const missing = useMemo(() => (purchases.data ? new Set(purchases.data.map((p) => p.id)) : null), [purchases.data])
+  // Where each purchase's invoice waits behind a login: Hitta lists one portal's purchases as one row.
+  const portalOf = useMemo(
+    () => new Map((purchases.data ?? NO_PURCHASES).flatMap((p) => (p.portal ? [[p.id, { vendor: p.portal.vendor, url: p.portal.url }] as const] : []))),
+    [purchases.data],
+  )
   const expectations = useSWR(missing && missing.size > 0 ? EXPECTATIONS_KEY : null, readOnTheWay)
   const titleOf = useProposalTitle()
 
@@ -255,8 +260,9 @@ export function useNextStepRows({ questionsEnabled }: { questionsEnabled: boolea
         questions: questionSources,
         proposals: proposalSources,
         today: todayIsoStockholm(),
+        portalOf,
       }),
-    [toBook.rows, toBook.bankRows, toBook.inboxItems, missing, expectations.data, exact, invoices.data, booked.data, questionSources, proposalSources],
+    [toBook.rows, toBook.bankRows, toBook.inboxItems, missing, expectations.data, exact, invoices.data, booked.data, questionSources, proposalSources, portalOf],
   )
   const questionsById = useMemo(() => new Map(questionRows.map((q) => [q.question_id, q])), [questionRows])
   const proposalsById = useMemo(() => new Map(proposalRows.proposals.map((op) => [op.id, op])), [proposalRows])

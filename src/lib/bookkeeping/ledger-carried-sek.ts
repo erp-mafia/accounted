@@ -29,7 +29,7 @@ import { bookedOreRounding } from '@/lib/bookkeeping/ore-rounding'
 import { hasOreToRound, storedHeaderOre } from '@/lib/bookkeeping/invoice-rounding'
 import { issueOreRoundingDelta } from '@/lib/bookkeeping/invoice-lines'
 import { dbError } from '@/lib/errors/db-error'
-import { ORE_ROUNDING_ACCOUNT, ORE_TOLERANCE, equalOre, roundOre } from '@/lib/money'
+import { ORE_ROUNDING_ACCOUNT, ORE_TOLERANCE, equalOre, multiplyDivideOre, roundOre } from '@/lib/money'
 import { chunk } from '@/lib/utils'
 
 /** Which ledger carries the document: 1510 or 244x. */
@@ -149,7 +149,7 @@ export function clearedSek(opts: { amount: number; remaining: number; carried: n
   const { amount, remaining, carried, rate } = opts
   if (carried === null) return sekOfForeign(amount, rate)
   if (amount >= remaining - ORE_TOLERANCE) return roundOre(carried)
-  return roundOre((carried * amount) / remaining)
+  return multiplyDivideOre(carried, amount, remaining)
 }
 
 /**
@@ -162,7 +162,7 @@ export function paidOfClearedSek(opts: { sek: number; remaining: number; carried
   const { sek, remaining, carried, rate } = opts
   if (carried === null) return roundOre(sek / rate)
   if (equalOre(sek, carried)) return remaining
-  return roundOre((sek * remaining) / carried)
+  return multiplyDivideOre(sek, remaining, carried)
 }
 
 /**

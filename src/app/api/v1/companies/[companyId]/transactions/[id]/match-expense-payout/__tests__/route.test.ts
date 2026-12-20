@@ -155,7 +155,7 @@ describe('POST /api/v1/companies/:companyId/transactions/:id/match-expense-payou
   })
 
   it('404 TX_CATEGORIZE_TX_NOT_FOUND for a transaction outside the company', async () => {
-    const client = makeClient({ company_members: MEMBER, transactions: { data: null, error: { message: 'no rows' } } })
+    const client = makeClient({ company_members: MEMBER, transactions: { data: null, error: null } })
     mockServiceClient.mockReturnValue(client)
     const res = await matchPayout(request(), params)
     expect(res.status).toBe(404)

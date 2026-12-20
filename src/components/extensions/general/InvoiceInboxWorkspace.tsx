@@ -70,6 +70,7 @@ import { subscribeAsUser } from '@/lib/supabase/realtime-subscribe'
 import { fetchWithTimeout } from '@/lib/http/fetch-with-timeout'
 import { copyInboxAddress, type AddressCopyState } from '@/components/extensions/general/inbox-address-copy'
 import { useAssistantAvailable, useAssistantChatEnabled, useCapability, useCompanyOptional } from '@/contexts/CompanyContext'
+import { EInvoicePreview } from '@/components/inkorg/EInvoicePreview'
 import { RemovedItemsLink } from '@/components/inkorg/RemovedItems'
 import { UnsavedArrivalsLine } from '@/components/inkorg/UnsavedArrivalsLine'
 import { useUndoRemoval } from '@/components/inkorg/use-undo-removal'
@@ -123,6 +124,7 @@ import { VoucherLinesTable } from '@/components/bookkeeping/VoucherLinesTable'
 import { voucherLineViews } from '@/lib/bookkeeping/voucher-line-view'
 import { parseAmountInput } from '@/lib/money'
 import { lineBalance } from '@/lib/bookkeeping/line-balance'
+import { creditSetoffHref } from '@/lib/invoices/supplier-credit-setoff/href'
 
 /**
  * A failure whose message is already the sentence to show the user, resolved
@@ -546,6 +548,8 @@ export default function InvoiceInboxWorkspace(_props: WorkspaceComponentProps) {
   // (5xx, network, unparseable). Distinct from a 404, which honestly means no
   // address is provisioned yet.
   const [addressLoadFailed, setAddressLoadFailed] = useState(false)
+  // The install receives no email: no address, and none to activate.
+  const [addressUnconfigured, setAddressUnconfigured] = useState(false)
   const [isUploading, setIsUploading] = useState(false)
   const [isDeleting, setIsDeleting] = useState(false)
   const [isRotating, setIsRotating] = useState(false)
@@ -625,17 +629,23 @@ export default function InvoiceInboxWorkspace(_props: WorkspaceComponentProps) {
       const res = await fetch('/api/extensions/ext/invoice-inbox/inbox/address')
       if (res.ok) {
         const { data } = await res.json()
-        setInboxAddress(data)
+        const unconfigured = data?.configured === false
+        setInboxAddress(unconfigured ? null : data)
+        setAddressUnconfigured(unconfigured)
         setAddressLoadFailed(false)
         return
       }
       // 404 is the honest "no inbox provisioned yet" answer, so the activate
-      // button is the right thing to offer. Anything else (503 without an
-      // inbound domain, 500, an HTML error page) leaves us not knowing whether
-      // an address exists, and offering "Aktivera inkorgsadress" there is not
-      // just wrong copy: handleRotateAddress skips its confirm dialog when
-      // inboxAddress is null, so one click would silently retire a live address
-      // that suppliers and forwarding rules already point at.
+      // button is the right thing to offer. An install without an inbound
+      // domain is not this case: it answers 200 with configured: false above,
+      // because a missing domain is a setting, not an error. A 5xx here is
+      // therefore a real server error, and 500 stays reserved for those.
+      // Anything else (an HTML error page, a network failure) leaves us not
+      // knowing whether an address exists, and offering "Aktivera
+      // inkorgsadress" there is not just wrong copy: handleRotateAddress skips
+      // its confirm dialog when inboxAddress is null, so one click would
+      // silently retire a live address that suppliers and forwarding rules
+      // already point at.
       setInboxAddress(null)
       setAddressLoadFailed(res.status !== 404)
     } catch {
@@ -1532,7 +1542,7 @@ export default function InvoiceInboxWorkspace(_props: WorkspaceComponentProps) {
                 {t('address_load_failed')}
               </AttnLine>
             </div>
-          ) : (
+          ) : addressUnconfigured ? null : (
             <Button
               variant="outline"
               onClick={handleRotateAddress}
@@ -1952,6 +1962,7 @@ export default function InvoiceInboxWorkspace(_props: WorkspaceComponentProps) {
             <DocumentPreview
               docUrl={docUrl}
               docMime={docMime}
+              documentId={selected.document_id}
               isProcessing={!!selected.isPlaceholder}
               loadState={docState}
               onRetry={() => { void loadDocument(selected.document_id) }}
@@ -1980,7 +1991,7 @@ export default function InvoiceInboxWorkspace(_props: WorkspaceComponentProps) {
               onUploadClick={() => fileInputRef.current?.click()}
               // Only offer activation when we know there is nothing to retire:
               // a failed address read is not a "you have no address yet".
-              onActivateInbox={inboxAddress || addressLoadFailed ? null : handleRotateAddress}
+              onActivateInbox={inboxAddress || addressLoadFailed || addressUnconfigured ? null : handleRotateAddress}
               isActivating={isRotating}
             />
           )}
@@ -2125,9 +2136,9 @@ export default function InvoiceInboxWorkspace(_props: WorkspaceComponentProps) {
         onCreated={async (invoiceId) => {
           const registered = createSupplierInvoiceAs
           setCreateSupplierInvoiceAs(null)
-          // On to the credit's own page, where it is set off against the supplier's invoices.
+          // On to the credit's own page, with Kvitta mot fakturor open on the invoice it credits.
           if (registered === 'credit' && invoiceId) {
-            router.push(`/supplier-invoices/${invoiceId}`)
+            router.push(creditSetoffHref(invoiceId))
             return
           }
           // Stay in the inbox (the whole point of the modal): close, then
@@ -2533,12 +2544,15 @@ function InboxRow({
 export function DocumentPreview({
   docUrl,
   docMime,
+  documentId = null,
   isProcessing = false,
   loadState,
   onRetry,
 }: {
   docUrl: string | null
   docMime: string | null
+  /** The document's id, for the reading of a received e-invoice's XML. */
+  documentId?: string | null
   isProcessing?: boolean
   /** Omitted by callers that only ever hold a resolved URL. */
   loadState?: DocumentLoadState
@@ -2600,6 +2614,12 @@ export function DocumentPreview({
       }
     />
   )
+  // PDF and mail HTML: the frame needs an explicit height and fills the pane.
+  const file = (
+    <div className="h-full w-full max-w-3xl overflow-hidden">
+      {preview('w-full h-full border-0')}
+    </div>
+  )
   return (
     <div className="h-full w-full p-4 flex items-start justify-center overflow-hidden">
       {kind === 'image' ? (
@@ -2607,11 +2627,12 @@ export function DocumentPreview({
         <div className="max-h-full max-w-3xl overflow-hidden flex">
           {preview('', 'block max-h-[calc(100vh-9rem)] max-w-full w-auto h-auto object-contain')}
         </div>
+      ) : documentId && (docMime === 'application/xml' || docMime === 'text/xml') ? (
+        // A received e-invoice with no PDF: its XML drawn as the invoice, as in
+        // the newer Inkorg (FocusDocumentPreview).
+        <EInvoicePreview documentId={documentId} fileUrl={docUrl} fallback={file} className="h-full max-w-3xl rounded-lg border-hairline" />
       ) : (
-        // PDF and mail HTML: the frame needs an explicit height and fills the pane.
-        <div className="h-full w-full max-w-3xl overflow-hidden">
-          {preview('w-full h-full border-0')}
-        </div>
+        file
       )}
     </div>
   )

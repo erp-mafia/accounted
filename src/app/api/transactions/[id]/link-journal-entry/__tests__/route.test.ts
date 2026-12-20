@@ -80,7 +80,7 @@ describe('POST /api/transactions/[id]/link-journal-entry', () => {
   })
 
   it('returns 404 when transaction not found', async () => {
-    enqueue({ data: null, error: { message: 'not found' } })
+    enqueue({ data: null, error: null })
     const request = createMockRequest(`/api/transactions/${TX_UUID}/link-journal-entry`, {
       method: 'POST',
       body: { journal_entry_id: JE_UUID },
@@ -138,7 +138,7 @@ describe('POST /api/transactions/[id]/link-journal-entry', () => {
       data: makeTransaction({ id: TX_UUID, journal_entry_id: null }),
       error: null,
     })
-    enqueue({ data: null, error: { message: 'not found' } })
+    enqueue({ data: null, error: null })
 
     const request = createMockRequest(`/api/transactions/${TX_UUID}/link-journal-entry`, {
       method: 'POST',
@@ -404,7 +404,7 @@ describe('POST /api/transactions/[id]/link-journal-entry', () => {
       error: null,
     })
     enqueueBankLinkLeg(enqueue)
-    enqueue({ data: null, error: { message: 'not found' } })
+    enqueue({ data: null, error: null })
 
     const request = createMockRequest(`/api/transactions/${TX_UUID}/link-journal-entry`, {
       method: 'POST',

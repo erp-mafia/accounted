@@ -35,6 +35,7 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
       try {
         parsed = JSON.parse(raw)
       } catch {
+        // A body that cannot be read as JSON is the caller's error: answered as a 400.
         return errorResponseFromCode('VALIDATION_ERROR', log, { requestId, details: { reason: 'invalid_json' } })
       }
       const validation = PartyEnrichSchema.safeParse(parsed)

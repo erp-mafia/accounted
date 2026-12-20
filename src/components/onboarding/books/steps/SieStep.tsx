@@ -267,6 +267,7 @@ export function SieStep({ ctx }: { ctx: BooksCtx }) {
         counterparties: m.counterparties.map((c) => ({ name: c.name, account: c.account, weight: c.weight })),
       } satisfies TheaterModelInput
     } catch {
+      // no model: the theater runs on an empty one (see runImport)
       return null
     }
   }

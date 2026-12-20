@@ -87,7 +87,7 @@ vi.mock('@/lib/api/v1/check-period-lock', () => ({
   checkPeriodLock: vi.fn().mockResolvedValue({ locked: false }),
 }))
 
-import { bulkBookMatchedInboxItems, type BulkBookInboxFiledVatQuestion } from '../categorize-core'
+import { bulkBookMatchedInboxItems, categorizeTransaction, type BulkBookInboxFiledVatQuestion } from '../categorize-core'
 import type { VoucherWarning } from '@/lib/bookkeeping/voucher-plausibility'
 import { recordInboxDecision } from '@/lib/suggestion-log/inbox'
 import { TransactionMissingSekValueError } from '@/lib/bookkeeping/errors'
@@ -539,6 +539,20 @@ describe('bulkBookMatchedInboxItems: the reverse-charge box per item', () => {
     })
     expect(booked).toHaveLength(1)
     expect(kindsBooked()).toEqual(['non_eu_services'])
+  })
+
+  it('skips an item whose supplier card cannot be read, and books nothing: a card unread is not one that says nothing', async () => {
+    const supabase = queuedSupabase([
+      item('i1', 'tx-1', { vatNumber: null }, { matched_supplier_id: 'sup-1' }),
+      { error: { code: '57014', message: 'canceling statement due to statement timeout' } },
+      ...bookedChain('tx-1'),
+    ])
+    const { booked, skipped } = await bulkBookMatchedInboxItems(supabase, 'u1', 'c1', {
+      item_ids: ['i1'], category: 'expense_software', vat_treatment: 'reverse_charge',
+    })
+    expect(booked).toEqual([])
+    expect(skipped).toEqual([{ item_id: 'i1', reason: 'error', detail: expect.stringMatching(/Leverantören kunde inte läsas/) }])
+    expect(mockCreateJE).not.toHaveBeenCalled()
   })
 
   it('leaves out goods sold under a Swedish VAT number with an address abroad, whatever the supplier card says', async () => {
@@ -1144,5 +1158,27 @@ describe('bulkBookMatchedInboxItems: the filed-momsperiod question', () => {
 
     expect(skipped.map((s) => [s.item_id, s.reason])).toEqual([['i0', 'filed_vat_period']])
     expect(booked.map((b) => b.item_id)).toEqual(['i1'])
+  })
+})
+
+describe('categorize core: a failed read is not "not found"', () => {
+  const timeout = { code: '57014', message: 'canceling statement due to statement timeout' }
+
+  it('skips an item whose read fails as an error to retry, not as one that is missing', async () => {
+    const supabase = queuedSupabase([{ data: null, error: timeout }])
+    const { booked, skipped } = await bulkBookMatchedInboxItems(supabase, 'u1', 'c1', {
+      category: 'expense_software',
+      item_ids: ['i1'],
+    })
+    expect(booked).toEqual([])
+    expect(skipped).toEqual([{ item_id: 'i1', reason: 'error', detail: 'Underlaget kunde inte läsas. Försök igen.' }])
+    expect(mockCreateJE).not.toHaveBeenCalled()
+  })
+
+  it('answers a failed read of the bank row as a retry (the approval stays pending), books nothing', async () => {
+    const supabase = queuedSupabase([{ data: null, error: timeout }])
+    const outcome = await categorizeTransaction(supabase, 'u1', 'c1', 'tx-1', { is_business: true, category: 'expense_software' } as never, { onBooked: 'refuse' })
+    expect(outcome).toMatchObject({ ok: false, code: 'TRANSIENT_ERROR', cause: timeout })
+    expect(mockCreateJE).not.toHaveBeenCalled()
   })
 })

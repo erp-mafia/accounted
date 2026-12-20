@@ -4,6 +4,7 @@ import type { ScopeFreeLinkBasis } from '@/lib/links/link-basis'
 
 import { eventBus } from '@/lib/events'
 import { createLogger } from '@/lib/logger'
+import { roundOre } from '@/lib/money'
 import { lineBalance, storedLineValues } from './line-balance'
 import { withBankLegCurrency } from './bank-booking-context'
 import { isCashAccountBusy, retryWhileCashAccountBusy } from './cash-account-busy'
@@ -298,8 +299,12 @@ async function resolveAccountIds(
 /**
  * Resolve the default voucher_series for a given source_type from
  * company_settings.default_voucher_series_per_source_type. Falls back to 'A'
- * silently when the column isn't present (e.g. older DB snapshot in a test),
- * the lookup fails, or the configured value is invalid.
+ * when the company has no settings row or the configured value is invalid
+ * (resolveDefaultSeriesForSource).
+ *
+ * A failed read throws: the series is part of the verifikat's number once it
+ * is committed, so guessing 'A' for a company that books this source in
+ * another series would number it in the wrong series for good.
  *
  * Only called when the caller of createDraftEntry omitted voucher_series.
  * Explicit voucher_series in the input always wins.
@@ -309,21 +314,26 @@ async function resolveSeriesFromSettings(
   companyId: string,
   sourceType: JournalEntrySourceType,
 ): Promise<string> {
-  try {
-    const { data, error } = await supabase
-      .from('company_settings')
-      .select('default_voucher_series_per_source_type')
-      .eq('company_id', companyId)
-      .maybeSingle()
+  const { data, error } = await supabase
+    .from('company_settings')
+    .select('default_voucher_series_per_source_type')
+    .eq('company_id', companyId)
+    .maybeSingle()
 
-    if (error) return 'A'
-    return resolveDefaultSeriesForSource(
-      data as { default_voucher_series_per_source_type?: Record<string, string> | null } | null,
-      sourceType,
-    )
-  } catch {
-    return 'A'
-  }
+  if (error) throw new BookkeepingDatabaseError('resolve_voucher_series', error.message, error.code)
+  return resolveDefaultSeriesForSource(
+    data as { default_voucher_series_per_source_type?: Record<string, string> | null } | null,
+    sourceType,
+  )
+}
+
+/**
+ * A `.single()` read's error that only says the row is not there: no row
+ * (PGRST116) or an id that is no uuid (22P02). Any other error is a failed
+ * read, which says nothing about the row.
+ */
+function isReadMiss(error: { code?: string | null }): boolean {
+  return error.code === 'PGRST116' || error.code === '22P02'
 }
 
 /**
@@ -347,7 +357,10 @@ export async function findFiscalPeriod(
     .order('period_start', { ascending: false })
     .limit(1)
 
-  if (error || !data || data.length === 0) {
+  // A failed read is not "no open period": a caller would refuse the date or
+  // open a new fiscal year for it.
+  if (error) throw new BookkeepingDatabaseError('find_fiscal_period', error.message, error.code)
+  if (!data || data.length === 0) {
     return null
   }
 
@@ -539,7 +552,11 @@ export async function createDraftEntry(
     .eq('company_id', companyId)
     .single()
 
-  if (periodError || !period) {
+  // No such row (or an id that is no uuid) is a miss; any other failure is the read's.
+  if (periodError && !isReadMiss(periodError)) {
+    throw new BookkeepingDatabaseError('load_fiscal_period', periodError.message, periodError.code)
+  }
+  if (!period) {
     throw new FiscalPeriodNotFoundError()
   }
 
@@ -655,12 +672,39 @@ export async function createDraftEntry(
     throw new BookkeepingDatabaseError('create_entry_lines', linesError.message, linesError.code)
   }
 
-  // Fetch complete entry with lines
-  const { data: completeEntry } = await supabase
+  // Fetch complete entry with lines. Still a draft without a number: an
+  // unread one is cancelled like a draft whose lines failed, so the caller
+  // never goes on with no entry and a retry starts a fresh draft.
+  const { data: completeEntry, error: completeError } = await supabase
     .from('journal_entries')
     .select('*, lines:journal_entry_lines(*)')
     .eq('id', entry.id)
     .single()
+
+  if (completeError || !completeEntry) {
+    logWriteFailure('create draft: reload of the new draft failed', completeError ?? new Error('draft not found'), {
+      operation: 'create_draft_entry',
+      companyId,
+      userId,
+      entityType: 'journal_entry',
+      entityId: entry.id,
+      pgCode: (completeError as { code?: string } | null)?.code,
+    })
+    const { error: cancelError } = await supabase
+      .from('journal_entries')
+      .update({ status: 'cancelled' })
+      .eq('id', entry.id)
+    if (cancelError) {
+      log.error('orphan draft cleanup failed (phantom draft remains)', cancelError, {
+        operation: 'create_draft_entry.cleanup',
+        companyId,
+        entityType: 'journal_entry',
+        entityId: entry.id,
+        pgCode: (cancelError as { code?: string }).code,
+      })
+    }
+    throw new BookkeepingDatabaseError('create_draft_entry', completeError?.message ?? 'draft not found', completeError?.code)
+  }
 
   const result = completeEntry as JournalEntry
 
@@ -697,7 +741,10 @@ export async function updateDraftEntry(
     .eq('company_id', companyId)
     .single()
 
-  if (loadError || !existing) {
+  if (loadError && !isReadMiss(loadError)) {
+    throw new BookkeepingDatabaseError('load_draft_entry', loadError.message, loadError.code)
+  }
+  if (!existing) {
     throw new JournalEntryNotFoundError()
   }
   if (existing.status !== 'draft') {
@@ -736,7 +783,10 @@ export async function updateDraftEntry(
     .eq('company_id', companyId)
     .single()
 
-  if (periodError || !period) {
+  if (periodError && !isReadMiss(periodError)) {
+    throw new BookkeepingDatabaseError('load_fiscal_period', periodError.message, periodError.code)
+  }
+  if (!period) {
     throw new FiscalPeriodNotFoundError()
   }
   if (input.entry_date < period.period_start || input.entry_date > period.period_end) {
@@ -814,12 +864,17 @@ export async function updateDraftEntry(
     throw new BookkeepingDatabaseError('create_entry_lines', linesError.message, linesError.code)
   }
 
-  const { data: completeEntry } = await supabase
+  // The edit is in place and replays the same lines when tried again, so an
+  // unread draft is answered as the failure it is, never as no entry.
+  const { data: completeEntry, error: completeError } = await supabase
     .from('journal_entries')
     .select('*, lines:journal_entry_lines(*)')
     .eq('id', entryId)
     .single()
 
+  if (completeError || !completeEntry) {
+    throw new BookkeepingDatabaseError('create_entry_lines', completeError?.message ?? 'draft not found', completeError?.code)
+  }
   return completeEntry as JournalEntry
 }
 
@@ -921,12 +976,14 @@ export async function cancelDraftEntry(
   if (!cancelled) {
     // Zero rows matched: the entry left 'draft' between the read and the
     // write. Re-read so the caller is told what it actually became.
-    const { data: current } = await supabase
+    const { data: current, error: currentError } = await supabase
       .from('journal_entries')
       .select('status')
       .eq('id', entryId)
       .eq('company_id', companyId)
       .maybeSingle()
+    // Nothing was written: an unread status is a failure, not an 'unknown' one.
+    if (currentError) throw new BookkeepingDatabaseError('cancel_draft_entry', currentError.message, currentError.code)
     const status = (current as { status?: string } | null)?.status
     if (status === 'cancelled') {
       return { ...entry, status: 'cancelled' }
@@ -1269,7 +1326,7 @@ export async function commitStornoOrCorrectionDraft(
   supabase: SupabaseClient,
   companyId: string,
   entryId: string,
-): Promise<{ error: { message: string; code?: string } | null }> {
+): Promise<{ error: { message: string; code?: string } | null; voucherNumber?: number }> {
   const actor = getActor()
   let overCeiling: UnattendedCommitLimitExceededError | null
   try {
@@ -1286,7 +1343,7 @@ export async function commitStornoOrCorrectionDraft(
     return { error }
   }
   if (overCeiling) return { error: overCeiling }
-  const { error } = await supabase.rpc('commit_journal_entry', {
+  const { data: committed, error } = await supabase.rpc('commit_journal_entry', {
     p_company_id: companyId,
     p_entry_id: entryId,
     p_commit_method: defaultCommitMethod(actor),
@@ -1304,7 +1361,10 @@ export async function commitStornoOrCorrectionDraft(
     })
     return { error }
   }
-  return { error: null }
+  // The number the RPC drew, for a stand-in when the posted entry cannot be
+  // read back (reloadCommittedSqlEntry).
+  const voucherNumber = (committed as { voucher_number: number }[] | null)?.[0]?.voucher_number
+  return { error: null, ...(voucherNumber ? { voucherNumber } : {}) }
 }
 
 /**
@@ -3436,7 +3496,7 @@ export async function releaseBankRowsOfReversedEntry(
               const rows = remainingByTx.get(tx.id) ?? []
               if (!rows.every((r) => r.role === 'bank_line')) continue
               const anchored = rows.reduce((sum, r) => sum + r.allocated_amount, 0)
-              if (Math.abs(Math.round((anchored - Number(tx.amount ?? 0)) * 100) / 100) > 0.005) {
+              if (Math.abs(roundOre(anchored - Number(tx.amount ?? 0))) > 0.005) {
                 partialSplitIds.push(tx.id)
               }
             }
@@ -3557,7 +3617,11 @@ export async function reverseEntry(
     .eq('company_id', companyId)
     .single()
 
-  if (error || !found) {
+  // A failed read is not a missing verifikat: told that, a caller stops a storno that is due.
+  if (error && !isReadMiss(error)) {
+    throw new BookkeepingDatabaseError('load_reversal_original', error.message, error.code)
+  }
+  if (!found) {
     throw new JournalEntryNotFoundError()
   }
 
@@ -3844,9 +3908,10 @@ export async function reverseEntry(
   // user, key, OAuth client or cron job) in one transaction. The storno of
   // half of a month end's pair marks its half reversed in that transaction
   // too, so the compare-and-set below is its own.
-  const { error: postError } = monthEndHalf
+  const posted: { error: { message: string; code?: string } | null; voucherNumber?: number } = monthEndHalf
     ? await commitMonthEndHalfStorno(supabase, companyId, reversalEntry.id, options?.monthEndPairRepair === true)
     : await commitStornoOrCorrectionDraft(supabase, companyId, reversalEntry.id)
+  const postError = posted.error
 
   if (postError && monthEndHalf) {
     await cancelOrphanedEntry(supabase, companyId, userId, reversalEntry.id)
@@ -4017,18 +4082,20 @@ export async function reverseEntry(
     if (hook.afterReversal) await hook.afterReversal(reversalHookAfterContext)
   }
 
-  // Fetch complete reversal entry with lines
-  const { data: completeEntry } = await supabase
-    .from('journal_entries')
-    .select('*, lines:journal_entry_lines(*)')
-    .eq('id', reversalEntry.id)
-    .single()
-
-  const result = completeEntry as JournalEntry
-
-  await eventBus.emit({
-    type: 'journal_entry.committed',
-    payload: { entry: result, userId, companyId },
+  // Fetch complete reversal entry with lines. The storno is posted and the
+  // original marked reversed: a reload that fails is tried once more and then
+  // answered with the storno as it was written, never as a failed reversal
+  // (reloadCommittedSqlEntry, which also announces it as committed).
+  const result = await reloadCommittedSqlEntry(supabase, companyId, userId, reversalEntry.id, {
+    operation: 'reverse_entry',
+    fetchOperation: 'fetch_committed_entry',
+    what: 'storno',
+    standIn: {
+      ...(reversalEntry as JournalEntry),
+      status: 'posted',
+      ...(posted.voucherNumber ? { voucher_number: posted.voucherNumber } : {}),
+      lines: lineInserts as unknown as JournalEntry['lines'],
+    },
   })
 
   await eventBus.emit({

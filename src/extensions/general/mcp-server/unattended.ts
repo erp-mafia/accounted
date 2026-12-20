@@ -1,6 +1,7 @@
 import { getRedis } from '@/lib/auth/rate-limit-http'
 import { isSelfHosted } from '@/lib/env/public-flags'
 import { EMAIL_SUMMARY_TOOL_NAME } from './email-summary-tool'
+import { codedRefusal } from '@/lib/errors/refusal'
 
 /**
  * Unattended MCP runs: a scheduled routine calls get_task with
@@ -70,7 +71,7 @@ export async function markUnattended(scope: UnattendedScope, ttlSeconds: number)
     await redis.set(`${PREFIX}${scope}`, '1', { ex: ttlSeconds })
     return
   }
-  if (!memoryIsShared()) throw new Error('No shared store for unattended marks (Upstash is not configured)')
+  if (!memoryIsShared()) throw codedRefusal('INTERNAL_ERROR', 'No shared store for unattended marks (Upstash is not configured)')
   memory.set(scope, Date.now() + ttlSeconds * 1000)
 }
 

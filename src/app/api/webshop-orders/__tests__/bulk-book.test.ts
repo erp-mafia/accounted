@@ -704,6 +704,29 @@ describe('POST /api/webshop-orders/bulk-book', () => {
     expect(mockCommitEntry).toHaveBeenCalledTimes(1)
   })
 
+  it('fails one order, not the batch, when its fiscal period cannot be read', async () => {
+    enqueue({
+      data: [
+        makeOrderRow(),
+        makeOrderRow({ id: ORDER_2, order_number: '1002', external_id: 'x2' }),
+      ],
+    })
+    enqueue({ data: [] }) // store settings
+    enqueue({ data: [{ id: ORDER_2 }] }) // claim order 2
+    mockFindFiscalPeriod
+      .mockRejectedValueOnce(Object.assign(new Error('Database operation "find_fiscal_period" failed'), { code: 'BOOKKEEPING_DATABASE_ERROR' }))
+      .mockResolvedValueOnce(PERIOD_UUID)
+    const { status, body } = await parseJsonResponse<BulkResponse>(await postBulk())
+    expect(status).toBe(200)
+    expect(body.data.booked_count).toBe(1)
+    expect(body.data.failed_count).toBe(1)
+    const failed = body.data.results.find((r) => r.order_id === ORDER_1)
+    expect(failed?.success).toBe(false)
+    expect(failed?.error?.code).toBe('BOOKKEEPING_DATABASE_ERROR')
+    expect(body.data.results.find((r) => r.order_id === ORDER_2)?.success).toBe(true)
+    expect(mockCommitEntry).toHaveBeenCalledTimes(1)
+  })
+
   it("refuses per order a row whose order the Kustom report already booked (#3810), and books the rest", async () => {
     enqueue({
       data: [makeOrderRow(), makeOrderRow({ id: ORDER_2, order_number: '1002', external_id: 'x2' })],
@@ -832,7 +855,10 @@ describe('POST /api/webshop-orders/bulk-book', () => {
     expect(input.source_id).toBe(ORDER_2)
   })
 
-  it('refuses invoice-mode payment methods even with an account override', async () => {
+  it.each([
+    ['invoice', 'WEBSHOP_ORDER_INVOICE_MODE_METHOD'],
+    ['not_booked', 'WEBSHOP_ORDER_NOT_BOOKED_HERE_METHOD'],
+  ])('refuses %s payment methods even with an account override', async (mode, code) => {
     enqueue({
       data: [
         makeOrderRow({ payment_method: 'bacs', payment_method_title: 'Bank transfer' }),
@@ -845,7 +871,7 @@ describe('POST /api/webshop-orders/bulk-book', () => {
           company_id: 'company-1',
           platform: 'woocommerce',
           store_scope: 'butik.example.se',
-          payment_method_account_map: { bacs: { mode: 'invoice' } },
+          payment_method_account_map: { bacs: { mode } },
         },
       ],
     })
@@ -853,7 +879,7 @@ describe('POST /api/webshop-orders/bulk-book', () => {
       await postBulk({ order_ids: [ORDER_1], payment_account: '1930' }),
     )
     expect(status).toBe(200)
-    expect(body.data.results[0].error?.code).toBe('WEBSHOP_ORDER_INVOICE_MODE_METHOD')
+    expect(body.data.results[0].error?.code).toBe(code)
     expect(mockCreateDraftEntry).not.toHaveBeenCalled()
   })
 

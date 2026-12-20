@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   attGoraEmptyState,
+  booksVerdict,
   canRecordInitialSetup,
   hasBankFeed,
   checklistNumbers,
@@ -242,6 +243,18 @@ describe('hasBankFeed', () => {
 
   it('is false when no connection is active and no row has ever arrived', () => {
     expect(hasBankFeed({ activeBankConnections: 0, transactionCount: 0 })).toBe(false)
+  })
+})
+
+describe('booksVerdict', () => {
+  it('says the bookkeeping is running only once something is booked here', () => {
+    expect(booksVerdict({ bookedHere: true, hasBankFeed: false })).toBe('running')
+    expect(booksVerdict({ bookedHere: true, hasBankFeed: true })).toBe('running')
+  })
+
+  it('says it is not when nothing is booked and no bank row can arrive, and claims nothing while rows can', () => {
+    expect(booksVerdict({ bookedHere: false, hasBankFeed: false })).toBe('not_started')
+    expect(booksVerdict({ bookedHere: false, hasBankFeed: true })).toBeNull()
   })
 })
 

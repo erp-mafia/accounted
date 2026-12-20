@@ -50,7 +50,6 @@ const claim = (id: string, overrides: Record<string, unknown> = {}) => ({
   id,
   status: 'registered',
   employee_id: 'emp-1',
-  liability_account: '2820',
   amount_sek: 100,
   ...overrides,
 })
@@ -131,6 +130,15 @@ describe('prepareExpensePayoutOrder', () => {
       p_requested_execution_date: '2026-10-26',
     })
     expect(result).toMatchObject({ ok: true, data: { warnings: [{ code: 'date_moved', from: '2026-10-24', to: '2026-10-26' }] } })
+  })
+
+  it('makes no payment for a day further ahead than the bank takes', async () => {
+    expect(await prepareExpensePayoutOrder(ctx, { ...BASE, executionDate: '2027-10-18' })).toEqual({
+      ok: false,
+      code: 'PAYMENT_DATE_TOO_FAR_AHEAD',
+      details: { execution_date: '2027-10-18', latest_execution_date: '2027-10-15' },
+    })
+    expect(rpcCalls()).toEqual([])
   })
 
   it('answers a second send of the same form with the draft it made, although that draft now holds the claims', async () => {
@@ -228,9 +236,8 @@ describe('prepareExpensePayoutOrder', () => {
   it.each([
     ['a claim of another company or none', [claim('c-a')], 'EXPENSE_PAYOUT_CLAIMS_NOT_FOUND'],
     ['a claim already paid', [claim('c-a'), claim('c-b', { status: 'paid' })], 'EXPENSE_PAYOUT_ALREADY_PAID'],
-    ["an owner's claim with no employee card", [claim('c-a'), claim('c-b', { employee_id: null, liability_account: '2893' })], 'EXPENSE_BANK_PAYMENT_NOT_AN_EMPLOYEE'],
+    ["an owner's claim with no employee card", [claim('c-a'), claim('c-b', { employee_id: null })], 'EXPENSE_BANK_PAYMENT_NOT_AN_EMPLOYEE'],
     ['two people', [claim('c-a'), claim('c-b', { employee_id: 'emp-2' })], 'EXPENSE_PAYOUT_MIXED_CLAIMANTS'],
-    ['two liability accounts', [claim('c-a'), claim('c-b', { liability_account: '2890' })], 'EXPENSE_PAYOUT_MIXED_LIABILITY'],
   ])('refuses %s', async (_label, rows, code) => {
     db.setTable('expense_claims', { data: rows })
     expect(await prepareExpensePayoutOrder(ctx, BASE)).toMatchObject({ ok: false, code })
@@ -294,7 +301,6 @@ describe('prepareExpensePayoutOrder', () => {
   it.each([
     ['already_in_payment', 'EXPENSE_BANK_PAYMENT_ALREADY_IN_PAYMENT'],
     ['not_an_employee', 'EXPENSE_BANK_PAYMENT_NOT_AN_EMPLOYEE'],
-    ['mixed_liability', 'EXPENSE_PAYOUT_MIXED_LIABILITY'],
     ['on_payslip', 'EXPENSE_PAYOUT_ON_PAYSLIP'],
     ['employee_bank_missing', 'EXPENSE_BANK_PAYMENT_EMPLOYEE_BANK_MISSING'],
     ['idempotency_mismatch', 'EXPENSE_BANK_PAYMENT_ALREADY_CREATED'],

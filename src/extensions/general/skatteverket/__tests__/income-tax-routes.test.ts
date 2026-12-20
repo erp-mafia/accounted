@@ -31,7 +31,7 @@ vi.mock('../lib/declaration-prep', async (importOriginal) => ({
 // The overview also lists the year's uploads (income-tax-upload-route.test.ts covers that part).
 vi.mock('../lib/income-tax-submissions', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../lib/income-tax-submissions')>()),
-  latestIncomeTaxSubmissions: vi.fn(async () => ({ latest: null, latestSaved: null })),
+  latestIncomeTaxSubmissions: vi.fn(async () => ({ latest: null, latestSaved: null, latestUnclear: null })),
 }))
 
 const completeMock = vi.fn()
@@ -99,6 +99,7 @@ afterEach(() => {
 
 describe('GET /income-tax/status', () => {
   it("answers the year's status and the whole list, read on the caller's own token", async () => {
+    vi.stubEnv('SKATTEVERKET_INKOMSTDEKLARATION_API_BASE_URL', 'https://api.skatteverket.se/foretag/inkomstdeklaration/v1')
     const rows = [
       { raTom: '2025-12-31', deklarationstyp: 'INK2', status: 'Deklaration inlämnad', statusDatum: '2026-05-04' },
       { raTom: '2024-12-31', deklarationstyp: 'INK2', status: 'Slutlig skatt fastställd', statusDatum: null },
@@ -116,10 +117,15 @@ describe('GET /income-tax/status', () => {
     expect(statusesMock).toHaveBeenCalledWith(USER_AUTH, '165560000000', { companyId: 'company-1', userId: 'user-1' })
 
     // The year's answer is kept for the page, and the filed return ticks off the year's deadline.
-    expect(settingsSet).toHaveBeenCalledWith(
-      `income_tax_status_${FISCAL_PERIOD_ID}`,
-      JSON.stringify({ raTom: '2025-12-31', form: 'INK2', current: rows[0], checkedAt: body.data.checkedAt, environment: 'test' }),
-    )
+    const [key, kept] = settingsSet.mock.calls[0]
+    expect(key).toBe(`income_tax_status_${FISCAL_PERIOD_ID}`)
+    expect(JSON.parse(kept)).toMatchObject({
+      raTom: '2025-12-31',
+      form: 'INK2',
+      current: rows[0],
+      checkedAt: body.data.checkedAt,
+      environment: 'production',
+    })
     expect(completeMock).toHaveBeenCalledWith(
       expect.anything(),
       'company-1',
@@ -240,6 +246,8 @@ describe('GET /income-tax/overview', () => {
     form: 'INK2',
     current: { raTom: '2025-12-31', deklarationstyp: 'INK2', status: 'Deklaration utskickad', statusDatum: null },
     checkedAt: '2026-12-14T09:00:00.000Z',
+    filed: null,
+    filedBefore: null,
   }
 
   it('answers the year and the last status kept, without calling Skatteverket', async () => {
@@ -253,7 +261,7 @@ describe('GET /income-tax/overview', () => {
         raTom: '2025-12-31',
         form: 'INK2',
         stored: STORED,
-        upload: { latest: null, latestSaved: null, stale: null },
+        upload: { latest: null, latestSaved: null, latestUnclear: null, stale: null, refused: null },
       },
     })
     expect(settingsGet).toHaveBeenCalledWith(`income_tax_status_${FISCAL_PERIOD_ID}`)

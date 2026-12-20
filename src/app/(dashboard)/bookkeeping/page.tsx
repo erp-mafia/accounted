@@ -180,7 +180,7 @@ export default function BookkeepingPage() {
   useEffect(() => {
     if (!wantsNew || copyFromId || searchParams.get('skv_tx')) return
     // With the booking screen switched on, the empty verifikat is booked
-    // there, and the screen returns to this list with its view kept.
+    // there, and the screen's way back is this list with its view kept.
     if (bookingScreen) {
       router.replace(bookingScreenHref({ kind: 'voucher' }, hrefWithout('new')))
       return
@@ -397,17 +397,15 @@ export default function BookkeepingPage() {
             setShowNewEntry(o)
             if (!o) {
               setCopyPrefill(null)
+              // The dialog closes before onEntryCreated fires, and
+              // handleSkvEntryCreated runs from the same render's closure, so
+              // clearing here doesn't rob it of the link target.
               setSkvLink(null)
             }
           }}
           onCreated={() => {
             setRefreshKey((k) => k + 1)
             refreshVoucherSeriesLine()
-            setShowNewEntry(false)
-            setCopyPrefill(null)
-            // handleSkvEntryCreated runs from the same render's closure, so
-            // clearing here doesn't rob it of the link target.
-            setSkvLink(null)
           }}
           onEntryCreated={skvLink ? handleSkvEntryCreated : undefined}
           copyPrefill={copyPrefill}

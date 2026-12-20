@@ -523,6 +523,13 @@ export const VoucherSequenceNextQuerySchema = z.object({
     .optional(),
 })
 
+/** The date a new typed verifikat opens on (lib/bookkeeping/suggested-voucher-date.ts). */
+export const SuggestedVoucherDateQuerySchema = z.object({
+  series: z.string().regex(/^[A-Z]$/, 'Verifikationsserie måste vara en bokstav A-Z'),
+  // The räkenskapsår picked in the sidebar; without it, the one holding today.
+  period_id: uuid.optional(),
+})
+
 // Mirrors chart_of_accounts_account_type_check. untaxed_reserves is the 21xx
 // group (obeskattade reserver); without it every 21xx account the Kontoplan
 // dialog derived was refused (#2514).
@@ -1006,9 +1013,21 @@ export const UpdateInvoiceSchema = CreateInvoiceBaseSchema
   .superRefine(refineRotRutLineCompleteness)
   .superRefine(refineQuoteFields)
 
+/**
+ * The rows of the original a partial credit takes, each for a quantity in the
+ * row's own unit (lib/invoices/partial-credit.ts): the credit page's lines,
+ * as POST /api/v1/.../invoices/{id}/credit takes them.
+ */
+const CreditNoteLinesSchema = z
+  .array(z.object({ line_id: uuid, quantity: z.number().finite().positive() }))
+  .min(1)
+  .max(500)
+
 export const CreateCreditNoteSchema = z.object({
   credited_invoice_id: uuid,
   reason: z.string().optional(),
+  // Absent: the credit note mirrors the whole invoice.
+  lines: CreditNoteLinesSchema.optional(),
 })
 
 // A date field of a form being filled in: empty means "not set yet"; an
@@ -1063,11 +1082,13 @@ const PreviewInvoiceItemSchema = z.object({
  *
  * credited_invoice_id previews the kreditfaktura of that invoice: its rows
  * and amounts come from the original, as POST /api/invoices creates it, and
- * notes is the reason printed on it.
+ * notes is the reason printed on it. With lines, only those rows for
+ * those quantities (a partial credit).
  */
 export const InvoicePreviewSchema = z.object({
   customer_id: z.union([uuid, z.literal('')]).nullish().transform((v) => v || null),
   credited_invoice_id: uuid.nullish(),
+  lines: CreditNoteLinesSchema.nullish(),
   document_type: InvoiceDocumentTypeSchema.optional(),
   // The predicted number the editor shows ("får nummer N när den skickas").
   invoice_number: z.string().max(64).nullish(),
@@ -3252,6 +3273,16 @@ export const MarkWebshopOrderBookedSchema = z
     path: ['journal_entry_id'],
   })
 
+/**
+ * Mark several webshop orders as booked outside the integration, with an
+ * optional reference to the one posted verifikat that covers them all. Max 50
+ * = one orders-page of selection, like the bulk booking.
+ */
+export const BulkMarkWebshopOrdersBookedSchema = z.object({
+  order_ids: z.array(uuid).min(1).max(50),
+  journal_entry_id: uuid.optional(),
+})
+
 /** Hide an open webshop order row from the Orders page (Dölj), or show it again. */
 export const SetWebshopOrderHiddenSchema = z.object({
   hidden: z.boolean(),
@@ -3303,6 +3334,7 @@ export const WebshopStoreSettingsUpdateSchema = z
             voucher_series: z.string().regex(/^[A-Z]$/, 'Verifikationsserie måste vara en bokstav A-Z').nullish(),
           }),
           z.object({ mode: z.literal('invoice') }),
+          z.object({ mode: z.literal('not_booked') }),
         ]),
       )
       .optional(),
@@ -3888,6 +3920,11 @@ export const MatchRotRutPayoutSchema = z
 /** Bank outflow → the registered utlägg it repays (one person). */
 export const MatchExpensePayoutSchema = z.object({
   claim_ids: z.array(uuid).min(1).max(200),
+})
+
+/** "Avvisa förslaget": the suggested supplier invoice the person saw. */
+export const DismissSupplierSuggestionSchema = z.object({
+  supplier_invoice_id: uuid,
 })
 
 export const MatchSupplierInvoiceSchema = z.object({

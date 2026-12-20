@@ -140,6 +140,27 @@ describe('resendInvoiceEmail', () => {
     expect(sent.text).toContain('Det här är en kopia av faktura 2026-0042 som skickades 2026-10-01.')
   })
 
+  it('throws a failed company settings read instead of answering the settings missing, and sends nothing', async () => {
+    enqueue({ data: sentInvoice })
+    enqueue({ data: [archivedDelivery], error: null })
+    enqueue({ data: archivedDocument })
+    enqueue({ data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } })
+
+    await expect(run()).rejects.toMatchObject({ code: '57014' })
+    expect(mockSendTrackedInvoiceEmail).not.toHaveBeenCalled()
+    expect(mockReserveInvoiceDelivery).not.toHaveBeenCalled()
+  })
+
+  it('still answers the settings missing when the company has no settings row', async () => {
+    enqueue({ data: sentInvoice })
+    enqueue({ data: [archivedDelivery], error: null })
+    enqueue({ data: archivedDocument })
+    enqueue({ data: null, error: null })
+
+    expect(await run()).toMatchObject({ ok: false, code: 'INVOICE_SEND_COMPANY_SETTINGS_MISSING' })
+    expect(mockSendTrackedInvoiceEmail).not.toHaveBeenCalled()
+  })
+
   it('changes nothing on the invoice itself', async () => {
     enqueueReads()
 

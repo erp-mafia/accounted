@@ -14,7 +14,9 @@ let analyticsEnabled = true
 let analyticsStarted = true
 // client.ts loads the SDK after the page: null from loadedAnalytics() until
 // it has arrived, and analyticsLoadFailed() once it could not.
+// analyticsLoadedAt() is when it arrived.
 let sdkLoaded = true
+let sdkLoadedAt = 0
 let sdkLoadFailed = false
 vi.mock('@/lib/analytics/enabled', () => ({ isAnalyticsEnabled: () => analyticsEnabled }))
 // The SDK is the posthog-js mock below once analytics runs and it has loaded.
@@ -24,6 +26,7 @@ vi.mock('@/lib/analytics/client', async () => {
   return {
     isAnalyticsActive: active,
     loadedAnalytics: () => (active() && sdkLoaded ? sdk : null),
+    analyticsLoadedAt: () => (active() && sdkLoaded ? sdkLoadedAt : null),
     analyticsReady: async () => (active() ? sdk : null),
     analyticsLoadFailed: () => sdkLoadFailed,
   }
@@ -194,6 +197,7 @@ describe('whenConversationsReady (crm#1393)', () => {
     analyticsEnabled = true
     analyticsStarted = true
     sdkLoaded = true
+    sdkLoadedAt = performance.now()
     sdkLoadFailed = false
   })
   afterEach(() => {
@@ -275,11 +279,43 @@ describe('whenConversationsReady (crm#1393)', () => {
     })
     await vi.advanceTimersByTimeAsync(4_000)
     sdkLoaded = true
-    // Seen at the next poll (4.1 s): Support gets its full five seconds from there.
+    sdkLoadedAt = performance.now()
+    // Support gets its full five seconds from the load, not from the call.
     await vi.advanceTimersByTimeAsync(4_800)
     expect(answer).toBeUndefined()
     await vi.advanceTimersByTimeAsync(400)
     expect(answer).toBe(false)
+  })
+
+  it('answers false at once when the SDK loaded longer ago than the timeout and Support never came up', async () => {
+    // A page open for hours whose Support never loaded: each open of the
+    // dialog waited the whole timeout again before it showed anything.
+    sdkAvailable = false
+    sdkLoadedAt = performance.now() - 60_000
+    let answer: boolean | undefined
+    void whenConversationsReady().then((ready) => {
+      answer = ready
+    })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(answer).toBe(false)
+  })
+
+  it('waits only for what is left of the timeout when the SDK loaded a moment ago', async () => {
+    sdkAvailable = false
+    sdkLoadedAt = performance.now() - 3_000
+    let answer: boolean | undefined
+    void whenConversationsReady().then((ready) => {
+      answer = ready
+    })
+    await vi.advanceTimersByTimeAsync(1_800)
+    expect(answer).toBeUndefined()
+    await vi.advanceTimersByTimeAsync(300)
+    expect(answer).toBe(false)
+  })
+
+  it('still answers true when Support is up, however long ago the SDK loaded', async () => {
+    sdkLoadedAt = performance.now() - 60_000
+    await expect(whenConversationsReady()).resolves.toBe(true)
   })
 
   it('is still bounded when the SDK never arrives', async () => {

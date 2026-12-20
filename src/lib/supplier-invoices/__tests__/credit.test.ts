@@ -164,6 +164,26 @@ beforeEach(() => {
   )
 })
 
+describe('creditSupplierInvoice: an ankomstnummer another invoice took', () => {
+  it('draws the next number and credits once', async () => {
+    happyTables()
+    setTable('rpc:get_next_arrival_number', [{ data: 44 }, { data: 45 }])
+    setTable('supplier_invoices', [
+      { data: original },
+      { error: { code: '23505', message: 'duplicate key value violates unique constraint "idx_supplier_invoices_company_arrival_number"' } },
+      { data: creditNoteRow },
+      { data: null },
+      { data: { id: ORIGINAL_ID } },
+    ])
+
+    expect((await creditSupplierInvoice(ctx(), ORIGINAL_ID, {}, { emit: vi.fn() })).ok).toBe(true)
+
+    const rows = calls.filter((c) => c.table === 'supplier_invoices' && c.method === 'insert').map((c) => c.args[0] as { arrival_number: number })
+    expect(rows.map((row) => row.arrival_number)).toEqual([44, 45])
+    expect(createCreditEntryMock).toHaveBeenCalledTimes(1)
+  })
+})
+
 describe('creditSupplierInvoice: plain Kreditera', () => {
   it('mirrors the whole original, dated today, numbered KREDIT-, and flips the original', async () => {
     happyTables()

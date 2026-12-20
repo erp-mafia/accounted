@@ -304,6 +304,7 @@ function looksLikeJson(bytes: Uint8Array): boolean {
     const parsed = JSON.parse(Buffer.from(bytes.slice(offset)).toString('utf8'))
     return typeof parsed === 'object' && parsed !== null
   } catch {
+    // Not JSON: the declared type is refused.
     return false
   }
 }
@@ -864,7 +865,8 @@ export async function computeSHA256(buffer: ArrayBuffer): Promise<string> {
   return hashArray.map((b) => b.toString(16).padStart(2, '0')).join('')
 }
 
-async function deterministicDocumentId(
+/** The id uploadDocument gives a row archived with `idempotencyKey`: the same company, key and content give the same row. */
+export async function deterministicDocumentId(
   companyId: string,
   idempotencyKey: string,
   sha256Hash: string,
@@ -1203,7 +1205,9 @@ export async function createNewVersion(
     .eq('id', originalId)
     .maybeSingle()
 
-  if (originalError || !original?.company_id) {
+  // A failed read is not a missing original: it throws with its SQLSTATE.
+  if (originalError && originalError.code !== '22P02') throw dbError(originalError, 'Failed to create new version')
+  if (!original?.company_id) {
     throw new Error('Failed to create new version: original document not found')
   }
 
@@ -1295,7 +1299,9 @@ export async function linkToJournalEntry(
     .eq('company_id', companyId)
     .maybeSingle()
 
-  if (entryError || !entry) {
+  // A failed read is not a missing verifikat; an id that is no uuid (22P02) is.
+  if (entryError && entryError.code !== '22P02') throw dbError(entryError, 'Failed to link document')
+  if (!entry) {
     throw new Error('Failed to link document: journal entry not found')
   }
 
@@ -1310,7 +1316,8 @@ export async function linkToJournalEntry(
       .eq('id', journalEntryLineId)
       .eq('journal_entry_id', journalEntryId)
       .maybeSingle()
-    if (lineError || !line) {
+    if (lineError && lineError.code !== '22P02') throw dbError(lineError, 'Failed to link document')
+    if (!line) {
       throw new Error('Failed to link document: journal entry line not found on this journal entry')
     }
   }
@@ -1394,7 +1401,9 @@ export async function deleteDocument(
     .eq('company_id', companyId)
     .maybeSingle()
 
-  if (fetchError || !doc) {
+  // A failed read is not a missing document: it throws, as the delete below does.
+  if (fetchError && fetchError.code !== '22P02') throw dbError(fetchError, null)
+  if (!doc) {
     return {
       ok: false,
       reason: 'not_found',

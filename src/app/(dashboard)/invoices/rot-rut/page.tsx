@@ -45,6 +45,7 @@ import {
 } from '@/lib/bookkeeping/rot-rut-rules'
 import { readyTileOf } from '@/lib/invoices/rot-rut-overview'
 import { ENABLED_EXTENSION_IDS } from '@/lib/extensions/_generated/enabled-extensions'
+import { roundOre } from '@/lib/money'
 
 const RotRutPayoutDialog = dynamic(() => import('@/components/invoices/RotRutPayoutDialog'), {
   ssr: false,
@@ -282,7 +283,7 @@ export default function RotRutOverviewPage() {
         if (!request.decided_at) awaitingDecision += 1
       }
     }
-    return { atSkv: Math.round(atSkv * 100) / 100, awaitingDecision, refusedOpen: Math.round(refusedOpen * 100) / 100, refusedOpenCount }
+    return { atSkv: roundOre(atSkv), awaitingDecision, refusedOpen: roundOre(refusedOpen), refusedOpenCount }
   }, [requests])
 
   async function patchRequest(request: PayoutRequest, status: 'submitted' | 'cancelled') {

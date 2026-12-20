@@ -38,6 +38,9 @@ import type { BookingTemplateLibrary } from '@/types'
 import { useAccounts, useCompanySettings, useFiscalPeriods } from '@/lib/reference-data/hooks'
 import type { FormLine } from '@/components/bookkeeping/JournalEntryForm'
 import { todayIsoStockholm } from '@/lib/dates/iso'
+import { rememberPostedMonth, voucherDateNotice } from '@/lib/bookkeeping/voucher-date-notice'
+import { useFiscalScope } from '@/components/providers/FiscalScopeProvider'
+import { AttnLine } from '@/components/ui/attn-line'
 import VoucherWarningsDialog from '@/components/bookkeeping/VoucherWarningsDialog'
 import LineDimensionFields from '@/components/dimensions/LineDimensionFields'
 import { Badge } from '@/components/ui/badge'
@@ -101,6 +104,7 @@ export default function TemplateBookDialog({ open, onOpenChange, onCreated }: Pr
 
   const { company } = useCompany()
   const { periods } = useFiscalPeriods()
+  const { period: workingPeriod } = useFiscalScope()
   const { accounts, isLoading: accountsLoading } = useAccounts()
   // The # button per line shows only with dimensions on, as in the verifikat
   // form; a tag the mall set shows either way, because it is booked.
@@ -217,6 +221,7 @@ export default function TemplateBookDialog({ open, onOpenChange, onCreated }: Pr
   const periodForDate = periods.find(
     (p) => p.period_start <= entryDate && entryDate <= p.period_end,
   )
+  const dateNotice = voucherDateNotice({ entryDate, dateIsStated: false, datePeriod: periodForDate, workingPeriod })
 
   // `asDraft` posts with ?as_draft=true, which the route already understands
   // (createDraftEntry vs createJournalEntry). A draft gets no voucher number
@@ -271,7 +276,7 @@ export default function TemplateBookDialog({ open, onOpenChange, onCreated }: Pr
       if (selected.kind === 'library') {
         void fetch(`/api/settings/booking-templates/${selected.raw.id}/touch`, {
           method: 'POST',
-        }).catch(() => {})
+        }).catch(() => {}) // ordering only: the booking already landed
       }
       if (!asDraft && result.no_document_required === false) {
         // Posted, but "Inget underlag krävs" did not stick: the verifikat
@@ -293,6 +298,7 @@ export default function TemplateBookDialog({ open, onOpenChange, onCreated }: Pr
               }),
         })
       }
+      if (!asDraft) rememberPostedMonth(company?.id, entryDate)
       onOpenChange(false)
       onCreated()
     } catch {
@@ -384,6 +390,9 @@ export default function TemplateBookDialog({ open, onOpenChange, onCreated }: Pr
                 </div>
               )}
             </div>
+            {dateNotice?.kind === 'other_year' && (
+              <AttnLine>{tLines('date_other_year', { year: dateNotice.year, working: dateNotice.working })}</AttnLine>
+            )}
 
             <div className="space-y-2">
               <Label htmlFor="tpl-description">{tLines('description')}</Label>

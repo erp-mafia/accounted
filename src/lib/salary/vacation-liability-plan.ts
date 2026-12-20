@@ -5,7 +5,7 @@
  * the inputs and posts). The posting model is described there.
  */
 
-import { roundOre, sumOre } from '@/lib/money'
+import { multiplyDivideOre, roundOre, sumOre } from '@/lib/money'
 import { coerceDimensionsBag, dimensionsBagKey, type LineDimensions } from '@/lib/bookkeeping/dimension-resolver'
 import { creditNatural, debitNatural } from '@/lib/bookkeeping/line-side'
 import type { CreateJournalEntryLineInput } from '@/types'
@@ -69,8 +69,8 @@ function allocate(total: number, weights: number[]): number[] {
   if (weights.length === 0 || roundOre(total) === 0) return weights.map(() => 0)
   const positive = weights.map((w) => Math.max(0, w))
   const base = positive.some((w) => w > 0) ? positive : weights.map(() => 1)
-  const sum = base.reduce((s, w) => s + w, 0)
-  const parts = base.map((w) => roundOre((total * w) / sum))
+  const sum = sumOre(base)
+  const parts = base.map((w) => multiplyDivideOre(total, w, sum))
   let largest = 0
   base.forEach((w, i) => {
     if (w > base[largest]) largest = i

@@ -119,6 +119,58 @@ describe('confirmJournalEntrySuggestions', () => {
     )
   })
 
+  describe('a read that fails is no answer: the row is skipped, nothing is linked', () => {
+    const timeout = { error: { code: '57014', message: 'canceling statement due to statement timeout' } }
+    const failed = [{ transactionId: TX_1, reason: 'link_failed', message: 'Kunde inte läsa förslaget. Försök igen.' }]
+
+    it('the bank row', async () => {
+      const { supabase, enqueue } = createQueueMockSupabase()
+      enqueue(timeout)
+
+      const result = await confirmJournalEntrySuggestions(supabase as never, 'company-1', 'user-1', [TX_1])
+
+      expect(result.skipped).toEqual(failed)
+      expect(manualLinkMock).not.toHaveBeenCalled()
+    })
+
+    it("the row's cash account: never checked and linked against 1930", async () => {
+      const { supabase, enqueue } = createQueueMockSupabase()
+      enqueue({ data: suggestionRow() })
+      enqueue({ data: [] }, { data: [] })
+      enqueue(timeout) // cash account resolve
+      enqueue({ data: matchingLegs() })
+
+      const result = await confirmJournalEntrySuggestions(supabase as never, 'company-1', 'user-1', [TX_1])
+
+      expect(result.confirmed).toEqual([])
+      expect(result.skipped).toEqual(failed)
+      expect(manualLinkMock).not.toHaveBeenCalled()
+    })
+
+    it("the verifikat's bank leg", async () => {
+      const { supabase, enqueue } = createQueueMockSupabase()
+      enqueue({ data: suggestionRow() })
+      enqueue({ data: [] }, { data: [] })
+      enqueue({ data: { ledger_account: '1932' } })
+      enqueue(timeout) // amount revalidation legs
+
+      const result = await confirmJournalEntrySuggestions(supabase as never, 'company-1', 'user-1', [TX_1])
+
+      expect(result.skipped).toEqual(failed)
+      expect(manualLinkMock).not.toHaveBeenCalled()
+    })
+
+    it('a rejection clears nothing on an unread row', async () => {
+      const { supabase, enqueue } = createQueueMockSupabase()
+      enqueue(timeout)
+
+      const result = await rejectJournalEntrySuggestions(supabase as never, 'company-1', 'user-1', [TX_1])
+
+      expect(result.rejected).toEqual([])
+      expect(result.skipped).toEqual(failed)
+    })
+  })
+
   it('skips a transaction whose suggested verifikat is already consumed', async () => {
     const { supabase, enqueue } = createQueueMockSupabase()
     enqueue({ data: suggestionRow() })

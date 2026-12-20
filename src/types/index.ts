@@ -284,10 +284,17 @@ export interface UserUiState {
   // keyed per company (companyId -> ISO timestamp, lib/questions/consent).
   // Hides the ask for this person only; the company's answer is not touched.
   agent_questions_not_now?: Record<string, string>
+  // When this user answered Hem's offer of a weekly run, scheduled or not now,
+  // keyed per company (companyId -> ISO timestamp, lib/worklist/hem-step).
+  weekly_run_answered?: Record<string, string>
   // The newest mailed file this user has seen not saved, keyed per company
   // (companyId -> ISO timestamp of its arrival, lib/inkorg/unsaved-arrivals):
   // the line at the top of Inkommande shows only what came in after it.
   inbox_unsaved_seen?: Record<string, string>
+  // When this user answered the Inkorg's start step (where the books here
+  // begin), keyed per company (companyId -> ISO timestamp,
+  // lib/transactions/books-start-rows.ts): it is not asked again.
+  inkorg_start_answered?: Record<string, string>
   // One-time Discord invite card (components/community/DiscordInviteCard):
   // ISO timestamp of when the user closed it or clicked through. Per user,
   // not per company: it is one community.
@@ -5414,11 +5421,19 @@ export interface WebshopOrder {
    */
   manually_voided: boolean
   /**
-   * When a person hid the open row (Dölj): it leaves the to-book set without
+   * When the open row was hidden, by a person (Dölj) or by its store's
+   * setting (hidden_by_payment_method): it leaves the to-book set without
    * being booked or marked, and Visa igen clears it. Null while shown.
    */
   hidden_at: string | null
   hidden_by: string | null
+  /**
+   * The row is hidden because its store sets the payment method to Bokförs
+   * inte här (mode 'not_booked'), not because a person hid it: turning the
+   * setting off shows it again. Kept by the database
+   * (webshop_order_follow_payment_method).
+   */
+  hidden_by_payment_method: boolean
   created_at: string
   updated_at: string
 }
@@ -5480,11 +5495,15 @@ export interface WebshopPayout {
  * Per-payment-method booking policy in webshop_store_settings. A 'book'
  * policy may name the verifikationsserie (one letter A-Z) its orders' Bokför
  * and its kontantfakturor are numbered in; without one they take the
- * company's series for their source type.
+ * company's series for their source type. 'not_booked' (Bokförs inte här) says
+ * the method's orders are booked some other way, such as a till's daily Z
+ * report: the database hides its open and its new orders, never a refund of
+ * an order booked here, and shows those again when the policy changes.
  */
 export type WebshopPaymentMethodPolicy =
   | { mode: 'book'; account: string; voucher_series?: string | null }
   | { mode: 'invoice' }
+  | { mode: 'not_booked' }
 
 /**
  * Where an order shipped outside Sweden books, per destination country in

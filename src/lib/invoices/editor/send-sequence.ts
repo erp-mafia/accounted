@@ -113,6 +113,7 @@ async function readJson(response: Response): Promise<Record<string, unknown> | n
   try {
     return (await response.json()) as Record<string, unknown>
   } catch {
+    // No JSON body: the step is judged on its status.
     return null
   }
 }

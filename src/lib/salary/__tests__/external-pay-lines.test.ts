@@ -45,6 +45,19 @@ describe('splitGivenLeaveAtVacationCap', () => {
     ])
   })
 
+  it('takes the past-cap part on the decimals, not on the float share', () => {
+    // 3 of 10 days past the cap: 1 000,15 x 300 / 1 000 is exactly 300,045 kr.
+    // The float share 0,3 gives 300,0449..., one öre short on the past-cap part.
+    const derived = [
+      { item_type: 'vab', amount: -700, is_vacation_basis: false },
+      { item_type: 'vab', amount: -300, is_vacation_basis: true },
+    ]
+    expect(splitGivenLeaveAtVacationCap([sentRow('vab', -1000.15)], derived)).toEqual([
+      { id: 'li-vab--1000.15', item_type: 'vab', amount: -700.1, is_vacation_basis: false },
+      { id: 'li-vab--1000.15', item_type: 'vab', amount: -300.05, is_vacation_basis: true },
+    ])
+  })
+
   it('keeps the sum of every row to the öre', () => {
     const derived = [
       { item_type: 'parental_leave', amount: -1, is_vacation_basis: false },

@@ -1,4 +1,4 @@
-import { analyticsLoadFailed, analyticsReady, isAnalyticsActive, loadedAnalytics } from '@/lib/analytics/client'
+import { analyticsLoadFailed, analyticsLoadedAt, analyticsReady, isAnalyticsActive, loadedAnalytics } from '@/lib/analytics/client'
 import { isAnalyticsEnabled } from '@/lib/analytics/enabled'
 
 /**
@@ -146,6 +146,7 @@ export function conversationsAvailable(): boolean {
   try {
     return Boolean(posthog.conversations?.isAvailable?.())
   } catch {
+    // The SDK threw: Support is not there, and the dialog offers mail.
     return false
   }
 }
@@ -171,6 +172,9 @@ const READY_POLL_MS = 100
  * READY_TIMEOUT_MS for Support counts from when it has loaded: a slow
  * download must not eat the time the remote config and the conversations
  * bundle need. A failed load answers false at once, as no PostHog does.
+ * Counted from the load and not from the call, a page where Support never
+ * came up answers false at once on every later call: each open of the
+ * dialog used to wait the whole timeout again before it showed anything.
  */
 export async function whenConversationsReady({
   timeoutMs = READY_TIMEOUT_MS,
@@ -179,21 +183,20 @@ export async function whenConversationsReady({
 }: { timeoutMs?: number; startGraceMs?: number; pollMs?: number } = {}): Promise<boolean> {
   if (conversationsAvailable()) return true
   if (!isAnalyticsEnabled()) return false
-  const startedAt = Date.now()
-  // When the Support timeout starts: at the call, and again once the SDK has
-  // loaded, so its download does not count against Support.
-  let clockFrom = startedAt
-  let sdkLoaded = loadedAnalytics() !== null
+  // performance.now() and not Date.now(): the load time it is compared with
+  // can be hours old, and a system clock set back since then must not
+  // stretch the wait.
+  const startedAt = performance.now()
+  // When the Support timeout starts: when the SDK loaded, or at the call
+  // while it has not, so its download does not count against Support.
+  const timedOut = (now: number) => now - (analyticsLoadedAt() ?? startedAt) >= timeoutMs
+  if (timedOut(startedAt)) return false
   for (;;) {
     await new Promise((resolve) => setTimeout(resolve, pollMs))
     if (conversationsAvailable()) return true
     if (analyticsLoadFailed()) return false
-    const now = Date.now()
-    if (!sdkLoaded && loadedAnalytics() !== null) {
-      sdkLoaded = true
-      clockFrom = now
-    }
-    if (now - clockFrom >= timeoutMs) return false
+    const now = performance.now()
+    if (timedOut(now)) return false
     if (!isAnalyticsActive() && now - startedAt >= startGraceMs) return false
   }
 }
@@ -202,6 +205,8 @@ export function currentTicketId(): string | null {
   try {
     return loadedAnalytics()?.conversations?.getCurrentTicketId?.() ?? null
   } catch {
+    // No current ticket known: replyInThread then refuses rather than send
+    // to another ticket.
     return null
   }
 }
@@ -213,6 +218,8 @@ export async function listTickets(): Promise<TicketSummary[]> {
     const res = await posthog.conversations.getTickets({ limit: 20 })
     return (res?.results ?? []).map((t) => toSummary(t as RawTicket))
   } catch {
+    // A list the SDK could not give reads as none: showList keeps the list
+    // on screen, and no message is sent or lost by it.
     return []
   }
 }
@@ -234,6 +241,7 @@ export async function loadThread(ticketId: string): Promise<Thread | null> {
       unreadCount: res.unread_count,
     }
   } catch {
+    // The dialog shows that the thread did not load (showTicket).
     return null
   }
 }
@@ -252,11 +260,12 @@ export async function replyInThread(ticketId: string, text: string): Promise<{ t
   try {
     const posthog = await analyticsReady()
     if (!posthog) return null
-    if (currentTicketId() !== ticketId) await posthog.conversations.getMessages(ticketId).catch(() => null)
+    if (currentTicketId() !== ticketId) await posthog.conversations.getMessages(ticketId).catch(() => null) // checked on the next line
     if (currentTicketId() !== ticketId) return null
     const res = await posthog.conversations.sendMessage(text)
     return res ? { ticketId: res.ticket_id } : null
   } catch {
+    // Not sent: the dialog says so (reply_failed) and keeps the text.
     return null
   }
 }
@@ -268,6 +277,7 @@ export async function startThread(text: string): Promise<{ ticketId: string } | 
     const res = await posthog.conversations.sendMessage(text, undefined, true)
     return res ? { ticketId: res.ticket_id } : null
   } catch {
+    // Not sent: null, which the caller reports as a failed send.
     return null
   }
 }

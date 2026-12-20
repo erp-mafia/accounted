@@ -1,4 +1,5 @@
 import { renderInvoicePdfBuffer } from '@/lib/invoices/render-invoice-pdf'
+import { dbError } from '@/lib/errors/db-error'
 import { getEmailService } from '@/lib/email/service'
 import { resolveInvoiceSender } from '@/lib/email/invoice-sender'
 import {
@@ -78,9 +79,10 @@ export async function sendInvoicePaymentConfirmation(
     `)
     .eq('id', invoiceId)
     .eq('company_id', companyId)
-    .single()
+    .maybeSingle()
 
-  if (invoiceError || !invoice) return { ok: false, code: 'INVOICE_PAID_NOT_FOUND' }
+  if (invoiceError && invoiceError.code !== '22P02') throw dbError(invoiceError, 'Failed to read the invoice for the payment confirmation')
+  if (!invoice) return { ok: false, code: 'INVOICE_PAID_NOT_FOUND' }
 
   if (!isPaymentConfirmationEligible(invoice as Invoice)) {
     return {
@@ -99,9 +101,10 @@ export async function sendInvoicePaymentConfirmation(
     .from('company_settings')
     .select('*')
     .eq('company_id', companyId)
-    .single()
+    .maybeSingle()
 
-  if (companyError || !company) return { ok: false, code: 'INVOICE_SEND_COMPANY_SETTINGS_MISSING' }
+  if (companyError) throw dbError(companyError, 'Failed to read the company settings for the payment confirmation')
+  if (!company) return { ok: false, code: 'INVOICE_SEND_COMPANY_SETTINGS_MISSING' }
 
   // The paid copy still prints the payment block, so it needs the same
   // account data the invoice render does.
@@ -205,8 +208,11 @@ export async function sendInvoicePaymentConfirmation(
   })
 
   if (!result.success) {
-    if (result.outcomeUnknown === false) await releaseFreeEmails(claimed.claim)
     opLog.error('email provider failed to send payment confirmation', new Error(result.error || 'Unknown'))
+    // Only a refusal says that nothing went out. Anything else may have
+    // reached the customer, and the answer must not invite a second one.
+    if (result.outcomeUnknown !== false) return { ok: false, code: 'INVOICE_PAYMENT_CONFIRMATION_UNCONFIRMED' }
+    await releaseFreeEmails(claimed.claim)
     return { ok: false, code: 'INVOICE_SEND_PROVIDER_FAILED', details: { retryable: true } }
   }
 

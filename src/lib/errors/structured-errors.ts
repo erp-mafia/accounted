@@ -2650,6 +2650,11 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
     message_sv: 'Utbetalningen kan bara bokföras för en inskickad begäran som inte redan är bokförd.',
     message_en: 'The payout can only be booked for a submitted request that is not already settled.',
   },
+  ROT_RUT_REQUEST_CANCELLED_OR_REJECTED: {
+    httpStatus: 409,
+    message_sv: 'Begäran om utbetalning är makulerad eller avslagen, så ingen utbetalning kan bokföras mot den.',
+    message_en: 'The payout request is cancelled or rejected, so no payout can be booked against it.',
+  },
   ROT_RUT_SETTLE_AMOUNT_EXCEEDS: {
     httpStatus: 400,
     message_sv:
@@ -2868,11 +2873,6 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
     httpStatus: 400,
     message_sv: 'En utbetalning kan bara avse en person. Dela upp per person.',
     message_en: 'A payout covers one person only. Split it per person.',
-  },
-  EXPENSE_PAYOUT_MIXED_LIABILITY: {
-    httpStatus: 400,
-    message_sv: 'Utläggen har olika skuldkonton och kan inte betalas ut tillsammans.',
-    message_en: 'The expense claims sit on different liability accounts and cannot be paid out together.',
   },
   EXPENSE_PAYOUT_NO_FISCAL_PERIOD: {
     httpStatus: 400,
@@ -3470,6 +3470,21 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
         'Set exchange_rate on the invoice (the rate at the taxable-event date) and retry. On an unbooked invoice, POST /api/invoices/{id}/refresh-exchange-rate fetches it from Riksbanken.',
     },
   },
+  // Raised by the invoice booking paths (generatePerRateLines, and the issue,
+  // credit and payment doors before they write) for a line whose rate is not
+  // Swedish: an imported OSS sale. Booking it under a Swedish treatment would
+  // put it in ruta 05 of the momsdeklaration.
+  INVOICE_BOOKING_FOREIGN_VAT_RATE: {
+    httpStatus: 400,
+    message_sv:
+      'Fakturan har en rad med en momssats som inte är svensk, till exempel från en OSS-försäljning till ett annat EU-land, och kan inte bokföras här.',
+    message_en:
+      'The invoice has a line at a VAT rate that is not Swedish, for example from an OSS sale to another EU country, and cannot be booked here.',
+    remediation: {
+      description:
+        'The invoice carries a non-Swedish VAT rate on a line, typically an imported OSS sale. Accounted does not book such invoices; nothing was written.',
+    },
+  },
   INVOICE_SEND_EMAIL_NOT_CONFIGURED: {
     httpStatus: 503,
     message_sv:
@@ -3964,6 +3979,15 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
     message_sv: 'Betalningsbekräftelser kan inte skickas från sandlådan. Skapa ett konto för att skicka e-post.',
     message_en: 'Payment confirmations cannot be sent from the sandbox. Create an account to send email.',
   },
+  // The provider gave no clear answer (a lost reply, a timeout): the mail
+  // may have gone out. Only a refusal answers INVOICE_SEND_PROVIDER_FAILED.
+  INVOICE_PAYMENT_CONFIRMATION_UNCONFIRMED: {
+    httpStatus: 502,
+    message_sv: 'E-postleverantören gav inget säkert svar, så betalningsbekräftelsen kan ha kommit fram. Fråga kunden innan du skickar den igen.',
+    message_en: 'The email provider gave no clear answer, so the payment confirmation may have arrived. Ask the customer before you send it again.',
+    // Not retryable: the mail may have gone out, and a retry would send it twice.
+    retryable: false,
+  },
   INVOICE_PAYMENT_CONFIRMATION_CAPABILITY_BLOCKED: {
     httpStatus: 403,
     message_sv: 'Att skicka betalningsbekräftelser med e-post kräver en betald prenumeration.',
@@ -4287,6 +4311,15 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
     httpStatus: 500,
     message_sv: 'Fakturanumret tilldelades men fakturan kunde inte läsas tillbaka. Ladda om sidan och kontrollera fakturan.',
     message_en: 'The invoice number was assigned but the invoice could not be re-read. Reload the page and verify the invoice.',
+  },
+  // A 409 and not a 500: the invoice exists, and a client that tries again
+  // would save a second one.
+  INVOICE_SAVED_UNREAD: {
+    httpStatus: 409,
+    message_sv:
+      'Fakturan sparades, men den gick inte att läsa tillbaka. Spara den inte en gång till: ladda om sidan och öppna den under Fakturor.',
+    message_en:
+      'The invoice was saved, but it could not be read back. Do not save it again: reload the page and open it under Invoices.',
   },
   INVOICE_RECURRING_UPDATE_PARTIAL: {
     httpStatus: 500,
@@ -5188,6 +5221,17 @@ const PERIOD: Record<string, StructuredErrorEntry> = {
     httpStatus: 400,
     message_sv: 'Perioden innehåller verifikationsutkast som måste bokföras eller raderas innan låsning.',
     message_en: 'Period contains draft journal entries.',
+  },
+  // The unbooked-transactions guard in front of a period lock could not run
+  // (the read failed), so no lock was staged. Its own code, retryable: an
+  // agent told PERIOD_HAS_UNBOOKED_TRANSACTIONS would go off booking rows
+  // that may not exist, and UNKNOWN_ERROR said nothing.
+  PERIOD_LOCK_CHECK_FAILED: {
+    httpStatus: 503,
+    message_sv: 'Obokförda banktransaktioner i perioden kunde inte kontrolleras, så ingen låsning har föreslagits. Försök igen.',
+    message_en:
+      'The period could not be checked for unbooked bank transactions, so no lock was staged. Retry the same request after a short wait.',
+    retryable: true,
   },
   PERIOD_LOCK_ALREADY_LOCKED: {
     httpStatus: 409,
@@ -7126,6 +7170,17 @@ const OPENING_BALANCE_IMPORT: Record<string, StructuredErrorEntry> = {
     message_sv: 'Räkenskapsperioden har redan ingående balanser.',
     message_en: 'Fiscal period already has opening balances set.',
   },
+  OB_LEAVES_ACCOUNTS_OUT: {
+    httpStatus: 409,
+    message_sv:
+      'Räkenskapsåret öppnar med saldon på konton som verifikationen inte har med, så den kan inte vara årets ingående balans. Bokför en händelse på årets första dag som en vanlig verifikation.',
+    message_en:
+      'The fiscal year opens on balances on accounts the voucher does not name, so it cannot be the opening balance of the year. Book an event on the first day as an ordinary voucher.',
+    remediation: {
+      description:
+        'Stage the voucher again without is_opening_balance when it is an event on the first day of the year. The balances of the year before carry over by themselves. When it is the whole opening balance from another system, set it with gnubok_set_opening_balances_manual.',
+    },
+  },
   OB_TOO_FEW_LINES: {
     httpStatus: 400,
     message_sv: 'Minst två rader med belopp krävs.',
@@ -8332,7 +8387,7 @@ const DOCUMENT: Record<string, StructuredErrorEntry> = {
       'None of the chosen inbox items can be booked: each lacks a matched bank transaction, is booked already or was not found.',
     remediation: {
       description:
-        'Match each item to the bank transaction that paid it first (gnubok_match_transaction_to_invoice, or "Matcha mot transaktion" under Dokument, Inkommande), then book it again. An item booked already needs nothing more.',
+        'Match each item to the bank transaction that paid it first (gnubok_match_transaction_to_invoice, or "Matcha mot transaktion" in Inkorg), then book it again. An item booked already needs nothing more.',
       tool: 'gnubok_match_transaction_to_invoice',
     },
     retryable: false,
@@ -9988,6 +10043,12 @@ const SALARY: Record<string, StructuredErrorEntry> = {
     httpStatus: 404,
     message_sv: 'Inloggningen finns inte längre.',
     message_en: 'This login no longer exists.',
+  },
+  // The employee's own page: not sent to them yet, pulled back, or replaced by a correction.
+  EMPLOYEE_PAYSLIP_NOT_FOUND: {
+    httpStatus: 404,
+    message_sv: 'Lönebeskedet finns inte här längre. Din arbetsgivare kan ha ersatt det med ett nytt.',
+    message_en: 'This payslip is no longer here. Your employer may have replaced it with a new one.',
   },
   EMPLOYEE_ABSENCE_CLOSED: {
     httpStatus: 409,
@@ -12774,6 +12835,18 @@ const SKATTEVERKET: Record<string, StructuredErrorEntry> = {
     },
     thrown_message_sv: true,
   },
+  // A skattekonto booking whose counter account depends on a balance (the
+  // 1650 receivable a VAT refund clears, the 2852 anstånd an ended anstånd
+  // clears) that could not be read: nothing was booked, and a retry reads it
+  // again. The thrown Swedish text names the account.
+  SKATTEKONTO_LEDGER_READ_FAILED: {
+    httpStatus: 503,
+    message_sv: 'Ett kontosaldo kunde inte läsas, så motkontot kunde inte avgöras och inget bokfördes. Försök igen om en stund.',
+    message_en:
+      'An account balance the counter account depends on could not be read, so nothing was booked. Retry the same request after a short backoff.',
+    retryable: true,
+    thrown_message_sv: true,
+  },
   // gnubok_book_skattekonto_row for a row no counter-account rule matches
   // (or one that needs an employer registration): it is booked by hand.
   SKATTEKONTO_ROW_NO_RULE: {
@@ -14147,6 +14220,13 @@ const WEBSHOP_ORDERS: Record<string, StructuredErrorEntry> = {
     message_en:
       'The payment method is marked as invoice flow in the store settings. Create an invoice from the order instead, or book it individually.',
   },
+  WEBSHOP_ORDER_NOT_BOOKED_HERE_METHOD: {
+    httpStatus: 409,
+    message_sv:
+      'Betalsättet är inställt på Bokförs inte här i butiksinställningarna. Bokför ordern enskilt om den inte redan är bokförd på annat sätt.',
+    message_en:
+      'The payment method is set to Not booked here in the store settings. Book the order individually if it is not already booked some other way.',
+  },
   WEBSHOP_ORDER_UNSUPPORTED_VAT_RATE: {
     httpStatus: 422,
     message_sv:
@@ -14217,8 +14297,8 @@ const WEBSHOP_ORDERS: Record<string, StructuredErrorEntry> = {
   },
   WEBSHOP_DAY_NOTHING_BOOKABLE: {
     httpStatus: 422,
-    message_sv: 'Ingen av dagens ordrar kan bokföras automatiskt. Se skälet för varje order och bokför dem en och en.',
-    message_en: 'None of the day\'s orders can be booked automatically. See the reason for each order and book them one by one.',
+    message_sv: 'Ingen av dagens ordrar kan bokföras automatiskt. Se skälet för varje order och bokför dem en och en, om försäljningen inte redan är bokförd.',
+    message_en: 'None of the day\'s orders can be booked automatically. See the reason for each order and book them one by one, unless the sale is already booked.',
   },
   WEBSHOP_DAY_CHANGED: {
     httpStatus: 409,
@@ -14328,6 +14408,11 @@ const WEBSHOP_ORDERS: Record<string, StructuredErrorEntry> = {
     httpStatus: 409,
     message_sv: 'Utbetalningen är redan bokförd eller bokförs från en annan bankrad.',
     message_en: 'The payout is already booked, or is being booked from another bank row.',
+  },
+  WEBSHOP_ORDER_MARK_RACED: {
+    httpStatus: 409,
+    message_sv: 'Ordern ändrades medan den markerades och markerades inte. Ladda om sidan.',
+    message_en: 'The order changed while it was being marked and was not marked. Reload the page.',
   },
   WEBSHOP_ORDER_MARK_ENTRY_NOT_FOUND: {
     httpStatus: 404,
@@ -16024,6 +16109,18 @@ const PAYMENT_ORDERS: Record<string, StructuredErrorEntry> = {
         'Nothing was created or sent. Send the request again with cash_account_id set to details.suggested_cash_account_id, the company\'s PlusGiro account. null: none is connected; a person connects it under Settings → Connections, or pays in Nordea\'s own app (for the skattekonto, details.payment has the OCR number, amount and day). Approved payments (details.payment_order_ids) are cancelled and prepared again from that account.',
     },
   },
+  // lib/payments/bank-days.ts: the provider takes a day at most twelve months
+  // ahead, and refuses the payment for good when it is sent with a later one.
+  PAYMENT_DATE_TOO_FAR_AHEAD: {
+    httpStatus: 400,
+    thrown_message_sv: true,
+    message_sv: 'Banken tar emot betalningar högst tolv månader fram. Välj en tidigare betalningsdag, eller vänta tills det är högst tolv månader kvar till dagen.',
+    message_en: 'The bank takes payments at most twelve months ahead. Choose an earlier payment day, or wait until the day is at most twelve months away.',
+    remediation: {
+      description:
+        'Nothing was created, moved or sent. details.latest_execution_date is the last day the bank takes today. Accounted never moves a payment to another day by itself: ask the person whether to pay earlier, or prepare the payment again when its day is at most twelve months away. An approved payment (details.payment_order_ids) stays approved and can be signed then.',
+    },
+  },
   PAYMENT_ORDERS_PAYEE_CONFIRMATION_REQUIRED: {
     httpStatus: 409,
     message_sv: 'Kontot har inte bekräftats för leverantören än, eller skiljer sig från kontot på leverantörskortet. Kontrollera kontot och bekräfta det för varje faktura innan du godkänner.',
@@ -16194,6 +16291,18 @@ const PAYMENT_ORDERS: Record<string, StructuredErrorEntry> = {
     httpStatus: 502,
     message_sv: 'Banken bekräftade inte makuleringen. Kontrollera betalningen i internetbanken.',
     message_en: 'The bank did not confirm the cancellation. Check the payment in the online bank.',
+  },
+  // The bank answers "not found" to the cancel, and no read shows the payment
+  // (cancelPaymentOrder in lib/payments/orders/lifecycle.ts): no proof that it
+  // is not paid, so the order is kept.
+  PAYMENT_CANCEL_NOT_FOUND_AT_BANK: {
+    httpStatus: 409,
+    message_sv: 'Banken svarar att den inte hittar betalningen. Det visar inte att den är stoppad: har den signerats kan den redan vara betald eller betalas senare. Därför ligger den kvar här. Gör ingen ny betalning förrän du har kontrollerat i internetbanken att den inte finns bland kommande eller genomförda betalningar, och försök makulera igen senare.',
+    message_en: 'The bank answers that it cannot find the payment. That does not show that it is stopped: if it was signed, it may already be paid or be paid later. So it stays here. Do not make a new payment until you have checked in the online bank that it is not among the upcoming or completed payments, and try the cancellation again later.',
+    remediation: {
+      description:
+        'The order is unchanged and still counts as a payment in progress. "Not found" (details.provider_code PAYMENT_NOT_FOUND) is no confirmation of a cancel: a bank has answered it about payments of a finished BankID signing. Never prepare a replacement on this answer. Call the cancel again later, with a new Idempotency-Key (the same key answers this refusal again without asking the bank); a person checks upcoming and completed payments in the online bank meanwhile.',
+    },
   },
   PAYMENT_ORDER_AT_BANK: {
     httpStatus: 409,
@@ -17132,10 +17241,16 @@ const BOLAGET_OWNER_TAX: Record<string, StructuredErrorEntry> = {
     message_sv: 'Personen ägde inga aktier vid årets ingång och fick ingen utdelning under året.',
     message_en: 'The person held no shares at the start of the year and received no dividend in it.',
   },
+  K10_DIVIDEND_UNBOOKED: {
+    httpStatus: 409,
+    message_sv: 'En utdelning med betalningsdag under året står som beslutad under Kapital och räknas som 0 kr. Bokför eller avbryt den där. Visas bara knappen Avbryt finns utdelningen redan i bokföringen: avbryt den och ange mottagarna på nytt.',
+    message_en: 'A dividend with a payment day in the year is only marked decided under Capital and counts as SEK 0. Book or cancel it there. If only the Cancel button is shown, the dividend is already in the ledger: cancel it and enter the recipients again.',
+    thrown_message_sv: true,
+  },
   K10_DIVIDENDS_UNLINKED: {
     httpStatus: 409,
-    message_sv: 'Utdelning som bokförts på 2898 under året saknar mottagare. Ange vem som fick utdelningen under Kapital.',
-    message_en: 'A dividend booked on 2898 in the year has no recipients. Enter who received it under Capital.',
+    message_sv: 'Utbetalningar på 2898 under året är inte kopplade till någon utdelning. Koppla dem till utdelningen under Kapital, eller ange vem som fick den om den inte finns där.',
+    message_en: 'Payouts on 2898 in the year are not linked to any dividend. Link them to the dividend under Capital, or enter who received it if it is not there.',
     thrown_message_sv: true,
   },
   K10_NOT_APPLICABLE: {

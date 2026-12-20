@@ -5,6 +5,7 @@ import { isAccountVatBox, isVatBoxAccount, vatBoxRutaMapping } from '@/lib/vat/a
 import {
   defaultRateForVatTreatment,
   isAccountVatTreatment,
+  isVatTreatmentAllowedForAccountClass,
   NOT_DOMESTIC_SALE,
   resolveVatTreatmentRuta,
   type AccountVatRutaMapping,
@@ -12,6 +13,23 @@ import {
 import type { VmbMarginGroup, VmbRate } from './vat-vmb-forenklad'
 
 const TAXABLE_RATES = [0.25, 0.12, 0.06]
+
+/**
+ * What a class 3 account's momskod says about its revenue: true for momsfri
+ * ('exempt', ruta 42), false for every other revenue momskod (25/12/6 %,
+ * export, omvänd moms, VMB, OSS, trepartshandel, uttag, frivillig uthyrning:
+ * all momspliktig verksamhet), and null when the value is no revenue momskod,
+ * so the account's number decides. The NE-bilaga splits R1 and R2 by it, the
+ * same column this file reads for the momsdeklaration. Ruta 42 also takes some
+ * income of a momspliktig verksamhet without utgående moms (bidrag,
+ * försäkringsersättningar); an account coded momsfri for those lands on R2,
+ * which SKV 282 utgåva 9 allows ("kan du även redovisa intäkter i din
+ * momspliktiga verksamhet i R2 om någon utgående moms inte ska redovisas").
+ */
+export function revenueMomskodIsMomsfri(treatment: string | null | undefined): boolean | null {
+  if (!isAccountVatTreatment(treatment) || !isVatTreatmentAllowedForAccountClass(treatment, 3)) return null
+  return treatment === 'exempt'
+}
 export const RUTA_05_EXCLUDED_ACCOUNTS = new Set([
   '3211', '3212', '3220', '3913',
 ])

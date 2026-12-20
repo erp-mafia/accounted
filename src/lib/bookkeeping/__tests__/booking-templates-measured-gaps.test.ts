@@ -91,7 +91,7 @@ describe('measured-gap templates', () => {
 
   it('the owner templates are AB only; placements belong to every juridisk person', () => {
     for (const id of ['share_capital_deposit', 'shareholder_contribution', 'dividend_paid']) {
-      expect(getTemplateById(id)!.entity_applicability, id).toBe('aktiebolag')
+      expect(getTemplateById(id)!.entity_applicability, id).toEqual(['aktiebolag'])
     }
     // Kapitalförsäkring and securities are placements of the company's own
     // money: an ekonomisk förening makes them like an AB; an enskild firma

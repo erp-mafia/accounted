@@ -3,7 +3,7 @@ import { generateTrialBalance, type ClosingEntryMode } from './trial-balance'
 import { generateIncomeStatement } from './income-statement'
 import { generateINK2Declaration } from './ink2/ink2-engine'
 import { generateNEDeclaration } from './ne-bilaga/ne-engine'
-import { agreesInBooks, comparedAmount } from './declaration-tie'
+import { agreesInBooks, closingAccountWarning, comparedAmount } from './declaration-tie'
 
 import { roundOre, truncateToWholeKronor } from '@/lib/money'
 import {
@@ -130,6 +130,7 @@ export async function reconcileStatements(
   // The declaration's result with its öre, which is what the books must hold:
   // the filed rows each drop their own.
   let declaredWithOre: number | null = null
+  let ink2Warnings: string[] = []
   const filesInk2 = incomeReturn === 'INK2'
 
   if (filesInk2 || incomeReturn === 'NE') {
@@ -142,6 +143,7 @@ export async function reconcileStatements(
           aretsResultat: ink2.ink2r['7450'] - ink2.ink2r['7550'],
         })
         declaredWithOre = ink2.resultWithOre
+        ink2Warnings = ink2.warnings
       } else {
         const ne = await generateNEDeclaration(supabase, companyId, fiscalPeriodId)
         figures.push({
@@ -187,7 +189,12 @@ export async function reconcileStatements(
   // ── Compare within the families that must agree ───────────────
   const statutory = figures.find((f) => f.family === 'statutory')
   if (period.is_closed && statutory && declaredWithOre !== null) {
-    if (!agreesInBooks(declaredWithOre, booked)) {
+    const closingAccountNote = closingAccountWarning(declaredWithOre, booked, accounts.closing)
+    if (ink2Warnings.includes(closingAccountNote)) {
+      // 2099 holds something else than the result, and the INK2 page has found the result moved to eget kapital all the same.
+      const ledger = figures.find((f) => f.family === 'ledger')
+      if (ledger) ledger.note = closingAccountNote
+    } else if (!agreesInBooks(declaredWithOre, booked)) {
       const declared = `${statutory.surface} bygger på ett resultat på ${comparedAmount(declaredWithOre)}, men`
       disagreements.push(
         accounts.priorYearCarry === null

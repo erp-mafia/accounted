@@ -172,12 +172,15 @@ export async function buildMarkPaidPreview(
     settlementAccount?: string
   } = {},
 ): Promise<MarkPaidPreview> {
-  // Same read and defaults as loadBookingContext in the commit executor.
-  const { data: settings } = await supabase
+  // Same read and defaults as loadBookingContext in the commit executor. A
+  // failed read stops the staging: "accrual" by default would show the
+  // approver an entry the executor does not post.
+  const { data: settings, error: settingsError } = await supabase
     .from('company_settings')
     .select('accounting_method, entity_type')
     .eq('company_id', companyId)
     .maybeSingle()
+  if (settingsError) throw dbError(settingsError)
   const companyMethod = (settings as { accounting_method?: string | null } | null)?.accounting_method
   const sourceType = resolveInvoicePaymentSourceType({
     invoiceAlreadyBooked: !!invoice.journal_entry_id,
@@ -208,7 +211,7 @@ export async function buildMarkPaidPreview(
         .select('*')
         .eq('invoice_id', invoice.id)
         .order('sort_order', { ascending: true })
-      if (error) throw new Error(error.message)
+      if (error) throw dbError(error, null)
       const withItems = { ...invoice, items: (rows ?? []) as InvoiceItem[] } as unknown as Invoice
       lines = buildInvoiceCashLines(
         withItems, entityType, customerName, settlementAccount, undefined, undefined,
@@ -286,11 +289,14 @@ export async function buildPaidAtIssuePreview(
 
   let journalEntryPreview: PaidAtIssuePreview['journal_entry_preview'] = null
   try {
-    const { data: settings } = await supabase
+    // A failed read leaves the preview out (the catch below) rather than
+    // previewing the accrual entry for a kontantmetoden company.
+    const { data: settings, error: settingsError } = await supabase
       .from('company_settings')
       .select('entity_type, accounting_method')
       .eq('company_id', companyId)
       .maybeSingle()
+    if (settingsError) throw dbError(settingsError)
     const entityType = await resolveCompanyEntityType(
       supabase,
       companyId,
@@ -487,6 +493,7 @@ export async function recipientDomainNote(
   customer: StagedEmailCustomer,
 ): Promise<string | null> {
   // The company's fixed copies; a failed read leaves them out of the check.
+  // read-error-ignored: an advisory note for the approver, never a refusal; the send reads the copies itself
   const { data: settings } = await supabase
     .from('company_settings')
     .select('invoice_email_cc_addresses, invoice_email_bcc_addresses')

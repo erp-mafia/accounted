@@ -1041,7 +1041,7 @@ export default function EmployeeDetailPage({ params }: { params: Promise<{ id: s
                     {salaryType === 'monthly' ? (
                       <div className="space-y-2">
                         <Label htmlFor="monthly_salary">{t('form_monthly_salary')}<RequiredMark /></Label>
-                        <Input id="monthly_salary" name="monthly_salary" type="number" step="1" min="1" defaultValue={employee.monthly_salary || ''} required disabled={!canWrite} />
+                        <Input id="monthly_salary" name="monthly_salary" type="number" step="0.01" min="1" defaultValue={employee.monthly_salary || ''} required disabled={!canWrite} />
                       </div>
                     ) : (
                       <div className="space-y-2">

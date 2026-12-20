@@ -461,6 +461,30 @@ describe('buildDispositionsProposal: the result the declaration reads', () => {
     vi.mocked(getBookedBolagsskatt).mockResolvedValue(12_360)
     expect(await bookedTaxCorrection(supabase, 'company-1', 'period-1')).toBeNull()
   })
+
+  it('takes the tax the bokslut booked before the öre were dropped as booked, and nothing above it', async () => {
+    // 90 460 x 20,6 % = 18 634,76: the tax is 18 634 kr, the bokslut booked 18 635 kr before.
+    vi.mocked(readYearResult).mockResolvedValue({ beforeDispositions: 90_460, beforeTax: 90_460 })
+    vi.mocked(calculateBolagsskatt).mockReturnValue({
+      ...bolagsskattProposal,
+      amount: 18_634,
+      computation: { taxableResult: 90_460, taxableResultClamped: 90_460, taxAmount: 18_634 },
+    })
+    const supabase = supabaseFor({ period_start: '2025-01-01', period_end: '2025-12-31' })
+
+    vi.mocked(getBookedBolagsskatt).mockResolvedValue(18_635)
+    const asBooked = await buildDispositionsProposal(supabase, 'company-1', 'period-1')
+    expect(asBooked.completedDispositions).toEqual([
+      expect.objectContaining({ kind: 'bolagsskatt', amount: 18_635, status: 'booked', warnings: [] }),
+    ])
+    expect(await bookedTaxCorrection(supabase, 'company-1', 'period-1')).toBeNull()
+
+    vi.mocked(getBookedBolagsskatt).mockResolvedValue(18_636)
+    const above = await buildDispositionsProposal(supabase, 'company-1', 'period-1')
+    expect(above.completedDispositions).toEqual([
+      expect.objectContaining({ kind: 'bolagsskatt', amount: 18_636, status: 'needs_correction' }),
+    ])
+  })
 })
 
 /**
@@ -512,9 +536,9 @@ describe('buildDispositionsProposal: a 0 kr bolagsskatt the proposals cause', ()
       bookedResultBeforeTax: 9_112.36,
       pending: [{ kind: 'overavskrivningar', label: 'Förändring av överavskrivningar', resultEffect: -10_959 }],
       taxWithProposals: 0,
-      // floor10(9 112,36 + 480) = 9 590; 9 590 x 20,6 % = 1 975,54.
-      taxAsBooked: 1_976,
-      // The one proposal that takes the 1 976 kr to 0 kr, and what it takes off the result.
+      // floor10(9 112,36 + 480) = 9 590; 9 590 x 20,6 % = 1 975,54, öre dropped.
+      taxAsBooked: 1_975,
+      // The one proposal that takes the 1 975 kr to 0 kr, and what it takes off the result.
       zeroedBy: [{ kind: 'overavskrivningar', label: 'Förändring av överavskrivningar', resultEffect: -10_959 }],
     })
   })
@@ -598,7 +622,7 @@ describe('buildDispositionsProposal: a 0 kr bolagsskatt the proposals cause', ()
     expect(tax?.amount).toBe(0)
     expect(tax?.description).toContain('Förändring av överavskrivningar (-10 959 kr)')
     // The tax the ledger carries without it: the amount the 0 kr hides.
-    expect(tax?.description).toMatch(/Utan dem blir skatten 1\s976\skr\./)
+    expect(tax?.description).toMatch(/Utan dem blir skatten 1\s975\skr\./)
     expect(tax?.description).toContain('avmarkera dem')
     expect(tax?.description).not.toMatch(/[\u2013\u2014]/)
     // The tax math is unchanged: the card's computation is the preview's.
@@ -617,7 +641,7 @@ describe('buildDispositionsProposal: a 0 kr bolagsskatt the proposals cause', ()
     expect(warning).toContain('Bokförd skatt är 2 431 kr')
     expect(warning).toContain('skatten blir 0 kr om de föreslagna dispositionerna bokförs')
     expect(warning).toContain('Förändring av överavskrivningar (-10 959 kr)')
-    expect(warning).toContain('Utan dem blir skatten 1 976 kr')
+    expect(warning).toContain('Utan dem blir skatten 1 975 kr')
     expect(warning).toContain('Storna verifikationen med den bokförda skatten')
     expect(warning).not.toMatch(/[–—]/)
   })
@@ -757,16 +781,17 @@ describe('buildDispositionsProposal: the tax follows the choices on the cards', 
     vi.mocked(assessSarskildLoneskatt).mockResolvedValue({ proposal: slpProposal, completed: null })
 
     const proposed = await buildDispositionsProposal(supabaseFor(period), 'company-1', 'period-1')
-    // 25 % of 95 000; the tax on 95 000 - 23 750.
+    // 25 % of 95 000; the tax on 95 000 - 23 750 (14 677,50, öre dropped).
     expect(proposed.proposals.find((p) => p.kind === 'periodiseringsfond_avsattning')?.amount).toBe(23_750)
-    expect(taxOf(proposed)).toBe(14_678)
+    expect(taxOf(proposed)).toBe(14_677)
 
     const skipped = await buildDispositionsProposal(supabaseFor(period), 'company-1', 'period-1', {
       skip: ['sarskild_loneskatt'],
     })
     // The avsättning card keeps its 23 750 kr, and that is what the POST
-    // books (below the 25 000 kr cap without the SLP): the tax on 76 250.
-    expect(taxOf(skipped)).toBe(15_708)
+    // books (below the 25 000 kr cap without the SLP): the tax on 76 250
+    // (15 707,50, öre dropped).
+    expect(taxOf(skipped)).toBe(15_707)
     expect(skipped.taxBasis?.pending.map((p) => p.kind)).toEqual(['periodiseringsfond_avsattning'])
   })
 

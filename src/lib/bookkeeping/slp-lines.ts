@@ -5,7 +5,7 @@
 // can all share the rate and the line pair without dragging server-only
 // dependencies into client bundles.
 
-import { roundOre } from '@/lib/money'
+import { multiplyOre } from '@/lib/money'
 import type { CreateJournalEntryLineInput } from '@/types'
 
 /** Särskild löneskatt på pensionskostnader. 24.26 % per SLF 1991:687. */
@@ -42,7 +42,7 @@ export function isSlpPensionAccount(accountNumber: string): boolean {
  */
 export function generateSlpLines(baseSek: number): CreateJournalEntryLineInput[] {
   if (baseSek <= 0) return []
-  const amount = roundOre(baseSek * SLP_RATE)
+  const amount = multiplyOre(baseSek, SLP_RATE)
   if (amount <= 0) return []
   const desc = 'Särskild löneskatt på pensionskostnader (24,26 %)'
   return [

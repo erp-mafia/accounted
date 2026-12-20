@@ -16,8 +16,9 @@ import { PDFDocument } from 'pdf-lib'
 import { uploadDocument, validateDocumentFile } from '@/lib/core/documents/document-service'
 import { stockholmWallTimeToUtc, todayIsoStockholm } from '@/lib/dates/iso'
 import type { OperationContext, OperationOutcome, OperationWarning } from '@/lib/operations/types'
-import { createSigningRequest, signingStartRefusal, type CreatedSigningRequest } from '@/lib/signing/requests'
+import { checkSigners, createSigningRequest, signingStartRefusal, type CreatedSigningRequest } from '@/lib/signing/requests'
 import { createServiceClient } from '@/lib/supabase/server'
+import { usageGateRefusal } from '@/lib/usage/gate'
 import { loadFullPersonnummer, loadRegisterParties } from '../people'
 import { buildAktiebokPdfData } from '../pdf-data'
 import { loadRoles } from '../roles'
@@ -78,6 +79,15 @@ export async function requestMeetingSignatures(ctx: OperationContext, id: string
     const view = await buildMeetingView(ctx, record, decisionRecords)
     if (view.signers.length === 0) throw new MeetingError('CORPORATE_MEETING_SIGNERS_MISSING')
 
+    // The month's signing quota and the signers are checked before the
+    // minutes are archived: a refusal leaves no archived PDF behind.
+    const usageGate = await usageGateRefusal(createServiceClient(), ctx.companyId, 'signing')
+    if (usageGate) return usageGate
+    const parties = await loadRegisterParties(ctx.companyId, view.signers.map((s) => s.party_id))
+    const signers = view.signers.map((s) => ({ name: s.name, email: parties.get(s.party_id)?.email ?? null, roleLabel: s.role_label }))
+    const checked = await checkSigners(createServiceClient(), ctx.companyId, signers)
+    if (!checked.ok) return checked
+
     const pdf = await renderMeetingPdf(ctx, view, { fullPersonnummer: false })
     const archived = await uploadDocument(
       createServiceClient(),
@@ -86,14 +96,13 @@ export async function requestMeetingSignatures(ctx: OperationContext, id: string
       { name: minutesFilename(view), buffer: new Uint8Array(pdf).buffer as ArrayBuffer, type: 'application/pdf' },
       { upload_source: 'system', extractionOwner: 'none' },
     )
-    const parties = await loadRegisterParties(ctx.companyId, view.signers.map((s) => s.party_id))
     const outcome = await createSigningRequest(ctx, {
       documentId: archived.id,
       title: `${view.title}, ${view.meeting_date}`,
       message: null,
       sendEmail: true,
       createdVia: 'app',
-      signers: view.signers.map((s) => ({ name: s.name, email: parties.get(s.party_id)?.email ?? null, roleLabel: s.role_label })),
+      signers,
     })
     if (!outcome.ok || outcome.dryRun) return outcome
 

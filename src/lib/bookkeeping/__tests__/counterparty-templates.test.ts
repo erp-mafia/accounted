@@ -16,6 +16,7 @@ import {
   upsertCounterpartyTemplate,
   resolveSource,
   insertOrUpdateTemplate,
+  loadCounterpartyTemplateMatch,
   populateTemplatesFromSieVouchers,
   patternDirection,
   patternReplayPlan,
@@ -1133,7 +1134,8 @@ describe('counterparty-templates', () => {
       const { supabase, enqueue } = createQueuedMockSupabase()
       const tx = makeTransaction({ merchant_name: 'New Company AB' })
 
-      enqueue({ data: null }) // No existing
+      enqueue({ data: null }) // No existing template by name
+      enqueue({ data: null }) // nor by alias
       enqueue({ error: { message: 'constraint violation' } })
 
       // Should not throw
@@ -1257,7 +1259,7 @@ describe('counterparty-templates', () => {
       })
 
       /** Answers the learner's reads from `rows`; captures its writes. */
-      function learnerMock(rows: CategorizationTemplate[]) {
+      function learnerMock(rows: CategorizationTemplate[], failsRead?: (filters: Record<string, unknown>) => boolean) {
         const updates: { id: unknown; payload: Record<string, unknown> }[] = []
         const inserts: Record<string, unknown>[] = []
         const reads: Record<string, unknown>[] = []
@@ -1277,6 +1279,9 @@ describe('counterparty-templates', () => {
             limit: () => chain,
             maybeSingle: async () => {
               reads.push({ ...filters })
+              if (failsRead?.(filters)) {
+                return { data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } }
+              }
               const hit = rows.find((t) =>
                 (filters.id === undefined || t.id === filters.id) &&
                 (filters.company_id === undefined || t.company_id === filters.company_id) &&
@@ -1404,6 +1409,41 @@ describe('counterparty-templates', () => {
         expect(updates).toEqual([])
         expect(inserts).toHaveLength(1)
         expect(inserts[0].counterparty_name).toBe('nh hosting')
+      })
+
+      // A failed read is not "no template": read as one, the row would start a
+      // second template under its own key.
+      it('learns nothing when the template named by the booking cannot be read', async () => {
+        const { supabase, updates, inserts } = learnerMock([hosting], (filters) => filters.id === hosting.id)
+
+        await expect(
+          upsertCounterpartyTemplate(
+            supabase as never, hosting.company_id, abbreviated(), mappingResult, 'user_approved',
+            { bookedOnTemplateId: hosting.id },
+          ),
+        ).rejects.toThrow(/statement timeout/)
+
+        expect(updates).toEqual([])
+        expect(inserts).toEqual([])
+      })
+
+      it('learns nothing when the row\'s own key cannot be read', async () => {
+        const { supabase, updates, inserts } = learnerMock([], (filters) => filters.counterparty_name !== undefined)
+
+        await expect(
+          upsertCounterpartyTemplate(supabase as never, hosting.company_id, abbreviated(), mappingResult, 'user_approved'),
+        ).rejects.toThrow(/statement timeout/)
+
+        expect(updates).toEqual([])
+        expect(inserts).toEqual([])
+      })
+
+      it('a template picked by id that cannot be read is a failure, not a missing template', async () => {
+        const { supabase } = learnerMock([hosting], () => true)
+
+        await expect(loadCounterpartyTemplateMatch(supabase as never, hosting.company_id, hosting.id)).rejects.toThrow(
+          /statement timeout/,
+        )
       })
 
       it('without a template named by the booking, nothing changes: a new template under the row\'s key', async () => {
@@ -2258,6 +2298,32 @@ describe('line-pattern rounding diff on 3740 (issue #1898)', () => {
     expect(rounding?.debit_amount).toBe(0)
     const { debits, credits } = entrySums(tx, result)
     expect(debits).toBe(credits)
+  })
+
+  it('rounds an exact half öre up even where its double sits below the half', () => {
+    const template = makeCategorizationTemplate({
+      debit_account: '6110',
+      credit_account: '1930',
+      line_pattern: [
+        { account: '6110', type: 'business', side: 'debit', ratio: 0.5 },
+        { account: '6212', type: 'business', side: 'debit', ratio: 0.5 },
+      ],
+    })
+    const match = { template, matchMethod: 'exact_alias' as const, confidence: 0.9 }
+    const tx = makeTransaction({ amount: -2.01 })
+
+    const result = buildMappingResultFromCounterpartyTemplate(match, tx, 'enskild_firma')
+
+    // Half of 2.01 is 1.005, stored as 1.00499999…: a naive Math.round(x * 100) / 100
+    // gave 1.00 twice. roundOre gives 1.01 twice, like 50.015 above, and 3740 offsets.
+    expect(result.vat_lines.find((l) => l.account_number === '6110')?.debit_amount).toBe(1.01)
+    expect(result.vat_lines.find((l) => l.account_number === '6212')?.debit_amount).toBe(1.01)
+    const rounding = result.vat_lines.find((l) => l.account_number === '3740')
+    expect(rounding?.credit_amount).toBe(0.01)
+    expect(rounding?.debit_amount).toBe(0)
+    const { debits, credits } = entrySums(tx, result)
+    expect(debits).toBe(2.02)
+    expect(credits).toBe(2.02)
   })
 
   it('keeps an under-allocating diff on the business side', () => {

@@ -89,6 +89,19 @@ function makeSupabase(address?: { postal_code: string | null; city: string | nul
           }),
         }
       }
+      if (table === 'chart_of_accounts') {
+        // select().eq().eq().not().order().range(): the class 3 momskoder.
+        const chain = {
+          select: (columns: string) => { chartFilters.push(['select', columns]); return chain },
+          eq: (column: string, value: unknown) => { chartFilters.push(['eq', column, value]); return chain },
+          not: (column: string, op: string, value: unknown) => { chartFilters.push(['not', column, op, value]); return chain },
+          order: () => chain,
+          range: async () => chartReadError
+            ? { data: null, error: chartReadError }
+            : { data: chartTreatments, error: null },
+        }
+        return chain
+      }
       if (table === 'fiscal_period_tax_adjustments') {
         return {
           select: () => ({
@@ -105,8 +118,16 @@ function makeSupabase(address?: { postal_code: string | null; city: string | nul
 
 /** The year's saved tax-adjustment rows the stub answers; none unless a test sets them. */
 let savedAdjustments: Array<Record<string, unknown>> = []
+/** The kontoplan's class 3 momskoder the stub answers; none unless a test sets them. */
+let chartTreatments: Array<{ account_number: string; default_vat_treatment: string }> = []
+/** The filters the momskod read was called with, and an error it answers instead of rows. */
+let chartFilters: unknown[][] = []
+let chartReadError: { message: string; code: string } | null = null
 beforeEach(() => {
   savedAdjustments = []
+  chartTreatments = []
+  chartFilters = []
+  chartReadError = null
 })
 
 beforeEach(() => {
@@ -164,6 +185,67 @@ describe('generateNEDeclaration: sida 2 R12-R14 from the tax adjustments', () =>
     const { blanketterSru } = generateNESRUSubmission(result)
     expect(blanketterSru).not.toContain('#UPPGIFT 7601')
     expect(blanketterSru).not.toContain('#UPPGIFT 7700')
+  })
+})
+
+describe('generateNEDeclaration: R1 and R2 follow the account\'s momskod', () => {
+  // An imported chart books momsfri sales on its own 3054, which BAS's number
+  // table sends to R1. Its momskod says momsfri, as the momsdeklaration reads it.
+  const MIXED_ROWS: TrialBalanceRow[] = [
+    row('1930', 'Företagskonto', 67_462.75),
+    row('3001', 'Försäljning inom Sverige, 25 % moms', -22_151.39),
+    row('3054', 'Försäljning varor, momsfri', -44_106.8),
+    row('3520', 'Fakturerade frakter', -1_204.4),
+    row('3740', 'Öres- och kronutjämning', -0.16),
+  ]
+
+  it('files the momsfri account on R2 and the rest on R1', async () => {
+    vi.mocked(generateTrialBalance).mockResolvedValue({ rows: MIXED_ROWS, totalDebit: 0, totalCredit: 0, isBalanced: true })
+    chartTreatments = [
+      { account_number: '3001', default_vat_treatment: 'standard_25' },
+      { account_number: '3054', default_vat_treatment: 'exempt' },
+      { account_number: '3520', default_vat_treatment: 'standard_25' },
+    ]
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const result = await generateNEDeclaration(makeSupabase() as any, COMPANY_ID, PERIOD_ID)
+
+    // 22 151,39 + 1 204,40 + 0,16 and 44 106,80, öre truncated.
+    expect(result.rutor.R1).toBe(23_355)
+    expect(result.rutor.R2).toBe(44_106)
+    expect(result.breakdown.R2.accounts.map((a) => a.accountNumber)).toEqual(['3054'])
+    expect(result.rutor.R11).toBe(67_461)
+
+    const { blanketterSru } = generateNESRUSubmission(result)
+    expect(blanketterSru).toContain('#UPPGIFT 7400 23355')
+    expect(blanketterSru).toContain('#UPPGIFT 7401 44106')
+  })
+
+  it('reads only this company\'s class 3 accounts that have a momskod', async () => {
+    vi.mocked(generateTrialBalance).mockResolvedValue({ rows: MIXED_ROWS, totalDebit: 0, totalCredit: 0, isBalanced: true })
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    await generateNEDeclaration(makeSupabase() as any, COMPANY_ID, PERIOD_ID)
+    // The map is keyed by account number alone: another company's or another
+    // class's momskod on the same number must never reach it.
+    expect(chartFilters).toEqual(expect.arrayContaining([
+      ['eq', 'company_id', COMPANY_ID],
+      ['eq', 'account_class', 3],
+      ['not', 'default_vat_treatment', 'is', null],
+    ]))
+  })
+
+  it('fails instead of reading the momskoder as none when the read fails', async () => {
+    vi.mocked(generateTrialBalance).mockResolvedValue({ rows: MIXED_ROWS, totalDebit: 0, totalCredit: 0, isBalanced: true })
+    chartReadError = { message: 'connection reset', code: '08006' }
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    await expect(generateNEDeclaration(makeSupabase() as any, COMPANY_ID, PERIOD_ID)).rejects.toThrow()
+  })
+
+  it('keeps the number\'s ruta for an account without a momskod', async () => {
+    vi.mocked(generateTrialBalance).mockResolvedValue({ rows: MIXED_ROWS, totalDebit: 0, totalCredit: 0, isBalanced: true })
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const result = await generateNEDeclaration(makeSupabase() as any, COMPANY_ID, PERIOD_ID)
+    expect(result.rutor.R1).toBe(67_462)
+    expect(result.rutor.R2).toBe(0)
   })
 })
 

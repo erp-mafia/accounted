@@ -39,6 +39,7 @@ async function providerNameFor(ctx: RouteContext): Promise<string> {
     const connection = await loadLiveConnection(createServiceClient(), ctx.companyId)
     return providerDisplayName({ connectionName: connection?.display_name ?? null })
   } catch {
+    // Only the name in a sentence: the neutral word stands in.
     return providerDisplayName({})
   }
 }

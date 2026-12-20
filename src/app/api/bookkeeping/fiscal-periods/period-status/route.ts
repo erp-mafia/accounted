@@ -3,6 +3,7 @@ import { withRouteContext } from '@/lib/api/with-route-context'
 import { resolvePeriodStatusForDate } from '@/lib/core/bookkeeping/period-service'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
 import { filedVatPeriodsOfDates, type FiledVatPeriod } from '@/lib/vat/filed-period-for-date'
+import { ISO_DATE_RE } from '@/lib/invariants/iso-date'
 
 /**
  * GET /api/bookkeeping/fiscal-periods/period-status?date=YYYY-MM-DD
@@ -22,7 +23,7 @@ export const GET = withRouteContext('period.status_for_date', async (request, ct
   const { supabase, companyId, log } = ctx
 
   const date = new URL(request.url).searchParams.get('date')
-  if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+  if (!date || !ISO_DATE_RE.test(date)) {
     return NextResponse.json({ error: 'Ogiltigt datum (förväntat ÅÅÅÅ-MM-DD)' }, { status: 400 })
   }
 
@@ -31,6 +32,7 @@ export const GET = withRouteContext('period.status_for_date', async (request, ct
 
     let period_name: string | null = null
     if (status.period_id) {
+      // read-error-ignored: the period name is only the label beside the lock verdict, which status already gave
       const { data: period } = await supabase
         .from('fiscal_periods')
         .select('name')

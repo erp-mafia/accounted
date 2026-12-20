@@ -7,6 +7,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { DOCUMENT_TEXT_NOTICE, fenceDocumentText, fenceNullable } from '@/lib/arkiv/untrusted'
 import { dbError } from '@/lib/errors/db-error'
 import { codedRefusal } from '@/lib/errors/refusal'
+import { storageFailure } from './storage-failure'
 import { toSameOriginStorageRequest } from '@/lib/core/documents/storage-proxy'
 import { signDocumentObject } from '@/lib/core/documents/storage-key'
 import { documentAppUrl } from './file-links'
@@ -1190,7 +1191,7 @@ export function createArkivTools(deps: Deps): McpTool[] {
         }
         const ttlSeconds = 300
         const { data: signed, error: signError } = await signDocumentObject(supabase, d.storage_path, companyId, ttlSeconds)
-        if (signError || !signed) throw new Error(`Failed to create signed URL: ${signError?.message ?? 'unknown error'}`)
+        if (signError || !signed) throw storageFailure(signError, 'Failed to create signed URL')
         // The token travels in signed_url_headers, never in signed_url.
         const file = toSameOriginStorageRequest(signed.signedUrl)
         return {
@@ -1306,11 +1307,14 @@ export function createArkivTools(deps: Deps): McpTool[] {
         if (pagesError) throw dbError(pagesError)
         let pageCount = d.page_count
         if (read.status === 'read') {
-          const { data: again } = await supabase.from('document_attachments').select('page_count').eq('id', documentId).maybeSingle()
+          // After ensureDocumentRead wrote the pages: a failed re-read keeps the count read before, logged.
+          const { data: again, error: againError } = await supabase.from('document_attachments').select('page_count').eq('id', documentId).maybeSingle()
+          if (againError) receiptLog.warn('page count re-read failed after reading the document', { documentId, error: againError.message })
           pageCount = (again as { page_count: number | null } | null)?.page_count ?? pageCount
         }
         if (((pages ?? []) as unknown[]).length === 0) {
           // Said plainly, so an agent never takes an empty answer for an empty document.
+          // read-error-ignored: only names why no text came back; the answer says unreadable either way
           const { data: stamp } = await supabase.from('document_attachments').select('read_error').eq('id', documentId).maybeSingle()
           const reason = (stamp as { read_error: string | null } | null)?.read_error ?? (read.status === 'skipped' ? read.reason : read.status === 'read' ? null : read.status)
           unreadable = !reason || reason === 'already_read' ? 'no_text' : reason

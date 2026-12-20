@@ -72,6 +72,8 @@ export function openBankIdResult(flow: BankIdFlowState): BankIdUser | null {
       name: user.name,
     }
   } catch {
+    // Null means "ask TIC", as the docstring says: nothing is taken from a
+    // result that does not open.
     return null
   }
 }

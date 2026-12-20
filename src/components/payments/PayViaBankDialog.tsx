@@ -21,7 +21,7 @@ import { PaymentAccountPicker } from './PaymentAccountPicker'
 import { BankAppQrDisclosure } from './BankAppQr'
 import type { BankAppQr } from '@/lib/payments/bank-app-qr'
 import { DocumentCheckLine, InvoiceDocumentButton, InvoiceDocumentSheet, PaymentBesideDocument, paymentFromPreviewLine } from './InvoiceDocumentPreview'
-import { earliestExecutionDateIso } from '@/lib/payments/bank-days'
+import { earliestExecutionDateIso, latestExecutionDateIso } from '@/lib/payments/bank-days'
 import {
   approvePaymentOrders,
   lookupCreditorName,
@@ -40,6 +40,7 @@ import {
   roomForNewBankPayments,
 } from './payments-client'
 import { todayIsoStockholm } from '@/lib/dates/iso'
+import { OpenSupplierCreditNotice } from '@/components/supplier-invoices/OpenSupplierCreditNotice'
 
 /**
  * Betala via banken, from the supplier invoice list or one invoice:
@@ -107,6 +108,7 @@ async function lookupRegisteredNames(list: PaymentOrder[]): Promise<Map<string, 
         })
         return [o.id, result] as const
       } catch {
+        // no lookup: the order is shown without a registered name
         return null
       }
     }),
@@ -339,6 +341,7 @@ export default function PayViaBankDialog({ open, onOpenChange, invoiceIds, invoi
                         type="date"
                         aria-label={t('date_label')}
                         min={earliestExecutionDateIso(todayIsoStockholm())}
+                        max={latestExecutionDateIso(todayIsoStockholm())}
                         value={executionDate}
                         onChange={(e) => setExecutionDate(e.target.value)}
                         className="h-8 w-[160px] tabular-nums"
@@ -366,6 +369,10 @@ export default function PayViaBankDialog({ open, onOpenChange, invoiceIds, invoi
                   )}
                 </div>
               </div>
+
+              {preview && lines.length > 0 && (
+                <OpenSupplierCreditNotice credits={preview.open_credits} onLeave={() => close(false)} disabled={busy} />
+              )}
 
               {previewing && !preview ? (
                 <div className="space-y-3">
@@ -573,6 +580,7 @@ export default function PayViaBankDialog({ open, onOpenChange, invoiceIds, invoi
           <BankIdSigningFlow
             orders={orders.map((o) => ({ id: o.id, payee_name: o.payee_name, amount: Number(o.amount), currency: o.currency }))}
             signerKnown={signerKnownFor(availability, accountId)}
+            signerRemembered={availability.signer_remembered}
             ownerMustSign={ownerMustSignFor(availability, accountId)}
             bankName={account?.bank_name ?? null}
             closeButton={closeButton}

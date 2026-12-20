@@ -68,6 +68,7 @@
  */
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import type { CreateSupplierInvoiceSchema } from '@/lib/api/schemas'
+import { insertWithArrivalNumber } from '@/lib/supplier-invoices/arrival-number'
 import { resolveSupplierInvoiceDueDate } from '@/lib/supplier-invoices/due-date'
 import type { z } from 'zod'
 import type { CoreEvent } from '@/lib/events/types'
@@ -84,7 +85,7 @@ import { allocateDocumentVat } from '@/lib/vat/document-vat'
 import { rateForStoredRowVat, reverseChargeDeductionShareOf } from '@/lib/bookkeeping/supplier-invoice-registration-lines'
 import { isValidBalanceAccount, suggestExpenseBalanceAccount } from '@/lib/bookkeeping/accruals/account-suggestions'
 import { netVat } from '@/lib/bookkeeping/gross-split'
-import { roundOre } from '@/lib/money'
+import { multiplyOre, roundOre } from '@/lib/money'
 import { renderChannelContextNotes } from '@/lib/documents/channel-context-notes'
 import { booksInvoicesOnIssue, supplierInvoiceBooksOnRegistration, supplierInvoiceRegistrationDate } from '@/lib/bookkeeping/booking-mode'
 import { foldSellerVatIntoCost, sellerVatAsCostNote, sellerVatIsCost } from '@/lib/bookkeeping/vat-registration'
@@ -190,7 +191,7 @@ async function documentReading(supabase: OperationContext['supabase'], companyId
 }
 
 function convertLineTotal(line: ConvertInboxItemInput['items'][number]): number {
-  return line.amount != null ? roundOre(line.amount) : roundOre((line.quantity ?? 1) * (line.unit_price ?? 0))
+  return line.amount != null ? roundOre(line.amount) : multiplyOre(line.quantity ?? 1, line.unit_price ?? 0)
 }
 
 /** A staged conversion as the service takes it, or why it cannot be. */
@@ -294,7 +295,7 @@ export function stagedConversion(params: Record<string, unknown>): StagedConvers
     const deductionShare = finite(item.reverse_charge_deduction_share)
     return {
       description: String(item.description || `Position ${index + 1}`),
-      ...(roundOre(quantity * unitPrice) === roundOre(lineTotal)
+      ...(multiplyOre(quantity, unitPrice) === roundOre(lineTotal)
         ? { quantity, unit: (item.unit as string | undefined) ?? 'st', unit_price: unitPrice }
         : { amount: lineTotal }),
       account_number: item.account_number as string,
@@ -480,8 +481,11 @@ export async function convertInboxItemToSupplierInvoice(
     .select(`*, ${INBOX_ITEM_DOCUMENT_HOLD}`)
     .eq('id', inboxItemId)
     .eq('company_id', companyId)
-    .single()
-  if (fetchError || !stored) return { ok: false, code: 'INBOX_ITEM_NOT_FOUND' }
+    .maybeSingle()
+  // A failed read is not a missing item; an id that is no uuid (22P02) is.
+  // Nothing is written yet: at approval the proposal stays pending.
+  if (fetchError && fetchError.code !== '22P02') return { ...failed(fetchError), returnToPending: true }
+  if (!stored) return { ok: false, code: 'INBOX_ITEM_NOT_FOUND' }
   // A credited (or reversed) invoice no longer holds the item, nor does the
   // verifikat its document sits on once that books nothing: the underlag can
   // be registered again (released-underlag.ts). Fails closed on a read error.
@@ -519,8 +523,11 @@ export async function convertInboxItemToSupplierInvoice(
     .select('*')
     .eq('id', body.supplier_id)
     .eq('company_id', companyId)
-    .single()
-  if (supplierError || !supplier) return { ok: false, code: 'SUPPLIER_NOT_FOUND' }
+    .maybeSingle()
+  // A failed read is not "no such supplier": told that, an agent creates the supplier a second time.
+  // Nothing is written yet: at approval the proposal stays pending.
+  if (supplierError && supplierError.code !== '22P02') return { ...failed(supplierError), returnToPending: true }
+  if (!supplier) return { ok: false, code: 'SUPPLIER_NOT_FOUND' }
   // No förfallodatum given: the invoice date plus the supplier's terms.
   const dueDate = resolveSupplierInvoiceDueDate(body.due_date, body.invoice_date, supplier.default_payment_terms)
 
@@ -924,20 +931,12 @@ export async function convertInboxItemToSupplierInvoice(
     log.info('inbox invoice states bank details the supplier card lacks', { supplierId: supplier.id, alert: payeeAssessment.alert })
   }
 
-  const { data: arrivalNum, error: arrivalError } = await supabase.rpc('get_next_arrival_number', {
-    p_company_id: companyId,
-  })
-  if (arrivalError) {
-    log.error('inbox convert: arrival number allocation failed', arrivalError as unknown as Error)
-    return { ok: false, code: 'SI_CREATE_FAILED', details: { step: 'arrival_number' } }
-  }
-
-  const { data: invoice, error: invoiceError } = await supabase
+  const inserted = await insertWithArrivalNumber(supabase, companyId, (arrivalNumber) => supabase
     .from('supplier_invoices')
     .insert({
       user_id: userId,
       company_id: companyId,
-      arrival_number: arrivalNum,
+      arrival_number: arrivalNumber,
       ...invoiceRow,
       // What the document itself says to pay to, validated: a payment
       // compares it with the supplier card instead of trusting either.
@@ -947,7 +946,12 @@ export async function convertInboxItemToSupplierInvoice(
       payee_bic: payeeAssessment.stated.payee_bic,
     })
     .select()
-    .single()
+    .single())
+  if (!inserted.drawn) {
+    log.error('inbox convert: arrival number allocation failed', (inserted.error as Error | null) ?? new Error('null arrival_number'))
+    return { ok: false, code: 'SI_CREATE_FAILED', details: { step: 'arrival_number' } }
+  }
+  const { data: invoice, error: invoiceError } = inserted
 
   if (invoiceError || !invoice) {
     // A unique-index hit on (company_id, supplier_id, supplier_invoice_number)
@@ -1036,6 +1040,7 @@ export async function convertInboxItemToSupplierInvoice(
   }
   if (!claimed || (claimed as unknown[]).length === 0) {
     await removeInvoice()
+    // read-error-ignored: only names the invoice that took the item in the refusal; the refusal stands either way
     const { data: holder } = await supabase
       .from('invoice_inbox_items')
       .select('created_supplier_invoice_id')

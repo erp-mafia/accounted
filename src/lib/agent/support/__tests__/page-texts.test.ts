@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest'
 import type { MessageTree, PageTextIndex } from '../page-text-index'
-import { isPageTextIndex } from '../page-text-index'
+import { isPageTextIndex, mergedPageTextRole } from '../page-text-index'
 import {
   examplePath,
   loadMessageTree,
@@ -168,22 +168,39 @@ const parts = [{ name: 'page', texts: [{ text: 'x'.repeat(40) }, { text: 'y'.rep
   })
 })
 
+describe('a fact that is only shown', () => {
+  it('is marked as one, so the assistant does not offer it as a field', () => {
+    expect(withRole({ text: 'Nummer', role: 'i' })).toBe('Nummer (uppgift)')
+  })
+
+  it('gives way to a role the user can act on, in either order', () => {
+    expect(mergedPageTextRole('i', 'f')).toBe('f')
+    expect(mergedPageTextRole('f', 'i')).toBe('f')
+    expect(mergedPageTextRole('i', undefined)).toBe('i')
+    expect(mergedPageTextRole(undefined, 'i')).toBe('i')
+    expect(mergedPageTextRole('b', 'h')).toBe('b')
+  })
+})
+
 describe('the credit page', () => {
-  // Its table has columns (Antal, à-pris) and no fields. Without this sentence
-  // the assistant told users to change the rows to credit part of an invoice,
-  // on a page that credits all of it. Change it when the rows can be edited.
+  // The assistant answers "how do I credit part of an invoice" from this text.
+  // Each row's Antal is a field there, except on an invoice that can only be
+  // credited in full, where the page says why under the rows: the text says
+  // both, so the assistant never sends someone to a field that is not there.
   it.each([
-    ['sv', 'Hela fakturan krediteras, och raderna går inte att ändra här.'],
-    ['en', 'The whole invoice is credited, and the rows cannot be changed here.'],
-  ] as const)('says in %s that the whole invoice is credited', async (locale, sentence) => {
+    ['sv', 'Sänk antalet på en rad för att kreditera bara en del av fakturan', 'Vissa fakturor går bara att kreditera i sin helhet, och då står det varför under raderna.'],
+    ['en', 'Lower the quantity on a row to credit only part of the invoice', 'Some invoices can only be credited in full, and the reason is shown under the rows.'],
+  ] as const)('says in %s how to credit part of the invoice, and that some can only be credited in full', async (locale, how, exception) => {
     const messages = await loadMessageTree(locale)
-    expect((messages.invoice_credit as MessageTree).warning_description).toContain(sentence)
+    const help = (messages.invoice_credit as MessageTree).warning_description
+    expect(help).toContain(how)
+    expect(help).toContain(exception)
   })
 })
 
 describe('stripRoleMarks', () => {
   it('takes out every mark withRole writes, and leaves the text', () => {
-    for (const role of ['b', 't', 'h', 'f', 'p', 'c', 'm', 'o', 'l', 'd', 's'] as const) {
+    for (const role of ['b', 't', 'h', 'f', 'p', 'c', 'm', 'o', 'l', 'd', 's', 'i'] as const) {
       expect(stripRoleMarks(`Öppna ${withRole({ text: 'Alla', role })}.`)).toBe('Öppna Alla.')
     }
   })

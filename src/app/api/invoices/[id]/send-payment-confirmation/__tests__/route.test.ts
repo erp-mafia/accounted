@@ -153,7 +153,7 @@ describe('POST /api/invoices/[id]/send-payment-confirmation', () => {
   })
 
   it('returns 404 when the invoice does not exist', async () => {
-    enqueue({ data: null, error: { message: 'Not found' } })
+    enqueue({ data: null, error: null })
 
     const { status, body } = await parseJsonResponse(await post('missing'))
 
@@ -187,7 +187,7 @@ describe('POST /api/invoices/[id]/send-payment-confirmation', () => {
 
   it('returns 404 when company settings are missing', async () => {
     enqueue({ data: paidInvoice, error: null })
-    enqueue({ data: null, error: { message: 'missing' } })
+    enqueue({ data: null, error: null })
 
     const { status, body } = await parseJsonResponse(await post())
 
@@ -308,27 +308,33 @@ describe('POST /api/invoices/[id]/send-payment-confirmation', () => {
     )
   })
 
-  it('returns 502 when the provider refuses the email', async () => {
+  it.each([
+    ['without an outcome flag', { success: false, error: 'provider down' }],
+    ['with outcomeUnknown true', { success: false, error: 'lost reply', outcomeUnknown: true }],
+  ])('answers 502 UNCONFIRMED, not a failure, when the send may have gone out (%s)', async (_label, result) => {
     enqueue({ data: paidInvoice, error: null })
     enqueue({ data: company, error: null })
-    mockSendEmail.mockResolvedValue({ success: false, error: 'provider down' })
+    mockSendEmail.mockResolvedValue(result)
 
-    const { status, body } = await parseJsonResponse(await post())
+    const { status, body } = await parseJsonResponse<{ error: { code: string } }>(await post())
 
     expect(status).toBe(502)
-    expect(body.error.code).toBe('INVOICE_SEND_PROVIDER_FAILED')
+    // "Could not be sent" would invite a second mail to a customer who may
+    // already have the first.
+    expect(body.error.code).toBe('INVOICE_PAYMENT_CONFIRMATION_UNCONFIRMED')
     // Unknown whether it went out: the place stays used.
     expect(releaseFreeEmails).not.toHaveBeenCalled()
   })
 
-  it('gives the place back when the provider refused the email', async () => {
+  it('answers 502 INVOICE_SEND_PROVIDER_FAILED and gives the place back when the provider refused the email', async () => {
     enqueue({ data: paidInvoice, error: null })
     enqueue({ data: company, error: null })
     mockSendEmail.mockResolvedValue({ success: false, error: 'rejected', outcomeUnknown: false })
 
-    const { status } = await parseJsonResponse(await post())
+    const { status, body } = await parseJsonResponse<{ error: { code: string } }>(await post())
 
     expect(status).toBe(502)
+    expect(body.error.code).toBe('INVOICE_SEND_PROVIDER_FAILED')
     expect(releaseFreeEmails).toHaveBeenCalledWith({ companyId: 'company-1', period: '2026-12', count: 1 })
   })
 

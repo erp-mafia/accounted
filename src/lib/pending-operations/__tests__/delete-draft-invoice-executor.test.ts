@@ -167,7 +167,7 @@ describe('commitPendingOperation: delete_draft_invoice', () => {
   it('auto-rejects (404) when the invoice no longer exists', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: { id: 'op-delete-1' } }) // claim
-    enqueue({ data: null, error: { message: 'not found' } }) // fetch fails
+    enqueue({ data: null, error: null }) // no such invoice
     enqueue({ data: null }) // pending_operations rejected status update
 
     const result = await commitPendingOperation(

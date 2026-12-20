@@ -144,8 +144,7 @@ function invoiceRefForWire(ref: string | null | undefined): string | null {
 async function lookupParty(ctx: OperationContext): Promise<{ orgNumber: string; signerPersonalNumber: string | null } | null> {
   const orgNumber = await companyOrgNumber(ctx.supabase, ctx.companyId)
   if (!orgNumber) return null
-  // Never thrown: a person with no BankID login still gets the lookup.
-  const signer = await signerPersonalNumberOnFile(ctx.userId).catch(() => null)
+  const signer = await signerPersonalNumberOnFile(ctx.userId, ctx.companyId).catch(() => null) // never thrown: a person with no BankID login still gets the lookup
   return {
     orgNumber,
     signerPersonalNumber: signer ? digits(signer) : null,

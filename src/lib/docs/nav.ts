@@ -5,15 +5,16 @@
  * API reference, Concepts, Errors, Changelog) with nested links. Used by
  * the DocsLayout sidebar AND by the landing page resource grid AND by the
  * /llms-full.txt aggregator so additions land in every surface from one
- * edit.
+ * edit. docs.accounted.se reads it from /docs/source/index.json
+ * (lib/docs/source.ts).
  *
  * The reference pages are not listed here by hand: one sidebar section per
- * group in RESOURCE_NAV_GROUPS, holding every page of RESOURCES
+ * group in RESOURCE_NAV_GROUPS, holding every page of LISTED_RESOURCES
  * (content/reference-resources.ts), so a new reference page cannot be left
  * out of the sidebar.
  */
 
-import { RESOURCES, RESOURCE_NAV_GROUPS } from './content/reference-resources'
+import { LISTED_RESOURCES, RESOURCE_NAV_GROUPS } from './content/reference-resources'
 
 export interface DocsNavLink {
   label: string
@@ -30,7 +31,7 @@ export interface DocsNavSection {
 /** One sidebar section per reference group, its pages in alphabetical order. */
 const REFERENCE_NAV_SECTIONS: DocsNavSection[] = RESOURCE_NAV_GROUPS.map((group) => ({
   label: group,
-  links: RESOURCES.filter((r) => r.group === group)
+  links: LISTED_RESOURCES.filter((r) => r.group === group)
     .map((r) => ({ label: r.label, href: `/docs/api/reference/${r.slug}`, summary: r.description }))
     .sort((a, b) => a.label.localeCompare(b.label)),
 }))
@@ -42,8 +43,8 @@ const REFERENCE_NAV_SECTIONS: DocsNavSection[] = RESOURCE_NAV_GROUPS.map((group)
 const FEATURED_REFERENCE_SLUGS = ['companies', 'customers', 'invoices', 'suppliers', 'supplier-invoices', 'transactions', 'journal-entries', 'reports']
 
 export const FEATURED_REFERENCE_LINKS: DocsNavLink[] = FEATURED_REFERENCE_SLUGS.map((slug) => {
-  const resource = RESOURCES.find((r) => r.slug === slug)
-  if (!resource) throw new Error(`featured reference page ${slug} is not in RESOURCES`)
+  const resource = LISTED_RESOURCES.find((r) => r.slug === slug)
+  if (!resource) throw new Error(`featured reference page ${slug} is not in LISTED_RESOURCES`)
   return { label: resource.label, href: `/docs/api/reference/${resource.slug}`, summary: resource.description }
 })
 

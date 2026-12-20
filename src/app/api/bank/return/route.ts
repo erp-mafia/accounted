@@ -18,6 +18,8 @@ export async function GET(request: Request): Promise<NextResponse> {
   try {
     target = new URL(incoming.searchParams.get(RETURN_BOUNCE_TARGET_PARAM) ?? '')
   } catch {
+    // No target, or not a URL: nothing to check, so the hop lands on the
+    // canonical start page and never on an unchecked address.
     return NextResponse.redirect(fallback, 303)
   }
   const trusted = await resolveTrustedAppOrigin(target.host, { onLookupFailure: 'canonical' })

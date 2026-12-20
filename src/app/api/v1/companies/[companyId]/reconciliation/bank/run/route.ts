@@ -14,18 +14,20 @@ import { ok } from '@/lib/api/v1/response'
 import { dryRunPreview } from '@/lib/api/v1/dry-run'
 import { registerEndpoint, dataEnvelope } from '@/lib/api/v1/registry'
 import { withApiV1 } from '@/lib/api/v1/with-api-v1'
-import { v1ErrorResponse, v1ErrorResponseFromCode, v1ValidationError } from '@/lib/api/v1/errors'
+import { v1ErrorResponse, v1ValidationError } from '@/lib/api/v1/errors'
 import { runReconciliation } from '@/lib/reconciliation/bank-reconciliation'
 import { DEFAULT_SETTLEMENT_ACCOUNT } from '@/lib/reconciliation/cash-account-scope'
+import { readSettlementCashAccount } from '@/lib/api/v1/settlement-cash-account'
+import { accountNumberSchema, isoDateSchema } from '@/lib/invariants/zod'
 
 const RunRequest = z
   .object({
-    date_from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
-    date_to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+    date_from: isoDateSchema.optional(),
+    date_to: isoDateSchema.optional(),
     // Settlement account (BAS code) to reconcile against, e.g. '1930' (SEK) or
     // '1932' (EUR). Defaults to '1930'. Required for multi-account companies to
     // reconcile anything other than their primary SEK account.
-    account_number: z.string().regex(/^\d{4}$/).optional(),
+    account_number: accountNumberSchema.optional(),
     // Server-side confidence floor for a non-dry run (0..1), mirroring the
     // gnubok_auto_match_period MCP tool's parameter (default 0.9 there).
     // Matches below it are returned but NOT applied (counted in
@@ -128,20 +130,9 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string }> }>(
     // back to currency-only scoping, matching the status endpoint and the
     // pre-feature behaviour. A non-default unknown account is rejected.
     const accountNumber = body.account_number ?? DEFAULT_SETTLEMENT_ACCOUNT
-    const { data: cashAccount } = await ctx.supabase
-      .from('cash_accounts')
-      .select('id, currency, is_primary')
-      .eq('company_id', ctx.companyId!)
-      .eq('ledger_account', accountNumber)
-      .maybeSingle()
-    if (!cashAccount && accountNumber !== DEFAULT_SETTLEMENT_ACCOUNT) {
-      return v1ErrorResponseFromCode('VALIDATION_ERROR', ctx.log, {
-        requestId: ctx.requestId,
-        details: {
-          issues: [{ field: 'account_number', message: 'Okänt kassakonto för det här företaget' }],
-        },
-      })
-    }
+    const settlement = await readSettlementCashAccount(ctx, accountNumber)
+    if (!settlement.ok) return settlement.response
+    const { cashAccount } = settlement
 
     let result
     try {

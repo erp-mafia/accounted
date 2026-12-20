@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { withRouteContext } from '@/lib/api/with-route-context'
 import { errorResponse, errorResponseFromCode } from '@/lib/errors/get-structured-error'
+import { dbError } from '@/lib/errors/db-error'
 import { validateBody } from '@/lib/api/validate'
 import { getNarrative } from '@/lib/bokslut/arsredovisning/narrative-service'
 import { NarrativeUpdateSchema } from '@/lib/bokslut/arsredovisning/workflow-schemas'
@@ -16,12 +17,13 @@ export const GET = withRouteContext(
       // Mirror the POST handler's period-ownership pre-check so a valid
       // JWT for company A can't probe / enumerate company B's period IDs
       // through this endpoint.
-      const { data: period } = await supabase
+      const { data: period, error: periodError } = await supabase
         .from('fiscal_periods')
         .select('id')
         .eq('id', id)
         .eq('company_id', companyId)
         .maybeSingle()
+      if (periodError) throw dbError(periodError, 'Fiscal period')
       if (!period) {
         return errorResponseFromCode('PERIOD_NOT_FOUND', log, { requestId })
       }

@@ -354,6 +354,7 @@ exports[`ingestTransactions suggestion passes (characterisation) > an Open Payme
     "companies: eq id "company-ch"",
     "companies: eq id "company-ch"",
     "companies: eq id "company-ch"",
+    "payment_match_log: eq company_id "company-ch"; eq action "suggestion_cleared"; in transaction_id ["st:op-reread-supplier"]",
   ],
   "result": {
     "auto_categorized": 3,

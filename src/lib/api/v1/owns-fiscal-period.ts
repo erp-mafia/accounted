@@ -22,6 +22,7 @@
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { dbError } from '@/lib/errors/db-error'
 
 /**
  * Returns true when (fiscal_period_id, company_id) is a real pairing in the
@@ -37,11 +38,14 @@ export async function ownsFiscalPeriod(
   companyId: string,
   fiscalPeriodId: string,
 ): Promise<boolean> {
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from('fiscal_periods')
     .select('id')
     .eq('id', fiscalPeriodId)
     .eq('company_id', companyId)
     .maybeSingle()
+  // Unread is not "not this company's": the caller would answer a period
+  // that exists as not found, and a retry would never be tried.
+  if (error) throw dbError(error, 'fiscal period ownership read failed')
   return !!data
 }

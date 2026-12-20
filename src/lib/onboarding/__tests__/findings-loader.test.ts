@@ -4,6 +4,8 @@ import { loadBooksFindings } from '../findings'
 import type { SupabaseClient } from '@supabase/supabase-js'
 
 vi.mock('@/lib/onboarding/ai-clients.server', () => ({ loadAiConnection: vi.fn().mockResolvedValue({ connected: false, clients: [] }) }))
+const hasOwnEntry = vi.hoisted(() => vi.fn(async () => false))
+vi.mock('@/lib/bookkeeping/own-entries', () => ({ hasOwnEntry }))
 const { supabase, enqueue, reset } = createQueuedMockSupabase()
 const client = supabase as unknown as SupabaseClient
 
@@ -120,6 +122,16 @@ describe('findings figures', () => {
     })
     const findings = await loadBooksFindings(client, 'company-1', '2026-09-14', 'user-1')
     expect(findings.books.revenueAccountsNeedingVatCode).toEqual(['3040'])
+  })
+
+  it('says whether anything is booked here, apart from how many verifikat the books hold', async () => {
+    enqueueReads({ entries: 240 })
+    expect((await loadBooksFindings(client, 'company-1', '2026-09-14', 'user-1')).books).toMatchObject({ entries: 240, bookedHere: false })
+    expect(hasOwnEntry).toHaveBeenCalledWith(client, 'company-1')
+
+    hasOwnEntry.mockResolvedValueOnce(true)
+    enqueueReads({ entries: 241 })
+    expect((await loadBooksFindings(client, 'company-1', '2026-09-14', 'user-1')).books.bookedHere).toBe(true)
   })
 
   it('excludes inactive tax connections', async () => {

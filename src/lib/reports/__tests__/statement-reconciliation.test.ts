@@ -20,7 +20,7 @@ vi.mock('@/lib/bokslut/tax-provision/tax-adjustment-service', () => ({
 import { generateTrialBalance } from '@/lib/reports/trial-balance'
 import { loadTaxAdjustmentSnapshot } from '@/lib/bokslut/tax-provision/tax-adjustment-service'
 import { reconcileStatements } from '../statement-reconciliation'
-import { CLOSED_ROWS, EXPECTED, rowsForMode, tbRow } from './closed-year-fixture'
+import { CLOSED_ROWS, EXPECTED, rowsForMode, tbRow, verifikat } from './closed-year-fixture'
 
 const COMPANY_ID = 'company-1'
 const PERIOD_ID = 'period-1'
@@ -28,7 +28,8 @@ const PERIOD_ID = 'period-1'
 /** The texts with ordinary spaces where an amount has no-break ones. */
 const plain = (texts: string[]) => texts.map((text) => text.replace(/\u00a0/g, ' '))
 
-function makeSupabase(isClosed = true, entityType = 'aktiebolag') {
+/** `moved`: what the resultatavslut put on 2099, from 8999. */
+function makeSupabase(isClosed = true, entityType = 'aktiebolag', moved: number = EXPECTED.netResult) {
   const period = {
     id: PERIOD_ID,
     name: 'Räkenskapsår 2025',
@@ -40,7 +41,7 @@ function makeSupabase(isClosed = true, entityType = 'aktiebolag') {
   }
   function chain(result: unknown): Record<string, unknown> {
     const c: Record<string, unknown> = {}
-    for (const m of ['select', 'eq', 'in', 'gte', 'lte', 'lt', 'neq', 'or', 'order', 'limit', 'contains']) {
+    for (const m of ['select', 'eq', 'in', 'gte', 'lte', 'lt', 'neq', 'or', 'order', 'limit', 'contains', 'not']) {
       c[m] = () => c
     }
     c.single = async () => result
@@ -71,6 +72,7 @@ function makeSupabase(isClosed = true, entityType = 'aktiebolag') {
       }
       return chain({ data: [], error: null })
     },
+    rpc: async () => ({ data: [verifikat({ '8999': moved, '2099': -moved })], error: null }),
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
   } as any
 }
@@ -128,6 +130,33 @@ describe('reconcileStatements', () => {
     ])
   })
 
+  it("does not flag a 2099 that still holds last year's result, and says so, as the INK2 page does", async () => {
+    // 300 000 kr from last year on 2099 and in the bank, beside this year's 442 000 kr.
+    const withLastYear = (rows: ReturnType<typeof rowsForMode>) =>
+      rows.map((row) => {
+        if (row.account_number === '2099') return tbRow('2099', row.account_name, row.closing_debit - row.closing_credit - 300_000)
+        return row.account_number === '1930' ? tbRow('1930', row.account_name, row.closing_debit + 300_000) : row
+      })
+    vi.mocked(generateTrialBalance).mockImplementation(async (_s, _c, _p, opts) => ({
+      rows: withLastYear(rowsForMode(opts.closingEntry)),
+      totalDebit: 0,
+      totalCredit: 0,
+      isBalanced: true,
+    }))
+
+    const result = await reconcileStatements(makeSupabase(), COMPANY_ID, PERIOD_ID)
+
+    expect(result.disagreements).toEqual([])
+    expect(result.isReconciled).toBe(true)
+    expect(result.figures.slice(0, 2)).toMatchObject([
+      { surface: 'Bokfört resultat (konto 2099)', aretsResultat: 742_000 },
+      { surface: 'INK2R (3.26/3.27)', aretsResultat: 442_000 },
+    ])
+    expect(plain([result.figures[0].note ?? ''])).toEqual([
+      'Konto 2099 står på 742 000,00 kr, men årets resultat är 442 000,00 kr. Bokslutet har fört hela resultatet till eget kapital, så det hindrar inte deklarationen. Skillnaden kan vara förra årets resultat som står kvar på kontot, eller en omföring inom eget kapital.',
+    ])
+  })
+
   it.each([
     ['reconciles books that tie to the öre, whose form is 5 kr from 2099', 0, []],
     ['flags a 2099 that is 4,50 kr from the result, and the same as the form in whole kronor', 4.5, [
@@ -139,7 +168,8 @@ describe('reconcileStatements', () => {
     const rows = (balances: Record<string, number>) =>
       Object.entries(balances).map(([account, balance]) => tbRow(account, `Konto ${account}`, balance))
     const preClosing = rows({ '1930': 416_995.5, '2081': -25_000, '2440': -75_000, '3001': -700_000, ...costs })
-    const closed = rows({ '1930': 416_995.5, '2081': -25_000, '2091': difference, '2099': -(316_995.5 + difference), '2440': -75_000 })
+    const moved = 316_995.5 + difference
+    const closed = rows({ '1930': 416_995.5 + difference, '2081': -25_000, '2099': -moved, '2440': -75_000 })
     vi.mocked(generateTrialBalance).mockImplementation(async (_s, _c, _p, opts) => ({
       rows: opts.closingEntry === 'include' ? closed : preClosing,
       totalDebit: 0,
@@ -147,7 +177,7 @@ describe('reconcileStatements', () => {
       isBalanced: true,
     }))
 
-    const result = await reconcileStatements(makeSupabase(), COMPANY_ID, PERIOD_ID)
+    const result = await reconcileStatements(makeSupabase(true, 'aktiebolag', moved), COMPANY_ID, PERIOD_ID)
 
     const statutory = result.figures.find((f) => f.family === 'statutory')
     expect(statutory?.aretsResultat).toBe(317_000)
@@ -209,7 +239,7 @@ describe('reconcileStatements: ekonomisk förening', () => {
       from: (table: string) => {
         function chain(result: unknown): Record<string, unknown> {
           const c: Record<string, unknown> = {}
-          for (const m of ['select', 'eq', 'in', 'gte', 'lte', 'lt', 'neq', 'or', 'order', 'limit', 'contains']) {
+          for (const m of ['select', 'eq', 'in', 'gte', 'lte', 'lt', 'neq', 'or', 'order', 'limit', 'contains', 'not']) {
             c[m] = () => c
           }
           c.single = async () => result
@@ -303,7 +333,8 @@ describe('reconcileStatements: enskild firma, which closes into 2010 with the re
   it('flags an account the NE-bilaga has no ruta for', async () => {
     stubBooks({ '1930': 150_000, '3001': -300_000, '5010': 190_000, '8470': 10_000 }, 100_000)
 
-    const result = await reconcileStatements(makeSupabase(true, 'enskild_firma'), COMPANY_ID, PERIOD_ID)
+    // Fritt eget kapital is INK2R's row: what it got does not speak for the NE-bilaga.
+    const result = await reconcileStatements(makeSupabase(true, 'enskild_firma', 110_000), COMPANY_ID, PERIOD_ID)
 
     expect(plain(result.disagreements)).toEqual([
       'NE-bilaga (R11) bygger på ett resultat på 110 000,00 kr, men bokslutet förde 100 000,00 kr till konto 2010. Deklarationen stämmer inte med bokslutet.',
@@ -352,7 +383,7 @@ describe('reconcileStatements: entity-type resolution must not fail silently', (
     // bug the surrounding refactor exists to close, one level down.
     const chain = (result: unknown): Record<string, unknown> => {
       const c: Record<string, unknown> = {}
-      for (const m of ['select', 'eq', 'in', 'gte', 'lte', 'lt', 'neq', 'or', 'order', 'limit', 'contains']) {
+      for (const m of ['select', 'eq', 'in', 'gte', 'lte', 'lt', 'neq', 'or', 'order', 'limit', 'contains', 'not']) {
         c[m] = () => c
       }
       c.single = async () => result
@@ -379,7 +410,7 @@ describe('reconcileStatements: entity-type resolution must not fail silently', (
     // so that specific failure must fall through to companies, not throw.
     const chain = (result: unknown): Record<string, unknown> => {
       const c: Record<string, unknown> = {}
-      for (const m of ['select', 'eq', 'in', 'gte', 'lte', 'lt', 'neq', 'or', 'order', 'limit', 'contains']) {
+      for (const m of ['select', 'eq', 'in', 'gte', 'lte', 'lt', 'neq', 'or', 'order', 'limit', 'contains', 'not']) {
         c[m] = () => c
       }
       c.single = async () => result

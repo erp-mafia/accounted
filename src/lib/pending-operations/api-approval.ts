@@ -161,7 +161,15 @@ export async function approvePendingOperationAsApiKey(
 
   // The row as the commit left it: released to pending (re-approvable),
   // rejected, failed_partial, or still claimed by another approval.
-  const current = (await loadOperation(supabase, companyId, operationId).catch(() => null)) ?? operation
+  const current =
+    (await loadOperation(supabase, companyId, operationId).catch((err: unknown) => {
+      // The commit has answered; only the row's echo is stale, so it is logged, never a new failure.
+      log.warn('operation could not be re-read after its commit', {
+        operationId,
+        error: err instanceof Error ? err.message : String(err),
+      })
+      return null
+    })) ?? operation
   // Lost the pending -> committing claim: another approval of this operation
   // is running or has finished. Nothing ran here.
   if (result.http_status === 409 && result.operation_status === undefined) {

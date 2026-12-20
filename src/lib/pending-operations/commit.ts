@@ -101,9 +101,12 @@ import {
 } from '@/lib/bookkeeping/ledger-business-events'
 import { bankLineStornoBusinessEvent, ownRowsStornoBusinessEvent } from '@/lib/bookkeeping/bank-line-business-events'
 import {
+  accountsOpeningBalanceLeavesOut,
   existingOpeningBalanceMessage,
   findExistingOpeningBalance,
+  leavesAccountsOutMessage,
   OPENING_BALANCE_EXISTS_CODE,
+  OPENING_BALANCE_LEAVES_ACCOUNTS_OUT_CODE,
   type ExistingOpeningBalance,
 } from '@/lib/import/opening-balance/existing'
 import { linkOpeningBalance, OpeningBalanceExistsError } from '@/lib/import/opening-balance/existing'
@@ -181,7 +184,7 @@ import { registerRefusalMessageSv } from '@/lib/salary/register-locks'
 import { recordVoucherWarningsAcknowledged, runVoucherWarningsGuard } from '@/lib/bookkeeping/voucher-warnings-guard'
 import { foreignSellerVoucherWarnings } from '@/lib/vat/voucher-foreign-seller-warning'
 import { linkOpenBankRowsToCorrectedVoucher, linkOpenBankRowsToVoucher } from '@/lib/reconciliation/voucher-bank-link'
-import { classifyError, isPeriodLockRefusal } from '@/lib/errors/get-structured-error'
+import { classifyError, isPeriodLockRefusal, isTransientFailure } from '@/lib/errors/get-structured-error'
 import { requiresWebApproval, webOnlyRefusalCode } from '@/lib/pending-operations/risk-tiers'
 import { bookingReviewLimitCovers } from '@/lib/booking-review/operation-gate'
 import { stagedBookingReview } from '@/lib/pending-operations/staged-booking-review'
@@ -454,13 +457,14 @@ export interface CommitOptions {
    */
   duplicateReview?: { expectedJournalEntryId?: string }
   /**
-   * The approval runs on the person's own session client (the app's single
-   * and bulk approval doors), so the session's active company decides where
-   * it may write, and a switch in another tab moves it mid-run. A batch
-   * executor (bulk_send_invoices) stops at an item that failed because the
-   * session no longer writes in this company (failedForCompanyContext),
-   * instead of failing every item left with the wrong reason. Unset for a
-   * key, an agent or a grant, which have no active company to switch.
+   * For a door that commits on the person's own session client, whose
+   * active company decides where it may write, so that a switch in another
+   * tab moves it mid-run. A batch executor (bulk_send_invoices) then stops at
+   * an item that failed because the session no longer writes in this company
+   * (failedForCompanyContext), instead of failing every item left with the
+   * wrong reason. No door sets it today: the app's approval doors commit
+   * pinned to their company (approval-client.ts), and a key, an agent or a
+   * grant has no active company to switch.
    */
   stopAtCompanySwitch?: boolean
 }
@@ -496,6 +500,21 @@ async function loadBookingContext(
 /** A read that failed while an invoice was built, before anything was written: the proposal stays pending. */
 function invoiceBuildReadFailure(error: unknown, companyId: string): ExecutorResult {
   log.error('invoice build read failed; the proposal stays pending', toError(error), { companyId })
+  return {
+    error: getErrorEntry('TRANSIENT_ERROR')?.message_sv ?? 'Tillfälligt fel: försök igen om en stund.',
+    errorCode: 'TRANSIENT_ERROR',
+    status: 503,
+    returnToPending: true,
+  }
+}
+
+/**
+ * A read before any write failed: it says nothing about whether the row is
+ * there, so it is not answered as "not found" (a 404 rejects the proposal and
+ * tells the agent the row is gone). The proposal stays pending.
+ */
+function readFailureKeepsPending(error: unknown, companyId: string, read: string): ExecutorResult {
+  log.error('executor read failed before any write; the proposal stays pending', toError(error), { companyId, read })
   return {
     error: getErrorEntry('TRANSIENT_ERROR')?.message_sv ?? 'Tillfälligt fel: försök igen om en stund.',
     errorCode: 'TRANSIENT_ERROR',
@@ -605,9 +624,15 @@ function customerMissingResult(): ExecutorResult {
  * is rethrown so the dispatcher's catch handles it.
  */
 function registeredOperationFailure(outcome: Extract<OperationOutcome<unknown>, { ok: false }>): ExecutorResult {
-  if (outcome.error) throw outcome.error
-  const entry = getErrorEntry(outcome.code)
   const partial = outcome.partialPostedIds && Object.keys(outcome.partialPostedIds).length > 0
+  if (outcome.error) {
+    // A read that failed before any write (returnToPending) keeps the
+    // proposal pending: thrown, the dispatcher would reject it. Its cause is
+    // logged instead.
+    if (!outcome.returnToPending || partial) throw outcome.error
+    log.error('operation read failed before any write; the proposal stays pending', toError(outcome.error), { code: outcome.code })
+  }
+  const entry = getErrorEntry(outcome.code)
   return {
     // Never an empty string: an empty error reads as success downstream.
     // Swedish first, like every other executor: the approver reads it.
@@ -982,6 +1007,9 @@ async function commitCategorizeTransaction(
     const attachParams = {
       transaction_id: txId,
       document_id: params.document_id,
+      // Staged with copy: a document another row or verifikat holds by now
+      // stays there, and this row is booked on a copy of it.
+      ...(params.copy != null ? { copy: params.copy } : {}),
       ...(params.mismatch_reason != null ? { mismatch_reason: params.mismatch_reason } : {}),
     }
     const attachInput = transactionsAttachDocument.input.safeParse(attachParams)
@@ -1021,6 +1049,7 @@ async function commitCategorizeTransaction(
       document_id: pin.data?.document_id ?? attachInput.data.document_id,
       previous_document_id: pin.data?.previous_document_id ?? null,
       moved_from_transaction_ids: pin.data?.moved_from_transaction_ids ?? [],
+      ...(pin.data?.copy_of_document_id ? { copy_of_document_id: pin.data.copy_of_document_id } : {}),
     }
   }
 
@@ -1222,7 +1251,15 @@ async function commitIgnoreTransaction(
       if (!result) return { error: 'Skattekontot finns inte för företaget.', status: 404 }
       return { data: { skattekonto_transaction_id: result.external_id, is_ignored: result.is_ignored } }
     } catch (err) {
-      if (!(err instanceof SkattekontoLinkError)) throw err
+      if (!(err instanceof SkattekontoLinkError)) {
+        // A failed read of the row changed nothing: the proposal stays
+        // pending instead of being used up. (A failed update is
+        // SkattekontoLinkError LINK_RACE, rethrown below.)
+        if (isTransientFailure(err, err instanceof Error ? err.message : String(err))) {
+          return readFailureKeepsPending(err, companyId, 'skattekonto_transactions')
+        }
+        throw err
+      }
       if (err.code === 'TRANSACTION_NOT_FOUND') {
         return { error: err.message, errorCode: 'NOT_FOUND', status: 404 }
       }
@@ -1605,6 +1642,7 @@ async function commitCreateInvoiceFromSalesOrder(
 
   // Same event the direct create_invoice executor emits, so extension
   // handlers (webhooks, digests) see order-born drafts too.
+  // read-error-ignored: only enriches the event payload; unread, the event carries the draft row the service returned
   const { data: completeInvoice } = await supabase
     .from('invoices')
     .select('*, customer:customers(*), items:invoice_items(*)')
@@ -2202,9 +2240,10 @@ async function commitCreateInvoice(
 ): Promise<ExecutorResult> {
   const customerId = typeof params.customer_id === 'string' ? params.customer_id : ''
   const { data: customer, error: customerError } = await supabase
-    .from('customers').select('*').eq('id', customerId).eq('company_id', companyId).single()
+    .from('customers').select('*').eq('id', customerId).eq('company_id', companyId).maybeSingle()
 
-  if (customerError || !customer) {
+  if (customerError && customerError.code !== '22P02') return readFailureKeepsPending(customerError, companyId, 'customers')
+  if (!customer) {
     return { error: 'Customer not found: they may have been deleted.', status: 404 }
   }
 
@@ -2319,6 +2358,7 @@ async function commitCreateInvoice(
   // invoice.created is for real invoices only: a quote is an offer, not a
   // claim, and has no downstream consumer obligation (v1 route parity).
   if (!isQuote) {
+    // read-error-ignored: feeds only the post-commit invoice.created notice; the draft is written and the answer does not depend on it
     const { data: completeInvoice } = await supabase
       .from('invoices')
       .select('*, customer:customers(*), items:invoice_items(*)')
@@ -2483,7 +2523,7 @@ async function commitUpdateInvoice(
     .eq('company_id', companyId)
     .maybeSingle()
 
-  if (fetchError) return { error: fetchError.message, status: 500 }
+  if (fetchError && fetchError.code !== '22P02') return readFailureKeepsPending(fetchError, companyId, 'invoices')
   if (!existing) return { error: 'Invoice not found: it may have been deleted.', status: 404 }
 
   if (!isEditableInvoiceDraft(existing)) {
@@ -2500,9 +2540,10 @@ async function commitUpdateInvoice(
     .select('*')
     .eq('id', existing.customer_id)
     .eq('company_id', companyId)
-    .single()
+    .maybeSingle()
 
-  if (customerError || !customer) {
+  if (customerError && customerError.code !== '22P02') return readFailureKeepsPending(customerError, companyId, 'customers')
+  if (!customer) {
     return { error: 'Customer not found: they may have been deleted.', status: 404 }
   }
 
@@ -2676,9 +2717,10 @@ async function commitMarkInvoicePaid(
     .select('*, customer:customers(*), items:invoice_items(*)')
     .eq('id', invoiceId)
     .eq('company_id', companyId)
-    .single()
+    .maybeSingle()
 
-  if (invoiceError || !invoice) return { error: 'Invoice not found', status: 404 }
+  if (invoiceError && invoiceError.code !== '22P02') return readFailureKeepsPending(invoiceError, companyId, 'invoices')
+  if (!invoice) return { error: 'Invoice not found', status: 404 }
   // A kreditfaktura: the refund paid back to the customer (Dr 1510 / Cr bank).
   if (invoice.credited_invoice_id) {
     return commitCreditNoteRefund(supabase, userId, companyId, invoice as Invoice, paymentDate, params.allow_duplicate === true, paymentAccount)
@@ -3041,8 +3083,9 @@ async function commitSendCreditNote(
   const original = await readCreditNoteEmailOriginal(supabase, companyId, creditNote)
   let company: CompanySettings | null = null
   if (original) {
-    const { data, error } = await supabase.from('company_settings').select('*').eq('company_id', companyId).single()
-    if (error || !data) return { error: 'Company settings missing', status: 500 }
+    const { data, error } = await supabase.from('company_settings').select('*').eq('company_id', companyId).maybeSingle()
+    if (error) return readFailureKeepsPending(error, companyId, 'company_settings')
+    if (!data) return { error: 'Company settings missing', status: 500 }
     company = data as CompanySettings
   }
   const refused = creditNoteEmailRefusal(creditNote, original, company?.accounting_method)
@@ -3191,9 +3234,10 @@ async function commitSendInvoice(
     .select('*, customer:customers(*), items:invoice_items(*)')
     .eq('id', invoiceId)
     .eq('company_id', companyId)
-    .single()
+    .maybeSingle()
 
-  if (invoiceError || !invoice) return { error: 'Invoice not found', status: 404 }
+  if (invoiceError && invoiceError.code !== '22P02') return readFailureKeepsPending(invoiceError, companyId, 'invoices')
+  if (!invoice) return { error: 'Invoice not found', status: 404 }
   // Priced at dispatch for a key's ceiling: the invoice goes out at that SEK
   // amount or less. One edited since, or whose amount in kronor is no longer
   // known, is not sent; it stays a draft for a person (403: nothing written).
@@ -3227,9 +3271,10 @@ async function commitSendInvoice(
   if (!customer.email?.trim()) return { error: 'Customer has no email address', status: 400 }
 
   const { data: company, error: companyError } = await supabase
-    .from('company_settings').select('*').eq('company_id', companyId).single()
+    .from('company_settings').select('*').eq('company_id', companyId).maybeSingle()
 
-  if (companyError || !company) return { error: 'Company settings missing', status: 500 }
+  if (companyError) return readFailureKeepsPending(companyError, companyId, 'company_settings')
+  if (!company) return { error: 'Company settings missing', status: 500 }
 
   const paymentAccountRequired = invoiceRequiresPaymentAccount(invoice as Invoice)
   // Freeze the chosen bank account's payee at issue (no-op without a choice).
@@ -3527,9 +3572,9 @@ async function commitSendInvoice(
  * rule matches is refused here, never stamped as reviewed (accounted#130),
  * as the Inkorg's bulk booking does.
  *
- * In the app the batch runs on the person's own session (stopAtCompanySwitch,
- * set by the app's approval doors), whose writes the active company admits,
- * and a switch in another tab moves it mid-batch. A draft that fails because
+ * On a person's own session (stopAtCompanySwitch, for a door that commits
+ * on it), whose writes the active company admits, a switch in another tab
+ * moves the batch mid-way. A draft that fails because
  * the session no longer writes in this company (failedForCompanyContext)
  * stops the batch, as the bulk Bokför does: that draft and the ones after it
  * are answered not sent with ACTIVE_COMPANY_CHANGED instead of the wrong
@@ -3698,9 +3743,10 @@ async function commitMarkInvoiceSent(
     .select('*, customer:customers(*), items:invoice_items(*)')
     .eq('id', invoiceId)
     .eq('company_id', companyId)
-    .single()
+    .maybeSingle()
 
-  if (invoiceError || !invoice) return { error: 'Invoice not found', status: 404 }
+  if (invoiceError && invoiceError.code !== '22P02') return readFailureKeepsPending(invoiceError, companyId, 'invoices')
+  if (!invoice) return { error: 'Invoice not found', status: 404 }
   if (isCreditNoteDocument(invoice)) return creditNoteSendRefusal(invoice)
   if (invoice.status !== 'draft') return { error: 'Only draft invoices can be marked as sent', status: 409 }
   // Before the number below is taken (crm#263): the draft stays deletable.
@@ -3711,9 +3757,10 @@ async function commitMarkInvoiceSent(
     .from('company_settings')
     .select('*')
     .eq('company_id', companyId)
-    .single()
+    .maybeSingle()
 
-  if (settingsError || !settings) return { error: 'Company settings missing', status: 500 }
+  if (settingsError) return readFailureKeepsPending(settingsError, companyId, 'company_settings')
+  if (!settings) return { error: 'Company settings missing', status: 500 }
 
   // The dashboard's issue step (issueAndBookInvoice): payee frozen, payment-
   // account and VAT-number guards, the number, status sent + the verifikat
@@ -3933,12 +3980,14 @@ async function commitLinkInvoiceVoucher(
 
   // Only a faktura carries a receivable to settle (parity with the dashboard
   // link route and the match executors); the RPC validates status only.
-  const { data: docRow } = await supabase
+  const { data: docRow, error: docError } = await supabase
     .from('invoices')
     .select('document_type')
     .eq('id', invoiceId)
     .eq('company_id', companyId)
     .maybeSingle()
+  // Unread, a credit note or a quote would pass as a faktura and be settled.
+  if (docError) return { error: docError.message, status: 500 }
   const docType = (docRow as { document_type?: string | null } | null)?.document_type
   if (docType && docType !== 'invoice') {
     const entry = getErrorEntry('MATCH_INVOICE_NOT_INVOICE_TYPE')
@@ -4387,7 +4436,7 @@ async function commitPostKontantmetodCutoff(
     return { error: 'Invalid staged kontantmetod cut-off parameters', status: 400 }
   }
 
-  const [{ data: period }, { data: settings }] = await Promise.all([
+  const [{ data: period, error: periodError }, { data: settings, error: settingsError }] = await Promise.all([
     supabase
       .from('fiscal_periods')
       .select('id, period_start, period_end, is_closed, locked_at')
@@ -4401,6 +4450,8 @@ async function commitPostKontantmetodCutoff(
       .maybeSingle(),
   ])
 
+  const readError = periodError ?? settingsError
+  if (readError) return { error: readError.message, status: 500 }
   if (!period) return { error: 'Fiscal period not found', status: 404 }
   if (period.is_closed || period.locked_at) {
     return { error: 'Räkenskapsperioden är stängd eller låst', status: 409 }
@@ -4870,6 +4921,7 @@ function describeSupplierInvoiceInputViolation(
 function inboxConversionFailure(
   outcome: Extract<OperationOutcome<unknown>, { ok: false }>,
   inboxItemId: string,
+  companyId: string,
 ): ExecutorResult {
   // Idempotency: a re-fired commit (a retry, a double click on the approval, a
   // racy MCP call) must not make a second leverantörsfaktura for the same row.
@@ -4882,6 +4934,8 @@ function inboxConversionFailure(
   // Resolved before an ankomstnummer is drawn, so a temporary Riksbanken
   // refusal leaves the operation approvable.
   if (outcome.details?.temporary) return exchangeRateRetryLater()
+  // A read before any write failed (the supplier): the proposal stays pending.
+  if (outcome.returnToPending) return readFailureKeepsPending(outcome.error, companyId, 'inbox_convert')
   if (isBookkeepingError(outcome.error)) throw outcome.error
 
   const invalidColumn = describeSupplierInvoiceInputViolation(outcome.error as { code?: string; message?: string } | null)
@@ -4934,7 +4988,7 @@ async function commitCreateSupplierInvoiceFromInbox(
     staged.body,
     { approvedTotal: staged.approvedTotal, ...(opts.requireOpenItem ? { requireOpenItem: true } : {}) },
   )
-  if (!outcome.ok) return inboxConversionFailure(outcome, staged.inboxItemId)
+  if (!outcome.ok) return inboxConversionFailure(outcome, staged.inboxItemId, companyId)
   if (outcome.dryRun) return { data: outcome.preview }
   return {
     data: {
@@ -5128,6 +5182,8 @@ async function commitDeleteDraftInvoice(
           status: 409,
         }
       case 'INVOICE_DELETE_FAILED':
+        // The draft could not be read: nothing was written, so the proposal stays pending.
+        if (result.readFailed) return readFailureKeepsPending(result.cause, companyId, 'invoices')
         return {
           error: `Failed to remove draft invoice: ${result.cause.message}`,
           errorCode: 'INVOICE_DELETE_FAILED',
@@ -5438,7 +5494,8 @@ async function commitCreateVoucher(
       .eq('id', fiscalPeriodId)
       .eq('company_id', companyId)
       .maybeSingle()
-    if (periodErr || !period) {
+    if (periodErr && periodErr.code !== '22P02') return readFailureKeepsPending(periodErr, companyId, 'fiscal_periods')
+    if (!period) {
       return { error: 'Räkenskapsperioden hittades inte.', status: 404 }
     }
     if (entryDate !== period.period_start) {
@@ -5474,6 +5531,23 @@ async function commitCreateVoucher(
       return {
         error: existingOpeningBalanceMessage(existingIb),
         errorCode: OPENING_BALANCE_EXISTS_CODE,
+        status: 409,
+      }
+    }
+
+    // Constraint 4: it is the year's whole IB (#5524). The year is pointed at
+    // it below and opens on its lines alone, so an event on the first day
+    // marked as the IB put every other account at zero.
+    let leftOut: string[]
+    try {
+      leftOut = await accountsOpeningBalanceLeavesOut(supabase, companyId, period.period_start, lines.map((l) => l.account_number))
+    } catch (err) {
+      return readFailureKeepsPending(err, companyId, 'opening_balance_accounts_left_out')
+    }
+    if (leftOut.length > 0) {
+      return {
+        error: leavesAccountsOutMessage(leftOut),
+        errorCode: OPENING_BALANCE_LEAVES_ACCOUNTS_OUT_CODE,
         status: 409,
       }
     }
@@ -5778,7 +5852,8 @@ async function commitCorrectEntry(
     lines: Array<{ account_number: string; debit_amount: number | string; credit_amount: number | string }> | null
   } | null
 
-  if (origErr || !original) {
+  if (origErr && origErr.code !== '22P02') return readFailureKeepsPending(origErr, companyId, 'journal_entries')
+  if (!original) {
     return { error: 'Verifikationen hittades inte.', status: 404 }
   }
   if (original.status !== 'posted') {
@@ -5893,7 +5968,8 @@ async function commitReverseEntry(
     .eq('company_id', companyId)
     .maybeSingle()
 
-  if (origErr || !original) {
+  if (origErr && origErr.code !== '22P02') return readFailureKeepsPending(origErr, companyId, 'journal_entries')
+  if (!original) {
     return { error: 'Verifikationen hittades inte.', status: 404 }
   }
   if (original.status !== 'posted') {
@@ -6204,6 +6280,9 @@ async function commitGenerateAgi(
       },
     }
   } catch (err) {
+    // The run could not be read, before anything was written.
+    const { isAgiRunReadFailure } = await import('@/lib/salary/agi/generate-declaration')
+    if (isAgiRunReadFailure(err)) return readFailureKeepsPending(err, companyId, 'salary_runs')
     return {
       error: err instanceof Error ? err.message : 'Failed to generate AGI',
       status: 500,
@@ -6514,6 +6593,8 @@ async function commitBookSalaryRun(
       // date still ahead (crm#1216); the executor refuses it otherwise.
       confirmPaymentDateAhead: params.confirm_payment_date_ahead === true,
     })
+    // The run or its roster could not be read, before any status moved.
+    if (!result.ok && result.readFailed) return readFailureKeepsPending(result.dbError, companyId, 'salary_runs')
     if (!result.ok) {
       const entry = getErrorEntry(result.code)
       const detail =

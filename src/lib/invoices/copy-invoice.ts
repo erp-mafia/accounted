@@ -16,7 +16,10 @@ const COPYABLE_STATUSES: ReadonlySet<InvoiceStatus> = new Set([
   'credited',
 ])
 
-export type InvoiceCopySource = Invoice & { items: InvoiceItem[] }
+/** Each row comes with its article's state (`article:articles(active)`). */
+export type InvoiceCopySource = Invoice & {
+  items: Array<InvoiceItem & { article?: { active: boolean } | null }>
+}
 
 export interface InvoiceCopyItem {
   line_type: 'product' | 'text'
@@ -27,7 +30,7 @@ export interface InvoiceCopyItem {
   discount_percent: number
   amount_only: boolean
   vat_rate: number
-  article_id: null
+  article_id: string | null
   revenue_account: string | null
   deduction_type: DeductionType | null
   labor_hours: number | null
@@ -48,7 +51,6 @@ export interface InvoiceCopyInitial {
   document_type: InvoiceDocumentType
   our_reference: string
   notes: string
-  ore_rounding: boolean | null
   default_dimensions: Record<string, string>
   /** The bank account the source asked to be paid to; reusable commercial content. */
   payment_cash_account_id: string | null
@@ -84,6 +86,10 @@ export function canCopyInvoice(
  * The copied data is limited to reusable commercial content. Identity,
  * lifecycle, payment, bookkeeping, date, accrual, and recipient-specific
  * ROT/RUT fields are deliberately absent or cleared.
+ *
+ * Öresavrundning is not copied: an issued invoice holds the company setting
+ * of the day it was issued (invoices_freeze_ore_rounding), and a copy is a
+ * new invoice, so the editor starts it from the company setting of today.
  */
 export function buildInvoiceCopyInitial(source: InvoiceCopySource): InvoiceCopyInitial {
   return {
@@ -93,7 +99,6 @@ export function buildInvoiceCopyInitial(source: InvoiceCopySource): InvoiceCopyI
     document_type: 'invoice',
     our_reference: source.our_reference ?? '',
     notes: source.notes ?? '',
-    ore_rounding: source.ore_rounding,
     default_dimensions: source.default_dimensions ?? {},
     payment_cash_account_id: source.payment_cash_account_id ?? null,
     domestic_reverse_charge: source.vat_treatment_override === 'reverse_charge_domestic',
@@ -110,9 +115,11 @@ export function buildInvoiceCopyInitial(source: InvoiceCopySource): InvoiceCopyI
         // How the row prints (description and amount only) is part of it too.
         amount_only: item.amount_only === true,
         vat_rate: item.vat_rate ?? 25,
-        // A copied line keeps the frozen description and price, but is not
-        // linked to a possibly changed or archived article preset.
-        article_id: null,
+        // The copied line keeps the frozen description and price, and its
+        // article, so the article number prints and sales are followed up per
+        // article. An archived article is no longer sold: the line stands
+        // without it.
+        article_id: item.article?.active ? (item.article_id ?? null) : null,
         revenue_account: item.revenue_account ?? null,
         deduction_type: item.deduction_type ?? null,
         labor_hours: item.labor_hours ?? null,

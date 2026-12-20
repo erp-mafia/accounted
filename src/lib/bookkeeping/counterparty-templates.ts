@@ -45,6 +45,7 @@ import { invoicePairLedger } from './invoice-clearing'
 import { learnedReverseChargeKind, rememberedReverseChargeKind, reverseChargeKindColumn } from './learned-reverse-charge-box'
 import { isSkatteverketPayment } from './skatteverket-payment'
 import { createLogger } from '@/lib/logger'
+import { dbError } from '@/lib/errors/db-error'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { TRANSACTION_FALLBACK_DESCRIPTION } from '@/types'
 import type {
@@ -799,13 +800,15 @@ export async function loadCounterpartyTemplateMatch(
   companyId: string,
   templateId: string,
 ): Promise<CounterpartyTemplateMatch | null> {
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from('categorization_templates')
     .select('*')
     .eq('id', templateId)
     .eq('company_id', companyId)
     .eq('is_active', true)
     .maybeSingle()
+  // Unread is not "no such template": the booking stops on the failure.
+  if (error) throw dbError(error, 'Failed to load the counterparty template')
   if (!data) return null
   const [template] = await pruneLearnedTemplateDimensions(supabase, companyId, [data as CategorizationTemplate])
   return { template, matchMethod: 'exact_alias', confidence: Number(template.confidence) }
@@ -1361,13 +1364,13 @@ function buildMultiLineMappingResult(
   }
 
   // 2. Compute non-VAT subtotal
-  const nonVatAmount = Math.round((absAmount - totalVat) * 100) / 100
+  const nonVatAmount = roundOre(absAmount - totalVat)
 
   // 3. Compute business/tax lines from ratios against nonVatAmount
   let nonVatAllocated = 0
   for (const entry of plan.entries) {
     if ((entry.type === 'business' || entry.type === 'tax') && entry.ratio !== undefined) {
-      const amount = Math.round(nonVatAmount * entry.ratio * plan.ratioScale * 100) / 100
+      const amount = roundOre(nonVatAmount * entry.ratio * plan.ratioScale)
       // On a two-sided pattern a line against the net side offsets the
       // others: the lines net to the payment (twoSidedNet).
       nonVatAllocated += plan.netSide && entry.side !== plan.netSide ? -amount : amount
@@ -1403,8 +1406,8 @@ function buildMultiLineMappingResult(
   }
 
   // 4. Check for rounding difference → 3740
-  const totalAllocated = Math.round((totalVat + nonVatAllocated) * 100) / 100
-  const roundingDiff = Math.round((absAmount - totalAllocated) * 100) / 100
+  const totalAllocated = roundOre(totalVat + nonVatAllocated)
+  const roundingDiff = roundOre(absAmount - totalAllocated)
   if (roundingDiff !== 0) {
     // A positive diff means the ratios under-allocated: 3740 fills the gap on
     // the business side. A negative diff means they over-allocated (three
@@ -1502,15 +1505,18 @@ export async function findTemplateByKey(
   companyId: string,
   counterpartyName: string
 ): Promise<CategorizationTemplate | null> {
-  const { data: byName } = await supabase
+  // Unread is not "no template": read as none, the learner inserts a second
+  // template for a key one already holds.
+  const { data: byName, error: byNameError } = await supabase
     .from('categorization_templates')
     .select('*')
     .eq('company_id', companyId)
     .eq('counterparty_name', counterpartyName)
     .maybeSingle()
+  if (byNameError) throw dbError(byNameError, 'Failed to load the counterparty template')
   if (byName) return byName as CategorizationTemplate
 
-  const { data: byAlias } = await supabase
+  const { data: byAlias, error: byAliasError } = await supabase
     .from('categorization_templates')
     .select('*')
     .eq('company_id', companyId)
@@ -1519,6 +1525,7 @@ export async function findTemplateByKey(
     .order('occurrence_count', { ascending: false })
     .limit(1)
     .maybeSingle()
+  if (byAliasError) throw dbError(byAliasError, 'Failed to load the counterparty template')
   return (byAlias as CategorizationTemplate | null) ?? null
 }
 
@@ -1927,13 +1934,15 @@ async function bookedOnTemplate(
   companyId: string,
   templateId: string,
 ): Promise<CategorizationTemplate | null> {
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from('categorization_templates')
     .select('*')
     .eq('id', templateId)
     .eq('company_id', companyId)
     .eq('is_active', true)
     .maybeSingle()
+  // Unread, the row would start a second template instead of joining this one.
+  if (error) throw dbError(error, 'Failed to load the counterparty template')
   return (data as CategorizationTemplate | null) ?? null
 }
 

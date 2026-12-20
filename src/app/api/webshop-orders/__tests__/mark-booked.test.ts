@@ -147,7 +147,7 @@ describe('POST /api/webshop-orders/[id]/mark-booked', () => {
   it('updates the verifikat link when re-marking with a journal_entry_id', async () => {
     enqueue({ data: makeOrderRow({ manually_booked_at: '2026-08-01T00:00:00Z' }) })
     enqueue({ data: { id: ENTRY_UUID, status: 'posted' } }) // entry lookup
-    enqueue({ data: null }) // link update
+    enqueue({ data: [{ id: 'order-1' }] }) // link update
     const { status, body } = await parseJsonResponse<{
       already_marked: boolean
       link_updated: boolean
@@ -157,6 +157,20 @@ describe('POST /api/webshop-orders/[id]/mark-booked', () => {
     expect(body.link_updated).toBe(true)
     const update = findCall('webshop_orders', 'update')
     expect(update![0]).toEqual({ manually_booked_journal_entry_id: ENTRY_UUID })
+    // Only a row that is still marked, and not voided, takes the link.
+    expect(findCalls('webshop_orders', 'not')).toEqual([['manually_booked_at', 'is', null]])
+    expect(findCalls('webshop_orders', 'eq')).toContainEqual(['manually_voided', false])
+  })
+
+  it('returns 409 when the mark was undone before the verifikat link was written', async () => {
+    enqueue({ data: makeOrderRow({ manually_booked_at: '2026-08-01T00:00:00Z' }) })
+    enqueue({ data: { id: ENTRY_UUID, status: 'posted' } }) // entry lookup
+    enqueue({ data: [] }) // link update matched zero rows
+    const { status, body } = await parseJsonResponse<{ error: { code: string } }>(
+      await postMark({ journal_entry_id: ENTRY_UUID }),
+    )
+    expect(status).toBe(409)
+    expect(body.error.code).toBe('WEBSHOP_ORDER_MARK_RACED')
   })
 
   it('refuses to mark while the legacy feed transaction is still OPEN (double-booking gate)', async () => {
@@ -174,6 +188,14 @@ describe('POST /api/webshop-orders/[id]/mark-booked', () => {
     expect(findCall('webshop_orders', 'update')).toBeUndefined()
   })
 
+  it('marks nothing when the open-twin check cannot be read', async () => {
+    enqueue({ data: makeOrderRow({ legacy_transaction_id: 'txn-1' }) })
+    enqueue({ data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } })
+    const { status } = await parseJsonResponse(await postMark())
+    expect(status).toBeGreaterThanOrEqual(500)
+    expect(findCall('webshop_orders', 'update')).toBeUndefined()
+  })
+
   it('marks when the legacy feed transaction is not open work: ignored or booked, no open twin remains', async () => {
     enqueue({ data: makeOrderRow({ legacy_transaction_id: 'txn-1' }) })
     enqueue({ data: null }) // open_bank_rows leaves it out
@@ -181,6 +203,8 @@ describe('POST /api/webshop-orders/[id]/mark-booked', () => {
     const { status } = await parseJsonResponse(await postMark())
     expect(status).toBe(200)
     expect(findCall('open_bank_rows', 'select')).toEqual(['id'])
+    // The twin was checked, so the claim does not ask for a row without one.
+    expect(findCalls('webshop_orders', 'is')).not.toContainEqual(['legacy_transaction_id', null])
   })
 
   it('marks the row with who/when via a conditional claim', async () => {
@@ -197,13 +221,15 @@ describe('POST /api/webshop-orders/[id]/mark-booked', () => {
     expect(payload.manually_booked_by).toBe('user-1')
     expect(payload.manually_booked_journal_entry_id).toBeNull()
 
-    // The claim must exclude rows already booked, invoiced or marked.
+    // The claim must exclude rows already booked, invoiced or marked, and one
+    // the sync linked to a legacy twin since the read.
     const isFilters = findCalls('webshop_orders', 'is')
     expect(isFilters).toEqual(
       expect.arrayContaining([
         ['journal_entry_id', null],
         ['invoice_id', null],
         ['manually_booked_at', null],
+        ['legacy_transaction_id', null],
       ]),
     )
   })
@@ -250,7 +276,7 @@ describe('POST /api/webshop-orders/[id]/mark-booked', () => {
       await postMark(),
     )
     expect(status).toBe(409)
-    expect(body.error.code).toBe('WEBSHOP_ORDER_ALREADY_BOOKED')
+    expect(body.error.code).toBe('WEBSHOP_ORDER_MARK_RACED')
   })
 })
 

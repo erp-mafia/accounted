@@ -24,6 +24,7 @@ function underlag(input: {
   blanketter?: string[]
   complete?: boolean
   warnings?: string[]
+  blockers?: string[]
 }): Ink3Underlag {
   const firstPage = Object.entries(input.firstPage ?? {}).map(
     ([ruta, value]) => ({ ruta, value, group: 'inkomstskatt', label: ruta, unit: 'kr', computed: value, source: 'input', overridable: true }) as Ink3FirstPageField,
@@ -37,6 +38,7 @@ function underlag(input: {
     firstPage,
     complete: input.complete ?? true,
     warnings: input.warnings ?? [],
+    blockers: input.blockers ?? [],
   } as unknown as Ink3Underlag
 }
 
@@ -164,6 +166,7 @@ describe('buildInk3Xbrl on an underlag the INK3 engine computes', () => {
       periodEnd: '2026-12-31',
       isClosed: true,
       hasLinkedClosingEntry: true,
+      equityVerifikat: null,
     })
   const asUnderlag = (result: ReturnType<typeof engine>) =>
     ({
@@ -247,8 +250,9 @@ describe('buildInk3Xbrl', () => {
       throw new Error('not refused')
     }
 
-    it('an underlag that is not complete, with its warnings', () => {
-      expect(refusal(underlag({ ...base, complete: false, warnings: ['Ange om föreningen är allmännyttig.'] }))).toEqual(['Ange om föreningen är allmännyttig.'])
+    it('an underlag that has something to put right first, with those reasons and not the other warnings', () => {
+      const blockers = ['Balansräkningen är inte i balans.', 'Ange om föreningen är allmännyttig.']
+      expect(refusal(underlag({ ...base, complete: false, blockers, warnings: [...blockers, 'Räkenskapsåret är inte stängt.'] }))).toEqual(blockers)
     })
 
     it('two parts of one element that differ (Medlemsavgifter on INK3SUF and INK3R)', () => {

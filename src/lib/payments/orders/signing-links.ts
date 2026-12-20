@@ -33,12 +33,15 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { describeInvite, generateInviteToken, hashInviteToken, isValidInviteTokenFormat } from '@/lib/bank-feed/invites'
 import { getCompanyRole } from '@/lib/auth/require-write'
 import { getBaseUrlForCompany } from '@/lib/email/brand-sender'
+import { todayIsoStockholm } from '@/lib/dates/iso'
+import { dbError } from '@/lib/errors/db-error'
 import { sendPaymentSigningRequestMail } from '@/lib/email/send-payment-signing-request'
 import { createLogger } from '@/lib/logger'
 import { sumOre } from '@/lib/money'
 import { COMPANY_ADMIN_ROLES } from '@/lib/operations/access'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import { maskPayeeAccount } from '@/lib/payments/account-mask'
+import { ordersTooFarAhead } from '@/lib/payments/bank-days'
 import { needsPlusgiroAccount } from '@/lib/payments/nordea-giro'
 import { formatPayeeLabel } from '@/lib/payments/supplier-payee'
 import { createServiceClient } from '@/lib/supabase/server'
@@ -238,6 +241,8 @@ async function checkBasket(ctx: OperationContext, input: IssuePaymentSigningLink
     // The bank would refuse it when the person at the link signs.
     const wrongAccount = orders.filter((o) => needsPlusgiroAccount(o.payee_type, o.debtor_snapshot))
     if (wrongAccount.length > 0) return plusgiroAccountRequired(ctx.supabase, ctx.companyId, { payment_order_ids: wrongAccount.map((o) => o.id) }, true)
+    const tooFarAhead = ordersTooFarAhead(orders, todayIsoStockholm(new Date(input.now ?? Date.now())))
+    if (tooFarAhead) return tooFarAhead
   }
   if (new Set(orders.map((o) => o.cash_account_id)).size > 1) return { ok: false, code: 'PAYMENT_ORDERS_MIXED_ACCOUNTS' }
   if (new Set(orders.map((o) => o.currency)).size > 1) return { ok: false, code: 'PAYMENT_ORDERS_MIXED_CURRENCY' }
@@ -590,6 +595,7 @@ export async function describeSender(
 ): Promise<{ companyName: string; requester: string }> {
   const described = await describeInvite(service, { company_id: link.company_id, created_by: link.created_by, replace_connection_id: null })
   if (described.requester !== described.companyName) return { companyName: described.companyName, requester: described.requester }
+  // read-error-ignored: the sender's name on the page and in the mail only; unread, the company's name stands in
   const { data } = await service.from('profiles').select('full_name').eq('id', link.created_by).maybeSingle()
   const name = (data as { full_name?: string | null } | null)?.full_name?.trim()
   return { companyName: described.companyName, requester: name || described.companyName }
@@ -603,7 +609,9 @@ export async function loadSigningLinkBasket(
   const orders = await loadLinkOrders(service, link.company_id, link.order_ids)
   let batch: Pick<PaymentOrderBatchRow, 'id' | 'status'> | null = null
   if (link.batch_id) {
-    const { data } = await service.from('payment_order_batches').select('id, status').eq('id', link.batch_id).eq('company_id', link.company_id).maybeSingle()
+    const { data, error } = await service.from('payment_order_batches').select('id, status').eq('id', link.batch_id).eq('company_id', link.company_id).maybeSingle()
+    // Unread, the signing would read as gone and the link as changed.
+    if (error) throw dbError(error)
     batch = (data as Pick<PaymentOrderBatchRow, 'id' | 'status'> | null) ?? null
   }
   return { orders, batch, state: linkState(link, orders, batch) }

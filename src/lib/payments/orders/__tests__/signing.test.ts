@@ -196,7 +196,7 @@ describe('startPaymentSigning', () => {
     })
     registerPaymentInitiationProvider(provider)
     db.setTable('payment_orders', [
-      { data: [order('o1', { requested_execution_date: '2026-10-11' }), order('o2')] }, // preview: o1 on a Saturday
+      { data: [order('o1', { requested_execution_date: '2026-10-11' }), order('o2', { requested_execution_date: '2026-10-21' })] }, // preview: o1 on a Saturday
       { data: [{ id: 'o1' }] }, // o1 back to draft
       { data: [{ id: 'o1' }] }, // o1 date
       { data: [{ id: 'o1' }] }, // o1 approved again
@@ -398,7 +398,7 @@ describe('startPaymentSigning', () => {
 
       expect(result.ok).toBe(true)
       expect(provider.startSigning).toHaveBeenCalledWith(expect.objectContaining({ signerPersonalNumber: '199001011239' }), expect.anything(), 'qr', null)
-      expect(db.tables()).not.toContain('payment_signers')
+      expect(db.tables()).not.toContain('company_payment_signers')
       expect(db.tables()).not.toContain('bankid_identities')
       // Not remembered for the sender, but kept for this signing: its payments were created with it.
       expect(mock.rememberBatchPsu).toHaveBeenCalledWith({ batchId: single.id, companyId: COMPANY, personalNumber: '199001011239', ipAddress: '203.0.113.10' })
@@ -413,7 +413,7 @@ describe('startPaymentSigning', () => {
       code: 'PAYMENT_SIGNER_PERSONAL_NUMBER_REQUIRED',
     })
     expect(db.tables()).not.toContain('bankid_identities')
-    expect(db.tables()).not.toContain('payment_signers')
+    expect(db.tables()).not.toContain('company_payment_signers')
     // A session looks the person's own number up.
     await startPaymentSigning(ctx, { orderIds: ['o1'], method: 'qr', signer: { ...SIGNER, personalNumber: null } })
     expect(db.tables()).toContain('bankid_identities')
@@ -981,6 +981,28 @@ describe('a refused start says where it left the payments (crm#1357)', () => {
     if (result.ok) throw new Error('unexpected')
     expect(result.details).not.toHaveProperty('signing')
     expect(log.warn).toHaveBeenCalledWith('refused signing could not be read back', expect.objectContaining({ batchId: 'batch-1' }))
+  })
+})
+
+describe('a payment day further ahead than the bank takes', () => {
+  it('is refused before anything moves or reaches the bank, naming the orders, and stays approved', async () => {
+    const provider = fakeProvider()
+    registerPaymentInitiationProvider(provider)
+    db.setTable('payment_orders', { data: [order('o1', { requested_execution_date: '2027-12-10' }), order('o2', { requested_execution_date: '2028-01-14' })] })
+    db.setTable('rpc:claim_payment_orders_for_signing', { data: { ok: false, code: 'not_approved' } })
+
+    const result = await startPaymentSigning(ctx, { orderIds: ['o1', 'o2'], method: 'qr', signer: SIGNER, today: '2026-12-17' })
+
+    expect(result).toEqual({
+      ok: false,
+      code: 'PAYMENT_DATE_TOO_FAR_AHEAD',
+      details: { execution_date: '2028-01-14', latest_execution_date: '2027-12-17', payment_order_ids: ['o2'] },
+      messageSv: expect.stringContaining('efter 2027-12-17 kan inte signeras än'),
+      messageEn: expect.stringContaining('after 2027-12-17 cannot be signed yet'),
+    })
+    expect(db.supabase.rpc).not.toHaveBeenCalled()
+    expect(provider.createPayment).not.toHaveBeenCalled()
+    expect(orderPatches()).toEqual([])
   })
 })
 
@@ -2716,7 +2738,7 @@ describe('a signing start on a sole trader\'s private bank agreement', () => {
       if (!result.ok || result.dryRun) throw new Error(`unexpected: ${JSON.stringify(result)}`)
       expect(result.data).toMatchObject({ account_holder_signs: true })
       expect(mock.rememberBatchPsu).toHaveBeenCalledWith(expect.objectContaining({ personalNumber: OWNER }))
-      expect(db.findCalls('payment_signers', 'upsert')).toEqual([])
+      expect(db.findCalls('company_payment_signers', 'upsert')).toEqual([])
     })
 
     it('asks an owner past 100 stored in ten digits for their number, and sends the twelve digits they type', async () => {
@@ -2743,7 +2765,7 @@ describe('a signing start on a sole trader\'s private bank agreement', () => {
       const result = await startPaymentSigning(ctx, { orderIds: ['o1', 'o2'], method: 'qr', signer: nothingTyped })
 
       expect(result).toMatchObject({ ok: true, data: { account_holder_signs: true } })
-      expect(db.findCalls('payment_signers', 'upsert')).toEqual([])
+      expect(db.findCalls('company_payment_signers', 'upsert')).toEqual([])
     })
 
     it.each([
@@ -2800,7 +2822,7 @@ describe('a signing start on a sole trader\'s private bank agreement', () => {
 
       expect(result.ok).toBe(true)
       expect(provider.createPayment).toHaveBeenCalledWith(expect.objectContaining({ accountContext: 'corporate', signerPersonalNumber: OWNER }), expect.anything())
-      expect(db.findCalls('payment_signers', 'upsert')).toEqual([])
+      expect(db.findCalls('company_payment_signers', 'upsert')).toEqual([])
     })
 
     it('remembers an ordinary typed number on a corporate agreement, as today', async () => {
@@ -2810,7 +2832,10 @@ describe('a signing start on a sole trader\'s private bank agreement', () => {
       const result = await startPaymentSigning(ctx, { orderIds: ['o1', 'o2'], method: 'qr', signer: SIGNER })
 
       expect(result.ok).toBe(true)
-      expect(db.findCalls('payment_signers', 'upsert')).toEqual([[{ user_id: USER, personal_number_enc: expect.any(String), updated_at: expect.any(String) }, { onConflict: 'user_id' }]])
+      expect(db.findCalls('company_payment_signers', 'upsert')).toEqual([[
+        { company_id: ctx.companyId, user_id: USER, personal_number_enc: expect.any(String) },
+        { onConflict: 'company_id,user_id' },
+      ]])
       expect(db.tables()).not.toContain('companies')
     })
 
@@ -2878,7 +2903,7 @@ describe('a signing start on a sole trader\'s private bank agreement', () => {
       const result = await startPaymentSigning(ctx, { orderIds: ['o1', 'o2'], method: 'qr', signer: { ...nothingTyped, personalNumber: '900101-2385' } })
 
       expect(result.ok).toBe(true)
-      expect(db.findCalls('payment_signers', 'upsert')).toHaveLength(1)
+      expect(db.findCalls('company_payment_signers', 'upsert')).toHaveLength(1)
     })
 
     it('remembers the owner\'s number typed for payments kept with a corporate agreement, as before', async () => {
@@ -2889,7 +2914,7 @@ describe('a signing start on a sole trader\'s private bank agreement', () => {
       const result = await startPaymentSigning(ctx, { orderIds: ['o1', 'o2'], method: 'qr', signer: { ...nothingTyped, personalNumber: '900101-2385' } })
 
       expect(result.ok).toBe(true)
-      expect(db.findCalls('payment_signers', 'upsert')).toHaveLength(1)
+      expect(db.findCalls('company_payment_signers', 'upsert')).toHaveLength(1)
     })
 
     it('refuses for a number when nothing was typed and nothing is on file, without reading the company\'s legal form', async () => {

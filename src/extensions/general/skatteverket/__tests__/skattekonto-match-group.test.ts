@@ -223,7 +223,6 @@ describe('findGroupMatchCandidates', () => {
 
     it.each([
       { label: 'a row missing for the company', data: [INTEREST], error: null, code: 'TRANSACTION_NOT_FOUND' },
-      { label: 'a failed row read', data: null, error: { message: 'timeout' }, code: 'TRANSACTION_NOT_FOUND' },
       { label: 'a row already linked', data: [INTEREST, { ...CORRECTION, journal_entry_id: 'je-1' }], error: null, code: 'ALREADY_BOOKED' },
       { label: 'an ignored row', data: [INTEREST, { ...CORRECTION, is_ignored: true }], error: null, code: 'ROW_IGNORED' },
       { label: 'a kommande row', data: [INTEREST, { ...CORRECTION, status: 'upcoming' }], error: null, code: 'INVALID_CANDIDATE' },
@@ -236,6 +235,15 @@ describe('findGroupMatchCandidates', () => {
       // Refused before the ledger is read.
       expect(findCalls('journal_entries', 'select')).toHaveLength(0)
       expect(supabase.rpc).not.toHaveBeenCalled()
+    })
+
+    it('a failed row read throws the read error, not TRANSACTION_NOT_FOUND', async () => {
+      const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+      enqueue({ data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } })
+      const failed = findGroupMatchCandidates(supabase as never, COMPANY, ['interest', 'correction'])
+      await expect(failed).rejects.toMatchObject({ code: '57014' })
+      await expect(failed).rejects.not.toMatchObject({ name: 'SkattekontoMatchError' })
+      expect(findCalls('journal_entries', 'select')).toHaveLength(0)
     })
   })
 })

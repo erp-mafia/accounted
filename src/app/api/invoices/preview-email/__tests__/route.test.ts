@@ -110,7 +110,7 @@ describe('POST /api/invoices/preview-email', () => {
 
   it('returns 404 when the customer does not exist', async () => {
     enqueue({ data: company, error: null })
-    enqueue({ data: null, error: { message: 'not found' } })
+    enqueue({ data: null, error: null })
 
     const response = await previewRequest(draft)
     const body = await response.json()

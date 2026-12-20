@@ -89,7 +89,7 @@ describe('DELETE /api/transactions/[id]', () => {
   })
 
   it('returns 404 when transaction not found', async () => {
-    enqueue({ data: null, error: { message: 'Not found' } })
+    enqueue({ data: null, error: null })
 
     const request = new Request('http://localhost/api/transactions/tx-1', { method: 'DELETE' })
     const response = await DELETE(request, createMockRouteParams({ id: 'tx-1' }))
@@ -260,7 +260,7 @@ describe('PATCH /api/transactions/[id] (edit title)', () => {
   })
 
   it('returns 404 when the transaction is not found', async () => {
-    enqueue({ data: null, error: { message: 'Not found' } })
+    enqueue({ data: null, error: null })
 
     const res = await PATCH(patchReq({ description: 'Ny titel' }), createMockRouteParams({ id: 'tx-1' }))
     const { status } = await parseJsonResponse(res)

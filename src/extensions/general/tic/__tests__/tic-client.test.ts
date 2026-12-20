@@ -199,6 +199,31 @@ describe('tic-client', () => {
       expect(result?.registrationNumber).toBe('1982010112390001')
     })
 
+    it('prefers an active registration over a newer one that no longer trades', async () => {
+      const trading = {
+        companyId: 1,
+        registrationNumber: '1982010112300001',
+        names: [{ nameOrIdentifier: 'Trading Firm', companyNamingType: 'legalName' }],
+        legalEntityType: 'Enskild näringsidkare',
+        registrationDate: 936748800,
+        isCeased: false,
+        activityStatus: 'isActive',
+      }
+      const dormant = {
+        ...trading,
+        companyId: 2,
+        registrationNumber: '1982010112300002',
+        registrationDate: 1239667200,
+        activityStatus: 'isNoLongerActive',
+      }
+      vi.mocked(fetch).mockResolvedValue(
+        new Response(JSON.stringify({ found: 2, hits: [{ document: dormant }, { document: trading }], facet_counts: [] }))
+      )
+
+      const result = await searchCompanyByOrgNumber('820101-1230')
+      expect(result?.registrationNumber).toBe('1982010112300001')
+    })
+
     it('falls back to the most recent registration when every match is ceased', async () => {
       const older = {
         companyId: 1,

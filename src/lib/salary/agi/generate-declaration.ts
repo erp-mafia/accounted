@@ -26,6 +26,7 @@
  *     companies ≤ 40 MSEK turnover)
  */
 
+import { dbError } from '@/lib/errors/db-error'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { z } from 'zod'
 import {
@@ -679,11 +680,14 @@ async function readAgiCompanyIdentity(
   userId: string,
   userEmail: string | null,
 ): Promise<(AgiCompanyIdentity & { companyWorkplace: WorkplaceAddress | null }) | null> {
-  const { data: company } = await supabase
+  // An unread company is not a missing one: it would pass the staging
+  // pre-check and answer "company not found" for a moment's failure.
+  const { data: company, error: companyError } = await supabase
     .from('companies')
     .select('name, org_number, entity_type')
     .eq('id', companyId)
-    .single()
+    .maybeSingle()
+  if (companyError) throw dbError(companyError, 'AGI company')
 
   if (!company) return null
 
@@ -704,11 +708,14 @@ async function readAgiCompanyIdentity(
   }
   const settings = settingsRead.data
 
-  const { data: profile } = await supabase
+  // The kontaktperson the declaration files with falls back on the profile:
+  // an unread profile would file another contact.
+  const { data: profile, error: profileError } = await supabase
     .from('profiles')
     .select('full_name, email')
     .eq('id', userId)
-    .single()
+    .maybeSingle()
+  if (profileError) throw dbError(profileError, 'AGI kontaktperson')
 
   // Employer name on the arbetsgivardeklaration follows the current company
   // name (company_settings.company_name), not the frozen onboarding companies.name.
@@ -788,7 +795,7 @@ async function buildRunDeclarationRows(
       '*, employee:employees(personnummer, specification_number, f_skatt_status, monthly_salary, housing_benefit_type, workplace_street, workplace_city, workplace_several, arbetsstallenummer), line_items:salary_line_items(*)',
     )
     .eq('salary_run_id', run.id)
-  const { data: runEmployees } =
+  const { data: runEmployees, error: rosterError } =
     (withWorkplace.error as { code?: string } | null)?.code === '42703'
       ? await supabase
           .from('salary_run_employees')
@@ -797,6 +804,7 @@ async function buildRunDeclarationRows(
           )
           .eq('salary_run_id', run.id)
       : withWorkplace
+  if (rosterError) throw dbError(rosterError, 'AGI roster')
 
   // An empty roster is valid: a registered employer must file a
   // nolldeklaration (HU-only, no individuppgifter) for months without payroll.
@@ -1152,6 +1160,17 @@ async function buildRunDeclarationRows(
   return { ok: true, parsedRows, employeeData }
 }
 
+const AGI_RUN_UNREAD = 'agiRunUnread'
+
+/**
+ * The salary run itself could not be read: thrown before anything is
+ * written, with the read's SQLSTATE (dbError). An approval keeps its
+ * proposal pending on it.
+ */
+export function isAgiRunReadFailure(err: unknown): boolean {
+  return typeof err === 'object' && err !== null && (err as Record<string, unknown>)[AGI_RUN_UNREAD] === true
+}
+
 export async function generateAgiDeclaration(
   args: GenerateAgiDeclarationArgs,
 ): Promise<GenerateAgiDeclarationResult> {
@@ -1164,9 +1183,10 @@ export async function generateAgiDeclaration(
     .select('*')
     .eq('id', salaryRunId)
     .eq('company_id', companyId)
-    .single()
+    .maybeSingle()
 
-  if (runError || !run) {
+  if (runError && runError.code !== '22P02') throw Object.assign(dbError(runError, 'AGI salary run'), { [AGI_RUN_UNREAD]: true })
+  if (!run) {
     return { ok: false, code: 'SALARY_RUN_NOT_FOUND' }
   }
   if (!AGI_ELIGIBLE_RUN_STATUSES.includes((run.status as typeof AGI_ELIGIBLE_RUN_STATUSES[number]))) {

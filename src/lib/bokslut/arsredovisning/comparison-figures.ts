@@ -32,9 +32,8 @@ import {
   type StatementNode,
 } from '@/lib/bokslut/ixbrl/document/statements'
 import {
-  K2_BR_MAPPINGS,
-  K2_BR_MAPPINGS_EKONOMISK_FORENING,
   K2_RR_MAPPINGS,
+  k2BrMappingsFor,
   type K2LegalForm,
   type K2MappingResult,
 } from '@/lib/bokslut/ixbrl/k2-mapper'
@@ -113,9 +112,7 @@ function comparisonPostNodes(legalForm: K2LegalForm): PostNode[] {
   const cached = postsByForm.get(legalForm)
   if (cached) return cached
   const rrConcepts = new Set(K2_RR_MAPPINGS.map((mapping) => mapping.concept))
-  const brConcepts = new Set(
-    (legalForm === 'ekonomisk_forening' ? K2_BR_MAPPINGS_EKONOMISK_FORENING : K2_BR_MAPPINGS).map((mapping) => mapping.concept),
-  )
+  const brConcepts = new Set(k2BrMappingsFor(legalForm).map((mapping) => mapping.concept))
   const equity =
     legalForm === 'ekonomisk_forening'
       ? foreningEquityAndLiabilities(K2_BALANSRAKNING_EGET_KAPITAL_SKULDER)

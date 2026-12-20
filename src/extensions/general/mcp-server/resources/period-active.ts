@@ -1,5 +1,6 @@
 import type { McpResource } from './types'
 import { todayIsoStockholm } from '@/lib/dates/iso'
+import { dbError } from '@/lib/errors/db-error'
 
 export const periodActiveResource: McpResource = {
   uri: 'Accounted://period/active',
@@ -20,14 +21,19 @@ export const periodActiveResource: McpResource = {
       .maybeSingle()
 
     if (activeError && activeError.code !== 'PGRST116') {
-      throw new Error(`Failed to read active period: ${activeError.message}`)
+      throw dbError(activeError, 'Failed to read active period')
     }
 
-    const { data: settings } = await supabase
+    const { data: settings, error: settingsError } = await supabase
       .from('company_settings')
       .select('bookkeeping_locked_through, auto_lock_period_days')
       .eq('company_id', companyId)
       .maybeSingle()
+
+    // An unread lock date would read as "no company lock" beside can_post_entries.
+    if (settingsError) {
+      throw dbError(settingsError, 'Failed to read company lock')
+    }
 
     const periodLockedAt = active?.locked_at ?? null
     const isClosed = active?.is_closed ?? null

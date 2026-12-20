@@ -55,6 +55,7 @@ export function openDeferredTab(placeholder?: string): DeferredTab {
         tab.location.href = url
         return true
       } catch {
+        // The tab went cross-origin or away: false tells the caller to open the URL another way.
         return false
       }
     },

@@ -156,3 +156,67 @@ export async function linkOpeningBalance(
     .eq('company_id', companyId)
   return error ?? null
 }
+
+/** The registry code an IB that names too few accounts is refused with (structured-errors.ts). */
+export const OPENING_BALANCE_LEAVES_ACCOUNTS_OUT_CODE = 'OB_LEAVES_ACCOUNTS_OUT'
+
+/**
+ * The balance-sheet accounts the year starting on `periodStart` opens on, from
+ * the years before it, that are not among `accounts`. A year opens on its IB
+ * verifikat's lines alone, so each of them would open at zero: an ordinary
+ * event on the first day marked as the IB (#5524). Empty for a year with
+ * nothing before it. The rule lives in the database
+ * (opening_balance_accounts_left_out), which "Märk som IB" asks too.
+ *
+ * Throws on a failed read so callers fail closed.
+ */
+export async function accountsOpeningBalanceLeavesOut(
+  supabase: SupabaseClient,
+  companyId: string,
+  periodStart: string,
+  accounts: string[],
+): Promise<string[]> {
+  const { data, error } = await supabase.rpc('opening_balance_accounts_left_out', {
+    p_company_id: companyId,
+    p_period_start: periodStart,
+    p_accounts: accounts,
+  })
+  if (error) throw new Error(error.message)
+  return ((data ?? []) as Array<{ account_number: string }>).map((row) => row.account_number).sort()
+}
+
+/**
+ * The accounts a verifikat already marked as the year's IB leaves out, when
+ * the mark can be taken away (unmark_entry_as_opening_balance). Empty for a
+ * year's real IB, which is corrected instead. Throws on a failed read.
+ */
+export async function markedOpeningBalanceLeavesOut(
+  supabase: SupabaseClient,
+  companyId: string,
+  entryId: string,
+): Promise<string[]> {
+  const { data, error } = await supabase.rpc('marked_opening_balance_left_out', {
+    p_company_id: companyId,
+    p_entry_id: entryId,
+  })
+  if (error) throw new Error(error.message)
+  return ((data ?? []) as Array<{ account_number: string }>).map((row) => row.account_number).sort()
+}
+
+const NAMED_ACCOUNTS = 10
+
+/** "1930, 2081 och 3 till": the accounts an IB leaves out, a long list cut short. */
+export function leftOutAccountsText(accounts: string[]): string {
+  const rest = accounts.length - NAMED_ACCOUNTS
+  return rest > 0 ? `${accounts.slice(0, NAMED_ACCOUNTS).join(', ')} och ${rest} till` : accounts.join(', ')
+}
+
+/** Swedish refusal of gnubok_create_voucher's is_opening_balance for a verifikat that is not the whole IB. */
+export function leavesAccountsOutMessage(accounts: string[]): string {
+  return (
+    `Räkenskapsåret öppnar med saldon på konton som verifikationen inte har med: ${leftOutAccountsText(accounts)}. ` +
+    'Ett år öppnar bara med raderna i sin ingående balans, så de kontona skulle börja på noll. ' +
+    'Är det en händelse på årets första dag: bokför den som en vanlig verifikation utan is_opening_balance, saldona från året före följer med av sig själva. ' +
+    'Är det årets hela ingående balans från ett annat system: lägg in den med gnubok_set_opening_balances_manual.'
+  )
+}

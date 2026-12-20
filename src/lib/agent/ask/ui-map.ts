@@ -112,7 +112,7 @@ export const GROUND_RULE_BUTTON_KEYS = [
 /**
  * The app's labels as "Swedish = English" lines, for the intent chats.
  *
- * Those prompts name pages and buttons in Swedish ("Dokument → Inkommande",
+ * Those prompts name pages and buttons in Swedish ("Dokument → Inkorg",
  * "Stryk rader i verifikatet"). A user running the app in English sees other
  * words, so the English chat gets this table and names them as the user's
  * screen does instead of translating by guess. The shell's own tree and
@@ -355,7 +355,7 @@ function visibleMenu({ ctx, labels, hasMcpExtension = false }: UiMapInput): Visi
 }
 
 /**
- * The menu trail ("Dokument → Inkommande") of the page at `route` for this
+ * The menu trail ("Dokument → Inkorg") of the page at `route` for this
  * company, or null when no visible menu entry leads there.
  */
 export function menuTrail(route: string, input: UiMapInput): string[] | null {

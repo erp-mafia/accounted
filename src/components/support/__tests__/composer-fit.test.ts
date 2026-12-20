@@ -92,6 +92,14 @@ describe('fitTextarea', () => {
     shrunk.style.height = el.style.height
     expect(fitTextarea(shrunk, { scrollHeight: 420 }, 788)).toBe(120)
   })
+
+  it('leaves a box that is not drawn as it is, so a minimized panel does not unfold with a 0px box', () => {
+    // display none: every measure is 0, whatever the style says.
+    const style = { height: '286px', overflowY: 'hidden' }
+    const hidden: FittableTextarea = { style, offsetHeight: 0, clientHeight: 0, scrollHeight: 0 }
+    fitTextarea(hidden, { scrollHeight: 0 }, 0)
+    expect(style).toEqual({ height: '286px', overflowY: 'hidden' })
+  })
 })
 
 describe('dialogMaxHeight', () => {

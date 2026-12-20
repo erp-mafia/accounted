@@ -492,7 +492,7 @@ describe('POST /api/supplier-invoices', () => {
   })
 
   it('returns 404 when supplier not found', async () => {
-    setTable('suppliers', { data: null, error: { message: 'Not found' } })
+    setTable('suppliers', { data: null, error: null })
 
     const request = createMockRequest('/api/supplier-invoices', {
       method: 'POST',

@@ -776,6 +776,24 @@ describe('gnubok_agi_status: run-scoped filing state', () => {
     expect(result.local_state).toMatchObject({ status: 'signed', salaryRunId: 'sr-original' })
   })
 
+  it('answers a failed read of the run record as the failure, never as an unfiled AGI', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({
+      data: {
+        id: 'sr-original',
+        period_year: 2026,
+        period_month: 6,
+        agi_generated_at: '2026-06-28T08:00:00Z',
+        agi_submitted_at: '2026-07-01T09:00:00Z',
+      },
+    })
+    enqueue({ data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } }) // extension_data
+
+    await expect(
+      agiStatus.execute({ salary_run_id: 'sr-original' }, 'company-1', 'user-1', supabase as never, { type: 'api_key' }),
+    ).rejects.toMatchObject({ code: '57014' })
+  })
+
   it('cache deleted by the kvittens cron: the receipt is served from agi_declarations (#1597)', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueueStatusReads(enqueue, {

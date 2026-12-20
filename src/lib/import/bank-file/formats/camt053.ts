@@ -25,7 +25,7 @@
 import type { BankFileAccountIdentity, BankFileFormat, BankFileParseResult, ParsedBankTransaction, BankFileParseIssue } from '../types'
 import { prepareContent } from '../../shared/encoding'
 import { ISO_DATE_RE } from '@/lib/invariants'
-import { parseSwedishAmount } from '@/lib/money'
+import { parseSwedishAmount, roundOre } from '@/lib/money'
 import { accountIdentity, sharedAccountIdentity } from '../account-identity'
 import {
   extractElements,
@@ -95,7 +95,7 @@ export const camt053Format: BankFileFormat = {
         const valueDate = extractEntryDate(entry, 'ValDt')
         const date = bookingDate || valueDate
 
-        if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+        if (!date || !ISO_DATE_RE.test(date)) {
           issues.push({ row: i + 1, message: `Ogiltigt eller saknat datum i post ${i + 1}`, severity: 'warning' })
           continue
         }
@@ -211,8 +211,8 @@ export const camt053Format: BankFileFormat = {
         total_rows: entries.length,
         parsed_rows: transactions.length,
         skipped_rows: entries.length - transactions.length,
-        total_income: Math.round(transactions.filter((t) => t.amount > 0).reduce((s, t) => s + t.amount, 0) * 100) / 100,
-        total_expenses: Math.round(transactions.filter((t) => t.amount < 0).reduce((s, t) => s + t.amount, 0) * 100) / 100,
+        total_income: roundOre(transactions.filter((t) => t.amount > 0).reduce((s, t) => s + t.amount, 0)),
+        total_expenses: roundOre(transactions.filter((t) => t.amount < 0).reduce((s, t) => s + t.amount, 0)),
       },
     }
   },

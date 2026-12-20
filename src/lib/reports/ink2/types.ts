@@ -318,11 +318,18 @@ export interface INK2Declaration {
     aretsResultat: number
   }
   /**
-   * Årets resultat from the same rows before each drops its öre: what 2099
-   * must hold in a closed year. The filed rows are a few kronor from it in
-   * books that tie.
+   * Årets resultat from the same rows before each drops its öre: what the
+   * resultatavslut of a closed year must have put on 2090-2099. The filed rows
+   * are a few kronor from it in books that tie.
    */
   resultWithOre: number
+  /**
+   * How much of årets resultat the books have not moved to equity, with its
+   * öre: the whole result until the bokslut, 0 after it. INK2R as it is filed
+   * lacks it; totals.totalEquityLiabilities has it added, so that the page can
+   * be followed during the year.
+   */
+  resultNotInEquity: number
   companyInfo: INK2CompanyInfo
   /**
    * Upplysningar om årsredovisningen (SFL 31 kap. 9 §), INK2S 8040/8041
@@ -348,10 +355,10 @@ export interface INK2Declaration {
   warnings: string[]
   /**
    * Why the SRU file is refused: the form does not tie to the books (an
-   * account without an SRU field, or a balance sheet or a closed year's
-   * result more than 2 kr apart before the rows drop their öre:
-   * ../declaration-tie.ts). Empty when it can be filed; each text is also in
-   * warnings.
+   * account without an SRU field, or a balance sheet more than 2 kr apart, or
+   * a closed year's result that far from what its resultatavslut put on
+   * 2090-2099, before the rows drop their öre: ../declaration-tie.ts). Empty
+   * when it can be filed; each text is also in warnings.
    */
   sruBlockers: string[]
 }

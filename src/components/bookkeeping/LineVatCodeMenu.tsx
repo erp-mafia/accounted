@@ -15,7 +15,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { isReverseChargeKind } from '@/lib/bookkeeping/vat-entries'
-import type { DomesticVatState } from '@/lib/bookkeeping/voucher-line-domestic-vat'
+import type { DomesticVatKind, DomesticVatState } from '@/lib/bookkeeping/voucher-line-domestic-vat'
 import {
   DEFAULT_VOUCHER_LINE_VAT_RATE,
   VOUCHER_LINE_VAT_KINDS,
@@ -51,18 +51,28 @@ export function LineVatCodeBadge({ rule, code }: { rule: TakesVatCode; code: Vou
 }
 
 interface LineVatCodeMenuProps {
-  /** What the line's account allows (lib/bookkeeping/voucher-line-vat-code.ts). */
-  rule: TakesVatCode
+  /**
+   * What the line's account allows (lib/bookkeeping/voucher-line-vat-code.ts).
+   * None on a sale row, which takes svensk moms alone (`domestic`).
+   */
+  rule: VoucherLineVatCodeRule
   /** The momskod that applies to the line now, null when none does. */
   code: VoucherLineVatCode | null
   /** A code; null switches an account's own code off; undefined is no choice. */
   onChange: (code: VoucherLineVatCode | null | undefined) => void
   /**
    * Svensk moms on the line (lib/bookkeeping/voucher-line-domestic-vat.ts):
-   * what may be picked now, and the pick. Absent where it is not offered: an
-   * account with its own box, a company without VAT registration.
+   * what may be picked now, the pick, whether it is a purchase's ingående
+   * moms or a sale's utgående, and the rate a sales account books at itself,
+   * marked in the list. Absent where it is not offered: an account with its
+   * own box, a company without VAT registration.
    */
-  domestic?: { state: DomesticVatState; onPick: (rate: VoucherLineVatRate) => void }
+  domestic?: {
+    state: DomesticVatState
+    onPick: (rate: VoucherLineVatRate) => void
+    kind: DomesticVatKind
+    accountRate?: VoucherLineVatRate | null
+  }
   /**
    * The row also shows another action (the dimension button): the button is
    * the % symbol alone, since the row actions column holds three icons.
@@ -75,7 +85,7 @@ interface LineVatCodeMenuProps {
  * Picks the moms of one konteringsrad (crm#1096). On an ordinary cost
  * account: svensk moms at 25, 12 or 6 %, which the host splits out of the
  * row's amount, or the reverse-charge purchase type and its self-assessed
- * rate. On an account that reports its own ruta 20-24, box and rate are the
+ * rate. On a sale in ruta 05: utgående moms at 25, 12 or 6 % alone. On an account that reports its own ruta 20-24, box and rate are the
  * account's, so the code is only on or off. The lines a code generates render
  * under the row; this menu only sets the code.
  *
@@ -87,15 +97,17 @@ interface LineVatCodeMenuProps {
 export function LineVatCodeMenu({ rule, code, onChange, domestic, compact = false }: LineVatCodeMenuProps) {
   const t = useTranslations('journal_form')
   const text = useVatCodeText()
+  const sale = domestic?.kind === 'sale'
   const domesticRate = !code && domestic?.state.status === 'ready' ? domestic.state.rate : null
   const percent = (rate: number) => Math.round(rate * 100)
-  const current = code
+  const current = code && rule.mode !== 'none'
     ? text(rule, code)
     : domesticRate
-      ? t('vat_code_domestic_current', { rate: percent(domesticRate) })
+      ? t(sale ? 'vat_code_sale_current' : 'vat_code_domestic_current', { rate: percent(domesticRate) })
       : null
   const label = current ? t('vat_code_current', { code: current }) : t('vat_code_aria')
   const tone = current ? 'text-foreground' : 'text-muted-foreground'
+  if (rule.mode === 'none' && !sale) return null
 
   return (
     <DropdownMenu>
@@ -114,7 +126,7 @@ export function LineVatCodeMenu({ rule, code, onChange, domestic, compact = fals
           </DropdownMenuTrigger>
         </TooltipTrigger>
         <TooltipContent side="top" className="max-w-[280px]">
-          {current ? label : t(domestic ? 'vat_code_tooltip_domestic' : 'vat_code_tooltip')}
+          {current ? label : t(sale ? 'vat_code_tooltip_sale' : domestic ? 'vat_code_tooltip_domestic' : 'vat_code_tooltip')}
         </TooltipContent>
       </Tooltip>
       <DropdownMenuContent
@@ -168,17 +180,23 @@ export function LineVatCodeMenu({ rule, code, onChange, domestic, compact = fals
                       value={String(rate)}
                       disabled={domestic.state.status !== 'ready'}
                     >
-                      {t('vat_code_rate_option', { rate: percent(rate) })}
+                      {t(rate === domestic.accountRate ? 'vat_code_rate_option_account' : 'vat_code_rate_option', {
+                        rate: percent(rate),
+                      })}
                     </DropdownMenuRadioItem>
                   ))}
                   <p className="px-2 py-1 text-xs text-muted-foreground">
-                    {t(`vat_code_domestic_help_${domesticRate ? 'split' : domestic.state.status}`)}
+                    {t(`vat_code_${sale ? 'sale' : 'domestic'}_help_${domesticRate ? 'split' : domestic.state.status}`)}
                   </p>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuLabel>{t('vat_code_reverse_charge_label')}</DropdownMenuLabel>
+                  {!sale && (
+                    <>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuLabel>{t('vat_code_reverse_charge_label')}</DropdownMenuLabel>
+                    </>
+                  )}
                 </>
               )}
-              {VOUCHER_LINE_VAT_KINDS.map((kind) => (
+              {!sale && VOUCHER_LINE_VAT_KINDS.map((kind) => (
                 <DropdownMenuRadioItem key={kind} value={kind}>
                   {t(`vat_code_kind_${kind}`)}
                 </DropdownMenuRadioItem>
@@ -203,8 +221,12 @@ export function LineVatCodeMenu({ rule, code, onChange, domestic, compact = fals
                 </DropdownMenuRadioGroup>
               </>
             )}
-            <DropdownMenuSeparator />
-            <p className="px-2 py-1 text-xs text-muted-foreground">{t('vat_code_help')}</p>
+            {!sale && (
+              <>
+                <DropdownMenuSeparator />
+                <p className="px-2 py-1 text-xs text-muted-foreground">{t('vat_code_help')}</p>
+              </>
+            )}
           </>
         )}
       </DropdownMenuContent>

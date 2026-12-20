@@ -53,12 +53,16 @@ export async function emitBatchAllocationEvents(
   const { companyId, userId, transactionId, allocations } = params
 
   // The RPC already updated the transaction; re-read it for the payloads.
-  const { data: txRow } = await supabase
+  const { data: txRow, error: txError } = await supabase
     .from('transactions')
     .select('*')
     .eq('id', transactionId)
     .eq('company_id', companyId)
     .maybeSingle()
+  if (txError) {
+    log.warn('match_batch events skipped: transaction re-read failed', { companyId, transactionId, error: txError })
+    return
+  }
   if (!txRow) {
     log.warn('match_batch events skipped: transaction re-read returned nothing', {
       companyId,
@@ -71,12 +75,18 @@ export async function emitBatchAllocationEvents(
   for (const alloc of allocations) {
     try {
       if (alloc.kind === 'customer_invoice' && alloc.invoice_id) {
-        const { data: invoice } = await supabase
+        const { data: invoice, error: invoiceError } = await supabase
           .from('invoices')
           .select('*')
           .eq('id', alloc.invoice_id)
           .eq('company_id', companyId)
           .maybeSingle()
+        // Unread, the invoice's events and its reserve release are owed and
+        // not sent: said, never passed over as an invoice that is gone.
+        if (invoiceError) {
+          log.warn('match_batch events skipped: invoice unreadable', { companyId, invoiceId: alloc.invoice_id, error: invoiceError })
+          continue
+        }
         if (!invoice) continue
         await eventBus.emit({
           type: 'invoice.match_confirmed',
@@ -100,12 +110,20 @@ export async function emitBatchAllocationEvents(
           trigger: 'payment',
         })
       } else if (alloc.kind === 'supplier_invoice' && alloc.supplier_invoice_id) {
-        const { data: supplierInvoice } = await supabase
+        const { data: supplierInvoice, error: supplierInvoiceError } = await supabase
           .from('supplier_invoices')
           .select('*')
           .eq('id', alloc.supplier_invoice_id)
           .eq('company_id', companyId)
           .maybeSingle()
+        if (supplierInvoiceError) {
+          log.warn('match_batch events skipped: supplier invoice unreadable', {
+            companyId,
+            supplierInvoiceId: alloc.supplier_invoice_id,
+            error: supplierInvoiceError,
+          })
+          continue
+        }
         if (!supplierInvoice) continue
         await eventBus.emit({
           type: 'supplier_invoice.match_confirmed',
@@ -150,6 +168,7 @@ async function appliedPaymentAmount(
   alloc: BatchAllocationEventRow,
 ): Promise<number> {
   if (alloc.payment_id) {
+    // read-error-ignored: the documented fallback; unread, the allocated amount stands in for the applied one in the event
     const { data } = await supabase
       .from(table)
       .select('amount')

@@ -66,6 +66,24 @@ describe('buildRollforward: the roll-forward per group', () => {
     expect(r.ubRedovisat).toBe(36_000)
   })
 
+  it('rounds exact half-öre figures with roundOre, not by their binary representation', () => {
+    const rows = _buildRollforwardForTests(
+      [
+        makeAsset({
+          acquisition_cost: 10.075,
+          figures: { ibAck: 0, aretsAvskrivning: 1.005, avgaendeAck: 0 },
+        }),
+      ],
+      PERIOD_START,
+      PERIOD_END,
+    )
+    const r = rows[0]
+    expect(r.ibAnskaffning).toBe(10.08)
+    expect(r.ubAnskaffning).toBe(10.08)
+    expect(r.aretsAvskrivning).toBe(1.01)
+    expect(r.ubAck).toBe(1.01)
+  })
+
   it('records tillkommande for assets acquired during the period without any IB ack', () => {
     const rows = _buildRollforwardForTests(
       [

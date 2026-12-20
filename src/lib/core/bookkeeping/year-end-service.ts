@@ -7,7 +7,9 @@ import { actorUnattendedCeiling } from '@/lib/bookkeeping/unattended-ceiling'
 import { postingPort } from '@/lib/posting/port'
 import { roundOre, ORE_TOLERANCE } from '@/lib/bokslut/rounding'
 import { createLogger } from '@/lib/logger'
+import { dbError } from '@/lib/errors/db-error'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
+import { userFacing } from '@/lib/errors/user-facing'
 
 const log = createLogger('year-end-service')
 import { generateTrialBalance, type TrialBalance } from '@/lib/reports/trial-balance'
@@ -65,7 +67,7 @@ import {
   resultAccountResidual,
   resultMismatchSentences,
 } from './prior-result-guard'
-import { ARETS_RESULTAT_CLOSING_ACCOUNT, isAretsResultatAccount } from '@/lib/bookkeeping/bas-data/result-accounts'
+import { ARETS_RESULTAT_CLOSING_ACCOUNT, isYearTaxAccount } from '@/lib/bookkeeping/bas-data/result-accounts'
 import { priorResultCarry, type PriorResultCarry } from './prior-result-carry'
 import { previousYearStillOpen, type OpenPreviousYear } from './previous-year-open'
 import { nextYearRefusal } from './next-year-lock'
@@ -546,6 +548,7 @@ export async function validateYearEndReadiness(
     )
   ) {
     try {
+      // read-error-ignored: without a hint resolveCompanyEntityType reads the form off the company itself and throws when that fails
       const { data: formSettings } = await supabase
         .from('company_settings')
         .select('entity_type')
@@ -604,6 +607,7 @@ export async function validateYearEndReadiness(
   }
 
   // Check: at least some entries exist
+  // read-error-ignored: only adds the warning that the period has no posted verifikat; it blocks nothing
   const { count: entryCount } = await supabase
     .from('journal_entries')
     .select('id', { count: 'exact', head: true })
@@ -622,6 +626,7 @@ export async function validateYearEndReadiness(
   // so one interim run (a June month-end revaluation) silenced the check for
   // every item still outstanding on 31 December: "we already did one, so stop
   // looking". An interim revaluation says nothing about the balansdagen value.
+  // read-error-ignored: only picks between two warnings, never a blocker; the close runs the revaluation itself in step 2
   const { count: balansdagenRevalCount } = await supabase
     .from('journal_entries')
     .select('id', { count: 'exact', head: true })
@@ -900,6 +905,7 @@ export async function previewYearEndClosing(
 ): Promise<YearEndPreview> {
 
   // Get entity type to determine closing account
+  // read-error-ignored: without a hint resolveCompanyEntityType reads the form off the company itself and throws when that fails
   const { data: settings } = await supabase
     .from('company_settings')
     .select('entity_type')
@@ -971,12 +977,19 @@ export async function previewYearEndClosing(
   }
 
   // Fetch fiscal period for closing date
-  const { data: periodData } = await supabase
+  const { data: periodData, error: periodError } = await supabase
     .from('fiscal_periods')
     .select('period_end')
     .eq('id', fiscalPeriodId)
     .eq('company_id', companyId)
-    .single()
+    .maybeSingle()
+  // A failed read is not "no revaluation, no omföring": readiness would pass
+  // its next-year result check on that. The close itself
+  // (resultAppropriation: false) reads neither off this row and calls this
+  // after posting its revaluation, so it goes on as before.
+  if (periodError && options.resultAppropriation !== false) {
+    throw dbError(periodError, 'year-end preview: fiscal period')
+  }
 
   let currencyRevaluation = null
   if (periodData) {
@@ -991,18 +1004,18 @@ export async function previewYearEndClosing(
   }
 
   // Advisory check: an AB closing a profit year should normally have booked
-  // bolagsskatt (Dr 8910 / Cr 2512) in the dispositions step. If no 89xx tax
-  // account is among the accounts being closed, the profit is untaxed. This
-  // is a warning, not a blocker: zero tax is legitimate when underskotts-
-  // avdrag zeroes the taxable result. Årets resultat (8990-8999) is
-  // excluded: it holds manual result closings, not tax.
-  // Scanning resultAccountSummary is equivalent to a full 89xx trial-balance
+  // bolagsskatt (Dr 8910 / Cr 2512) in the dispositions step. If none of the
+  // year's tax accounts (isYearTaxAccount) is among the accounts being
+  // closed, the profit is untaxed. This is a warning, not a blocker: zero tax
+  // is legitimate when underskottsavdrag zeroes the taxable result. An
+  // earlier year's, a refunded or a deferred tax (8920, 8930, 8940) is not
+  // the year's tax, and årets resultat (8990-8999) holds manual result
+  // closings, not tax.
+  // Scanning resultAccountSummary is equivalent to a full trial-balance
   // scan: it is built from every class 3-8 account with a non-zero closing
   // balance, regardless of voucher series, so a booked tax entry cannot be
   // missed by this check.
-  const hasTaxAccount = resultAccountSummary.some(
-    (a) => a.account_number.startsWith('89') && !isAretsResultatAccount(a.account_number)
-  )
+  const hasTaxAccount = resultAccountSummary.some((a) => isYearTaxAccount(a.account_number))
   const bolagsskattMissing =
     closingAccount === '2099' && netResult > ORE_TOLERANCE && !hasTaxAccount
 
@@ -1079,7 +1092,16 @@ export async function executeYearEndClosing(
   if (!validation.ready) {
     // Not a year of this company: a 404 at every door, not a close that failed.
     if (validation.blockers.some((blocker) => blocker.code === 'PERIOD_NOT_FOUND')) throw fiscalPeriodNotFound()
-    throw new Error(`Bokslutet kan inte verkställas: ${validation.errors.join('; ')}`)
+    // A refusal the readiness check wrote for the reader: a 4xx with its own
+    // sentence, never an internal error (a second close of a closed year
+    // answered 500). A check that could not read its data (a *_CHECK_FAILED
+    // blocker) is a fault on our side, so it stays a retryable server error.
+    const refusal = new Error(`Bokslutet kan inte verkställas: ${validation.errors.join('; ')}`)
+    if (validation.blockers.some((blocker) => blocker.code === 'PERIOD_ALREADY_CLOSED')) {
+      throw userFacing(refusal, 'PERIOD_ALREADY_CLOSED')
+    }
+    if (validation.blockers.some((blocker) => blocker.code.endsWith('_CHECK_FAILED'))) throw refusal
+    throw userFacing(refusal, 'YEAR_END_FAILED')
   }
 
   // Fetch the period for dates
@@ -1340,13 +1362,21 @@ export async function executeYearEndClosing(
     })
   }
 
-  // Fetch the now-closed period for the event payload
-  const { data: closedPeriod } = await supabase
+  // Fetch the now-closed period for the event payload. The year is closed
+  // by now: a failed read is logged, never answered as a failed close.
+  const { data: closedPeriod, error: closedPeriodError } = await supabase
     .from('fiscal_periods')
     .select('*')
     .eq('id', fiscalPeriodId)
     .eq('company_id', companyId)
     .single()
+  if (closedPeriodError) {
+    log.error('year-end: closed period read failed; period.year_closed not emitted', closedPeriodError, {
+      companyId,
+      entityType: 'fiscal_period',
+      entityId: fiscalPeriodId,
+    })
+  }
 
   if (closedPeriod) {
     await eventBus.emit({
@@ -1400,13 +1430,15 @@ export async function generateOpeningBalances(
   await assertNoOpeningBalance(supabase, companyId, nextPeriodId)
 
   // Get next period for the entry date
-  const { data: nextPeriod } = await supabase
+  const { data: nextPeriod, error: nextPeriodError } = await supabase
     .from('fiscal_periods')
     .select('*')
     .eq('id', nextPeriodId)
     .eq('company_id', companyId)
-    .single()
+    .maybeSingle()
 
+  // Nothing is posted yet here, and a retry meets assertNoOpeningBalance.
+  if (nextPeriodError) throw dbError(nextPeriodError, 'opening balances: next fiscal period')
   if (!nextPeriod) {
     throw new Error('Next fiscal period not found')
   }

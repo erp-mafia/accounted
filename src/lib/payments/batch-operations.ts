@@ -180,12 +180,13 @@ export async function cancelPaymentBatch(
   const { supabase, companyId } = ctx
 
   if (options.dryRun) {
-    const { data: existing } = await supabase
+    const { data: existing, error: readError } = await supabase
       .from('supplier_payment_batches')
       .select('id, status, item_count, total_amount, download_count')
       .eq('id', batchId)
       .eq('company_id', companyId)
       .maybeSingle()
+    if (readError) return { ok: false, code: 'INTERNAL_ERROR', error: readError }
     if (!existing) return { ok: false, code: 'SI_BATCH_NOT_FOUND' }
     if (existing.status !== 'created') return { ok: false, code: 'SI_BATCH_ALREADY_CANCELLED' }
     return {
@@ -221,13 +222,14 @@ export async function cancelPaymentBatch(
   if (cancelError) return { ok: false, code: 'INTERNAL_ERROR', error: cancelError }
   if (cancelled) return { ok: true, data: cancelled as CancelledBatch }
 
-  const { data: existing } = await supabase
+  const { data: existing, error: readError } = await supabase
     .from('supplier_payment_batches')
     .select('id, status')
     .eq('id', batchId)
     .eq('company_id', companyId)
-    .single()
+    .maybeSingle()
 
+  if (readError) return { ok: false, code: 'INTERNAL_ERROR', error: readError }
   if (!existing) return { ok: false, code: 'SI_BATCH_NOT_FOUND' }
   return { ok: false, code: 'SI_BATCH_ALREADY_CANCELLED' }
 }
@@ -252,16 +254,17 @@ export async function getPaymentBatch(
   batchId: string,
 ): Promise<OperationOutcome<{ batch: SupplierPaymentBatch; items: BatchItemWithInvoice[] }>> {
   const { supabase, companyId } = ctx
-  const { data: batch } = await supabase
+  const { data: batch, error: batchError } = await supabase
     .from('supplier_payment_batches')
     .select('*')
     .eq('id', batchId)
     .eq('company_id', companyId)
-    .single()
+    .maybeSingle()
 
+  if (batchError) return { ok: false, code: 'INTERNAL_ERROR', error: batchError }
   if (!batch) return { ok: false, code: 'SI_BATCH_NOT_FOUND' }
 
-  const { data: items } = await supabase
+  const { data: items, error: itemsError } = await supabase
     .from('supplier_payment_batch_items')
     .select(
       '*, invoice:supplier_invoices(id, status, remaining_amount, supplier_invoice_number, arrival_number)',
@@ -269,6 +272,7 @@ export async function getPaymentBatch(
     .eq('batch_id', batchId)
     .eq('company_id', companyId)
     .order('created_at', { ascending: true })
+  if (itemsError) return { ok: false, code: 'INTERNAL_ERROR', error: itemsError }
 
   return {
     ok: true,
@@ -385,24 +389,26 @@ export async function downloadPaymentBatchFile(
   batchId: string,
 ): Promise<OperationOutcome<DownloadedBatchFile>> {
   const { supabase, companyId } = ctx
-  const { data: batchRow } = await supabase
+  const { data: batchRow, error: batchError } = await supabase
     .from('supplier_payment_batches')
     .select('*')
     .eq('id', batchId)
     .eq('company_id', companyId)
-    .single()
+    .maybeSingle()
 
+  if (batchError) return { ok: false, code: 'INTERNAL_ERROR', error: batchError }
   if (!batchRow) return { ok: false, code: 'SI_BATCH_NOT_FOUND' }
   const batch = batchRow as SupplierPaymentBatch
   if (batch.status === 'cancelled') return { ok: false, code: 'SI_BATCH_CANCELLED' }
 
-  const { data: items } = await supabase
+  const { data: items, error: itemsError } = await supabase
     .from('supplier_payment_batch_items')
     .select('*')
     .eq('batch_id', batchId)
     .eq('company_id', companyId)
     .order('created_at', { ascending: true })
 
+  if (itemsError) return { ok: false, code: 'INTERNAL_ERROR', error: itemsError }
   if (!items || items.length === 0) return { ok: false, code: 'SI_BATCH_NOT_FOUND' }
 
   const rendered = renderSupplierPaymentBatchFile(batch, items as SupplierPaymentBatchItem[])

@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { noteOnCompletedLine, withRouteContext } from '@/lib/api/with-route-context'
 import { commitPendingOperation } from '@/lib/pending-operations/commit'
+import { pinnedApprovalClient } from '@/lib/pending-operations/approval-client'
 import { recordAppApproval } from '@/lib/pending-operations/record-app-approval'
 import { bookkeepingErrorResponse, AccountsNotInChartError, ACCOUNTS_NOT_IN_CHART } from '@/lib/bookkeeping/errors'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
@@ -67,8 +68,10 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
     noteOnCompletedLine(ctx, { operationType: (op as PendingOperation).operation_type })
 
     try {
+      // Pinned to this company for the whole approval: a company switch in
+      // another tab cannot move its later steps (approval-client.ts).
       const result = await commitPendingOperation(
-        supabase,
+        await pinnedApprovalClient(companyId),
         user.id,
         companyId,
         op as PendingOperation,
@@ -84,9 +87,6 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
           // A possible duplicate is the person's call, made here: the
           // proposal waits for it instead of being consumed.
           duplicateReview: expectedDuplicate ? { expectedJournalEntryId: expectedDuplicate } : {},
-          // The session's own client runs it: a batch stops at a company
-          // switch in another tab instead of failing every item left.
-          stopAtCompanySwitch: true,
         }
       )
       await recordAppApproval({

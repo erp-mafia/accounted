@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import { makeInvoice } from '@/tests/helpers'
-import { buildInvoiceCopyInitial, canCopyInvoice } from '@/lib/invoices/copy-invoice'
-import type { InvoiceItem } from '@/types'
+import { buildInvoiceCopyInitial, canCopyInvoice, type InvoiceCopySource } from '@/lib/invoices/copy-invoice'
 
-function makeItem(overrides: Partial<InvoiceItem> = {}): InvoiceItem {
+type CopyItem = InvoiceCopySource['items'][number]
+
+function makeItem(overrides: Partial<CopyItem> = {}): CopyItem {
   return {
     id: 'item-1',
     invoice_id: 'invoice-1',
@@ -62,6 +63,7 @@ describe('buildInvoiceCopyInitial', () => {
     const first = makeItem({
       sort_order: 1,
       article_id: 'article-1',
+      article: { active: true },
       revenue_account: '3041',
       deduction_type: 'rot',
       labor_hours: 2,
@@ -85,12 +87,11 @@ describe('buildInvoiceCopyInitial', () => {
       document_type: 'invoice',
       our_reference: 'Seller contact',
       notes: 'Reusable terms',
-      ore_rounding: true,
       default_dimensions: { '1': 'KS01' },
     })
     expect(copy.items.map((item) => item.description)).toEqual(['First row', 'Consulting'])
     expect(copy.items[1]).toMatchObject({
-      article_id: null,
+      article_id: 'article-1',
       revenue_account: '3041',
       deduction_type: 'rot',
       labor_hours: 2,
@@ -110,6 +111,37 @@ describe('buildInvoiceCopyInitial', () => {
     expect(copy).not.toHaveProperty('journal_entry_id')
     expect(copy).not.toHaveProperty('status')
     expect(copy.domestic_reverse_charge).toBe(false)
+  })
+
+  it('links a row to its article only while the article is active, and keeps its text and price either way', () => {
+    const row = { article_id: 'article-1', description: 'Support, quarter 4', unit_price: 4500 }
+    const copy = buildInvoiceCopyInitial({
+      ...makeInvoice({ status: 'paid' }),
+      items: [
+        makeItem({ ...row, sort_order: 0, article: { active: true } }),
+        makeItem({ ...row, sort_order: 1, article: { active: false } }),
+        // Not readable by this company, or the row never had one.
+        makeItem({ ...row, sort_order: 2, article: null }),
+        makeItem({ ...row, sort_order: 3, article_id: null, article: null }),
+      ],
+    })
+    expect(copy.items.map((item) => item.article_id)).toEqual(['article-1', null, null, null])
+    for (const item of copy.items) {
+      expect(item).toMatchObject({ description: 'Support, quarter 4', unit_price: 4500 })
+    }
+  })
+
+  it('leaves öresavrundning to the company setting of today, not the source\'s own day', () => {
+    // An issued invoice holds the setting it was issued under (frozen when it
+    // left draft). A copy is a new invoice: the editor starts it from the
+    // company setting, as it does every new invoice.
+    for (const oreRounding of [false, true]) {
+      const copy = buildInvoiceCopyInitial({
+        ...makeInvoice({ status: 'paid', ore_rounding: oreRounding }),
+        items: [makeItem()],
+      })
+      expect(copy).not.toHaveProperty('ore_rounding')
+    }
   })
 
   it('keeps how a row prints: a fixed-price row stays amount only', () => {

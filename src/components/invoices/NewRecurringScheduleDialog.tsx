@@ -61,8 +61,10 @@ import LineDimensionFields from '@/components/dimensions/LineDimensionFields'
 import { useArticles, useCompanySettings, useCustomers } from '@/lib/reference-data/hooks'
 import { sortArticles } from '@/lib/articles/sort'
 import { articleLineName, documentLanguageOf } from '@/lib/articles/line-name'
+import { articleLinePrice } from '@/lib/articles/line-price'
 import { hasDimensionValues } from '@/lib/invoices/editor-payload'
 import { todayIsoStockholm } from '@/lib/dates/iso'
+import { roundOre } from '@/lib/money'
 
 const currencies: readonly Currency[] = CURRENCIES
 
@@ -510,7 +512,7 @@ function NewRecurringScheduleForm({
     0,
   )
   // Round to öre using the project monetary rule, then format.
-  const subtotal = Math.round(subtotalRaw * 100) / 100
+  const subtotal = roundOre(subtotalRaw)
 
   // --- Dimension tagging (same model as the supplier-invoice form) ---
   // Closing a row's panel clears its bag so the item inherits the default.
@@ -541,7 +543,10 @@ function NewRecurringScheduleForm({
       shouldDirty: true,
     })
     if (article.unit) setValue(`items.${index}.unit`, article.unit, { shouldDirty: true })
-    setValue(`items.${index}.unit_price`, Number(article.price_excl_vat) || 0, { shouldValidate: true, shouldDirty: true })
+    const articlePrice = articleLinePrice(article, items[index]?.unit_price)
+    if (articlePrice !== null) {
+      setValue(`items.${index}.unit_price`, articlePrice, { shouldValidate: true, shouldDirty: true })
+    }
     // A stored rate would win over the article's at each run.
     setValue(`items.${index}.vat_rate`, null, { shouldDirty: true })
   }

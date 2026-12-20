@@ -43,6 +43,7 @@ import { toEntryPreview } from '@/lib/bookkeeping/entry-preview'
 import { isMissingRpcSignature } from '@/lib/bookkeeping/actor-rpc'
 import { isBookkeepingError } from '@/lib/bookkeeping/errors'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
+import { dbError } from '@/lib/errors/db-error'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { linkBasisColumns } from '@/lib/links/stamp'
 import { requireCompanyAdmin } from '@/lib/operations/access'
@@ -155,11 +156,13 @@ function validateLines(
 }
 
 async function readLockDate(ctx: OperationContext): Promise<string | null> {
-  const { data: settings } = await ctx.supabase
+  const { data: settings, error } = await ctx.supabase
     .from('company_settings')
     .select('bookkeeping_locked_through')
     .eq('company_id', ctx.companyId)
     .maybeSingle()
+  // An unread lock date is not "no lock date".
+  if (error) throw dbError(error, 'company_settings read failed')
   return (settings?.bookkeeping_locked_through as string | null | undefined) ?? null
 }
 

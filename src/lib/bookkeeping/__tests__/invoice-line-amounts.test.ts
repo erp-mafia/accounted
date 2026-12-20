@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createQueuedMockSupabase, makeCustomer } from '@/tests/helpers'
-import { computeLineAmounts, computeLineNet, computeLineVat, hasLineDiscount } from '@/lib/bookkeeping/invoice-line-amounts'
+import { computeLineAmounts, computeLineNet, computeLineVat, fitLineToNet, hasLineDiscount } from '@/lib/bookkeeping/invoice-line-amounts'
 import { computeDeduction } from '@/lib/bookkeeping/rot-rut-rules'
 import { buildInvoiceWriteData } from '@/lib/invoices/build-invoice-write'
 
@@ -13,6 +13,14 @@ describe('computeLineAmounts', () => {
     expect(computeLineAmounts(7, 14.285)).toEqual({ gross: 100, discount: 0, net: 100 })
     expect(computeLineAmounts(2, 100, null)).toEqual({ gross: 200, discount: 0, net: 200 })
     expect(computeLineAmounts(2, 100, 0)).toEqual({ gross: 200, discount: 0, net: 200 })
+  })
+
+  it('rounds qty * price on the decimals they are written with', () => {
+    // 11,5 × 33,33 is exactly 383,295 kr: 383,30, as round(a * b, 2) in
+    // PostgreSQL answers. The float product is 383,29499…, which rounded to
+    // 383,29.
+    expect(computeLineAmounts(11.5, 33.33)).toEqual({ gross: 383.3, discount: 0, net: 383.3 })
+    expect(computeLineNet(-11.5, 33.33)).toBe(-383.3)
   })
 
   it('computes discount and net in exact ore arithmetic', () => {
@@ -212,5 +220,50 @@ describe('buildInvoiceWriteData with per-line discount and invoice_marking', () 
     // Net 9 000 excl VAT -> 11 250 incl VAT -> ROT 30% = 3 375.
     expect(result.items[0].deduction_amount).toBe(3375)
     expect(result.invoiceFields.deduction_total).toBe(3375)
+  })
+})
+
+describe('fitLineToNet', () => {
+  const multipliesOut = (quantity: number, net: number, fit: { unitPrice: number; discountPercent: number }) =>
+    computeLineNet(quantity, fit.unitPrice, fit.discountPercent) === net
+
+  it('keeps a stated price and discount that already reproduce the net', () => {
+    expect(fitLineToNet(14, 159.2, 1783.04, 20)).toEqual({ unitPrice: 159.2, discountPercent: 20 })
+    expect(fitLineToNet(2, 100, 200)).toEqual({ unitPrice: 100, discountPercent: 0 })
+  })
+
+  it('prefers a price within an öre of the stated one to a discount nobody gave', () => {
+    const fit = fitLineToNet(3, 15.83, 47.5)
+    expect(fit.discountPercent).toBe(0)
+    expect(Math.abs(fit.unitPrice - 15.83)).toBeLessThan(0.01)
+    expect(multipliesOut(3, 47.5, fit)).toBe(true)
+  })
+
+  it('derives the discount with the fewest decimals the net implies, 100 % for a zero net', () => {
+    expect(fitLineToNet(3, 500, 1350)).toEqual({ unitPrice: 500, discountPercent: 10 })
+    expect(fitLineToNet(1, 300, 0)).toEqual({ unitPrice: 300, discountPercent: 100 })
+    const odd = fitLineToNet(7, 33.33, 200)
+    expect(odd.unitPrice).toBe(33.33)
+    expect(multipliesOut(7, 200, odd)).toBe(true)
+  })
+
+  it('takes the price from the net when the net is above quantity x price by more than rounding', () => {
+    const fit = fitLineToNet(2, 100, 250)
+    expect(fit).toEqual({ unitPrice: 125, discountPercent: 0 })
+  })
+
+  it('fits signed rows: a negative quantity with a positive price and discount', () => {
+    expect(fitLineToNet(-14, 159.2, -1783.04, 20)).toEqual({ unitPrice: 159.2, discountPercent: 20 })
+    expect(multipliesOut(-2, -68.53, fitLineToNet(-2, 34.26, -68.53))).toBe(true)
+  })
+
+  it('reads no discount off a price the source did not give', () => {
+    expect(fitLineToNet(3, undefined, 1350)).toEqual({ unitPrice: 450, discountPercent: 0 })
+    expect(fitLineToNet(3, undefined, 1080, 20)).toEqual({ unitPrice: 450, discountPercent: 20 })
+    expect(fitLineToNet(0, undefined, 0)).toEqual({ unitPrice: 0, discountPercent: 0 })
+  })
+
+  it('returns the source figures when nothing can reproduce the net (a zero quantity beside an amount)', () => {
+    expect(fitLineToNet(0, 100, 100)).toEqual({ unitPrice: 100, discountPercent: 0 })
   })
 })

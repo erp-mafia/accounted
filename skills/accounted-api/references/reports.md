@@ -2661,6 +2661,7 @@ Response `200`:
     breakdown: Record<string, { accounts: { accountNumber: string, accountName: string, amount: number }[], total: number }>,
     totals: { totalAssets: number, totalEquityLiabilities: number, operatingResult: number, aretsResultat: number },
     resultWithOre: number,
+    resultNotInEquity: number,
     companyInfo: { companyName: string, orgNumber: string | null, entityType: string, addressLine1: string | null, postalCode: string | null, city: string | null, email: string | null },
     warnings: string[],
     sru_file: { download: string, content_type: "application/zip", files: string[] }
@@ -2710,6 +2711,7 @@ Example response `200`:
       "aretsResultat": 146000
     },
     "resultWithOre": 145998.35,
+    "resultNotInEquity": 0,
     "warnings": [],
     "sru_file": {
       "download": "/api/v1/companies/…/reports/ink2/sru?period_id=7c2b…",
@@ -2745,7 +2747,7 @@ The income tax return of an aktiebolag or ekonomisk förening as the two SRU fil
 - Filöverföring takes the whole return from the file. A return that needs figures the file does not carry (see the pitfalls of GET /reports/ink2 and its warnings) is filed in Skatteverket's e-tjänst Inkomstdeklaration 2, 3 och 4 instead of uploading the file; after a correction, upload new files and sign again (the signed return received last applies).
 - Only for aktiebolag and ekonomisk förening: another legal form answers 400 TAX_DECL_INK2_WRONG_LEGAL_FORM.
 - Refused while an SIE import is unfinished: complete or undo it first.
-- A declaration with sruBlockers (an account without an SRU field, a balance sheet that does not tie, a closed year whose declared result is not the booked 2099, a postnummer or postort missing or malformed in the company details, which INFO.SRU must carry) answers 422 TAX_DECL_INK2_SRU_BLOCKED with the reason in details.reason: correct the books, do not retry.
+- A declaration with sruBlockers (an account without an SRU field, a balance sheet that does not tie, a closed year whose resultatavslut did not put the declared result into fritt eget kapital, 2090-2099, a postnummer or postort missing or malformed in the company details, which INFO.SRU must carry) answers 422 TAX_DECL_INK2_SRU_BLOCKED with the reason in details.reason: correct the books, do not retry.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
@@ -2772,6 +2774,7 @@ The figures an ideell förening types into Skatteverket's e-tjänst Inkomstdekla
 - A field with needsInput true has no final figure yet: a shared or unclassified account feeds it. The treatments and overrides are set in the app, not over v1 or MCP.
 - allmannyttig null means the company has not stated it; INK3SUF is left out of filing until it says yes.
 - complete stays false for an allmännyttig förening until INK3SUF names at least one ändamål enligt stadgarna.
+- A non-empty blockers list says what to put right before anything is filed: the INK3R does not tie to the books (correct the entries, accounts or overrides), or something is left to fill in (complete is then false). The same sentences come first in warnings.
 - Amounts are whole kronor with öre dropped.
 
 | Parameter | In | Type | Required | Notes |
@@ -2795,7 +2798,9 @@ Response `200`:
     firstPage: { ruta: string, group: "inkomstskatt" | "sarskild_loneskatt" | "fastighetsavgift" | "fastighetsskatt" | "skattereduktion", label: string, unit: "kr" | "kWh", value: number | null, computed: number | null, source: "books" | "computed" | "input" | "override", overridable: boolean }[],
     accounts: { accountNumber: string, accountName: string, ruta: string, amount: number, treatment: "exempt" | "taxable" | "shared" | null }[],
     totals: { totalAssets: number, totalEquityLiabilities: number, bookkeepingResult: number, taxableResult: number, taxableSurplus: number },
+    resultNotInEquity: number,
     complete: boolean,
+    blockers: string[],
     warnings: string[]
   },
   meta: {
@@ -2847,7 +2852,9 @@ Example response `200`:
       "taxableResult": 9000,
       "taxableSurplus": 9000
     },
+    "resultNotInEquity": 0,
     "complete": true,
+    "blockers": [],
     "warnings": []
   },
   "meta": {

@@ -69,6 +69,7 @@ export async function operationBookingReview(
     if (!lines) return null
     let seller: string | null = null
     if (preview.inbox_item_id) {
+      // read-error-ignored: this gate only stages early; commit_journal_entry refuses a matched booking whatever this read says (lib/booking-review/rules.ts)
       const { data } = await supabase
         .from('invoice_inbox_items')
         .select('extracted_data')
@@ -89,6 +90,7 @@ export async function operationBookingReview(
 
   const txId = (op.params as { transaction_id?: unknown } | null)?.transaction_id
   if (typeof txId !== 'string') return null
+  // read-error-ignored: this gate only stages early; commit_journal_entry refuses a matched booking whatever this read says (lib/booking-review/rules.ts)
   const { data: tx } = await supabase
     .from('transactions')
     .select('merchant_name, original_description, description, amount, amount_sek')

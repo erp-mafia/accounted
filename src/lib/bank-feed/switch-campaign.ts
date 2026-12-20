@@ -34,6 +34,7 @@ import { bankCoveredByOpenPayments, UNCOVERED_BANK_NEEDLES } from './bank-covera
 import { matchBankByName } from './bank-match'
 import { getBankFeedConnect } from './connect'
 import { bankFeedPilotAdmits, openBankFeedDoor, startingGrants, type BankFeedEnv } from './door'
+import { ISO_DATE_RE } from '@/lib/invariants/iso-date'
 
 export const SWITCH_DEADLINE_ENV = 'OPENPAYMENTS_SWITCH_DEADLINE'
 export const SWITCH_MAILS_ENV = 'OPENPAYMENTS_SWITCH_MAILS'
@@ -45,12 +46,10 @@ export const SWITCH_REMINDER_DAYS = [14, 7, 3, 1] as const
 
 export type SwitchCampaign = { on: false; deadline: null } | { on: true; deadline: string }
 
-const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/
-
 /** The campaign as the environment declares it: on with its deadline, or off. */
 export function switchCampaign(env: BankFeedEnv = process.env): SwitchCampaign {
   const raw = env[SWITCH_DEADLINE_ENV]?.trim()
-  if (!raw || !ISO_DATE.test(raw)) return { on: false, deadline: null }
+  if (!raw || !ISO_DATE_RE.test(raw)) return { on: false, deadline: null }
   const parsed = new Date(`${raw}T00:00:00Z`)
   if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== raw) return { on: false, deadline: null }
   return { on: true, deadline: raw }

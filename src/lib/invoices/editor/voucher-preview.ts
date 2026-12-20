@@ -20,6 +20,7 @@ import {
   creditNoteOriginalReference,
 } from '@/lib/invoices/build-credit-note'
 import { buildCreditNoteItem } from '@/lib/invoices/build-credit-note-item'
+import { partialCreditNoteFields, partialCreditNoteItems, type PartialCreditPlan } from '@/lib/invoices/partial-credit'
 import type { FormLine } from '@/components/bookkeeping/JournalEntryForm'
 import type { DeductionType, EntityType, Invoice, InvoiceItem, VatTreatment } from '@/types'
 
@@ -212,19 +213,30 @@ export function proposeCreditNoteSendLines(
      * mirrors exactly that. 0 or absent: the exact amounts.
      */
     issueOre?: number
+    /**
+     * A partial credit (partial-credit.ts): its rows for their quantities,
+     * under its own number. It reverses its exact amounts, so issueOre is
+     * not read.
+     */
+    partial?: { plan: Extract<PartialCreditPlan, { ok: true }>; invoiceNumber: string }
   },
 ): FormLine[] {
   const reference = creditNoteOriginalReference(original)
   if (!reference) return []
-  const fields = buildCreditNoteFields(original, { originalReference: reference, today: options.today })
-  const items = original.items.map(
-    (item, index) => ({ ...buildCreditNoteItem('credit-preview', item), id: `credit-${index}` }) as InvoiceItem,
-  )
+  const { partial } = options
+  const fields = partial
+    ? partialCreditNoteFields(original, partial.plan, { originalReference: reference, today: options.today })
+    : buildCreditNoteFields(original, { originalReference: reference, today: options.today })
+  const rows = partial
+    ? partialCreditNoteItems('credit-preview', partial.plan)
+    : original.items.map((item) => buildCreditNoteItem('credit-preview', item))
+  const items = rows.map((row, index) => ({ ...row, id: `credit-${index}` }) as InvoiceItem)
+  const issueOre = partial ? 0 : options.issueOre
   try {
     return proposeSendLines({
       invoice: {
         id: 'credit-preview',
-        invoice_number: creditNoteNumber(reference),
+        invoice_number: partial ? partial.invoiceNumber : creditNoteNumber(reference),
         total: fields.total,
         total_sek: fields.total_sek,
         subtotal: fields.subtotal,
@@ -241,7 +253,7 @@ export function proposeCreditNoteSendLines(
         ore_rounding: fields.ore_rounding,
       },
       entityType: options.entityType,
-      ...(options.issueOre ? { oreRounding: { mirror: options.issueOre } } : {}),
+      ...(issueOre ? { oreRounding: { mirror: issueOre } } : {}),
     })
   } catch {
     // A missing FX rate on a foreign original: the confirm says how it books instead.

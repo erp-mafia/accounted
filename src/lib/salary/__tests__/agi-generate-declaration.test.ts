@@ -8,7 +8,7 @@
  * and a second field in the same IU; before #82 that second field was FK131.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { decideAgiWrite, generateAgiDeclaration } from '../agi/generate-declaration'
+import { decideAgiWrite, findAgiCompanyDataGap, generateAgiDeclaration } from '../agi/generate-declaration'
 import { createQueuedMockSupabase } from '@/tests/helpers'
 import { eventBus } from '@/lib/events'
 import { roundOre } from '@/lib/money'
@@ -181,6 +181,53 @@ describe('generateAgiDeclaration: a stale run', () => {
     const result = await generateAgiDeclaration({ ...ARGS, supabase: supabase as never })
 
     expect(result.ok).toBe(true)
+  })
+})
+
+describe('generateAgiDeclaration: a failed read stops the declaration', () => {
+  const TIMEOUT = { data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } }
+
+  it('stops on a failed company read instead of answering company not found', async () => {
+    const { supabase, enqueueMany, findCall } = createQueuedMockSupabase()
+    enqueueMany([{ data: RUN }, TIMEOUT])
+
+    await expect(generateAgiDeclaration({ ...ARGS, supabase: supabase as never })).rejects.toMatchObject({ code: '57014' })
+    expect(findCall('agi_declarations', 'insert')).toBeUndefined()
+  })
+
+  it('the staging pre-check stops on a failed company read instead of passing it', async () => {
+    const { supabase, enqueueMany } = createQueuedMockSupabase()
+    enqueueMany([TIMEOUT])
+
+    await expect(findAgiCompanyDataGap(supabase as never, 'company-1', 'user-1', null)).rejects.toMatchObject({ code: '57014' })
+  })
+
+  it('stops on a failed profile read instead of filing another kontaktperson', async () => {
+    const { supabase, enqueueMany, findCall } = createQueuedMockSupabase()
+    enqueueMany([
+      { data: RUN },
+      { data: COMPANY },
+      { data: SETTINGS },
+      TIMEOUT,
+      { data: [REGULAR_ROW] },
+      { data: [] },
+      { data: [] },
+      { data: null },
+      { data: [] },
+      { data: { id: 'agi-1' } },
+      { data: null },
+    ])
+
+    await expect(generateAgiDeclaration({ ...ARGS, supabase: supabase as never })).rejects.toMatchObject({ code: '57014' })
+    expect(findCall('agi_declarations', 'insert')).toBeUndefined()
+  })
+
+  it('stops on a failed roster read with the database error, not as a run without employees', async () => {
+    const { supabase, enqueueMany, findCall } = createQueuedMockSupabase()
+    enqueueMany([{ data: RUN }, { data: COMPANY }, { data: SETTINGS }, { data: PROFILE }, TIMEOUT])
+
+    await expect(generateAgiDeclaration({ ...ARGS, supabase: supabase as never })).rejects.toMatchObject({ code: '57014' })
+    expect(findCall('agi_declarations', 'insert')).toBeUndefined()
   })
 })
 

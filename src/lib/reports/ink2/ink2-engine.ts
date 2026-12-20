@@ -5,11 +5,28 @@ import {
   loadTaxAdjustmentSnapshot,
   MEMBERSHIP_FEE_ACCOUNT,
 } from '@/lib/bokslut/tax-provision/tax-adjustment-service'
+import { isYearTaxAccount } from '@/lib/bookkeeping/bas-data/result-accounts'
 import { generateTrialBalance } from '@/lib/reports/trial-balance'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
-import { roundOre, truncateToWholeKronor } from '@/lib/money'
-import { checkBalanceWarning, checkResultWarning, resultLeftWarning, ROUNDING_TOLERANCE_KR } from '@/lib/reports/declaration-tie'
-import { resultInEquity } from '@/lib/reports/result-in-equity'
+import { roundOre, sumOre, truncateToWholeKronor } from '@/lib/money'
+import {
+  agreesInBooks,
+  checkBalanceWarning,
+  checkResultWarning,
+  class9Warning,
+  closingAccountWarning,
+  emptiedIncomeStatementWarning,
+  partialTransferWarning,
+  resultLeftWarning,
+  ROUNDING_TOLERANCE_KR,
+} from '@/lib/reports/declaration-tie'
+import {
+  BAS_EQUITY_ACCOUNTS,
+  emptiedIncomeStatement,
+  loadEquityVerifikat,
+  resultInEquity,
+  resultMovedToEquity,
+} from '@/lib/reports/result-in-equity'
 import {
   SIGN_RECLASSIFICATION_RULES,
   selectReclassifiedAccounts,
@@ -108,6 +125,9 @@ export { INK2R_ACCOUNT_MAPPINGS, isAccountInMapping }
 const MAPPING_BY_CODE = new Map<INK2RSRUCode, INK2AccountMapping>(
   INK2R_ACCOUNT_MAPPINGS.map((mapping) => [mapping.sruCode, mapping]),
 )
+
+/** The accounts of 2.28 Fritt eget kapital, the row årets resultat belongs on. */
+const FREE_EQUITY_ACCOUNTS = BAS_EQUITY_ACCOUNTS.filter((account) => findMappingForAccount(account)?.sruCode === '7302')
 
 /**
  * INK2R posts each shared sign-reclassification rule moves between. The rules
@@ -345,11 +365,14 @@ export async function generateINK2Declaration(
   // as an amount, not a closed/open flag: a partial transfer (an öresutjämning
   // against 2099 in an open year) then moves exactly its own amount instead of
   // switching the whole add-back off.
-  const { unclosedResult, resultTransferred } = resultInEquity(
-    closedTrialBalance.rows,
-    preClosingTrialBalance.rows,
-    resultClosingAccounts(entityType).closing,
-  )
+  // 899x that holds more than a whole transfer: the year's verifikat say whether it went to eget kapital.
+  const firstReading = resultInEquity(closedTrialBalance.rows, preClosingTrialBalance.rows)
+  const verifikatOnAretsResultat = firstReading.needsEquityVerifikat
+    ? await loadEquityVerifikat(supabase, companyId, period)
+    : null
+  const { unclosedResult, resultTransferred, partTransferred } = verifikatOnAretsResultat
+    ? resultInEquity(closedTrialBalance.rows, preClosingTrialBalance.rows, verifikatOnAretsResultat)
+    : firstReading
   // Fully closed: nothing left on the result accounts, and either a transfer
   // was found or our own year-end run linked one. The link keeps the
   // declared-versus-2099 alarm below alive when the pre-closing view fails to
@@ -434,6 +457,17 @@ export async function generateINK2Declaration(
     } else {
       contributions.set(mapping.sruCode, [contribution])
     }
+  }
+
+  // BAS has no field for class 9: only an account the company gave an SRU code is on the form.
+  const class9 = class9Warning(
+    closedTrialBalance.rows.filter(
+      (row) => !findMappingForAccount(row.account_number, savedSruCodes.get(row.account_number)),
+    ),
+  )
+  if (class9) {
+    warnings.push(class9)
+    sruBlockers.push(class9)
   }
 
   applySignReclassifications(contributions, balanceSheetBalances, warnings)
@@ -679,15 +713,17 @@ export async function generateINK2Declaration(
   // this form declares, computed the way the bokslut books it. Apart, the
   // årsredovisning and 2512 carry a tax worked out on another base (a
   // run_year_end over a stale 8910, an adjustment saved after the tax was
-  // booked), so one of the two is wrong. 8910 alone: 7528 also holds earlier
-  // years' tax (8920) and deferred tax. Quiet in an open year whose tax is
-  // not booked yet.
-  const bookedYearTax = truncateToWholeKronor(incomeBalances.get('8910') ?? 0)
+  // booked), so one of the two is wrong. The year's tax accounts only
+  // (isYearTaxAccount: 8900, 8910-8919): 7528 also holds earlier years' tax
+  // (8920) and deferred tax. Quiet in an open year whose tax is not booked yet.
+  const bookedYearTax = truncateToWholeKronor(
+    sumOre([...incomeBalances].filter(([account]) => isYearTaxAccount(account)).map(([, balance]) => balance)),
+  )
   if (bookedYearTax !== 0 || (period as FiscalPeriod).is_closed) {
     const taxOnDeclared = bolagsskattOn(taxableResult)
     if (Math.abs(bookedYearTax - taxOnDeclared) > BOOKED_TAX_TOLERANCE_KR) {
       warnings.push(
-        `Bokförd skatt på årets resultat (konto 8910) är ${bookedYearTax} kr, men 20,6 % av överskottet i punkt 1.1 (${ink2['7104']} kr) är ${taxOnDeclared} kr. Skatten är bokförd på ett annat underlag än deklarationen: rätta skatten i bokslutet (Dispositioner) eller de skattemässiga justeringarna innan deklarationen och årsredovisningen lämnas in.`,
+        `Bokförd skatt på årets resultat (konto 8900 och 8910-8919) är ${bookedYearTax} kr, men 20,6 % av överskottet i punkt 1.1 (${ink2['7104']} kr) är ${taxOnDeclared} kr. Skatten är bokförd på ett annat underlag än deklarationen: rätta skatten i bokslutet (Dispositioner) eller de skattemässiga justeringarna innan deklarationen och årsredovisningen lämnas in.`,
       )
     }
   }
@@ -695,7 +731,7 @@ export async function generateINK2Declaration(
   // Add warnings
   if (!(period as FiscalPeriod).is_closed) {
     warnings.push('Räkenskapsåret är inte stängt; deklarationen kan genereras, men siffrorna kan ändras om fler bokföringar görs.')
-  } else {
+  } else if (partTransferred === null) {
     const resultLeft = resultLeftWarning(unclosedResult)
     if (resultLeft) warnings.push(resultLeft)
   }
@@ -704,10 +740,16 @@ export async function generateINK2Declaration(
     warnings.push('Inga bokförda transaktioner hittades för perioden.')
   }
 
-  const balanceWarning = checkBalanceWarning(
-    withOre.totalAssets,
-    withOre.totalEquityLiabilities + (resultTransferred ? unclosedResult : withOre.aretsResultat),
-  )
+  // A resultatavslut that moved another amount than the result: the balance
+  // sheet ties on what it left, so this says what is wrong, open year or not.
+  if (partTransferred !== null) {
+    const partialTransfer = partialTransferWarning(partTransferred, unclosedResult)
+    warnings.push(partialTransfer)
+    sruBlockers.push(partialTransfer)
+  }
+
+  const resultNotInEquity = resultTransferred ? unclosedResult : withOre.aretsResultat
+  const balanceWarning = checkBalanceWarning(withOre.totalAssets, withOre.totalEquityLiabilities + resultNotInEquity)
   if (balanceWarning) {
     warnings.push(balanceWarning)
     sruBlockers.push(balanceWarning)
@@ -722,11 +764,31 @@ export async function generateINK2Declaration(
   // This is the alarm that was missing: when INK2R reported 0 kr against a
   // booked result of 469 542 kr, nothing warned, because the balance sheet
   // still tied out on its own. A customer found it instead.
-  if (resultClosedIntoEquity) {
-    const bookedResult = -(balanceSheetBalances.get('2099') ?? 0)
-    const mismatch = checkResultWarning(withOre.aretsResultat, bookedResult, '2099')
-    if (mismatch) {
-      const resultWarning = `${mismatch} Deklarationen stämmer då inte med det fastställda bokslutet.`
+  //
+  // 2099 can also hold last year's result, or have passed this year's on to
+  // 2091. INK2R has one row for 2090-2099, so the form is right when the
+  // resultatavslut put the result it reports there. The verifikat say so, and
+  // are read only in a year where 2099 differs or the income statement may
+  // have been emptied: that one lacks amounts, wherever the result went.
+  const bookedResult = -(balanceSheetBalances.get('2099') ?? 0)
+  const mismatch = resultClosedIntoEquity ? checkResultWarning(withOre.aretsResultat, bookedResult, '2099') : null
+  const verifikat =
+    verifikatOnAretsResultat ??
+    (mismatch || emptiedIncomeStatement(preClosingTrialBalance.rows)
+      ? await loadEquityVerifikat(supabase, companyId, period)
+      : null)
+  const emptied = emptiedIncomeStatement(preClosingTrialBalance.rows, verifikat)
+  const emptiedWarning = emptiedIncomeStatementWarning(emptied, resultClosingAccounts(entityType).closing)
+  if (emptiedWarning) warnings.push(emptiedWarning)
+  if (mismatch) {
+    const moved =
+      verifikat && !emptied
+        ? resultMovedToEquity(verifikat, { closingAccount: '2099', equityAccounts: FREE_EQUITY_ACCOUNTS })
+        : null
+    if (moved !== null && agreesInBooks(withOre.aretsResultat, moved)) {
+      warnings.push(closingAccountWarning(withOre.aretsResultat, bookedResult, '2099'))
+    } else {
+      const resultWarning = `${mismatch} Årets resultat ska stå på konto 2099: kontrollera bokslutet innan deklarationen lämnas in.`
       warnings.push(resultWarning)
       sruBlockers.push(resultWarning)
     }
@@ -767,6 +829,7 @@ export async function generateINK2Declaration(
       aretsResultat,
     },
     resultWithOre: roundOre(withOre.aretsResultat),
+    resultNotInEquity: roundOre(resultNotInEquity),
     arsredovisningUpplysningar: upplysningar.upplysningar,
     confirmedFigures,
     shareSales: shares.shareSales,

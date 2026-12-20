@@ -11,6 +11,7 @@ async function fetchCustomerLossView(invoiceId: string): Promise<CustomerLossVie
     if (!res.ok) return null
     return ((await res.json()) as { data: CustomerLossView }).data
   } catch {
+    // null: the kundförlust panel is supplementary and is left out
     return null
   }
 }
@@ -75,6 +76,7 @@ export async function uploadEvidence(file: File): Promise<string | null> {
     const json = (await res.json().catch(() => null)) as { data?: { id?: string } } | null
     return res.ok && json?.data?.id ? json.data.id : null
   } catch {
+    // null: the dialog shows the upload as failed
     return null
   }
 }

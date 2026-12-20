@@ -18,7 +18,7 @@ import { prepareContent } from '../../shared/encoding'
 import { preambleAccountIdentity } from '../account-identity'
 import { normalizeDate } from '../date-utils'
 import { parseCSVLine } from './nordea'
-import { parseSwedishAmount } from '@/lib/money'
+import { parseSwedishAmount, roundOre } from '@/lib/money'
 
 const HEADER_KEYWORDS = ['bokföringsdag', 'beskrivning', 'belopp']
 
@@ -155,8 +155,8 @@ export const northmillFormat: BankFileFormat = {
         total_rows: rawLines.length - headerIdx - 1,
         parsed_rows: transactions.length,
         skipped_rows: skippedRows,
-        total_income: Math.round(transactions.filter((t) => t.amount > 0).reduce((s, t) => s + t.amount, 0) * 100) / 100,
-        total_expenses: Math.round(transactions.filter((t) => t.amount < 0).reduce((s, t) => s + t.amount, 0) * 100) / 100,
+        total_income: roundOre(transactions.filter((t) => t.amount > 0).reduce((s, t) => s + t.amount, 0)),
+        total_expenses: roundOre(transactions.filter((t) => t.amount < 0).reduce((s, t) => s + t.amount, 0)),
       },
     }
   },

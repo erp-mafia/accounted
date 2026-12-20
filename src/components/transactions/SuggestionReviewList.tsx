@@ -4,6 +4,7 @@ import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { EllipsisHorizontalIcon } from '@/components/icons'
+import { VoucherPeekLink } from '@/components/bookkeeping/VoucherPeekLink'
 import { Button } from '@/components/ui/button'
 import { useViewerLock } from '@/components/ui/viewer-lock'
 import {
@@ -13,14 +14,15 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { EmptyState } from '@/components/ui/empty-state'
-import { TH_CLASS, TD_CLASS } from '@/components/ui/dry-table'
+import { QUIET_LINK_CLASS, TH_CLASS, TD_CLASS } from '@/components/ui/dry-table'
 import { formatDate, cn, formatRowAmount } from '@/lib/utils'
 import type { TransactionWithInvoice } from './transaction-types'
 
 /**
  * "Granska migrerad historik": the review surface for journal-entry match
  * suggestions the reconciliation sweep persisted (the 0.75-0.89 band). Each
- * row shows the bank transaction beside its suggested verifikat; confirming
+ * row shows the bank transaction beside its suggested verifikat, which opens
+ * in a side panel so it can be read before it is confirmed; confirming
  * goes through the server-side revalidating bulk endpoint, so a stale pair
  * degrades to a reported skip, never a wrong link. Per-row fallbacks: open the
  * match dialog to pick another verifikat, or reject the suggestion (the row
@@ -104,6 +106,8 @@ export function SuggestionReviewList({
                 <th className={TH_CLASS}>{t('th_description')}</th>
                 <th className={cn(TH_CLASS, 'text-right')}>{t('th_amount')}</th>
                 <th className={TH_CLASS}>{t('th_suggestion')}</th>
+                <th className={TH_CLASS}>{t('th_voucher_date')}</th>
+                <th className={cn(TH_CLASS, 'text-right')}>{t('th_confidence')}</th>
                 <th className={TH_CLASS} aria-label={t('th_actions')} />
               </tr>
             </thead>
@@ -122,22 +126,26 @@ export function SuggestionReviewList({
                     <td className={cn(TD_CLASS, 'whitespace-nowrap text-right tabular-nums')}>
                       {formatRowAmount(tx.amount, tx.currency)}
                     </td>
-                    <td className={cn(TD_CLASS, 'whitespace-nowrap date-figures')}>
-                      {voucher ? (
-                        <span className="tabular-nums">
-                          {formatVoucher(voucher)}
-                          <span className="text-muted-foreground">
-                            {' · '}
-                            {formatDate(voucher.entry_date)}
-                            {typeof tx.potential_match_confidence === 'number' && (
-                              <> {' · '}{Math.round(tx.potential_match_confidence * 100)} %</>
-                            )}
-                          </span>
-                        </span>
-                      ) : (
-                        <span className="text-muted-foreground">{t('suggestion_gone')}</span>
-                      )}
-                    </td>
+                    {voucher ? (
+                      <>
+                        <td className={cn(TD_CLASS, 'whitespace-nowrap')}>
+                          <VoucherPeekLink entryId={voucher.journal_entry_id} className={QUIET_LINK_CLASS}>
+                            {formatVoucher(voucher)}
+                          </VoucherPeekLink>
+                        </td>
+                        <td className={cn(TD_CLASS, 'whitespace-nowrap date-figures text-muted-foreground')}>
+                          {formatDate(voucher.entry_date)}
+                        </td>
+                        <td className={cn(TD_CLASS, 'whitespace-nowrap text-right tabular-nums text-muted-foreground')}>
+                          {typeof tx.potential_match_confidence === 'number' &&
+                            `${Math.round(tx.potential_match_confidence * 100)} %`}
+                        </td>
+                      </>
+                    ) : (
+                      <td colSpan={3} className={cn(TD_CLASS, 'whitespace-nowrap text-muted-foreground')}>
+                        {t('suggestion_gone')}
+                      </td>
+                    )}
                     <td className={cn(TD_CLASS, 'whitespace-nowrap text-right')}>
                       <div className="flex items-center justify-end gap-1">
                         <Button

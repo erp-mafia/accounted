@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { DimensionsBagSchema } from '@/lib/bookkeeping/dimension-resolver'
 import { PACK_CATEGORIES, PACK_ENTITY_TYPES } from '@/lib/packs/schema'
 import type { BookingTemplateAmountMode } from '@/types'
+import { accountNumberSchema } from '@/lib/invariants/zod'
 
 /**
  * Request-body schemas shared by the booking-template routes
@@ -18,7 +19,7 @@ import type { BookingTemplateAmountMode } from '@/types'
  * line books and shows its account's name (templateLineLabel).
  */
 export const BookingTemplateLineSchema = z.object({
-  account: z.string().regex(/^\d{4}$/),
+  account: accountNumberSchema,
   label: z.string().nullish().transform((label) => label ?? ''),
   side: z.enum(['debit', 'credit']),
   type: z.enum(['business', 'vat', 'settlement']),

@@ -35,6 +35,7 @@ function devKeyAllowed(): boolean {
   try {
     return LOCAL_SUPABASE_HOSTS.has(new URL(process.env.NEXT_PUBLIC_SUPABASE_URL ?? '').hostname)
   } catch {
+    // No usable URL: not provably local, so the dev key stays refused.
     return false
   }
 }

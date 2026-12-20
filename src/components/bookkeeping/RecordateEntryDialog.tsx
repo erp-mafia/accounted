@@ -25,6 +25,7 @@ import { formatDate } from '@/lib/utils'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import type { JournalEntry } from '@/types'
 import { todayIsoStockholm } from '@/lib/dates/iso'
+import { ISO_DATE_RE } from '@/lib/invariants/iso-date'
 
 /** What a send carries past the server's questions. */
 interface RecordateFlags {
@@ -47,8 +48,6 @@ type PeriodStatus = {
   /** The filed momsperiod the date lies in, when the record has one. */
   filed_vat?: { tax_period: string; filed_on: string } | null
 }
-
-const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/
 
 export default function RecordateEntryDialog({ entry, open, onOpenChange, onMoved }: Props) {
   const { toast } = useToast()
@@ -81,7 +80,7 @@ export default function RecordateEntryDialog({ entry, open, onOpenChange, onMove
   // Resolve the target period status whenever a valid, changed date is entered.
   useEffect(() => {
     if (!open) return
-    if (!ISO_DATE.test(newDate) || newDate === entry.entry_date) {
+    if (!ISO_DATE_RE.test(newDate) || newDate === entry.entry_date) {
       setPreview(null)
       setPreviewError(null)
       return
@@ -115,7 +114,7 @@ export default function RecordateEntryDialog({ entry, open, onOpenChange, onMove
     }
   }, [newDate, open, entry.entry_date])
 
-  const dateChanged = ISO_DATE.test(newDate) && newDate !== entry.entry_date
+  const dateChanged = ISO_DATE_RE.test(newDate) && newDate !== entry.entry_date
   const targetOpen = preview?.status === 'open' && !!preview?.period_id
   const noCoveringPeriod = preview?.status === 'open' && !preview?.period_id
   // Soft, non-blocking advisory when moving into a past date: the moms for

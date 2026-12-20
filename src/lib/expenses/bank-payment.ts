@@ -31,7 +31,7 @@ import { randomUUID } from 'node:crypto'
 import { bookedEntryOf } from '@/lib/bookkeeping/booked-entry-of'
 import { PAYMENT_ATTEST_GATE } from '@/lib/composition/payment-attest-gate'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
-import { earliestExecutionDateIso, executionDateFor } from '@/lib/payments/bank-days'
+import { earliestExecutionDateIso, executionDateFor, executionDateTooFarAhead } from '@/lib/payments/bank-days'
 import { describePayeeAccountProblems, payeeAccountProblem } from '@/lib/payments/bank-account'
 import { giroMessage } from '@/lib/payments/supplier-payee'
 import { EXPENSE_PAYOUT_MAX_CLAIMS } from '@/lib/salary/expense-claim-bank-payment'
@@ -80,7 +80,6 @@ const RPC_CODES: Record<string, string> = {
   claim_not_registered: 'EXPENSE_PAYOUT_ALREADY_PAID',
   not_an_employee: 'EXPENSE_BANK_PAYMENT_NOT_AN_EMPLOYEE',
   mixed_claimants: 'EXPENSE_PAYOUT_MIXED_CLAIMANTS',
-  mixed_liability: 'EXPENSE_PAYOUT_MIXED_LIABILITY',
   on_payslip: 'EXPENSE_PAYOUT_ON_PAYSLIP',
   already_in_payment: 'EXPENSE_BANK_PAYMENT_ALREADY_IN_PAYMENT',
   employee_bank_missing: 'EXPENSE_BANK_PAYMENT_EMPLOYEE_BANK_MISSING',
@@ -90,7 +89,6 @@ interface ClaimRow {
   id: string
   status: string
   employee_id: string | null
-  liability_account: string
   amount_sek: number | string
   journal_entry_id: string | null
 }
@@ -144,7 +142,7 @@ export async function prepareExpensePayoutOrder(
   // database function checks every one of these again under a lock.
   const { data: claimData, error: claimError } = await supabase
     .from('expense_claims')
-    .select('id, status, employee_id, liability_account, amount_sek, journal_entry_id')
+    .select('id, status, employee_id, amount_sek, journal_entry_id')
     .eq('company_id', companyId)
     .in('id', claimIds)
   if (claimError) throw claimError
@@ -166,8 +164,6 @@ export async function prepareExpensePayoutOrder(
   if (owners) return { ok: false, code: 'EXPENSE_BANK_PAYMENT_NOT_AN_EMPLOYEE', details: { claim_id: owners.id } }
   const employeeId = claims[0].employee_id as string
   if (claims.some((c) => c.employee_id !== employeeId)) return { ok: false, code: 'EXPENSE_PAYOUT_MIXED_CLAIMANTS' }
-  // The payout that books the debit takes one liability account.
-  if (new Set(claims.map((c) => c.liability_account)).size > 1) return { ok: false, code: 'EXPENSE_PAYOUT_MIXED_LIABILITY' }
   // A claim the policy requires attest for is paid once it has it.
   if (claimsAttested) {
     const waiting = await PAYMENT_ATTEST_GATE.blockedExpenseClaimIds(supabase, companyId, claimIds)
@@ -221,6 +217,8 @@ export async function prepareExpensePayoutOrder(
 
   // The bank takes a banking day from tomorrow on.
   const executionDate = executionDateFor(input.executionDate ?? earliestExecutionDateIso(input.today), input.today)
+  const tooFarAhead = executionDateTooFarAhead(executionDate, input.today)
+  if (tooFarAhead) return tooFarAhead
   const warnings: ExpensePayoutWarning[] = []
   if (input.executionDate && executionDate !== input.executionDate) {
     warnings.push({ code: 'date_moved', from: input.executionDate, to: executionDate })

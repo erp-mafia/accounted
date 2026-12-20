@@ -34,7 +34,7 @@
 import { isOwedInvoiceStatus } from '@/lib/bookkeeping/matchable-statuses'
 import type { DeductionType } from '@/types'
 import type { HouseholdDeductionDto, SalesInvoiceDto } from '@/lib/providers/dto'
-import { roundOre } from '@/lib/money'
+import { multiplyDivideOre, roundOre, sumOre } from '@/lib/money'
 import { expandPersonnummerTo12, validatePersonnummer } from '@/lib/salary/personnummer-format'
 import { deductionLineIssues, type DeductionLineIssueCode } from '@/lib/bookkeeping/rot-rut-rules'
 import { isPastRequestDeadline } from './rot-rut-file'
@@ -195,9 +195,9 @@ function propertyFields(property: HouseholdDeductionDto['property']): PropertyFi
  * including moms; the öre the rounding leaves go on the largest row.
  */
 export function spreadDeduction(total: number, bases: number[]): number[] {
-  const sum = bases.reduce((acc, base) => acc + base, 0)
+  const sum = sumOre(bases)
   if (!(sum > 0)) return bases.map(() => 0)
-  const shares = bases.map((base) => roundOre((total * base) / sum))
+  const shares = bases.map((base) => multiplyDivideOre(total, base, sum))
   const residual = roundOre(total - shares.reduce((acc, share) => acc + share, 0))
   if (residual !== 0) {
     let largest = 0

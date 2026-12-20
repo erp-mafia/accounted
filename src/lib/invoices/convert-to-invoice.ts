@@ -18,6 +18,9 @@ import type { CustomerType, Invoice } from '@/types'
 import { todayIsoStockholm, invoiceDueDate } from '@/lib/dates/iso'
 import { consumerInvoiceTerms } from '@/lib/invoices/consumer-credit'
 import { loadInvoiceTerms } from '@/lib/invoices/due-date'
+import { createLogger } from '@/lib/logger'
+
+const log = createLogger('convert-to-invoice')
 
 /**
  * Convert a proforma or a quote (offert) into a real invoice.
@@ -58,6 +61,7 @@ export type ConvertToInvoiceFailureCode =
   | 'INVOICE_QUOTE_ALREADY_ORDERED'
   | 'INVOICE_QUOTE_PART_OUT_OF_RANGE'
   | 'INVOICE_CONVERT_PART_QUOTE_ONLY'
+  /** Converted and numbered, but the invoice could not be read back. */
 
 export type ConvertToInvoiceResult =
   | { ok: true; invoice: Invoice }
@@ -102,9 +106,10 @@ export async function convertToInvoice(params: {
     .select('*, items:invoice_items(*), customer:customers(customer_type, default_payment_terms, language, invoice_reference, invoice_marking)')
     .eq('id', sourceId)
     .eq('company_id', companyId)
-    .single()
+    .maybeSingle()
 
-  if (sourceError || !sourceRaw) {
+  if (sourceError && sourceError.code !== '22P02') return { ok: false, code: 'INVOICE_CONVERT_FAILED', cause: sourceError }
+  if (!sourceRaw) {
     return { ok: false, code: 'INVOICE_NOT_FOUND' }
   }
   const source = sourceRaw as SourceRow
@@ -444,20 +449,29 @@ export async function convertToInvoice(params: {
     }
   }
 
-  const { data: completeInvoice } = await supabase
+  const { data: completeInvoice, error: refetchError } = await supabase
     .from('invoices')
     .select('*, customer:customers(*), items:invoice_items(*)')
     .eq('id', invoice.id)
     .single()
 
-  const result = (completeInvoice ?? invoice) as Invoice
-
-  if (completeInvoice) {
-    await eventBus.emit({
-      type: 'invoice.created',
-      payload: { invoice: result, companyId, userId },
+  // The invoice is saved and numbered: an error here would invite converting
+  // again, and a part conversion passes its coverage check a second time. So
+  // a re-read that fails answers with the row as inserted (its number was set
+  // on it by ensureInvoiceNumber) and invoice.created (audit log, webhooks)
+  // still fires, as the recurring send emits from its row in hand.
+  if (refetchError || !completeInvoice) {
+    log.warn('converted invoice saved but its re-read failed; answering with the inserted row', {
+      invoiceId: invoice.id,
+      error: refetchError?.message ?? 'no row',
     })
   }
+
+  const result = (completeInvoice ?? invoice) as Invoice
+  await eventBus.emit({
+    type: 'invoice.created',
+    payload: { invoice: result, companyId, userId },
+  })
 
   return { ok: true, invoice: result }
 }

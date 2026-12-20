@@ -83,6 +83,7 @@ import {
 import { createLogger } from '@/lib/logger'
 import { ORE_TOLERANCE, roundOre } from '@/lib/money'
 import { ACCOUNT_RUTA } from '@/lib/reports/vat-declaration'
+import { insertWithArrivalNumber, isArrivalNumberTaken } from './arrival-number'
 import type { SupplierInvoice, VatTreatment } from '@/types'
 
 const log = createLogger('register-booked-supplier-invoice')
@@ -701,19 +702,11 @@ export async function registerBookedSupplierInvoice(
   | { ok: true; supplierInvoiceId: string; arrivalNumber: number; plan: BookedSupplierInvoicePlan }
   | BookedSupplierInvoiceRefusal
 > {
-  const planned = await planBookedSupplierInvoiceRegistration(supabase, companyId, input)
+  let planned = await planBookedSupplierInvoiceRegistration(supabase, companyId, input)
   if (!planned.ok) return planned
-  const { plan } = planned
+  let { plan } = planned
 
-  let arrivalNumber = plan.arrivalNumber
-  if (arrivalNumber === null) {
-    const { data: next, error: nextError } = await supabase.rpc('get_next_arrival_number', { p_company_id: companyId })
-    if (nextError) throw dbError(nextError)
-    if (next == null) throw new Error('get_next_arrival_number returned no number')
-    arrivalNumber = Number(next)
-  }
-
-  const { data, error } = await supabase
+  const insert = (arrivalNumber: number) => supabase
     .from('supplier_invoices')
     .insert({
       user_id: userId,
@@ -749,13 +742,28 @@ export async function registerBookedSupplierInvoice(
     .select()
     .single()
 
+  // An ankomstnummer of the old reskontra is kept as it is, never drawn anew.
+  // The invoice that took a drawn one may be this same invoice, sent twice: no
+  // index holds one invoice per verifikat, so the rules are asked again, and
+  // what they answer now is what is registered.
+  const inserted = plan.arrivalNumber === null
+    ? await insertWithArrivalNumber(supabase, companyId, insert, async () => {
+        planned = await planBookedSupplierInvoiceRegistration(supabase, companyId, input)
+        if (planned.ok) plan = planned.plan
+        return planned.ok
+      })
+    : { drawn: true as const, arrivalNumber: plan.arrivalNumber, ...(await insert(plan.arrivalNumber)) }
+  if (!planned.ok) return planned
+  if (!inserted.drawn) throw inserted.error ? dbError(inserted.error) : new Error('get_next_arrival_number returned no number')
+  const { data, error, arrivalNumber } = inserted
+
   if (error) {
     // The unique indexes: a number taken between the plan's read and this insert.
     const pgError = error as { code?: string; message?: string }
     if (pgError.code === '23505' && (pgError.message ?? '').includes('idx_supplier_invoices_company_supplier_number')) {
       return refuse('SI_REGISTER_NUMBER_TAKEN', `Supplier invoice number ${input.supplier_invoice_number} of this supplier is already in the register.`)
     }
-    if (pgError.code === '23505' && input.arrival_number !== undefined && (pgError.message ?? '').includes('idx_supplier_invoices_company_arrival_number')) {
+    if (input.arrival_number !== undefined && isArrivalNumberTaken(pgError)) {
       return refuse('SI_REGISTER_ARRIVAL_NUMBER_TAKEN', `Ankomstnummer ${input.arrival_number} is already taken.`, { arrival_number: input.arrival_number })
     }
     throw dbError(error)

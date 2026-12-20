@@ -308,6 +308,7 @@ export async function createFiscalPeriod(
       // A period counts as "effectively locked" if its own locked_at is set, OR
       // company_settings.bookkeeping_locked_through covers its end date.
       if (isAppend) {
+        // read-error-ignored: advisory only, never a gate; a failed read only leaves out the open-prior-year note
         const { data: openPeriods } = await supabase
           .from('fiscal_periods')
           .select('id, name, period_start, period_end')
@@ -316,6 +317,7 @@ export async function createFiscalPeriod(
           .is('locked_at', null)
           .order('period_start', { ascending: true })
 
+        // read-error-ignored: advisory only, never a gate; a failed read can only name a locked prior year as open in the note
         const { data: settings } = await supabase
           .from('company_settings')
           .select('bookkeeping_locked_through')
@@ -331,13 +333,17 @@ export async function createFiscalPeriod(
   }
 
   // Defense in depth beside the DB exclusion constraint.
-  const { data: overlapping } = await supabase
+  const { data: overlapping, error: overlapError } = await supabase
     .from('fiscal_periods')
     .select('id, name')
     .eq('company_id', companyId)
     .lte('period_start', input.period_end)
     .gte('period_end', input.period_start)
     .limit(1)
+  if (overlapError) {
+    log.error('fiscal period overlap check failed', overlapError)
+    return { ok: false, code: 'UNKNOWN_ERROR', error: overlapError }
+  }
   if (overlapping && overlapping.length > 0) {
     return overlapFailure(overlapping[0] as { id: string; name: string })
   }
@@ -536,8 +542,12 @@ export async function updateFiscalPeriod(
     .select('*')
     .eq('id', fiscalPeriodId)
     .eq('company_id', companyId)
-    .single()
-  if (fetchError || !period) return { ok: false, code: 'PERIOD_NOT_FOUND' }
+    .maybeSingle()
+  if (fetchError && fetchError.code !== '22P02') {
+    log.error('fiscal period read before update failed', fetchError)
+    return { ok: false, code: 'FISCAL_PERIOD_UPDATE_FAILED', details: { reason: fetchError.message || undefined } }
+  }
+  if (!period) return { ok: false, code: 'PERIOD_NOT_FOUND' }
 
   const newStart = input.period_start || (period.period_start as string)
   const newEnd = input.period_end || (period.period_end as string)
@@ -548,11 +558,17 @@ export async function updateFiscalPeriod(
   // räkenskapsår, max 18 months).
   let isFirstPeriod = false
   if (datesMove) {
-    const { data: others } = await supabase
+    // A failed read is not "no other year": that would grant the first
+    // year's exceptions (any start day, 18 months, a closed year's start).
+    const { data: others, error: othersError } = await supabase
       .from('fiscal_periods')
       .select('period_start')
       .eq('company_id', companyId)
       .neq('id', fiscalPeriodId)
+    if (othersError) {
+      log.error('fiscal period list failed', othersError)
+      return { ok: false, code: 'UNKNOWN_ERROR', error: othersError }
+    }
     isFirstPeriod = isFirstFiscalPeriod(newStart, ((others ?? []) as { period_start: string }[]).map((p) => p.period_start))
   }
 
@@ -569,7 +585,7 @@ export async function updateFiscalPeriod(
     })
     if (durationIssue) return durationFailure(durationIssue, newStart, newEnd)
 
-    const { data: overlapping } = await supabase
+    const { data: overlapping, error: overlapError } = await supabase
       .from('fiscal_periods')
       .select('id, name')
       .eq('company_id', companyId)
@@ -577,6 +593,10 @@ export async function updateFiscalPeriod(
       .lte('period_start', newEnd)
       .gte('period_end', newStart)
       .limit(1)
+    if (overlapError) {
+      log.error('fiscal period overlap check failed', overlapError)
+      return { ok: false, code: 'UNKNOWN_ERROR', error: overlapError }
+    }
     if (overlapping && overlapping.length > 0) {
       return overlapFailure(overlapping[0] as { id: string; name: string })
     }
@@ -586,12 +606,16 @@ export async function updateFiscalPeriod(
     // predecessor ends and end the day before its successor starts. The
     // links are made to say the same once the dates have moved
     // (relinkAroundRedatedYear).
-    const { data: neighbours } = await supabase
+    const { data: neighbours, error: neighboursError } = await supabase
       .from('fiscal_periods')
       .select('id, period_start, period_end, previous_period_id')
       .eq('company_id', companyId)
       .neq('id', fiscalPeriodId)
       .order('period_start', { ascending: true })
+    if (neighboursError) {
+      log.error('fiscal period neighbours read failed', neighboursError)
+      return { ok: false, code: 'UNKNOWN_ERROR', error: neighboursError }
+    }
     const others = (neighbours ?? []) as ChainNeighbour[]
     const predecessor = [...others].reverse().find((p) => p.period_end < newStart) ?? null
     const successor = others.find((p) => p.period_start > newEnd) ?? null

@@ -9,7 +9,7 @@
  * and live F-skatt and moms. The registration at Bolagsverket ended, the
  * business did not. The snapshot's `activityStatus`
  * is Lens's current state, already folded by the TIC extension's rule
- * (activityStatus wins over the old ceased flag). When it says the firm is
+ * ('isActive' wins over the old ceased flag). When it says the firm is
  * active, a ceased entry is history that state has overtaken, and the panel
  * showing it as a status (in red) told the owner the firm was deregistered.
  *

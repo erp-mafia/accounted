@@ -6,6 +6,8 @@ import { countUnbookedBankTransactions } from '@/lib/transactions/unbooked'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { filterOpenDeadlines } from '@/lib/deadlines/open'
 import { resolveInboxAddress } from '@/lib/documents/inbox-address'
+import { dbError } from '@/lib/errors/db-error'
+import { codedRefusal } from '@/lib/errors/refusal'
 
 const log = createLogger('mcp-company-current')
 
@@ -21,7 +23,7 @@ const log = createLogger('mcp-company-current')
 export const companyCurrentResource: McpResource = {
   uri: 'Accounted://company/current',
   name: 'Active Company',
-  description: 'Working memory for the API key default company: identity, active fiscal period, lock dates, entity counts, voucher series state, recent activity, and filing deadlines. For another company, call gnubok_get_agent_briefing with company_id.',
+  description: 'Working memory for the API key default company: identity, active fiscal period, lock dates, entity counts, voucher series state, recent activity, and filing deadlines. A null count could not be read: it is not zero. For another company, call gnubok_get_agent_briefing with company_id.',
   mimeType: 'application/json',
   tools: [
     // identity, settings, the lock date and the intake address
@@ -58,6 +60,7 @@ export const companyCurrentResource: McpResource = {
       lastBankSyncRes,
       upcomingDeadlinesRes,
       inboxAddress,
+      // read-error-ignored: the Arkiv usage meter (read last below); nothing is booked, filed or skipped on it
       usageRes,
     ] = await Promise.all([
       supabase
@@ -194,27 +197,45 @@ export const companyCurrentResource: McpResource = {
       resolveInboxAddress(supabase, companyId),
 
       // Arkiv phase 9e: the meter, read in the same batch; shown only inside the rollout.
+      // read-error-ignored: a usage meter shown to the user; nothing is booked, filed or skipped on it
       supabase.from('arkiv_usage_daily').select('activity, units').eq('company_id', companyId).gte('day', usageSince(USAGE_WINDOW_DAYS)),
     ])
 
-    if (companyRes.error || !companyRes.data) {
-      throw new Error(`Company not found: ${companyRes.error?.message ?? 'unknown'}`)
-    }
+    if (companyRes.error) throw dbError(companyRes.error, 'Company not found')
+    if (!companyRes.data) throw codedRefusal('NOT_FOUND', 'Company not found: unknown')
 
     // A null recency signal is a factual claim ("this never happened") that the
     // agent acts on, so a failed read must surface as an error rather than
     // degrade into that claim. resources/read turns the throw into a JSON-RPC
     // error, same as period-active does for its period read. PGRST116 is the
     // legitimate no-rows case and stays null.
-    const recencyReads = [
+    // The same holds for the settings, the periods, the voucher series and
+    // the deadlines: null or an empty list there reads as "not VAT
+    // registered", "no open period", "no deadline coming", which an agent acts
+    // on.
+    const factReads = [
       { label: 'last categorization', error: lastCategorizationRes.error },
       { label: 'last invoice delivery', error: lastInvoiceSentRes.error },
       { label: 'last bank sync', error: lastBankSyncRes.error },
+      { label: 'company settings', error: settingsRes.error },
+      { label: 'active fiscal period', error: activePeriodRes.error },
+      { label: 'open fiscal periods', error: openPeriodsRes.error },
+      { label: 'voucher series', error: voucherSequencesRes.error },
+      { label: 'upcoming deadlines', error: upcomingDeadlinesRes.error },
     ]
-    for (const read of recencyReads) {
+    for (const read of factReads) {
       if (read.error && read.error.code !== 'PGRST116') {
-        throw new Error(`Failed to read ${read.label}: ${read.error.message}`)
+        throw dbError(read.error, `Failed to read ${read.label}`)
       }
+    }
+    // A count that could not be read is null, never a made-up zero, as the
+    // unbooked count already is: "0 customers" invites a duplicate card.
+    const countOrNull = (res: { count: number | null; error: { message: string } | null }, label: string): number | null => {
+      if (res.error) {
+        log.warn('count unavailable', { companyId, count: label, reason: res.error.message })
+        return null
+      }
+      return res.count ?? 0
     }
 
     const settings = settingsRes.data
@@ -266,10 +287,10 @@ export const companyCurrentResource: McpResource = {
         open_periods: openPeriodsRes.data ?? [],
       },
       counts: {
-        customers: customerCountRes.count ?? 0,
-        suppliers: supplierCountRes.count ?? 0,
-        open_invoices: openInvoiceCountRes.count ?? 0,
-        open_supplier_invoices: openSupplierInvoiceCountRes.count ?? 0,
+        customers: countOrNull(customerCountRes, 'customers'),
+        suppliers: countOrNull(supplierCountRes, 'suppliers'),
+        open_invoices: countOrNull(openInvoiceCountRes, 'open_invoices'),
+        open_supplier_invoices: countOrNull(openSupplierInvoiceCountRes, 'open_supplier_invoices'),
         uncategorized_transactions: unbookedTx?.total ?? null,
       },
       voucher_series: voucherSeries,

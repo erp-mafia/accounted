@@ -262,7 +262,9 @@ export function PeppolReceiveSettings() {
         if (!addonRequired) return t('access_requested')
         return canOpenAddon ? t('access_requested_addon_open', addonPrice) : t('access_requested_addon')
       case 'disabled': return t('access_disabled')
-      default: return planRequired ? null : t('access_none', addonPrice)
+      default:
+        if (planRequired) return null
+        return access.included_in_plan ? t('access_none_included') : t('access_none', addonPrice)
     }
   })()
   // What Peppol costs once it is on as the add-on; nothing when it is part of the plan.

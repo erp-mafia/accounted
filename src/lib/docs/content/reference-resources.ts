@@ -39,6 +39,12 @@ export interface ResourceGroup {
   description: string
   /** URL pattern segment that identifies endpoints belonging to this resource. */
   matcher: (path: string) => boolean
+  /**
+   * Keeps the page off docs.accounted.se (sidebar, reference overview,
+   * sitemap, llms-full.txt) while its feature is switched off. The endpoints
+   * keep their page here, so removing the flag is all a launch needs.
+   */
+  unlisted?: true
 }
 
 export const RESOURCES: ResourceGroup[] = [
@@ -68,7 +74,7 @@ export const RESOURCES: ResourceGroup[] = [
   { slug: 'bank-accounts', label: 'Bank accounts', group: 'Bank', description: 'The company\'s bank accounts (cash accounts, whose ids filter transactions), the bank connections that sync them and the Open Payments bank feed (reachable banks, connections, switch progress, the signatory link).', matcher: (p) => /\/(?:cash-accounts|bank-connections|bank-feed)(\/|$)/.test(p) },
   { slug: 'pos-sales', label: 'POS sales', group: 'Sales', description: 'Point-of-sale (kassasystem) venues connected through Accounted Connect, the business days they deliver, and booking a day as its daily takings voucher (gemensam verifikation) with the day report as underlag.', matcher: (p) => /\/pos-sales(\/|$)/.test(p) },
   { slug: 'webshop-orders', label: 'Webshop orders', group: 'Sales', description: 'The order and refund rows the Shopify, WooCommerce, Nyehandel and Zettle syncs deliver (VAT per rate, country, booking status), one order with the booking the Orders page would prefill, and booking one order with your own lines, linked to the order with its orderunderlag. A store without a connection sends its own orders and refunds with PUT /webshop-orders: each row answers with its outcome (inserted, updated, unchanged, frozen, held_elsewhere), dates are Swedish calendar days (a timestamp needs its UTC offset), and booking stays a separate step to review.', matcher: (p) => /\/webshop-orders(\/|$)/.test(p) },
-  { slug: 'spend', label: 'Spend', group: 'Purchases', description: 'Company card and spend platforms (Pleo and the like) connected through Accounted Connect, the approved and coded expenses they deliver with their receipts, and booking each expense as its verifikat.', matcher: (p) => /\/spend(\/|$)/.test(p) },
+  { slug: 'spend', unlisted: true, label: 'Spend', group: 'Purchases', description: 'Company card and spend platforms (Pleo and the like) connected through Accounted Connect, the approved and coded expenses they deliver with their receipts, and booking each expense as its verifikat.', matcher: (p) => /\/spend(\/|$)/.test(p) },
   { slug: 'journal-entries', label: 'Journal entries', group: 'Bookkeeping', description: 'The bookkeeping engine surface: verifikation lifecycle (draft, commit, reverse, correct).', matcher: (p) => /\/journal-entries(\/|$)/.test(p) },
   { slug: 'voucher-gap-explanations', label: 'Voucher gap explanations', group: 'Bookkeeping', description: 'Documented explanations for gaps in the voucher series, per BFNAR 2013:2.', matcher: (p) => /\/voucher-gap/.test(p) },
   { slug: 'fiscal-periods', label: 'Fiscal periods', group: 'Bookkeeping', description: 'Fiscal years and their lifecycle: create, edit, lock, unlock, close, year-end, opening balances, FX revaluation, and klarmarkering of years closed in a previous system. Under K3: the deferred tax inputs of a year, the 18.7 model for own development (accounting policies), and the transition to K3 (kap. 35: start, relief and note facts, commit).', matcher: (p) => /\/(?:fiscal-periods|k3-transition|accounting-policies)(\/|$)/.test(p) },
@@ -101,3 +107,6 @@ export const RESOURCES: ResourceGroup[] = [
   { slug: 'api-key', label: 'API key', group: 'Platform', description: 'What the calling key may do: its mode, scopes, and the companies it reaches with write access per company. Any valid key may call it.', matcher: (p) => /^\/api\/v1\/api-key$/.test(p) },
   { slug: 'service-accounts', label: 'Service accounts', group: 'Platform', description: 'An integration\'s own principal with a human sponsor: create, list, read and revoke service accounts, and mint or revoke their keys. Writes by their keys are recorded as the service account, acting for the sponsor.', matcher: (p) => /\/service-accounts(\/|$)/.test(p) },
 ]
+
+/** The reference pages docs.accounted.se shows. */
+export const LISTED_RESOURCES: ResourceGroup[] = RESOURCES.filter((r) => !r.unlisted)

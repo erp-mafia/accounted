@@ -143,7 +143,7 @@ describe('POST /api/webshop-orders/[id]/create-invoice', () => {
   })
 
   it('returns 404 when the order is missing', async () => {
-    enqueue({ data: null, error: { message: 'not found' } })
+    enqueue({ data: null, error: null })
     const { status, body } = await parseJsonResponse<{ error: { code: string } }>(
       await postCreate(),
     )

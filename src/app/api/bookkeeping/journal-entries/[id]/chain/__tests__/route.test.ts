@@ -360,4 +360,44 @@ describe('GET /api/bookkeeping/journal-entries/[id]/chain', () => {
     expect(logRecords.some((r) => r.level === 'warn' && r.msg === 'failed to read the card expense delete rule for the verifikat page')).toBe(true)
     expect(logRecords.filter((r) => r.level === 'error')).toEqual([])
   })
+
+  // #5524: the page offers to take the IB mark off only where the database
+  // would, and asks nothing for any other verifikat.
+  describe('the accounts an opening balance leaves out', () => {
+    const getLeftOut = async () =>
+      parseJsonResponse<{ data: { opening_balance_leaves_out: string[] } }>(
+        await GET(createMockRequest('/api/bookkeeping/journal-entries/entry-1/chain'), createMockRouteParams({ id: 'entry-1' })),
+      )
+    const withRpc = (entry: ReturnType<typeof makeJournalEntry>, answer: unknown) => {
+      const client = buildMockSupabase({ singleResult: entry })
+      client.rpc = vi.fn().mockImplementation(async (fn: string) => (fn === 'marked_opening_balance_left_out' ? answer : { data: null, error: null }))
+      mockCreateClient.mockResolvedValue(client)
+      return client
+    }
+
+    it('are answered for a posted opening balance', async () => {
+      const entry = makeJournalEntry({ id: 'entry-1', status: 'posted', source_type: 'opening_balance' })
+      const client = withRpc(entry, { data: [{ account_number: '2081' }, { account_number: '1510' }], error: null })
+
+      expect((await getLeftOut()).body.data.opening_balance_leaves_out).toEqual(['1510', '2081'])
+      expect(client.rpc).toHaveBeenCalledWith('marked_opening_balance_left_out', { p_company_id: 'company-1', p_entry_id: 'entry-1' })
+    })
+
+    it('are not asked for on an ordinary verifikat', async () => {
+      const client = withRpc(makeJournalEntry({ id: 'entry-1', status: 'posted' }), { data: [{ account_number: '1510' }], error: null })
+
+      expect((await getLeftOut()).body.data.opening_balance_leaves_out).toEqual([])
+      expect(client.rpc.mock.calls.map(([fn]) => fn)).not.toContain('marked_opening_balance_left_out')
+    })
+
+    it('are none when they cannot be read, and the page still answers', async () => {
+      const entry = makeJournalEntry({ id: 'entry-1', status: 'posted', source_type: 'opening_balance' })
+      withRpc(entry, { data: null, error: { message: 'connection reset' } })
+
+      const { status, body } = await getLeftOut()
+      expect(status).toBe(200)
+      expect(body.data.opening_balance_leaves_out).toEqual([])
+      expect(logRecords.some((r) => r.level === 'warn' && r.msg.startsWith('failed to read what the opening balance leaves out'))).toBe(true)
+    })
+  })
 })

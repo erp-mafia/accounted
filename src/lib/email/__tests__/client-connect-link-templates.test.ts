@@ -4,6 +4,7 @@ vi.mock('@/lib/branding/service', () => ({ getBranding: () => ({ appName: 'Accou
 
 import {
   generateClientLinkDoneEmailHtml,
+  generateClientLinkDoneEmailSubject,
   generateClientLinkDoneEmailText,
   generateClientLinkInviteEmailHtml,
   generateClientLinkInviteEmailSubject,
@@ -53,7 +54,7 @@ describe('client connect link mails', () => {
   })
 
   it('tells the sender what was done, calmly when Skatteverket still registers it', () => {
-    const data = { companyName: 'Ditt Bolag AB', person: { name: 'Anna Andersson', signatory: true }, steps: ['kyc', 'bank', 'skatteverket'] as const, skatteverketWaiting: true, clientsUrl: 'https://app.example.se/clients' }
+    const data = { companyName: 'Ditt Bolag AB', person: { name: 'Anna Andersson', signatory: true }, steps: ['kyc', 'bank', 'skatteverket'] as const, skatteverketWaiting: true, assessmentLeft: false, clientsUrl: 'https://app.example.se/clients' }
     const html = generateClientLinkDoneEmailHtml({ ...data, steps: [...data.steps] })
     expect(html).toContain('Anna Andersson (firmatecknare) legitimerade sig med BankID')
     expect(html).toContain('Banken är kopplad')
@@ -61,8 +62,19 @@ describe('client connect link mails', () => {
     expect(generateClientLinkDoneEmailText({ ...data, steps: [...data.steps], skatteverketWaiting: false })).toContain('- Ombud hos Skatteverket är godkänt')
   })
 
+  it("puts the byrå's own assessment last and opens it, when that is what is left", () => {
+    const data = { companyName: 'Ditt Bolag AB', person: { name: 'Anna Andersson', signatory: true }, steps: ['kyc', 'bank'] as ['kyc', 'bank'], skatteverketWaiting: false, assessmentLeft: true, clientsUrl: 'https://app.example.se/clients?kyc=company-1' }
+    expect(generateClientLinkDoneEmailSubject(data)).toBe('Ditt Bolag AB är klart, din bedömning är kvar')
+    const text = generateClientLinkDoneEmailText(data)
+    expect(text).toContain('- Banken är kopplad\n- Svaren till kundkännedomen finns, din riskbedömning är kvar')
+    expect(text).not.toContain('Svarade på frågan')
+    expect(text).toContain('Gör bedömningen: https://app.example.se/clients?kyc=company-1')
+    expect(generateClientLinkDoneEmailHtml(data)).toContain('>Gör bedömningen</a>')
+    expect(generateClientLinkDoneEmailSubject({ ...data, assessmentLeft: false })).toBe('Ditt Bolag AB är kopplat')
+  })
+
   it('says when the person is not a firmatecknare, and words it without a person when nobody identified', () => {
-    const base = { companyName: 'Ditt Bolag AB', steps: ['bank'] as ['bank'], skatteverketWaiting: false, clientsUrl: 'https://app.example.se/clients' }
+    const base = { companyName: 'Ditt Bolag AB', steps: ['bank'] as ['bank'], skatteverketWaiting: false, assessmentLeft: false, clientsUrl: 'https://app.example.se/clients' }
     expect(generateClientLinkDoneEmailText({ ...base, person: { name: 'Bo Berg', signatory: false } })).toContain('Bo Berg (inte firmatecknare enligt Bolagsverket)')
     expect(generateClientLinkDoneEmailText({ ...base, person: null })).toContain('Allt som länken för Ditt Bolag AB bad om är klart:')
   })

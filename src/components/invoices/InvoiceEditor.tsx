@@ -37,6 +37,7 @@ import {
 } from '@/lib/invoices/vat-rules'
 import { buildSummaryVatLines } from '@/lib/invoices/editor/summary-vat'
 import {
+  lineArticleFacts,
   lineArticleType,
   rateForArticlePick,
   rateForLineFactsChange,
@@ -65,6 +66,7 @@ import {
 } from '@/components/invoices/invoice-editor-flow'
 import { sortArticles } from '@/lib/articles/sort'
 import { articleLineName, documentLanguageOf, planArticleNameSwap, type DocumentLanguage } from '@/lib/articles/line-name'
+import { articleLinePrice } from '@/lib/articles/line-price'
 import ArticleCombobox from '@/components/invoices/ArticleCombobox'
 import { getAmountToPay } from '@/lib/bookkeeping/invoice-rounding'
 import { computeLineNet, computeLineVat, hasLineDiscount } from '@/lib/bookkeeping/invoice-line-amounts'
@@ -125,7 +127,7 @@ import {
   type PriorYearDeductions,
 } from '@/lib/bookkeeping/rot-rut-rules'
 import { UNDECRYPTABLE_PERSONAL_NUMBER_MASK } from '@/lib/customers/mask-personal-number'
-import { ORE_ROUNDING_ACCOUNT, roundOre } from '@/lib/money'
+import { multiplyOre, ORE_ROUNDING_ACCOUNT, roundOre } from '@/lib/money'
 import { oreRoundingAccountOff } from '@/lib/bookkeeping/ledger-carried-sek'
 import { selfBilledSaleAmounts } from '@/lib/invoices/self-billed-amounts'
 import { selfBilledDocumentVoucherId } from '@/lib/invoices/self-billed-document'
@@ -456,7 +458,9 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
   const isCopyMode = props.mode === 'copy'
   const initial = props.mode === 'edit' ? props.initial : null
   const copyInitial = props.mode === 'copy' ? props.initial : null
-  const initialOreRounding = initial?.ore_rounding ?? copyInitial?.ore_rounding
+  // Only a draft being edited keeps a choice of its own; a copy starts from
+  // the company setting like any new invoice (lib/invoices/copy-invoice.ts).
+  const initialOreRounding = initial?.ore_rounding
   const router = useRouter()
   const pathname = usePathname()
   const { toast } = useToast()
@@ -519,7 +523,7 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
       .then((data) => {
         if (!cancelled && data?.connection?.status === 'active') setStripeConnected(true)
       })
-      .catch(() => {})
+      .catch(() => {}) // no status read: the automatic payment link toggle stays hidden, as without Stripe
     return () => {
       cancelled = true
     }
@@ -538,7 +542,7 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
       .then((payload: { data?: { deduction_personnummer_masked?: string | null } } | null) => {
         if (!cancelled) setStoredPersonnummerMasked(payload?.data?.deduction_personnummer_masked ?? null)
       })
-      .catch(() => {})
+      .catch(() => {}) // no mask read: the hint shows without the number, never the digits
     return () => {
       cancelled = true
     }
@@ -710,6 +714,7 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
             try {
               return new URL(v).protocol === 'https:'
             } catch {
+              // not a URL: refused like any link that is not https
               return false
             }
           },
@@ -904,7 +909,7 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
   // its deduction, so a snap judges goods and ROT/RUT lines on their own
   // default (lineDefaultRate).
   const withArticleTypes = <T extends { article_id?: string | null }>(items: T[] | undefined) =>
-    (items ?? []).map((item) => ({ ...item, article_type: articleTypeOf(item?.article_id) }))
+    (items ?? []).map((item) => ({ ...item, ...lineArticleFacts(item?.article_id, articlesRef.current) }))
   const [savingArticleIndex, setSavingArticleIndex] = useState<number | null>(null)
   // Active balance-sheet, revenue and interest-income accounts (PH 246) for
   // the optional per-line posting override, plus which rows show that picker.
@@ -1370,7 +1375,11 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
       shouldDirty: true,
     })
     if (a.unit) setValue(`items.${index}.unit`, a.unit, { shouldDirty: true })
-    setValue(`items.${index}.unit_price`, Number(a.price_excl_vat) || 0, { shouldValidate: true, shouldDirty: true })
+    // Null: the article has no price of its own, so the row keeps the one it has.
+    const articlePrice = articleLinePrice(a, current?.unit_price)
+    if (articlePrice !== null) {
+      setValue(`items.${index}.unit_price`, articlePrice, { shouldValidate: true, shouldDirty: true })
+    }
     // Only adopt the article's VAT rate when it belongs to the customer's
     // DEFAULT set, never to the wider permitted set. An article's stored rate is
     // its domestic rate; nothing on it says the supply is one of the ML 6 kap.
@@ -1454,8 +1463,9 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
     // an invoice carries one currency for all its lines, so overwriting it would
     // relabel existing line amounts (or the user's explicit choice) as another
     // currency with no FX conversion, producing a legally wrong faktura and
-    // wrong VAT (ML 17 kap). The article's currency comes from the currencies
-    // reference table.
+    // wrong VAT (ML 17 kap). A price the row kept (articlePrice null) is an
+    // amount in the invoice's currency too. The article's currency comes from
+    // the currencies reference table.
     const currencyUserSet = Boolean(dirtyFields.currency)
     const invoiceHasOtherContent = (watchItems ?? []).some(
       (it, i) => i !== index && (Boolean(it?.article_id) || Number(it?.unit_price) > 0)
@@ -1465,7 +1475,8 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
       currencies.includes(a.currency as Currency) &&
       a.currency !== getValues('currency') &&
       !currencyUserSet &&
-      !invoiceHasOtherContent
+      !invoiceHasOtherContent &&
+      articlePrice !== null
     ) {
       setValue('currency', a.currency as Currency, { shouldDirty: true })
     }
@@ -2578,7 +2589,7 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
   }
   // (x + 0 is exact, so a ROT/RUT-only form sums exactly as before.)
   const deductionTotal =
-    Math.round((deductionByKind.rot + deductionByKind.rut + deductionByKind.gron_teknik) * 100) / 100
+    roundOre(deductionByKind.rot + deductionByKind.rut + deductionByKind.gron_teknik)
   // Same helper as the server validator (validateInvoice → deductionCapWarnings):
   // per-kind and shared yearly ceilings, on top of what this customer already
   // has this year. Statutory Swedish text (Skatteverket wording, stays Swedish
@@ -3830,6 +3841,7 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
     try {
       return new URL(url).protocol === 'https:' ? url : null
     } catch {
+      // not a URL: no link is printed, and the form refuses it on save
       return null
     }
   })()
@@ -5570,7 +5582,7 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
                                   {hasLineDiscount(item?.discount_percent) && (
                                     <span className="text-xs tabular-nums text-muted-foreground">
                                       &minus;{formatCurrency(
-                                        roundOre((item?.quantity || 0) * (item?.unit_price || 0)) - lineTotal,
+                                        multiplyOre(item?.quantity || 0, item?.unit_price || 0) - lineTotal,
                                         watchCurrency,
                                       )}
                                     </span>

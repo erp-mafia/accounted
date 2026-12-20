@@ -403,6 +403,7 @@ export async function updateSupplierInvoiceHeader(
   await releaseClaim()
 
   // No row matched: re-read, so the caller gets the reason that applies.
+  // read-error-ignored: picks only which refusal to give; the update already matched no row, and unread it answers SI_EDIT_CONFLICT
   const { data: current } = await supabase
     .from('supplier_invoices')
     .select('status, registration_journal_entry_id, invoice_date, supplier_invoice_number, document_id')

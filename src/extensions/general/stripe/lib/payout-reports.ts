@@ -36,6 +36,11 @@ import {
  * comes in. A row that has no report yet is tried again the next night, for
  * WINDOW_DAYS from its import.
  *
+ * Every connection has its turn first, each payout in it a short one. A payout
+ * that needs longer waits, with what was read of it, until the turns are over,
+ * and then goes on in what is left of the run. Without that it had the same
+ * short time every night and never got its report.
+ *
  * A row booked or linked by a person takes its pinned report along by itself
  * (propagateUnderlagForBookedTransaction). A row the bank matcher links does
  * not: a document on a verifikat stays there, and that link is a guess on
@@ -57,9 +62,11 @@ import {
 const WINDOW_DAYS = 30
 /** The longest one connection may take of a run, so one with a long history never holds up the rest. */
 const CONNECTION_SHARE_MS = 30_000
-/** The longest one payout may take of it: one too large to list in this time gets no report. */
+/** The longest one payout may take of it: one too large to list in this time goes on after the last connection's turn. */
 const PAYOUT_SHARE_MS = 10_000
 const PAGE_SIZE = 100
+/** The longest one page may take, so a request that hangs never uses up what the other payouts have left. */
+const PAGE_SHARE_MS = 20_000
 /** Days on either side of a payout in which another of the same amount makes the matcher's link to its verifikat a guess. */
 const TWIN_DAYS = 14
 
@@ -84,8 +91,9 @@ interface PayoutAmountRow {
 
 /**
  * Every item of a paged Stripe list; null when the deadline came before its
- * end. A page gets the time that is left and no retry, so a slow answer ends
- * at the deadline too: it throws, and the next night tries again.
+ * end. A page gets the time that is left, at most its own share, and no
+ * retry, so a slow answer ends at the deadline too: it throws. What was read stays in `items`, and a later
+ * call given the same `items` goes on from there.
  */
 async function listAll<T extends { id: string }>(
   fetchPage: (
@@ -93,14 +101,19 @@ async function listAll<T extends { id: string }>(
     bounds: Pick<Stripe.RequestOptions, 'timeout' | 'maxNetworkRetries'>,
   ) => Promise<{ data: T[]; has_more: boolean }>,
   deadlineMs: number,
+  items: T[] = [],
 ): Promise<T[] | null> {
-  const items: T[] = []
   for (let leftMs = deadlineMs - Date.now(); leftMs > 0; leftMs = deadlineMs - Date.now()) {
-    const { data, has_more: hasMore } = await fetchPage(items.at(-1)?.id, { timeout: leftMs, maxNetworkRetries: 0 })
+    const { data, has_more: hasMore } = await fetchPage(items.at(-1)?.id, { timeout: Math.min(leftMs, PAGE_SHARE_MS), maxNetworkRetries: 0 })
     items.push(...data)
     if (!hasMore || data.length === 0) return items
   }
   return null
+}
+
+/** Whether a Stripe request ended because the time it was given ran out (the SDK's StripeConnectionError over a timeout). */
+function ranOutOfTime(err: unknown): boolean {
+  return (err as { detail?: { code?: unknown } } | null)?.detail?.code === 'ETIMEDOUT'
 }
 
 /** The verifikat each row is on: the one that books it, or the one it is linked to. */
@@ -187,16 +200,50 @@ function hasReport(payout: Stripe.Payout): boolean {
   )
 }
 
-/** The payout's report onto its row. True when it was archived and pinned. */
+/** One payout's report to make, and what has been read of its transactions so far. */
+interface ReportJob {
+  connection: StripeConnection
+  row: PayoutRow
+  payout: Stripe.Payout
+  company: OrderUnderlagCompany
+  txnsRead: BalanceTxnLike[]
+}
+
+type ReportOutcome = 'archived' | 'none' | 'out_of_time'
+
+/** The payout's transactions, going on from what was read before; null when the deadline came first. */
+async function listTxns(stripe: ReportStripe, job: ReportJob, deadlineMs: number): Promise<BalanceTxnLike[] | null> {
+  const options = connectedAccountOptions(job.connection.stripe_account_id!)
+  try {
+    return await listAll<BalanceTxnLike>(
+      (startingAfter, bounds) =>
+        stripe.balanceTransactions.list(
+          {
+            payout: job.payout.id,
+            limit: PAGE_SIZE,
+            expand: ['data.source'],
+            ...(startingAfter ? { starting_after: startingAfter } : {}),
+          },
+          { ...options, ...bounds },
+        ),
+      deadlineMs,
+      job.txnsRead,
+    )
+  } catch (err) {
+    if (ranOutOfTime(err)) return null
+    throw err
+  }
+}
+
+/** The payout's report onto its row: 'archived' when it was archived and pinned. */
 async function archiveReport(
   supabase: SupabaseClient,
-  connection: StripeConnection,
-  row: PayoutRow,
-  payout: Stripe.Payout,
-  company: OrderUnderlagCompany,
-  listTxns: () => Promise<BalanceTxnLike[] | null>,
+  stripe: ReportStripe,
+  job: ReportJob,
+  deadlineMs: number,
   log: Logger,
-): Promise<boolean> {
+): Promise<ReportOutcome> {
+  const { connection, row, payout, company } = job
   const companyId = connection.company_id
   const name = payoutReportFilename(payout)
   // Archived before, and the row holds none: a person took it off. Once per
@@ -208,16 +255,10 @@ async function archiveReport(
     .eq('file_name', name)
     .limit(1)
   if (error) throw new Error(`archived report read failed: ${error.message}`)
-  if ((archived ?? []).length > 0) return false
+  if ((archived ?? []).length > 0) return 'none'
 
-  const txns = await listTxns()
-  if (!txns) {
-    log.warn('stripe payout has no report tonight: its transactions could not be listed in time', {
-      connectionId: connection.id,
-      payoutId: payout.id,
-    })
-    return false
-  }
+  const txns = await listTxns(stripe, job, deadlineMs)
+  if (!txns) return 'out_of_time'
   const model = buildPayoutReport(payout, txns, connection.display_name ?? connection.stripe_account_id!)
   if (!model) {
     log.warn('stripe payout has no report: its transactions do not add up to it', {
@@ -225,7 +266,7 @@ async function archiveReport(
       payoutId: payout.id,
       listed: txns.length,
     })
-    return false
+    return 'none'
   }
   const document = await uploadDocument(
     supabase,
@@ -252,7 +293,27 @@ async function archiveReport(
     await deleteDocument(supabase, companyId, document.id)
     throw new Error(`report ${document.id} could not be pinned: ${pinError.message}`)
   }
-  return (pinned ?? []).length > 0
+  return (pinned ?? []).length > 0 ? 'archived' : 'none'
+}
+
+/** archiveReport for one payout of many: its failure is its own, so the rest go on, and it is tried the next night. */
+async function tryReport(
+  supabase: SupabaseClient,
+  stripe: ReportStripe,
+  job: ReportJob,
+  deadlineMs: number,
+  log: Logger,
+): Promise<ReportOutcome> {
+  try {
+    return await archiveReport(supabase, stripe, job, deadlineMs, log)
+  } catch (err) {
+    log.error('stripe payout report could not be archived', err as Error, {
+      connectionId: job.connection.id,
+      companyId: job.connection.company_id,
+      payoutId: job.payout.id,
+    })
+    return 'none'
+  }
 }
 
 /**
@@ -323,12 +384,13 @@ function isTwin(row: PayoutAmountRow, other: PayoutAmountRow): boolean {
   )
 }
 
-/** One connection's missing reports; how many were archived. */
+/** One connection's missing reports; how many were archived. A payout that needs longer than its share is put in `waiting`. */
 async function archiveForConnection(
   supabase: SupabaseClient,
   stripe: ReportStripe,
   connection: StripeConnection,
   deadlineMs: number,
+  waiting: ReportJob[],
   log: Logger,
 ): Promise<number> {
   const rows = await rowsWithoutReport(supabase, connection)
@@ -367,31 +429,50 @@ async function archiveForConnection(
     const payout = payoutOf.get(row.external_id)
     if (!payout) continue
     if (Date.now() >= deadlineMs) break
-    const payoutDeadlineMs = Math.min(deadlineMs, Date.now() + PAYOUT_SHARE_MS)
-    const listTxns = () =>
-      listAll<BalanceTxnLike>(
-        (startingAfter, bounds) =>
-          stripe.balanceTransactions.list(
-            {
-              payout: payout.id,
-              limit: PAGE_SIZE,
-              expand: ['data.source'],
-              ...(startingAfter ? { starting_after: startingAfter } : {}),
-            },
-            { ...options, ...bounds },
-          ),
-        payoutDeadlineMs,
-      )
+    const job: ReportJob = { connection, row, payout, company: (company ?? {}) as OrderUnderlagCompany, txnsRead: [] }
+    const outcome = await tryReport(supabase, stripe, job, Math.min(deadlineMs, Date.now() + PAYOUT_SHARE_MS), log)
+    if (outcome === 'archived') count += 1
+    if (outcome === 'out_of_time') waiting.push(job)
+  }
+  return count
+}
+
+/**
+ * The payouts that needed longer than their share, once every connection has
+ * had its turn. One at a time, each with all that is left of the run: split
+ * between them, several large ones would each get too little every night. The
+ * night decides who is first, so one that is never done keeps the others
+ * waiting some nights, never all. How many were archived.
+ */
+async function archiveWaiting(
+  supabase: SupabaseClient,
+  stripe: ReportStripe,
+  waiting: ReadonlyArray<ReportJob>,
+  deadlineMs: number,
+  log: Logger,
+): Promise<number> {
+  const first = Math.floor(Date.now() / 86_400_000) % Math.max(waiting.length, 1)
+  let count = 0
+  for (const job of [...waiting.slice(first), ...waiting.slice(0, first)]) {
+    const { connection } = job
+    const outcome = await tryReport(supabase, stripe, job, deadlineMs, log)
+    if (outcome === 'out_of_time') {
+      log.warn('stripe payout has no report tonight: its transactions could not be listed in time', {
+        connectionId: connection.id,
+        payoutId: job.payout.id,
+        listed: job.txnsRead.length,
+      })
+    }
+    // Done with tonight: a large payout's transactions are not held while the next one is read.
+    job.txnsRead = []
+    if (outcome !== 'archived') continue
+    count += 1
     try {
-      if (await archiveReport(supabase, connection, row, payout, (company ?? {}) as OrderUnderlagCompany, listTxns, log)) {
-        count += 1
-      }
+      if (Date.now() < deadlineMs) await carryOntoVerifikat(supabase, connection.company_id)
     } catch (err) {
-      // One payout's failure is its own: the rest go on, and it is tried the next night.
-      log.error('stripe payout report could not be archived', err as Error, {
+      log.error('stripe payout report could not be put on its verifikat', err as Error, {
         connectionId: connection.id,
         companyId: connection.company_id,
-        payoutId: payout.id,
       })
     }
   }
@@ -409,6 +490,7 @@ export async function archiveStripePayoutReports(
   log: Logger,
 ): Promise<void> {
   let archived = 0
+  const waiting: ReportJob[] = []
   try {
     const connections = await fetchAllRows<StripeConnection>(({ from, to }) =>
       supabase
@@ -422,7 +504,7 @@ export async function archiveStripePayoutReports(
     for (const connection of connections) {
       if (Date.now() >= deadlineMs) {
         log.info('time budget reached; the remaining payout reports wait for the next run', { archived })
-        return
+        break
       }
       if (!connection.stripe_account_id) continue
       try {
@@ -431,6 +513,7 @@ export async function archiveStripePayoutReports(
           stripe,
           connection,
           Math.min(deadlineMs, Date.now() + CONNECTION_SHARE_MS),
+          waiting,
           log,
         )
         if (Date.now() < deadlineMs) await carryOntoVerifikat(supabase, connection.company_id)
@@ -441,6 +524,7 @@ export async function archiveStripePayoutReports(
         })
       }
     }
+    archived += await archiveWaiting(supabase, stripe, waiting, deadlineMs, log)
     log.info('stripe payout reports done', { connections: connections.length, archived })
   } catch (err) {
     log.error('stripe payout reports failed', err as Error, { archived })

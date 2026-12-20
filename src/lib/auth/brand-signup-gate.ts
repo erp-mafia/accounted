@@ -220,6 +220,10 @@ export async function resolveBrandDomainBounce(opts: {
   try {
     canonicalHost = new URL(opts.canonicalAppUrl).hostname
   } catch {
+    // A canonical URL that does not parse is a configuration error with
+    // nowhere to bounce to. Staying is safe: this is a navigation rule, not a
+    // security boundary (membership and RLS govern the data, see above).
+    log.warn('invite-only brand bounce skipped: the canonical app URL does not parse', { brandId: brand.id })
     return null
   }
   if (!canonicalHost || canonicalHost === normalizeHost(opts.host)) return null
@@ -247,6 +251,8 @@ export function readInviteTokenFromCookieHeader(header: string | null): string |
     try {
       return decodeURIComponent(value)
     } catch {
+      // A malformed escape is passed on as it stands: the invite acceptance
+      // re-validates the token server-side and refuses one that is not real.
       return value
     }
   }

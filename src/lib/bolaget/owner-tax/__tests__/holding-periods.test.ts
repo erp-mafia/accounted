@@ -124,3 +124,9 @@ describe('the pay paid from a day', () => {
     expect(evenlyPaidFrom(365_000, 2025, '2026-01-01')).toBe(0)
   })
 })
+
+describe('evenlyPaidFrom on its decimals', () => {
+  it('takes the exact share of the days: 10 000,05 x 61 / 366 is 1 666,675, so 1 666,68', () => {
+    expect(evenlyPaidFrom(10_000.05, 2024, '2024-11-01')).toBe(1_666.68)
+  })
+})

@@ -54,6 +54,7 @@ import { readInboxItemBookingState } from '@/lib/documents/inbox-item-claim'
 import { refuseWhenPairBooked } from '@/lib/operations/inbox-pair-guard'
 import { propagateUnderlagForBookedTransaction } from '@/lib/transactions/inbox-underlag'
 import { roundOre, sumOre } from '@/lib/money'
+import { expensePayoutDebits } from '@/lib/expenses/expense-payout-candidates'
 import { lineBalance } from '@/lib/bookkeeping/line-balance'
 import { findUnresolvableAccounts } from '@/lib/bookkeeping/account-validation'
 import { AccountsNotInChartError, BookingReviewRequiredError } from '@/lib/bookkeeping/errors'
@@ -560,7 +561,6 @@ const PAYOUT_CODES: Record<CreatePayoutBatchFailureCode, string> = {
   CLAIMS_NOT_FOUND: 'EXPENSE_PAYOUT_CLAIMS_NOT_FOUND',
   ALREADY_PAID: 'EXPENSE_PAYOUT_ALREADY_PAID',
   MIXED_CLAIMANTS: 'EXPENSE_PAYOUT_MIXED_CLAIMANTS',
-  MIXED_LIABILITY: 'EXPENSE_PAYOUT_MIXED_LIABILITY',
   FISCAL_PERIOD_NOT_FOUND: 'EXPENSE_PAYOUT_NO_FISCAL_PERIOD',
   PERIOD_LOCKED: 'PERIOD_LOCKED',
   ACCOUNT_NOT_IN_CHART: 'EXPENSE_PAYOUT_ACCOUNT_NOT_IN_CHART',
@@ -592,9 +592,9 @@ export interface ExpensePayoutInput {
 
 /**
  * Read-only mirror of create_expense_payout_batch's checks, in its order:
- * each claim registered, not on a payslip, one claimant, one liability
- * account, all found; the transfer (bank-line mode) equal to the total; an
- * open, unlocked year; both accounts active in the chart.
+ * each claim registered, not on a payslip, one claimant, all found; the
+ * transfer (bank-line mode) equal to the total; an open, unlocked year; the
+ * accounts active in the chart.
  */
 async function previewPayout(
   ctx: OperationContext,
@@ -661,9 +661,6 @@ async function previewPayout(
     if (claims.some((c) => claimantKey(c) !== claimantKey(first))) {
       return { ok: false, code: 'EXPENSE_PAYOUT_MIXED_CLAIMANTS' }
     }
-    if (claims.some((c) => c.liability_account !== first.liability_account)) {
-      return { ok: false, code: 'EXPENSE_PAYOUT_MIXED_LIABILITY' }
-    }
   }
   if (!first || claims.length !== claimIds.length) return { ok: false, code: 'EXPENSE_PAYOUT_CLAIMS_NOT_FOUND' }
 
@@ -686,10 +683,8 @@ async function previewPayout(
     }
   }
 
-  // An enskild firma owner's claim sits on 2018 (egen insättning); its
-  // repayment is an eget uttag on 2013 (DECISIONS 2026-09-06), as in the RPC.
-  const debitAccount = first.liability_account === '2018' ? '2013' : first.liability_account
-  for (const account of [input.cash_account, debitAccount]) {
+  const debits = expensePayoutDebits(claims)
+  for (const account of [input.cash_account, ...debits.map((d) => d.account_number)]) {
     const { data: chartRow, error: chartError } = await supabase
       .from('chart_of_accounts')
       .select('account_number, is_active')
@@ -718,7 +713,7 @@ async function previewPayout(
       verifikat: {
         description,
         lines: [
-          { account_number: debitAccount, debit_amount: total, credit_amount: 0 },
+          ...debits.map((d) => ({ account_number: d.account_number, debit_amount: d.amount_sek, credit_amount: 0 })),
           { account_number: input.cash_account, debit_amount: 0, credit_amount: total },
         ],
       },
@@ -793,8 +788,14 @@ export async function matchExpensePayout(
       .select('id, date, amount, currency, journal_entry_id, reconciliation_method, is_ignored, cash_account_id, transaction_voucher_links(journal_entry_id, role)')
       .eq('id', input.transaction_id)
       .eq('company_id', companyId)
-      .single()
-    if (fetchTxError || !transactionRow) return { ok: false, code: 'TX_CATEGORIZE_TX_NOT_FOUND' }
+      .maybeSingle()
+    // A failed read is no answer about the row: nothing is booked and a retry
+    // is the way on (an approval stays pending), never "not found".
+    if (fetchTxError && fetchTxError.code !== '22P02') {
+      txLog.error('expense payout: the bank row could not be read', fetchTxError as unknown as Error)
+      return { ok: false, code: 'BANK_ROW_READ_FAILED' }
+    }
+    if (!transactionRow) return { ok: false, code: 'TX_CATEGORIZE_TX_NOT_FOUND' }
     const transaction = transactionRow as GatedBankRow & {
       date: string
       amount: number

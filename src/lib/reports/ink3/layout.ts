@@ -6,6 +6,8 @@ import type { Ink3FieldDefinition, Ink3FieldTable } from './field-table'
  * taxable twin in the second column, and which boxes are sums of others.
  */
 
+/** 5.12 Eget kapital: one row for all of 206x and 207x. */
+export const INK3R_EQUITY = '8735'
 /** 6.20 Årets resultat enligt bokföringen, vinst and förlust. */
 export const INK3R_BOOKKEEPING_RESULT = { profit: '8663', loss: '8763' } as const
 /** 6.21 Justerat resultat (the taxable column's result), vinst and förlust. */

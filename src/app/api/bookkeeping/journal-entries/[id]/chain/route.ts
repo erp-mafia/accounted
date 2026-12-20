@@ -8,11 +8,14 @@ import {
   type SpendItemDeleteBlock,
 } from '@/lib/core/bookkeeping/voucher-delete-guard'
 import { k3TransitionRecordsVoucher } from '@/lib/core/bookkeeping/k3-transition-voucher'
+import { markedOpeningBalanceLeavesOut } from '@/lib/import/opening-balance/existing'
 import { toError } from '@/lib/errors/to-error'
+import { dbError } from '@/lib/errors/db-error'
+import { errorResponse } from '@/lib/errors/get-structured-error'
 
 export const GET = withRouteContext<{ params: Promise<{ id: string }> }>(
   'bookkeeping.journal_entry.chain',
-  async (_request, { supabase, companyId, log }, { params }) => {
+  async (_request, { supabase, companyId, log, requestId }, { params }) => {
   const { id } = await params
 
   // Fetch the requested entry with lines
@@ -37,12 +40,16 @@ export const GET = withRouteContext<{ params: Promise<{ id: string }> }>(
     if (fk && !visited.has(fk)) toVisit.add(fk)
   }
 
-  // Also find entries that reference this entry (reverse lookup)
-  const { data: referencing } = await supabase
+  // Also find entries that reference this entry (reverse lookup). A chain
+  // read that fails answers an error: a chain shown without its storno or
+  // correction says the verifikat was never corrected, and invites a second
+  // rättelse.
+  const { data: referencing, error: referencingError } = await supabase
     .from('journal_entries')
     .select('id')
     .eq('company_id', companyId)
     .or(`reverses_id.eq.${id},reversed_by_id.eq.${id},correction_of_id.eq.${id}`)
+  if (referencingError) return errorResponse(dbError(referencingError, 'Journal entry chain'), log, { requestId })
 
   if (referencing) {
     for (const r of referencing) {
@@ -57,11 +64,12 @@ export const GET = withRouteContext<{ params: Promise<{ id: string }> }>(
     toVisit.clear()
     for (const bid of batch) visited.add(bid)
 
-    const { data: batchEntries } = await supabase
+    const { data: batchEntries, error: batchError } = await supabase
       .from('journal_entries')
       .select('id, reverses_id, reversed_by_id, correction_of_id')
       .eq('company_id', companyId)
       .in('id', batch)
+    if (batchError) return errorResponse(dbError(batchError, 'Journal entry chain'), log, { requestId })
 
     if (!batchEntries) continue
 
@@ -81,11 +89,12 @@ export const GET = withRouteContext<{ params: Promise<{ id: string }> }>(
       ])
       .join(',')
 
-    const { data: refs } = await supabase
+    const { data: refs, error: refsError } = await supabase
       .from('journal_entries')
       .select('id')
       .eq('company_id', companyId)
       .or(batchOr)
+    if (refsError) return errorResponse(dbError(refsError, 'Journal entry chain'), log, { requestId })
 
     if (refs) {
       for (const r of refs) {
@@ -99,12 +108,13 @@ export const GET = withRouteContext<{ params: Promise<{ id: string }> }>(
   let chain: typeof entry[] = []
 
   if (chainIds.length > 0) {
-    const { data: chainEntries } = await supabase
+    const { data: chainEntries, error: chainError } = await supabase
       .from('journal_entries')
       .select('*, lines:journal_entry_lines(*)')
       .eq('company_id', companyId)
       .in('id', chainIds)
       .order('created_at', { ascending: true })
+    if (chainError) return errorResponse(dbError(chainError, 'Journal entry chain'), log, { requestId })
 
     chain = await Promise.all((chainEntries || []).map((e) => withAllLines(supabase, e)))
   }
@@ -112,6 +122,7 @@ export const GET = withRouteContext<{ params: Promise<{ id: string }> }>(
   // Check if entry is the last in its voucher series (enables delete button in UI)
   let isLastInSeries = false
   if (entry.status === 'posted') {
+    // read-error-ignored: an unread series end leaves isLastInSeries false, so the page only hides Radera; delete_last_voucher decides a delete itself
     const { data: maxResult } = await supabase
       .from('journal_entries')
       .select('voucher_number')
@@ -165,6 +176,18 @@ export const GET = withRouteContext<{ params: Promise<{ id: string }> }>(
     }
   }
 
+  // The accounts a verifikat marked as the year's IB leaves out, where its mark
+  // can be taken away (#5524): the page then offers that. Asked for an IB
+  // only; a failed read offers nothing, as before.
+  let openingBalanceLeavesOut: string[] = []
+  if (entry.source_type === 'opening_balance' && entry.status === 'posted') {
+    try {
+      openingBalanceLeavesOut = await markedOpeningBalanceLeavesOut(supabase, companyId, entry.id)
+    } catch (err) {
+      log.warn('failed to read what the opening balance leaves out for the verifikat page', { entryId: id, error: toError(err).message })
+    }
+  }
+
   return NextResponse.json({
     data: {
       entry,
@@ -173,6 +196,7 @@ export const GET = withRouteContext<{ params: Promise<{ id: string }> }>(
       delete_block: deleteBlock,
       k3_transition_voucher: k3TransitionVoucher,
       spend_item_delete_block: spendItemDeleteBlock,
+      opening_balance_leaves_out: openingBalanceLeavesOut,
     },
   })
   },

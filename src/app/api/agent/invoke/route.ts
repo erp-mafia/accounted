@@ -59,6 +59,8 @@ const BodySchema = z.object({
         try {
           return JSON.stringify(v).length <= MAX_USER_MESSAGE_LEN
         } catch {
+          // Args that cannot be serialised (a cycle, a BigInt) cannot be sent
+          // on either: refused as invalid, a 400.
           return false
         }
       },
@@ -289,6 +291,8 @@ export async function POST(request: Request) {
           controller.enqueue(encoder.encode(JSON.stringify(event) + '\n'))
           return true
         } catch {
+          // The reader cancelled (the tab closed): false is run-turn's signal
+          // that nobody listens and it stops emitting; the turn still persists.
           return false
         }
       }

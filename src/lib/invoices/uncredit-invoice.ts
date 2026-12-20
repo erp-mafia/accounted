@@ -429,12 +429,13 @@ export async function uncreditInvoice(
     return failed(undoError, { reversal_entry_id: reversalEntryId })
   }
   if (!undone || undone.length === 0) {
-    const { data: now } = await supabase
+    const { data: now, error: nowError } = await supabase
       .from('invoices')
       .select('status, credit_undone_at')
       .eq('id', creditNote.id)
       .eq('company_id', companyId)
       .maybeSingle()
+    if (nowError) return failed(nowError, { reversal_entry_id: reversalEntryId })
     if (!now?.credit_undone_at) {
       return failed(new Error('credit note changed while its credit was undone'), { reversal_entry_id: reversalEntryId })
     }

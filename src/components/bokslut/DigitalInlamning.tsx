@@ -279,7 +279,7 @@ export function DigitalInlamning({ periodId }: { periodId: string }) {
               if (!cancelled) setRegistryCase(caseBody.data as BolagsverketCase)
             }
           })
-          .catch(() => undefined)
+          .catch(() => undefined) // the registry lines are left out; nothing in the filing reads them
       })
       .catch(() => {
         if (!cancelled) setExtensionActive(false)

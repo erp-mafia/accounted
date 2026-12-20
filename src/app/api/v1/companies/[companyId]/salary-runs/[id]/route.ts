@@ -21,9 +21,7 @@ import { readV1JsonBody } from '@/lib/api/v1/body'
 import { deleteDraftSalaryRun } from '@/lib/salary/delete-run'
 import { updateDraftSalaryRun, type SalaryRunHeaderPatch } from '@/lib/salary/update-run'
 import { projectSalaryRunDetail } from '@/lib/salary/run-detail'
-
-// Inline; the project's shared isoDate is not exported from lib/api/schemas.
-const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Expected YYYY-MM-DD date format')
+import { isoDateSchema } from '@/lib/invariants/zod'
 
 const SalaryRunStatus = z.enum(['draft', 'review', 'approved', 'paid', 'booked', 'corrected'])
 
@@ -134,7 +132,7 @@ export const GET = withApiV1<{ params: Promise<{ companyId: string; id: string }
 // ──────────────────────────────────────────────────────────────────
 
 const UpdateSalaryRunSchema = z.object({
-  payment_date: isoDate.optional(),
+  payment_date: isoDateSchema.optional(),
   voucher_series: z.string().regex(/^[A-Z]$/, 'Verifikationsserie måste vara en bokstav A-Z').optional(),
   notes: z.string().max(2000).nullable().optional(),
 })

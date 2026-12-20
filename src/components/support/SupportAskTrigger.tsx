@@ -1,5 +1,6 @@
 'use client'
 
+import { useEffect, useRef } from 'react'
 import { usePathname } from 'next/navigation'
 import { useTranslations } from 'next-intl'
 import { useFabHidden } from '@/components/agent/use-fab-hidden'
@@ -25,15 +26,22 @@ import { AGENT_FAB_PROPS, FAB_ABOVE_BOTTOM_BAR_CLASS } from '@/components/ui/fab
  * open (the panel sits where the button is), not on /chat, where the page
  * itself offers the question, nor on the verifikation editor, which is kept
  * clear of floating buttons.
+ *
+ * While the panel is minimized none of that holds: the button is the panel,
+ * folded, and the only way back into its conversation, so it shows wherever
+ * the panel could, for everyone, and without the X that would hide it.
  */
 export function SupportAskTrigger({
   hidden = false,
   open,
+  minimized = false,
   onOpen,
 }: {
   hidden?: boolean
-  /** The panel is open. */
+  /** The panel is open and drawn. */
   open: boolean
+  /** The panel is open but folded into this button (lib/support/dock.ts). */
+  minimized?: boolean
   onOpen: () => void
 }) {
   const t = useTranslations('support_link')
@@ -44,30 +52,49 @@ export function SupportAskTrigger({
     'support',
   )
 
+  // Folding moves the focus here: the minimize button that had it is gone
+  // with the panel, and a keyboard user would land on the top of the page.
+  const restoreRef = useRef<HTMLButtonElement>(null)
+  const wasMinimizedRef = useRef(minimized)
+  useEffect(() => {
+    if (minimized && !wasMinimizedRef.current) restoreRef.current?.focus()
+    wasMinimizedRef.current = minimized
+  }, [minimized])
+
   const segments = pathname?.split('/').filter(Boolean) ?? []
   const onEditor = segments[0] === 'bookkeeping' && Boolean(segments[1]) && segments[1] !== 'year-end' && segments[1] !== 'new'
-  if (effectiveHidden || open || pathname?.startsWith('/chat') || onEditor) return null
+  if (open) return null
+  if (!minimized && (effectiveHidden || pathname?.startsWith('/chat') || onEditor)) return null
 
   return (
     <div
       {...AGENT_FAB_PROPS}
       className={`fixed bottom-4 right-4 z-[45] hidden items-center gap-0.5 rounded-pop bg-popover p-1 shadow-float md:flex ${FAB_ABOVE_BOTTOM_BAR_CLASS}`}
     >
-      <Button type="button" variant="ghost" size="toolbar" onClick={onOpen}>
+      <Button
+        ref={restoreRef}
+        type="button"
+        variant="ghost"
+        size="toolbar"
+        onClick={onOpen}
+        data-attr={minimized ? 'support-panel-restore' : undefined}
+      >
         <QuestionMarkCircleIcon className="h-4 w-4" />
         {t('ask_fab')}
       </Button>
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon-toolbar"
-        className="text-muted-foreground"
-        aria-label={t('ask_fab_hide')}
-        title={t('ask_fab_hide')}
-        onClick={() => void hideFab()}
-      >
-        <XMarkIcon className="h-4 w-4" />
-      </Button>
+      {!minimized && (
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-toolbar"
+          className="text-muted-foreground"
+          aria-label={t('ask_fab_hide')}
+          title={t('ask_fab_hide')}
+          onClick={() => void hideFab()}
+        >
+          <XMarkIcon className="h-4 w-4" />
+        </Button>
+      )}
     </div>
   )
 }

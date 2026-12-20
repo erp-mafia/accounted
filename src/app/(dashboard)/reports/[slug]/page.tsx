@@ -2,6 +2,7 @@ import { notFound, redirect } from 'next/navigation'
 import { getReport } from '@/lib/reports/catalog'
 import { FocusedReport } from '@/components/reports/FocusedReport'
 import { ownerTaxHref as ownerTaxHrefFor } from '@/lib/bolaget/gate'
+import { incomeTaxApiAvailable } from '@/lib/skatteverket/income-tax-api'
 import { getDashboardAuthContext, getDashboardCompanyId, getDashboardFiscalPeriods } from '../../request-context'
 import type { FiscalPeriod } from '@/types'
 
@@ -39,12 +40,18 @@ export default async function ReportSlugPage({
     ? await ownerTaxHrefFor((await getDashboardAuthContext()).supabase, companyId)
     : null
 
+  // Whether the INK2 and INK3 pages offer to send the return to Skatteverket:
+  // their help and notes say how the return is filed from there.
+  const sendsReturn =
+    (slug === 'ink2-declaration' || slug === 'ink3-declaration') && companyId !== null && incomeTaxApiAvailable(companyId)
+
   return (
     <FocusedReport
       slug={slug}
       initialPeriods={(periods ?? []) as FiscalPeriod[]}
       initialCompanyId={companyId}
       ownerTaxHref={ownerTaxHref}
+      sendsReturn={sendsReturn}
     />
   )
 }

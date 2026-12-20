@@ -20,6 +20,7 @@ import { withApiV1 } from '@/lib/api/v1/with-api-v1'
 import { v1ErrorResponse, v1ValidationError } from '@/lib/api/v1/errors'
 import { applyBookedFilter } from '@/lib/transactions/unbooked'
 import { openTransactionClaims } from '@/lib/pending-operations/transaction-claims'
+import { ISO_DATE_MESSAGE, ISO_DATE_RE } from '@/lib/invariants/iso-date'
 
 const TransactionSummary = z.object({
   id: z.string().uuid(),
@@ -65,12 +66,12 @@ const ListFilters = z.object({
   currency: z.string().min(1).max(8).optional().describe('Only transactions in this currency code (e.g. SEK).'),
   date_from: z
     .string()
-    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .regex(ISO_DATE_RE, ISO_DATE_MESSAGE)
     .optional()
     .describe('YYYY-MM-DD. Transactions dated on or after this date.'),
   date_to: z
     .string()
-    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .regex(ISO_DATE_RE, ISO_DATE_MESSAGE)
     .optional()
     .describe('YYYY-MM-DD. Transactions dated on or before this date.'),
   search: z

@@ -62,6 +62,32 @@ beforeEach(() => {
   })
 })
 
+describe('createSupplierInvoice: an ankomstnummer another invoice took', () => {
+  const refusedOver = (index: string) => ({ error: { code: '23505', message: `duplicate key value violates unique constraint "${index}"` } })
+  const create = () =>
+    createSupplierInvoice({ supabase: db.supabase as unknown as SupabaseClient, companyId: 'company-1', userId: 'user-1', log }, body())
+
+  it('draws the next number and registers the invoice once', async () => {
+    setUp({ bankgiro: '5050-1055' })
+    db.setTable('rpc:get_next_arrival_number', [{ data: 7 }, { data: 8 }])
+    db.setTable('supplier_invoices', [refusedOver('idx_supplier_invoices_company_arrival_number'), CREATED])
+
+    expect((await create()).ok).toBe(true)
+
+    expect(db.payloads('supplier_invoices', 'insert').map((row) => (row as { arrival_number: number }).arrival_number)).toEqual([7, 8])
+    expect(db.payloads('supplier_invoice_items', 'insert')).toHaveLength(1)
+    expect(mockRegisterExpenseClaim).toHaveBeenCalledTimes(1)
+  })
+
+  it('answers the invoice number taken at once, without a second try', async () => {
+    setUp({ bankgiro: '5050-1055' })
+    db.setTable('supplier_invoices', refusedOver('idx_supplier_invoices_company_supplier_number'))
+
+    expect(await create()).toMatchObject({ ok: false, code: 'SI_CREATE_DUPLICATE_INVOICE_NUMBER' })
+    expect(db.payloads('supplier_invoices', 'insert')).toHaveLength(1)
+  })
+})
+
 describe('createSupplierInvoice: the account the document states', () => {
   it('keeps a changed account on the invoice and leaves the supplier card alone', async () => {
     setUp({ bankgiro: '5050-1055' })

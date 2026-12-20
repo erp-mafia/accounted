@@ -72,6 +72,7 @@ import { propagateLegacyPayeeWrite } from '@/lib/cash-accounts/invoice-payee'
 import { importExistingDimensionCodes } from '@/lib/dimensions/import-existing'
 import type { OperationContext, OperationOutcome, OperationWarning } from '@/lib/operations/types'
 import { requireSettingsAdmin } from '@/lib/company/settings-writer'
+import { fiscalYearLockedToCalendar, isEntityType } from '@/lib/company/entity-type'
 import { invoiceSeriesBehindMessages, readInvoiceSeries } from '@/lib/company/invoice-number-series'
 import { quoteSeriesBehindMessages, readHighestQuoteNumber } from '@/lib/company/quote-number-series'
 import { resolveOrgNumberChange } from '@/lib/company/org-number'
@@ -505,10 +506,15 @@ export async function updateCompanySettings(
     }
   }
 
-  // Enskild firma must use calendar year (BFL 3 kap.)
+  // A fysisk person (enskild firma) must use the calendar year (BFL 3 kap. 1 §).
   const effectiveEntityType = body.entity_type || oldSettings?.entity_type
   const effectiveFYStartMonth = body.fiscal_year_start_month ?? oldSettings?.fiscal_year_start_month
-  if (effectiveEntityType === 'enskild_firma' && effectiveFYStartMonth && effectiveFYStartMonth !== 1) {
+  if (
+    isEntityType(effectiveEntityType) &&
+    fiscalYearLockedToCalendar(effectiveEntityType) &&
+    effectiveFYStartMonth &&
+    effectiveFYStartMonth !== 1
+  ) {
     return refuse('SETTINGS_EF_CALENDAR_YEAR')
   }
 

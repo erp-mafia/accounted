@@ -25,6 +25,9 @@ export interface SystemDeadlineDraft {
   priority: 'critical' | 'important' | 'normal'
 }
 
+/** The statuses the status engine sets by date: a row in any other is one a person is working on. */
+export const DATED_DEADLINE_STATUSES: readonly string[] = ['upcoming', 'action_needed', 'overdue']
+
 /** The columns of the existing row a write compares against. */
 export interface SystemDeadlineRow {
   id: string
@@ -71,7 +74,7 @@ export async function writeSystemDeadline(
   if (row.is_completed || row.dismissed_at) return
   if (row.due_date === draft.dueOn && row.title === draft.title) return
   // A moved date gets its status recomputed unless a person is working on it.
-  const recompute = row.due_date !== draft.dueOn && ['upcoming', 'action_needed', 'overdue'].includes(row.status)
+  const recompute = row.due_date !== draft.dueOn && DATED_DEADLINE_STATUSES.includes(row.status)
   const { error } = await service
     .from('deadlines')
     .update({

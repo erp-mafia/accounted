@@ -41,6 +41,7 @@ import { generateINK2Declaration } from '@/lib/reports/ink2/ink2-engine'
 import { loadShareSalesForTax, shareSaleContextFrom, type Ink2ShareSales } from '@/lib/reports/ink2/share-sales'
 import { priorYearDeficit, priorYearDeficitWarning } from '@/lib/reports/ink2/prior-year-deficit'
 import { schablonintaktForTaxYear } from '@/lib/reports/ink2/schablonintakt'
+import { isBolagsskattOn } from '@/lib/reports/ink2/corporate-tax'
 import {
   computePeriodiseringsfondUppraekning,
   hasFondReversal,
@@ -62,7 +63,7 @@ export interface DispositionState {
   /** The year's result as the declaration reads it, posted dispositions in it. */
   result: YearResult
   taxAdjustments: TaxAdjustmentSnapshot
-  /** Bolagsskatt already on 8910 (this flow's and any manual posting). */
+  /** Bolagsskatt already on the year's tax accounts, isYearTaxAccount (this flow's and any manual posting). */
   bookedTax: number
   existingFonder: ExistingFond[]
   /** INK2S 4.9: book depreciation on fast egendom against its tax plan. */
@@ -300,6 +301,18 @@ export async function bolagsskattOnLedger(
 }
 
 /**
+ * Whether the tax on the books is the tax this bolagsskatt proposal computes
+ * (isBolagsskattOn: the öre dropped, or the nearest krona the bokslut booked
+ * before). The card's verdict and the POST's refusal both read it.
+ */
+export function bookedTaxIsProposed(bookedTax: number, proposal: ProposedDisposition): boolean {
+  const taxableResult = proposal.computation?.taxableResult
+  return typeof taxableResult === 'number'
+    ? isBolagsskattOn(bookedTax, taxableResult)
+    : bookedTax === proposal.amount
+}
+
+/**
  * The year's closing underskott as the year-end close leaves it, with no
  * proposal pending (closingDeficitAfterClose): the loss carried forward the
  * deferred tax step posts with (the dispositions route) and the one the K3
@@ -457,6 +470,7 @@ export async function buildDispositionsProposal(
     .single()
   const period = requireFiscalPeriod(periodRead)
 
+  // read-error-ignored: the settings row is only a hint; unread, resolveCompanyEntityType reads companies and throws on its own failure
   const { data: settings } = await supabase
     .from('company_settings')
     .select('entity_type')
@@ -636,8 +650,7 @@ export async function buildDispositionsProposal(
     zeroedBy: zeroingDispositions(pending, bolagsskatt.amount, taxAsBooked),
   }
   if (bookedTax > 0) {
-    const expectedTax = bolagsskatt.amount
-    const matches = bookedTax === expectedTax
+    const matches = bookedTaxIsProposed(bookedTax, bolagsskatt)
     completedDispositions.push({
       kind: 'bolagsskatt',
       label: 'Bolagsskatt 20,6 %',

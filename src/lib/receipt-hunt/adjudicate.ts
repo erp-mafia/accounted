@@ -73,6 +73,7 @@ const VerdictSchema = z.object({
       try {
         return JSON.parse(v)
       } catch {
+        // Not JSON: hand the string on and let the schema refuse it.
         return v
       }
     },

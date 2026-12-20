@@ -86,6 +86,7 @@ async function latestBankSyncAt(
   account: Pick<CashAccountRow, 'id' | 'bank_connection_id'>,
   connectionSyncedAt?: string | null,
 ): Promise<string | null> {
+  // read-error-ignored: only the account's "last synced" time on the status card; unread, it shows the connection's or none
   const { data } = await supabase
     .from('transactions')
     .select('created_at')
@@ -98,6 +99,7 @@ async function latestBankSyncAt(
 
   let lastSyncedAt = connectionSyncedAt ?? null
   if (connectionSyncedAt === undefined && account.bank_connection_id) {
+    // read-error-ignored: only the account's "last synced" time on the status card; unread, it shows the newest row's
     const { data: connection } = await supabase
       .from('bank_connections')
       .select('last_synced_at')
@@ -356,7 +358,7 @@ export async function listReconciliationAccounts(
       const connectionSyncedAt = a.bank_connection_id ? (syncedAtByConnection.get(a.bank_connection_id) ?? null) : null
       // One read of the sync time serves both the status and the row.
       const syncedAtRead = latestBankSyncAt(supabase, companyId, a, connectionSyncedAt)
-      syncedAtRead.catch(() => undefined)
+      syncedAtRead.catch(() => undefined) // awaited below, where a failure is handled
       if (withStatus) {
         try {
           status = await bankStatus(supabase, companyId, a, window, today, connectionSyncedAt, syncedAtRead)

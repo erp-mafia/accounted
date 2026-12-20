@@ -83,6 +83,8 @@ function makeMock(opts: {
   supplierUpdates?: Array<Record<string, unknown>>
   /** Served by the awaited (non-maybeSingle) suppliers list query: candidate search. */
   supplierList?: Array<Record<string, unknown>>
+  /** When set, the candidate search (the list read with .limit()) answers this error. */
+  candidateReadError?: { message: string; code: string }
   /** Served by the .single() defaults/tenancy fetch. Pass explicit null to simulate a supplier missing from the company. */
   supplierRecord?: Record<string, unknown> | null
   /** When set, company_settings serves this vat_registered flag. */
@@ -110,6 +112,7 @@ function makeMock(opts: {
   // .ilike() chain ending in maybeSingle(). The last filter method decides
   // which single-row result maybeSingle() serves.
   let lastFilter: 'eq' | 'ilike' = 'eq'
+  let limited = false
   const supplierChain = (): unknown =>
     new Proxy(
       {},
@@ -145,9 +148,22 @@ function makeMock(opts: {
                   : { data: { id: 'resolved-supplier', default_expense_account: '6540' }, error: null },
               )
           }
+          if (prop === 'limit') {
+            return () => {
+              limited = true
+              return supplierChain()
+            }
+          }
           if (prop === 'then') {
-            return (resolve: (v: unknown) => void) =>
-              resolve({ data: opts.supplierList ?? [], error: null })
+            return (resolve: (v: unknown) => void) => {
+              const candidateSearch = limited
+              limited = false
+              resolve(
+                candidateSearch && opts.candidateReadError
+                  ? { data: null, error: opts.candidateReadError }
+                  : { data: opts.supplierList ?? [], error: null },
+              )
+            }
           }
           return () => supplierChain()
         },
@@ -465,6 +481,24 @@ describe('gnubok_create_supplier_invoice_from_inbox: execute', () => {
     // Next hint prefills gnubok_create_supplier from the extraction.
     expect(result.next.tool).toBe('gnubok_create_supplier')
     expect(result.next.args).toEqual({ name: 'Acme AB', org_number: '5566778899' })
+  })
+
+  it('answers a failed candidate read as the failure, never as "no similar supplier exists, create it"', async () => {
+    const supabase = makeMock({
+      inbox: {
+        id: 'inbox-4',
+        status: 'received',
+        extracted_data: baseExtracted,
+        matched_supplier_id: null,
+        created_supplier_invoice_id: null,
+        document_id: 'doc-4',
+      },
+      supplierByOrg: null,
+      supplierByName: null,
+      candidateReadError: { message: 'canceling statement due to statement timeout', code: '57014' },
+    })
+    const tool = tools.find((t) => t.name === 'gnubok_create_supplier_invoice_from_inbox')!
+    await expect(tool.execute({ inbox_item_id: 'inbox-4' }, 'company-1', 'user-1', supabase)).rejects.toMatchObject({ code: '57014' })
   })
 
   it('unresolved supplier with a near-miss candidate returns it with a retry-with-override next hint', async () => {
@@ -860,6 +894,33 @@ describe('gnubok_create_supplier_invoice_from_inbox: execute', () => {
     expect(lines.find((l) => l.account_number === '6540')?.debit_amount).toBe(1595)
     expect(lines.find((l) => l.account_number === '2641')?.debit_amount).toBe(120)
     expect(lines.find((l) => l.account_number === '2440')?.credit_amount).toBe(1715)
+  })
+
+  it('scales the unit price with the foreign VAT on its decimals: 10,18 x 24,23 / 20,36 is 12,115', async () => {
+    // 2 x 10,18 + 19 % foreign VAT 3,87 = 24,23: the unit price is half of it, 12,115, so 12,12.
+    const foreign = {
+      ...baseExtracted,
+      totals: { subtotal: 20.36, vat: 3.87, total: 24.23 },
+      lineItems: [{ description: 'Utländsk tjänst', quantity: 2, unitPrice: 10.18, lineTotal: 20.36, vatRate: 19 }],
+    }
+    const inserts: Array<Record<string, unknown>> = []
+    const supabase = makeMock({
+      inbox: {
+        id: 'inbox-vat-3',
+        status: 'received',
+        extracted_data: foreign,
+        matched_supplier_id: 'supplier-1',
+        created_supplier_invoice_id: null,
+        document_id: 'doc-vat-3',
+      },
+      inserts,
+    })
+    const tool = tools.find((t) => t.name === 'gnubok_create_supplier_invoice_from_inbox')!
+    const result = (await tool.execute({ inbox_item_id: 'inbox-vat-3' }, 'company-1', 'user-1', supabase)) as { staged: boolean }
+
+    expect(result.staged).toBe(true)
+    const params = inserts[0].params as { items: Array<{ line_total: number; unit_price: number }> }
+    expect(params.items[0]).toMatchObject({ line_total: 24.23, unit_price: 12.12 })
   })
 
   it('rejects apply_slp when the line resolves to a non-741x account (staging-time guard)', async () => {

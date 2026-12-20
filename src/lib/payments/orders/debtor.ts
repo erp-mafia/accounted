@@ -15,6 +15,7 @@
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { dbError } from '@/lib/errors/db-error'
 import { normalizeIban } from '@/lib/cash-accounts/ledger-slots'
 import { isValidIban } from '@/lib/payments/payment-details'
 import { isSveaBankIban, lookupBicByBankName, lookupBicByClearing, SVEA_BANK_BICS } from '@/lib/payments/bank-account'
@@ -74,15 +75,24 @@ export type DebtorResolution =
 const ALANDSBANKEN_BIC = 'AABASESS'
 
 /**
+ * Northmill (2026-12-19, crm#2774): every payment from it so far, to
+ * suppliers, salaries and the skattekonto alike, was refused by the bank or
+ * the provider (SERVICE_INVALID) after the person approved it. None has gone
+ * through. Reading the account works and is not affected.
+ */
+const NORTHMILL_BIC = 'NOHLSESS'
+
+/**
  * Banks, by 8-character BIC, that the payment provider does not pay from.
  * Svea Bank (2026-10-25, crm#1424): Open Payments hides it from its bank
  * catalogue, so the bank lookup that comes before every payment answers 404
  * PRODUCT_UNKNOWN and the person met the refusal only after approving.
  * Connect carries Svea by hand for reading, not for payments, and payments
- * from it are unconfirmed. Ålandsbanken: see ALANDSBANKEN_BIC. An account at
- * such a bank is refused here, so every list says why and no prepare starts.
+ * from it are unconfirmed. Ålandsbanken: see ALANDSBANKEN_BIC. Northmill: see
+ * NORTHMILL_BIC. An account at such a bank is refused here, so every list says
+ * why and no prepare starts.
  */
-const PAYMENT_PROVIDER_UNREACHED_BICS: ReadonlySet<string> = new Set([...SVEA_BANK_BICS, ALANDSBANKEN_BIC])
+const PAYMENT_PROVIDER_UNREACHED_BICS: ReadonlySet<string> = new Set([...SVEA_BANK_BICS, ALANDSBANKEN_BIC, NORTHMILL_BIC])
 
 /** BIC for a Swedish IBAN from its bank code, or null when the code is not confidently known. */
 export function bicFromSwedishIban(iban: string): string | null {
@@ -136,12 +146,14 @@ export async function loadDebtor(
   companyId: string,
   cashAccountId: string,
 ): Promise<DebtorResolution | { ok: false; reason: 'not_found' }> {
-  const { data: account } = await supabase
+  const { data: account, error } = await supabase
     .from('cash_accounts')
     .select('id, iban, currency, name, enabled, bank_connection:bank_connections(bank_name, bic, affiliated_aspsp_id, psu_type)')
     .eq('id', cashAccountId)
     .eq('company_id', companyId)
     .maybeSingle()
+  // Unread is not "the company has no such account".
+  if (error) throw dbError(error)
   if (!account) return { ok: false, reason: 'not_found' }
   const acct = account as unknown as DebtorAccountSource & { bank_connection: DebtorConnectionSource | null }
   return resolveDebtor(acct, acct.bank_connection)

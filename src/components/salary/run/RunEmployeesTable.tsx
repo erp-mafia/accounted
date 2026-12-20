@@ -28,6 +28,7 @@ import type { ReviewReason, ReviewWarning } from '@/lib/salary/run-review'
 import { useRunReview } from './use-run-review'
 import { cn } from '@/lib/utils'
 import { roundOre } from '@/lib/money'
+import { degreeAdjustedMonthlySalary } from '@/lib/salary/work-schedule'
 import type { EmployeeMasked, SalaryRunEmployee } from '@/types'
 import { formatRunAmount, periodLabelOf, type RunDetail } from './types'
 
@@ -350,7 +351,7 @@ export function RunEmployeesTable({
                   <span className="text-xs text-muted-foreground tabular-nums whitespace-nowrap">
                     {t('degree_hint', {
                       degree: degree.toLocaleString('sv-SE'),
-                      amount: formatRunAmount(roundOre((basis.monthlySalary || 0) * (degree / 100))),
+                      amount: formatRunAmount(degreeAdjustedMonthlySalary(basis.monthlySalary, degree)),
                     })}
                   </span>
                 ) : null

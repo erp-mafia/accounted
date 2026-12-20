@@ -115,6 +115,7 @@ async function bodyExcerpt(response: Response): Promise<string | null> {
     if (!text) return null
     return text.length > MAX_AUDIT_ERROR_LEN ? text.slice(0, MAX_AUDIT_ERROR_LEN) + '…' : text
   } catch {
+    // Only the audit excerpt is lost; the status still records the failure.
     return null
   }
 }
@@ -140,6 +141,7 @@ async function outcomeOfResponse(response: Response, audit: SkvAudit): Promise<C
   try {
     body = await response.clone().json()
   } catch {
+    // Answered as a Skatteverket error, not as ok.
     return {
       outcome: 'skv_error',
       responseStatus: response.status,
@@ -589,6 +591,7 @@ function apiHintFromUrl(url: string): string {
     const parts = new URL(url).pathname.split('/').filter(Boolean)
     return parts.length >= 1 ? parts.slice(0, 3).join('/') : url
   } catch {
+    // Only names the service in a message: the whole URL names it too.
     return url
   }
 }
@@ -634,6 +637,7 @@ function connectorHost(connectBaseUrl: string): string {
   try {
     return new URL(connectBaseUrl).host
   } catch {
+    // Only names the operator in a message: the configured value names it too.
     return connectBaseUrl
   }
 }
@@ -659,6 +663,30 @@ function isApigwClientRefusalResponse(body: string, wwwAuthenticate: string): bo
     /client-id-enforcement/i.test(wwwAuthenticate) ||
     /invalid client id or secret/i.test(body)
   )
+}
+
+/**
+ * Skatteverket's gateway answering its own internal failure with a 401,
+ * observed verbatim on production (2026-12), for every BankID call for hours,
+ * a token issued seconds before in the OAuth callback included:
+ *
+ *   401, WWW-Authenticate: Bearer realm="OAuth2 Client Realm"
+ *   { "error": "Internal server error" }
+ *
+ * Nothing in it is about the token, so it is not SESSION_EXPIRED: read as one
+ * (a reconsent code), it flagged each fresh login needs_reconsent and asked
+ * for a reconnect that the next call flagged again, the #1155 class. Matches
+ * the whole `error` value, or the whole plain-text body, and nothing that only
+ * mentions it.
+ */
+function isSkvInternalErrorBody(body: string): boolean {
+  let said: unknown = body
+  try {
+    said = (JSON.parse(body) as { error?: unknown } | null)?.error
+  } catch {
+    // Not JSON: the plain-text body is the answer.
+  }
+  return typeof said === 'string' && /^\s*internal server error\s*$/i.test(said)
 }
 
 /**
@@ -808,7 +836,10 @@ export async function skvRequestWithAuth(
       await new Promise((resolve) => setTimeout(resolve, waitMs))
       continue
     }
-    await recordCall(audit, auth.mode, trace, await outcomeOfResponse(response, audit))
+    const record = await outcomeOfResponse(response, audit)
+    // The status Skatteverket sent: the transport hands its internal-error
+    // 401 on as a 503 (isSkvInternalErrorBody), and the row says what came.
+    await recordCall(audit, auth.mode, trace, { ...record, responseStatus: trace.status ?? record.responseStatus })
     return response
   }
 }
@@ -823,7 +854,9 @@ export async function skvRequestWithAuth(
  * - Rate limiting
  *
  * Error semantics differ by mode: user-mode 401/403s map to the reconnect
- * codes (SESSION_EXPIRED, TOKEN_REVOKED, ...); system-mode failures never
+ * codes (SESSION_EXPIRED, TOKEN_REVOKED, ...), except Skatteverket's own
+ * internal error on a 401, handed on as a 503 in both modes
+ * (isSkvInternalErrorBody); system-mode failures never
  * touch skatteverket_tokens and map to SYSTEM_AUTH_FAILED (run-level
  * credential problem) or OMBUD_GRANT_MISSING (this company has not granted,
  * or has revoked, the behorighet).
@@ -1044,6 +1077,24 @@ async function sendSkvRequest(
       body: safeBodyForLog(text),
       headers: skvHeaders,
     })
+
+    // Skatteverket failing inside, not a verdict on the credential: handed on
+    // as its service down (503), in both auth modes, so every caller words it
+    // as Skatteverket's own fault (isSkvInternalErrorBody). A 503, not a 500:
+    // the filing doors keep an approved operation pending on a 502/503/504
+    // and consume it on a 500, and this answer came to every call for hours,
+    // so it is cured by waiting. A challenge that names an OAuth error
+    // (insufficient_scope, invalid_token) is about the token whatever the
+    // body says, and keeps its verdict below, as does the explicit
+    // Client-ID-Enforcement challenge (isApigwClientRefusalResponse). The
+    // audit row keeps the 401 Skatteverket sent (trace.status).
+    if (
+      isSkvInternalErrorBody(text) &&
+      !/\berror\s*=/i.test(wwwAuth) &&
+      !/client-id-enforcement/i.test(wwwAuth)
+    ) {
+      return new Response(text, { status: 503, statusText: 'Service Unavailable', headers: response.headers })
+    }
 
     // The gateway refusing the APIGW client is decided before any bearer is
     // evaluated, so it is the same verdict in both auth modes.
@@ -1346,10 +1397,13 @@ export class SkatteverketAuthError extends Error {
      * isApigwClientRefusalResponse), an installation-level state no connection
      * can change. FORBIDDEN_UNEXPLAINED: a user-mode 403 whose body named no
      * cause the transport knows, which a service client may word as what its
-     * own 403 means. Kept off `code` on purpose: every existing consumer of
-     * ACCESS_DENIED / SYSTEM_AUTH_FAILED (error map, MCP, v1 API) stays correct.
+     * own 403 means. SCOPE_NOT_GRANTED: the stored token lacks the scope of the
+     * one API asked, and still works for the others (income-tax-client.ts), so
+     * connecting again may help and no cron asks for it. Kept off `code` on
+     * purpose: every existing consumer of ACCESS_DENIED / SYSTEM_AUTH_FAILED
+     * (error map, MCP, v1 API) stays correct.
      */
-    public readonly detail?: 'APIGW_CLIENT_REFUSED' | 'FORBIDDEN_UNEXPLAINED'
+    public readonly detail?: 'APIGW_CLIENT_REFUSED' | 'FORBIDDEN_UNEXPLAINED' | 'SCOPE_NOT_GRANTED'
   ) {
     super(message)
     this.name = 'SkatteverketAuthError'

@@ -5,6 +5,9 @@ import { isAccountNumber } from '@/lib/invariants/account-number'
 import { formatCurrency } from '@/lib/utils'
 import { roundOre, truncateToWholeKronor } from '@/lib/money'
 import { companyIdentityFrom } from '@/lib/company/org-number'
+import { filesIncomeReturn, isEntityType } from '@/lib/company/entity-type'
+import { fetchAllRows } from '@/lib/supabase/fetch-all'
+import { revenueMomskodIsMomsfri } from '@/lib/reports/vat-revenue-accounts'
 import {
   SIGN_RECLASSIFICATION_RULES,
   isInRanges,
@@ -60,7 +63,9 @@ function signed(start: string, end: string): NEAccountRange {
  * what is booked on the account"): the split below follows the account's VAT
  * status, R1 for momspliktig (export, VMB and omvänd moms included) and R2
  * for momsfri, with 3100 and 39xx on R2 unless the account says momspliktig.
- * R3 (bil- och bostadsförmån) has no BAS account.
+ * This is the split by BAS number; an account with a momskod of its own is
+ * split by that (neRutaForAccount). R3 (bil- och bostadsförmån) has no BAS
+ * account.
  */
 export const NE_ACCOUNT_RANGES: readonly NEAccountRange[] = [
   line('3000', '3003', 'R1'),
@@ -323,12 +328,56 @@ export function neBalansFromBalances(
 /**
  * The ruta an account balance goes to, or null when no range covers the
  * account. `balance` is debit minus credit.
+ *
+ * `vatTreatment` is the account's own momskod. On an account the ranges send
+ * to R1 or R2 it decides, as the momsdeklaration reads it: momsfri ('exempt',
+ * ruta 42) is R2 and any other revenue momskod is R1 (revenueMomskodIsMomsfri).
+ * Skatteverket, "Deklarera enskild näringsverksamhet": "I R1 redovisar du
+ * intäkter från din momspliktiga verksamhet. Det gäller även om du inte
+ * redovisar någon utgående moms på intäkten" and "I R2 redovisar du intäkter
+ * som hör till momsfri verksamhet"; SKV 282 utgåva 9, "Beräkning av momsfria
+ * intäkter (R2)". Without a revenue momskod the account's number decides.
  */
-export function neRutaForAccount(accountNumber: string, balance: number): NERuta | null {
+export function neRutaForAccount(
+  accountNumber: string,
+  balance: number,
+  vatTreatment?: string | null,
+): NERuta | null {
   if (!isAccountNumber(accountNumber)) return null
   const range = NE_ACCOUNT_RANGES.find((r) => accountNumber >= r.start && accountNumber <= r.end)
   if (!range) return null
-  return balance < 0 ? range.income : range.cost
+  const ruta = balance < 0 ? range.income : range.cost
+  if (ruta !== 'R1' && ruta !== 'R2') return ruta
+  const momsfri = revenueMomskodIsMomsfri(vatTreatment)
+  if (momsfri === null) return ruta
+  return momsfri ? 'R2' : 'R1'
+}
+
+/**
+ * The momskod on each class 3 account that has one, the column the
+ * momsdeklaration reads (fetchDynamicVatAccounts), so R1 and R2 split the
+ * revenue the way ruta 05-42 do.
+ */
+async function fetchRevenueVatTreatments(
+  supabase: SupabaseClient,
+  companyId: string,
+): Promise<Map<string, string>> {
+  const rows = await fetchAllRows<{ account_number: string; default_vat_treatment: string | null }>(
+    ({ from, to }) =>
+      supabase
+        .from('chart_of_accounts')
+        .select('account_number, default_vat_treatment')
+        .eq('company_id', companyId)
+        .eq('account_class', 3)
+        .not('default_vat_treatment', 'is', null)
+        .order('account_number', { ascending: true })
+        .range(from, to),
+  )
+  const treatments = new Map<string, string>()
+  for (const row of rows) {
+    if (row.default_vat_treatment) treatments.set(row.account_number, row.default_vat_treatment)
+  }
+  return treatments
 }
 
 /** An income statement account: class 3-8, except the result accounts 899x. */
@@ -407,7 +456,7 @@ export async function generateNEDeclaration(
 
   const { orgNumber, entityType } = await companyIdentityFrom(supabase, companyId, settings)
 
-  if (entityType !== 'enskild_firma') {
+  if (!isEntityType(entityType) || filesIncomeReturn(entityType) !== 'NE') {
     throw new Error('NE declaration is only for enskild firma (sole proprietorship)')
   }
 
@@ -421,6 +470,7 @@ export async function generateNEDeclaration(
   const trialBalance = await generateTrialBalance(supabase, companyId, fiscalPeriodId, {
     closingEntry: 'exclude-final',
   })
+  const revenueVatTreatments = await fetchRevenueVatTreatments(supabase, companyId)
 
   const accountNameMap = new Map<string, string>()
   const accountBalances = new Map<string, number>()
@@ -481,7 +531,7 @@ export async function generateNEDeclaration(
 
     bookedResult -= balance
     const accountName = accountNameMap.get(accountNumber) || `Konto ${accountNumber}`
-    const ruta = neRutaForAccount(accountNumber, balance)
+    const ruta = neRutaForAccount(accountNumber, balance, revenueVatTreatments.get(accountNumber))
     if (!ruta) {
       unmapped.push({ accountNumber, accountName, balance })
       continue

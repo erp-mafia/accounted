@@ -190,6 +190,7 @@ function isValidUtf8(buffer: ArrayBuffer): boolean {
     new TextDecoder('utf-8', { fatal: true }).decode(buffer)
     return true
   } catch {
+    // Not UTF-8: the caller tries the other encodings.
     return false
   }
 }
@@ -281,6 +282,20 @@ function parseSIEDateString(dateStr: string): string | null {
   }
 
   return `${year}-${month}-${day}`
+}
+
+/**
+ * 29 February for a #RAR end of 28 February in a leap year; null for any other
+ * end. A räkenskapsår ends on the last day of a month (BFL 3 kap. 1 §, twelve
+ * calendar months; the import refuses any other end), but some source systems
+ * write 28 February every year, and a verifikat dated the 29th then fell
+ * outside the file's own year.
+ */
+function leapYearFebruaryEnd(end: string): string | null {
+  if (!end.endsWith('-02-28')) return null
+  const year = Number(end.slice(0, 4))
+  const isLeapYear = new Date(Date.UTC(year, 1, 29)).getUTCMonth() === 1
+  return isLeapYear ? `${year}-02-29` : null
 }
 
 /**
@@ -737,27 +752,39 @@ export function parseSIEFile(content: string): ParsedSIEFile {
           // message to "no fiscal year defined".
           const yearIndex = parseInt(fields[1], 10)
           const start = parseSIEDateString(fields[2])
-          const end = parseSIEDateString(fields[3])
+          const statedEnd = parseSIEDateString(fields[3])
 
           if (!Number.isInteger(yearIndex)) {
             addIssue(issues, 'warning', lineNum, `Ogiltigt årsindex i #RAR: "${fields[1] ?? ''}"`, tag)
             break
           }
 
-          if (!start || !end) {
+          if (!start || !statedEnd) {
             addIssue(issues, 'warning', lineNum, 'Invalid fiscal year dates', tag)
             break
           }
 
-          if (end < start) {
+          if (statedEnd < start) {
             addIssue(
               issues,
               'warning',
               lineNum,
-              `Räkenskapsårets slutdatum (${end}) ligger före startdatumet (${start}) i #RAR ${yearIndex}`,
+              `Räkenskapsårets slutdatum (${statedEnd}) ligger före startdatumet (${start}) i #RAR ${yearIndex}`,
               tag
             )
             break
+          }
+
+          const end = leapYearFebruaryEnd(statedEnd) ?? statedEnd
+          if (end !== statedEnd) {
+            addIssue(
+              issues,
+              'warning',
+              lineNum,
+              `Räkenskapsåret i #RAR ${yearIndex} slutar ${statedEnd} i filen, men februari ${end.slice(0, 4)} har 29 dagar. ` +
+                `Det läses som ${end}: ett räkenskapsår slutar på månadens sista dag (BFL 3 kap.).`,
+              tag
+            )
           }
 
           if (exceedsFiscalYearCap(start, end)) {
@@ -794,6 +821,9 @@ export function parseSIEFile(content: string): ParsedSIEFile {
           const account = accounts.find((a) => a.number === accountNum)
           if (account) {
             account.sruCode = sruCode
+            // Some programs quote the code ("7241").
+            const code = parseStringField(sruCode)
+            if (code) (account.sruCodes ??= []).push(code)
           }
           break
         }

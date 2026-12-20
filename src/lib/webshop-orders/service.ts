@@ -21,6 +21,7 @@ import {
   JournalEntryNotBalancedError,
   isBookkeepingError,
 } from '@/lib/bookkeeping/errors'
+import { dbError } from '@/lib/errors/db-error'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import type { OperationContext, OperationOutcome, OperationWarning } from '@/lib/operations/types'
 import { checkOrderBankRow, type OrderBankRow } from '@/lib/webshop-orders/order-bank-row'
@@ -97,6 +98,14 @@ const WARNING_TEXT: Record<string, { sv: string; en: string }> = {
     sv: 'Betalsättet är markerat som fakturaflöde för butiken. Överväg Skapa faktura i stället för att bokföra direkt.',
     en: 'This payment method is marked as invoice flow for the store. Consider Create invoice instead of booking directly.',
   },
+  not_booked_here_method: {
+    sv: 'Betalsättet är inställt på Bokförs inte här för butiken. Kontrollera att försäljningen inte redan är bokförd på annat sätt.',
+    en: 'This payment method is set to Not booked here for the store. Check that the sale is not already booked some other way.',
+  },
+  not_booked_here_refund: {
+    sv: 'Betalsättet är inställt på Bokförs inte här för butiken. Bokför återbetalningen bara om ordern är bokförd här, och på samma betalkonto som ordern.',
+    en: 'This payment method is set to Not booked here for the store. Book the refund only if its order is booked here, and on the same payment account as the order.',
+  },
 }
 
 function warning(code: keyof typeof WARNING_TEXT): OperationWarning {
@@ -114,6 +123,9 @@ export function webshopOrderWarnings(
   settings: WebshopStoreSettings | null,
 ): OperationWarning[] {
   const out: OperationWarning[] = []
+  // Whether to book it at all, before the hints on how.
+  const { invoiceMode, notBookedHere } = resolvePaymentAccount(order, settings)
+  if (notBookedHere) out.push(warning(order.row_type === 'order' ? 'not_booked_here_method' : 'not_booked_here_refund'))
   const country = order.customer_country?.toUpperCase()
   // The store's country rules answer the question for the buckets they
   // cover; the hint stays for the rest, and for platforms they do not apply to.
@@ -128,9 +140,7 @@ export function webshopOrderWarnings(
   }
   if (order.vat_breakdown.length === 0) out.push(warning('vat_breakdown_missing'))
   else if (unsupportedSwedishRates(routing).length > 0) out.push(warning('unsupported_vat_rate'))
-  if (order.row_type === 'order' && resolvePaymentAccount(order, settings).invoiceMode) {
-    out.push(warning('invoice_mode_method'))
-  }
+  if (order.row_type === 'order' && invoiceMode) out.push(warning('invoice_mode_method'))
   if (suggestedBooking(order, settings)?.gap?.booked === null) out.push(warning('vat_breakdown_gap'))
   return out
 }
@@ -231,13 +241,16 @@ async function loadStoreSettings(
   ctx: OperationContext,
   order: Pick<WebshopOrder, 'platform' | 'store_scope'>,
 ): Promise<WebshopStoreSettings | null> {
-  const { data } = await ctx.supabase
+  const { data, error } = await ctx.supabase
     .from('webshop_store_settings')
     .select('*')
     .eq('company_id', ctx.companyId)
     .eq('platform', order.platform)
     .eq('store_scope', order.store_scope)
     .maybeSingle()
+  // Unread is not "no store settings": the prefill would name the default
+  // payment account instead of the store's own.
+  if (error) throw dbError(error, 'webshop store settings read failed')
   return (data as WebshopStoreSettings | null) ?? null
 }
 
@@ -286,7 +299,13 @@ export async function getWebshopOrder(
       return { ok: false, code: 'WEBSHOP_ORDER_READ_FAILED' }
     }
   }
-  const settings = await loadStoreSettings(ctx, order)
+  let settings: WebshopStoreSettings | null
+  try {
+    settings = await loadStoreSettings(ctx, order)
+  } catch (err) {
+    ctx.log.error('failed to read the webshop store settings', err as Error)
+    return { ok: false, code: 'WEBSHOP_ORDER_READ_FAILED' }
+  }
   const payment = resolvePaymentAccount(order, settings)
   const entryDate = defaultEntryDate(order)
   return {
@@ -386,12 +405,16 @@ async function prepareBooking(
   const entryDate = input.entry_date ?? defaultEntryDate(resolved)
   let fiscalPeriodId = input.fiscal_period_id ?? null
   if (fiscalPeriodId) {
-    const { data: period } = await supabase
+    const { data: period, error: periodError } = await supabase
       .from('fiscal_periods')
       .select('id, name, period_start, period_end')
       .eq('id', fiscalPeriodId)
       .eq('company_id', companyId)
       .maybeSingle()
+    if (periodError) {
+      ctx.log.error('webshop order fiscal period read failed', periodError)
+      return { ok: false, code: 'WEBSHOP_ORDER_READ_FAILED' }
+    }
     if (!period) return typedFailure(new FiscalPeriodNotFoundError())
     if (entryDate < period.period_start || entryDate > period.period_end) {
       return typedFailure(
@@ -495,7 +518,13 @@ export async function bookWebshopOrderWithLines(
       if (!checked.ok) return { ok: false, code: checked.code, details: checked.details }
       bankRow = checked.row
     }
-    const settings = await loadStoreSettings(ctx, order)
+    let settings: WebshopStoreSettings | null
+    try {
+      settings = await loadStoreSettings(ctx, order)
+    } catch (err) {
+      ctx.log.error('failed to read the webshop store settings', err as Error)
+      return { ok: false, code: 'WEBSHOP_ORDER_READ_FAILED' }
+    }
     return {
       ok: true,
       dryRun: true,

@@ -384,7 +384,7 @@ export async function previewCurrencyRevaluation(
     // derives outstanding from total - paid_amount (see year-end-service),
     // so the same definition is used here, öre-rounded.
     const total = Number(inv.total) || 0
-    const live = Math.round((total - (Number(inv.paid_amount) || 0)) * 100) / 100
+    const live = roundOre(total - (Number(inv.paid_amount) || 0))
     const outstanding = receivablePayments
       ? outstandingAsOf(inv, total, live, receivablePayments, closingDate)
       : live
@@ -471,7 +471,7 @@ export async function previewCurrencyRevaluation(
     const amountInCurrency = outstanding
     const originalSek = sekOfForeign(amountInCurrency, inv.exchange_rate)
     const closingSek = sekOfForeign(amountInCurrency, closingRate)
-    const difference = Math.round((closingSek - originalSek) * 100) / 100
+    const difference = roundOre(closingSek - originalSek)
 
     if (Math.abs(difference) < 0.01) continue
 
@@ -498,7 +498,7 @@ export async function previewCurrencyRevaluation(
 
     const originalSek = sekOfForeign(amountInCurrency, si.exchange_rate)
     const closingSek = sekOfForeign(amountInCurrency, closingRate)
-    const difference = Math.round((closingSek - originalSek) * 100) / 100
+    const difference = roundOre(closingSek - originalSek)
 
     if (Math.abs(difference) < 0.01) continue
 
@@ -554,7 +554,7 @@ export async function previewCurrencyRevaluation(
   if (debit1510 > 0) {
     lines.push({
       account_number: '1510',
-      debit_amount: Math.round(debit1510 * 100) / 100,
+      debit_amount: roundOre(debit1510),
       credit_amount: 0,
       line_description: 'Omvärdering kundfordringar: orealiserad kursvinst',
     })
@@ -563,14 +563,14 @@ export async function previewCurrencyRevaluation(
     lines.push({
       account_number: '1510',
       debit_amount: 0,
-      credit_amount: Math.round(credit1510 * 100) / 100,
+      credit_amount: roundOre(credit1510),
       line_description: 'Omvärdering kundfordringar: orealiserad kursförlust',
     })
   }
   if (debit2440 > 0) {
     lines.push({
       account_number: '2440',
-      debit_amount: Math.round(debit2440 * 100) / 100,
+      debit_amount: roundOre(debit2440),
       credit_amount: 0,
       line_description: 'Omvärdering leverantörsskulder: orealiserad kursvinst',
     })
@@ -579,7 +579,7 @@ export async function previewCurrencyRevaluation(
     lines.push({
       account_number: '2440',
       debit_amount: 0,
-      credit_amount: Math.round(credit2440 * 100) / 100,
+      credit_amount: roundOre(credit2440),
       line_description: 'Omvärdering leverantörsskulder: orealiserad kursförlust',
     })
   }
@@ -1196,8 +1196,8 @@ export interface PostedRevaluationLine {
 export function revaluationReversalLines(lines: PostedRevaluationLine[]): CreateJournalEntryLineInput[] {
   return lines.map((line) => ({
     account_number: line.account_number,
-    debit_amount: Math.round((Number(line.credit_amount) || 0) * 100) / 100,
-    credit_amount: Math.round((Number(line.debit_amount) || 0) * 100) / 100,
+    debit_amount: roundOre(Number(line.credit_amount) || 0),
+    credit_amount: roundOre(Number(line.debit_amount) || 0),
     line_description: `Återföring: ${line.line_description ?? ''}`.trim(),
     ...(isKronorCurrency(line.currency)
       ? {}
@@ -1212,7 +1212,7 @@ function resultEffect(lines: CreateJournalEntryLineInput[]): number {
     const accountClass = line.account_number.charAt(0)
     if (accountClass >= '3' && accountClass <= '8') net += line.credit_amount - line.debit_amount
   }
-  return Math.round(net * 100) / 100
+  return roundOre(net)
 }
 
 export interface CurrencyRevaluationReversals {

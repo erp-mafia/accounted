@@ -74,8 +74,9 @@ import {
   markConnectionRevoked,
   recordProbeResult,
 } from './lib/connection-store'
-import { errorResponseFromCode, extractBookkeepingDetails } from '@/lib/errors/get-structured-error'
+import { errorResponseFromCode, extractBookkeepingDetails, isTransientFailure } from '@/lib/errors/get-structured-error'
 import { toError } from '@/lib/errors/to-error'
+import { dbError } from '@/lib/errors/db-error'
 import { userFacingFailure } from '@/lib/errors/get-error-message'
 import { isBookkeepingError } from '@/lib/bookkeeping/errors'
 import { currentSkvEnvironment, hasOmbudReadAccess, resolveReadAuth, resolveUserReadAuth } from './lib/resolve-auth'
@@ -125,6 +126,7 @@ import {
   attachBookingSuggestions,
   bokforSkattekontoTransaction,
   bokforSkattekontoTransactionsBatch,
+  failedBeforeAnyBooking,
   DUPLICATE_REASON_MAX_LENGTH,
   findSkattekontoLedgerHolding,
   ledgerHoldOfRows,
@@ -149,13 +151,28 @@ import { isSkatteverketEnabled } from '@/lib/skatteverket/enabled'
 import { incomeTaxApiAvailable } from '@/lib/skatteverket/income-tax-api'
 import { getIncomeTaxStatuses, isIncomeTaxIdentity, statusForYear } from './lib/income-tax-client'
 import {
-  incomeTaxStatusKey,
-  readStoredIncomeTaxStatus,
+  FILED_QUESTIONS,
+  filedQuestion,
+  openSendQuestions,
+  resultNotCarriedSv,
+  yearNotEndedSv,
+  type FiledQuestion,
+  type IncomeTaxSendQuestions,
+} from './lib/income-tax-send-check'
+import {
+  keptIncomeTaxStatus,
   recordIncomeTaxStatus,
-  SKV_STATUS_FILED,
-  SKV_STATUS_FINAL_TAX,
+  savedUnderlagState,
+  statusBeforeUpload,
+  type StoredIncomeTaxStatus,
 } from './lib/income-tax-status'
-import { latestIncomeTaxSubmissions, type IncomeTaxSubmission, type IncomeTaxUploadResult } from './lib/income-tax-submissions'
+import {
+  latestIncomeTaxSubmissions,
+  MAY_BE_SAVED,
+  type IncomeTaxAttempt,
+  type IncomeTaxAttempts,
+  type IncomeTaxUploadResult,
+} from './lib/income-tax-submissions'
 import { buildIncomeTaxUnderlag, uploadIncomeTaxReturn, xbrlSha256, type IncomeTaxYear } from './lib/income-tax-upload'
 import { IncomeTaxXbrlPeriodNotSupportedError, IncomeTaxXbrlRefusedError } from '@/lib/reports/income-tax-xbrl'
 import { isSandboxCompany, sandboxBlockedResponse } from '@/lib/sandbox/guard'
@@ -245,7 +262,11 @@ async function coverForRows(
 ): Promise<SkattekontoLedgerCoverInfo | null> {
   try {
     return ledgerHoldOfRows(await findSkattekontoLedgerHolding(supabase, companyId), ids)
-  } catch {
+  } catch (err) {
+    log.warn('skattekonto candidates: ledger cover could not be read; no link is pointed at', {
+      companyId,
+      error: err instanceof Error ? err.message : String(err),
+    })
     return null
   }
 }
@@ -611,20 +632,24 @@ async function ombudGatesFor(
 ): Promise<{ ok: true; orgNumber: string } | { ok: false; code: OmbudLinkRefusalCode }> {
   const blocked = await requireCapability(service, companyId, CAPABILITY.skatteverket)
   if (blocked) return { ok: false, code: 'NOT_AVAILABLE' }
-  const { data: member } = await service
+  const { data: member, error: memberError } = await service
     .from('company_members')
     .select('role')
     .eq('company_id', companyId)
     .eq('user_id', userId)
     .maybeSingle()
+  // An unread membership is no refusal of the person: both callers answer it as unavailable.
+  if (memberError) throw dbError(memberError, 'company_members read failed')
   const role = (member as { role?: string } | null)?.role
   if (!role || !SKV_WRITE_ROLES.has(role)) return { ok: false, code: 'NOT_AVAILABLE' }
   if (getSystemAuthMode() === 'off' || !isSystemAuthConfigured()) return { ok: false, code: 'NOT_AVAILABLE' }
-  const { data: settings } = await service
+  const { data: settings, error: settingsError } = await service
     .from('company_settings')
     .select('org_number, entity_type')
     .eq('company_id', companyId)
     .maybeSingle()
+  // An unread row is not a missing org number.
+  if (settingsError) throw dbError(settingsError, 'company_settings read failed')
   const row = settings as { org_number?: string | null; entity_type?: string | null } | null
   if (!row?.org_number) return { ok: false, code: 'SKV_ORG_NUMBER_MISSING' }
   return { ok: true, orgNumber: formatRedovisare(row.org_number, parseEntityType(row.entity_type ?? null)) }
@@ -796,22 +821,56 @@ async function readIncomeTaxYear(
 
 const IncomeTaxUploadSchema = z.object({
   fiscal_period_id: z.string().uuid(),
-  /** Send although Skatteverket already has a signed return for the year. */
-  replace_filed: z.boolean().optional(),
+  /** What the person has confirmed: the 409's `confirm`, sent back as it was asked. */
+  confirmed: z
+    .object({
+      filed: z.enum(FILED_QUESTIONS).nullable(),
+      warnings: z.array(z.string()),
+    })
+    .optional(),
 })
 
-// "Finns det flera underskrivna deklarationer gäller den sist inkomna"
-// (Skatteverket, Teknisk information om filöverföring).
-const INCOME_TAX_ALREADY_FILED_SV =
-  'Skatteverket har redan tagit emot en underskriven deklaration för räkenskapsåret. Skrivs ett nytt underlag ' +
-  'under gäller den deklaration som kom in sist. Bekräfta att du vill skicka igen.'
+const INCOME_TAX_FILED_SV: Record<FiledQuestion, string> = {
+  // "Finns det flera underskrivna deklarationer gäller den sist inkomna"
+  // (Skatteverket, Teknisk information om filöverföring).
+  filed:
+    'Skatteverket har redan tagit emot en underskriven deklaration för räkenskapsåret. Skrivs ett nytt underlag ' +
+    'under gäller den deklaration som kom in sist.',
+  // "En deklaration som kommer in till Skatteverket efter att
+  // slutskattebeskedsuttag har skett ses som en begäran om omprövning"
+  // (Tjänstebeskrivning Inkomstdeklaration 2-4 v1.04, 2.3).
+  final_tax:
+    'Skatteverket har redan fastställt slutlig skatt för räkenskapsåret. En deklaration som kommer in nu ses som ' +
+    'en begäran om omprövning.',
+  unread:
+    'Statusen kunde inte hämtas från Skatteverket, så det är oklart om en deklaration redan är inlämnad för ' +
+    'räkenskapsåret. Är den det, och ett nytt underlag skrivs under, gäller den deklaration som kom in sist.',
+}
 
-// "En deklaration som kommer in till Skatteverket efter att
-// slutskattebeskedsuttag har skett ses som en begäran om omprövning"
-// (Tjänstebeskrivning Inkomstdeklaration 2-4 v1.04, 2.3).
-const INCOME_TAX_AFTER_FINAL_TAX_SV =
-  'Skatteverket har redan fastställt slutlig skatt för räkenskapsåret. En deklaration som kommer in nu ses som ' +
-  'en begäran om omprövning. Bekräfta att du vill skicka igen.'
+/**
+ * The 409 that asks before the return is sent. `confirm` is what the person
+ * answers to, and what the next request sends back as `confirmed`; `error`
+ * says the same in one text.
+ */
+function incomeTaxQuestionsResponse(confirm: IncomeTaxSendQuestions): NextResponse {
+  return NextResponse.json(
+    {
+      error: [
+        ...(confirm.filed ? [INCOME_TAX_FILED_SV[confirm.filed]] : []),
+        ...(confirm.warnings.length > 0 ? ['Deklarationen har varningar:', ...confirm.warnings] : []),
+        'Bekräfta att du vill skicka den.',
+      ].join(' '),
+      code: 'INCOME_TAX_CONFIRMATION_NEEDED',
+      confirm,
+    },
+    { status: 409 },
+  )
+}
+
+/** A return that is not ready to send: nothing the person can confirm away. */
+function incomeTaxNotReadyResponse(reason: string): NextResponse {
+  return NextResponse.json({ error: reason, code: 'INCOME_TAX_NOT_READY' }, { status: 422 })
+}
 
 const INCOME_TAX_CONTACT_MISSING_SV =
   'Skatteverket behöver namnet och e-postadressen på den som lämnar in underlaget. Fyll i ditt namn under ' +
@@ -841,52 +900,57 @@ function incomeTaxYearOf(
   return { fiscalPeriodId, raTom: year.raTom, form: year.form, idPers: year.idPers }
 }
 
-/** An upload attempt as the INK2 page shows it. */
-function incomeTaxSubmissionView(row: IncomeTaxSubmission) {
+/** An upload attempt as the declaration page shows it, with what Skatteverket has received since. */
+function incomeTaxAttemptView({ submission: row, earlierAt }: IncomeTaxAttempt, stored: StoredIncomeTaxStatus | null) {
+  const saved = row.outcome === 'saved'
   return {
     outcome: row.outcome,
+    /** Skatteverket's answer does not say whether it was saved. */
+    unclear: !saved && MAY_BE_SAVED.includes(row.outcome),
     createdAt: row.created_at,
     signingUrl: row.signing_url,
     errors: row.skv_errors,
     opensOn: row.opens_on,
+    state: savedUnderlagState({ sentAt: row.created_at, saved, earlierAt }, stored),
   }
 }
 
+type IncomeTaxAttemptView = ReturnType<typeof incomeTaxAttemptView>
+
 /**
- * The year's uploads for the page: the newest attempt, the newest saved one
- * (what waits, or waited, in eget utrymme) and whether the books have moved
- * on since it was built (its XBRL's sha256 against today's). `stale` is null
- * when nothing is saved or today's underlag cannot be built (the page then
- * says nothing about it).
+ * The year's uploads for the page (IncomeTaxAttempts), for each whether
+ * Skatteverket has received the year's return since, as far as its last status
+ * tells, and whether the figures have changed since the saved one was built
+ * (its XBRL's sha256 against today's). `stale` is null when nothing is saved
+ * or today's underlag cannot be built, since then nothing tells. `refused`
+ * holds the reasons when today's figures are refused: that alone does not say
+ * they changed, as the rules that refuse them may be what changed. Figures
+ * that cannot be read (an unfinished SIE import) leave both null, and the page
+ * says nothing about it.
  */
 async function incomeTaxUploadOverview(
   ctx: ExtensionContext,
   year: IncomeTaxYear,
-): Promise<{
-  latest: ReturnType<typeof incomeTaxSubmissionView> | null
-  latestSaved: ReturnType<typeof incomeTaxSubmissionView> | null
-  stale: boolean | null
-}> {
-  const { latest, latestSaved } = await latestIncomeTaxSubmissions(ctx.supabase, ctx.companyId, year.fiscalPeriodId)
+  stored: StoredIncomeTaxStatus | null,
+): Promise<Record<keyof IncomeTaxAttempts, IncomeTaxAttemptView | null> & { stale: boolean | null; refused: string[] | null }> {
+  const { latest, latestSaved, latestUnclear } = await latestIncomeTaxSubmissions(ctx.supabase, ctx.companyId, year)
   let stale: boolean | null = null
+  let refused: string[] | null = null
   if (latestSaved) {
     try {
-      stale = xbrlSha256((await buildIncomeTaxUnderlag(ctx, year)).xbrl) !== latestSaved.xbrl_sha256
+      stale = xbrlSha256((await buildIncomeTaxUnderlag(ctx, year)).xbrl) !== latestSaved.submission.xbrl_sha256
     } catch (err) {
-      // Today's underlag cannot be built (a refusal of the figures, an
-      // unfinished SIE import): the send button says why when pressed, and
-      // the page claims nothing about the saved one.
-      log.info('income tax underlag not built for the stale check', {
-        companyId: ctx.companyId,
-        error: err instanceof Error ? err.message : String(err),
-      })
+      if (err instanceof IncomeTaxXbrlRefusedError) refused = err.reasons
+      else {
+        log.info('income tax underlag not built for the stale check', {
+          companyId: ctx.companyId,
+          error: err instanceof Error ? err.message : String(err),
+        })
+      }
     }
   }
-  return {
-    latest: latest ? incomeTaxSubmissionView(latest) : null,
-    latestSaved: latestSaved ? incomeTaxSubmissionView(latestSaved) : null,
-    stale,
-  }
+  const view = (attempt: IncomeTaxAttempt | null) => (attempt ? incomeTaxAttemptView(attempt, stored) : null)
+  return { latest: view(latest), latestSaved: view(latestSaved), latestUnclear: view(latestUnclear), stale, refused }
 }
 
 /**
@@ -1274,12 +1338,18 @@ export const skatteverketExtension: Extension = {
         // a revoked initiator must not burn the one-shot provider code on
         // the way to being refused.
         const isCompanyMember = async (companyId: string, userId: string) => {
-          const { data: membership } = await db
+          const { data: membership, error: membershipError } = await db
             .from('company_members')
             .select('user_id')
             .eq('company_id', companyId)
             .eq('user_id', userId)
             .maybeSingle()
+          // An unread membership refuses, before the one-shot row is spent, so
+          // the initiator can try again; logged so it is not read as a revoked member.
+          if (membershipError) {
+            log.warn('company membership unreadable in the skatteverket callback', { message: membershipError.message, code: membershipError.code })
+            return false
+          }
           return Boolean(membership)
         }
         const bindInitiator = async (identity: { userId: string; companyId: string; origin: string }) => {
@@ -1575,7 +1645,7 @@ export const skatteverketExtension: Extension = {
         // only matters for signing, so the reconnect prompts stand down
         // (skvStatusNeedsReconnect). `connected` keeps meaning "this user
         // has a BankID connection", which the submit panels still need.
-        const ombud = await hasOmbudReadAccess(ctx.companyId).catch(() => false)
+        const ombud = await hasOmbudReadAccess(ctx.companyId).catch(() => false) // unknown shows the BankID prompts, as before ombud existed
 
         if (!tokens) {
           return NextResponse.json({ connected: false, ombud, environment, disabled })
@@ -1730,11 +1800,13 @@ export const skatteverketExtension: Extension = {
           )
         }
 
-        const { data: settings } = await ctx.supabase
+        const { data: settings, error: settingsError } = await ctx.supabase
           .from('company_settings')
           .select('org_number, entity_type')
           .eq('company_id', ctx.companyId)
-          .single()
+          .maybeSingle()
+        // An unread row is not a missing number.
+        if (settingsError) return handleSkvError(dbError(settingsError, 'company_settings read failed'))
         // No number: the refusal every Skatteverket door gives for it, with
         // where it is filled in (SKV_ORG_NUMBER_MISSING).
         if (!settings?.org_number) return handleSkvError(orgNumberMissingRefusal())
@@ -1787,11 +1859,13 @@ export const skatteverketExtension: Extension = {
           )
         }
 
-        const { data: settings } = await ctx.supabase
+        const { data: settings, error: settingsError } = await ctx.supabase
           .from('company_settings')
           .select('org_number, entity_type')
           .eq('company_id', ctx.companyId)
-          .single()
+          .maybeSingle()
+        // An unread row is not a missing number.
+        if (settingsError) return handleSkvError(dbError(settingsError, 'company_settings read failed'))
         // No number: the refusal every Skatteverket door gives for it, with
         // where it is filled in (SKV_ORG_NUMBER_MISSING).
         if (!settings?.org_number) return handleSkvError(orgNumberMissingRefusal())
@@ -2533,6 +2607,11 @@ export const skatteverketExtension: Extension = {
                   .order('created_at', { ascending: false })
                   .limit(1)
                   .maybeSingle()
+            // An unread declaration is not "no declaration": that branch moves
+            // the period's state to signed and leaves the declaration unfiled.
+            // The receipts above are stored with ignoreDuplicates, so the
+            // panel's next check stores nothing twice.
+            if (latestRead.error) throw dbError(latestRead.error, 'agi_declarations read failed')
             const latest = latestRead.data as {
               id: string
               salary_run_id: string | null
@@ -2786,16 +2865,14 @@ export const skatteverketExtension: Extension = {
         try {
           const year = await readIncomeTaxYear(ctx, fiscalPeriodId)
           if (!year.ok) return year.response
-          const kept = readStoredIncomeTaxStatus(await ctx.settings.get<unknown>(incomeTaxStatusKey(fiscalPeriodId)))
-          // A state stored for another year end (the räkenskapsår was
-          // re-dated since) says nothing about this one.
-          const stored = kept && kept.raTom === year.raTom ? kept : null
+          const incomeTaxYear = incomeTaxYearOf(year, fiscalPeriodId)
+          const stored = await keptIncomeTaxStatus(ctx, incomeTaxYear)
           return NextResponse.json({
             data: {
               raTom: year.raTom,
               form: year.form,
               stored,
-              upload: await incomeTaxUploadOverview(ctx, incomeTaxYearOf(year, fiscalPeriodId)),
+              upload: await incomeTaxUploadOverview(ctx, incomeTaxYear, stored),
             },
           })
         } catch (err) {
@@ -2854,17 +2931,23 @@ export const skatteverketExtension: Extension = {
     },
 
     // ── Income tax: send to Skatteverket ────────────────────────────
-    // Body: { fiscal_period_id, replace_filed? }. Builds the year's INK2 or
+    // Body: { fiscal_period_id, confirmed? }. Builds the year's INK2 or
     // INK3 as XBRL from the books and puts it in the company's eget utrymme on the
     // caller's own BankID token (lib/income-tax-upload.ts). Nothing is filed:
     // a behörig företrädare signs it on Mina sidor through the deep link.
     // Answers { data: { outcome: 'saved', signingUrl, mottaget } }, or
     // { error, code, outcome, errors?, opensOn? } with what Skatteverket's
     // answer means and whether anything was saved (Allmänna villkor
-    // Inkomstdeklaration 2-4 avsnitt 8). A return Skatteverket already has
-    // is sent again only with replace_filed: another signature files again,
-    // and after the slutskattebesked it is a begäran om omprövning
-    // (Tjänstebeskrivning v1.04, 1.3 and 2.3).
+    // Inkomstdeklaration 2-4 avsnitt 8).
+    //
+    // Before anything is sent (lib/income-tax-send-check.ts): 422 for figures
+    // that cannot be filed, a year that has not ended and a result not
+    // carried into eget kapital; then 409 with { confirm: { filed, warnings } }
+    // for a return Skatteverket already has (another signature files again,
+    // and after the slutskattebesked it is a begäran om omprövning,
+    // Tjänstebeskrivning v1.04, 1.3 and 2.3), for a status that could not be
+    // read, and for the declaration's own warnings, until the caller sends
+    // them back as `confirmed`.
     {
       method: 'POST',
       path: '/income-tax/upload',
@@ -2886,22 +2969,11 @@ export const skatteverketExtension: Extension = {
         if (await isSandboxCompany(ctx.supabase, ctx.companyId)) return sandboxBlockedResponse()
 
         try {
-          const { fiscal_period_id: fiscalPeriodId, replace_filed: replaceFiled } = parsed.data
+          const { fiscal_period_id: fiscalPeriodId, confirmed } = parsed.data
           const year = await readIncomeTaxYear(ctx, fiscalPeriodId)
           if (!year.ok) return year.response
-
-          const kept = readStoredIncomeTaxStatus(await ctx.settings.get<unknown>(incomeTaxStatusKey(fiscalPeriodId)))
-          const status = kept && kept.raTom === year.raTom ? kept.current?.status : undefined
-          if ((status === SKV_STATUS_FILED || status === SKV_STATUS_FINAL_TAX) && replaceFiled !== true) {
-            return NextResponse.json(
-              {
-                error: status === SKV_STATUS_FINAL_TAX ? INCOME_TAX_AFTER_FINAL_TAX_SV : INCOME_TAX_ALREADY_FILED_SV,
-                code: 'INCOME_TAX_ALREADY_FILED',
-                status,
-              },
-              { status: 409 },
-            )
-          }
+          const running = yearNotEndedSv(year.raTom, todayIsoStockholm())
+          if (running) return incomeTaxNotReadyResponse(running)
 
           const contact = await readFilerContact(ctx)
           if (!contact) {
@@ -2913,6 +2985,15 @@ export const skatteverketExtension: Extension = {
 
           const incomeTaxYear = incomeTaxYearOf(year, fiscalPeriodId)
           const underlag = await buildIncomeTaxUnderlag(ctx, incomeTaxYear)
+          const unfinished = resultNotCarriedSv(underlag.check)
+          if (unfinished) return incomeTaxNotReadyResponse(unfinished)
+
+          const questions = openSendQuestions(
+            { filed: filedQuestion(await statusBeforeUpload(ctx, incomeTaxYear)), warnings: underlag.check.warnings },
+            confirmed,
+          )
+          if (questions) return incomeTaxQuestionsResponse(questions)
+
           const result = await uploadIncomeTaxReturn(ctx, incomeTaxYear, underlag, {
             namn: underlag.companyName,
             kontaktperson: contact.name,
@@ -3160,6 +3241,7 @@ export const skatteverketExtension: Extension = {
         try {
           parsedBody = await request.json()
         } catch {
+          // A body that is not JSON is answered as a 400.
           return NextResponse.json({ error: 'Ogiltig JSON i förfrågan.' }, { status: 400 })
         }
 
@@ -3227,6 +3309,7 @@ export const skatteverketExtension: Extension = {
           try {
             body = JSON.parse(rawBody)
           } catch {
+            // A body that is not JSON is answered as a 400.
             return NextResponse.json({ error: 'Ogiltig JSON i förfrågan.' }, { status: 400 })
           }
           const fields = (body ?? {}) as { allow_duplicate?: unknown; duplicate_reason?: unknown; voucher_series?: unknown }
@@ -3287,6 +3370,10 @@ export const skatteverketExtension: Extension = {
               : err.code === 'LEDGER_DIRECT_EXISTS' ? 409
               : err.code === 'PERIOD_LOCKED' ? 423
               : err.code === 'NO_COUNTER_ACCOUNT' ? 422
+              : err.code === 'SKATTEKONTO_LEDGER_READ_FAILED' ? 503
+              : err.code === 'CLAIM_FAILED' ? 503
+              : err.code === 'ROT_RUT_REQUEST_NOT_FOUND' ? 409
+              : err.code === 'ROT_RUT_REQUEST_CANCELLED_OR_REJECTED' ? 409
               : 400
             return NextResponse.json(
               {
@@ -3350,6 +3437,7 @@ export const skatteverketExtension: Extension = {
         try {
           body = await request.json()
         } catch {
+          // A body that is not JSON is answered as a 400.
           return NextResponse.json({ error: 'Ogiltig JSON i förfrågan.' }, { status: 400 })
         }
         const parsed = SkattekontoGroupMatchSchema.safeParse(body)
@@ -3401,6 +3489,7 @@ export const skatteverketExtension: Extension = {
         try {
           body = (await request.json()) as { journal_entry_id?: string; also_transaction_ids?: unknown }
         } catch {
+          // A body that is not JSON is answered as a 400.
           return NextResponse.json({ error: 'Ogiltig request body' }, { status: 400 })
         }
         if (!body.journal_entry_id || typeof body.journal_entry_id !== 'string') {
@@ -3467,6 +3556,7 @@ export const skatteverketExtension: Extension = {
         try {
           body = (await request.json()) as { is_ignored?: unknown }
         } catch {
+          // A body that is not JSON is answered as a 400.
           return NextResponse.json({ error: 'Ogiltig request body' }, { status: 400 })
         }
         if (typeof body.is_ignored !== 'boolean') {
@@ -3760,7 +3850,9 @@ function handleSkvError(err: unknown): NextResponse {
       : 403
 
     return NextResponse.json(
-      { error: err.message, code: err.code },
+      // Connecting again is the way out of a token without the API's scope,
+      // whose code says only that access was refused.
+      { error: err.message, code: err.code, ...(err.detail === 'SCOPE_NOT_GRANTED' ? { connect: true } : {}) },
       { status }
     )
   }
@@ -3910,6 +4002,21 @@ async function commitBookSkattekontoRows(
         error: entry?.message_sv ?? (err as Error).message,
       }
     }
+    // A read that failed for a moment (a statement timeout, a dropped
+    // connection) before the first row: nothing was booked, so the operation
+    // is kept and approved again instead of used up.
+    if (
+      failedBeforeAnyBooking(err) &&
+      isTransientFailure(err, err instanceof Error ? err.message : String(err))
+    ) {
+      const transient = getErrorEntry('TRANSIENT_ERROR')!
+      log.warn('a transient read stopped the skattekonto booking before any row; the operation stays pending', {
+        companyId,
+        rowCount: ids.length,
+        error: err instanceof Error ? err.message : String(err),
+      })
+      return { ok: false, code: 'TRANSIENT_ERROR', http_status: transient.httpStatus, recoverable: true, error: transient.message_sv }
+    }
     // bokforSkattekontoTransactionsBatch catches per-row errors itself; a
     // throw here is a batch-level failure (e.g. rule-context load): internal,
     // non-recoverable, the user re-stages after the underlying issue is fixed.
@@ -3990,6 +4097,18 @@ function mapServiceError(
   const held = sieImportHold(err)
   if (held) {
     return { ok: false, code: 'SIE_IMPORT_UNFINISHED', http_status: held.httpStatus, recoverable: true, error: held.message_sv }
+  }
+  // A read of our own database that failed for a moment (a statement
+  // timeout, a dropped connection): nothing is filed before the BankID
+  // signature, as for Skatteverket's own 503 above, so the operation is kept
+  // and approved again instead of consumed.
+  if (isTransientFailure(err, err instanceof Error ? err.message : String(err))) {
+    const transient = getErrorEntry('TRANSIENT_ERROR')!
+    log.warn(`a transient failure stopped the ${declaration} submit`, {
+      companyId,
+      error: err instanceof Error ? err.message : String(err),
+    })
+    return { ok: false, code: 'TRANSIENT_ERROR', http_status: transient.httpStatus, recoverable: true, error: transient.message_sv }
   }
   // The thrown text is for the log, and this is its only record: the approver
   // (a person in the app, or an agent) reads a sentence.

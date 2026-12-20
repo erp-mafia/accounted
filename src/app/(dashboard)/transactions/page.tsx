@@ -46,6 +46,8 @@ import { isOpenSkattekontoRow, skattekontoRowsInBooks } from '@/lib/skatteverket
 import { bookSkattekontoRows, splitSkattekontoBulk } from '@/lib/skatteverket/skattekonto-bulk-book'
 import { CategoryPopover } from '@/components/transactions/CategoryPopover'
 import { cashAccountKontoLabel, cashAccountLogoUrl } from '@/lib/cash-accounts/labels'
+import { oldestBalanceRead } from '@/lib/cash-accounts/balance-read-at'
+import { shortDateTime } from '@/lib/inkorg/dates'
 import type { RowProposal } from '@/components/transactions/TransactionInboxCard'
 import { underlagForReview, type CarriedUnderlag, type ReviewUnderlag } from '@/components/transactions/review-underlag'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
@@ -57,6 +59,7 @@ import { AttnLine } from '@/components/ui/attn-line'
 import { useBankLedgerSuggestionNotice } from '@/components/transactions/BankLedgerSuggestionNotice'
 import { usePreviousSystemRowsNotice } from '@/components/transactions/PreviousSystemRowsNotice'
 import TransactionInboxCard from '@/components/transactions/TransactionInboxCard'
+import { COLUMN_CHOOSER_CLASS, COLUMN_SHOWN_CLASS } from '@/components/transactions/list-widths'
 import TransactionHistoryList from '@/components/transactions/TransactionHistoryList'
 import InboxZeroState from '@/components/transactions/InboxZeroState'
 import SkattekontoInboxCard from '@/components/transactions/SkattekontoInboxCard'
@@ -126,6 +129,7 @@ import { bookingScreenHref } from '@/lib/bookkeeping/booking-screen'
 import { stagePickedProposal } from '@/lib/bookkeeping/booking-screen-pick'
 import { forgetToBookRows } from '@/components/bookkeeping/to-book-cache'
 import { useCashAccounts } from '@/lib/reference-data/hooks'
+import { invalidateReferenceData } from '@/lib/reference-data/invalidate'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { collectPages } from '@/lib/lists/collect-pages'
 import { useRealtimeSupabase } from '@/lib/hooks/use-realtime-supabase'
@@ -431,6 +435,7 @@ export default function TransactionsPage() {
   const [matchDialogOpen, setMatchDialogOpen] = useState(false)
   const [selectedTransaction, setSelectedTransaction] = useState<TransactionWithInvoice | null>(null)
   const [isConfirmingMatch, setIsConfirmingMatch] = useState(false)
+  const [isDismissingSuggestion, setIsDismissingSuggestion] = useState(false)
   // The match refused a booked row (MATCH_SI_TX_ALREADY_BOOKED,
   // MATCH_INVOICE_TX_ALREADY_BOOKED): the dialog's soft block, for the row it
   // was refused for.
@@ -973,7 +978,10 @@ export default function TransactionsPage() {
       (a) => a.currency === 'SEK' && a.balance != null && (a.kind ?? 'bank') === 'bank',
     )
     if (sekBalances.length === 0) return null
-    return sekBalances.reduce((sum, a) => sum + (a.balance ?? 0), 0)
+    return {
+      amount: sekBalances.reduce((sum, a) => sum + (a.balance ?? 0), 0),
+      readAt: oldestBalanceRead(sekBalances),
+    }
   }, [cashAccounts])
 
   // The picker is shared by both view modes (convention 8), so 'bank:other'
@@ -992,11 +1000,16 @@ export default function TransactionsPage() {
     // attn line only renders under this source, so dropping the option would
     // hide the reconnect path exactly when it applies.
     const showSkvSource = skvRows.length > 0 || skvNeedsReconnect
+    // A sync reads new rows more often than the balance, so a balance says
+    // when it was read. Always with its day: it can be from the day before.
+    const readAtLine = (at: string | null) =>
+      at ? t('source_balance_read_at', { when: shortDateTime(at, errorLocale) }) : undefined
     const items: ContextPickerItem[] = [
       {
         id: 'all',
         label: t('source_all_label'),
-        annotation: totalSourceBalance != null ? formatCurrency(totalSourceBalance) : undefined,
+        annotation: totalSourceBalance ? formatCurrency(totalSourceBalance.amount) : undefined,
+        annotationDetail: totalSourceBalance ? readAtLine(totalSourceBalance.readAt) : undefined,
       },
     ]
     for (const account of cashAccounts) {
@@ -1005,6 +1018,7 @@ export default function TransactionsPage() {
         label: `${account.name || t('source_account_fallback')} ${account.ledger_account}`,
         annotation:
           account.balance != null ? formatCurrency(account.balance, account.currency) : undefined,
+        annotationDetail: readAtLine(account.balance_updated_at),
       })
     }
     if (cashAccounts.length === 0 && showSkvSource) {
@@ -1017,7 +1031,7 @@ export default function TransactionsPage() {
       items.push({ id: 'skatteverket', label: t('source_skatteverket_label') })
     }
     return items
-  }, [cashAccounts, hasUnassignedBankRows, skvNeedsReconnect, skvRows.length, t, totalSourceBalance])
+  }, [cashAccounts, errorLocale, hasUnassignedBankRows, skvNeedsReconnect, skvRows.length, t, totalSourceBalance])
 
   // What the page actually filters by. A narrowed filter whose source is not
   // (yet) among the items, because cash accounts / skv rows / transactions
@@ -1594,7 +1608,7 @@ export default function TransactionsPage() {
             .eq('status', 'posted')
             .in('id', chunk)
             .eq('company_id', companyId),
-          countUnderlagForJournalEntries(supabase, companyId, chunk.filter((id) => UUID_RE.test(id))).catch(() => null),
+          countUnderlagForJournalEntries(supabase, companyId, chunk.filter((id) => UUID_RE.test(id))).catch(() => null), // soft-fail: this chunk gets no badge, as on a failed entries read above
         ])
         // Soft-fail: keep the chunks that already succeeded.
         if (entriesRes.error) break
@@ -1676,6 +1690,7 @@ export default function TransactionsPage() {
           if (cancelled || !body.data) return
           assistantReadsRef.current[tx.id] = body.data
         } catch {
+          // a warm-up only: the review opens without a prepared read
           return
         }
       }
@@ -2326,6 +2341,7 @@ export default function TransactionsPage() {
                     })
                     return
                   }
+                  void invalidateReferenceData('ref:accounts')
                   const activateBody = await activateRes.json()
                   if (Array.isArray(activateBody.unknown) && activateBody.unknown.length > 0) {
                     toast({
@@ -2384,6 +2400,7 @@ export default function TransactionsPage() {
                     })
                     return
                   }
+                  void invalidateReferenceData('ref:accounts')
                   const activateBody = await activateRes.json()
                   // unknown[] = numbers not in BAS reference at all. Those
                   // can't be auto-created; tell the user to add them manually.
@@ -3356,6 +3373,66 @@ export default function TransactionsPage() {
     setMatchDialogOpen(false)
     setMatchAlreadyBooked(null)
     openInvoiceMatchPicker(tx)
+  }
+
+  // The row pays no registered invoice: the category picker, as from the
+  // row's Kategori cell. The suggestion stays until it is dismissed.
+  function handleBookWithoutMatch() {
+    const tx = selectedTransaction
+    if (!tx) return
+    setMatchDialogOpen(false)
+    setMatchAlreadyBooked(null)
+    openCategoryDialog(tx)
+  }
+
+  // The suggested supplier invoice is not what the row paid: clear it, and it
+  // is not suggested for the row again. The row stays to be booked.
+  async function handleDismissSupplierSuggestion() {
+    const tx = selectedTransaction
+    const supplierInvoiceId = tx?.potential_supplier_invoice_id
+    if (!tx || !supplierInvoiceId) return
+    setIsDismissingSuggestion(true)
+    try {
+      const response = await fetch(`/api/transactions/${tx.id}/dismiss-supplier-suggestion`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ supplier_invoice_id: supplierInvoiceId }),
+      })
+      const payload = await response.json()
+      if (!response.ok) {
+        toast({
+          title: t('review_reject_failed'),
+          description: getErrorMessage(payload, { context: 'transaction' }),
+          variant: 'destructive',
+        })
+        return
+      }
+      // Att bokföra's cached read still offers the pair, with a one-press confirm.
+      forgetToBookRows()
+      setTransactions((prev) =>
+        prev.map((row) =>
+          row.id === tx.id && row.potential_supplier_invoice_id === supplierInvoiceId
+            ? { ...row, potential_supplier_invoice_id: null, potential_supplier_invoice: undefined }
+            : row,
+        ),
+      )
+      setMatchDialogOpen(false)
+      if (payload.data?.cleared === false) {
+        // Changed in another tab since the list was read: show what the row holds now.
+        toast({ title: t('suggestion_dismiss_changed') })
+        void refreshTransactions()
+        return
+      }
+      toast({ title: t('suggestion_dismissed_title'), description: t('suggestion_dismissed_description') })
+    } catch (error) {
+      toast({
+        title: t('review_reject_failed'),
+        description: getErrorMessage(error, { context: 'transaction' }),
+        variant: 'destructive',
+      })
+    } finally {
+      setIsDismissingSuggestion(false)
+    }
   }
 
   function openInvoiceMatchPicker(transaction: TransactionWithInvoice) {
@@ -4367,6 +4444,7 @@ export default function TransactionsPage() {
         const res = await undoCategorize(id)
         return res.ok
       } catch {
+        // counted as not undone: the report below names it
         return false
       }
     })
@@ -4980,10 +5058,10 @@ export default function TransactionsPage() {
 
             {/* Negative margin + matching padding: the scroll container runs
                 to the panel edges while the columns keep the page padding.
-                On a phone (below sm) a row is its description, the amount and
-                Bokför: Datum, Kategori and Konto hide (the drawer shows them),
-                and so does the chooser that toggles them. */}
-            {/* @container: a row's Bokför label fits itself to the table's width (TransactionInboxCard). */}
+                @container: which columns show, and how long a row's button
+                label is, go by the list's own width (list-widths.ts). In the
+                narrowest lists a row is its description with the date under
+                it, the amount and the button. */}
             <div className="@container overflow-x-auto -mx-4 px-2 md:-mx-6 md:px-4">
               <table className="w-full border-collapse text-[13px]">
                 <thead>
@@ -4994,15 +5072,15 @@ export default function TransactionsPage() {
                         label={t('th_date')}
                         direction={txSort.column === 'date' ? txSort.direction : null}
                         onSort={() => toggleSort('date')}
-                        className="hidden !pl-0 sm:table-cell"
+                        className={cn('!pl-0', COLUMN_SHOWN_CLASS.date)}
                       />
                     )}
                     <th className={cn(TH_CLASS, 'w-full')}>{t('th_description')}</th>
                     {txColumns.has('category') && (
-                      <th className={cn(TH_CLASS, 'hidden sm:table-cell')}>{t('th_category')}</th>
+                      <th className={cn(TH_CLASS, COLUMN_SHOWN_CLASS.category)}>{t('th_category')}</th>
                     )}
                     {txColumns.has('account') && (
-                      <th className={cn(TH_CLASS, 'hidden sm:table-cell')}>{t('th_account')}</th>
+                      <th className={cn(TH_CLASS, COLUMN_SHOWN_CLASS.account)}>{t('th_account')}</th>
                     )}
                     {txColumns.has('amount') && (
                       <SortableTh
@@ -5024,7 +5102,7 @@ export default function TransactionsPage() {
                           <Button
                             variant="ghost"
                             size="icon"
-                            className="-my-2 ml-2 mr-2 hidden align-middle text-muted-foreground hover:text-foreground sm:inline-flex"
+                            className={cn('-my-2 ml-2 mr-2 hidden align-middle text-muted-foreground hover:text-foreground', COLUMN_CHOOSER_CLASS[txColumns.size < TX_COLUMNS.length ? 'someHidden' : 'allShown'])}
                             aria-label={t('columns_button')}
                             title={t('columns_button')}
                           >
@@ -5206,6 +5284,8 @@ export default function TransactionsPage() {
         <InvoiceMatchDialog
           open
           onOpenChange={(open) => {
+            // The answer closes the dialog: closed before it, the answer would close the next row's.
+            if (isDismissingSuggestion) return
             setMatchDialogOpen(open)
             if (!open) setMatchAlreadyBooked(null)
           }}
@@ -5215,6 +5295,9 @@ export default function TransactionsPage() {
           onLinkToExisting={handleLinkToExistingVoucher}
           onSplitAcrossInvoices={handleSplitFromMatchDialog}
           onPickAnother={handlePickAnotherFromMatchDialog}
+          onDismissSuggestion={() => void handleDismissSupplierSuggestion()}
+          isDismissing={isDismissingSuggestion}
+          onBookWithoutMatch={handleBookWithoutMatch}
           alreadyBooked={matchAlreadyBooked && matchAlreadyBooked.transactionId === selectedTransaction?.id ? matchAlreadyBooked : null}
         />
       )}

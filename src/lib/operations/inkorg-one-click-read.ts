@@ -142,12 +142,14 @@ export async function readOneClickInput(
   // The document's reading stands in when the item has none, as on every read.
   let reading = row.extracted_data
   if (!reading && row.document_id) {
-    const { data: doc } = await supabase
+    const { data: doc, error: docError } = await supabase
       .from('document_attachments')
       .select('id, extracted_data')
       .eq('id', row.document_id)
       .eq('company_id', companyId)
       .maybeSingle()
+    // An unread reading is not "no reading": the plan would book without the document's amounts.
+    if (docError) throw docError
     reading = ((doc as { extracted_data?: InvoiceExtractionResult | null } | null)?.extracted_data ?? null) as InvoiceExtractionResult | null
   }
   const kind = resolveInboxKind({ kind_hint: row.kind_hint ?? null, extracted_data: reading })
@@ -185,12 +187,14 @@ export async function readOneClickInput(
   const paidByReceipt = pairing?.role === 'invoice' && kind === 'supplier_invoice'
   let receiptDate: string | null = null
   if (pairing?.role === 'invoice') {
-    const { data: receipt } = await supabase
+    const { data: receipt, error: receiptError } = await supabase
       .from('invoice_inbox_items')
       .select('id, extracted_data')
       .eq('id', pairing.receipt_item_id)
       .eq('company_id', companyId)
       .maybeSingle()
+    // The receipt's date can set the booking date (purchaseEntryDate): an unread receipt stops.
+    if (receiptError) throw receiptError
     const receiptReading = (receipt as { extracted_data?: InvoiceExtractionResult | null } | null)?.extracted_data ?? null
     receiptDate = isoDate(receiptReading?.invoice?.invoiceDate)
   }

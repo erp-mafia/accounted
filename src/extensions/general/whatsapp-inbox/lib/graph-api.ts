@@ -546,7 +546,7 @@ export async function downloadMedia(mediaId: string): Promise<DownloadedMedia> {
       if (value) {
         total += value.byteLength
         if (total > MAX_MEDIA_BYTES) {
-          await reader.cancel().catch(() => undefined)
+          await reader.cancel().catch(() => undefined) // freeing the stream only: the throw below refuses the media
           throw new MediaTooLargeError()
         }
         chunks.push(value)

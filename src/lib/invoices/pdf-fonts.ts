@@ -65,7 +65,11 @@ async function downloadCustomFontDataUrl(
     if (bytes.byteLength > INVOICE_FONT_UPLOAD_MAX_BYTES) return null
     const format = detectInvoiceFontFileFormat(bytes)
     return format ? toInvoiceFontDataUrl(bytes, format) : null
-  } catch {
+  } catch (err) {
+    log.warn('invoice font could not be loaded; the PDF uses the default font', {
+      storagePath,
+      error: err instanceof Error ? err.message : String(err),
+    })
     return null
   }
 }

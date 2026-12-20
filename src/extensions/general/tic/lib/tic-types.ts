@@ -36,6 +36,7 @@ export interface TICCompanyDocument {
   isRegisteredForVAT?: boolean
   isRegisteredForFTax?: boolean
   isRegisteredForPayroll?: boolean
+  /** Bolagsverket's strike-off; activityStatus is SCB's Företagsstatus. Read both through lib/lens-status.ts. */
   isCeased?: boolean
   activityStatus?: string
   cSector?: {

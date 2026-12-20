@@ -43,10 +43,12 @@
  * A dry run reads and checks and answers what would change; it writes
  * nothing (it is also the MCP staging preview).
  */
+import { dbError } from '@/lib/errors/db-error'
 import { formatAgiPeriodCompact, formatAgiPeriodDashed } from '@/lib/deadlines/agi-reporting-period'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import { eventBus } from '@/lib/events'
 import { isSalaryInBankPaymentError } from '@/lib/salary/payment/in-bank-payment'
+import { PAYSLIP_SENT_STATUSES } from '@/lib/salary/payslips/delivery-status'
 
 /**
  * AGI declaration states that mean Skatteverket has, is about to have, or may
@@ -311,12 +313,13 @@ export async function revertSalaryRunToDraft(
 ): Promise<OperationOutcome<RevertedSalaryRun>> {
   const { supabase, companyId, log } = ctx
 
-  const { data: existing } = await supabase
+  const { data: existing, error: existingError } = await supabase
     .from('salary_runs')
     .select('id, status, is_correction, agi_submitted_at')
     .eq('id', salaryRunId)
     .eq('company_id', companyId)
     .maybeSingle()
+  if (existingError) return { ok: false, code: 'UNKNOWN_ERROR', error: dbError(existingError, 'Salary run') }
   if (!existing) return { ok: false, code: 'SALARY_RUN_NOT_FOUND' }
   const runRow = existing as { status: string; is_correction?: boolean | null; agi_submitted_at?: string | null }
   if (runRow.status !== 'review') {
@@ -410,9 +413,14 @@ export async function unapproveSalaryRun(
     .select('id, status, is_correction, agi_submitted_at, agi_generated_at, payment_file_format, payment_file_generated_at')
     .eq('id', salaryRunId)
     .eq('company_id', companyId)
-    .single()
+    .maybeSingle()
 
-  if (runError || !run) return { ok: false, code: 'SALARY_RUN_NOT_FOUND' }
+  if (runError && runError.code !== '22P02') {
+    log.error('salary run unapprove: run read failed', dbError(runError, 'Salary run'))
+    // Nothing is written yet: at approval the proposal stays pending.
+    return { ok: false, code: 'SALARY_RUN_UNAPPROVE_FAILED', returnToPending: true }
+  }
+  if (!run) return { ok: false, code: 'SALARY_RUN_NOT_FOUND' }
   const runRow = run as {
     status: string
     is_correction?: boolean | null
@@ -459,12 +467,18 @@ export async function unapproveSalaryRun(
     // Payslips already emailed are not recalled by this; the approver should
     // know they exist. A read only, and only here: the commit path below
     // keeps the dashboard's query sequence.
-    const { count: payslipsSent } = await supabase
+    const { count: payslipsSent, error: payslipsSentError } = await supabase
       .from('salary_payslip_deliveries')
       .select('id', { count: 'exact', head: true })
       .eq('company_id', companyId)
       .eq('salary_run_id', salaryRunId)
-      .eq('status', 'sent')
+      .in('status', [...PAYSLIP_SENT_STATUSES])
+    // An unread count is not zero: the approver would recall the approval
+    // without the warning that employees already hold payslip links.
+    if (payslipsSentError) {
+      log.error('salary run unapprove: payslip delivery read failed', dbError(payslipsSentError, 'Payslip deliveries'))
+      return { ok: false, code: 'SALARY_RUN_UNAPPROVE_FAILED' }
+    }
     return {
       ok: true,
       dryRun: true,

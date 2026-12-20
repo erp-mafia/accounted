@@ -62,6 +62,7 @@ describe('resolvePaymentAccount', () => {
     expect(resolvePaymentAccount(makeOrder(), settings)).toEqual({
       account: '1930',
       invoiceMode: false,
+      notBookedHere: false,
       mapped: true,
       voucherSeries: null,
     })
@@ -75,6 +76,7 @@ describe('resolvePaymentAccount', () => {
     expect(resolvePaymentAccount(makeOrder({ payment_method: 'kco' }), withSeries('T'))).toEqual({
       account: '1515',
       invoiceMode: false,
+      notBookedHere: false,
       mapped: true,
       voucherSeries: 'T',
     })
@@ -89,6 +91,7 @@ describe('resolvePaymentAccount', () => {
   it('flags invoice-mode methods', () => {
     const result = resolvePaymentAccount(makeOrder({ payment_method: 'bacs' }), settings)
     expect(result.invoiceMode).toBe(true)
+    expect(result.notBookedHere).toBe(false)
   })
 
   it('falls back to the 1686 clearing account when unmapped or without settings', () => {
@@ -97,6 +100,20 @@ describe('resolvePaymentAccount', () => {
     )
     expect(resolvePaymentAccount(makeOrder(), null).account).toBe(DEFAULT_PAYMENT_ACCOUNT)
     expect(resolvePaymentAccount(makeOrder({ payment_method: null }), settings).mapped).toBe(false)
+  })
+
+  it('books an order of a Bokförs inte här method, shown again by a person, on the default account', () => {
+    expect(
+      resolvePaymentAccount(makeOrder({ payment_method: 'till_card' }), {
+        payment_method_account_map: { till_card: { mode: 'not_booked' } },
+      }),
+    ).toEqual({
+      account: DEFAULT_PAYMENT_ACCOUNT,
+      invoiceMode: false,
+      notBookedHere: true,
+      mapped: true,
+      voucherSeries: null,
+    })
   })
 
   it('defaults to BAS 1686, the card/PSP receivable, not the 1680 parent', () => {

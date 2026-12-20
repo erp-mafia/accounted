@@ -34,7 +34,14 @@ export interface EnrichmentCompanyRole {
  */
 export interface CompanyLookupResult {
   companyName: string
+  /** Struck off at Bolagsverket. */
   isCeased: boolean
+  /**
+   * The register says the company is registered for none of F-skatt, moms and
+   * employer. Not a strike-off: a dormant company still keeps books. Absent
+   * when the provider does not say.
+   */
+  lacksTaxRegistrations?: boolean
   address: { street: string | null; postalCode: string | null; city: string | null } | null
   registration: { fTax: boolean; vat: boolean }
   bankAccounts: { type: string; accountNumber: string; bic: string | null }[]
@@ -94,6 +101,7 @@ export interface CompanySuggestion {
   name: string
   city: string | null
   legalEntityType: string | null
+  /** SCB's Företagsstatus "verksam": registered for F-skatt, moms or as an employer. False is not a strike-off. */
   active: boolean
 }
 

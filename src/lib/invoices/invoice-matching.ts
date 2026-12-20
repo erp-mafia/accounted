@@ -32,6 +32,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { chunk } from '@/lib/utils'
+import { roundOre } from '@/lib/money'
 import { ID_READ_CHUNK } from '@/lib/reconciliation/limits'
 import { normalizeCurrencyCode, invoiceAmountSek } from './duplicate-guard-currency'
 import { descriptionMentionsReference } from '@/lib/invariants/reference-number'
@@ -41,6 +42,9 @@ import { invoicesNamedByReference, invoicesNamedInTiers, distinctiveReferenceKey
 import type { Invoice, Transaction, Customer } from '@/types'
 import { excludeCreditNotes } from '@/lib/bookkeeping/credit-note-state'
 import { MATCHABLE_INVOICE_STATUSES } from '@/lib/bookkeeping/matchable-statuses'
+import { createLogger } from '@/lib/logger'
+
+const log = createLogger('invoices/invoice-matching')
 
 export interface InvoiceMatch {
   invoice: Invoice & { customer?: Customer }
@@ -124,8 +128,8 @@ const FUZZY_TOLERANCE = 0.01
  */
 export function amountsMatchExact(transactionAmount: number, invoiceTotal: number): boolean {
   // Round to 2 decimal places for comparison
-  const txRounded = Math.round(transactionAmount * 100) / 100
-  const invRounded = Math.round(invoiceTotal * 100) / 100
+  const txRounded = roundOre(transactionAmount)
+  const invRounded = roundOre(invoiceTotal)
   return txRounded === invRounded
 }
 
@@ -376,7 +380,11 @@ export async function loadInvoiceMatchPool(
         .order('id', { ascending: true })
         .range(from, to),
     )
-  } catch {
+  } catch (err) {
+    log.warn('invoice match pool could not be read; no invoice is proposed', {
+      companyId,
+      error: err instanceof Error ? err.message : String(err),
+    })
     return { invoices: [] }
   }
 

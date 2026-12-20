@@ -10,8 +10,9 @@ import type {
   ParsedOpeningBalanceRow,
   OpeningBalanceParseResult,
 } from './types'
-import { parseSwedishAmount } from '@/lib/money'
+import { parseSwedishAmount, roundOre } from '@/lib/money'
 import { lineBalance } from '@/lib/bookkeeping/line-balance'
+import { ACCOUNT_NUMBER_RE } from '@/lib/invariants/account-number'
 
 /**
  * A cell's amount, through the importers' one parser (parseSwedishAmount in
@@ -107,7 +108,7 @@ export async function parseOpeningBalanceFile(
     const accountNumber = rawAccountNumber.replace(/\D/g, '')
 
     // Skip non-4-digit account numbers (likely header/total rows)
-    if (!/^\d{4}$/.test(accountNumber)) {
+    if (!ACCOUNT_NUMBER_RE.test(accountNumber)) {
       // Could be a summary/total row: skip silently unless it looked intentional
       if (rawAccountNumber.length > 0 && !/^(summa|total|sum|samman)/i.test(rawAccountNumber)) {
         warnings.push(`Rad ${i + 2}: "${rawAccountNumber}" är inte ett giltigt kontonummer (4 siffror): hoppades över`)
@@ -144,7 +145,7 @@ export async function parseOpeningBalanceFile(
 
     // Validate
     const validationErrors: string[] = []
-    const is_valid_account = /^\d{4}$/.test(accountNumber)
+    const is_valid_account = ACCOUNT_NUMBER_RE.test(accountNumber)
 
     if (!is_valid_account) {
       validationErrors.push('Ogiltigt kontonummer')
@@ -193,8 +194,8 @@ export async function parseOpeningBalanceFile(
   for (const row of rows) {
     const existing = mergedMap.get(row.account_number)
     if (existing) {
-      existing.debit_amount = Math.round((existing.debit_amount + row.debit_amount) * 100) / 100
-      existing.credit_amount = Math.round((existing.credit_amount + row.credit_amount) * 100) / 100
+      existing.debit_amount = roundOre(existing.debit_amount + row.debit_amount)
+      existing.credit_amount = roundOre(existing.credit_amount + row.credit_amount)
       if (!existing.account_name && row.account_name) {
         existing.account_name = row.account_name
       }

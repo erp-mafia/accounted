@@ -446,13 +446,17 @@ export const GET = withRouteContext('bookkeeping.journal_entries.list', async (r
     // and count/pagination stay exact. The correction (posted) stays.
     query = query.neq('status', 'reversed').neq('source_type', 'storno')
   } else if (collapseCorrections) {
-    const { data: corrections } = await supabase
+    const { data: corrections, error: correctionsError } = await supabase
       .from('journal_entries')
       .select('correction_of_id')
       .eq('company_id', companyId)
       .eq('source_type', 'correction')
       .eq('status', 'posted')
       .not('correction_of_id', 'is', null)
+    // Unread, the list would show every corrected original as live.
+    if (correctionsError) {
+      return errorResponse(dbError(correctionsError, 'Journal entry corrections'), listLog, { requestId: ctx.requestId })
+    }
     const correctedOriginalIds = Array.from(
       new Set((corrections ?? []).map((r) => r.correction_of_id).filter(Boolean) as string[])
     )

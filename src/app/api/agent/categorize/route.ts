@@ -55,6 +55,7 @@ export const POST = withRouteContext(
     try {
       body = await request.json()
     } catch {
+      // A body that cannot be read as JSON is the caller's error: answered as a 400.
       return NextResponse.json({ error: 'Invalid JSON' }, { status: 400 })
     }
     const parsed = Schema.safeParse(body)
@@ -128,7 +129,9 @@ export const POST = withRouteContext(
       // store never costs the caller the answer. A read made with a
       // dialog-attached document is not stored: the row does not carry
       // that document yet, so the list would treat it as stale at once.
-      if (!attachedDocumentId) await storeRead(supabase, companyId, read).catch(() => undefined)
+      if (!attachedDocumentId) {
+        await storeRead(supabase, companyId, read).catch((err) => log.warn('categorize read not stored', { transactionId: tx.id, err }))
+      }
       return NextResponse.json({ data: read })
     } catch (err) {
       // The underlag and candidate reads and the model call have no catch of

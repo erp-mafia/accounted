@@ -19,6 +19,7 @@ import {
   getOmbudClaimStanding,
   getOmbudClaimStandings,
   keepRowsOnCurrentOrgNumber,
+  keepRowsOnCurrentOrgNumberOrThrow,
   listVerifiedCompanies,
   markConnectionRevoked,
   ombudClaimStanding,
@@ -300,6 +301,13 @@ describe('keepRowsOnCurrentOrgNumber', () => {
   it('fails closed: a settings read error keeps nothing', async () => {
     queued.enqueue({ error: { message: 'boom' } })
     expect(await keepRowsOnCurrentOrgNumber([{ company_id: 'same', org_number: ORG }])).toEqual([])
+  })
+
+  it('the OrThrow form throws on a settings read error, so "could not check" is not "no grant"', async () => {
+    queued.enqueue({ data: null, error: { message: 'canceling statement due to statement timeout' } })
+    await expect(keepRowsOnCurrentOrgNumberOrThrow([{ company_id: 'same', org_number: ORG }])).rejects.toThrow(
+      /statement timeout/,
+    )
   })
 
   it('asks nothing for an empty list', async () => {

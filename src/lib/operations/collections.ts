@@ -73,7 +73,9 @@ async function providerName(ctx: OperationContext): Promise<string> {
   try {
     const connection = await loadLiveConnection(ctx.supabase, ctx.companyId)
     return providerDisplayName({ connectionName: connection?.display_name ?? null })
-  } catch {
+  } catch (error) {
+    // Only the wording of a refusal: it names the provider generically.
+    ctx.log.warn('collections connection read failed; refusal names no provider', { error })
     return providerDisplayName({})
   }
 }

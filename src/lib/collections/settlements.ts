@@ -759,7 +759,7 @@ export async function bookSettlement(
     await linkDocumentOnce(db, companyId, documentId, journalEntryId, logger)
     return await finishBooked(deps, connection, settlement, journalEntryId, documentId, plan, actor, now, false)
   } catch (error) {
-    await release().catch(() => undefined)
+    await release().catch(() => undefined) // the original error is rethrown below; a lease left behind runs out on its own
     throw error
   }
 }

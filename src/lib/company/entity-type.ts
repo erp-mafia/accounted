@@ -250,6 +250,16 @@ export function preparesArsredovisning(entityType: EntityType): boolean {
 }
 
 /**
+ * Whether the årsredovisning is written as an ekonomisk förening's under
+ * EFL (föreningsstämma, EFL 12 kap. 4 §, the ÅRL 6 kap. 3 § member
+ * disclosures). Takes the report's entity_type as stored, so 'unknown' or a
+ * corrupt value reads as the aktiebolag wording.
+ */
+export function writesArsredovisningUnderEfl(entityType: string | null | undefined): boolean {
+  return isEntityType(entityType) && legalFormProfile(entityType).filings.eflArsredovisning
+}
+
+/**
  * The förenklat årsbokslut the product prepares for the form, by the BFN
  * allmänt råd it follows (ideell förening: BFNAR 2010:1); null when none.
  */

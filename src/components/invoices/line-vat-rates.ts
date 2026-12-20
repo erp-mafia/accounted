@@ -49,6 +49,8 @@ export interface VatRateCustomer {
 /** One invoice line as the editor's form holds it. */
 export interface VatRateLine extends LineSupplyFacts {
   vat_rate?: number | null
+  /** The line has an article the form's list does not hold, so article_type is a guess (lineArticleFacts). */
+  article_unresolved?: boolean
   line_type?: 'product' | 'text' | null
 }
 
@@ -175,6 +177,17 @@ export function lineArticleType(
   return articles.find((article) => article.id === articleId)?.type ?? 'vara'
 }
 
+/** What a customer switch reads of a line's article: its type, and whether that type is known. */
+export function lineArticleFacts(
+  articleId: string | null | undefined,
+  articles: ReadonlyArray<{ id: string; type: ArticleType }>,
+): Pick<VatRateLine, 'article_type' | 'article_unresolved'> {
+  return {
+    article_type: lineArticleType(articleId, articles),
+    article_unresolved: Boolean(articleId) && !articles.some((article) => article.id === articleId),
+  }
+}
+
 /** A plan's two defaults: a service line's and a goods or ROT/RUT line's. */
 export type LineDefaults = Pick<LineVatRatePlan, 'defaultRate' | 'nonServiceDefaultRate'>
 
@@ -294,11 +307,16 @@ export function planCustomerSwitchVatSnap(params: {
     if (item?.line_type === 'text') return
     const from = lineDefaultRate(previous, item ?? {})
     const to = lineDefaultRate(next, item ?? {})
-    if (from === to) return
     // An absent rate falls back to the old default, exactly like the server
     // does (item.vat_rate ?? getVatRules().rate), so such a line still follows.
     const current = item?.vat_rate ?? from
-    if (current !== from) return
+    // A line counted as goods only because the list does not hold its article
+    // may be a service on the 0 % of services supplied abroad: it leaves that
+    // default with the customer, so 0 % never follows it to a Swedish buyer. On
+    // a known goods line the same 0 % was chosen, and stays.
+    const onLeftDefault =
+      item?.article_unresolved === true && previous.defaultRate !== next.defaultRate && current === previous.defaultRate
+    if (current === to || (current !== from && !onLeftDefault)) return
     snaps.push({ index, rate: to })
   })
   return snaps

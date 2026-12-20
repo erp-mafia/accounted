@@ -33,10 +33,11 @@ import { assertStornoTarget } from '@/lib/core/bookkeeping/storno-target'
 import { voucherOwnerOrNull } from '@/lib/core/bookkeeping/voucher-owner'
 import { OWNED_BY_PITFALL, VoucherOwnerSchema } from '@/lib/api/v1/voucher-owner-schema'
 import { CorrectionChainTooDeepError, isBookkeepingError } from '@/lib/bookkeeping/errors'
+import { isoDateSchema } from '@/lib/invariants/zod'
 
 const ReverseRequest = z
   .object({
-    reversal_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'reversal_date must be ISO YYYY-MM-DD').optional(),
+    reversal_date: isoDateSchema.optional(),
     // Explicit override of the correction-chain depth guard: reversing an
     // entry 3+ links deep in a rättelse chain returns
     // CORRECTION_CHAIN_TOO_DEEP without it.
@@ -113,6 +114,7 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
       const text = await request.text()
       if (text.trim()) rawBody = JSON.parse(text)
     } catch {
+      // A body that cannot be read as JSON is the caller's error: answered as a 400.
       return v1ErrorResponseFromCode('VALIDATION_ERROR', ctx.log, {
         requestId: ctx.requestId,
         details: { field: 'body', message: 'Body is not valid JSON.' },

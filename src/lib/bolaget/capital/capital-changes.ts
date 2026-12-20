@@ -26,7 +26,8 @@
  */
 import { resolvePrimaryBankAccount } from '@/lib/bookkeeping/settlement-account'
 import { addDaysIso, addMonthsIso, todayIsoStockholm } from '@/lib/dates/iso'
-import { roundOre } from '@/lib/money'
+import { dbError } from '@/lib/errors/db-error'
+import { multiplyOre, roundOre } from '@/lib/money'
 import type { OperationContext, OperationOutcome, OperationWarning } from '@/lib/operations/types'
 import { checkPartyRef, type PartyRef } from '../people'
 import { registerShareEvent } from '../share-register'
@@ -109,7 +110,8 @@ async function loadCapitalChange(ctx: OperationContext, id: string): Promise<Cap
 
 /** Kvotvärde from the company settings (aktiekapital / antal aktier), or null when either is missing. */
 async function quotaValue(ctx: OperationContext): Promise<number | null> {
-  const { data } = await ctx.supabase.from('company_settings').select('aktiekapital, antal_aktier').eq('company_id', ctx.companyId).maybeSingle()
+  const { data, error } = await ctx.supabase.from('company_settings').select('aktiekapital, antal_aktier').eq('company_id', ctx.companyId).maybeSingle()
+  if (error) throw dbError(error, 'company_settings read failed')
   const row = data as { aktiekapital: number | string | null; antal_aktier: number | string | null } | null
   const capital = Number(row?.aktiekapital ?? 0)
   const shares = Number(row?.antal_aktier ?? 0)
@@ -222,7 +224,7 @@ export async function createCapitalChange(
   if (input.kind === 'nyemission') {
     if (input.share_count < 1) return { ok: false, code: 'VALIDATION_ERROR', messageSv: 'En nyemission ger ut minst en aktie.' }
     if (!(input.price_per_share && input.price_per_share > 0)) return { ok: false, code: 'VALIDATION_ERROR', messageSv: 'Ange teckningskursen per aktie.' }
-    const paid = roundOre(input.price_per_share * input.share_count)
+    const paid = multiplyOre(input.price_per_share, input.share_count)
     if (paid < capital) {
       return { ok: false, code: 'VALIDATION_ERROR', messageSv: 'Teckningskursen kan inte vara lägre än kvotvärdet.' }
     }
@@ -285,7 +287,7 @@ export async function createCapitalChange(
   if (approvedOn && allotments.length > 0 && allottedOn < approvedOn && approvedOn > input.decided_on) {
     return { ok: false, code: 'CAPITAL_BOARD_APPROVAL_MISSING', messageSv: `Aktierna kan inte föras in i aktieboken före stämmans godkännande ${approvedOn} (13 kap. 32 § ABL).` }
   }
-  const priceTotal = (count: number) => roundOre((input.price_per_share ?? 0) * count)
+  const priceTotal = (count: number) => multiplyOre(input.price_per_share ?? 0, count)
   for (const a of allotments) {
     const check = await registerShareEvent(
       ctx,

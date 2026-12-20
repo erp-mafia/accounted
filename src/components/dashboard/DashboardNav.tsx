@@ -41,10 +41,13 @@ import { isInvoicerPagePath, isInvoicerRole } from '@/lib/auth/invoicer-role'
 import { signOutAndNavigate } from '@/lib/auth/session-client'
 import { SettingsRail } from '@/components/settings/SettingsRail'
 import NewClientCompanyDialog from './NewClientCompanyDialog'
-import { AREA_SIDEBAR_ID, AreaSidebar, type AreaRow, type AreaRowGroup } from './AreaSidebar'
+import { AREA_SIDEBAR_ID, AreaSidebar, type AreaRow, type AreaRowGroup, type AreaSubRow } from './AreaSidebar'
 import { ShellRail, type RailEntry } from './ShellRail'
 import { useInboxCount, useNeedCount } from './need-count'
+import { useInboxPlaces } from './inbox-places'
+import { DECISION_INBOX_PLACE_PARAM } from '@/lib/worklist/decision-inbox-address'
 import { useInboxUpload } from '@/components/inkorg/UploadButton'
+import { ShellUploadContext, type ShellUpload } from './HemPhoneUpload'
 import { NAV_LINK_BUSY_CLASS, NAV_ROW_ICON_CLASS } from './nav-row-class'
 import type { NavGateFlags } from './nav-v2'
 import { NAV_V3_AREAS, areaCreate, areaCreatePage, areaItems, createOpenForRole, gateAreas, hrefPath, resolveNavPlace, type NavAreaId, type NavV3Area, type NavV3Item } from './nav-v3'
@@ -201,6 +204,9 @@ export default function DashboardNav({ navGate, isSandbox = false, extensionNavI
   const needCount = useNeedCount(company?.id)
   // Inkorg's count: the decisions its list says wait, published by the inbox (need-count.ts).
   const inboxDecisions = useInboxCount(company?.id)
+  // Inkorg's groups, as the inbox lists them (inbox-places.ts): its rows while it is open.
+  const inboxPlaces = useInboxPlaces(company?.id)
+  const tPlaces = useTranslations('att_gora_list')
   const router = useRouter()
   // "Ladda upp underlag": files land in the inbox; the page showing re-reads so its counts follow.
   const inboxUpload = useInboxUpload(async () => router.refresh())
@@ -416,15 +422,34 @@ export default function DashboardNav({ navGate, isSandbox = false, extensionNavI
   /** A menu row can be opened here: its page is not gated off and is not still coming. */
   const rowOpens = (item: NavV3Item) => isItemEnabled(item.href) && !item.comingSoon
 
-  const toRow = (item: NavV3Item): AreaRow => ({
-    href: item.href,
-    label: tNav(item.labelKey as never),
-    icon: renderNavIcon(item, cn(NAV_ROW_ICON_CLASS, isActive(item.href) && 'text-strong')),
-    active: isActive(item.href),
-    enabled: rowOpens(item),
-    count: badgeFor(item),
-    tag: rowTag(item),
-  })
+  // The decision inbox's groups under its row while it is open, as a mail app's folders: each a
+  // view of the page (?grupp=), with its count; the one the page shows is the open row.
+  const inboxGroupRows = (item: NavV3Item): AreaSubRow[] | undefined => {
+    if (!item.requiresDecisionInbox || cockpitMode || !isActive(item.href) || !inboxPlaces) return undefined
+    return inboxPlaces.places.map(({ place, count }) => ({
+      href: `${item.href}?${new URLSearchParams({ [DECISION_INBOX_PLACE_PARAM]: place })}`,
+      label: tPlaces(`group_${place}` as never),
+      count,
+      active: place === inboxPlaces.shown,
+      quiet: place === 'pa_vag',
+    }))
+  }
+
+  const toRow = (item: NavV3Item): AreaRow => {
+    const children = inboxGroupRows(item)
+    // With its groups under it, the open one is the place: the row itself is not lit as well.
+    const active = isActive(item.href) && !children?.some((child) => child.active)
+    return {
+      href: item.href,
+      label: tNav(item.labelKey as never),
+      icon: renderNavIcon(item, cn(NAV_ROW_ICON_CLASS, isActive(item.href) && 'text-strong')),
+      active,
+      enabled: rowOpens(item),
+      count: badgeFor(item),
+      tag: rowTag(item),
+      children,
+    }
+  }
   const rowGroups: AreaRowGroup[] = (shownArea?.groups ?? []).map((group, index) => ({
     key: `${shownArea?.id}-${index}`,
     label: group.labelKey ? tNav(group.labelKey as never) : undefined,
@@ -466,6 +491,13 @@ export default function DashboardNav({ navGate, isSandbox = false, extensionNavI
     return isItemEnabled(create.href) ? { ...base, href: create.href } : undefined
   }
   const shownCreate = createFor(shownArea)
+  // The Att göra area's upload, for Hem's top bar on a phone (HemPhoneUpload),
+  // where no sidebar holds it: offered exactly where the sidebar offers it.
+  const todoArea = visibleAreas.find((area) => area.id === 'todo')
+  const todoUpload = todoArea && areaCreate(todoArea)?.action === 'upload-inbox' ? createFor(todoArea) : undefined
+  const shellUpload: ShellUpload | null = todoUpload?.onClick
+    ? { label: todoUpload.label, pick: todoUpload.onClick, busy: inboxUpload.progress !== null }
+    : null
 
   // The area's settings pages, behind its one Inställningar row. Company settings need a
   // company, and the invoicing-only role opens only its own pages.
@@ -570,7 +602,9 @@ export default function DashboardNav({ navGate, isSandbox = false, extensionNavI
           >
             {shownArea?.id === 'settings' ? <SettingsRail display="rail" /> : undefined}
           </AreaSidebar>
-          <NavSideHiddenContext value={sideMenu.hidden}>{children}</NavSideHiddenContext>
+          <ShellUploadContext value={shellUpload}>
+            <NavSideHiddenContext value={sideMenu.hidden}>{children}</NavSideHiddenContext>
+          </ShellUploadContext>
         </div>
       </div>
       {inboxUpload.input}

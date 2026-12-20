@@ -898,9 +898,8 @@ describe('DELETE /api/v1/companies/:companyId/invoices/:id', () => {
     mockServiceClient.mockReturnValue(
       makeFlexibleSupabase({
         company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
-        // deleteDraftInvoice fetches via .single(): a foreign or nonexistent
-        // id surfaces as an error result.
-        invoices: { data: null, error: { message: 'Row not found' } },
+        // A foreign or nonexistent id reads as no row.
+        invoices: { data: null, error: null },
       }),
     )
 

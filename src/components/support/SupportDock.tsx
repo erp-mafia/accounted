@@ -4,7 +4,13 @@ import { useEffect } from 'react'
 import { SupportAskTrigger } from '@/components/support/SupportAskTrigger'
 import { SupportLink } from '@/components/ui/support-link'
 import { useCompanyOptional } from '@/contexts/CompanyContext'
-import { closeSupportDock, mountSupportDock, openSupportDock, useSupportDock } from '@/lib/support/dock'
+import {
+  closeSupportDock,
+  minimizeSupportDock,
+  mountSupportDock,
+  openSupportDock,
+  useSupportDock,
+} from '@/lib/support/dock'
 
 /**
  * The support, docked in the bottom right corner of the app: a panel beside
@@ -21,6 +27,10 @@ import { closeSupportDock, mountSupportDock, openSupportDock, useSupportDock } f
  * them: for everyone, until a person hides it (`pillHidden`, their own
  * choice for this button, brought back under Inställningar > Ditt konto).
  *
+ * Minimized, the panel stays mounted but is not drawn, and the button is
+ * back in the corner, also for a person who hid it: it is the way back into
+ * the same conversation. Closed, the panel is gone and starts over.
+ *
  * Mounted by the dashboard layout for a company with the support assistant
  * and without the built-in chat: the chat's own button and sheet hold the
  * same corner while a company still has them.
@@ -33,7 +43,12 @@ export function SupportDock({ pillHidden = false }: { pillHidden?: boolean }) {
 
   return (
     <>
-      <SupportAskTrigger hidden={pillHidden} open={dock.open} onOpen={() => openSupportDock()} />
+      <SupportAskTrigger
+        hidden={pillHidden}
+        open={dock.open && !dock.minimized}
+        minimized={dock.minimized === true}
+        onOpen={() => openSupportDock()}
+      />
       {dock.open && (
         <SupportLink
           // A conversation never follows the user into another company.
@@ -42,6 +57,8 @@ export function SupportDock({ pillHidden = false }: { pillHidden?: boolean }) {
           presentation="panel"
           subject={dock.subject}
           open
+          minimized={dock.minimized === true}
+          onMinimize={minimizeSupportDock}
           onOpenChange={(next) => {
             if (!next) closeSupportDock()
           }}

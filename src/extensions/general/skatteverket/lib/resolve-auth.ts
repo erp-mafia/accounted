@@ -7,7 +7,9 @@ import { getSkatteverketEnvironment, type SkvAuth } from './api-client'
 import { getSystemAuthMode, isSystemAuthConfigured } from './system-auth/config'
 import {
   getConnection,
+  getConnectionOrThrow,
   keepRowsOnCurrentOrgNumber,
+  keepRowsOnCurrentOrgNumberOrThrow,
   type SkvBehorighet,
   type SkvEnvironment,
 } from './connection-store'
@@ -71,12 +73,32 @@ export async function hasVerifiedGrant(
   companyId: string,
   behorighet: SkvBehorighet
 ): Promise<boolean> {
-  const connection = await getConnection(companyId, currentSkvEnvironment())
+  return verifiedGrant(companyId, behorighet, 'no_grant')
+}
+
+/**
+ * On a failed read, authorisation answers 'no_grant' (fails closed); the
+ * connection health check answers 'throw', since "could not check" is not
+ * "not connected" there.
+ */
+async function verifiedGrant(
+  companyId: string,
+  behorighet: SkvBehorighet,
+  onFailedRead: 'no_grant' | 'throw'
+): Promise<boolean> {
+  const connection =
+    onFailedRead === 'throw'
+      ? await getConnectionOrThrow(companyId, currentSkvEnvironment())
+      : await getConnection(companyId, currentSkvEnvironment())
   if (!connection) return false
   const grant =
     behorighet === 'lasombud' ? connection.lasombud_status : connection.moms_ombud_status
   if (grant !== 'granted' || !['verified', 'partial'].includes(connection.status)) return false
-  return (await keepRowsOnCurrentOrgNumber([connection])).length === 1
+  const kept =
+    onFailedRead === 'throw'
+      ? await keepRowsOnCurrentOrgNumberOrThrow([connection])
+      : await keepRowsOnCurrentOrgNumber([connection])
+  return kept.length === 1
 }
 
 /** System (ombud) reads are switched on and configured in this deployment. */
@@ -92,6 +114,11 @@ export function isSystemReadActive(): boolean {
  */
 export async function hasOmbudReadAccess(companyId: string): Promise<boolean> {
   return isSystemReadActive() && (await hasVerifiedGrant(companyId, 'lasombud'))
+}
+
+/** hasOmbudReadAccess that throws on a failed read instead of answering false: for the connection health. */
+export async function hasOmbudReadAccessOrThrow(companyId: string): Promise<boolean> {
+  return isSystemReadActive() && (await verifiedGrant(companyId, 'lasombud', 'throw'))
 }
 
 export async function resolveReadAuth(
@@ -125,14 +152,17 @@ export async function resolveReadAuth(
 export async function resolveUserReadAuth(
   supabase: SupabaseClient,
   companyId: string,
-  opts: { userId?: string } = {}
+  opts: { userId?: string; exceptUserIds?: readonly string[] } = {}
 ): Promise<ResolvedReadAuth> {
   // The caller's own token wins when it exists; any other member's active
   // token serves otherwise. Passing userId no longer short-circuits to "the
   // caller's row or nothing": a member who never connected used to resolve
   // to their own missing row and see NOT_CONNECTED for a company that is
   // connected (#1673).
-  const token = await findCompanyTokenUser(supabase, companyId, { preferUserId: opts.userId })
+  const token = await findCompanyTokenUser(supabase, companyId, {
+    preferUserId: opts.userId,
+    exceptUserIds: opts.exceptUserIds,
+  })
   if (!token) return { ok: false, reason: 'no_token' }
   if (token.needsReconsent) return { ok: false, reason: 'needs_reconsent' }
 
@@ -214,7 +244,35 @@ export async function keepRowsOfCurrentMembers<Row extends { company_id: string;
 export async function findCompanyTokenUser(
   supabase: SupabaseClient,
   companyId: string,
-  opts: { preferUserId?: string } = {}
+  opts: CompanyTokenUserOptions = {}
+): Promise<CompanyTokenUser | null> {
+  try {
+    return await findCompanyTokenUserOrThrow(supabase, companyId, opts)
+  } catch (err) {
+    log.warn('failed to look up company token rows or their members', {
+      companyId,
+      error: err instanceof Error ? err.message : String(err),
+    })
+    return null
+  }
+}
+
+interface CompanyTokenUserOptions {
+  preferUserId?: string
+  /** Members whose connection Skatteverket has already refused this read. */
+  exceptUserIds?: readonly string[]
+}
+
+/**
+ * findCompanyTokenUser that throws when the token rows or the membership
+ * cannot be read, for a caller that must tell "could not check" from "nobody
+ * connected" (the agent's connection health). Null still means no member has
+ * a token row.
+ */
+export async function findCompanyTokenUserOrThrow(
+  supabase: SupabaseClient,
+  companyId: string,
+  opts: CompanyTokenUserOptions = {}
 ): Promise<CompanyTokenUser | null> {
   const { data, error } = await supabase
     .from('skatteverket_tokens')
@@ -222,26 +280,16 @@ export async function findCompanyTokenUser(
     .eq('company_id', companyId)
     .order('created_at', { ascending: false })
 
-  if (error) {
-    log.warn('failed to look up company token rows', { companyId, error: error.message })
-    return null
-  }
+  if (error) throw new Error(`skatteverket_tokens read failed: ${error.message}`)
 
   const stored = (
     (data ?? []) as Array<{ user_id: string | null; status: string | null; created_at: string | null }>
-  ).flatMap((row) => (typeof row.user_id === 'string' ? [{ ...row, user_id: row.user_id, company_id: companyId }] : []))
+  )
+    .flatMap((row) => (typeof row.user_id === 'string' ? [{ ...row, user_id: row.user_id, company_id: companyId }] : []))
+    .filter((row) => !opts.exceptUserIds?.includes(row.user_id))
   if (stored.length === 0) return null
 
-  let rows: typeof stored
-  try {
-    rows = await keepRowsOfCurrentMembers(supabase, stored)
-  } catch (err) {
-    log.warn('failed to look up the members behind the company token rows', {
-      companyId,
-      error: err instanceof Error ? err.message : String(err),
-    })
-    return null
-  }
+  const rows = await keepRowsOfCurrentMembers(supabase, stored)
   if (rows.length === 0) return null
 
   const active = rows.filter(row => row.status !== 'needs_reconsent')

@@ -1,6 +1,7 @@
-import { NextResponse } from 'next/server'
+import { after, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { privateNoStore } from '@/lib/api/private-no-store'
+import { answerBringsRegisterRead, readRegistersForLink } from '@/lib/clients/connect-link/register-read'
 import { withClientLink } from '@/lib/clients/connect-link/route'
 import { answerPep } from '@/lib/clients/connect-link/sitting'
 import { buildClientLinkView } from '@/lib/clients/connect-link/view'
@@ -18,6 +19,8 @@ const AnswerSchema = z
  * POST /api/anslut/:token/answer: the person's answer to the byrå's question
  * about a politically exposed position. Stored on the person's identity, read
  * by the byrå for its kundkännedom, never by the client company's own users.
+ * A firmatecknare's first answer also has Bolagsverket's registers read for
+ * that kundkännedom, after the page has its answer.
  */
 export const POST = withClientLink<{ token: string }>('client_link.answer', { sitting: 'required' }, async (request, ctx) => {
   const parsed = AnswerSchema.safeParse(await request.json().catch(() => null))
@@ -28,7 +31,9 @@ export const POST = withClientLink<{ token: string }>('client_link.answer', { si
     })
   }
   if (!ctx.link.steps.includes('kyc')) return errorResponseFromCode('CLIENT_LINK_STEP_UNAVAILABLE', ctx.log, { requestId: ctx.requestId })
+  const firstAnswer = ctx.identity!.answered_at === null
   const identity = await answerPep(ctx.service, ctx.identity!.id, { pep: parsed.data.pep, note: parsed.data.pep ? (parsed.data.note ?? null) : null })
+  if (firstAnswer && answerBringsRegisterRead(ctx.link, identity)) after(() => readRegistersForLink(ctx.service, ctx.link, ctx.log))
   const view = await buildClientLinkView(ctx.service, ctx.link, identity, ctx.log)
   return privateNoStore(NextResponse.json({ data: view }))
 })

@@ -146,6 +146,7 @@ export async function readInkorgBookingPlan(
 
 async function voucherOf(ctx: OperationContext, journalEntryId: string | null): Promise<string | null> {
   if (!journalEntryId) return null
+  // read-error-ignored: only the voucher label in the answer after the booking; journal_entry_id names the verifikat
   const { data } = await ctx.supabase
     .from('journal_entries')
     .select('id, voucher_series, voucher_number')

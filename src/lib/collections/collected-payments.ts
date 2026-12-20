@@ -4,6 +4,7 @@ import { recordRecoveredLoss } from '@/lib/customer-loss/recovered'
 import { settleInvoicePayment, type SettleInvoicePaymentResult } from '@/lib/invoices/settle-invoice-payment'
 import { createLogger, type Logger } from '@/lib/logger'
 import { roundOre } from '@/lib/money'
+import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { normalizeCollectedPaymentRow, type CollectedPaymentRow, type CollectedPaymentStatus } from './collected-payment-record'
 import { normalizeConnectionRow, type CollectionConnectionRow } from './connection'
 import { archivePaymentRecord, buildPaymentRecordModel, paymentRecordFilename, type PaymentRecordModel } from './payment-record'
@@ -278,7 +279,7 @@ async function replacedVoucherLabel(db: SupabaseClient, companyId: string, reboo
   const last = rebookedEntryIds[rebookedEntryIds.length - 1]
   if (!last) return null
   const label = (entry: { voucher_series?: string | null; voucher_number?: number | null } | null) =>
-    entry?.voucher_series && entry.voucher_number != null ? `${entry.voucher_series}${entry.voucher_number}` : null
+    entry?.voucher_series && entry.voucher_number ? formatVoucher(entry) : null
   const { data, error } = await db
     .from('journal_entries')
     .select('voucher_series, voucher_number, reversed_by_id')
@@ -575,7 +576,7 @@ export async function bookCollectedPayment(
     return await booked({ invoicePaymentId: paymentRow.id }, result.journalEntryId, false)
   } catch (error) {
     // Leave the row for the next attempt; the lease would block it otherwise.
-    await releaseLease().catch(() => undefined)
+    await releaseLease().catch(() => undefined) // the original error is rethrown below; a lease left behind runs out on its own
     throw error
   }
 }

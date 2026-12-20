@@ -46,6 +46,13 @@ export function providerUnavailableAttempt(stamp: string | null | undefined): nu
   return match ? Number(match[1]) : null
 }
 
+/**
+ * The stamp of a file the provider refused (isInputRefusal: a 400 "Could not
+ * process image", a 413, 415 or 422). Like failed:no_raw_text it is never
+ * read again by the inbox sweep; unlike it, it says why.
+ */
+export const INPUT_REFUSED_STAMP = 'failed:input_refused'
+
 /** Whether the outcome is a reading: the model answered and nothing was skipped. */
 export function isReadOutcome(outcome: ExtractionOutcome): boolean {
   return !outcome.skipped && outcome.rawText != null && outcome.data != null
@@ -56,6 +63,7 @@ export function extractionStamp(outcome: ExtractionOutcome): string {
   if (outcome.skipped) return `skipped:${outcome.skipped}`
   if (isReadOutcome(outcome)) return outcome.model || 'invoice-inbox'
   if (outcome.failure === 'provider_unavailable') return providerUnavailableStamp(outcome.attempt ?? 1)
+  if (outcome.failure === 'input_refused') return INPUT_REFUSED_STAMP
   return 'failed:no_raw_text'
 }
 

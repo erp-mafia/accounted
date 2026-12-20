@@ -178,6 +178,7 @@ async function waitingAbsenceRequest(ctx: OperationContext, requestId: string) {
 }
 
 async function employeeName(ctx: OperationContext, employeeId: string): Promise<string | null> {
+  // read-error-ignored: only the name in the staging preview; the decision reads the request itself
   const { data } = await ctx.supabase
     .from('employees')
     .select('first_name, last_name')

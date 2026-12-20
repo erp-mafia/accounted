@@ -99,7 +99,8 @@ describe('POST /api/supplier-invoices/[id]/book', () => {
   })
 
   it('returns 404 when the invoice does not exist', async () => {
-    enqueue({ data: null, error: { message: 'Not found' } })
+    // .maybeSingle(): no row is no data and no error.
+    enqueue({ data: null, error: null })
 
     const { status, body } = await parseJsonResponse<{ error: { code: string } }>(await bookRequest())
     expect(status).toBe(404)

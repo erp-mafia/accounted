@@ -105,7 +105,7 @@ import { describeLateDates, isHandDeductionLine, lateDayReaderRunIds, lateDaysSu
 import type { MoneyLineItemType } from './account-mapping'
 import { RECURRING_TEXT_SORT_ORDER, isTextRow } from './text-rows'
 import { computePremiumLines, premiumPayBasis } from './shift-premium-engine'
-import { roundOre } from '@/lib/money'
+import { multiplyOre, roundOre } from '@/lib/money'
 import { isMissingColumnError } from '@/lib/pending-operations/agent-reason'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { effectiveRow } from './effective-figures'
@@ -377,9 +377,10 @@ export async function runSalaryCalculation(
     .select('*')
     .eq('id', id)
     .eq('company_id', companyId)
-    .single()
+    .maybeSingle()
 
-  if (runError || !run) {
+  if (runError && runError.code !== '22P02') return { ok: false, code: 'DATABASE_ERROR', details: runError }
+  if (!run) {
     return { ok: false, code: 'SALARY_RUN_NOT_FOUND' }
   }
   if (run.status !== 'draft') {
@@ -931,6 +932,7 @@ export async function runSalaryCalculation(
     if (late.length > 0) strandedDates.set(employeeId, [...(strandedDates.get(employeeId) ?? []), ...late])
   }
   if (strandedDates.size > 0) {
+    // read-error-ignored: the run is refused either way; the names only label the refusal, which falls back to the employee id
     const { data: names } = await supabase
       .from('employees')
       .select('id, first_name, last_name')
@@ -1266,7 +1268,7 @@ export async function runSalaryCalculation(
       pricedHours = roundOre((derivedHoursWorked > 0 ? derivedHoursWorked : enteredHours) + lateHours)
       if ((pricedHours > 0 || calendarSumGone) && (emp.hourly_rate || 0) > 0) {
         const baseAmount =
-          Math.round((emp.hourly_rate as number) * pricedHours * 100) / 100
+          multiplyOre(emp.hourly_rate as number, pricedHours)
         const currentLine = ((sre.line_items || []) as Array<Record<string, unknown>>).find(
           (li) => li.item_type === 'hourly_salary',
         )
@@ -1378,7 +1380,7 @@ export async function runSalaryCalculation(
           item_type: itemType,
           description: b.description,
           quantity: 1,
-          amount: Math.round(b.monthly_value * 100) / 100,
+          amount: roundOre(b.monthly_value),
           ...payslipLineFlags(itemType),
           account_number: null,
           sort_order: 200 + idx,
@@ -1515,7 +1517,7 @@ export async function runSalaryCalculation(
       company_id: companyId,
       ...li,
       description: li.description + lateDescription(li.item_type),
-      amount: Math.round(li.amount * 100) / 100,
+      amount: roundOre(li.amount),
       account_number: null,
       sort_order: 100 + idx,
     }))
@@ -2062,7 +2064,7 @@ export async function runSalaryCalculation(
         calculation_source: VACATION_COMPENSATION_SOURCE,
         description: 'Semesterersättning',
         quantity: 1,
-        amount: Math.round(result.vacationCompensation * 100) / 100,
+        amount: roundOre(result.vacationCompensation),
         ...payslipLineFlags('semesterersattning'),
         account_number: null,
         sort_order: 50,
@@ -2083,7 +2085,7 @@ export async function runSalaryCalculation(
         item_type: 'oresavrundning',
         description: 'Öresavrundning',
         quantity: 1,
-        amount: Math.round(result.netRounding * 100) / 100,
+        amount: roundOre(result.netRounding),
         ...payslipLineFlags('oresavrundning'),
         account_number: null,
         sort_order: 900,
@@ -2208,7 +2210,7 @@ export async function runSalaryCalculation(
       companyId,
       salaryRunEmployeeId: sre.id,
       salaryType: emp.salary_type,
-      amount: hourly ? roundOre((emp.hourly_rate || 0) * (sre.hours_worked || 0)) : 0,
+      amount: hourly ? multiplyOre(emp.hourly_rate || 0, sre.hours_worked || 0) : 0,
       quantity: hourly ? (sre.hours_worked ?? null) : null,
       unitPrice: hourly ? (emp.hourly_rate ?? null) : null,
     }, heldToSaveOf(token))
@@ -2330,12 +2332,12 @@ export async function runSalaryCalculation(
     .from('salary_runs')
     .update({
       save_token: null,
-      total_gross: Math.round(totalGross * 100) / 100,
-      total_tax: Math.round(totalTax * 100) / 100,
-      total_net: Math.round(totalNet * 100) / 100,
-      total_avgifter: Math.round(totalAvgifter * 100) / 100,
-      total_vacation_accrual: Math.round(totalVacationAccrual * 100) / 100,
-      total_employer_cost: Math.round(totalEmployerCost * 100) / 100,
+      total_gross: roundOre(totalGross),
+      total_tax: roundOre(totalTax),
+      total_net: roundOre(totalNet),
+      total_avgifter: roundOre(totalAvgifter),
+      total_vacation_accrual: roundOre(totalVacationAccrual),
+      total_employer_cost: roundOre(totalEmployerCost),
       calculation_params: {
         ...serializePayrollConfig(config),
         salary_calculation_policy: calculationPolicy,

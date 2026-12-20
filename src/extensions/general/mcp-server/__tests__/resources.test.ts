@@ -198,3 +198,29 @@ describe('capabilities resource: payroll:write', () => {
     })).rejects.toThrow('Failed to load company entity type')
   })
 })
+
+describe('capabilities and period/active: a failed read is never a blocker or a lock that is not there', () => {
+  const TIMEOUT = { message: 'canceling statement due to statement timeout', code: '57014' }
+  const ctx = (supabase: unknown) => ({ supabase: supabase as never, companyId: 'company-1', userId: 'user-1', scopes: ['transactions:write' as const] })
+
+  it('capabilities: an unread period is not "no fiscal period covers today"', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: null, error: TIMEOUT })
+    enqueue({ data: { bookkeeping_locked_through: null, vat_registered: true, pays_salaries: false, entity_type: 'aktiebolag' } })
+    await expect(findResource('Accounted://capabilities')!.read(ctx(supabase))).rejects.toThrow(/Failed to read active period/)
+  })
+
+  it('capabilities: unread settings do not hide the company lock', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'period-1', is_closed: false, locked_at: null, opening_balances_set: true, period_end: '2099-12-31' } })
+    enqueue({ data: null, error: TIMEOUT })
+    await expect(findResource('Accounted://capabilities')!.read(ctx(supabase))).rejects.toThrow(/Failed to read company settings/)
+  })
+
+  it('period/active: an unread company lock is not "no company lock"', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'period-1', name: '2026', is_closed: false, locked_at: null } })
+    enqueue({ data: null, error: TIMEOUT })
+    await expect(findResource('Accounted://period/active')!.read(ctx(supabase))).rejects.toThrow(/Failed to read company lock/)
+  })
+})

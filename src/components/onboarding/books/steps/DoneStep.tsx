@@ -11,6 +11,7 @@ import { useBranding } from '@/lib/branding/brand-context'
 import { useFormat } from '@/lib/hooks/use-format'
 import { AI_CLIENTS } from '@/lib/onboarding/ai-clients'
 import { yearsOfBooks } from '@/lib/onboarding/books-years'
+import { booksVerdict, hasBankFeed } from '@/lib/onboarding/checklist'
 import { AI_TASK_LABEL_KEY, aiTaskHref, foundTasksStartOpen, listAiTasks, type AiTaskCategory } from '@/lib/worklist/ai-task'
 import type { WorklistCounts } from '@/lib/worklist/types'
 import { AiTaskAction } from '@/components/dashboard/AiTaskAction'
@@ -30,7 +31,8 @@ async function fetchWorklistCounts(): Promise<WorklistCounts> {
 }
 
 /**
- * Klart: a few flecks let go, the card of what got connected, the three
+ * Klart: a few flecks let go, whether the bookkeeping is running (the same
+ * sentences Kom igång and Hem use), the card of what got connected, the three
  * agent chips, then what the app already found to do (open when bank rows
  * wait to be booked, otherwise folded until asked; each row opens the page
  * in the app or hands the row to a connected agent), and the door to Hem.
@@ -48,12 +50,14 @@ export function DoneStep({ ctx, onLeave, leaving }: {
   const t = useTranslations('books')
   const d = useTranslations('dashboard')
   const tCommon = useTranslations('common')
+  const tHem = useTranslations('hem')
+  const tSetup = useTranslations('initial_setup')
   const { theme } = useTheme()
   const paletteLabel = usePaletteLabel()
   const { company } = useCompany()
   const { appName } = useBranding()
   const { formatDateLong } = useFormat()
-  const { findings, state } = ctx
+  const { findings, findingsFailed, loadingFindings, state } = ctx
   const bookingScreen = useBookingScreenEnabled()
   // null until the toggle is clicked: the list then follows what it holds (foundTasksStartOpen).
   const [toggled, setToggled] = useState<boolean | null>(null)
@@ -84,6 +88,14 @@ export function DoneStep({ ctx, onLeave, leaving }: {
   }, [connectionKey, refetch])
 
   const b = findings?.books
+  // Nothing is claimed while the findings are read (what is held may be from
+  // before the bank was connected), or when the last read failed.
+  const verdict = findings && !loadingFindings && !findingsFailed
+    ? booksVerdict({
+        bookedHere: findings.books.bookedHere,
+        hasBankFeed: hasBankFeed({ activeBankConnections: findings.bank.connected ? 1 : 0, transactionCount: findings.bank.transactions }),
+      })
+    : null
   // The third value draws the chosen main colour before the row's value.
   const rows: [string, string, boolean?][] = [
     [
@@ -112,7 +124,9 @@ export function DoneStep({ ctx, onLeave, leaving }: {
       <h1 className="jny-qtitle">
         <InkText text={t('done_title', { name: company?.name?.split(' ')[0] ?? '' })} />
       </h1>
-      <p className="done-sub">{t('done_sub')}</p>
+      {verdict && (
+        <p className="done-sub">{verdict === 'running' ? tSetup('completed_verdict') : tHem('headline_not_started')}</p>
+      )}
       <div className="jny-card">
         <div className="jny-card-name">{company?.name}</div>
         <dl>

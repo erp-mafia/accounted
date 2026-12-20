@@ -4,14 +4,14 @@
  * The sidebar used to keep its own list of reference pages and listed 23 of
  * the 51: the other 28 (bank payments, collections, fixed assets, budgets,
  * pending operations, ...) could only be reached from the overview page. The
- * reference sections are now built from RESOURCES, and these tests hold the
+ * reference sections are now built from LISTED_RESOURCES, and these tests hold the
  * rest of the sidebar to the routes behind it.
  */
 import { existsSync } from 'fs'
 import path from 'path'
 import { describe, expect, it } from 'vitest'
 import { COOKBOOK_SLUGS } from '../content/cookbook'
-import { RESOURCES, RESOURCE_NAV_GROUPS } from '../content/reference-resources'
+import { LISTED_RESOURCES, RESOURCE_NAV_GROUPS } from '../content/reference-resources'
 import { DOCS_NAV, FEATURED_REFERENCE_LINKS } from '../nav'
 
 const DOCS_APP_DIR = path.resolve(__dirname, '../../../app/docs/api')
@@ -26,9 +26,9 @@ function stripFragment(href: string): string {
 }
 
 describe('docs sidebar', () => {
-  it('links every reference page exactly once', () => {
+  it('links every listed reference page exactly once', () => {
     const linked = allLinks.map((l) => l.href).filter((href) => href.startsWith(REFERENCE_PREFIX))
-    const expected = RESOURCES.map((r) => `${REFERENCE_PREFIX}${r.slug}`)
+    const expected = LISTED_RESOURCES.map((r) => `${REFERENCE_PREFIX}${r.slug}`)
     expect([...linked].sort()).toEqual([...expected].sort())
   })
 
@@ -51,7 +51,7 @@ describe('docs sidebar', () => {
       const href = stripFragment(link.href)
       if (!href.startsWith('/docs/api')) continue
       if (href.startsWith(REFERENCE_PREFIX)) {
-        if (!RESOURCES.some((r) => r.slug === href.slice(REFERENCE_PREFIX.length))) dead.push(link.href)
+        if (!LISTED_RESOURCES.some((r) => r.slug === href.slice(REFERENCE_PREFIX.length))) dead.push(link.href)
       } else if (href.startsWith(COOKBOOK_PREFIX)) {
         if (!COOKBOOK_SLUGS.includes(href.slice(COOKBOOK_PREFIX.length))) dead.push(link.href)
       } else {
@@ -65,7 +65,7 @@ describe('docs sidebar', () => {
   it('features only reference pages that exist on the landing page', () => {
     expect(FEATURED_REFERENCE_LINKS.length).toBeGreaterThan(0)
     for (const link of FEATURED_REFERENCE_LINKS) {
-      expect(RESOURCES.some((r) => `${REFERENCE_PREFIX}${r.slug}` === link.href), link.href).toBe(true)
+      expect(LISTED_RESOURCES.some((r) => `${REFERENCE_PREFIX}${r.slug}` === link.href), link.href).toBe(true)
     }
   })
 })

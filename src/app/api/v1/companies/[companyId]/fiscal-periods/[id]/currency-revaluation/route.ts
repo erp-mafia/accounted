@@ -15,14 +15,15 @@ import { z } from 'zod'
 import { accepted, OperationWebhookEventField } from '@/lib/api/v1/response'
 import { registerEndpoint, dataEnvelope } from '@/lib/api/v1/registry'
 import { withApiV1 } from '@/lib/api/v1/with-api-v1'
-import { v1ErrorResponseFromCode, v1ValidationError } from '@/lib/api/v1/errors'
+import { v1ErrorResponse, v1ErrorResponseFromCode, v1ValidationError } from '@/lib/api/v1/errors'
 import { ownsFiscalPeriod } from '@/lib/api/v1/owns-fiscal-period'
 import { startOperation, completeOperation, failOperation } from '@/lib/api/v1/operations'
 import { executeCurrencyRevaluation } from '@/lib/bookkeeping/currency-revaluation'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
+import { isoDateSchema } from '@/lib/invariants/zod'
 
 const Body = z
-  .object({ as_of_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional() })
+  .object({ as_of_date: isoDateSchema.optional() })
   .strict()
 
 const RevaluationAccepted = z.object({
@@ -84,6 +85,7 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
       const text = await request.text()
       if (text.trim()) rawBody = JSON.parse(text)
     } catch {
+      // A body that cannot be read as JSON is the caller's error: answered as a 400.
       return v1ErrorResponseFromCode('VALIDATION_ERROR', ctx.log, {
         requestId: ctx.requestId,
         details: { field: 'body', message: 'Body is not valid JSON.' },
@@ -108,12 +110,15 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
     // confirmed above, so this is a pure read.
     let asOfDate = bodyAsOfDate
     if (!asOfDate) {
-      const { data: period } = await ctx.supabase
+      const { data: period, error: periodError } = await ctx.supabase
         .from('fiscal_periods')
         .select('period_end')
         .eq('id', fiscalPeriodId)
         .eq('company_id', ctx.companyId!)
         .maybeSingle()
+      if (periodError) {
+        return v1ErrorResponse(periodError, ctx.log, { requestId: ctx.requestId })
+      }
       if (!period) {
         return v1ErrorResponseFromCode('NOT_FOUND', ctx.log, {
           requestId: ctx.requestId, details: { resource: 'fiscal_period' },

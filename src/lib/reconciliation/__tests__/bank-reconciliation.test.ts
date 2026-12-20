@@ -1659,10 +1659,10 @@ describe('the candidate lists (fetchUnlinkedGLLines, fetchGLLinesForMatching)', 
     expect(read.map((l) => l.linked_transaction_count)).toEqual(rpcOrder(lines).map((l) => Number(l.linked_transaction_count)))
   })
 
-  it('keeps the matching read lenient: a failed read is no candidates, as before', async () => {
+  it('a failed matching read throws instead of reading as no verifikat to match', async () => {
     const { supabase } = candidateDb(oneLineEach(3), { narrowing: { message: 'boom', code: 'XX000' } })
 
-    expect(await fetchGLLinesForMatching(supabase, 'company-1')).toEqual([])
+    await expect(fetchGLLinesForMatching(supabase, 'company-1')).rejects.toMatchObject({ code: 'XX000' })
   })
 })
 
@@ -1719,13 +1719,34 @@ describe('manualLink', () => {
     const { supabase, enqueue } = createQueueMockSupabase()
 
     // Transaction query returns null
-    enqueue({ data: null, error: { message: 'Not found' } })
+    enqueue({ data: null })
 
     const result = await manualLink(supabase as never, 'company-1', 'tx-1', 'je-1', 'user-1', '1930', MANUAL)
 
     expect(result.success).toBe(false)
     expect(result.error).toBe('Transaktionen kunde inte hittas.')
     expect(result.code).toBe('TRANSACTION_NOT_FOUND')
+  })
+
+  it('answers a failed transaction read as WRITE_FAILED, not TRANSACTION_NOT_FOUND, and writes nothing', async () => {
+    const { supabase, enqueue, updatePayloads } = createQueueMockSupabase()
+    enqueue({ data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } })
+
+    const result = await manualLink(supabase as never, 'company-1', 'tx-1', 'je-1', 'user-1', '1930', MANUAL)
+
+    expect(result).toMatchObject({ success: false, code: 'WRITE_FAILED' })
+    expect(updatePayloads()).toEqual([])
+  })
+
+  it('answers a failed verifikat read as WRITE_FAILED, not ENTRY_NOT_FOUND, and writes nothing', async () => {
+    const { supabase, enqueue, updatePayloads } = createQueueMockSupabase()
+    enqueue({ data: makeTransaction({ id: 'tx-1', journal_entry_id: null }) })
+    enqueue({ data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } })
+
+    const result = await manualLink(supabase as never, 'company-1', 'tx-1', 'je-1', 'user-1', '1930', MANUAL)
+
+    expect(result).toMatchObject({ success: false, code: 'WRITE_FAILED' })
+    expect(updatePayloads()).toEqual([])
   })
 
   it('rejects when transaction is already linked to a LIVE (posted) entry', async () => {
@@ -1763,7 +1784,7 @@ describe('manualLink', () => {
 
     let m = createQueueMockSupabase()
     m.enqueue({ data: tx })
-    m.enqueue({ data: null, error: { code: 'PGRST116', message: 'no rows' } })
+    m.enqueue({ data: null })
     let result = await manualLink(m.supabase as never, 'company-1', 'tx-1', 'je-typo', 'user-1', '1930', MANUAL)
     expect(result).toMatchObject({ success: false, code: 'ENTRY_NOT_FOUND', error: 'Verifikationen kunde inte hittas.' })
 
@@ -2512,6 +2533,61 @@ describe('manualLink: the verifikat must have room for the row on its bank leg (
     expect(m.findCalls('transactions', 'update')).toEqual([])
   })
 
+  describe('a read that fails is no answer: the link writes nothing', () => {
+    const timeout = { error: { code: '57014', message: 'canceling statement due to statement timeout' } }
+    const row = (over: Record<string, unknown> = {}) =>
+      makeTransaction({ id: 'tx-b', journal_entry_id: null, cash_account_id: CASH, amount: 1400, currency: 'SEK', ...over })
+    const entry = { data: { id: 'je-1', status: 'posted', voucher_series: 'A', voucher_number: 17, entry_date: '2026-10-05' } }
+    const ownAccount = { data: [{ id: CASH, iban: null, ledger_account: '1930', currency: 'SEK', enabled: true, bank_connection_id: null }] }
+
+    it("the row's cash account, which says whether the row is on the account linked", async () => {
+      const m = createQueuedMockSupabase()
+      m.enqueue({ data: row() })
+      m.enqueue(entry)
+      m.enqueue(timeout) // the cash-account cross-check
+      m.enqueue(ownAccount)
+      m.enqueue({ data: sale })
+      m.enqueue({ data: [] })
+      m.enqueue({ data: [] })
+      m.enqueue({ data: [{ id: 'tx-b' }] })
+
+      const result = await manualLink(m.supabase as never, 'company-1', 'tx-b', 'je-1', 'user-1', '1930', MANUAL)
+
+      expect(result).toMatchObject({ success: false, code: 'WRITE_FAILED' })
+      expect(m.findCalls('transactions', 'update')).toEqual([])
+    })
+
+    it("the verifikat's lines on the account", async () => {
+      const m = createQueuedMockSupabase()
+      m.enqueue({ data: row() })
+      m.enqueue(entry)
+      m.enqueue({ data: { ledger_account: '1930' } })
+      m.enqueue(ownAccount)
+      m.enqueue(timeout) // the lines
+
+      const result = await manualLink(m.supabase as never, 'company-1', 'tx-b', 'je-1', 'user-1', '1930', MANUAL)
+
+      expect(result).toMatchObject({ success: false, code: 'WRITE_FAILED' })
+      expect(m.findCalls('transactions', 'update')).toEqual([])
+    })
+
+    it("the ledger's cash account, for a row with none, which says which holders share its room", async () => {
+      const m = createQueuedMockSupabase()
+      m.enqueue({ data: row({ cash_account_id: null }) })
+      m.enqueue(entry)
+      m.enqueue({ data: sale })
+      m.enqueue({ data: [] })
+      m.enqueue({ data: [pointer('tx-a', 1400)] })
+      m.enqueue(timeout) // the ledger's cash account
+      m.enqueue({ data: [{ id: 'tx-b' }] })
+
+      const result = await manualLink(m.supabase as never, 'company-1', 'tx-b', 'je-1', 'user-1', '1930', MANUAL)
+
+      expect(result).toMatchObject({ success: false, code: 'WRITE_FAILED' })
+      expect(m.findCalls('transactions', 'update')).toEqual([])
+    })
+  })
+
   it.each([
     ['the first instalment', [], true],
     ['the second instalment', [pointer('tx-1', -1400)], true],
@@ -2739,6 +2815,66 @@ describe('linkTransactionToVouchers', () => {
     )
 
     expect(result).toMatchObject({ success: false, code: 'ENTRY_NOT_BANK_MOVEMENT' })
+  })
+
+  describe('a read that fails is no answer: the split writes nothing', () => {
+    const timeout = { data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } }
+    const split = (supabase: unknown) =>
+      linkTransactionToVouchers(supabase as never, 'company-1', 'tx-1', [{ journal_entry_id: E1 }, { journal_entry_id: E2 }], 'user-1', '1930')
+
+    it('the bank row itself: WRITE_FAILED, not TRANSACTION_NOT_FOUND', async () => {
+      const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+      enqueue(timeout) // transactions
+
+      expect(await split(supabase)).toMatchObject({ success: false, code: 'WRITE_FAILED' })
+      expect(findCalls('transactions', 'update')).toHaveLength(0)
+      expect(findCalls('transaction_voucher_links', 'insert')).toHaveLength(0)
+    })
+
+    it("the row's cash account", async () => {
+      const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+      enqueue({ data: freeTx({ cash_account_id: 'ca-1' }) })
+      enqueue({ data: [] }) // bank_row_anchors via payment
+      enqueue(timeout) // cash_accounts
+      enqueue({ data: postedEntries })
+      enqueue({ data: bankLines })
+      enqueue({ data: [] })
+      enqueue({ data: [] })
+      enqueue({ data: [{ id: 'tx-1' }] })
+
+      expect(await split(supabase)).toMatchObject({ success: false, code: 'WRITE_FAILED' })
+      expect(findCalls('transactions', 'update')).toHaveLength(0)
+      expect(findCalls('transaction_voucher_links', 'insert')).toHaveLength(0)
+    })
+
+    it('the verifikat', async () => {
+      const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+      enqueue({ data: freeTx() })
+      enqueue({ data: [] })
+      enqueue(timeout) // journal_entries
+      enqueue({ data: bankLines })
+      enqueue({ data: [] })
+      enqueue({ data: [] })
+      enqueue({ data: [{ id: 'tx-1' }] })
+
+      expect(await split(supabase)).toMatchObject({ success: false, code: 'WRITE_FAILED' })
+      expect(findCalls('transactions', 'update')).toHaveLength(0)
+    })
+
+    it('their lines on the account', async () => {
+      const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+      enqueue({ data: freeTx() })
+      enqueue({ data: [] })
+      enqueue({ data: postedEntries })
+      enqueue(timeout) // journal_entry_lines
+      enqueue({ data: [] })
+      enqueue({ data: [] })
+      enqueue({ data: [{ id: 'tx-1' }] })
+
+      expect(await split(supabase)).toMatchObject({ success: false, code: 'WRITE_FAILED' })
+      expect(findCalls('transactions', 'update')).toHaveLength(0)
+      expect(findCalls('transaction_voucher_links', 'insert')).toHaveLength(0)
+    })
   })
 
   it('links one row to two verifikat: pointer stays NULL, one signed bank_line slice per verifikat, one matched event each', async () => {
@@ -3535,6 +3671,18 @@ describe('unlinkReconciliation', () => {
       success: false,
       code: 'DB_ERROR',
       cause: { code: '42501' },
+    })
+  })
+
+  it("does not call a split row unlinked when its verifikat links cannot be read", async () => {
+    const { supabase, enqueue } = createQueueMockSupabase()
+    enqueue({ data: { id: 'tx-1', journal_entry_id: null, reconciliation_method: 'manual' } })
+    enqueue({ error: { code: '57014', message: 'canceling statement due to statement timeout' } })
+
+    expect(await unlinkReconciliation(supabase as never, 'company-1', 'tx-1', 'user-1')).toMatchObject({
+      success: false,
+      code: 'DB_ERROR',
+      cause: { code: '57014' },
     })
   })
 

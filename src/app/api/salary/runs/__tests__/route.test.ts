@@ -330,6 +330,41 @@ describe('POST /api/salary/runs — one-click creation', () => {
     expect(createSalaryRunWithEmployees).not.toHaveBeenCalled()
   })
 
+  const TIMEOUT = { data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } }
+
+  it('stops on a failed settings read instead of defaulting the pay day, and creates nothing', async () => {
+    const { supabase, enqueueMany } = createQueuedMockSupabase()
+    authed(supabase)
+    enqueueMany([TIMEOUT, { data: { period_year: 2026, period_month: 6 } }, { data: null }])
+
+    const response = await POST(post({}), { params: Promise.resolve({}) } as never)
+    expect(response.status).toBeGreaterThanOrEqual(500)
+    expect(createSalaryRunWithEmployees).not.toHaveBeenCalled()
+  })
+
+  it('stops on a failed latest-run read instead of creating the current month, and creates nothing', async () => {
+    const { supabase, enqueueMany } = createQueuedMockSupabase()
+    authed(supabase)
+    enqueueMany([{ data: { salary_pay_day: 25 } }, TIMEOUT, { data: null }])
+
+    const response = await POST(post({}), { params: Promise.resolve({}) } as never)
+    expect(response.status).toBeGreaterThanOrEqual(500)
+    expect(createSalaryRunWithEmployees).not.toHaveBeenCalled()
+  })
+
+  it('stops on a failed duplicate-period read instead of reading it as no run, and creates nothing', async () => {
+    const { supabase, enqueueMany } = createQueuedMockSupabase()
+    authed(supabase)
+    enqueueMany([{ data: null }, TIMEOUT])
+
+    const response = await POST(
+      post({ period_year: 2026, period_month: 6, payment_date: '2026-06-25' }),
+      { params: Promise.resolve({}) } as never,
+    )
+    expect(response.status).toBeGreaterThanOrEqual(500)
+    expect(createSalaryRunWithEmployees).not.toHaveBeenCalled()
+  })
+
   it('returns 409 with existingId when an active run exists for the period', async () => {
     const { supabase, enqueueMany } = createQueuedMockSupabase()
     authed(supabase)

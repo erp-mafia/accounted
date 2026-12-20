@@ -505,6 +505,7 @@ export async function renderSelfBillingDraftPdf(
   const preview = check.preview
   const snapshot = check.selfBillingSnapshot
 
+  // read-error-ignored: the draft document's colours and logo only; unread, it prints without them
   const { data: settings } = await supabase
     .from('company_settings')
     .select('invoice_primary_color, invoice_accent_color, logo_url, invoice_show_logo')

@@ -11,6 +11,7 @@
  * kundkännedom links to the latest check by itself (byra_client_kyc_guard).
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { checkRateLimit } from '@/lib/auth/rate-limit-http'
 import { isMissingTableError } from '@/lib/bookkeeping/business-event-link'
 import { effectiveOrgNumber } from '@/lib/company/org-number'
 import { fetchRegisterFacts, type RegisterFacts } from '@/lib/company-lookup/register-facts'
@@ -30,6 +31,15 @@ export const REGISTER_CHECK_FRESH_DAYS = 28
 interface Scope {
   teamId: string
   companyId: string
+}
+
+// A read that gives no answer is counted too (./register-allowance): two
+// tries a day per client, so one that fails does not use up the byrå's reads.
+const ASKS_PER_CLIENT = { maxRequests: 2, windowMs: 24 * 60 * 60_000 }
+
+/** Takes one of the day's asks about the client, whoever asks: false when they are used. */
+export async function registerAskAllowed(scope: Scope): Promise<boolean> {
+  return (await checkRateLimit({ prefix: 'kyc:register-check', identifier: `${scope.teamId}:${scope.companyId}`, ...ASKS_PER_CLIENT })).ok
 }
 
 interface CheckRow {
@@ -133,7 +143,9 @@ export type RegisterCheckResult = RegisterCheckAnswer | { status: 'unavailable';
  * Read the registers about the client and keep the answer, or answer a check
  * still fresh without asking again. A read is taken from the byrå's allowance
  * first. `supabase` is the caller's session, which the route has cleared to
- * write for the client; `service` counts the read and writes the check.
+ * write for the client, or the service role where the caller is a client link
+ * whose sender is cleared (connect-link/register-read.ts); `service` counts the
+ * read and writes the check.
  */
 export async function runRegisterCheck(
   supabase: SupabaseClient,

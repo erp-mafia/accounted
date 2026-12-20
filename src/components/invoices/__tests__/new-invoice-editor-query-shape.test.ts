@@ -34,6 +34,10 @@ describe('NewInvoiceEditor copy-source query shape', () => {
     expect(itemsQuery).toContain("eq('invoice_id', copyFromId)")
   })
 
+  it('reads whether each row\'s article is active: the copy links only to an active one', () => {
+    expect(itemsQuery).toContain("select('*, article:articles(active)')")
+  })
+
   it('keeps the company filter on the parent invoices lookup (tenancy)', () => {
     const start = SRC.indexOf("from('invoices')")
     expect(start).toBeGreaterThan(-1)

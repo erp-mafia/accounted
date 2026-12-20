@@ -138,6 +138,12 @@ interface CompanyContextValue {
    * company on the new page on to it.
    */
   inkorgV2?: boolean
+  /**
+   * Whether the active company's menu shows the employees page, by the menu's
+   * own gate (passesNavGates): the members page then points to the employee's
+   * own login there. Absent reads as no.
+   */
+  showsEmployees?: boolean
 }
 
 const CompanyContext = createContext<CompanyContextValue | null>(null)

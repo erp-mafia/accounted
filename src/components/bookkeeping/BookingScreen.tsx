@@ -14,6 +14,7 @@ import { DestructiveConfirmDialog } from '@/components/ui/destructive-confirm-di
 import useSWR from 'swr'
 import { BuildingLibraryIcon, CheckIcon, ChevronLeftIcon, ChevronRightIcon, InboxIcon, LightBulbIcon } from '@/components/icons'
 import JournalEntryForm from '@/components/bookkeeping/JournalEntryForm'
+import { useVoucherRun } from '@/components/bookkeeping/use-voucher-run'
 import DocumentViewerPane from '@/components/bookkeeping/DocumentViewerPane'
 import { DOCUMENT_SPLIT_GRID, DocumentSplitDivider, useDocumentSplit } from '@/components/bookkeeping/DocumentSplit'
 import { BookingChecksLine, useFigurePointing } from '@/components/bookkeeping/BookingFigures'
@@ -23,7 +24,7 @@ import type { UploadedFile } from '@/components/bookkeeping/DocumentUploadZone'
 import { viewableUnderlag } from '@/components/bookkeeping/underlag-pane'
 import InboxDocumentPicker, { type AvailableInboxDoc } from '@/components/bookkeeping/InboxDocumentPicker'
 import { useHeldUnderlag } from '@/components/transactions/use-held-underlag'
-import { bankRowInitialLines } from '@/components/transactions/bank-row-lines'
+import { BANK_ROW_COUNTER_INDEX, bankRowInitialLines } from '@/components/transactions/bank-row-lines'
 import { HeldUnderlagRows } from '@/components/transactions/HeldUnderlagRows'
 import { resolveAccount } from '@/lib/cash-accounts/resolve-account'
 import { useCashAccounts } from '@/lib/reference-data/hooks'
@@ -200,7 +201,7 @@ export function BookingScreen({ transaction, account, found, foundFailed = false
           onDone={walk.afterBooked}
         />
       ) : (
-        <VoucherBooking onDone={() => router.push(backHref)} />
+        <VoucherBooking />
       )}
     </div>
   )
@@ -658,6 +659,7 @@ function TransactionBooking({
                         })
                       : bankRowInitialLines(transaction, bankAccountName ?? t('bank_line_description'), bankAccount, account)
                   }
+                  chosenAccountRow={!used && account ? BANK_ROW_COUNTER_INDEX : undefined}
                   initialDate={transaction.date}
                   initialDescription={transaction.description}
                   submitUrl={`/api/transactions/${transaction.id}/book`}
@@ -703,8 +705,10 @@ function TransactionBooking({
   )
 }
 
-function VoucherBooking({ onDone }: { onDone: () => void }) {
+/** A new verifikat without a bank row: after each one the screen stays, on a blank one (useVoucherRun). */
+function VoucherBooking() {
   const t = useTranslations('booking_screen')
+  const { round, previous, next } = useVoucherRun()
   // The form keeps its own upload zone and inbox picks and links them after
   // posting (as in NewJournalEntryDialog); the screen shows the first one
   // beside it and lets a file dropped anywhere on it reach that zone.
@@ -741,9 +745,12 @@ function VoucherBooking({ onDone }: { onDone: () => void }) {
         kontering={
           <div {...pointing.handlers}>
             <JournalEntryForm
+              key={round}
               bare
               onPage
-              onEntryCreated={() => onDone()}
+              suggestDate
+              previousVoucher={previous}
+              onCreated={next}
               onUploadedFilesChange={setUploadedFiles}
               onPickedInboxDocsChange={setPickedInboxDocs}
               uploadDropSurfaceRef={dropSurfaceRef}

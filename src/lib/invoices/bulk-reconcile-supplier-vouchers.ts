@@ -29,6 +29,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createLogger } from '@/lib/logger'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
+import { roundOre } from '@/lib/money'
 import {
   findMatchingVouchersForSupplierInvoice,
   linkSupplierInvoiceToVoucher,
@@ -210,7 +211,7 @@ export function citesOtherInvoice(
  */
 function remainingOf(inv: ReconcileInvoiceRow): number {
   if (typeof inv.remaining_amount === 'number') return Math.max(0, inv.remaining_amount)
-  return Math.max(0, Math.round((inv.total - (inv.paid_amount ?? 0)) * 100) / 100)
+  return Math.max(0, roundOre(inv.total - (inv.paid_amount ?? 0)))
 }
 
 /**

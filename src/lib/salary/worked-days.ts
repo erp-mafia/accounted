@@ -37,6 +37,7 @@ import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { checkRegisterRangeDelete, planRegisterUpsert } from './register-locks'
 import { namingReportClaim, type ReportClaim } from './report-claim'
 import { defaultDayHours } from './work-schedule'
+import { isoDateSchema } from '@/lib/invariants/zod'
 
 export type WorkedDaysResult<T> =
   | { ok: true; data: T }
@@ -124,7 +125,6 @@ export function workedDaysRangeSpan(from: string, to: string): number | null {
 // BatchUpsertWorkedDaysSchema, WorkedHoursRangeQuerySchema).
 // ──────────────────────────────────────────────────────────────────
 
-const apiIsoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Expected YYYY-MM-DD date format')
 const apiTimeString = z
   .string()
   .regex(/^\d{2}:\d{2}(:\d{2})?$/, 'Expected HH:MM or HH:MM:SS time format')
@@ -132,8 +132,8 @@ const apiTimeString = z
 /** An inclusive date range: the list, and the range delete. */
 export const ApiWorkedDaysRangeSchema = z
   .object({
-    from: apiIsoDate.describe('YYYY-MM-DD. First day of the range (inclusive). Required.'),
-    to: apiIsoDate.describe('YYYY-MM-DD. Last day of the range (inclusive), not before from. Required.'),
+    from: isoDateSchema.describe('YYYY-MM-DD. First day of the range (inclusive). Required.'),
+    to: isoDateSchema.describe('YYYY-MM-DD. Last day of the range (inclusive), not before from. Required.'),
   })
   .refine((v) => v.from <= v.to, { message: 'from must be <= to', path: ['from'] })
 
@@ -145,7 +145,7 @@ export const ApiWorkedDaysRangeSchema = z
  */
 export const ApiWorkedDaySchema = z
   .object({
-    work_date: apiIsoDate,
+    work_date: isoDateSchema,
     hours: z.number().positive().max(24),
     // Optional shift window. Feeds the shift-premium engine: without explicit
     // times, the engine assumes a default 08:00-17:00 day shift. Either both

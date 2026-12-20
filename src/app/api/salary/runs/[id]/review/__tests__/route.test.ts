@@ -131,6 +131,26 @@ describe('POST /api/salary/runs/[id]/review', () => {
     expect(findCalls('salary_runs', 'update')).toHaveLength(0)
   })
 
+  it('stops on a failed run read instead of answering "not a draft"', async () => {
+    const { enqueueMany, findCalls } = authed()
+    enqueueMany([{ data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } }])
+    const response = await review()
+    expect(response.status).toBeGreaterThanOrEqual(500)
+    expect(findCalls('salary_runs', 'update')).toHaveLength(0)
+  })
+
+  it('stops on a failed roster read instead of freezing the run as if no row needed a calculation', async () => {
+    const { enqueueMany, findCalls } = authed()
+    enqueueMany([
+      { data: CALCULATED_DRAFT },
+      { data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } },
+      { data: { id: 'run-1', status: 'review' } },
+    ])
+    const response = await review()
+    expect(response.status).toBeGreaterThanOrEqual(500)
+    expect(findCalls('salary_runs', 'update')).toHaveLength(0)
+  })
+
   it('returns 400 when the run left draft between the read and the update', async () => {
     const { enqueueMany } = authed()
     enqueueMany([

@@ -57,7 +57,12 @@
  * Nordea's guide makes mandatory, plus PstlAdr with country SE, and PmtTpInf
  * SvcLvl NURG before CtgyPurp SALA, as Nordea's Sweden salary example writes
  * them; the rest keeps the common form. Which ids InitgPty and Dbtr carry is
- * decided for every bank in lib/payments/initiating-party.ts.
+ * decided for every bank in lib/payments/initiating-party.ts. Every Nordea
+ * file, with the ids or without, gives each employee (Cdtr) PstlAdr with
+ * country SE and no town: MIG pain.001.001.03 v2.6, 2.79 "Creditor Name and
+ * Country is required", as Example 5.9 writes it; Appendix Sweden 2.4.1 uses
+ * no address for domestic payments. Without it Nordea rejects the upload for
+ * an invalid recipient country.
  *
  * Per BFL: the generated file is räkenskapsinformation (underlag) linked to
  * the salary journal entry. Subject to 7-year retention.
@@ -69,6 +74,7 @@ import { previousBankDayIso } from '@/lib/payments/bank-days'
 import { sanitizeMigText } from '@/lib/payments/mig-text'
 import { debtorPartyId, initiatingPartyId } from '@/lib/payments/initiating-party'
 import { SWEDBANK_BIC, type SwedbankFileIds } from '@/lib/payments/swedbank'
+import { isNordeaBic } from '@/lib/payments/nordea'
 import { creditorAccountForm, domesticCreditorAccount } from '@/lib/payments/creditor-account'
 
 export interface Pain001CompanyData {
@@ -125,6 +131,8 @@ export function generatePain001(
   const swedbank = company.swedbank ?? null
   // Nordea's form, chosen by the presence of the CCM agreement id.
   const nordea = !swedbank && Boolean(company.nordeaAgreementId)
+  // Nordea requires the creditor's country in every file, whichever form.
+  const nordeaDebtor = !swedbank && isNordeaBic(company.bic)
   // Free text: as given for the other banks, the MIG 2.0 character set for Swedbank.
   const text = (value: string) =>
     escapeXml(swedbank ? sanitizeMigText(value, { apostrophe: false }) : value)
@@ -251,6 +259,8 @@ export function generatePain001(
     lines.push('        <Cdtr>')
     lines.push(`          <Nm>${text(emp.name)}</Nm>`)
     if (swedbank) pushPostalAddress(lines, '          ', emp.city, text)
+    // Nordea: country alone (Example 5.9), never the town.
+    else if (nordeaDebtor) pushPostalAddress(lines, '          ', null, text)
     lines.push('        </Cdtr>')
     lines.push('        <CdtrAcct>')
     lines.push('          <Id>')

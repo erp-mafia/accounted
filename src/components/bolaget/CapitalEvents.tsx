@@ -22,13 +22,13 @@ import { useCanWrite } from '@/lib/hooks/use-can-write'
 import { cn, formatCurrency, formatDate, formatRowAmount } from '@/lib/utils'
 import { parseAmountInput, parseDecimalInput } from '@/lib/money'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
-import { CAPITAL_CHANGE_KINDS, FONDEMISSION_SOURCE_ACCOUNTS, MINSKNING_PURPOSES } from '@/lib/bolaget/capital/types'
+import { CAPITAL_CHANGE_KINDS, DIVIDEND_LIABILITY_ACCOUNT, FONDEMISSION_SOURCE_ACCOUNTS, MINSKNING_PURPOSES } from '@/lib/bolaget/capital/types'
 import { usePaymentBankLedger } from '@/lib/reference-data/hooks'
 import type { CapitalView } from '@/lib/bolaget/capital/view'
 import type { Ku31Status } from '@/lib/bolaget/capital/ku31'
 import type { LedgerPayout, LedgerPayoutAwaiting } from '@/lib/bolaget/capital/dividends'
 import { todayIsoStockholm } from '@/lib/dates/iso'
-import { incomeYearToFile } from '@/lib/bolaget/capital/filing-year'
+import { incomeYearToFile, ku31YearAlreadyDue, ledgerPaymentDay } from '@/lib/bolaget/capital/filing-year'
 import { filingGapList, filingGaps, KU31_GAP_KEYS } from './filing-gaps'
 import { KuWithdrawals } from './KuWithdrawals'
 import { ArrowDownTrayIcon, PlusIcon } from '@/components/icons'
@@ -60,6 +60,44 @@ function amountField(amount: number): string {
 export function suggestedLedgerRows(payouts: readonly LedgerPayoutAwaiting[], payoutId: string): FormState[] {
   const rows = payouts.find((p) => p.journal_entry_id === payoutId)?.suggestion.rows ?? []
   return rows.length > 0 ? rows.map((r) => ({ party: r.party_id, name: '', amount: amountField(r.amount) })) : [{ party: '', name: '', amount: '' }]
+}
+
+/** The ledger step's payment day: the one the person gave, else the decision day, else the chosen payout's own day (ledgerPaymentDay). */
+export function ledgerFormPaymentDay(form: FormState, payouts: readonly LedgerPayoutAwaiting[]): string {
+  return form.paid_on || ledgerPaymentDay(form.decided_on, payouts.find((p) => p.journal_entry_id === form.payout)?.entry_date ?? '')
+}
+
+function partyFields(form: FormState, prefix: string): Record<string, unknown> {
+  const chosen = form[`${prefix}party`]
+  if (chosen && chosen !== NEW_PARTY) return { party_id: chosen }
+  return { name: form[`${prefix}name`]?.trim() || null, kind: form[`${prefix}party_kind`] || 'person' }
+}
+
+/** The "who received" step: the payouts to choose from, its fields and one row per recipient. */
+interface LedgerStep {
+  payouts: LedgerPayoutAwaiting[]
+  form: FormState
+  rows: FormState[]
+}
+
+/** The payment day's inkomstår when its KU31 was due already: the step asks whether it was filed (ku31_filed holds the year the person said it of). */
+export function ledgerDueYear({ form, payouts }: LedgerStep, today: string): number | null {
+  return ku31YearAlreadyDue(ledgerFormPaymentDay(form, payouts), today)
+}
+
+/** The "who received" step as POST /api/bolaget/capital/dividends/ledger takes it. */
+export function ledgerBody(step: LedgerStep, today: string): Record<string, unknown> {
+  // The payment day (when the dividend could be disposed of) decides the KU31 year.
+  const paidOn = ledgerFormPaymentDay(step.form, step.payouts) || undefined
+  const dueYear = ledgerDueYear(step, today)
+  return {
+    decided_on: step.form.decided_on || paidOn,
+    decided_by: step.form.decided_by,
+    paid_on: paidOn,
+    payout_entry_id: step.form.payout,
+    recipients: step.rows.map((r) => ({ ...partyFields(r, ''), amount: parseAmountInput(r.amount) })),
+    ku31_already_filed: dueYear === null ? null : step.form.ku31_filed === String(dueYear),
+  }
 }
 
 function intOrNull(value: string): number | null {
@@ -118,7 +156,7 @@ export function CapitalEvents() {
   const [contributionForm, setContributionForm] = useState<FormState | null>(null)
   const [changeForm, setChangeForm] = useState<FormState | null>(null)
   const [changeBook, setChangeBook] = useState<{ change: PageData['capital_changes'][number]; form: FormState } | null>(null)
-  const [ledger, setLedger] = useState<{ payouts: LedgerPayoutAwaiting[]; form: FormState; rows: FormState[] } | null>(null)
+  const [ledger, setLedger] = useState<LedgerStep | null>(null)
   const [preview, setPreview] = useState<Preview | null>(null)
   // Cancelling a booked or paid dividend: the stornos it posts, previewed before it is confirmed.
   const [cancelling, setCancelling] = useState<{ dividend: PageData['dividends'][number]; reversals: Array<{ role: 'payout' | 'decision'; voucher: string; entry_date: string }> } | null>(null)
@@ -297,12 +335,6 @@ export function CapitalEvents() {
 
   // ── Contributions and capital changes ──────────────────────────────
 
-  function partyFields(form: FormState, prefix: string): Record<string, unknown> {
-    const chosen = form[`${prefix}party`]
-    if (chosen && chosen !== NEW_PARTY) return { party_id: chosen }
-    return { name: form[`${prefix}name`]?.trim() || null, kind: form[`${prefix}party_kind`] || 'person' }
-  }
-
   async function submitContribution(dryRun: boolean) {
     if (!contributionForm) return
     const holder = partyFields(contributionForm, '')
@@ -370,20 +402,14 @@ export function CapitalEvents() {
     setPreview(null)
     const payouts = body.data.payouts as LedgerPayoutAwaiting[]
     const chosen = payoutId ?? (payouts.length === 1 ? payouts[0]!.journal_entry_id : '')
-    setLedger({ payouts, form: { year: String(year), payout: chosen, decided_on: '', decided_by: 'arsstamma' }, rows: suggestedLedgerRows(payouts, chosen) })
+    setLedger({ payouts, form: { year: String(year), payout: chosen, decided_on: '', paid_on: '', decided_by: 'arsstamma', ku31_filed: '' }, rows: suggestedLedgerRows(payouts, chosen) })
   }
+
+  const dueYear = ledger ? ledgerDueYear(ledger, todayIsoStockholm()) : null
 
   async function submitLedger(dryRun: boolean) {
     if (!ledger) return
-    const payout = ledger.payouts.find((p) => p.journal_entry_id === ledger.form.payout)
-    const body = {
-      decided_on: ledger.form.decided_on || payout?.entry_date,
-      decided_by: ledger.form.decided_by,
-      paid_on: payout?.entry_date,
-      payout_entry_id: ledger.form.payout,
-      recipients: ledger.rows.map((r) => ({ ...partyFields(r, ''), amount: parseAmountInput(r.amount) })),
-    }
-    const result = await post('/api/bolaget/capital/dividends/ledger', body, dryRun, t('ledger_failed'))
+    const result = await post('/api/bolaget/capital/dividends/ledger', ledgerBody(ledger, todayIsoStockholm()), dryRun, t('ledger_failed'))
     if (!result.ok) return
     if (dryRun) return setPreview(result.data ?? null)
     setLedger(null)
@@ -540,8 +566,18 @@ export function CapitalEvents() {
   /** What keeps the KU31 file from being made, or what it leaves out, as one sentence (convention 6); the rows keep their own chips. */
   function ku31Attention(status: Ku31Status): string {
     const blocking = filingGaps(status.blockers, KU31_GAP_KEYS, status.income_year, { KU31_UNBOOKED_DIVIDEND: status.unbooked_dividends, KU31_LEDGER_PAYOUT: status.ledger_payouts.length })
-    const gaps = [...blocking, ...filingGaps(status.warnings ?? [], KU31_GAP_KEYS, status.income_year)]
+    const gaps = [...blocking, ...filingGaps(status.warnings ?? [], KU31_GAP_KEYS, status.income_year, { KU31_EQUITY_PAYOUT: (status.equity_payouts ?? []).length })]
     return t(blocking.length > 0 ? 'ku31_blocked' : 'ku31_check', { list: filingGapList(gaps, (key, values) => t(key, values), locale) })
+  }
+
+  /** The payouts without recipients the KU31 section lists: through 2898 (they block) and straight from eget kapital (warned about). */
+  function ku31Unrecorded(status: Ku31Status): LedgerPayout[] {
+    return [...status.ledger_payouts, ...(status.equity_payouts ?? [])]
+  }
+
+  /** A payout's account, said only when it is not 2898: "straight from 2091". */
+  function payoutSource(p: LedgerPayout): string | null {
+    return p.account && p.account !== DIVIDEND_LIABILITY_ACCOUNT ? t('ledger_from_account', { account: p.account }) : null
   }
 
   if (loading && !data) {
@@ -662,9 +698,12 @@ export function CapitalEvents() {
                   <td className={ROW_ACTIONS_TD}>
                     {canWrite && d.status === 'decided' && (
                       <span className="flex justify-end">
-                        <Button variant="row" onClick={() => { setPreview(null); setAction({ kind: 'book', dividend: d, form: { prudence_confirmed: d.prudence_confirmed ? 'true' : '' } }) }}>
-                          {t('book_action')}
-                        </Button>
+                        {/* One recorded from the ledger and saved by half is booked already: it is cancelled and recorded again. */}
+                        {d.origin === 'ledger' ? null : (
+                          <Button variant="row" onClick={() => { setPreview(null); setAction({ kind: 'book', dividend: d, form: { prudence_confirmed: d.prudence_confirmed ? 'true' : '' } }) }}>
+                            {t('book_action')}
+                          </Button>
+                        )}
                         <Button variant="row" onClick={() => void cancelDividend(d.dividend_id)}>
                           {t('cancel_action')}
                         </Button>
@@ -713,7 +752,7 @@ export function CapitalEvents() {
             ) : (
               <p className="text-[13px] text-muted-foreground">{t('ku31_deadline', { date: formatDate(ku31.deadline) })}</p>
             )}
-            {ku31.ledger_payouts.length > 0 && (
+            {ku31Unrecorded(ku31).length > 0 && (
               <div className="space-y-2">
                 <h3 className={PREVIEW_LABEL_CLASS}>{t('ku31_ledger_heading')}</h3>
                 <div className={cn(LIST_BLEED_CLASS, 'overflow-x-auto')}>
@@ -727,9 +766,12 @@ export function CapitalEvents() {
                       </tr>
                     </thead>
                     <tbody>
-                      {ku31.ledger_payouts.map((p) => (
+                      {ku31Unrecorded(ku31).map((p) => (
                         <tr key={p.journal_entry_id} className="group hover:bg-secondary/35">
-                          <td className={cn(TD_CLASS, 'font-mono tabular-nums')}>{p.voucher}</td>
+                          <td className={TD_CLASS}>
+                            <span className="font-mono tabular-nums">{p.voucher}</span>
+                            {payoutSource(p) ? <span className="ml-2 text-xs text-muted-foreground">{payoutSource(p)}</span> : null}
+                          </td>
                           <td className={cn(TD_CLASS, 'date-figures')}>{formatDate(p.entry_date)}</td>
                           <td className={cn(TD_CLASS, 'text-right tabular-nums')}>{formatRowAmount(p.amount)}</td>
                           <td className={ROW_ACTIONS_TD}>
@@ -785,7 +827,7 @@ export function CapitalEvents() {
             {(ku31.blockers.length > 0 || (ku31.warnings ?? []).length > 0) && !ku31NothingToFile(ku31) && (
               <AttnLine
                 action={
-                  canWrite && ku31.ledger_payouts.length > 0
+                  canWrite && ku31Unrecorded(ku31).length > 0
                     ? { label: t('ku31_ledger_action'), onClick: () => void openLedger(ku31Year) }
                     : ku31.blockers.some((b) => b.code === 'KU31_PERSONNUMMER_MISSING')
                       ? { label: tNav('v3_share_register'), href: '/bolaget/aktiebok' }
@@ -1331,7 +1373,8 @@ export function CapitalEvents() {
             <DialogTitle>{t('ledger_title')}</DialogTitle>
           </DialogHeader>
           {ledger && (
-            <div className="space-y-4">
+            // Locked while a preview is on its way, so it never answers for fields changed since.
+            <fieldset disabled={busy} className="min-w-0 space-y-4">
               <p className="text-[13px] text-muted-foreground">{t('ledger_intro', { year: ledger.form.year })}</p>
               {ledger.payouts.length === 0 ? (
                 <p className="text-[13px]">{t('ledger_none')}</p>
@@ -1351,15 +1394,41 @@ export function CapitalEvents() {
                       <option value="none">{t('choose')}</option>
                       {ledger.payouts.map((p) => (
                         <option key={p.journal_entry_id} value={p.journal_entry_id}>
-                          {`${p.voucher} ${formatDate(p.entry_date)} ${formatCurrency(p.amount)}`}
+                          {[p.voucher, formatDate(p.entry_date), formatCurrency(p.amount), payoutSource(p)].filter(Boolean).join(' ')}
                         </option>
                       ))}
                     </SettingsSelect>
                   </div>
                   <div className="space-y-1">
                     <Label htmlFor="cap-ledger-decided_on">{t('field_decided_on')}</Label>
-                    <Input id="cap-ledger-decided_on" type="date" className="tabular-nums" value={ledger.form.decided_on} onChange={(e) => setLedger({ ...ledger, form: { ...ledger.form, decided_on: e.target.value } })} />
+                    <Input id="cap-ledger-decided_on" type="date" className="tabular-nums" value={ledger.form.decided_on} onChange={(e) => { setPreview(null); setLedger({ ...ledger, form: { ...ledger.form, decided_on: e.target.value } }) }} />
                   </div>
+                  <div className="space-y-1">
+                    <Label htmlFor="cap-ledger-paid_on">{t('field_payment_date')}</Label>
+                    <Input
+                      id="cap-ledger-paid_on"
+                      type="date"
+                      className="tabular-nums"
+                      value={ledgerFormPaymentDay(ledger.form, ledger.payouts)}
+                      onChange={(e) => {
+                        setPreview(null)
+                        setLedger({ ...ledger, form: { ...ledger.form, paid_on: e.target.value } })
+                      }}
+                    />
+                  </div>
+                  <p className="text-xs text-muted-foreground sm:col-span-2">{t('ledger_payment_date_hint')}</p>
+                  {dueYear !== null && (
+                    <div className="flex items-start gap-2 sm:col-span-2">
+                      <Checkbox
+                        id="cap-ledger-ku31-filed"
+                        checked={ledger.form.ku31_filed === String(dueYear)}
+                        onCheckedChange={(v) => setLedger({ ...ledger, form: { ...ledger.form, ku31_filed: v === true ? String(dueYear) : '' } })}
+                      />
+                      <Label htmlFor="cap-ledger-ku31-filed" className="text-[13px] font-normal leading-5">
+                        {t('ledger_ku31_filed', { year: dueYear })}
+                      </Label>
+                    </div>
+                  )}
                   {ledgerSplitNote(ledger)}
                   {ledger.rows.map((row, i) => (
                     <div key={i} className="grid gap-2 sm:col-span-2 sm:grid-cols-2">
@@ -1399,7 +1468,7 @@ export function CapitalEvents() {
               )}
               <p className="text-xs text-muted-foreground">{t('ledger_personnummer_hint')}</p>
               {previewBlock()}
-            </div>
+            </fieldset>
           )}
           {confirmFooter(() => setLedger(null), (d) => void submitLedger(d), t('ledger_confirm'))}
         </DialogContent>

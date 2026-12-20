@@ -355,6 +355,7 @@ async function loadCompanyFramework(
   companyId: string,
   acquiredOn: string | null | undefined,
 ): Promise<CompanyFrameworkRow | null> {
+  // read-error-ignored: entity_type only picks the wording of the K2 refusal message; the framework read decides the gate
   const [{ data }, framework] = await Promise.all([
     supabase.from('companies').select('entity_type').eq('id', companyId).single(),
     frameworkOnDate(supabase, companyId, acquiredOn),

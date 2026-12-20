@@ -44,6 +44,12 @@ describe('payment-method mapping form in the webshop settings panels', () => {
     expect(source).toContain('<CountryAccountRulesForm platform={API_PLATFORM} storeScope={store.store_scope} />')
   })
 
+  it('the form saves what it changed onto the map the store has now', () => {
+    const form = read('src/components/orders/PaymentMethodMappingForm.tsx')
+    expect(form).toMatch(/savePaymentMethodMap\([^]*withChangedMethods\(map, saved, draft\)/)
+    expect(form).not.toContain("method: 'PUT'")
+  })
+
   it('the Import page opens that panel', () => {
     expect(read('src/app/(dashboard)/import/page.tsx')).toContain("{mode === 'api' && <ApiOrderStoresPanel />}")
   })

@@ -128,7 +128,7 @@ describe('POST /api/invoices/preview-pdf', () => {
 
   it('returns 404 when the customer does not exist', async () => {
     enqueue({ data: company, error: null })
-    enqueue({ data: null, error: { message: 'not found' } })
+    enqueue({ data: null, error: null })
 
     const response = await previewRequest(validBody)
     const body = await response.json()
@@ -136,6 +136,29 @@ describe('POST /api/invoices/preview-pdf', () => {
     expect(response.status).toBe(404)
     expect(body.error.code).toBe('INVOICE_CUSTOMER_NOT_FOUND')
     expect(response.headers.get('Cache-Control')).toBe('private, no-store')
+    expect(renderToBufferMock).not.toHaveBeenCalled()
+  })
+
+  it('answers a failed customer read as a failure, not 404', async () => {
+    enqueue({ data: company, error: null })
+    enqueue({ data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } })
+
+    const response = await previewRequest(validBody)
+    const body = await response.json()
+
+    expect(response.status).toBe(500)
+    expect(body.error.code).not.toBe('INVOICE_CUSTOMER_NOT_FOUND')
+    expect(renderToBufferMock).not.toHaveBeenCalled()
+  })
+
+  it('answers a failed company settings read as a failure, not as settings missing', async () => {
+    enqueue({ data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } })
+
+    const response = await previewRequest(validBody)
+    const body = await response.json()
+
+    expect(response.status).toBe(500)
+    expect(body.error.code).not.toBe('INVOICE_SEND_COMPANY_SETTINGS_MISSING')
     expect(renderToBufferMock).not.toHaveBeenCalled()
   })
 
@@ -631,13 +654,25 @@ describe('POST /api/invoices/preview-pdf', () => {
 
     it('returns 404 when the invoice to credit is not the company\'s', async () => {
       enqueue({ data: company, error: null })
-      enqueue({ data: null, error: { message: 'not found' } })
+      enqueue({ data: null, error: null })
 
       const response = await previewRequest({ credited_invoice_id: ORIGINAL_ID })
       const body = await response.json()
 
       expect(response.status).toBe(404)
       expect(body.error.code).toBe('INVOICE_CREDIT_ORIGINAL_NOT_FOUND')
+      expect(renderToBufferMock).not.toHaveBeenCalled()
+    })
+
+    it('answers a failed read of the invoice to credit as a failure, not 404', async () => {
+      enqueue({ data: company, error: null })
+      enqueue({ data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } })
+
+      const response = await previewRequest({ credited_invoice_id: ORIGINAL_ID })
+      const body = await response.json()
+
+      expect(response.status).toBe(500)
+      expect(body.error.code).not.toBe('INVOICE_CREDIT_ORIGINAL_NOT_FOUND')
       expect(renderToBufferMock).not.toHaveBeenCalled()
     })
 
@@ -650,6 +685,109 @@ describe('POST /api/invoices/preview-pdf', () => {
 
       expect(response.status).toBe(400)
       expect(body.error.code).toBe('INVOICE_CREDIT_NOT_INVOICE')
+    })
+
+    // A part of the invoice (POST /api/invoices with lines): only the chosen
+    // rows for their quantities, numbered after the credit notes it has.
+    describe('with chosen rows', () => {
+      // The rows as the credit page names them: their uuids.
+      const WORK_ROW = '6f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b'
+      const rows = originalItems.map((item) => ({ ...item, id: item.id === 'item-1' ? WORK_ROW : '7a2e3d4c-5b6a-4f70-9b8c-0d1e2f3a4b5c' }))
+      const earlierNote = (id: string, status: string, quantity: number) => ({
+        id,
+        status,
+        creation_complete: true,
+        total: -quantity * 1250,
+        invoice_number: `KR-1043-${id.slice(-1)}`,
+        journal_entry_id: status === 'draft' ? null : `je-${id}`,
+        items: [{ credited_item_id: WORK_ROW, quantity: -quantity, line_total: -quantity * 1000, vat_amount: -quantity * 250, line_type: 'product' }],
+      })
+
+      it('renders only those rows and quantities at their exact amounts', async () => {
+        enqueue({ data: company, error: null })
+        // KR-1043-1 credited 2 h: 10 000 open.
+        enqueue({ data: { ...original, ore_rounding: true, paid_amount: 0, remaining_amount: 10000, items: rows }, error: null })
+        enqueue({ data: customer, error: null })
+        enqueue({ data: [earlierNote('kr-1', 'sent', 2)], error: null })
+        enqueue({ data: null, count: 0, error: null })
+
+        const response = await previewRequest({
+          credited_invoice_id: ORIGINAL_ID,
+          notes: 'Halv timme för mycket.',
+          lines: [{ line_id: WORK_ROW, quantity: 0.5 }],
+        })
+
+        expect(response.status).toBe(200)
+        const { invoice, items } = lastRenderProps()
+        expect(invoice).toMatchObject({
+          invoice_number: 'KR-1043-2',
+          credited_invoice_id: ORIGINAL_ID,
+          subtotal: -500,
+          vat_amount: -125,
+          total: -625,
+          ore_rounding: false,
+          notes: 'Halv timme för mycket.',
+        })
+        expect(items.map((item) => [item.description, item.quantity, item.line_total])).toEqual([['Arbete', -0.5, -500]])
+      })
+
+      it('shows a credit created and never sent under its own number, not counted against itself', async () => {
+        enqueue({ data: company, error: null })
+        enqueue({ data: { ...original, items: rows }, error: null })
+        enqueue({ data: customer, error: null })
+        enqueue({ data: [earlierNote('kr-1', 'draft', 8)], error: null })
+
+        const response = await previewRequest({ credited_invoice_id: ORIGINAL_ID, lines: [{ line_id: WORK_ROW, quantity: 8 }] })
+
+        expect(response.status).toBe(200)
+        expect(lastRenderProps().invoice).toMatchObject({ invoice_number: 'KR-1043-1', total: -10000 })
+      })
+
+      it('answers other rows while that credit is unfinished with 409, naming it', async () => {
+        enqueue({ data: company, error: null })
+        enqueue({ data: { ...original, items: rows }, error: null })
+        enqueue({ data: customer, error: null })
+        enqueue({ data: [earlierNote('kr-1', 'draft', 8)], error: null })
+
+        const response = await previewRequest({ credited_invoice_id: ORIGINAL_ID, lines: [{ line_id: WORK_ROW, quantity: 3 }] })
+        const body = await response.json()
+
+        expect(response.status).toBe(409)
+        expect(body.error).toMatchObject({
+          code: 'INVOICE_CREDIT_PARTIAL_UNFINISHED',
+          details: { credit_note_id: 'kr-1', credit_note_number: 'KR-1043-1', lines: [{ line_id: WORK_ROW, quantity: 8 }] },
+        })
+        expect(renderToBufferMock).not.toHaveBeenCalled()
+      })
+
+      it('answers a quantity above what is left of the row with 400, rendering nothing', async () => {
+        enqueue({ data: company, error: null })
+        // KR-1043-1 credited 6 of the 8 hours: 5 000 open.
+        enqueue({ data: { ...original, paid_amount: 0, remaining_amount: 5000, items: rows }, error: null })
+        enqueue({ data: customer, error: null })
+        enqueue({ data: [earlierNote('kr-1', 'sent', 6)], error: null })
+        enqueue({ data: null, count: 0, error: null })
+
+        const response = await previewRequest({ credited_invoice_id: ORIGINAL_ID, lines: [{ line_id: WORK_ROW, quantity: 3 }] })
+        const body = await response.json()
+
+        expect(response.status).toBe(400)
+        expect(body.error.code).toBe('INVOICE_CREDIT_QUANTITY_EXCEEDS_REMAINING')
+        expect(renderToBufferMock).not.toHaveBeenCalled()
+      })
+
+      it('answers an invoice whose part cannot be credited with the reason', async () => {
+        enqueue({ data: company, error: null })
+        enqueue({ data: { ...original, currency: 'EUR', exchange_rate: 11.2, items: rows }, error: null })
+        enqueue({ data: customer, error: null })
+        enqueue({ data: [], error: null })
+
+        const response = await previewRequest({ credited_invoice_id: ORIGINAL_ID, lines: [{ line_id: WORK_ROW, quantity: 1 }] })
+        const body = await response.json()
+
+        expect(response.status).toBe(400)
+        expect(body.error).toMatchObject({ code: 'INVOICE_CREDIT_PARTIAL_NOT_SUPPORTED', details: { reason: 'foreign_currency' } })
+      })
     })
   })
 

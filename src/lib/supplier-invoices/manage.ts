@@ -99,12 +99,13 @@ export async function deleteSupplierInvoice(
 ): Promise<OperationOutcome<DeleteSupplierInvoiceResult>> {
   const { supabase, companyId, log } = ctx
 
-  const { data: existing } = await supabase
+  const { data: existing, error: existingError } = await supabase
     .from('supplier_invoices')
     .select('status, registration_journal_entry_id, is_credit_note, is_self_billed, arrival_number, supplier_invoice_number, total, currency')
     .eq('id', supplierInvoiceId)
     .eq('company_id', companyId)
-    .single()
+    .maybeSingle()
+  if (existingError) return failed(existingError)
   if (!existing) return NOT_FOUND
 
   if (existing.is_credit_note) return { ok: false, code: 'SI_DELETE_CREDIT_NOTE' }
@@ -360,8 +361,13 @@ export async function uncreditSupplierInvoice(
     .select('*, payments:supplier_invoice_payments(*)')
     .eq('id', supplierInvoiceId)
     .eq('company_id', companyId)
-    .single()
-  if (fetchError || !row) return NOT_FOUND
+    .maybeSingle()
+  if (fetchError) {
+    log.error('uncredit: reading the original failed', fetchError as unknown as Error, { supplierInvoiceId })
+    // Nothing is written yet: at approval the proposal stays pending.
+    return { ok: false, code: 'SI_UNCREDIT_FAILED', returnToPending: true }
+  }
+  if (!row) return NOT_FOUND
   const original = row as OriginalWithPayments
 
   // A credit is undone on the original, never on the credit note. The
@@ -414,7 +420,7 @@ export async function uncreditSupplierInvoice(
 
   // Re-crediting after an earlier uncredit leaves a reversed credit row
   // behind, so only the live (non-reversed) one counts.
-  const { data: creditNote } = await supabase
+  const { data: creditNote, error: creditNoteError } = await supabase
     .from('supplier_invoices')
     .select('id, registration_journal_entry_id')
     .eq('company_id', companyId)
@@ -422,6 +428,8 @@ export async function uncreditSupplierInvoice(
     .eq('is_credit_note', true)
     .neq('status', 'reversed')
     .maybeSingle()
+  // Unread, the invoice would be restored with its credit note's verifikat still standing.
+  if (creditNoteError) return { ...failed(creditNoteError), returnToPending: true }
 
   const payments = (original.payments as SupplierInvoicePayment[] | null) ?? []
   const restored = restoredAfterUncredit(original, payments)
@@ -430,12 +438,13 @@ export async function uncreditSupplierInvoice(
     let postsStorno = false
     let creditEntry: { entry_date: string; voucher: string | null } | null = null
     if (creditNote?.registration_journal_entry_id) {
-      const { data: entry } = await supabase
+      const { data: entry, error: entryError } = await supabase
         .from('journal_entries')
         .select('status, entry_date, voucher_series, voucher_number')
         .eq('id', creditNote.registration_journal_entry_id)
         .eq('company_id', companyId)
         .maybeSingle()
+      if (entryError) return failed(entryError)
       if (entry?.status === 'posted') {
         // The storno is dated on the credit verifikat's own date; a locked
         // or closed period refuses it at commit, so refuse the stage too.
@@ -596,7 +605,8 @@ async function registeredAgainRefusal(
   try {
     registeredAgain = await registeredAgainAs(ctx.supabase, ctx.companyId, original)
   } catch (err) {
-    return failed(err)
+    // Asked before the first write: at approval the proposal stays pending.
+    return { ...failed(err), returnToPending: true }
   }
   return registeredAgain ? { ok: false, code: 'SI_UNCREDIT_REGISTERED_AGAIN', details: { ...registeredAgain } } : null
 }
@@ -641,12 +651,13 @@ export async function setSupplierInvoiceBankEntered(
 ): Promise<OperationOutcome<BankEnteredResult>> {
   const { supabase, companyId, log } = ctx
 
-  const { data: invoice } = await supabase
+  const { data: invoice, error: invoiceError } = await supabase
     .from('supplier_invoices')
     .select('id, status, is_credit_note, bank_entered_at')
     .eq('id', supplierInvoiceId)
     .eq('company_id', companyId)
     .maybeSingle()
+  if (invoiceError) return failed(invoiceError)
   if (!invoice) return NOT_FOUND
 
   // Whether a registered invoice is payable depends on the company's attest

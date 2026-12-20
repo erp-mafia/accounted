@@ -17,6 +17,7 @@ import { ORE_TOLERANCE, equalOre, isZeroOre, roundOre } from '@/lib/money'
 import { lineBalance } from '@/lib/bookkeeping/line-balance'
 import { resolveInvoicePaymentSourceType } from '@/lib/bookkeeping/propose-payment-lines'
 import { isBookkeepingError } from '@/lib/bookkeeping/errors'
+import { InvoiceForeignVatRateError } from '@/lib/bookkeeping/invoice-accounts'
 import { cancelOrphanedPaymentEntry } from '@/lib/bookkeeping/cancel-orphaned-entry'
 import { planInvoicePaymentForLines } from '@/lib/invoices/apply-invoice-payment'
 import { clearSettledInvoiceSuggestions } from '@/lib/invoices/clear-settled-invoice-suggestions'
@@ -534,7 +535,9 @@ export async function settleInvoicePayment(
         journalEntryId = journalEntry?.id ?? null
       }
     } catch (err) {
-      if (isBookkeepingError(err)) {
+      // A foreign VAT rate on a line (generatePerRateLines) keeps its own
+      // registered code, like a typed bookkeeping error: nothing was written.
+      if (isBookkeepingError(err) || err instanceof InvoiceForeignVatRateError) {
         return { ok: false, code: 'BOOKKEEPING_ERROR', error: err }
       }
       return {

@@ -2,6 +2,7 @@ import type { InvoiceStatus } from '@/types'
 import { CREDIT_NOTE_OR_ARMS, excludeCreditNotes, isCreditNoteDocument } from '@/lib/bookkeeping/credit-note-state'
 import { isOwedInvoiceStatus, OWED_INVOICE_STATUSES } from '@/lib/bookkeeping/matchable-statuses'
 import { daysBetweenIso, isPastDue, todayIsoStockholm } from '@/lib/dates/iso'
+import { ISO_DATE_RE } from '@/lib/invariants/iso-date'
 
 /**
  * "Overdue" for a customer invoice is derived, never stored (crm#1084): a
@@ -95,11 +96,9 @@ interface InvoiceFilterQuery {
 
 type FilterableQuery = { [K in keyof InvoiceFilterQuery]: unknown }
 
-const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/
-
 function assertIsoDate(today: string): void {
   // Interpolated into a raw PostgREST filter string by the 'sent' branch.
-  if (!ISO_DATE.test(today)) throw new Error(`invoice overdue filter: invalid date ${JSON.stringify(today)}`)
+  if (!ISO_DATE_RE.test(today)) throw new Error(`invoice overdue filter: invalid date ${JSON.stringify(today)}`)
 }
 
 /**

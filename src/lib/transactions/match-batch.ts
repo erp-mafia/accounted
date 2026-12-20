@@ -112,6 +112,7 @@ import {
 } from '@/lib/invoices/batch-allocation-preview'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
+import { dbError } from '@/lib/errors/db-error'
 import { resolveSettlementAccount } from '@/lib/bookkeeping/settlement-account'
 import type { SqlBusinessEventLink } from '@/lib/bookkeeping/business-event-link'
 import { batchAllocationBusinessEvent, type BatchAllocationFacts } from '@/lib/bookkeeping/sql-posting-business-events'
@@ -346,6 +347,7 @@ export async function matchTransactionBatch(
   if (explained.status === 'blocked') {
     // The row's cash account names the reconciliation account the vouchers
     // link through (bank:<cash_account_id>), for a refusal that says how.
+    // read-error-ignored: only names the account in a refusal given either way; unread, the refusal names none
     const { data: row } = await supabase
       .from('transactions')
       .select('cash_account_id')
@@ -477,13 +479,17 @@ export async function matchTransactionBatch(
     a.kind === 'supplier_invoice' && a.supplier_invoice_id ? [a.supplier_invoice_id] : [],
   )
   const registrations = await planRegistrationsBeforeBatchSettlement(ctx, supplierInvoiceIds, {
+    // Throws on a failed read, which the planner answers as its refusal: an
+    // unread date is not an unknown one, and the date's period check decides
+    // whether anything is booked.
     settlementDate: async () => {
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from('transactions')
         .select('date')
         .eq('id', transactionId)
         .eq('company_id', companyId)
         .maybeSingle()
+      if (error) throw dbError(error, 'bank row date read')
       return (data as { date?: string | null } | null)?.date ?? null
     },
   })
@@ -493,13 +499,15 @@ export async function matchTransactionBatch(
   // dated as the Bokför step dates them; the batch's own date must take the
   // samlingsverifikation, checked before anything is booked.
   const sales = await planSalesBeforeBatchSettlement(ctx, customerInvoiceIds, {
+    // Throws on a failed read, as above.
     settlementDate: async () => {
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from('transactions')
         .select('date')
         .eq('id', transactionId)
         .eq('company_id', companyId)
         .maybeSingle()
+      if (error) throw dbError(error, 'bank row date read')
       return (data as { date?: string | null } | null)?.date ?? null
     },
   })
