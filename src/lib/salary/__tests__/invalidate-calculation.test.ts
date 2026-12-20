@@ -871,6 +871,16 @@ describe('what does not touch the calculation', () => {
     expect(stateOf(db, RUN)).toBe('stale')
   })
 
+  it("the company's new convention does not reach a run in review: it keeps what it was calculated with", async () => {
+    const db = createPayrollFakeDb({
+      ...seed(),
+      company_settings: [{ company_id: C, salary_calculation_policy: { long_leave: 'calendar_after_five_workdays' } }],
+    })
+    db.edit('salary_runs', RUN, { status: 'review', calculation_params: { salary_calculation_policy: { long_leave: 'workdays' } } })
+    await upsertAbsenceDay(db.supabase, { companyId: C, employeeId: 'anna', day: { absence_date: '2026-10-02', absence_type: 'parental', hours: 8 } })
+    expect(stateOf(db, RUN)).toBe('current')
+  })
+
   it('late hours carried to the run reach it, though its window does not hold their date', async () => {
     const db = fresh()
     // August is paid out: a day it never had is a late day, paid in September.

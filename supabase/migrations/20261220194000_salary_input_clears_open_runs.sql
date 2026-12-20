@@ -41,9 +41,9 @@
 -- them at once would each hold a roster row the other wants next, so the
 -- input writes of one company clear one at a time, behind an advisory lock.
 -- A statement fires this trigger after its last row is written and takes the
--- lock before any run or roster row. The payment date's write holds its run
--- already and goes without it: it takes the run before the run's rows, the
--- order the others keep.
+-- lock before the runs and their rows. An employee card and a payment date
+-- are written one at a time and go without it: the card reaches one
+-- employee's rows, and the payment date's write holds its run already.
 --
 -- SECURITY DEFINER, like salary_line_items_while_open: a refusal or a clear
 -- decided on a run the writer's row security hid would be wrong.
@@ -84,7 +84,7 @@ BEGIN
     v_row := to_jsonb(NEW);
   END IF;
   v_company := (v_row ->> 'company_id')::uuid;
-  IF TG_ARGV[0] <> 'run' THEN
+  IF TG_ARGV[0] NOT IN ('employee', 'run') THEN
     PERFORM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('salary-input:' || v_company::text, 0));
   END IF;
 

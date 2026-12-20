@@ -104,7 +104,7 @@ function readsAhead(storedPolicy: unknown): boolean {
   return policy?.long_leave === 'calendar_after_five_workdays' && policy.leave_context === 'all_registered'
 }
 
-type OpenRun = RunDeviationSource & { id: string; calculation_params: Record<string, unknown> | null }
+type OpenRun = RunDeviationSource & { id: string; status: string; calculation_params: Record<string, unknown> | null }
 
 /**
  * Whether the run reads the days, the way run-calculation.ts does. Worked days
@@ -114,8 +114,8 @@ type OpenRun = RunDeviationSource & { id: string; calculation_params: Record<str
  * current. Earlier absence reaches a run: sick days decide the sjuklöneperiod
  * and the karensavdrag, VAB and parental days the 120-date cap. So does the
  * month after the window under the convention that measures an episode there:
- * the run's own, recorded by its last calculation, or the company's, which a
- * calculation under way reads.
+ * the run's own, recorded by its last calculation, or for a draft the
+ * company's, which a calculation under way reads.
  * A late day carried to a run (lib/salary/late-days.ts) reaches it whatever
  * its date: the register names that run in a salaryRunIds write.
  */
@@ -124,7 +124,7 @@ function runReadsDays(run: OpenRun, write: CalculationInputWrite, companyReadsAh
   if ('workedDays' in write) return write.workedDays.from <= window.end && write.workedDays.to >= window.start
   if ('payInputs' in write) return write.payInputs.from <= window.end && write.payInputs.to >= window.start
   if ('absenceDays' in write) {
-    const ahead = companyReadsAhead || readsAhead(run.calculation_params?.salary_calculation_policy)
+    const ahead = (run.status === 'draft' && companyReadsAhead) || readsAhead(run.calculation_params?.salary_calculation_policy)
     return write.absenceDays.from <= (ahead ? addDaysIso(window.end, ABSENCE_CONTEXT_DAYS) : window.end)
   }
   return true
@@ -139,7 +139,7 @@ async function loadOpenRuns(
 ): Promise<{ ok: true; runs: OpenRun[]; reads: (run: OpenRun) => boolean } | InvalidationFailure> {
   let runQuery = supabase
     .from('salary_runs')
-    .select('id, period_year, period_month, deviation_period_start, deviation_period_end, calculation_params')
+    .select('id, status, period_year, period_month, deviation_period_start, deviation_period_end, calculation_params')
     .eq('company_id', companyId)
     .in('status', [...PRE_APPROVAL_STATUSES])
   if (only && 'salaryRunId' in only) runQuery = runQuery.eq('id', only.salaryRunId)
