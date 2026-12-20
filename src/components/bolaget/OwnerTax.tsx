@@ -462,8 +462,9 @@ export function OwnerTax() {
     value: state[key] ?? '',
     onChange: (e: React.ChangeEvent<HTMLInputElement>) => set({ ...state, [key]: e.target.value }),
   })
-  // A dividend booked on 2898 without recipients counts 0 kr: the K10 PDF waits until they are entered.
-  const pdfBlocked = k10.unlinked_dividend_payouts.length > 0
+  // A dividend booked on 2898 without recipients, or only decided, counts 0 kr: the K10 PDF waits until it is entered or booked.
+  const payoutsUnlinked = k10.unlinked_dividend_payouts.length > 0
+  const pdfBlocked = payoutsUnlinked || k10.unbooked_dividends > 0
   const dirLabel = (l: OwnerLoanView) => (l.kind === 'security' ? t('kind_security') : l.direction === 'lends' ? t('direction_lends') : t('direction_borrows'))
 
   return (
@@ -500,12 +501,16 @@ export function OwnerTax() {
               {(k10.payroll_ledger.salary_cost ?? 0) > 0 ? ` ${t('payroll_outside_line', { amount: formatCurrency(k10.payroll_ledger.salary_cost ?? 0) })}` : ''}
               {(k10.payroll_ledger.group_shares ?? 0) > 0 ? ` ${t('payroll_subsidiaries_line')}` : ''}
             </p>
-            {pdfBlocked ? (
+            {payoutsUnlinked ? (
               <AttnLine action={{ label: t('k10_payouts_action'), href: '/bolaget/kapital' }}>
                 {t('k10_payouts_unlinked', {
                   year: k10.income_year,
                   list: k10.unlinked_dividend_payouts.map((p) => `${p.voucher} ${formatDate(p.entry_date)} ${formatCurrency(p.amount)}`).join(', '),
                 })}
+              </AttnLine>
+            ) : pdfBlocked ? (
+              <AttnLine action={{ label: t('k10_dividends_unbooked_action'), href: '/bolaget/kapital' }}>
+                {t('k10_dividends_unbooked', { year: k10.income_year, count: k10.unbooked_dividends })}
               </AttnLine>
             ) : null}
             {k10.owners.length === 0 ? (

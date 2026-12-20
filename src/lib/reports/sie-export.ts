@@ -10,6 +10,7 @@ import { getOpeningBalances } from './opening-balances'
 import { excludeYearEndChain, fetchYearEndEntryIds, generateTrialBalance } from './trial-balance'
 import { resolvePreviousFiscalPeriod } from '@/lib/core/bookkeeping/period-service'
 import { isAretsResultatAccount, isResultatkonto } from '@/lib/bookkeeping/bas-data/result-accounts'
+import { isResultClosingDay } from '@/lib/bookkeeping/result-closing-day'
 import type { SIEExportOptions, JournalEntry, JournalEntryLine, BASAccount } from '@/types'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { requireFiscalPeriod } from '@/lib/bookkeeping/fiscal-period-row'
@@ -549,9 +550,9 @@ async function fetchResultClosingEntryIds(
 
 /**
  * Net (debit - credit) per account of the export year's resultatavslut among
- * the entries the file writes. A resultatavslut is dated on the year's last
- * day (Accounted's own and the shape rule alike), so a year without a posted
- * entry on that day has none and the lookup is skipped. With
+ * the entries the file writes. A resultatavslut is dated on a day a closing can
+ * be (isResultClosingDay; Accounted's own is on the year's last day), so a year
+ * without a posted entry on such a day has none and the lookup is skipped. With
  * exclude_year_end_closing the closing is not among the entries: nothing to
  * subtract.
  */
@@ -561,7 +562,7 @@ async function resultClosingNetOf(
   period: { id: string; period_end: string },
   entries: JournalEntry[],
 ): Promise<Map<string, number>> {
-  if (!entries.some((e) => e.entry_date === period.period_end && e.status === 'posted')) return new Map()
+  if (!entries.some((e) => e.status === 'posted' && isResultClosingDay(e.entry_date, period.period_end))) return new Map()
   const ids = new Set(await fetchResultClosingEntryIds(supabase, companyId, period.id))
   return netOfClosingEntries(entries.filter((e) => ids.has(e.id)).map((e) => (e.lines as JournalEntryLine[]) || []))
 }

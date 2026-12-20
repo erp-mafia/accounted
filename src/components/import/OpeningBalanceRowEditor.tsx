@@ -17,6 +17,7 @@ import { getBasLoaded } from '@/lib/bookkeeping/bas-lazy'
 import { useBasReference } from '@/lib/bookkeeping/use-bas-reference'
 import type { BASReferenceAccount } from '@/lib/bookkeeping/bas-reference'
 import { roundOre } from '@/lib/money'
+import { ACCOUNT_NUMBER_RE } from '@/lib/invariants/account-number'
 
 export interface EditableRow {
   id: string
@@ -211,7 +212,7 @@ export default function OpeningBalanceRowEditor({
 
   const hasErrors = useMemo(() => {
     return rows.some((r) => {
-      if (!/^\d{4}$/.test(r.account_number)) return true
+      if (!ACCOUNT_NUMBER_RE.test(r.account_number)) return true
       if (r.debit_amount === 0 && r.credit_amount === 0) return true
       if (r.validation_errors.length > 0) return true
       return false
@@ -246,7 +247,7 @@ export default function OpeningBalanceRowEditor({
 
         // Re-validate
         const errors: string[] = []
-        if (!/^\d{4}$/.test(updated.account_number)) {
+        if (!ACCOUNT_NUMBER_RE.test(updated.account_number)) {
           errors.push('Ogiltigt kontonummer')
         }
         const cls = parseInt(updated.account_number.charAt(0), 10)

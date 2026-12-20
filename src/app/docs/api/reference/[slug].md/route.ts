@@ -26,6 +26,7 @@ export async function GET(request: Request) {
   try {
     slug = raw ? decodeURIComponent(raw) : undefined
   } catch {
+    // A malformed percent-encoding names no slug on the allow-list: 404 like any unknown page.
     return new NextResponse('Not found', { status: 404 })
   }
   if (!slug || !SLUG_ALLOW.has(slug)) {

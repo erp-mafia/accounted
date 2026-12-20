@@ -23,6 +23,7 @@ import {
 import { roundThousands } from '../thousand-kronor'
 import type { PrintText } from './print-model'
 import { el, escapeText, formatPercentAbs, formatSekAbs, paragraphList, selfClosing, type Attrs } from './xml'
+import { ISO_DATE_RE } from '@/lib/invariants/iso-date'
 
 interface ContextDef {
   id: string
@@ -278,7 +279,7 @@ export class FactWriter {
     isoDate: string,
     opts: { id?: string; tupleRef?: string; order?: string } = {},
   ): string {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) {
+    if (!ISO_DATE_RE.test(isoDate)) {
       throw new Error(`Fact ${name}: "${isoDate}" is not an ISO date`)
     }
     return this.nonNumeric(name, contextRef, isoDate, opts)

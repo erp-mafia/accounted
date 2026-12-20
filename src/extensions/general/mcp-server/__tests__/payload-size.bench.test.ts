@@ -1156,6 +1156,10 @@ describe('tools/list payload size guard', () => {
     // 2026-12-13: semestertillagg_rate on the two employee tools, paid for on
     // the same tools (see the full catalog case). Measured 63 146 against a
     // main of 63 149, before the AUD change. Ceiling unchanged.
+    // 2026-12-19: copy on gnubok_categorize_transaction (a row booked on its
+    // own copy of a document several rows share), paid for on the same tool
+    // (shorter account_override and dimensions). Measured 63 143 (main
+    // 63 148), the full catalog 67 552 (main 67 557). Ceilings unchanged.
     expect(simple).toBeLessThan(SIMPLE_CATALOG_CEILING)
   })
 

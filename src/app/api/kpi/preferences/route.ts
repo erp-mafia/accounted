@@ -6,6 +6,7 @@ import { sparsePatchBody } from '@/lib/api/sparse-patch'
 import { mergeWithDefaults } from '@/lib/reports/kpi-definitions'
 import type { KPIPreferences } from '@/types'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
+import { ACCOUNT_NUMBER_RE } from '@/lib/invariants/account-number'
 
 const EXTENSION_ID = 'core/kpi'
 const KEY = 'preferences'
@@ -48,7 +49,7 @@ export const PUT = withRouteContext(
     if (prefs.accountOverrides) {
       for (const [kpiId, accounts] of Object.entries(prefs.accountOverrides)) {
         for (const acc of accounts) {
-          if (!/^\d{4}$/.test(acc)) {
+          if (!ACCOUNT_NUMBER_RE.test(acc)) {
             return NextResponse.json(
               { error: `Invalid account number "${acc}" in ${kpiId}: must be 4 digits` },
               { status: 400 }

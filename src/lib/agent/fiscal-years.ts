@@ -1,4 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { createLogger } from '@/lib/logger'
+
+const log = createLogger('agent.fiscal-years')
 
 /**
  * The company's räkenskapsår as one prompt line, so the assistant knows which
@@ -38,7 +41,8 @@ export async function loadFiscalYearInventory(
     return ((data ?? []) as FiscalYearInventoryRow[]).filter(
       (row) => typeof row?.id === 'string' && typeof row.period_start === 'string',
     )
-  } catch {
+  } catch (error) {
+    log.warn('fiscal year inventory read failed; the prompt goes without it', { companyId, error })
     return []
   }
 }

@@ -18,15 +18,16 @@ import { v1ErrorResponse, v1ValidationError } from '@/lib/api/v1/errors'
 import { runReconciliation } from '@/lib/reconciliation/bank-reconciliation'
 import { DEFAULT_SETTLEMENT_ACCOUNT } from '@/lib/reconciliation/cash-account-scope'
 import { readSettlementCashAccount } from '@/lib/api/v1/settlement-cash-account'
+import { accountNumberSchema, isoDateSchema } from '@/lib/invariants/zod'
 
 const RunRequest = z
   .object({
-    date_from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
-    date_to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+    date_from: isoDateSchema.optional(),
+    date_to: isoDateSchema.optional(),
     // Settlement account (BAS code) to reconcile against, e.g. '1930' (SEK) or
     // '1932' (EUR). Defaults to '1930'. Required for multi-account companies to
     // reconcile anything other than their primary SEK account.
-    account_number: z.string().regex(/^\d{4}$/).optional(),
+    account_number: accountNumberSchema.optional(),
     // Server-side confidence floor for a non-dry run (0..1), mirroring the
     // gnubok_auto_match_period MCP tool's parameter (default 0.9 there).
     // Matches below it are returned but NOT applied (counted in

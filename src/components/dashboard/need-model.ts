@@ -97,7 +97,7 @@ export function isUrgentRow(row: NeedRowFacts, todayIso: string): boolean {
   return state !== null && state !== 'later'
 }
 
-export type HeadlineKind = 'clear' | 'waiting' | 'urgent' | 'urgent_only' | 'not_started'
+export type HeadlineKind = 'clear' | 'waiting' | 'urgent' | 'urgent_only' | 'not_started' | 'proposals'
 
 /**
  * Which headline template applies and its counts:
@@ -105,18 +105,22 @@ export type HeadlineKind = 'clear' | 'waiting' | 'urgent' | 'urgent_only' | 'not
  * urgent ("N saker brådskar. M till väntar.") and urgent_only when nothing
  * else waits behind the urgent rows. An empty list for a company that has not
  * got going (`started` false: nothing booked and nothing on its way) is
- * not_started, never clear: nothing waiting is no achievement there.
+ * not_started, never clear: nothing waiting is no achievement there. An
+ * empty list with `proposals` waiting in Att godkänna is proposals ("N
+ * förslag väntar"), never clear: they are no rows on Hem, but they wait for
+ * the person.
  */
 export function headlineOf(
   urgent: number,
   total: number,
   started = true,
+  proposals = 0,
 ): { kind: HeadlineKind; urgent: number; rest: number; total: number } {
   const all = Math.max(0, Math.floor(total))
   const hot = Math.min(all, Math.max(0, Math.floor(urgent)))
   const rest = all - hot
   const kind: HeadlineKind =
-    all === 0 ? (started ? 'clear' : 'not_started') : hot === 0 ? 'waiting' : rest === 0 ? 'urgent_only' : 'urgent'
+    all === 0 ? (!started ? 'not_started' : proposals > 0 ? 'proposals' : 'clear') : hot === 0 ? 'waiting' : rest === 0 ? 'urgent_only' : 'urgent'
   return { kind, urgent: hot, rest, total: all }
 }
 

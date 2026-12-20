@@ -51,6 +51,7 @@ const VIEW = {
   unsupported_reason_sv: null,
   not_applicable: null,
   famansforetag: { value: true, confirmed: true, top_four_votes_pct: 100 },
+  unbooked_dividends: 0,
   unlinked_dividend_payouts: [],
   owners: [{ party_id: ANNA, name: 'Åsa Öberg', qualified: { value: true, source: 'owner' }, result: { lines: [] }, blankett: BLANKETT }],
 }

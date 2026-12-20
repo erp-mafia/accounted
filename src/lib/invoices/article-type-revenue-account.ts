@@ -37,6 +37,7 @@ import { resolveEffectiveVatRate, type VatAccountClassificationRow } from '@/lib
 import { ARTICLE_TYPE_SALES_ACCOUNTS } from '@/lib/bookkeeping/bas-data/article-type-sales-accounts'
 import { scheduledFiscalYear } from '@/lib/bookkeeping/suggest-fiscal-period'
 import { addMonthsIso } from '@/lib/dates/iso'
+import { ISO_DATE_RE } from '@/lib/invariants/iso-date'
 
 type DomesticTaxedTreatment = 'standard_25' | 'reduced_12' | 'reduced_6'
 
@@ -89,7 +90,7 @@ export function articleTypeHistoryWindow(
   invoiceDate: string,
   fiscalYearStartMonth: number | null | undefined,
 ): { from: string; to: string } | null {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(invoiceDate)) return null
+  if (!ISO_DATE_RE.test(invoiceDate)) return null
   const month =
     typeof fiscalYearStartMonth === 'number' &&
     Number.isInteger(fiscalYearStartMonth) &&

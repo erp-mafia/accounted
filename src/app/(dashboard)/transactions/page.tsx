@@ -46,6 +46,8 @@ import { isOpenSkattekontoRow, skattekontoRowsInBooks } from '@/lib/skatteverket
 import { bookSkattekontoRows, splitSkattekontoBulk } from '@/lib/skatteverket/skattekonto-bulk-book'
 import { CategoryPopover } from '@/components/transactions/CategoryPopover'
 import { cashAccountKontoLabel, cashAccountLogoUrl } from '@/lib/cash-accounts/labels'
+import { oldestBalanceRead } from '@/lib/cash-accounts/balance-read-at'
+import { shortDateTime } from '@/lib/inkorg/dates'
 import type { RowProposal } from '@/components/transactions/TransactionInboxCard'
 import { underlagForReview, type CarriedUnderlag, type ReviewUnderlag } from '@/components/transactions/review-underlag'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
@@ -975,7 +977,10 @@ export default function TransactionsPage() {
       (a) => a.currency === 'SEK' && a.balance != null && (a.kind ?? 'bank') === 'bank',
     )
     if (sekBalances.length === 0) return null
-    return sekBalances.reduce((sum, a) => sum + (a.balance ?? 0), 0)
+    return {
+      amount: sekBalances.reduce((sum, a) => sum + (a.balance ?? 0), 0),
+      readAt: oldestBalanceRead(sekBalances),
+    }
   }, [cashAccounts])
 
   // The picker is shared by both view modes (convention 8), so 'bank:other'
@@ -994,11 +999,16 @@ export default function TransactionsPage() {
     // attn line only renders under this source, so dropping the option would
     // hide the reconnect path exactly when it applies.
     const showSkvSource = skvRows.length > 0 || skvNeedsReconnect
+    // A sync reads new rows more often than the balance, so a balance says
+    // when it was read. Always with its day: it can be from the day before.
+    const readAtLine = (at: string | null) =>
+      at ? t('source_balance_read_at', { when: shortDateTime(at, errorLocale) }) : undefined
     const items: ContextPickerItem[] = [
       {
         id: 'all',
         label: t('source_all_label'),
-        annotation: totalSourceBalance != null ? formatCurrency(totalSourceBalance) : undefined,
+        annotation: totalSourceBalance ? formatCurrency(totalSourceBalance.amount) : undefined,
+        annotationDetail: totalSourceBalance ? readAtLine(totalSourceBalance.readAt) : undefined,
       },
     ]
     for (const account of cashAccounts) {
@@ -1007,6 +1017,7 @@ export default function TransactionsPage() {
         label: `${account.name || t('source_account_fallback')} ${account.ledger_account}`,
         annotation:
           account.balance != null ? formatCurrency(account.balance, account.currency) : undefined,
+        annotationDetail: readAtLine(account.balance_updated_at),
       })
     }
     if (cashAccounts.length === 0 && showSkvSource) {
@@ -1019,7 +1030,7 @@ export default function TransactionsPage() {
       items.push({ id: 'skatteverket', label: t('source_skatteverket_label') })
     }
     return items
-  }, [cashAccounts, hasUnassignedBankRows, skvNeedsReconnect, skvRows.length, t, totalSourceBalance])
+  }, [cashAccounts, errorLocale, hasUnassignedBankRows, skvNeedsReconnect, skvRows.length, t, totalSourceBalance])
 
   // What the page actually filters by. A narrowed filter whose source is not
   // (yet) among the items, because cash accounts / skv rows / transactions

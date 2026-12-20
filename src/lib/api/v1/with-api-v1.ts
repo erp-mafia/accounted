@@ -553,6 +553,7 @@ async function readBodyForHash(request: Request): Promise<{ body: unknown; clone
   try {
     return { body: JSON.parse(text), cloned: request }
   } catch {
+    // Not JSON: hash the raw text; the handler refuses the body itself.
     return { body: text, cloned: request }
   }
 }

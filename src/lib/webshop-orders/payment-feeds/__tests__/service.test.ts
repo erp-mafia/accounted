@@ -410,7 +410,8 @@ describe('disconnecting', () => {
 
 describe('settings', () => {
   beforeEach(() => {
-    h.db.tables.payment_feed_connections.push(connectionRow())
+    // Not due for long, so a row that is due has been made so by the save.
+    h.db.tables.payment_feed_connections.push(connectionRow({ next_run_at: '2099-01-01T00:00:00.000Z' }))
   })
   const save = (settings: unknown) => updatePaymentFeedSettings(ctx(), { connection_id: 'conn-1', settings: settings as never })
 

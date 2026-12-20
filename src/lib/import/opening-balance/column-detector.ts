@@ -1,4 +1,5 @@
 import type { DetectedColumns, BalanceColumnLayout } from './types'
+import { ACCOUNT_NUMBER_RE } from '@/lib/invariants/account-number'
 
 /** Swedish/English keywords for account number columns */
 const ACCOUNT_NUMBER_KEYWORDS = [
@@ -35,12 +36,12 @@ function matchesKeywords(header: string, keywords: string[]): boolean {
 
 /**
  * Check if a column of string values looks like 4-digit account numbers.
- * Returns the fraction of non-empty values that match /^\d{4}$/.
+ * Returns the fraction of non-empty values that are account-number shaped.
  */
 function accountNumberScore(values: string[]): number {
   const nonEmpty = values.filter((v) => v.trim().length > 0)
   if (nonEmpty.length === 0) return 0
-  const matching = nonEmpty.filter((v) => /^\d{4}$/.test(v.trim()))
+  const matching = nonEmpty.filter((v) => ACCOUNT_NUMBER_RE.test(v.trim()))
   return matching.length / nonEmpty.length
 }
 

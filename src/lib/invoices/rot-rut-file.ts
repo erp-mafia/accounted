@@ -16,6 +16,7 @@ import {
   type DeductionType,
   type HusDeductionType,
 } from '@/lib/bookkeeping/rot-rut-rules'
+import { FISCAL_YEAR_RE } from '@/lib/invariants/fiscal-year'
 
 /**
  * Begäran om utbetalning: rot & rut (Skatteverkets husavdragstjänst).
@@ -817,7 +818,7 @@ export function evaluateInvoiceForFile(
 export function isPastRequestDeadline(paidDate: string, today: string): boolean {
   // A paid date that is not a date has no deadline to pass.
   const year = paidDate.slice(0, 4)
-  if (!/^\d{4}$/.test(year)) return false
+  if (!FISCAL_YEAR_RE.test(year)) return false
   const lastDay = getRotRutBegaranLastDay(Number(year))
   return lastDay !== null && isPastDue(lastDay, today)
 }

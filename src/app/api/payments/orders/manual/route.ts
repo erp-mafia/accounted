@@ -5,6 +5,7 @@ import { validateBody } from '@/lib/api/validate'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { sessionFailureResponse } from '@/lib/operations/session'
 import { MANUAL_PAYEE_NAME_MAX, prepareManualPaymentOrder } from '@/lib/payments/orders/prepare-manual'
+import { accountNumberSchema } from '@/lib/invariants/zod'
 
 const PrepareManualSchema = z.object({
   cash_account_id: z.uuid(),
@@ -23,7 +24,7 @@ const PrepareManualSchema = z.object({
   /** The message the payee sees; cut to the giro message field (25 characters). */
   message: z.string().trim().min(1).max(140),
   /** The BAS account the payment is booked against when its debit arrives. */
-  counter_account: z.string().regex(/^\d{4}$/),
+  counter_account: accountNumberSchema,
   /** The dialog's own key, so a second send of the same form returns the same draft. */
   idempotency_key: z.uuid(),
 })

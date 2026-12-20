@@ -15,8 +15,7 @@ import {
 import { getErrorEntry } from '@/lib/errors/structured-errors'
 import { runOfPayslip } from '@/lib/salary/late-days'
 import { registerRefusalMessageSv } from '@/lib/salary/register-locks'
-
-const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/)
+import { isoDateSchema } from '@/lib/invariants/zod'
 
 /** The register refusals whose details name runs and dates, not database text. */
 const REGISTER_REFUSALS = new Set(['SALARY_REGISTER_DATES_LOCKED_BY_RUN', 'SALARY_REGISTER_LATE_DAY_REFUSED'])
@@ -96,9 +95,9 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
 // We don't reuse AbsenceRangeQuerySchema.partial() because Zod refuses
 // `.partial()` on a schema with refinements (the from<=to check).
 const DeleteQuerySchema = z.object({
-  from: isoDate.optional(),
-  to: isoDate.optional(),
-  date: isoDate.optional(),
+  from: isoDateSchema.optional(),
+  to: isoDateSchema.optional(),
+  date: isoDateSchema.optional(),
   type: AbsenceTypeSchema.optional(),
 })
 

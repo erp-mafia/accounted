@@ -16,7 +16,12 @@ import { disclosureIssues } from './disclosures'
 import { balanceFileEquityIssues } from './equity-specification'
 import { k3ArsredovisningEnabled, k3DocumentCoversForm } from './k3-release'
 import { normalizeOrgNumber } from '@/lib/company-lookup/normalize-org-number'
-import { isEntityType, requiresAuditorRegardlessOfSize, requiresHousingKeyRatios } from '@/lib/company/entity-type'
+import {
+  isEntityType,
+  requiresAuditorRegardlessOfSize,
+  requiresHousingKeyRatios,
+  writesArsredovisningUnderEfl,
+} from '@/lib/company/entity-type'
 import { dividendExceedsFreeEquity } from './dividend-equity'
 import { exceedsFiscalYearCap } from '@/lib/bookkeeping/validate-period-duration'
 import type { ShareCapitalReconciliation } from '@/lib/bolaget/reconcile'
@@ -477,7 +482,7 @@ export function validateAnnualReportCompleteness(
       'Försiktighetsregeln för föreslagen utdelning är inte bekräftad.',
       // The rule lives in the law of the form: ABL 17 kap. 3 § for an
       // aktiebolag, EFL 12 kap. 4 § for an ekonomisk förening.
-      report.company.entity_type === 'ekonomisk_forening'
+      writesArsredovisningUnderEfl(report.company.entity_type)
         ? 'Bedöm föreningens konsolideringsbehov, likviditet, ställning och risker enligt 12 kap. 4 § lagen om ekonomiska föreningar.'
         : 'Bedöm bolagets kapitalbehov, likviditet, ställning och risker enligt ABL 17 kap. 3 §.',
     )
@@ -709,7 +714,7 @@ export function validateAnnualReportCompleteness(
     // ÅRL 6 kap. 3 § p. 1: the förvaltningsberättelse of an ekonomisk
     // förening must state material changes in the number of members.
     if (
-      report.company.entity_type === 'ekonomisk_forening' &&
+      writesArsredovisningUnderEfl(report.company.entity_type) &&
       !report.forvaltningsberattelse.member_disclosures?.member_count_change?.trim()
     ) {
       push(
@@ -729,7 +734,7 @@ export function validateAnnualReportCompleteness(
         (row) => row.semantic_key === 'balance_sheet_forlagsinsatser',
       )?.current ?? 0
     if (
-      report.company.entity_type === 'ekonomisk_forening' &&
+      writesArsredovisningUnderEfl(report.company.entity_type) &&
       forlagsinsatserBalance !== 0 &&
       !report.forvaltningsberattelse.member_disclosures?.forlagsinsatser_dividend_right?.trim()
     ) {
@@ -747,7 +752,7 @@ export function validateAnnualReportCompleteness(
     // has förlagsinsatser, since without any the sum is necessarily nil.
     const memberDisclosures = report.forvaltningsberattelse.member_disclosures
     if (
-      report.company.entity_type === 'ekonomisk_forening' &&
+      writesArsredovisningUnderEfl(report.company.entity_type) &&
       (memberDisclosures?.insatser_repayable_next_year == null ||
         (forlagsinsatserBalance !== 0 && memberDisclosures?.forlagsinsatser_redeemable_two_years == null))
     ) {

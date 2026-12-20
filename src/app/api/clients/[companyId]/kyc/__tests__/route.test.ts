@@ -198,7 +198,7 @@ describe('/api/clients/:companyId/kyc', () => {
     session.setTable('beneficial_owner_assessments', { data: [] })
     const { status, body } = await parseJsonResponse<DataBody>(await GET(request('GET'), params()))
     expect(status).toBe(200)
-    expect(body.data).toEqual({ records: [], beneficial_owners: null, register_check: null, register_check_due: false, can_write: true, client_answer: null })
+    expect(body.data).toEqual({ records: [], beneficial_owners: null, register_check: null, register_check_due: false, can_write: true, client_answer: null, set_up_for: { vat: false, salaries: false }, books: 'none' })
     expect(session.findCall('beneficial_owner_assessments', 'in')).toBeUndefined()
   })
 
@@ -214,6 +214,20 @@ describe('/api/clients/:companyId/kyc', () => {
     // A viewer reads it but starts no read of the registers.
     session.setTable('rpc:byra_task_clients', { data: [] })
     expect((await parseJsonResponse<DataBody>(await GET(request('GET'), params()))).body.data.register_check_due).toBe(false)
+  })
+
+  it("reads the client's books and set-up only for a caller who may make a record", async () => {
+    const read = () => ['fiscal_periods', 'company_settings'].map((table) => service.findCalls(table, 'select').some(([columns]) => String(columns).match(/period_start|vat_registered/)))
+    // A team member who only handles the client's invoices: the client is theirs to open, its books are not.
+    session.setTable('rpc:byra_task_clients', { data: [] })
+    const refused = (await parseJsonResponse<DataBody>(await GET(request('GET'), params()))).body.data
+    expect([refused.books, refused.set_up_for, refused.can_write]).toEqual([null, null, false])
+    expect(read()).toEqual([false, false])
+
+    session.setTable('rpc:byra_task_clients', { data: [{ team_id: 'team-1', company_id: CLIENT }] })
+    const allowed = (await parseJsonResponse<DataBody>(await GET(request('GET'), params()))).body.data
+    expect([allowed.books, allowed.set_up_for, allowed.can_write]).toEqual(['none', { vat: false, salaries: false }, true])
+    expect(read()).toEqual([true, true])
   })
 
   it("carries the client's own BankID identification and PEP answer from its connect link, the answered one first", async () => {

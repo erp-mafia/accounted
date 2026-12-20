@@ -6,7 +6,10 @@ import type { RegisterFacts } from '@/lib/company-lookup/register-facts'
 const registry = vi.hoisted(() => ({ fetchRegisterFacts: vi.fn() }))
 vi.mock('@/lib/company-lookup/register-facts', () => registry)
 
-import { loadLinkedRegisterChecks, loadRegisterCheck, runRegisterCheck } from '../register-check'
+const limit = vi.hoisted(() => ({ checkRateLimit: vi.fn() }))
+vi.mock('@/lib/auth/rate-limit-http', () => limit)
+
+import { loadLinkedRegisterChecks, loadRegisterCheck, registerAskAllowed, runRegisterCheck } from '../register-check'
 
 const NOW = new Date('2026-12-17T12:00:00Z')
 const SCOPE = { teamId: 'team-1', companyId: 'company-1' }
@@ -38,6 +41,14 @@ beforeEach(() => {
   service.setTable('client_connect_identities', { data: [] })
   service.setTable('rpc:reserve_external_call', { data: { ok: true } })
   registry.fetchRegisterFacts.mockResolvedValue({ status: 'found', facts: FACTS })
+})
+
+describe('registerAskAllowed', () => {
+  it('counts two asks about one client a day, for the team', async () => {
+    limit.checkRateLimit.mockResolvedValueOnce({ ok: true }).mockResolvedValueOnce({ ok: false })
+    expect([await registerAskAllowed(SCOPE), await registerAskAllowed(SCOPE)]).toEqual([true, false])
+    expect(limit.checkRateLimit).toHaveBeenCalledWith({ prefix: 'kyc:register-check', identifier: 'team-1:company-1', maxRequests: 2, windowMs: 86_400_000 })
+  })
 })
 
 describe('runRegisterCheck', () => {

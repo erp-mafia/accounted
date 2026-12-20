@@ -126,7 +126,9 @@ describe('gnubok_lock_period staging guard', () => {
       .then(() => null, (e: Error) => e)
 
     expect(err).toBeInstanceOf(Error)
-    expect(err!.message).toMatch(/Kunde inte kontrollera obokförda banktransaktioner/)
+    expect(err).toMatchObject({ code: 'PERIOD_LOCK_CHECK_FAILED' })
+    expect(err!.message).toMatch(/could not be checked for unbooked bank transactions/)
+    expect(getStructuredError(err).retryable).toBe(true)
     // Deliberately matches NEITHER remediation matcher: an unreachable DB
     // must not send an agent off booking transactions.
     expect(err!.message).not.toMatch(/saknar bokföring/)

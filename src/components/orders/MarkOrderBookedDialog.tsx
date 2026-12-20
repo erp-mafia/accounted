@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import {
   Dialog,
@@ -25,8 +25,18 @@ import { addDaysIso } from '@/lib/dates/iso'
 interface MarkOrderBookedDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
-  order: WebshopOrder
+  /** The rows to mark: one from its row menu, or the list's selection. */
+  orders: WebshopOrder[]
+  /** Called after the server marked rows (also when some of them failed). */
   onMarked: () => void
+}
+
+/** One order of the bulk answer (POST /api/webshop-orders/bulk-mark-booked). */
+interface BulkMarkResult {
+  order_id: string
+  order_number: string | null
+  success: boolean
+  error?: { code: string; message: string; message_en?: string }
 }
 
 interface EntryCandidate {
@@ -57,12 +67,15 @@ const CANDIDATE_LIMIT = 30
  * Marks one order/refund row as already booked/handled outside the
  * integration (issue #1879): no verifikat is created, the row just leaves
  * the to-book list. Optionally links the existing posted verifikat that
- * covers the order, picked from a searchable candidate list.
+ * covers the order, picked from a searchable candidate list. Several orders
+ * are marked in one go with the same optional verifikat, e.g. a day's register
+ * sales and the Z report that booked them; the rows that could not be marked
+ * are listed with their reasons and the dialog stays open on that report.
  */
 export default function MarkOrderBookedDialog({
   open,
   onOpenChange,
-  order,
+  orders,
   onMarked,
 }: MarkOrderBookedDialogProps) {
   const t = useTranslations('webshop_orders')
@@ -76,6 +89,23 @@ export default function MarkOrderBookedDialog({
   const [search, setSearch] = useState('')
   const [selected, setSelected] = useState('')
   const [submitting, setSubmitting] = useState(false)
+  const [failures, setFailures] = useState<{ marked: number; rows: BulkMarkResult[] } | null>(null)
+
+  // The days the orders were paid, first and last: one order has the same
+  // day twice.
+  const { firstDay, lastDay } = useMemo(() => {
+    const days = orders.map((o) => o.paid_date ?? o.order_date).sort()
+    return { firstDay: days[0], lastDay: days[days.length - 1] }
+  }, [orders])
+  // Signed sum per currency: a refund's total is negative.
+  const totals = useMemo(() => {
+    const byCurrency = new Map<string, number>()
+    for (const order of orders) {
+      const code = order.currency.toUpperCase()
+      byCurrency.set(code, roundOre((byCurrency.get(code) ?? 0) + order.total))
+    }
+    return Array.from(byCurrency, ([code, total]) => formatCurrency(total, code)).join(' + ')
+  }, [orders])
 
   const loadCandidates = useCallback(
     async (query: string, signal: { cancelled: boolean }) => {
@@ -92,15 +122,17 @@ export default function MarkOrderBookedDialog({
         if (query) {
           params.set('search', query)
         } else {
-          const anchor = order.paid_date ?? order.order_date
-          params.set('date_from', addDaysIso(anchor, -WINDOW_DAYS))
-          params.set('date_to', addDaysIso(anchor, WINDOW_DAYS))
+          params.set('date_from', addDaysIso(firstDay, -WINDOW_DAYS))
+          params.set('date_to', addDaysIso(lastDay, WINDOW_DAYS))
         }
         const res = await fetch(`/api/bookkeeping/journal-entries?${params}`)
         if (!res.ok) throw new Error(`list failed: ${res.status}`)
         const json = (await res.json()) as { data: EntryCandidate[] }
         if (signal.cancelled) return
-        setCandidates(json.data ?? [])
+        const found = json.data ?? []
+        setCandidates(found)
+        // Only a verifikat the list shows is linked, never one a new search hid.
+        setSelected((id) => (found.some((entry) => entry.id === id) ? id : ''))
         setLoadFailed(false)
       } catch {
         if (signal.cancelled) return
@@ -110,7 +142,7 @@ export default function MarkOrderBookedDialog({
         if (!signal.cancelled) setLoading(false)
       }
     },
-    [order.paid_date, order.order_date],
+    [firstDay, lastDay],
   )
 
   // (Re)load when the dialog opens or the search changes (debounced).
@@ -130,20 +162,29 @@ export default function MarkOrderBookedDialog({
     setCandidates([])
     setSearch('')
     setSelected('')
+    setFailures(null)
   }, [open])
+
+  const [order] = orders
+  const several = orders.length > 1
+  const unpaidCount = orders.filter((o) => o.row_type === 'order' && !o.is_paid).length
 
   async function handleConfirm() {
     setSubmitting(true)
     try {
-      const res = await fetch(`/api/webshop-orders/${order.id}/mark-booked`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(selected ? { journal_entry_id: selected } : {}),
-      })
+      const link = selected ? { journal_entry_id: selected } : {}
+      const res = await fetch(
+        several ? '/api/webshop-orders/bulk-mark-booked' : `/api/webshop-orders/${order.id}/mark-booked`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(several ? { order_ids: orders.map((o) => o.id), ...link } : link),
+        },
+      )
       const json = await res.json()
       if (!res.ok || json.error) {
         toast({
-          title: t('mark_failed'),
+          title: several ? t('mark_bulk_failed') : t('mark_failed'),
           description: getErrorMessage(json, {
             context: 'transaction',
             statusCode: res.status,
@@ -154,33 +195,75 @@ export default function MarkOrderBookedDialog({
         return
       }
       onMarked()
+      if (several) {
+        const { results, marked_count } = json.data as { results: BulkMarkResult[]; marked_count: number }
+        const failed = results.filter((r) => !r.success)
+        if (failed.length > 0) {
+          setFailures({ marked: marked_count, rows: failed })
+          return
+        }
+        toast({ title: t('mark_bulk_done', { count: marked_count }), variant: 'success' })
+      }
+      onOpenChange(false)
     } catch {
-      toast({ title: t('mark_failed'), variant: 'destructive' })
+      toast({ title: several ? t('mark_bulk_failed') : t('mark_failed'), variant: 'destructive' })
     } finally {
       setSubmitting(false)
     }
   }
 
-  const isRefund = order.row_type === 'refund'
+  if (!order) return null
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    // Open until the answer is in: it may hold orders that could not be marked.
+    <Dialog open={open} onOpenChange={(next) => !submitting && onOpenChange(next)}>
       <DialogContent size="form">
         <DialogHeader>
           {/* data-ph-mask: the order number is user data */}
           <DialogTitle data-ph-mask="">
-            {isRefund
-              ? t('mark_refund_title', { number: order.order_number })
-              : t('mark_title', { number: order.order_number })}
+            {several
+              ? t('mark_bulk_title', { count: orders.length })
+              : order.row_type === 'refund'
+                ? t('mark_refund_title', { number: order.order_number })
+                : t('mark_title', { number: order.order_number })}
           </DialogTitle>
           <DialogDescription>
-            {formatDate(order.paid_date ?? order.order_date)}
+            {firstDay === lastDay
+              ? formatDate(firstDay)
+              : t('mark_bulk_days', { from: formatDate(firstDay), to: formatDate(lastDay) })}
             {' · '}
-            {formatCurrency(order.total, order.currency)}
+            {totals}
           </DialogDescription>
         </DialogHeader>
 
-        <p className="text-sm text-muted-foreground">{t('mark_description')}</p>
+        {failures ? (
+          <div className="space-y-4">
+            <p className="text-sm">
+              {t('mark_bulk_partial_summary', { marked: failures.marked, failed: failures.rows.length })}
+            </p>
+            <div className="space-y-2">
+              <p className="text-xs font-medium text-muted-foreground">{t('mark_bulk_failed_heading')}</p>
+              <ul className="space-y-1">
+                {failures.rows.map((r) => (
+                  <li key={r.order_id} className="text-xs" data-ph-mask="">
+                    <span className="tabular-nums">{r.order_number ?? r.order_id}</span>
+                    {': '}
+                    <span className="text-muted-foreground">
+                      {getErrorMessage(r.error, { locale: errorLocale, fallback: t('bulk_unknown_error') })}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </div>
+        ) : (
+        <>
+        <p className="text-sm text-muted-foreground">
+          {several ? t('mark_bulk_description') : t('mark_description')}
+        </p>
+        {several && unpaidCount > 0 && (
+          <p className="text-sm">{t('mark_bulk_unpaid', { count: unpaidCount })}</p>
+        )}
 
         <div className="space-y-2">
           <p className="text-xs font-medium text-muted-foreground">{t('mark_link_label')}</p>
@@ -241,15 +324,33 @@ export default function MarkOrderBookedDialog({
               ? t('mark_link_capped', { count: CANDIDATE_LIMIT })
               : t('mark_link_optional_hint')}
           </p>
+          {several && selected && (
+            <p className="text-sm">{t('mark_bulk_link', { count: orders.length })}</p>
+          )}
         </div>
 
+        </>
+        )}
+
         <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={submitting}>
-            {t('cancel')}
-          </Button>
-          <Button onClick={handleConfirm} loading={submitting}>
-            {submitting ? t('mark_submitting') : t('mark_confirm')}
-          </Button>
+          {failures ? (
+            <Button variant="outline" onClick={() => onOpenChange(false)}>
+              {t('bulk_close')}
+            </Button>
+          ) : (
+            <>
+              <Button variant="outline" onClick={() => onOpenChange(false)} disabled={submitting}>
+                {t('cancel')}
+              </Button>
+              <Button onClick={handleConfirm} loading={submitting}>
+                {submitting
+                  ? t('mark_submitting')
+                  : several
+                    ? t('bulk_mark_action', { count: orders.length })
+                    : t('mark_confirm')}
+              </Button>
+            </>
+          )}
         </DialogFooter>
       </DialogContent>
     </Dialog>

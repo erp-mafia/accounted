@@ -98,6 +98,7 @@ describe('Bolaget owner tax operations', () => {
           warnings: [],
         },
       ],
+      unbooked_dividends: 2,
       unlinked_dividend_payouts: [],
       company_holders: [],
     })
@@ -107,6 +108,7 @@ describe('Bolaget owner tax operations', () => {
     expect(k10Get.output.safeParse(data).success).toBe(true)
     expect(JSON.stringify(data)).toContain('"code":"4511"')
     expect(JSON.stringify(data)).not.toContain('own_pay_employees')
+    expect(data.unbooked_dividends).toBe(2)
     // The grundbelopp answer is the holdings elsewhere; the old yes or no stays inside.
     expect(JSON.stringify(data)).toContain('"other_holdings_pct":null')
     expect(JSON.stringify(data)).not.toContain('uses_basic_amount')

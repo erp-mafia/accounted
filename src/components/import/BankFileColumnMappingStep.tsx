@@ -26,6 +26,7 @@ import { formatCurrency, formatRowAmount } from '@/lib/utils'
 import { genericDecimalMark, getCSVPreview, suggestColumnMapping } from '@/lib/import/bank-file/formats/generic-csv'
 import { parseSwedishAmount } from '@/lib/money'
 import type { GenericCSVColumnMapping } from '@/lib/import/bank-file/types'
+import { ISO_DATE_RE } from '@/lib/invariants/iso-date'
 
 const HEADER_KEYWORDS = [
   'datum',
@@ -100,7 +101,7 @@ export default function BankFileColumnMappingStep({
   // only the label cell happens to match (e.g. "Saldo,251495,41,SEK").
   // Falls back to row 0 if nothing qualifies: preserves prior behavior for
   // simple files where the header truly is the first row.
-  const DATE_PATTERNS = [/^\d{4}-\d{2}-\d{2}$/, /^\d{2}[./]\d{2}[./]\d{4}$/, /^\d{8}$/]
+  const DATE_PATTERNS = [ISO_DATE_RE, /^\d{2}[./]\d{2}[./]\d{4}$/, /^\d{8}$/]
   const detectedHeaderRow = useMemo(() => {
     let best: { idx: number; score: number; cells: number } | null = null
     for (let i = 0; i < Math.min(parsedRows.length, 20); i++) {

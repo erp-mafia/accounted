@@ -33,7 +33,7 @@ export const DividendPayBody = z
     book_new: z
       .boolean()
       .nullish()
-      .describe('Book a new payout although a posted verifikat no dividend names already debits 2898 with the amount; refused without it (DIVIDEND_PAYOUT_ALREADY_BOOKED).'),
+      .describe('Book a new payout although posted verifikat no dividend names already pay the amount on 2898, one or several adding up to it; refused without it (DIVIDEND_PAYOUT_ALREADY_BOOKED).'),
   })
   .strict()
 
@@ -68,6 +68,7 @@ export const LedgerDividendBody = z
       .min(1)
       .max(200),
     note: z.string().trim().max(2000).nullish(),
+    ku31_already_filed: z.boolean().nullish().describe("Whether the KU31 of the payment day's year is filed with every dividend of that year, this one included: true keeps that year's reminder as done, false has it open."),
   })
   .strict()
 

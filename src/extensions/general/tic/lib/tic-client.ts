@@ -12,7 +12,7 @@ import type {
 import { swedishNumberKind } from '@/lib/invariants/org-number'
 import { expandPersonnummerTo12 } from '@/lib/invariants/personal-number-shape'
 import { TICAPIError } from './tic-types'
-import { isLensDocumentCeased } from './lens-status'
+import { isLensDocumentInactive } from './lens-status'
 import { reserveTicCall, type TicCallContext } from '@/lib/tic-budget/budget'
 import { readTicResponseCache, writeTicResponseCache } from '@/lib/tic-budget/cache'
 import { ticProxyHeaders } from '@/lib/tic-budget/proxy'
@@ -220,15 +220,15 @@ export async function searchCompanyByOrgNumber(
  * document per registration (`...0001`, `...0002`, ...) and every one of them
  * embeds the same personnummer. Typesense ranks them by text relevance, which
  * is arbitrary here, so choose deterministically: an active registration
- * beats a ceased one, and among equals the most recently registered wins.
+ * beats an inactive one, and among equals the most recently registered wins.
  * (Support case 2026-09-08: a firm closed in 2012 outranked the owner's
  * current one and its name and address were written into the new company.)
  */
 function pickPreferredRegistration(docs: TICCompanyDocument[]): TICCompanyDocument | null {
   if (docs.length === 0) return null
-  const ceased = isLensDocumentCeased
+  const inactive = isLensDocumentInactive
   return docs.reduce((best, doc) => {
-    if (ceased(doc) !== ceased(best)) return ceased(doc) ? best : doc
+    if (inactive(doc) !== inactive(best)) return inactive(doc) ? best : doc
     return (doc.registrationDate ?? 0) > (best.registrationDate ?? 0) ? doc : best
   })
 }

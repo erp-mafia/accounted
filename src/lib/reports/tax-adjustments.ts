@@ -12,7 +12,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import type { EntityType, TrialBalanceRow } from '@/types'
 import { equalOre, roundOre } from '@/lib/money'
 import { generateTrialBalance } from '@/lib/reports/trial-balance'
-import { resolveCompanyEntityType, supportsMemberCapital } from '@/lib/company/entity-type'
+import { isEntityType, resolveCompanyEntityType, supportsMemberCapital, usesInk2 } from '@/lib/company/entity-type'
 
 export type TaxAdjustmentType =
   | 'non_deductible_expense'
@@ -243,7 +243,7 @@ export function detectedTaxAdjustmentAccounts(
   if (entityType !== null && supportsMemberCapital(entityType)) {
     return [...DETECTED_TAX_ADJUSTMENT_ACCOUNTS, ...EKONOMISK_FORENING_DETECTED_ACCOUNTS]
   }
-  if (entityType === 'aktiebolag') {
+  if (isEntityType(entityType) && usesInk2(entityType)) {
     return [...DETECTED_TAX_ADJUSTMENT_ACCOUNTS, ...DIVIDEND_ON_SHARES_ACCOUNTS]
   }
   return DETECTED_TAX_ADJUSTMENT_ACCOUNTS

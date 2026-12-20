@@ -240,6 +240,76 @@ describe('previewSIEJob: an append', () => {
     expect(included.append!.vouchers.every((v) => v.would_add)).toBe(true)
   })
 
+  describe('with includeLines', () => {
+    const TAGGED = FILE
+      .replace('#TRANS 1930 {} 200.50', '#TRANS 1930 {} 200.50 "" "Insättning"')
+      .replace('#TRANS 3001 {} -200.50', '#TRANS 3001 {"1" "KS10" "6" "P7"} -150.25\n#TRANS 3001 {"1" "KS20"} -50.25')
+    const withLines = (config: Books, content: string, accounts = mappings) =>
+      previewSIEJob(books(config).client, 'company-1', content, accounts, APPEND, { includeLines: true })
+
+    it('answers each voucher\'s lines with account, amounts, text and dimensions', async () => {
+      const { append } = await withLines({ verdicts: { A1: 'present' } }, TAGGED)
+      expect(append!.vouchers.map((v) => v.source_voucher)).toEqual(['A2'])
+      expect(append!.vouchers[0].lines).toEqual([
+        { account_number: '1930', debit_amount: 200.5, credit_amount: 0, line_description: 'Insättning', dimensions: {} },
+        { account_number: '3001', debit_amount: 0, credit_amount: 150.25, line_description: null, dimensions: { '1': 'KS10', '6': 'P7' } },
+        { account_number: '3001', debit_amount: 0, credit_amount: 50.25, line_description: null, dimensions: { '1': 'KS20' } },
+      ])
+      expect(append!.lines_truncated).toBe(false)
+    })
+
+    it('names the account the line is booked on, not the file\'s', async () => {
+      const remapped = mappings.map((m) => m.sourceAccount === '3001' ? { ...m, targetAccount: '2081' } : m)
+      const { append } = await withLines({ verdicts: { A1: 'present' } }, FILE, remapped)
+      expect(append!.vouchers[0].lines!.map((line) => line.account_number)).toEqual(['1930', '2081'])
+    })
+
+    it('shows a possible duplicate\'s lines too, so it can be judged', async () => {
+      const { append } = await withLines({ verdicts: { A2: 'possible_duplicate' } }, FILE)
+      expect(append!.vouchers.map((v) => [v.source_voucher, v.would_add, v.lines?.length])).toEqual([['A1', true, 2], ['A2', false, 2]])
+    })
+
+    it('leaves out the lines of a voucher that does not fit the answer, and says so', async () => {
+      // 10 000 pairs of rows with a long text: past the 3 MB the lines may take.
+      const rows = Array.from({ length: 10_000 }, () =>
+        [`#TRANS 1930 {} 1.00 "" "${'x'.repeat(100)}"`, `#TRANS 3001 {} -1.00 "" "${'x'.repeat(100)}"`]).flat()
+      const large = [...HEAD, ...ver('1', '20260304', '100.00'), '#VER A 2 20260305 "Fördelning"', '{', ...rows, '}',
+        ...ver('3', '20260306', '300.00')].join('\n')
+      const { append } = await withLines({}, large)
+      expect(append!.vouchers.map((v) => [v.source_voucher, v.amount, v.lines?.length ?? null]))
+        .toEqual([['A1', 100, 2], ['A2', 10_000, null], ['A3', 300, 2]])
+      expect(append!.lines_truncated).toBe(true)
+      expect(Buffer.byteLength(JSON.stringify(append), 'utf8')).toBeLessThan(4_000_000)
+    })
+
+    it('counts the rest of the answer too, so long voucher texts do not push it over the limit', async () => {
+      // The vouchers alone are over 2 MB and their lines under 3 MB: together past what the platform answers.
+      const text = 'x'.repeat(150)
+      const rows = Array.from({ length: 10 }, () => [`#TRANS 1930 {} 1.00 "" "${text}"`, `#TRANS 3001 {} -1.00 "" "${text}"`]).flat()
+      const large = [...HEAD, ...Array.from({ length: 500 }, (_, i) =>
+        [`#VER A ${i + 1} 20260304 "${'y'.repeat(4500)}"`, '{', ...rows, '}']).flat()].join('\n')
+      const preview = await withLines({}, large)
+      const { vouchers, lines_truncated } = preview.append!
+      expect(vouchers).toHaveLength(500)
+      expect(vouchers[0].lines).toHaveLength(20)
+      expect(vouchers.at(-1)!.lines).toBeNull()
+      expect(lines_truncated).toBe(true)
+      expect(Buffer.byteLength(JSON.stringify(preview), 'utf8')).toBeLessThan(4_100_000)
+    })
+
+    it('warns about a dimension code the import refuses, and not about one it takes', async () => {
+      const tagged = (code: string) => TAGGED.replace('"KS20"', `"${code}"`)
+      const warnings = async (code: string) => (await withLines({}, tagged(code))).validation.warnings.join()
+      expect(await warnings('K'.repeat(41))).toContain(`1:${'K'.repeat(41)}`)
+      expect(await warnings('K'.repeat(40))).not.toContain('dimensionskoder')
+    })
+
+    it('has no vouchers to show lines for in a plain import', async () => {
+      const preview = await previewSIEJob(books().client, 'company-1', FILE, mappings, OPTIONS, { includeLines: true })
+      expect(preview).toMatchObject({ mode: 'import', append: null })
+    })
+  })
+
   it.each([
     ['a changed voucher', { A1: 'conflict' }, 'SIE_IMPORT_APPEND_CONFLICT'],
     ['nothing new', { A1: 'present', A2: 'present' }, 'SIE_IMPORT_APPEND_NOTHING_NEW'],

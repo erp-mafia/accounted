@@ -14,6 +14,7 @@ import {
   removeEmployeeFromRun,
   setRunEmployeeSalary,
 } from '@/lib/salary/run-employees'
+import { degreeAdjustedMonthlySalary } from '@/lib/salary/work-schedule'
 
 /** The rollout as the environment had it, restored after each test that sets it. */
 const rolloutBefore = process.env.SALARY_EXTRA_RUNS_COMPANY_IDS
@@ -902,6 +903,34 @@ describe('setRunEmployeeSalary', () => {
 
     expect(result).toMatchObject({ ok: true, data: { employment_degree: 100 } })
     expect(mock.findCall('salary_line_items', 'update')?.[0]).toEqual({ amount: 36000 })
+  })
+
+  it("writes the Grundlön at the engine's degree-adjusted salary: 30 001 kr at 57,5 %", async () => {
+    // The line write had its own copy of the formula; it now calls the
+    // engine's degreeAdjustedMonthlySalary, so the two give one figure.
+    mock.enqueue({ data: { id: RUN_ID, status: 'draft', period_year: 2026, period_month: 3, corrects_run_id: 'run-paid' } })
+    mock.enqueue({
+      data: {
+        ...SRE_ROW,
+        hours_worked: null,
+        priced_hourly_rate: null,
+        priced_employment_degree: 57.5,
+        employee: { salary_type: 'monthly', employment_type: 'employee', employment_degree: 57.5 },
+      },
+    })
+    mock.enqueue({ data: null }) // sre update
+    mock.enqueue({ data: null }) // Grundlön line amount update
+
+    const result = await setRunEmployeeSalary(supabase, {
+      companyId: COMPANY_ID,
+      salaryRunId: RUN_ID,
+      employeeId: EMPLOYEE_ID,
+      monthlySalary: 30001,
+    })
+
+    expect(result).toMatchObject({ ok: true, data: { employment_degree: 57.5 } })
+    expect(mock.findCall('salary_line_items', 'update')?.[0]).toEqual({ amount: degreeAdjustedMonthlySalary(30001, 57.5) })
+    expect(degreeAdjustedMonthlySalary(30001, 57.5)).toBe(17250.57)
   })
 
   it("refuses hours on a correction's payslip paid monthly, the employee paid by the hour since", async () => {

@@ -43,6 +43,7 @@ export const SE_IDEELL_FORENING: LegalFormProfile = {
     booksCurrentTax: false,
     corporateTaxDispositions: false,
     arsredovisning: false,
+    eflArsredovisning: false,
     frameworks: ['K1'],
     ixbrl: false,
     k3Document: false,

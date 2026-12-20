@@ -8,6 +8,7 @@ import {
   type SpendItemDeleteBlock,
 } from '@/lib/core/bookkeeping/voucher-delete-guard'
 import { k3TransitionRecordsVoucher } from '@/lib/core/bookkeeping/k3-transition-voucher'
+import { markedOpeningBalanceLeavesOut } from '@/lib/import/opening-balance/existing'
 import { toError } from '@/lib/errors/to-error'
 import { dbError } from '@/lib/errors/db-error'
 import { errorResponse } from '@/lib/errors/get-structured-error'
@@ -175,6 +176,18 @@ export const GET = withRouteContext<{ params: Promise<{ id: string }> }>(
     }
   }
 
+  // The accounts a verifikat marked as the year's IB leaves out, where its mark
+  // can be taken away (#5524): the page then offers that. Asked for an IB
+  // only; a failed read offers nothing, as before.
+  let openingBalanceLeavesOut: string[] = []
+  if (entry.source_type === 'opening_balance' && entry.status === 'posted') {
+    try {
+      openingBalanceLeavesOut = await markedOpeningBalanceLeavesOut(supabase, companyId, entry.id)
+    } catch (err) {
+      log.warn('failed to read what the opening balance leaves out for the verifikat page', { entryId: id, error: toError(err).message })
+    }
+  }
+
   return NextResponse.json({
     data: {
       entry,
@@ -183,6 +196,7 @@ export const GET = withRouteContext<{ params: Promise<{ id: string }> }>(
       delete_block: deleteBlock,
       k3_transition_voucher: k3TransitionVoucher,
       spend_item_delete_block: spendItemDeleteBlock,
+      opening_balance_leaves_out: openingBalanceLeavesOut,
     },
   })
   },

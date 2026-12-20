@@ -404,6 +404,9 @@ describe('withApiV1: company membership', () => {
     expect(res.status).toBe(200)
     const body = await res.json()
     expect(body.data.companyId).toBe('c0ffee01-0000-4000-8000-000000000001')
+    // An authenticated answer carries the company's books: no client, proxy
+    // or CDN may write it to disk.
+    expect(res.headers.get('Cache-Control')).toBe('no-store')
   })
 
   it('returns 404 (same shape as a non-member) for a member company outside the key allowlist', async () => {
@@ -718,9 +721,11 @@ describe('withApiV1: idempotency', () => {
     )
 
     expect(res.headers.get('Idempotent-Replayed')).toBe('true')
+    expect(res.headers.get('Cache-Control')).toBe('no-store')
     const body = await res.json()
     expect(body.data.id).toBe('inv-cached')
   })
+
 
   it('honors the require-idempotency-key option', async () => {
     mockValidate.mockResolvedValue({

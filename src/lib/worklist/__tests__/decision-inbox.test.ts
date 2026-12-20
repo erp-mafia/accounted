@@ -1,7 +1,28 @@
 import { describe, expect, it } from 'vitest'
 import type { ToBookRow } from '@/lib/bookkeeping/to-book'
 import type { FocusKeyInput } from '@/lib/inkorg/focus'
-import { decisionCount, groupCount, inboxKeyAction, ownWorkHref, rowInboxItemId, rowKeyOfItem, rowKeys, rowsByKey, stageOf, withoutItems } from '../decision-inbox'
+import {
+  decisionCount,
+  foldKeyOf,
+  fromSource,
+  groupCount,
+  inboxKeyAction,
+  listPlaces,
+  nextPlace,
+  openableKeys,
+  ownWorkHref,
+  placeCounts,
+  placeRows,
+  removableItemId,
+  rowInboxItemId,
+  rowKeyOfItem,
+  rowKeys,
+  rowsByKey,
+  shownPlace,
+  sourcesOf,
+  stageOf,
+  withoutItems,
+} from '../decision-inbox'
 import type { NextStepList, NextStepPlace, NextStepRow, NextStepSubject } from '../next-step-list'
 
 function toBookRow(overrides: Partial<ToBookRow> = {}): ToBookRow {
@@ -119,6 +140,53 @@ describe('the order the keys step through', () => {
   })
 })
 
+describe('one place at a time', () => {
+  const list: NextStepList = {
+    groups: [
+      { group: 'svara', rows: [row('q:1', 'svara', { kind: 'question', questionId: '1' }), row('q:4', 'svara', { kind: 'question', questionId: '4' })] },
+      { group: 'betala', rows: [row('si:2', 'betala', { kind: 'supplier_invoice', supplierInvoiceId: '2' })] },
+    ],
+    onTheWay: [row('reading:3', 'pa_vag', { kind: 'reading', inboxItemId: '3' })],
+  }
+
+  it('has a tab per group that holds rows, in the list order, and På väg last', () => {
+    expect(listPlaces(list)).toEqual(['svara', 'betala', 'pa_vag'])
+    expect(listPlaces({ groups: list.groups, onTheWay: [] })).toEqual(['svara', 'betala'])
+  })
+
+  it('shows the place asked for while it holds rows, else the most urgent one', () => {
+    expect(shownPlace(list, 'betala')).toBe('betala')
+    expect(shownPlace(list, 'pa_vag')).toBe('pa_vag')
+    expect(shownPlace(list, null)).toBe('svara')
+    // Its last row decided, the group is gone: the first that still waits is shown.
+    expect(shownPlace(list, 'koppla')).toBe('svara')
+    expect(shownPlace({ groups: [], onTheWay: list.onTheWay }, 'svara')).toBe('pa_vag')
+    expect(shownPlace({ groups: [], onTheWay: [] }, 'svara')).toBeNull()
+  })
+
+  it('counts each place as the menu rows and the heading show it, På väg last', () => {
+    expect(placeCounts(list, 0)).toEqual([
+      { place: 'svara', count: 2 },
+      { place: 'betala', count: 1 },
+      { place: 'pa_vag', count: 1 },
+    ])
+  })
+
+  it('names the next group that waits, from the last back to the first, never På väg', () => {
+    expect(nextPlace(list, 'svara')).toBe('betala')
+    expect(nextPlace(list, 'betala')).toBe('svara')
+    expect(nextPlace(list, 'pa_vag')).toBe('svara')
+    expect(nextPlace({ groups: [list.groups[0]], onTheWay: [] }, 'svara')).toBeNull()
+  })
+
+  it("steps through the shown place's rows only", () => {
+    expect(placeRows(list, 'svara').map((r) => r.key)).toEqual(['q:1', 'q:4'])
+    expect(placeRows(list, 'pa_vag').map((r) => r.key)).toEqual(['reading:3'])
+    expect(placeRows(list, 'bokfor')).toEqual([])
+    expect(placeRows(list, null)).toEqual([])
+  })
+})
+
 describe("the list's keys", () => {
   it('J and the down arrow move to the next row, K and the up arrow to the one before', () => {
     expect(inboxKeyAction({ ...KEYS, key: 'j' })).toBe('next')
@@ -222,5 +290,77 @@ describe("where a person does a proposal's work themselves", () => {
     expect(ownWorkHref({ operation_type: 'bulk_book_transactions', params: { tx_ids: [TX, TX + 'x'] } }, { back, inkorgV2Enabled: true })).toBeNull()
     expect(ownWorkHref({ operation_type: 'match_ready_supplier_payments', params: { matches: [{ transaction_id: TX }] } }, { back, inkorgV2Enabled: true })).toBeNull()
     expect(ownWorkHref({ operation_type: 'submit_vat_declaration', params: {} }, { back, inkorgV2Enabled: true })).toBeNull()
+  })
+})
+
+describe('the ways in, and taking documents out several at once', () => {
+  const doc = (id: string, place: NextStepPlace) =>
+    row(`doc:${id}`, place, { kind: 'to_book', row: toBookRow({ key: `doc:${id}`, kind: 'document', transactionId: null, inboxItemId: id }) })
+  const bankWithDoc = row('tx:t-9', 'koppla', { kind: 'to_book', row: toBookRow({ key: 'tx:t-9', transactionId: 't-9', inboxItemId: 'i-9' }) })
+  const list: NextStepList = {
+    groups: [
+      { group: 'svara', rows: [doc('i-1', 'svara'), row('q:1', 'svara', { kind: 'question', questionId: '1' })] },
+      { group: 'koppla', rows: [bankWithDoc] },
+      { group: 'bokfor', rows: [doc('i-2', 'bokfor'), row('tx:t-1', 'bokfor', { kind: 'to_book', row: toBookRow() })] },
+    ],
+    onTheWay: [row('reading:i-3', 'pa_vag', { kind: 'reading', inboxItemId: 'i-3' })],
+  }
+  const doors: Record<string, 'mailbox' | 'upload' | 'kivra'> = { 'i-1': 'mailbox', 'i-2': 'upload', 'i-3': 'mailbox', 'i-9': 'kivra' }
+  const doorOfItem = (id: string) => doors[id] ?? null
+
+  it('lists the ways in its rows came through, in the intake order, with their rows', () => {
+    expect(sourcesOf(list, doorOfItem)).toEqual([
+      { source: 'mailbox', rows: 2 },
+      { source: 'upload', rows: 1 },
+      { source: 'kivra', rows: 1 },
+    ])
+  })
+
+  it("keeps only one way in's rows, dropping the groups it empties; none keeps them all", () => {
+    const mail = fromSource(list, 'mailbox', doorOfItem)
+    expect(mail.groups.map((entry) => [entry.group, entry.rows.map((r) => r.key)])).toEqual([['svara', ['doc:i-1']]])
+    expect(mail.onTheWay.map((r) => r.key)).toEqual(['reading:i-3'])
+    // A bank row with its document found came in the document's way.
+    expect(fromSource(list, 'kivra', doorOfItem).groups.map((entry) => entry.group)).toEqual(['koppla'])
+    expect(fromSource(list, null, doorOfItem)).toBe(list)
+  })
+
+  it("picks a document's own row for removal, never a bank row, a question or a document being read", () => {
+    expect(removableItemId(doc('i-1', 'svara'))).toBe('i-1')
+    expect(removableItemId(bankWithDoc)).toBeNull()
+    expect(removableItemId(row('q:1', 'svara', { kind: 'question', questionId: '1' }))).toBeNull()
+    expect(removableItemId(row('reading:i-3', 'pa_vag', { kind: 'reading', inboxItemId: 'i-3' }))).toBeNull()
+  })
+})
+
+describe('folds in the list', () => {
+  const member = (id: string): NextStepRow => ({
+    key: `tx:${id}`,
+    place: 'bokfor',
+    subject: { kind: 'to_book', row: { key: `tx:${id}`, kind: 'bank', transactionId: id, skattekontoId: null, inboxItemId: null, date: '2026-12-10', name: id, amount: -1, currency: 'SEK', cashAccountId: 'ca-stripe', underlag: 'missing', foundKind: null, suggestion: null } },
+    date: '2026-12-10',
+    name: id,
+    figure: { kind: 'bank', amount: -1, currency: 'SEK' },
+    overdue: false,
+    exact: false,
+    takenIn: [],
+  })
+  const fold: NextStepRow = {
+    ...member('x'),
+    key: 'feed:ca-stripe',
+    subject: { kind: 'fold', fold: { kind: 'feed', cashAccountId: 'ca-stripe', source: 'stripe', members: [member('a'), member('b')] } },
+  }
+  const list: NextStepList = { groups: [{ group: 'bokfor', rows: [member('rent'), fold] }], onTheWay: [] }
+
+  it('opens never a fold, and its rows in its place while it is unfolded', () => {
+    expect(stageOf(fold)).toBeNull()
+    expect(openableKeys(list.groups[0].rows, new Set())).toEqual(['tx:rent'])
+    expect(openableKeys(list.groups[0].rows, new Set(['feed:ca-stripe']))).toEqual(['tx:rent', 'tx:a', 'tx:b'])
+  })
+
+  it("finds a fold's rows by key, and the fold a row was gathered into", () => {
+    expect(rowsByKey(list).get('tx:b')?.name).toBe('b')
+    expect(foldKeyOf(list, 'tx:a')).toBe('feed:ca-stripe')
+    expect(foldKeyOf(list, 'tx:rent')).toBeNull()
   })
 })

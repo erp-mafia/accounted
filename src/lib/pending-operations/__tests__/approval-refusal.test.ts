@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest'
+import { leavesAccountsOutMessage } from '@/lib/import/opening-balance/existing'
 import { closedByRefusalReason, personRefusalText, readApprovalRefusal, stripAgentWording } from '../approval-refusal'
 
 describe('stripAgentWording', () => {
@@ -43,6 +44,14 @@ describe('readApprovalRefusal', () => {
     )
     expect(refusal).toMatchObject({ code: 'INBOX_ITEM_ALREADY_BOOKED', message: 'Underlaget är redan bokfört.', closed: true })
     expect(refusal.details.journal_entry_id).toBe('je-1')
+  })
+
+  it('names the accounts an opening balance leaves out, not only that there are some (#5524)', () => {
+    const message = personRefusalText(leavesAccountsOutMessage(['1510', '2440']))
+    expect(readApprovalRefusal({ error: { code: 'OB_LEAVES_ACCOUNTS_OUT', message } }, 409).message).toBe(
+      'Räkenskapsåret öppnar med saldon på konton som verifikationen inte har med: 1510, 2440. ' +
+        'Ett år öppnar bara med raderna i sin ingående balans, så de kontona skulle börja på noll.',
+    )
   })
 
   it('reads the plain answer with operation_status beside the sentence', () => {

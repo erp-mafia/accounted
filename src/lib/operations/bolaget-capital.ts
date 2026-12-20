@@ -241,8 +241,8 @@ export const ku31StatusGet = defineOperation({
     pitfalls: [
       'KU31_PERSONNUMMER_MISSING: the person\'s personnummer is added in Accounted (Aktiebok), never through the API.',
       'A recipient with reason foreign_resident is taxed by kupongskatt and left out of the file without blocking it.',
-      'KU31_UNBOOKED_DIVIDEND: a dividend with a betalningsdag in the year is only decided; book or cancel it first.',
-      'KU31_LEDGER_PAYOUT: a payout on 2898 in the year (ledger_payouts) has no recipients; gnubok_record_ledger_dividend stages who received it, starting from the aktiebok\'s split (or Bolaget, Kapital in Accounted).',
+      'KU31_UNBOOKED_DIVIDEND: a dividend with a betalningsdag in the year is only decided; book or cancel it first. One recorded from the ledger and saved by half is refused by the booking: cancel it and record the recipients again.',
+      'KU31_LEDGER_PAYOUT: a payout on 2898 in the year (ledger_payouts) has no recipients; gnubok_record_ledger_dividend stages who received it, starting from the aktiebok\'s split (or Bolaget, Kapital in Accounted). Not when it pays a dividend decided in the register (gnubok_create_dividend), such as one transfer in December with the rest in January: that dividend is in KU31 already and would be in it twice.',
       'KU31_EQUITY_PAYOUT (a warning): a verifikat debits 2091 or 2098 against an asset (equity_payouts) and no dividend names it. Ask whether it was a dividend not already in the register; if so, record who received it with gnubok_record_ledger_dividend, or the file leaves it out.',
     ],
     example: { response: { data: { income_year: 2026, deadline: '2027-02-01', ready: false, blockers: [{ code: 'KU31_FAMANS_UNANSWERED', message_sv: 'Svara på om bolaget är ett fåmansföretag...' }] }, meta: META } },
@@ -348,6 +348,7 @@ export const dividendsBook = defineOperation({
     doNotUseFor: 'The payout (POST /dividends/{id}/pay).',
     pitfalls: [
       'DIVIDEND_EXCEEDS_FREE_EQUITY: lower the dividend; the stämma must decide again.',
+      'DIVIDEND_STATUS_INVALID with origin ledger: the dividend is in the ledger already and its record was saved by half; cancel it and record who received it again.',
       'CAPITAL_EQUITY_UNCHECKED: no balance sheet before the decision is in the books; enter the earlier year or its opening balances first.',
       'DIVIDEND_FOREIGN_HOLDER: a recipient is resident abroad (a foreign address or a foreign id in the aktiebok); kupongskatt is not handled, so the dividend is not booked in Accounted.',
       'A locked or closed period refuses the posting; the decision day decides the period.',
@@ -384,7 +385,7 @@ export const dividendsPay = defineOperation({
   docs: {
     summary: 'Mark a booked dividend paid: book D 2898 / K bank, or link the payout verifikat already booked from the bank.',
     description:
-      'With journal_entry_id, links a posted verifikat that debits 2898 (what the bank feed books as Utbetald utdelning) instead of booking a second one; otherwise posts the payout through the engine on paid_on (the betalningsdag when omitted). Booking is refused while an unlinked verifikat already debits 2898 with the dividend\'s amount, unless book_new is true. A verifikat belongs to one dividend only. The KU31 deadline for the year is raised. Dry-runnable.',
+      'With journal_entry_id, links a posted verifikat that debits 2898 (what the bank feed books as Utbetald utdelning) instead of booking a second one; otherwise posts the payout through the engine on paid_on (the betalningsdag when omitted). Booking is refused while unlinked verifikat already pay the dividend\'s amount on 2898, one or several adding up to it, unless book_new is true. A verifikat belongs to one dividend only. The KU31 deadline for the year is raised. Dry-runnable.',
     useWhen: 'The dividend left the bank.',
     doNotUseFor: 'A dividend not yet booked (POST /dividends/{id}/book first).',
     pitfalls: [
@@ -479,7 +480,7 @@ export const dividendsRecordFromLedger = defineOperation({
   docs: {
     summary: 'Record who received a dividend whose payout is already booked (on 2898, or straight from eget kapital), so KU31 and the K10 underlag count it.',
     description:
-      'The "who received" step for a dividend paid before the aktiebok existed (Utdelning som redan är bokförd): links the posted payout verifikat (debit 2898, or debit 2091 or 2098 with every credit on an asset) to the dividend register with each recipient and amount. A dividend paid in several verifikat is recorded once per verifikat; KU31 and K10 add them up per recipient. The recipients default to the aktiebok\'s split on the payout\'s day (today\'s holders when the aktiebok has none then) and must add up to the payout; the decision and payment days default to the payout\'s day. Nothing is booked. Personnummer are added in Accounted (Aktiebok), never here. Dry-runnable; the approval records exactly the recipients the preview showed.',
+      'The "who received" step for a dividend paid before the aktiebok existed (Utdelning som redan är bokförd): links the posted payout verifikat (debit 2898, or debit 2091 or 2098 with every credit on an asset) to the dividend register with each recipient and amount. A dividend paid in several verifikat is recorded once per verifikat, and KU31 and K10 add them up per recipient; one decided in the register (gnubok_create_dividend) is never recorded here. The recipients default to the aktiebok\'s split on the payout\'s day (today\'s holders when the aktiebok has none then) and must add up to the payout; the decision day defaults to the payout\'s day and the payment day to the decision day. Nothing is booked. Personnummer are added in Accounted (Aktiebok), never here. Dry-runnable; the approval records exactly the recipients the preview showed.',
     useWhen: 'gnubok_get_ku31_status lists the payout under ledger_payouts (blocker KU31_LEDGER_PAYOUT), or under equity_payouts (warning KU31_EQUITY_PAYOUT) and it was a dividend.',
     doNotUseFor: 'A dividend recorded in the register and not yet paid (gnubok_pay_dividend links its payout), or a new dividend decision (gnubok_create_dividend).',
     pitfalls: [
@@ -490,6 +491,7 @@ export const dividendsRecordFromLedger = defineOperation({
       'DIVIDEND_ENTRY_TAKEN with details.register_dividend_unpaid: the payout pays a dividend in the register (its amount, alone or with other payouts after its decision, as a transfer to each holder) and KU31 reports it from there; one not yet marked paid links it with gnubok_pay_dividend (journal_entry_id).',
       'A recipient without a personnummer still blocks KU31 (KU31_PERSONNUMMER_MISSING): it is added in Accounted.',
       'A record made by mistake is withdrawn with gnubok_cancel_dividend; the verifikat stay.',
+      'A payout from ledger_payouts can pay a dividend decided in the register, such as one whose other transfers left after the end of the year: when the preview warns so, ask before approving, or KU31 and K10 count it twice. When it does, link the verifikat the warning names, if any, to that dividend with gnubok_pay_dividend (journal_entry_id).',
       'A payout from equity_payouts is never matched to a dividend already in the register: when the preview warns that the register has dividends paid that year, check that this verifikat is not the same money booked again (after a rättelse, say) before approving, or KU31 counts it twice.',
     ],
     example: {
@@ -504,7 +506,7 @@ export const dividendsRecordFromLedger = defineOperation({
       decided_on: saneIsoDateSchema.nullish().describe('The decision day; the payout\'s day when omitted.'),
       paid_on: saneIsoDateSchema
         .nullish()
-        .describe('The day the dividend could be disposed of, which decides the KU31 inkomstår: the stämma day unless the stämma decided a later betalningsdag, so a dividend decided in December and paid out in January belongs to December\'s year. Not before decided_on, not in a later year than the payout verifikat. The payout\'s day when omitted.'),
+        .describe('The day the dividend could be disposed of, which decides the KU31 inkomstår: the stämma day unless the stämma decided a later betalningsdag, so a dividend decided in December and paid out in January belongs to December\'s year. Not before decided_on, not in a later year than the payout verifikat. decided_on when omitted, or the payout\'s day when decided_on is omitted too.'),
       recipients: z
         .array(LedgerRecipientIn)
         .min(1)
@@ -557,8 +559,8 @@ export const dividendsRecordFromLedger = defineOperation({
         recipients: ((preview.recipients as Array<{ name: string | null; amount: number }> | undefined) ?? []).map(
           (r) => `${r.name ?? '-'}: ${formatCurrency(r.amount)}`,
         ),
-        // A payout straight from eget kapital in a year the register already
-        // has dividends for may be the same money booked twice.
+        // A payout may pay a dividend already in the register, or, straight
+        // from eget kapital, be the same money as one of the year booked twice.
         ...(Array.isArray(preview.warnings) && preview.warnings.length > 0 ? { warnings: preview.warnings } : {}),
       }),
       extras: () => ({

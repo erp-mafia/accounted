@@ -6,8 +6,11 @@
 import { describe, expect, it } from 'vitest'
 import { createQueuedMockSupabase } from '@/tests/helpers'
 import {
+  accountsOpeningBalanceLeavesOut,
   assertNoOpeningBalance,
+  leftOutAccountsText,
   linkOpeningBalance,
+  markedOpeningBalanceLeavesOut,
   OpeningBalanceExistsError,
   OPENING_BALANCE_EXISTS_CODE,
 } from '../existing'
@@ -83,5 +86,23 @@ describe('linkOpeningBalance', () => {
     enqueue({ error: { message: 'immutable' } })
 
     expect(await linkOpeningBalance(supabase as never, 'company-1', 'fp-1', 'ib-1')).toEqual({ message: 'immutable' })
+  })
+})
+
+describe('the accounts an opening balance leaves out (#5524)', () => {
+  it('come back in account order, and a failed read throws so the caller refuses', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: [{ account_number: '2440' }, { account_number: '1510' }] })
+    expect(await accountsOpeningBalanceLeavesOut(supabase as never, 'company-1', '2026-01-01', ['1930'])).toEqual(['1510', '2440'])
+    enqueue({ error: { message: 'connection reset' } })
+    await expect(accountsOpeningBalanceLeavesOut(supabase as never, 'company-1', '2026-01-01', ['1930'])).rejects.toThrow('connection reset')
+    enqueue({ error: { message: 'connection reset' } })
+    await expect(markedOpeningBalanceLeavesOut(supabase as never, 'company-1', 'ib-1')).rejects.toThrow('connection reset')
+  })
+
+  it('are named, a long list cut short', () => {
+    const accounts = Array.from({ length: 12 }, (_, i) => String(1910 + i))
+    expect(leftOutAccountsText(accounts.slice(0, 2))).toBe('1910, 1911')
+    expect(leftOutAccountsText(accounts)).toBe(`${accounts.slice(0, 10).join(', ')} och 2 till`)
   })
 })

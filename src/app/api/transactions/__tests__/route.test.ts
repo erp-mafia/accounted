@@ -173,6 +173,12 @@ describe('GET /api/transactions', () => {
     expect(String(findCall('transactions', 'select')?.[0])).not.toContain('potential_invoice_id')
   })
 
+  it("answers the feed an open row came from, so the underlag pickers tell a provider's own feed from a bank row", async () => {
+    enqueue({ data: [], error: null })
+    await GET(createMockRequest('/api/transactions?unmatched=true'), createMockRouteParams({}))
+    expect(String(findCall('open_bank_rows', 'select')?.[0])).toContain('import_source')
+  })
+
   it('reads ignored rows off the table with the embed: unmatched=true&only_ignored=true is no open list', async () => {
     enqueue({ data: [], error: null })
 

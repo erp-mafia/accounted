@@ -1,3 +1,5 @@
+import { ISO_DATE_RE } from '@/lib/invariants/iso-date'
+
 /**
  * Date normalization for bank file imports.
  *
@@ -30,7 +32,7 @@ export function normalizeDate(raw: string | undefined | null, hint?: string): st
   let day: number
 
   // YYYY-MM-DD
-  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
+  if (ISO_DATE_RE.test(s)) {
     const [y, m, d] = s.split('-').map(Number)
     year = y; month = m; day = d
 

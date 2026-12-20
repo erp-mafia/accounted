@@ -35,6 +35,18 @@ The first stable release of the public REST API. Six phases of development cover
 - **Reads**: \`GET /accounts\`, \`GET /fiscal-periods\`.
 - All write surfaces honour strict-mode (commit fully or error with no side effects).
 
+### Vouchers: an opening balance names every account the year opens on (2026-12)
+
+- **Behaviour change: \`gnubok_create_voucher\` with \`is_opening_balance\` refuses a voucher that is not the whole opening balance** (2026-12-19), with \`OB_LEAVES_ACCOUNTS_OUT\`, when it is staged and again when it is approved. A fiscal year opens on the lines of its opening balance voucher alone, so an event on the first day marked as one put every account it did not name at zero. The refusal names those accounts. Book an event on the first day without \`is_opening_balance\`: the balances of the year before carry over by themselves. A whole opening balance from another system is set with \`gnubok_set_opening_balances_manual\` or \`POST /fiscal-periods/{id}/opening-balances/manual\`, as before.
+
+### SIE imports: the preview of an append shows the lines (2026-12)
+
+- **New: \`include=lines\` on the dry run of \`POST /imports/sie\`** (2026-12-19). With \`onExistingPeriod=append\`, \`?dry_run=true&include=lines\` answers every voucher in \`data.preview.append.vouchers\` with the \`lines\` it would be booked with: \`account_number\` after the account mapping, \`debit_amount\`, \`credit_amount\`, \`line_description\` and \`dimensions\` (\`"1"\` kostnadsställe, \`"6"\` projekt), so they can be reviewed before anything is booked. The lines take at most about 3 MB: a voucher whose lines do not fit has \`lines: null\` and \`append.lines_truncated\` is true. A dimension code the import refuses is now named in \`validation.warnings\`, with or without \`include\`. Otherwise the preview without \`include\` is unchanged. Additive; the API version date is unchanged.
+
+### Company lookup: a dormant company is not ceased (2026-12)
+
+- **Fix: \`is_ceased\` is true only for a company struck off at Bolagsverket** (2026-12-19). Since 2026-09-24 \`POST /companies/{companyId}/company-lookup\` and the MCP tool \`gnubok_lookup_company\` also answered true for a company that is still registered there but has no F-skatt, moms or employer registration, and the MCP tool warned that it was deregistered. Such a company keeps books, and now answers false. The shape is unchanged; the API version date is unchanged.
+
 ### Skattekonto payments: a saldo below zero (2026-12)
 
 - **Changed** (2026-12-17): \`POST /payment-orders\` with \`skattekonto.source\` \`next_charge\` (the default) pays in a skattekonto that has stood below zero for three banking days, on the earliest day the bank takes. It answered \`SKATTEKONTO_PAYMENT_NOTHING_DUE\` once Skatteverket had drawn the charge, or added the debt to a later one. A charge drawn within three banking days still takes the debt with it. On a dry run, \`due.kind\` says which: \`charge\` or \`negative_balance\`. A payment to Skatteverket made outside Accounted counts against that debt by its bank row, until Skatteverket books the deposit.

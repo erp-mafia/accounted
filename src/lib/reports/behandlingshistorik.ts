@@ -418,6 +418,9 @@ const JOURNAL_ENTRY_FIELDS: Record<string, string> = {
   voucher_number: 'Verifikationsnummer',
   fiscal_period_id: 'Räkenskapsår',
   status: 'Status',
+  // On a booked verifikat only the opening balance mark changes it, set
+  // ("Märk som IB") or taken off: what the year opens on moves with it.
+  source_type: 'Källa',
 }
 
 const ACCOUNT_FIELDS: Record<string, string> = {
@@ -762,6 +765,7 @@ function fmtValue(value: unknown, key?: string): string {
   if (typeof value === 'boolean') return value ? 'Ja' : 'Nej'
   if (typeof value === 'number') return String(value)
   if (typeof value === 'string') {
+    if (key === 'source_type') return sourceTypeLabel(value)
     const mapped = key ? (SETTINGS_VALUE_LABELS[key] ?? EMPLOYEE_VALUE_LABELS[key])?.[value] : undefined
     return truncate(mapped ?? value)
   }
@@ -926,6 +930,8 @@ interface NormaliseContext {
    * period (fetchLinkedEntries). Absent when nothing was looked up.
    */
   linkedEntryById?: Map<string, LinkedEntryRow>
+  /** Who set or took off an opening balance mark (fetchMarkedBy). */
+  markedBy?: Map<string, RawActor>
   /** The two rows of each period decision, read as one event (pairPeriodDecisionRows). */
   periodDecisionTwins?: PeriodDecisionTwins
 }
@@ -1394,6 +1400,7 @@ function journalEntryAuditEvent(
         event: 'Verifikation ändrad',
         object,
         details: lines,
+        actor: keys.includes('source_type') ? ctx.markedBy?.get(markKey(row)) : undefined,
       })
     }
     default:
@@ -3818,6 +3825,38 @@ async function fetchLinkedEntries(
   return out
 }
 
+const markKey = (row: Pick<AuditLogEntry, 'record_id' | 'created_at'>) => `${row.record_id} ${toMs(row.created_at)}`
+
+/**
+ * Who set or took off the opening balance mark of the verifikat in `rows`.
+ * The function that does it logs its caller in a row of its own, in the same
+ * transaction as the trigger's. The trigger's named whoever made the
+ * verifikat until 20261029110000. Reads nothing when no mark moved.
+ */
+async function fetchMarkedBy(supabase: SupabaseClient, companyId: string, rows: AuditLogEntry[]): Promise<Map<string, RawActor>> {
+  const markedBy = new Map<string, RawActor>()
+  const ids = rows.flatMap((row) =>
+    row.table_name === 'journal_entries' && row.action === 'UPDATE' && row.record_id && !same(row.old_state?.source_type, row.new_state?.source_type)
+      ? [row.record_id]
+      : [],
+  )
+  for (const part of chunk([...new Set(ids)], LINKED_ENTRY_CHUNK)) {
+    const { data, error } = await supabase
+      .from('audit_log')
+      .select('record_id, created_at, actor_id, actor_type, actor_label')
+      .eq('company_id', companyId)
+      // Named for its index: without it the company's whole log is read.
+      .eq('table_name', 'journal_entries')
+      .in('record_id', part)
+      .like('description', 'Re-tagged source_type %')
+    if (error) throw dbError(error, null)
+    for (const row of (data ?? []) as AuditLogEntry[]) {
+      markedBy.set(markKey(row), { ...baseAuditActor(row), user_id: row.actor_id })
+    }
+  }
+  return markedBy
+}
+
 async function fetchMigrationResets(supabase: SupabaseClient, companyId: string): Promise<MigrationResetRow[]> {
   // Two equality queries instead of one `.or()`: the reset row is relevant to
   // both the archived source company and its replacement, and the schema guard
@@ -4233,7 +4272,8 @@ export async function generateBehandlingshistorik(
   const linkedIds = linkedEntryIds(auditRows)
   const linkedEntryById = linkedIds.length > 0 ? await fetchLinkedEntries(supabase, companyId, linkedIds) : undefined
   const periodDecisionTwins = pairPeriodDecisionRows(auditRows)
-  const ctx: NormaliseContext = { rattelseMetadataAt, entryById, linkedEntryById, periodDecisionTwins }
+  const markedBy = await fetchMarkedBy(supabase, companyId, auditRows)
+  const ctx: NormaliseContext = { rattelseMetadataAt, entryById, linkedEntryById, markedBy, periodDecisionTwins }
   for (const row of auditRows) {
     const ev = auditRowToEvent(row, ctx)
     if (ev) raw.push(ev)

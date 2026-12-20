@@ -71,6 +71,7 @@ export async function fetchCompanyLookup(
       if (!data || typeof data !== 'object') return { status: 'error' }
       return { status: 'found', result: data }
     } catch {
+      // A body that is not JSON is a failed lookup; the caller shows the error state.
       return { status: 'error' }
     }
   }
@@ -119,6 +120,7 @@ export async function fetchCompanySearch(
       )
       return hits.length > 0 ? { status: 'found', hits } : { status: 'not_found' }
     } catch {
+      // A body that is not JSON is a failed search; the caller shows the error state.
       return { status: 'error' }
     }
   }
@@ -169,6 +171,7 @@ export async function fetchCompanySuggestions(
       const truncated = data.truncated === true
       return suggestions.length > 0 ? { status: 'found', suggestions, truncated } : { status: 'empty', truncated }
     } catch {
+      // A body that is not JSON is a failed suggest; the caller shows the error state.
       return { status: 'error' }
     }
   }

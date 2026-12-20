@@ -30,7 +30,7 @@ describe('the Inkorg says a stored error plainly', () => {
     const sentence = shown(stored, 'sv')
     expect(sentence).toContain('.xlsx')
     // The Inkorg refuses it; Arkiv and verifikat attachments take office files.
-    expect(sentence).toContain('Inkommande tar inte emot')
+    expect(sentence).toContain('Inkorgen tar inte emot')
     expect(sentence).toContain('spara den som PDF, JPG eller PNG')
     expect(sentence).not.toContain('application/')
     expect(shown(stored, 'en')).toContain('.xlsx')

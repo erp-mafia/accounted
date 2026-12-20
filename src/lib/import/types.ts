@@ -61,7 +61,9 @@ export interface FiscalYearInfo {
 export interface SIEAccount {
   number: string
   name: string
-  sruCode?: string                 // #SRU mapping
+  sruCode?: string                 // #SRU mapping (the last one in the file)
+  /** Every #SRU code the file gives the account, in file order: the format allows more than one. */
+  sruCodes?: string[]
   accountType?: string             // #KTYP
 }
 

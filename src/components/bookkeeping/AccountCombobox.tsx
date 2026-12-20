@@ -16,6 +16,7 @@ import {
 import { AnchoredDropdownPanel } from '@/components/bookkeeping/AnchoredDropdownPanel'
 import { useAnchoredDropdown } from '@/components/bookkeeping/use-anchored-dropdown'
 import type { BASAccount } from '@/types'
+import { ACCOUNT_NUMBER_RE } from '@/lib/invariants/account-number'
 
 interface AccountComboboxProps {
   value: string
@@ -168,7 +169,7 @@ export default function AccountCombobox({ value, accounts, onChange, onCommit, o
         selectAccount(flatList[index].account_number)
         return
       }
-      if (/^\d{4}$/.test(search)) {
+      if (ACCOUNT_NUMBER_RE.test(search)) {
         // Committed number, no new interaction: advance without re-selecting.
         setIsOpen(false)
         onCommit?.(search)
@@ -195,7 +196,7 @@ export default function AccountCombobox({ value, accounts, onChange, onCommit, o
   }, [filteredAccounts, resetHighlight])
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (!isOpen && e.key === 'Enter' && /^\d{4}$/.test(search)) {
+    if (!isOpen && e.key === 'Enter' && ACCOUNT_NUMBER_RE.test(search)) {
       // Dropdown closed but a full account number sits in the field: treat
       // Enter as a re-commit so focus advances to the amount field.
       e.preventDefault()
@@ -213,7 +214,7 @@ export default function AccountCombobox({ value, accounts, onChange, onCommit, o
     // accepted optimistically: the submit-time ActivateAccountsDialog lets
     // the user activate missing accounts without leaving the form. A complete
     // 4-digit number is treated as a commit so focus can advance to the amount.
-    if (/^\d{4}$/.test(newValue)) {
+    if (ACCOUNT_NUMBER_RE.test(newValue)) {
       onChange(newValue)
       // Only treat as a commit when the value newly becomes this account, so
       // editing an already-committed number doesn't keep stealing focus. On
@@ -256,7 +257,7 @@ export default function AccountCombobox({ value, accounts, onChange, onCommit, o
     if (blurFallback.current) clearTimeout(blurFallback.current)
     blurFallback.current = setTimeout(() => {
       blurFallback.current = null
-      const isFourDigit = /^\d{4}$/.test(search)
+      const isFourDigit = ACCOUNT_NUMBER_RE.test(search)
       if (!isFourDigit && !accounts.some(a => a.account_number === search)) {
         setSearch(value)
       }
@@ -309,7 +310,7 @@ export default function AccountCombobox({ value, accounts, onChange, onCommit, o
       <p className="text-sm text-muted-foreground">
         Hittade inget konto som matchar.
       </p>
-      {/^\d{4}$/.test(search.trim()) ? (
+      {ACCOUNT_NUMBER_RE.test(search.trim()) ? (
         <p className="text-xs text-muted-foreground mt-1">
           Om det är ett giltigt BAS-konto aktiveras det när du bokför.
         </p>

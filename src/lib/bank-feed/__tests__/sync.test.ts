@@ -272,6 +272,17 @@ describe('syncOpenPaymentsAccount', () => {
     expect(result).toMatchObject({ truncated: true, historyNarrowed: true, effectiveFromDate: '2026-09-15' })
   })
 
+  it('reads the balance when a person asked, however fresh the stored one is (crm#2774)', async () => {
+    const connect = fakeConnect()
+    const acc = { ...account(), balance: 5, balance_updated_at: new Date().toISOString() }
+    await syncOpenPaymentsAccount({} as never, {
+      companyId: 'co-1', userId: 'user-1', connectionId: 'conn-1', account: acc, fromDate: '2026-09-01', toDate: '2026-10-12', bankRoute: ROUTE,
+      party: { ...PARTY, psuIpAddress: '203.0.113.7' }, connect,
+    })
+    expect(connect.balances).toHaveBeenCalledTimes(1)
+    expect(acc.balance).toBe(1000)
+  })
+
   it('fails the sync when rows were rejected, keeping the cursor for a retry', async () => {
     mocks.ingest.mockResolvedValueOnce({ imported: 0, duplicates: 0, errors: 1, first_error: { code: 'PT409', message: 'route changed' }, transaction_ids: [] })
     await expect(syncOpenPaymentsAccount({} as never, { companyId: 'co-1', userId: 'user-1', connectionId: 'conn-1', account: account(), fromDate: '2026-09-01', toDate: '2026-10-12', bankRoute: ROUTE, party: PARTY, connect: fakeConnect() }))

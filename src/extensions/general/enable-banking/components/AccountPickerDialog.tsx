@@ -53,6 +53,7 @@ import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-messag
 import { isCardLedgerAccount } from '@/lib/cash-accounts/card-ledger'
 import { classifyInitialSyncError } from '@/lib/bank-sync/initial-sync-error'
 import { whereMigrationImportInPlace } from '@/lib/bookkeeping/sie-import-in-place'
+import { ISO_DATE_RE } from '@/lib/invariants/iso-date'
 
 interface AccountPickerDialogProps {
   open: boolean
@@ -665,7 +666,7 @@ export function AccountPickerDialog({
     }
     // custom
     const date = customSubMode === 'previous-fiscal-year' ? previousFiscalYearStart : customDate
-    if (date && /^\d{4}-\d{2}-\d{2}$/.test(date)) {
+    if (date && ISO_DATE_RE.test(date)) {
       return { body: { initial_lookback_from_date: date }, fromDate: date, days: daysBetween(date) }
     }
     return { body: null as Record<string, string | number> | null, fromDate: null as string | null, days: 0 }

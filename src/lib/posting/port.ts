@@ -18,6 +18,7 @@ import {
   type SqlBusinessEventLink,
 } from './store'
 import type { BusinessEventDraft, CorrectJournalEntryResult, PostingAdapter, PostingPort } from './types'
+import { ISO_DATE_RE } from '@/lib/invariants/iso-date'
 
 /**
  * The posting port (Phase 2 of the building-blocks plan, step 1).
@@ -77,7 +78,6 @@ const log = createLogger('posting.port')
 /** How many events recordEventsForSql writes at once (a bulk booking has up to 200). */
 const SQL_EVENT_WRITE_WAVE = 10
 
-const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const CURRENCY = /^[A-Z]{3}$/
 const JURISDICTION = /^[A-Z]{2}$/
@@ -304,7 +304,7 @@ export function buildRow(
   if (category !== null && !isBusinessEventCategory(category)) {
     throw new BusinessEventInvalidError(`unknown category ${JSON.stringify(category)}`)
   }
-  if (!ISO_DATE.test(event.occurredOn)) throw new BusinessEventInvalidError(`occurredOn ${JSON.stringify(event.occurredOn)}`)
+  if (!ISO_DATE_RE.test(event.occurredOn)) throw new BusinessEventInvalidError(`occurredOn ${JSON.stringify(event.occurredOn)}`)
   const id = event.id ?? newId()
   if (!UUID.test(id)) throw new BusinessEventInvalidError('id is not a UUID')
   const subject = event.subject ?? null

@@ -1,16 +1,21 @@
 'use client'
 
+import { Fragment, useRef, type ReactNode } from 'react'
 import Link from 'next/link'
 import { useLocale, useTranslations } from 'next-intl'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { CountTile } from '@/components/ui/count-tile'
 import { QUIET_LINK_CLASS } from '@/components/ui/dry-table'
 import { LIST_BLEED_CLASS } from '@/components/ui/dry-table-classes'
+import { PageHeader } from '@/components/ui/page-header'
+import { RowSelectCheckbox } from '@/components/ui/dry-table'
+import { ContextPicker } from '@/components/common/ContextPicker'
+import { useDoorName, type MailProvider } from '@/components/inkorg/door-icon'
 import {
+  ArrowTopRightOnSquareIcon,
   BanknotesIcon,
   BookOpenIcon,
-  ChevronRightIcon,
+  ChevronDownIcon,
   ClipboardDocumentCheckIcon,
   ClockIcon,
   DocumentMagnifyingGlassIcon,
@@ -20,15 +25,18 @@ import {
   type Icon as AppIcon,
 } from '@/components/icons'
 import { BrandMark, GlyphMark } from '@/components/parties/BrandMark'
-import { ROW_CLASS, RowChevron, RowTitle } from '@/components/inkorg/row-parts'
+import { RowChevron } from '@/components/inkorg/row-parts'
 import { toBookAmountLabel, toBookIsMoneyIn } from '@/lib/bookkeeping/to-book'
 import { shortDate } from '@/lib/inkorg/dates'
 import { OVERDUE_CHIP } from '@/lib/status-display'
-import type { NextStepList, NextStepPlace, NextStepRow } from '@/lib/worklist/next-step-list'
-import { groupCount } from '@/lib/worklist/decision-inbox'
+import type { NextStepList, NextStepPlace, NextStepRow, RowFold } from '@/lib/worklist/next-step-list'
+import { nextPlace, openableKeys, placeCounts, placeRows, removableItemId } from '@/lib/worklist/decision-inbox'
+import type { BulkSelection } from '@/lib/hooks/use-bulk-selection'
+import type { IntakeSourceId } from '@/lib/intake/sources'
 import { cn, formatCurrency, formatDate } from '@/lib/utils'
 import { useMatchWhat } from './match-words'
-import { rowFace, type RowAsk, type RowFaceSources } from './row-face'
+import { rowFace, sharedAsk, type RowAsk, type RowFaceSources } from './row-face'
+import { SkatteverketMark } from './SkatteverketMark'
 
 /** Each group's verb has its icon: beside the heading, and in the mark of a row that names nobody. */
 const GROUP_ICON: Record<NextStepPlace, AppIcon> = {
@@ -42,16 +50,25 @@ const GROUP_ICON: Record<NextStepPlace, AppIcon> = {
   pa_vag: ClockIcon,
 }
 
-/** Skatteverket's own mark (public/logos), as the skattekonto and Bankrader show it. */
-const SKATTEVERKET_LOGO = '/logos/skatteverket_color.svg'
-
 /**
- * A group's heading carries the list's hierarchy: the verb in the strong ink
- * at the view heading's size, its icon and its count, with the air above it
- * and none between it and its rows.
+ * A row is one line, as Hanterat's are: its date, the counterpart's mark (the
+ * verb's icon where the row names nobody), its name with what it asks when
+ * that differs from what the group asks, the red Förfallen where it is late,
+ * its amount. The press shows on the press (:active).
  */
-const GROUP_CLASS = 'pt-8 first:pt-2'
-const HEADING_CLASS = 'flex min-h-8 items-center gap-2 px-2 pb-2 text-[15px] font-medium leading-[22px]'
+/** The source picker's first choice: every row, whatever way it came in. */
+const ALL_SOURCES = '__all__'
+
+/** No fold unfolded. */
+const NONE_UNFOLDED: ReadonlySet<string> = new Set()
+
+const ROW_LINE_CLASS = cn(
+  'flex min-h-11 min-w-0 flex-1 items-center gap-3 px-2 py-2 text-left text-[13px]',
+  'active:bg-secondary/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
+)
+
+/** The row's frame: the hairline under it and the hover over all of it, the selection box's column included. */
+const ROW_FRAME_CLASS = 'group flex items-center border-b-hairline transition-colors duration-150 hover:bg-secondary/35'
 
 /** The id a row's element carries, so the keys can bring it into view. */
 export function rowElementId(key: string): string {
@@ -108,31 +125,51 @@ function useAskText(): (ask: RowAsk) => string {
         return tInkorg('row_reading')
       case 'expected':
         return t('ask_expected')
+      case 'fold_feed':
+        return ask.since
+          ? t('fold_feed_since', { count: ask.count, date: shortDate(ask.since, locale) })
+          : t('fold_feed', { count: ask.count })
+      case 'fold_portal':
+        return t('fold_portal', { count: ask.count })
     }
   }
 }
 
 /**
- * The decision inbox's list: one row per affär under the verb of its next
- * step, most urgent group first, with På väg folded at the foot. A row is
- * Inkommande's row: the counterpart's mark (the verb's icon where the row
- * names nobody), its name over what the opened row asks or its main button
- * does (rowFace), the red Förfallen where it is late, and its amount over its
- * date. A row is a button (the keys move the focus between them, Enter opens
- * one); pressing it opens the row (`onOpen`). Nothing is decided here.
+ * The decision inbox's list, one place at a time: the shown group is the page
+ * (its name and count head it, its question and lead line under them, the one
+ * press that starts on the first beside the way-in picker), the menu's rows
+ * under Inkorg switch between the groups (DashboardNav, inbox-places.ts), and
+ * a phone, which has no menu beside the page, switches with a picker. A row
+ * is a button (the keys move the focus between them, Enter opens one);
+ * pressing it opens the row (`onOpen`). Under the list, the next group that
+ * waits. Nothing is decided here.
  */
 export function DecisionList({
   list,
+  shown,
+  onShow,
   faceSources,
   onOpen,
   proposalCount,
   proposalsRead,
   exactCount,
   onPressExact,
-  onTheWayOpen,
-  onToggleOnTheWay,
+  sources,
+  source,
+  onSource,
+  mailProvider = null,
+  selection,
+  selectable,
+  help,
+  notices,
+  unfolded = NONE_UNFOLDED,
+  onToggleFold,
 }: {
   list: NextStepList
+  /** The place whose rows are listed (shownPlace). */
+  shown: NextStepPlace
+  onShow: (place: NextStepPlace) => void
   /** What the rows' faces read: the items, questions and proposals as read. */
   faceSources: RowFaceSources
   onOpen: (key: string) => void
@@ -143,64 +180,114 @@ export function DecisionList({
   /** The exact matches under Koppla the press confirms; 0 hides the press (and for a viewer). */
   exactCount: number
   onPressExact: () => void
-  onTheWayOpen: boolean
-  onToggleOnTheWay: () => void
+  /** The ways in the rows came through, with their rows: the picker is left out when there are none. */
+  sources: ReadonlyArray<{ source: IntakeSourceId; rows: number }>
+  /** The way in listed; null lists every row. */
+  source: IntakeSourceId | null
+  onSource: (source: IntakeSourceId | null) => void
+  /** A connected mailbox's provider, so it wears its name. */
+  mailProvider?: MailProvider
+  /** The shown rows' bulk selection, by inbox item; left out, no row can be picked (a viewer). */
+  selection?: BulkSelection
+  /** The inbox items that may be picked for removing several at once. */
+  selectable?: ReadonlySet<string>
+  /** The page's help, beside its heading. */
+  help?: ReactNode
+  /** The page's news, under its heading and over the list. */
+  notices?: ReactNode
+  /** The folds shown unfolded, by key. */
+  unfolded?: ReadonlySet<string>
+  /** Unfold or fold one. */
+  onToggleFold?: (key: string) => void
 }) {
   const t = useTranslations('decision_inbox')
   const tGroups = useTranslations('att_gora_list')
   const tList = useTranslations('to_book_list')
+  const tInkorg = useTranslations('inkorg')
   const groupLabel = useGroupLabel()
   const askText = useAskText()
+  const doorName = useDoorName(mailProvider)
+  // Whether shift was held on the box's press: it extends the selection over a range.
+  const shiftHeld = useRef(false)
 
-  const renderRow = (row: NextStepRow, quiet = false) => {
+  const quiet = shown === 'pa_vag'
+  const faces = placeRows(list, shown).map((row) => {
     const face = rowFace(row, faceSources)
+    return { row, face, ask: face.ask ? askText(face.ask) : null }
+  })
+  const shared = sharedAsk(faces.map((entry) => entry.ask))
+  // The selection box's column: shown while any row of the tab can be picked.
+  const selectColumn = Boolean(selection) && faces.some(({ row }) => {
+    const id = removableItemId(row)
+    return id !== null && (selectable?.has(id) ?? false)
+  })
+  // The first row that opens: a fold's first row when the list starts with folds.
+  const first = openableKeys(faces.map((entry) => entry.row), new Set(faces.map((entry) => entry.row.key)))[0] ?? null
+
+  const renderRow = ({ row, face, ask }: (typeof faces)[number], inFold = false) => {
+    if (row.subject.kind === 'fold') return renderFold({ row, face, ask }, row.subject.fold)
     const title = face.title ?? (row.subject.kind === 'task' ? tGroups('hantera_row_unnamed') : tList('unnamed'))
     const Verb = GROUP_ICON[row.place]
-    const overdue = row.overdue ? (
-      <Badge variant={OVERDUE_CHIP} className="shrink-0">
-        {t('overdue')}
-      </Badge>
-    ) : null
-    const date = row.date ? (
-      <span className={cn('date-figures whitespace-nowrap text-xs', row.overdue ? 'text-destructive' : 'text-muted-foreground')}>{formatDate(row.date)}</span>
-    ) : null
+    const itemId = removableItemId(row)
+    const pickable = selection && itemId !== null && selectable?.has(itemId) ? itemId : null
+    const picked = pickable !== null && (selection?.selectedIds.has(pickable) ?? false)
     return (
-      <li key={row.key}>
-        <button
-          type="button"
-          id={rowElementId(row.key)}
-          data-inbox-row={row.key}
-          onClick={() => onOpen(row.key)}
-          className={cn(ROW_CLASS, 'grid-cols-[28px_minmax(0,1fr)_auto] sm:grid-cols-[28px_minmax(0,1fr)_auto_7.5rem_1rem]')}
-        >
+      <li key={row.key} className={cn(ROW_FRAME_CLASS, picked && 'bg-secondary/35', inFold && 'pl-6')}>
+        {/* The lists' selection checkbox, in a column of its own beside the row's button and never
+            inside it, so a press on the box never opens the row. Every row of a tab that has one
+            keeps the column, so the dates stay in line. */}
+        {selectColumn && (
+          // From a tablet up: a touch screen has no hover to show the box, so no room is kept for it.
+          <span className="hidden w-6 shrink-0 items-center justify-end md:flex">
+            {pickable && selection && (
+              <RowSelectCheckbox
+                checked={picked}
+                revealed={selection.selectedIds.size > 0}
+                onClick={(event) => {
+                  shiftHeld.current = event.shiftKey
+                }}
+                onCheckedChange={() => selection.toggle(pickable, shiftHeld.current)}
+                aria-label={tInkorg('bulk_select_row', { name: title })}
+              />
+            )}
+          </span>
+        )}
+        <button type="button" id={rowElementId(row.key)} data-inbox-row={row.key} onClick={() => onOpen(row.key)} className={ROW_LINE_CLASS}>
+          <span
+            className={cn(
+              'date-figures hidden w-[5.5rem] shrink-0 whitespace-nowrap text-xs sm:block',
+              row.overdue ? 'text-destructive' : 'text-muted-foreground',
+            )}
+          >
+            {row.date ? formatDate(row.date) : null}
+          </span>
           {face.counterpart?.skatteverket ? (
-            // Skatteverket's whole mark, letters and all, as the skattekonto shows it: a crop to the chip would cut them.
-            <span aria-hidden="true" className="inline-flex h-7 w-7 flex-none items-center justify-center overflow-hidden rounded-full border border-border bg-white">
-              {/* eslint-disable-next-line @next/next/no-img-element -- a small SVG shipped in public/logos; nothing for the optimiser to do */}
-              <img src={SKATTEVERKET_LOGO} alt="" width={20} height={20} className="h-5 w-5 object-contain" />
-            </span>
+            <SkatteverketMark size={22} />
           ) : face.counterpart ? (
-            <BrandMark name={face.counterpart.name} variant="mark" size={28} logoUrl={face.counterpart.logoUrl} className={quiet ? 'opacity-60' : undefined} />
+            <BrandMark name={face.counterpart.name} variant="mark" size={22} logoUrl={face.counterpart.logoUrl} className={quiet ? 'opacity-60' : undefined} />
           ) : (
-            <GlyphMark size={28}>
-              <Verb aria-hidden="true" className="h-3.5 w-3.5 text-muted-foreground" />
+            <GlyphMark size={22}>
+              <Verb aria-hidden="true" className="h-3 w-3 text-muted-foreground" />
             </GlyphMark>
           )}
-          <RowTitle name={title} meta={face.ask ? askText(face.ask) : undefined} muted={quiet} />
-          {/* The one exception a row shows: late with money left. On a phone it rides under the amount. */}
-          <span className="hidden justify-end sm:flex">{overdue}</span>
-          <span className="flex flex-col items-end gap-0.5">
-            <span
-              data-ph-mask=""
-              className={cn(
-                'whitespace-nowrap font-medium tabular-nums',
-                quiet ? 'text-muted-foreground' : toBookIsMoneyIn(face.figure) ? 'text-success' : 'text-strong',
-              )}
-            >
-              {toBookAmountLabel(face.figure)}
-            </span>
-            <span className="hidden sm:inline">{date}</span>
-            <span className="sm:hidden">{overdue ?? date}</span>
+          <span data-ph-mask="" className={cn('min-w-0 flex-1 truncate', quiet ? 'text-muted-foreground' : 'text-strong')}>
+            {title}
+            {ask && ask !== shared && <span className="hidden text-muted-foreground sm:inline">{` · ${ask}`}</span>}
+          </span>
+          {/* The one exception a row shows: late with money left. */}
+          {row.overdue && (
+            <Badge variant={OVERDUE_CHIP} className="shrink-0">
+              {t('overdue')}
+            </Badge>
+          )}
+          <span
+            data-ph-mask=""
+            className={cn(
+              'shrink-0 whitespace-nowrap font-medium tabular-nums',
+              quiet ? 'text-muted-foreground' : toBookIsMoneyIn(face.figure) ? 'text-success' : 'text-strong',
+            )}
+          >
+            {toBookAmountLabel(face.figure)}
           </span>
           <RowChevron />
         </button>
@@ -208,59 +295,149 @@ export function DecisionList({
     )
   }
 
-  const heading = (place: NextStepPlace, count: number) => {
-    const Verb = GROUP_ICON[place]
+  /**
+   * A fold: one row for the rows that are dealt with together (RowFold). Its
+   * press unfolds it, and its rows open as they do on their own; beside it
+   * the one way through them all: a feed's rows are booked together on
+   * Transaktioner (its account's rows, where several are booked as one
+   * samlingsverifikat), a portal's invoices are fetched on the portal.
+   */
+  const renderFold = ({ row, face, ask }: (typeof faces)[number], fold: RowFold) => {
+    const open = unfolded.has(row.key)
+    const title = face.title ?? tList('unnamed')
+    const action =
+      fold.kind === 'feed'
+        ? fold.cashAccountId
+          ? { href: `/transactions?source=acct:${fold.cashAccountId}`, label: t('fold_feed_action'), external: false }
+          : null
+        : { href: fold.url, label: t('fold_portal_action'), external: true }
+    const members = open ? fold.members.map((member: NextStepRow) => {
+      const memberFace = rowFace(member, faceSources)
+      return { row: member, face: memberFace, ask: memberFace.ask ? askText(memberFace.ask) : null }
+    }) : []
     return (
-      <>
-        <Verb aria-hidden="true" className="h-4 w-4 shrink-0 text-muted-foreground" />
-        <span>{groupLabel(place)}</span>
-        <CountTile value={count} />
-      </>
+      <Fragment key={row.key}>
+        <li className={ROW_FRAME_CLASS}>
+          {selectColumn && <span className="hidden w-6 shrink-0 md:flex" />}
+          <button
+            type="button"
+            id={rowElementId(row.key)}
+            aria-expanded={open}
+            onClick={() => onToggleFold?.(row.key)}
+            className={ROW_LINE_CLASS}
+          >
+            <span className="date-figures hidden w-[5.5rem] shrink-0 whitespace-nowrap text-xs text-muted-foreground sm:block">
+              {row.date ? formatDate(row.date) : null}
+            </span>
+            <BrandMark name={face.counterpart?.name ?? title} variant="mark" size={22} logoUrl={face.counterpart?.logoUrl ?? null} />
+            <span data-ph-mask="" className="min-w-0 flex-1 truncate text-strong">
+              {title}
+              {ask && <span className="text-muted-foreground">{` · ${ask}`}</span>}
+            </span>
+            <ChevronDownIcon aria-hidden="true" className={cn('h-4 w-4 shrink-0 text-muted-foreground transition-transform duration-150', open && 'rotate-180')} />
+          </button>
+          {action &&
+            (action.external ? (
+              <a href={action.href} target="_blank" rel="noopener noreferrer" className={cn(QUIET_LINK_CLASS, 'inline-flex shrink-0 items-center gap-1 px-2 text-[13px]')}>
+                {action.label}
+                <ArrowTopRightOnSquareIcon aria-hidden="true" className="h-3.5 w-3.5" />
+              </a>
+            ) : (
+              <Link href={action.href} className={cn(QUIET_LINK_CLASS, 'shrink-0 px-2 text-[13px]')}>
+                {action.label}
+              </Link>
+            ))}
+        </li>
+        {members.map((entry) => renderRow(entry, true))}
+      </Fragment>
     )
   }
 
+  const pressExact = shown === 'koppla' && exactCount > 0
+  const counts = placeCounts(list, proposalCount)
+  const countOf = (place: NextStepPlace) => counts.find((entry) => entry.place === place)?.count ?? 0
+  const next = nextPlace(list, shown)
+  const placePicker = (className?: string) => (
+    <ContextPicker
+      className={className}
+      ariaLabel={tGroups('places_label')}
+      value={shown}
+      onChange={(id) => {
+        const place = counts.find((entry) => entry.place === id)?.place
+        if (place) onShow(place)
+      }}
+      // The heading names the group already: the picker names what it does.
+      triggerLabel={tGroups('places_label')}
+      items={counts.map((entry) => ({ id: entry.place, label: groupLabel(entry.place), annotation: String(entry.count) }))}
+    />
+  )
   return (
-    <div className={cn(LIST_BLEED_CLASS, 'min-w-0')}>
-      {list.groups.map(({ group, rows }) => (
-        <section key={group} aria-labelledby={`inkorg-grupp-${group}`} className={cn(GROUP_CLASS, 'stagger-enter')}>
-          <h2 id={`inkorg-grupp-${group}`} className={cn(HEADING_CLASS, 'text-strong')}>
-            {heading(group, groupCount(group, rows.length, proposalCount))}
-            {group === 'koppla' && exactCount > 0 && (
-              <Button variant="outline" className="ml-auto" onClick={onPressExact}>
+    <>
+      {/* The group is the page: its name and count head it, as a mailbox's folder heads its list; the
+          menu's rows under Inkorg switch between the groups (a phone, without the menu, has the picker). */}
+      <PageHeader
+        title={
+          <>
+            {groupLabel(shown)}{' '}
+            <span data-ph-mask="" className="font-normal tabular-nums text-muted-foreground">
+              {countOf(shown)}
+            </span>
+          </>
+        }
+        help={help}
+        action={
+          <>
+            {/* Inkommande's door views, a filter over every group: the rows that came in one way. */}
+            {sources.length > 0 && (
+              <ContextPicker
+                ariaLabel={tInkorg('rail_mailboxes')}
+                value={source ?? ALL_SOURCES}
+                onChange={(id) => onSource(sources.find((entry) => entry.source === id)?.source ?? null)}
+                triggerLabel={source ? doorName(source) : tGroups('all_sources')}
+                items={[
+                  { id: ALL_SOURCES, label: tGroups('all_sources') },
+                  ...sources.map((entry) => ({ id: entry.source, label: doorName(entry.source), annotation: String(entry.rows) })),
+                ]}
+              />
+            )}
+            {pressExact && (
+              <Button size="toolbar" onClick={onPressExact}>
                 {tGroups('exact_press', { count: exactCount })}
               </Button>
             )}
-          </h2>
-          <ul className="border-t-hairline">{rows.map((row) => renderRow(row))}</ul>
-          {group === 'godkann' && proposalCount > proposalsRead && (
-            <p className="px-2 py-3">
-              <Link href="/pending" className={QUIET_LINK_CLASS}>
-                {tGroups('proposals_more', { count: proposalCount - proposalsRead })}
-              </Link>
-            </p>
-          )}
-        </section>
-      ))}
-      {list.onTheWay.length > 0 && (
-        <section aria-labelledby="inkorg-grupp-pa_vag" className={GROUP_CLASS}>
-          <h2 id="inkorg-grupp-pa_vag" className={cn(HEADING_CLASS, 'text-muted-foreground')}>
-            {/* Folded, and in the muted ink: nothing here waits for the person. */}
-            <button
-              type="button"
-              aria-expanded={onTheWayOpen}
-              onClick={onToggleOnTheWay}
-              className="-mx-1 flex items-center gap-2 rounded-md px-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/70"
-            >
-              <ChevronRightIcon
-                aria-hidden="true"
-                className={cn('h-3.5 w-3.5 shrink-0 transition-transform duration-150', onTheWayOpen && 'rotate-90')}
-              />
-              {heading('pa_vag', list.onTheWay.length)}
+            {!quiet && first && (
+              <Button size="toolbar" variant={pressExact ? 'outline' : 'default'} onClick={() => onOpen(first)}>
+                {tGroups('start_first')}
+              </Button>
+            )}
+          </>
+        }
+      />
+      {notices}
+      <div className={cn(LIST_BLEED_CLASS, 'min-w-0')}>
+        {placePicker('mx-2 mb-3 md:hidden')}
+        <p className="px-2 pb-3 text-[13px] text-muted-foreground">
+          {shared && <span className="font-medium text-strong">{`${shared} `}</span>}
+          {tGroups(`lead_${shown}`)}
+        </p>
+        <ul className="stagger-enter border-t-hairline">{faces.map((entry) => renderRow(entry))}</ul>
+        {shown === 'godkann' && proposalCount > proposalsRead && (
+          <p className="px-2 py-3">
+            <Link href="/pending" className={QUIET_LINK_CLASS}>
+              {tGroups('proposals_more', { count: proposalCount - proposalsRead })}
+            </Link>
+          </p>
+        )}
+        {/* The way on once a group is done: the next one that waits, one press away. */}
+        {next && (
+          <p className="px-2 pt-4 text-[13px] text-muted-foreground">
+            {tGroups('next_lead')}{' '}
+            <button type="button" onClick={() => onShow(next)} className={QUIET_LINK_CLASS}>
+              {`${groupLabel(next)} ${countOf(next)}`}
             </button>
-          </h2>
-          {onTheWayOpen && <ul className="border-t-hairline">{list.onTheWay.map((row) => renderRow(row, true))}</ul>}
-        </section>
-      )}
-    </div>
+          </p>
+        )}
+      </div>
+    </>
   )
 }

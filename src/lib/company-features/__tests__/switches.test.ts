@@ -23,6 +23,7 @@ import { isBookingPrecedentEnabled } from '@/lib/env/booking-precedent-switch'
 import { isBookingScreenEnabled } from '@/lib/env/booking-screen-switch'
 import { commitmentsEnabledFor, commitmentsRollout } from '@/lib/env/commitments-switch'
 import { isCompanyQuestionsEnabled } from '@/lib/env/company-questions-switch'
+import { isHemNextStepEnabled } from '@/lib/env/hem-next-step-switch'
 import { isInboxSupplierInvoiceProposalsEnabled } from '@/lib/env/inbox-supplier-invoice-proposals-switch'
 import { isInflowSorterEnabled } from '@/lib/env/inflow-sorter-switch'
 import { lossCarryforwardEnabledFor } from '@/lib/env/loss-carryforward-switch'
@@ -57,7 +58,7 @@ beforeEach(() => {
   for (const name of [
     'BOLAGET_COMPANY_IDS', 'BOLAGET_REGISTERS_COMPANY_IDS', 'COMPANY_QUESTIONS_COMPANY_IDS', 'ARKIV_COMPANY_IDS',
     'ARKIV_BRAIN_COMPANY_IDS', 'AGENTS_PAGE_COMPANY_IDS', 'AGENT_PICTURE_COMPANY_IDS', 'ASSISTANT_CHAT_COMPANY_IDS',
-    'SUPPORT_ASSISTANT_COMPANY_IDS', 'INKORG_V2_COMPANY_IDS', 'BOOKING_SCREEN_COMPANY_IDS', 'ATT_GORA_LIST_COMPANY_IDS', 'BOOKING_PRECEDENT_COMPANY_IDS',
+    'SUPPORT_ASSISTANT_COMPANY_IDS', 'INKORG_V2_COMPANY_IDS', 'BOOKING_SCREEN_COMPANY_IDS', 'ATT_GORA_LIST_COMPANY_IDS', 'HEM_NEXT_STEP_COMPANY_IDS', 'BOOKING_PRECEDENT_COMPANY_IDS',
     'SALARY_EXTRA_RUNS_COMPANY_IDS', 'AUTOGIRO_COMPANY_IDS', 'DIGITAL_MAILBOX_COMPANY_IDS', 'GOOGLE_MAIL_CONNECT_COMPANY_IDS',
     'SIGNING_ENABLED', 'SIGNING_ARSREDOVISNING_ENABLED', 'OPENPAYMENTS_COMPANY_IDS', 'OPENPAYMENTS_CROSS_BORDER_COMPANY_IDS',
     'OPENPAYMENTS_READING_COMPANY_IDS', 'OPENPAYMENTS_UNCOVERED_PILOT_COMPANY_IDS', 'COLLECTIONS_PILOT_COMPANIES',
@@ -92,6 +93,7 @@ const simple: Array<[CompanyFeatureKey, (companyId: string) => boolean]> = [
   ['inkorg_v2', (id) => isInkorgV2Enabled(id)],
   ['booking_screen', (id) => isBookingScreenEnabled(id)],
   ['att_gora_list', (id) => isAttGoraListEnabled(id)],
+  ['hem_next_step', (id) => isHemNextStepEnabled(id)],
   ['booking_precedent', (id) => isBookingPrecedentEnabled(id)],
   ['salary_extra_runs', (id) => isSalaryExtraRunsEnabled(id)],
   ['autogiro', (id) => isAutogiroEnabled(id)],

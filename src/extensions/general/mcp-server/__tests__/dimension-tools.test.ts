@@ -255,7 +255,7 @@ describe('gnubok_list_dimension_values', () => {
     enqueue({ data: null, error: null }) // dimensions lookup → not found
     await expect(
       listDimensionValues.execute({ sie_dim_no: 12 }, 'company-1', 'user-1', supabase as never),
-    ).rejects.toThrow(/Dimension 12 finns inte/)
+    ).rejects.toMatchObject({ code: 'DIMENSION_NOT_FOUND', message: expect.stringMatching(/Dimension 12 is not in the register/) })
   })
 
   it('lists values alphabetically without a query', async () => {
@@ -397,7 +397,7 @@ describe('gnubok_create_dimension_value: staging', () => {
         'user-1',
         supabase as never,
       ),
-    ).rejects.toThrow(/finns redan/)
+    ).rejects.toMatchObject({ code: 'DIMENSION_VALUE_DUPLICATE_CODE', message: expect.stringMatching(/already exists/) })
   })
 
   it('rejects an archived code with the reactivation hint', async () => {
@@ -413,7 +413,7 @@ describe('gnubok_create_dimension_value: staging', () => {
         'user-1',
         supabase as never,
       ),
-    ).rejects.toThrow(/arkiverat: återaktivera/)
+    ).rejects.toMatchObject({ code: 'DIMENSION_VALUE_ARCHIVED', message: expect.stringMatching(/archived: reactivate/) })
   })
 
   it('rejects value dates on a resets-annually dimension (kostnadsställe)', async () => {
@@ -428,7 +428,7 @@ describe('gnubok_create_dimension_value: staging', () => {
         'user-1',
         supabase as never,
       ),
-    ).rejects.toThrow(/Start-\/slutdatum är inte tillåtna/)
+    ).rejects.toMatchObject({ code: 'DIMENSION_VALUE_DATES_NOT_ALLOWED', message: expect.stringMatching(/Start and end dates are not allowed/) })
   })
 
   it('happy path: stages a create_dimension_value pending operation', async () => {

@@ -15,7 +15,8 @@ import { toBookRowDoor, type ToBookDoor, type ToBookRow } from '@/lib/bookkeepin
 import { inboxItemHref } from '@/lib/inkorg/flag'
 import { claimedTransactionIds } from '@/lib/pending-operations/claimed-rows'
 import { focusKeyAction, type FocusKeyInput } from '@/lib/inkorg/focus'
-import type { NextStepGroup, NextStepList, NextStepRow } from './next-step-list'
+import { INTAKE_SOURCE_IDS, type IntakeSourceId } from '@/lib/intake/sources'
+import { foldMembers, type NextStepGroup, type NextStepList, type NextStepPlace, type NextStepRow } from './next-step-list'
 
 /**
  * The stage a row opens on, with what the stage reads. Each is the decision the
@@ -60,6 +61,9 @@ export function stageOf(row: NextStepRow): DecisionStage | null {
       return { kind: 'proposal', operationId: subject.operationId }
     case 'to_book':
       return toBookPane(subject.row, row.place === 'hitta')
+    case 'fold':
+      // A fold is not opened: it unfolds in the list, and each of its rows opens as it does on its own.
+      return null
   }
 }
 
@@ -73,15 +77,71 @@ function toBookPane(row: ToBookRow, missing: boolean): DecisionStage | null {
   return { kind: 'bank', row, door }
 }
 
+/** The places the list shows one at a time, as its tabs: its groups in order, then På väg when anything is on its way. */
+export function listPlaces(list: NextStepList): NextStepPlace[] {
+  const places: NextStepPlace[] = list.groups.map((entry) => entry.group)
+  return list.onTheWay.length > 0 ? [...places, 'pa_vag'] : places
+}
+
+/**
+ * The place the list shows: the one asked for while it still holds rows, else
+ * the first that does (the most urgent group; På väg only when nothing waits).
+ * Null for an empty list.
+ */
+export function shownPlace(list: NextStepList, wanted: NextStepPlace | null): NextStepPlace | null {
+  const places = listPlaces(list)
+  return wanted !== null && places.includes(wanted) ? wanted : (places[0] ?? null)
+}
+
+/** Each place with how many wait there, in the list's order: what the menu's rows and the heading count. */
+export function placeCounts(list: NextStepList, proposalCount: number): Array<{ place: NextStepPlace; count: number }> {
+  return listPlaces(list).map((place) => ({
+    place,
+    count: place === 'pa_vag' ? list.onTheWay.length : groupCount(place, placeRows(list, place).length, proposalCount),
+  }))
+}
+
+/** The place after the shown one that still waits for the person (På väg never): the list's "Nästa". */
+export function nextPlace(list: NextStepList, shown: NextStepPlace | null): NextStepPlace | null {
+  const waiting = list.groups.map((entry) => entry.group)
+  const at = shown === null ? -1 : waiting.indexOf(shown as NextStepGroup)
+  return waiting[at + 1] ?? (at > 0 ? waiting[0] : null)
+}
+
+/** The rows of one place, in the list's order: what the keys step through while it is shown. */
+export function placeRows(list: NextStepList, place: NextStepPlace | null): NextStepRow[] {
+  if (place === null) return []
+  if (place === 'pa_vag') return list.onTheWay
+  return list.groups.find((entry) => entry.group === place)?.rows ?? []
+}
+
 /** The rows a key steps through, in the list's order: every group, then På väg while it is unfolded. */
 export function rowKeys(list: NextStepList, onTheWayOpen: boolean): string[] {
   const keys = list.groups.flatMap((entry) => entry.rows.map((row) => row.key))
   return onTheWayOpen ? [...keys, ...list.onTheWay.map((row) => row.key)] : keys
 }
 
-/** Every row of the list by its key, På väg included. */
+/** Every row of the list by its key, På väg and the rows of every fold included. */
 export function rowsByKey(list: NextStepList): ReadonlyMap<string, NextStepRow> {
-  return new Map([...list.groups.flatMap((entry) => entry.rows), ...list.onTheWay].map((row) => [row.key, row]))
+  const rows = [...list.groups.flatMap((entry) => entry.rows), ...list.onTheWay]
+  return new Map([...rows, ...rows.flatMap(foldMembers)].map((row) => [row.key, row]))
+}
+
+/**
+ * The keys the list steps through and opens, in its order: each row that
+ * opens, and in place of a fold its rows while it is unfolded. A fold itself
+ * never opens.
+ */
+export function openableKeys(rows: readonly NextStepRow[], unfolded: ReadonlySet<string>): string[] {
+  return rows.flatMap((row) => (row.subject.kind === 'fold' ? (unfolded.has(row.key) ? foldMembers(row).map((m) => m.key) : []) : [row.key]))
+}
+
+/** The key of the fold a row was gathered into, or null when it stands on its own. */
+export function foldKeyOf(list: NextStepList, rowKey: string): string | null {
+  for (const row of list.groups.flatMap((entry) => entry.rows)) {
+    if (foldMembers(row).some((member) => member.key === rowKey)) return row.key
+  }
+  return null
 }
 
 export type InboxKeyAction = 'next' | 'previous'
@@ -129,6 +189,49 @@ export function withoutItems(list: NextStepList, itemIds: ReadonlySet<string>): 
     groups: list.groups.map((entry) => ({ group: entry.group, rows: entry.rows.filter(kept) })).filter((entry) => entry.rows.length > 0),
     onTheWay: list.onTheWay.filter(kept),
   }
+}
+
+/** The way in an inbox item came through (lib/inkorg/items.ts doorOf), or null for an item the list has not read. */
+export type DoorOfItem = (itemId: string) => IntakeSourceId | null
+
+/**
+ * The list with only the rows that came in through one way in (a door:
+ * Gmail, Kivra, an upload), as Inkommande's door views list them: the rows
+ * that stand for an inbox item from it. A bank row with nothing found for it,
+ * a skattekonto event, a question or a proposal came through none. Null
+ * keeps every row.
+ */
+export function fromSource(list: NextStepList, source: IntakeSourceId | null, doorOfItem: DoorOfItem): NextStepList {
+  if (source === null) return list
+  const kept = (row: NextStepRow) => {
+    const id = rowInboxItemId(row)
+    return id !== null && doorOfItem(id) === source
+  }
+  return {
+    groups: list.groups.map((entry) => ({ group: entry.group, rows: entry.rows.filter(kept) })).filter((entry) => entry.rows.length > 0),
+    onTheWay: list.onTheWay.filter(kept),
+  }
+}
+
+/** The ways in the list's rows came through, each with how many rows, in the intake order: the source picker's choices. */
+export function sourcesOf(list: NextStepList, doorOfItem: DoorOfItem): Array<{ source: IntakeSourceId; rows: number }> {
+  const counts = new Map<IntakeSourceId, number>()
+  for (const row of [...list.groups.flatMap((entry) => entry.rows), ...list.onTheWay]) {
+    const id = rowInboxItemId(row)
+    const door = id === null ? null : doorOfItem(id)
+    if (door) counts.set(door, (counts.get(door) ?? 0) + 1)
+  }
+  return INTAKE_SOURCE_IDS.filter((source) => counts.has(source)).map((source) => ({ source, rows: counts.get(source) ?? 0 }))
+}
+
+/**
+ * The inbox item a row may take out of the inbox, several at once, as
+ * Inkommande's list lets a person pick them: a document's own row. A bank
+ * row is not one, even with its document found: taking the document away
+ * would leave the bank row behind, so that is decided on the opened row.
+ */
+export function removableItemId(row: NextStepRow): string | null {
+  return row.subject.kind === 'to_book' && row.subject.row.kind === 'document' ? row.subject.row.inboxItemId : null
 }
 
 /** The key of the row an inbox item stands in, or null when none does. */

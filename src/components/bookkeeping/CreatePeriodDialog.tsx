@@ -60,15 +60,20 @@ export default function CreatePeriodDialog({ open, onOpenChange, entryDate, peri
   // dialog then holds on a done-state so the sentence is actually read.
   const [created, setCreated] = useState<CreatedWithAdvisory | null>(null)
 
-  // Reset form when suggested values change (dialog reopened with new date)
+  // Reset form when suggested values change (dialog reopened with new date).
+  // Never while the done-state is up: creating the year refreshes `periods`, so
+  // the suggestion moves on to the year after, and the reset would replace
+  // "created" with a form offering one more year.
   const [lastSuggested, setLastSuggested] = useState(suggested)
-  if (suggested.name !== lastSuggested.name || suggested.period_start !== lastSuggested.period_start) {
+  if (
+    !created &&
+    (suggested.name !== lastSuggested.name || suggested.period_start !== lastSuggested.period_start)
+  ) {
     setName(suggested.name)
     setNameEdited(false)
     setPeriodStart(suggested.period_start)
     setPeriodEnd(suggested.period_end)
     setLastSuggested(suggested)
-    setCreated(null)
   }
 
   // A date input yields '' while incomplete and a full YYYY-MM-DD otherwise:
@@ -79,10 +84,7 @@ export default function CreatePeriodDialog({ open, onOpenChange, entryDate, peri
     if (!nameEdited && start && end) setName(fiscalYearName(start, end))
   }
 
-  // Close, and refetch in the parent if this session created a period. The
-  // refetch is deferred to here on the advisory path on purpose: it swaps the
-  // `periods` prop, which resets the form above, and that would pull the
-  // advisory off screen before it was read.
+  // Close, and tell the parent if this session created a period.
   const handleClose = () => {
     const didCreate = created !== null
     setCreated(null)

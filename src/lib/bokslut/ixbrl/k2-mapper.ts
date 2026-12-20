@@ -740,8 +740,15 @@ export const K2_BR_MAPPINGS_EKONOMISK_FORENING: PostMapping[] = K2_BR_MAPPINGS.f
   },
 )
 
-function brMappingsFor(legalForm: K2LegalForm): PostMapping[] {
-  return legalForm === 'ekonomisk_forening' ? K2_BR_MAPPINGS_EKONOMISK_FORENING : K2_BR_MAPPINGS
+/** The balansräkning posts of each equity table. A third table does not compile until it is listed. */
+const BR_MAPPINGS_BY_TABLE: Readonly<Record<K2LegalForm, PostMapping[]>> = {
+  aktiebolag: K2_BR_MAPPINGS,
+  ekonomisk_forening: K2_BR_MAPPINGS_EKONOMISK_FORENING,
+}
+
+/** The balansräkning posts of the equity table `legalForm` names. */
+export function k2BrMappingsFor(legalForm: K2LegalForm): PostMapping[] {
+  return BR_MAPPINGS_BY_TABLE[legalForm]
 }
 
 /**
@@ -789,7 +796,7 @@ export function k2BrSectionForAccount(
  * range only, as k2BrSectionForAccount. Null when no post covers the account.
  */
 export function k2BrPostForAccount(accountNumber: string, legalForm: K2LegalForm): string | null {
-  return brMappingsFor(legalForm).find((m) => inRanges(accountNumber, m.ranges))?.concept ?? null
+  return k2BrMappingsFor(legalForm).find((m) => inRanges(accountNumber, m.ranges))?.concept ?? null
 }
 
 const RECLASSIFIED_ACCOUNTS_EKONOMISK_FORENING: Record<string, string> = {
@@ -799,6 +806,11 @@ const RECLASSIFIED_ACCOUNTS_EKONOMISK_FORENING: Record<string, string> = {
   '2097': 'Överkursfond (2097) finns inte i en ekonomisk förening: granska klassificeringen (insatser hör till 2083/2087, förlagsinsatser till 2084).',
   '2088': RECLASSIFIED_ACCOUNTS['2088'],
   '2089': RECLASSIFIED_ACCOUNTS['2089'],
+}
+
+const RECLASSIFIED_ACCOUNTS_BY_TABLE: Readonly<Record<K2LegalForm, Record<string, string>>> = {
+  aktiebolag: RECLASSIFIED_ACCOUNTS,
+  ekonomisk_forening: RECLASSIFIED_ACCOUNTS_EKONOMISK_FORENING,
 }
 
 export interface K2MappingResult {
@@ -1068,9 +1080,8 @@ export function mapTrialBalancesToK2(
   options: K2MappingOptions = {},
 ): K2MappingResult {
   const legalForm: K2LegalForm = options.legalForm ?? 'aktiebolag'
-  const brMappings = brMappingsFor(legalForm)
-  const reclassifiedAccounts =
-    legalForm === 'ekonomisk_forening' ? RECLASSIFIED_ACCOUNTS_EKONOMISK_FORENING : RECLASSIFIED_ACCOUNTS
+  const brMappings = k2BrMappingsFor(legalForm)
+  const reclassifiedAccounts = RECLASSIFIED_ACCOUNTS_BY_TABLE[legalForm]
   const warnings: string[] = []
   const rr: ConceptAmounts = {}
   const rrExact: ConceptAmounts = {}

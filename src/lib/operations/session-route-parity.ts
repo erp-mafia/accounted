@@ -278,6 +278,7 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'PUT /api/bookkeeping/journal-entries/:id/eu-sale-buyer': covered([`PUT ${V}/journal-entries/:id/eu-sale-buyer`, 'gnubok_set_eu_sale_buyer']),
   'POST /api/bookkeeping/journal-entries/:id/no-document-required': covered([`POST ${V}/journal-entries/:id/no-document-required`, 'gnubok_mark_no_document_required'], 'the tool takes journal_entry_ids: one verifikat is a batch of one'),
   'DELETE /api/bookkeeping/journal-entries/:id/no-document-required': covered([`DELETE ${V}/journal-entries/:id/no-document-required`]),
+  'DELETE /api/bookkeeping/journal-entries/:id/opening-balance-mark': gap('P3', 'take a wrong opening balance mark off a voucher (#5524); dashboard-only, like setting it (POST /api/reconciliation/bank/mark-opening-balance)'),
   'POST /api/bookkeeping/no-doc-required/batch': covered([`POST ${V}/journal-entries/no-document-required`, 'gnubok_mark_no_document_required']),
   'POST /api/bookkeeping/no-doc-required/bulk-missing': covered([`POST ${V}/journal-entries/no-document-required/by-filter`, 'gnubok_mark_no_document_required_by_filter'], 'the same set (list_verifikat_missing_underlag) and the same mark, by period, series and dates; the search text is the dashboard only'),
   'POST /api/bookkeeping/journal-entry-lines/:lineId/retag': covered([`POST ${V}/dimensions/retag`, 'gnubok_tag_journal_lines']),
@@ -841,6 +842,7 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'PUT /api/webshop-orders/:id/hidden': gap('P3', 'hide an open order from the Orders page (Dölj) or show it again'),
   'POST /api/webshop-orders/:id/underlag': gap('P3', 'retry the orderunderlag PDF on a booked order'),
   'POST /api/webshop-orders/bulk-book': gap('P3'),
+  'POST /api/webshop-orders/bulk-mark-booked': gap('P3', 'the single mark for several selected orders'),
   'POST /api/webshop-orders/kustom-settlement': gap('P3', 'read a Kustom settlement report (CSV) onto the Orders page'),
   'PUT /api/webshop-orders/settings': gap('P3', 'payment-method mapping and accounts per country'),
   // Payment feeds (payment providers via Accounted Connect): lib/webshop-orders/payment-feeds
@@ -1211,7 +1213,7 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   // putting an item it took out back in Inkommande (Ångra on a link, Lägg i
   // Inkommande on a task), and Klar on a task. No machine door makes or
   // undoes either yet.
-  'POST /api/inkorg/items/:id/return': gap('P3', 'put back in Inkommande what the inflow sorter linked to a supplier invoice or made a task'),
+  'POST /api/inkorg/items/:id/return': gap('P3', 'put back in Inkorg what the inflow sorter linked to a supplier invoice or made a task'),
   'POST /api/inkorg/items/:id/handled': gap('P3', 'mark a letter the inflow sorter made a task as handled, or undo it'),
   // The company's own supplier portals: where a supplier keeps its invoices
   // behind a login. Kvittojakten's worklist reads them (portal, next_step);
@@ -1453,5 +1455,9 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
  * 178 -> 180: the WhatsApp link a company gives a customer without a login,
  * and disconnecting that number (POST .../whatsapp-inbox/company-link/start
  * and .../revoke), dashboard first like the inbox address's rotate.
+ * 180 -> 181: Markera som bokförd for several selected webshop orders, a gap
+ * like the single mark and the bulk booking beside it.
+ * 181 -> 182: taking a wrong opening balance mark off a verifikat (#5524), a
+ * gap like setting the mark.
  */
-export const GAP_CEILING = 180
+export const GAP_CEILING = 182

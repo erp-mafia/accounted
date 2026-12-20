@@ -13,7 +13,7 @@ const mocks = vi.hoisted(() => ({
   runSync: vi.fn(),
   emit: vi.fn(),
   signerOnFile: vi.fn(),
-  hasSigner: vi.fn(),
+  signerSource: vi.fn(),
   storedPsu: vi.fn(),
   rememberPsu: vi.fn(),
   /** The service-role client, the same object for every createServiceClient(): its rpc answers through serviceRpc. */
@@ -39,7 +39,7 @@ vi.mock('@/lib/events/bus', () => ({ eventBus: { emit: (...a: unknown[]) => mock
 vi.mock('@/lib/auth/bankid-signer', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/auth/bankid-signer')>()),
   signerPersonalNumberOnFile: (...a: unknown[]) => mocks.signerOnFile(...a),
-  hasSignerOnFile: (...a: unknown[]) => mocks.hasSigner(...a),
+  signerSourceOnFile: (...a: unknown[]) => mocks.signerSource(...a),
 }))
 vi.mock('@/lib/auth/resource-psu', () => ({
   storedConnectionPsu: (...a: unknown[]) => mocks.storedPsu(...a),
@@ -136,7 +136,7 @@ beforeEach(() => {
   vi.stubEnv('NEXT_PUBLIC_APP_URL', 'https://app.accounted.se')
   vi.clearAllMocks()
   mocks.signerOnFile.mockResolvedValue('199001011239')
-  mocks.hasSigner.mockResolvedValue(true)
+  mocks.signerSource.mockResolvedValue('bankid_login')
   mocks.storedPsu.mockResolvedValue(null)
   mocks.rememberPsu.mockResolvedValue(undefined)
   mocks.emit.mockResolvedValue(undefined)
@@ -795,7 +795,7 @@ describe('pollBankFeedConsent', () => {
     expect(connect.pollConsentSigning).toHaveBeenCalledWith('co-1', expect.objectContaining({ consentId: 'consent-1', providerAuthorisationId: 'auth-1', method: 'qr' }))
     // PSU-ID on the poll too: the signed-in person's number on file when none was typed.
     expect(connect.pollConsentSigning).toHaveBeenCalledWith('co-1', expect.objectContaining({ party: expect.objectContaining({ personalNumber: '199001011239' }) }))
-    expect(mocks.signerOnFile).toHaveBeenCalledWith('user-1')
+    expect(mocks.signerOnFile).toHaveBeenCalledWith('user-1', 'co-1')
     expect(payload('bank_connections', 'update')[0]).toMatchObject({ consent_attempt: expect.objectContaining({ state: 'pending', sca_status: 'started' }) })
   })
 

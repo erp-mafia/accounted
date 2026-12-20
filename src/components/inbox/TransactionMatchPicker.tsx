@@ -20,6 +20,7 @@ import { Input } from '@/components/ui/input'
 import type { InvoiceExtractionResult } from '@/types'
 import { useUnderlagBankCandidates } from './use-underlag-bank-candidates'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
+import { POSSIBLE_MATCH_CONFIDENCE, STRONG_MATCH_CONFIDENCE } from '@/lib/documents/underlag-bank-candidates'
 
 // TransactionMatchPicker
 //
@@ -30,8 +31,10 @@ import { getErrorMessage } from '@/lib/errors/get-error-message'
 // (and surfacing them would invite a double-booking via "Bokför manuellt").
 // That is the /api/transactions?unmatched=true set: no verifikat, not
 // ignored, not booked through a samlingsverifikat or a split. Two modes:
-//   • Suggested (no search): the newest unbooked rows, ranked best-first. No
-//     date window: a hard window silently dropped late payments.
+//   • Suggested (no search): the newest unbooked rows the underlag gives
+//     evidence for (an amount to compare, the supplier's name), ranked
+//     best-first. A date alone is no evidence. No date window: a hard window
+//     silently dropped late payments.
 //   • Search (≥2 chars): the same unbooked set across ALL dates, narrowed in
 //     the database by description/merchant, so a search finds rows outside
 //     the suggested list.
@@ -70,6 +73,7 @@ export default function TransactionMatchPicker({
 }: Props) {
   const { toast } = useToast()
   const tCommon = useTranslations('common')
+  const tInbox = useTranslations('inbox_workspace')
   const [search, setSearch] = useState('')
   const [matchingId, setMatchingId] = useState<string | null>(null)
 
@@ -77,6 +81,7 @@ export default function TransactionMatchPicker({
   const {
     facts,
     ranked,
+    notSuggested,
     loading,
     error: loadError,
     retry: retryLoad,
@@ -229,6 +234,8 @@ export default function TransactionMatchPicker({
                   {tCommon('clear_search')}
                 </Button>
               </div>
+            ) : notSuggested > 0 ? (
+              <p className="py-3 text-[13px] text-muted-foreground">{tInbox('bank_rows_none_alike')}</p>
             ) : (
               <p className="py-3 text-[13px] text-muted-foreground">Inga okategoriserade transaktioner att matcha mot.</p>
             )
@@ -237,11 +244,15 @@ export default function TransactionMatchPicker({
               // A strong match is the expected case, so it reads as muted
               // text; only the weaker tiers get a chip.
               const tier =
-                c.confidence >= 0.8 ? null : c.confidence >= 0.5 ? 'warning' : 'outline'
+                c.confidence >= STRONG_MATCH_CONFIDENCE
+                  ? null
+                  : c.confidence >= POSSIBLE_MATCH_CONFIDENCE
+                    ? 'warning'
+                    : 'outline'
               const tierLabel =
-                c.confidence >= 0.8
+                c.confidence >= STRONG_MATCH_CONFIDENCE
                   ? 'Stark match'
-                  : c.confidence >= 0.5
+                  : c.confidence >= POSSIBLE_MATCH_CONFIDENCE
                     ? 'Möjlig match'
                     : 'Svag match'
               const isMatching = matchingId === c.id

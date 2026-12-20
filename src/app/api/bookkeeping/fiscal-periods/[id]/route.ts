@@ -4,11 +4,12 @@ import { validateBody } from '@/lib/api/validate'
 import { deleteEmptyFiscalPeriod, updateFiscalPeriod } from '@/lib/core/bookkeeping/fiscal-year-service'
 import { sessionFailureResponse } from '@/lib/operations/session'
 import { z } from 'zod'
+import { ISO_DATE_RE } from '@/lib/invariants/iso-date'
 
 const UpdateFiscalPeriodSchema = z.object({
   name: z.string().min(1).optional(),
-  period_start: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Startdatum måste vara i format ÅÅÅÅ-MM-DD').optional(),
-  period_end: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Slutdatum måste vara i format ÅÅÅÅ-MM-DD').optional(),
+  period_start: z.string().regex(ISO_DATE_RE, 'Startdatum måste vara i format ÅÅÅÅ-MM-DD').optional(),
+  period_end: z.string().regex(ISO_DATE_RE, 'Slutdatum måste vara i format ÅÅÅÅ-MM-DD').optional(),
 })
 
 /**

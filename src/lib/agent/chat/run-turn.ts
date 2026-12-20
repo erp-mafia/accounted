@@ -838,7 +838,9 @@ async function loadVatStatus(
       vat_registered: Boolean(data.vat_registered),
       vat_number: (data.vat_number as string | null) ?? null,
     }
-  } catch {
+  } catch (error) {
+    // Null renders as "momsstatus okänd": the agent is told not to guess.
+    log.warn('VAT status read failed; the prompt says it is unknown', { companyId, error })
     return null
   }
 }

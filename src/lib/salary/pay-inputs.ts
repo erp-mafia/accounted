@@ -60,6 +60,7 @@ import { PAY_TYPE_ITEM_TYPES } from './pay-type-item-types'
 import { checkRegisterRangeDelete, loadRegisterRuns, planRegisterUpsert } from './register-locks'
 import { namingReportClaim, type ReportClaim } from './report-claim'
 import { validatePayslipLineContent } from './text-rows'
+import { isoDateSchema } from '@/lib/invariants/zod'
 
 export type PayInputResult<T> =
   | { ok: true; data: T }
@@ -108,8 +109,6 @@ export const PAY_INPUT_ITEM_TYPES: readonly SalaryLineItemType[] = PAY_TYPE_ITEM
 // Request contract (v1 now, MCP and the file import later).
 // ──────────────────────────────────────────────────────────────────
 
-const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Expected YYYY-MM-DD date format')
-
 export const PayInputSourceSchema = z
   .string()
   .regex(/^[a-z0-9][a-z0-9._-]{0,39}$/, 'Lower-case letters, digits, dot, dash or underscore, at most 40 characters')
@@ -133,7 +132,7 @@ export const ApiPayInputRowSchema = z
       .min(1)
       .max(20)
       .describe('The company pay type (löneart) by code, whatever its case. Its line type decides tax, avgifter and AGI.'),
-    date: isoDate.describe('YYYY-MM-DD: the day the pay belongs to. The run whose avvikelseperiod holds it pays it.'),
+    date: isoDateSchema.describe('YYYY-MM-DD: the day the pay belongs to. The run whose avvikelseperiod holds it pays it.'),
     quantity: z
       .number()
       .finite()
@@ -175,8 +174,8 @@ export const ApiPayInputRowSchema = z
 
 export const PayInputWindowSchema = z
   .object({
-    from: isoDate.describe('YYYY-MM-DD. First day (inclusive).'),
-    to: isoDate.describe('YYYY-MM-DD. Last day (inclusive), not before from.'),
+    from: isoDateSchema.describe('YYYY-MM-DD. First day (inclusive).'),
+    to: isoDateSchema.describe('YYYY-MM-DD. Last day (inclusive), not before from.'),
   })
   .refine((window) => window.from <= window.to, { message: 'from must be <= to', path: ['from'] })
 

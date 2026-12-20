@@ -1671,6 +1671,15 @@ describe('PSU headers', () => {
     expect(sentHeaders(1).get('Psu-User-Agent')).toBeNull()
   })
 
+  it('makes no background balances read when the caller has none due and the bank refuses the PSU headers', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    fetchSpy.mockResolvedValueOnce(new Response('{"code":422,"error":"PSU_HEADER_INVALID"}', { status: 422 }))
+
+    await expect(getAccountBalance('acc-1', PSU, 'SEK', false)).rejects.toThrow('(422)')
+
+    expect(fetchSpy).toHaveBeenCalledTimes(1)
+  })
+
   it('sends no PSU header on a background balances read', async () => {
     fetchSpy.mockResolvedValueOnce(json({ balances: [] }))
 

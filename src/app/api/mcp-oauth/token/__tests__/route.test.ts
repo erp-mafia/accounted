@@ -116,6 +116,8 @@ describe('POST /api/mcp-oauth/token', () => {
       expect(res.status).toBe(400)
       const body = await res.json()
       expect(body.error).toBe('unsupported_grant_type')
+      // RFC 6749 section 5.2 errors leave the token endpoint under the same rule.
+      expect(res.headers.get('Cache-Control')).toBe('no-store')
     })
 
     it('rejects unsupported content type', async () => {
@@ -150,6 +152,9 @@ describe('POST /api/mcp-oauth/token', () => {
       expect(body.refresh_token).toMatch(/^gnubok_rt_/)
       expect(body.token_type).toBe('Bearer')
       expect(body.expires_in).toBe(3600)
+      // RFC 6749 section 5.1: a response that carries tokens is never cached.
+      expect(res.headers.get('Cache-Control')).toBe('no-store')
+      expect(res.headers.get('Pragma')).toBe('no-cache')
     })
 
     it('mints an unbound key (company_id null) when the user has no company yet', async () => {
@@ -979,6 +984,8 @@ describe('POST /api/mcp-oauth/token', () => {
       expect(body.refresh_token).toMatch(/^gnubok_rt_/)
       expect(body.refresh_token).not.toBe(refreshToken) // rotated
       expect(body.expires_in).toBe(3600)
+      expect(res.headers.get('Cache-Control')).toBe('no-store')
+      expect(res.headers.get('Pragma')).toBe('no-cache')
 
       const args = rotateArgs(supabase)
       expect(args.p_presented_hash).toBe(hashRefreshToken(refreshToken))

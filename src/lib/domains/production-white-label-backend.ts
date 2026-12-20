@@ -74,6 +74,7 @@ function parseBackendHostname(supabaseUrl: string | undefined): string | null {
   try {
     return normalizeHostname(new URL(supabaseUrl).hostname)
   } catch {
+    // Unparseable counts as not production, so a customer host is refused: fails closed.
     return null
   }
 }

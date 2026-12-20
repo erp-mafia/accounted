@@ -3,7 +3,8 @@
  * TypeScript module used as an emergency fallback when Skatteverket's open-data
  * API is unavailable.
  *
- * Input:  scripts/data/tax-tables/{year}/allmanna-tabeller-manad.txt
+ * Input:  scripts/data/tax-tables/{year}/allmanna-tabeller-manad.txt, for every
+ *         year that has a folder there
  * Output: lib/salary/tax-tables-fallback.ts
  *
  * Record format (49 chars per line):
@@ -22,13 +23,18 @@
  * (percent of the whole income, above 80 000 kr/month) are imported. The
  * emitted tuple carries an isPercent flag as its last element.
  *
- * Usage:
- *   npx tsx scripts/import-tax-tables.ts --year 2026
+ * Usage, once the year's file is in its folder:
+ *   npx tsx scripts/import-tax-tables.ts --year 2027
+ *
+ * The years already there stay: in December a run paid before New Year needs
+ * this year's tables and January's run needs next year's.
  */
 
 import { readdirSync, readFileSync, writeFileSync } from 'fs'
 import { resolve } from 'path'
 import { fileURLToPath } from 'url'
+
+const DATA_DIR = 'scripts/data/tax-tables'
 
 type TaxRow = readonly [number, number, number, number, number, number, number, number, number]
 
@@ -148,7 +154,12 @@ function formatRow(row: TaxRow): string {
   return `[${row.join(', ')}]`
 }
 
-function emitYearConstant(year: number, tables: ParsedTable[]): string {
+interface ParsedYear {
+  year: number
+  tables: ParsedTable[]
+}
+
+function emitYear({ year, tables }: ParsedYear): string {
   const entries = tables
     .map(t => {
       const rows = t.rows.map(formatRow).join(',\n    ')
@@ -156,27 +167,28 @@ function emitYearConstant(year: number, tables: ParsedTable[]): string {
     })
     .join(',\n')
 
-  return `export const FALLBACK_TAX_TABLES_${year}: FallbackTaxYear = {\n${entries},\n}`
+  return `export const FALLBACK_TAX_TABLES_${year}: FallbackTaxYear = {
+${entries},
+}`
 }
 
-function emitModule(yearTables: Array<{ year: number; tables: ParsedTable[] }>): string {
-  const totalRows = yearTables.reduce((sum, y) => sum + y.tables.reduce((yearSum, t) => yearSum + t.rows.length, 0), 0)
-  const years = yearTables.map(y => y.year)
-  const tableNumbers = Array.from(new Set(yearTables.flatMap(y => y.tables.map(t => t.tableNumber)))).sort((a, b) => a - b).join(', ')
-  const constants = yearTables.map(y => emitYearConstant(y.year, y.tables)).join('\n\n')
-  const mapEntries = yearTables.map(y => `  ${y.year}: FALLBACK_TAX_TABLES_${y.year}`).join(',\n')
+export function emitModule(years: ParsedYear[]): string {
+  const contents = years.map(({ year, tables }) => {
+    const totalRows = tables.reduce((sum, t) => sum + t.rows.length, 0)
+    return ` * ${year}: ${totalRows} rows across tables ${tables.map(t => t.tableNumber).join(', ')}`
+  })
 
   return `/**
  * AUTO-GENERATED: do not edit by hand.
  *
- * Source: scripts/data/tax-tables/{${years.join(',')}}/allmanna-tabeller-manad.txt (Skatteverket SKV 434)
+ * Source: scripts/data/tax-tables/{year}/allmanna-tabeller-manad.txt (Skatteverket SKV 434)
  * Generator: scripts/import-tax-tables.ts
  *
  * Emergency fallback for lib/salary/tax-tables.ts when the Skatteverket
  * open-data API is unreachable. Do not use as the primary source: the API
  * is authoritative.
  *
- * Rows: ${totalRows} across years ${years.join(', ')} and tables ${tableNumbers}
+${contents.join('\n')}
  */
 
 /**
@@ -193,59 +205,47 @@ export type FallbackTaxRow = readonly [
 /** Tables keyed by municipal tax rate number (29-42). */
 export type FallbackTaxYear = Readonly<Record<number, readonly FallbackTaxRow[]>>
 
-${constants}
+${years.map(emitYear).join('\n\n')}
 
 export const FALLBACK_TAX_TABLES: Readonly<Record<number, FallbackTaxYear>> = {
-${mapEntries},
+${years.map(({ year }) => `  ${year}: FALLBACK_TAX_TABLES_${year},`).join('\n')}
 }
 
-export const FALLBACK_TAX_TABLE_YEARS: ReadonlySet<number> = new Set([${years.join(', ')}])
+export const FALLBACK_TAX_TABLE_YEARS: ReadonlySet<number> = new Set([${years.map(y => y.year).join(', ')}])
 `
 }
 
-function inputYears(baseDir: string, requestedYear: number): number[] {
-  const years = readdirSync(baseDir, { withFileTypes: true })
-    .filter(entry => entry.isDirectory() && /^\d{4}$/.test(entry.name))
-    .map(entry => parseInt(entry.name, 10))
-    .filter(year => year <= requestedYear)
-    .sort((a, b) => a - b)
-  if (!years.includes(requestedYear)) {
-    throw new Error(`Missing input directory for ${requestedYear}: scripts/data/tax-tables/${requestedYear}`)
-  }
-  return years
-}
+function readYear(year: number): ParsedYear {
+  const inputPath = resolve(process.cwd(), DATA_DIR, `${year}/allmanna-tabeller-manad.txt`)
 
-function main() {
-  const { year } = parseArgs()
-  const inputBasePath = resolve(process.cwd(), 'scripts/data/tax-tables')
-  const outputPath = resolve(process.cwd(), 'src/lib/salary/tax-tables-fallback.ts')
+  console.log(`Reading ${inputPath}`)
+  const tables = parseFile(inputPath)
 
-  const yearTables = inputYears(inputBasePath, year).map(inputYear => {
-    const inputPath = resolve(inputBasePath, String(inputYear), 'allmanna-tabeller-manad.txt')
-    console.log(`Reading ${inputPath}`)
-    return { year: inputYear, tables: parseFile(inputPath) }
-  })
-
-  if (yearTables.some(({ tables }) => tables.length === 0)) {
+  if (tables.length === 0) {
     throw new Error('No rows parsed: check input file format')
   }
 
   // Every table must have both sections: a B-only table would clamp high
   // incomes to the last krona bracket and silently under-withhold.
-  for (const { year: tableYear, tables } of yearTables) {
-    for (const t of tables) {
-      const percentRows = t.rows.filter(r => r[8] === 1).length
-      if (percentRows === 0 || percentRows === t.rows.length) {
-        throw new Error(`Year ${tableYear}, table ${t.tableNumber}: expected both B-rows and %-rows, got ${percentRows}/${t.rows.length} percent rows`)
-      }
+  for (const t of tables) {
+    const percentRows = t.rows.filter(r => r[8] === 1).length
+    if (percentRows === 0 || percentRows === t.rows.length) {
+      throw new Error(`Table ${t.tableNumber}: expected both B-rows and %-rows, got ${percentRows}/${t.rows.length} percent rows`)
     }
   }
 
-  const totalRows = yearTables.reduce((sum, y) => sum + y.tables.reduce((yearSum, t) => yearSum + t.rows.length, 0), 0)
-  const percentTotal = yearTables.reduce((sum, y) => sum + y.tables.reduce((yearSum, t) => yearSum + t.rows.filter(r => r[8] === 1).length, 0), 0)
-  console.log(`Parsed ${yearTables.length} years (${yearTables.map(y => y.year).join(', ')}), ${totalRows} rows total (${percentTotal} percent rows)`)
+  const totalRows = tables.reduce((sum, t) => sum + t.rows.length, 0)
+  const percentTotal = tables.reduce((sum, t) => sum + t.rows.filter(r => r[8] === 1).length, 0)
+  console.log(`Parsed ${tables.length} tables (${tables.map(t => t.tableNumber).join(', ')}), ${totalRows} rows total (${percentTotal} percent rows)`)
+  return { year, tables }
+}
 
-  const moduleSource = emitModule(yearTables)
+function main() {
+  const { year } = parseArgs()
+  const outputPath = resolve(process.cwd(), 'src/lib/salary/tax-tables-fallback.ts')
+
+  const years = new Set([year, ...readdirSync(resolve(process.cwd(), DATA_DIR)).filter(name => /^\d{4}$/.test(name)).map(Number)])
+  const moduleSource = emitModule([...years].sort((a, b) => a - b).map(readYear))
   writeFileSync(outputPath, moduleSource, 'utf-8')
   console.log(`Wrote ${outputPath} (${moduleSource.length.toLocaleString()} bytes)`)
 }

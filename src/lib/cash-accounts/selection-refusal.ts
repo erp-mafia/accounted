@@ -50,6 +50,7 @@ export function parseSelectionRefusalDetail(details: unknown): SelectionRefusalD
   try {
     raw = JSON.parse(details)
   } catch {
+    // Not JSON, so not our refusal detail.
     return null
   }
   if (typeof raw !== 'object' || raw === null) return null

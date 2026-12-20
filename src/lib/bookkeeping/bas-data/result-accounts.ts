@@ -15,6 +15,25 @@ export function isAretsResultatAccount(account: string): boolean {
 }
 
 /**
+ * True for an account that holds the year's own income tax as booked: BAS
+ * 8910 Skatt som belastar årets resultat and its underkonton 8911-8919 (BAS
+ * 2026 lists 8910 as a huvudkonto; an underkonto belongs to it), and 8900.
+ * BAS has no account 8900 (89 is the group heading), so it has no other
+ * meaning, while the result before tax already leaves it out as income tax
+ * (INK2R 3.25 holds 8900-8989): read as anything but the year's tax, a tax
+ * booked there would be proposed again. Not 8920 Skatt på grund av ändrad
+ * beskattning, 8930 Restituerad skatt, 8940 Uppskjuten skatt or 8980 Övriga
+ * skatter: INK2 3.25 holds them too, but BAS gives each another meaning.
+ *
+ * What these accounts hold is what the bokslut counts as bolagsskatt already
+ * booked (getBookedBolagsskatt), what the INK2 check compares with the
+ * declared överskott, and whether the year-end preview sees a tax at all.
+ */
+export function isYearTaxAccount(account: string): boolean {
+  return account === '8900' || /^891\d$/.test(account)
+}
+
+/**
  * BAS 8999 Årets resultat: the account the year-end closing entry books the
  * year's result through, against the legal form's closing account (Dr 8999 /
  * Cr 2099 for an aktiebolag's profit). The result accounts 3000-8989 keep

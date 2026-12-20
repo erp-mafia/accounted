@@ -28,9 +28,13 @@ const HOOK = read('../../bookkeeping/use-next-step-rows.ts')
  * inbox writes nothing of its own.
  */
 describe("a row opens as Inkommande opens an item", () => {
-  it('in place of the list, in the focus view Inkommande uses, back to Inkorg', () => {
+  it("in place of the list, in the focus view Inkommande uses, back to the row's group, the keys said in the help", () => {
     expect(FOCUS).toContain("import { InkorgFocus, type FocusMotion } from '@/components/inkorg/InkorgFocus'")
-    expect(FOCUS).toContain("viewLabel={t('title')}")
+    expect(FOCUS).toContain("viewLabel={open ? groupLabel(open.place) : t('title')}")
+    expect(FOCUS).toContain('keysHint={false}')
+    // The keys step through the shown place's rows: "3 av 20" counts the group, not the whole list,
+    // and an unfolded fold's rows in its place (a fold itself never opens).
+    expect(PAGE).toContain('const keys = useMemo(() => openableKeys(placeRows(shownList, shown), unfolded), [shownList, shown, unfolded])')
     expect(PAGE).toContain(') : openRow && openKey ? (')
     expect(PAGE).toContain("const DecisionFocus = dynamic(() => import('./DecisionFocus'), { ssr: false })")
   })
@@ -160,7 +164,9 @@ describe('the writes', () => {
 
   it("the menu's Inkorg row says what the list says", () => {
     expect(PAGE).toContain('usePublishInboxCount(companyId, loading || failed ? null : decisionCount(list, proposalCount))')
-    expect(LIST).toContain('{heading(group, groupCount(group, rows.length, proposalCount))}')
+    // Each group's count is the group's own, as the menu's rows under Inkorg count it.
+    expect(LIST).toContain('const counts = placeCounts(list, proposalCount)')
+    expect(PAGE).toContain('usePublishInboxPlaces(companyId, loading || failed ? null : { places: placeCounts(shownList, proposalCount), shown })')
   })
 
   it("the proposal stage commits and rejects through the queue's routes and nothing else", () => {
@@ -208,18 +214,13 @@ describe('each stage steers, and lets the person change course', () => {
 })
 
 describe('the list', () => {
-  it("draws Inkommande's row: the party's mark, the name over what the row asks, the amount over the date", () => {
-    expect(LIST).toContain("import { ROW_CLASS, RowChevron, RowTitle } from '@/components/inkorg/row-parts'")
-    expect(LIST).toContain('<BrandMark name={face.counterpart.name} variant="mark" size={28} logoUrl={face.counterpart.logoUrl}')
-    expect(LIST).toContain('<RowTitle name={title} meta={face.ask ? askText(face.ask) : undefined} muted={quiet} />')
+  it("draws a row on one line, as Hanterat's are: its date, the party's mark, the name, the amount", () => {
+    expect(LIST).toContain("'flex min-h-11 min-w-0 flex-1 items-center gap-3 px-2 py-2 text-left text-[13px]'")
+    expect(LIST).toContain("const ROW_FRAME_CLASS = 'group flex items-center border-b-hairline transition-colors duration-150 hover:bg-secondary/35'")
+    expect(LIST).toContain('<BrandMark name={face.counterpart.name} variant="mark" size={22} logoUrl={face.counterpart.logoUrl}')
+    expect(LIST).toContain('<SkatteverketMark size={22} />')
     expect(LIST).toContain('const face = rowFace(row, faceSources)')
     expect(LIST).not.toMatch(/<Card\b/)
-  })
-
-  it('heads each group with its verb, its icon and its count, with the air between the groups', () => {
-    expect(LIST).toContain("const HEADING_CLASS = 'flex min-h-8 items-center gap-2 px-2 pb-2 text-[15px] font-medium leading-[22px]'")
-    expect(LIST).toContain("const GROUP_CLASS = 'pt-8 first:pt-2'")
-    expect(LIST).toContain('<CountTile value={count} />')
   })
 
   it('marks a row late with money left in red, as the founders asked', () => {
@@ -227,8 +228,83 @@ describe('the list', () => {
     expect(LIST).toContain("row.overdue ? 'text-destructive' : 'text-muted-foreground'")
   })
 
-  it('folds På väg at the foot, closed until opened', () => {
-    expect(PAGE).toContain('const [onTheWayOpen, setOnTheWayOpen] = useState(false)')
-    expect(LIST).toContain('{onTheWayOpen && <ul className="border-t-hairline">{list.onTheWay.map((row) => renderRow(row, true))}</ul>}')
+  it('keeps På väg as the last tab, in the muted ink, with nothing to start', () => {
+    expect(LIST).toContain("const quiet = shown === 'pa_vag'")
+    expect(LIST).toContain('{!quiet && first && (')
+  })
+})
+
+describe('the list, one place at a time', () => {
+  it("is headed by its group, switched from the menu's rows under Inkorg, or a picker on a phone", () => {
+    expect(LIST).toContain('<PageHeader')
+    expect(LIST).toContain('{groupLabel(shown)}')
+    expect(LIST).toContain("{placePicker('mx-2 mb-3 md:hidden')}")
+    expect(LIST).not.toContain('SegmentedControl')
+    // A group's row in the menu (?grupp=) shows that group.
+    expect(PAGE).toContain('const place = parsePlace(new URL(href, window.location.origin).searchParams.get(DECISION_INBOX_PLACE_PARAM))')
+  })
+
+  it('names the next group that waits under the list', () => {
+    expect(LIST).toContain('const next = nextPlace(list, shown)')
+    expect(LIST).toContain("{tGroups('next_lead')}")
+  })
+
+  it('says the ask the rows share once, over them, and a row only what differs', () => {
+    expect(LIST).toContain('const shared = sharedAsk(faces.map((entry) => entry.ask))')
+    expect(LIST).toContain('{ask && ask !== shared && ')
+  })
+
+  it("is one inbox: no way to Inkommande from the page's head", () => {
+    expect(PAGE).not.toContain("t('incoming_link')")
+    expect(PAGE).toContain("<PageHeader title={t('title')} help={help} />")
+    expect(LIST).not.toContain('incoming_link')
+  })
+})
+
+describe('a skattekonto event in focus', () => {
+  it("carries Skatteverket's mark, with no sheet repeating its head", () => {
+    expect(STAGES.skattekonto).toContain('<FocusDesk sheet={null}>')
+    expect(STAGES.skattekonto).toContain('skatteverket\n')
+    expect(STAGES.skattekonto).not.toContain('<RecordSheet')
+  })
+})
+
+describe('one inbox: what Inkommande did, in Inkorg', () => {
+  it('opens the row an Inkommande link named, once the list is read', () => {
+    expect(PAGE).toContain('const askedItem = useRef(parseItemId(searchParams.get(DECISION_INBOX_ITEM_PARAM)))')
+    expect(PAGE).toContain('const key = askedItem.current ? rowKeyOfItem(list, askedItem.current) : null')
+  })
+
+  it("lists one way in's rows, as Inkommande's door views did, through its picker", () => {
+    expect(PAGE).toContain('const shownList = useMemo(() => fromSource(list, source, doorOfItem), [list, source, doorOfItem])')
+    expect(LIST).toContain('<ContextPicker')
+    expect(LIST).toContain("triggerLabel={source ? doorName(source) : tGroups('all_sources')}")
+  })
+
+  it("removes several documents through Inkommande's own bar, and puts them back through its Borttagna", () => {
+    expect(PAGE).toContain('<RemoveSeveralBar selection={selection} selectableCount={removableIds.length} putBackIds={putBackIds}')
+    expect(PAGE).toContain('return item && offersRemoval(item) ? [item] : []')
+    expect(PAGE).toContain("{canWrite && <RemovedItemsLink className=\"mt-4\" onRestored={() => handled('document')} />}")
+    expect(LIST).toContain('<RowSelectCheckbox')
+  })
+
+  it("says over the list which mailed files were not saved, as Inkommande did", () => {
+    expect(PAGE).toContain('<UnsavedArrivalsLine')
+  })
+})
+
+describe("the inbox's groups in the menu", () => {
+  const NAV = read('../../dashboard/DashboardNav.tsx')
+  const SIDEBAR = read('../../dashboard/AreaSidebar.tsx')
+
+  it('draws them under Inkorg while it is open, from what the inbox published, the shown one lit', () => {
+    expect(NAV).toContain('if (!item.requiresDecisionInbox || cockpitMode || !isActive(item.href) || !inboxPlaces) return undefined')
+    expect(NAV).toContain('active: place === inboxPlaces.shown,')
+    expect(NAV).toContain('const active = isActive(item.href) && !children?.some((child) => child.active)')
+  })
+
+  it('as items of the same list after the row, so its star and focus stay its own', () => {
+    expect(SIDEBAR).toContain('if (!item.children?.length) return parent')
+    expect(SIDEBAR).toContain("className={cn(navRowClass(child.active, { quiet: child.quiet }), 'h-7 pl-[34px]')}")
   })
 })

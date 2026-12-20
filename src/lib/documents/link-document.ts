@@ -47,6 +47,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { createServiceClientNoCookies } from '@/lib/auth/api-keys'
 import {
   computeSHA256,
+  deterministicDocumentId,
   linkToJournalEntry,
   uploadDocument,
 } from '@/lib/core/documents/document-service'
@@ -411,7 +412,14 @@ export async function archiveDocumentCopy(
 ): Promise<DocumentAttachment | null> {
   const source = await readCopySource(supabase, companyId, documentId)
   if (!source) return null
-  return storeCopy(supabase, companyId, userId, source, { idempotency_key: `document-copy:${source.id}:${scope}` })
+  return storeCopy(supabase, companyId, userId, source, { idempotency_key: scopedCopyKey(source.id, scope) })
+}
+
+const scopedCopyKey = (sourceId: string, scope: string) => `document-copy:${sourceId}:${scope}`
+
+/** The id of the copy archiveDocumentCopy makes of `documentId` (content `sha256Hash`) for `scope`, made yet or not. */
+export function scopedDocumentCopyId(companyId: string, documentId: string, sha256Hash: string, scope: string): Promise<string> {
+  return deterministicDocumentId(companyId, scopedCopyKey(documentId, scope), sha256Hash)
 }
 
 interface CopySource {

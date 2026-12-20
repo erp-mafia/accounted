@@ -56,10 +56,11 @@ function Stage({ pane, ctx }: { pane: DecisionStage; ctx: StageContext }) {
 }
 
 /**
- * One row in focus, in place of the list, exactly as Inkommande opens an item
- * (InkorgFocus): back to Inkorg, "N av M" and the row's verb, the keys' hint,
- * the steps to the row before and after, then the row's stage on the desk.
- * The keys (J, K, Esc) are the page's.
+ * One row in focus, in place of the list, as Inkommande opens an item
+ * (InkorgFocus): back to the row's group, where it is in that group ("3 av
+ * 20"), the steps to the row before and after in it, then the row's stage on
+ * the desk. The page's heading already says Inkorg, and its help the keys
+ * (J, K, Esc), which are the page's.
  */
 export default function DecisionFocus({
   keys,
@@ -86,8 +87,8 @@ export default function DecisionFocus({
       ids={keys}
       focusId={openKey}
       motionState={motion}
-      viewLabel={t('title')}
-      context={open ? groupLabel(open.place) : null}
+      viewLabel={open ? groupLabel(open.place) : t('title')}
+      keysHint={false}
       onStep={onStep}
       onBack={onBack}
       renderStage={(key) => {

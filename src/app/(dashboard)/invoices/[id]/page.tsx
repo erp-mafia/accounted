@@ -171,6 +171,7 @@ import { isInvoiceOverdue, isInvoiceOwed } from '@/lib/invoices/overdue'
 import { newEditorHref } from '@/lib/invoices/editor/new-editor-params'
 import { CHANNEL_BLOCK_KEYS, isMailboxChannel, type EditorChannel } from '@/lib/invoices/editor/channel'
 import { DRAFT_SEND_SURFACE, draftChannelContext, resolveDraftSendFace } from '@/lib/invoices/draft-send-mode'
+import { checkedPeppolRefusal, peppolRefusalForInvoice, type PeppolRefusalState } from '@/components/invoices/peppol-refusal-state'
 import { preIssueRefusalText, savedDraftPreIssueRefusal } from '@/lib/invoices/editor/pre-issue-refusal'
 import { SplitButton, type SplitButtonOption } from '@/components/ui/split-button'
 import { useUiState } from '@/lib/hooks/use-ui-state'
@@ -535,7 +536,8 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
   // until the next press, as in the email dialog: a send the Peppol rules stop
   // leaves no delivery on the page to say it. A dialog opened again starts
   // clean, and one closed meanwhile, or left with the page, gets the toast.
-  const [peppolRefusal, setPeppolRefusal] = useState<string | null>(null)
+  const [peppolRefusalState, setPeppolRefusal] = useState<PeppolRefusalState | null>(null)
+  const peppolRefusal = peppolRefusalForInvoice(peppolRefusalState, invoice?.id)
   const peppolDialogOpenRef = useRef(false)
   useEffect(() => {
     peppolDialogOpenRef.current = showPeppolSendDialog
@@ -587,27 +589,28 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
           // Best effort: if the refusal envelope stalls past the timeout, the
           // check must not hold Send on status alone.
           if (!stale()) {
-            setPeppolRefusal(null)
+            setPeppolRefusal(current => checkedPeppolRefusal(current, peppolCheckInvoiceId, null))
             setPeppolCheck('clear')
           }
           return
         }
         if (stale()) return
         if (response.ok || !peppolSendRefused(response.status, body?.error?.code)) {
-          setPeppolRefusal(null)
+          setPeppolRefusal(current => checkedPeppolRefusal(current, peppolCheckInvoiceId, null))
           setPeppolCheck('clear')
           return
         }
-        setPeppolRefusal(getUserErrorMessage(body, {
+        const reason = getUserErrorMessage(body, {
           context: 'invoice',
           locale: locale.startsWith('sv') ? 'sv' : 'en',
           fallback: t('peppol_send_failed_description'),
-        }))
+        })
+        setPeppolRefusal(current => checkedPeppolRefusal(current, peppolCheckInvoiceId, reason))
         setPeppolCheck('refused')
       } catch {
         // Best effort: an unreachable or stalled check never holds Send.
         if (!stale()) {
-          setPeppolRefusal(null)
+          setPeppolRefusal(current => checkedPeppolRefusal(current, peppolCheckInvoiceId, null))
           setPeppolCheck('clear')
         }
       }
@@ -1838,7 +1841,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
             context: 'invoice',
             locale: locale.startsWith('sv') ? 'sv' : 'en',
           })
-      if (peppolDialogOpenRef.current) setPeppolRefusal(reason)
+      if (peppolDialogOpenRef.current) setPeppolRefusal({ invoiceId: invoice.id, text: reason, source: 'send' })
       else toast({ title: t('peppol_send_failed_title'), description: reason, variant: 'destructive' })
       // A failed send can still have issued the draft and recorded a failed
       // delivery: show where the invoice stands.

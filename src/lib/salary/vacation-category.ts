@@ -17,6 +17,7 @@
 
 import { roundOre } from '@/lib/money'
 import { roundPaidDays, storedPaidDaysPerDayOff } from './vacation-net-days'
+import { FISCAL_YEAR_RE } from '@/lib/invariants/fiscal-year'
 
 export const VACATION_CATEGORIES = ['paid', 'extra_paid', 'saved', 'unpaid', 'advance'] as const
 export type VacationCategory = (typeof VACATION_CATEGORIES)[number]
@@ -48,7 +49,7 @@ export function validateVacationCategoryLine(line: VacationCategoryLineShape): s
   }
   if (savedYear !== null && savedYear !== undefined) {
     if (category !== 'saved') return VACATION_SAVED_YEAR_VALIDATION_MESSAGE
-    if (!/^\d{4}$/.test(savedYear)) return VACATION_SAVED_YEAR_VALIDATION_MESSAGE
+    if (!FISCAL_YEAR_RE.test(savedYear)) return VACATION_SAVED_YEAR_VALIDATION_MESSAGE
   }
   return null
 }

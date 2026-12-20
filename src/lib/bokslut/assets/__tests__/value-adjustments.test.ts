@@ -330,6 +330,34 @@ describe('previewValueAdjustment', () => {
     ])
   })
 
+  it('takes the plan without the write-down from a mid-month start on the float share of the life', async () => {
+    // From 15 March 2024 over 320 months, the balansdag 2027-12-31 is
+    // 1412/31 of 9920/31 months in: 1 000 022,80 x 1412 / 9920 is exactly
+    // 142 341,955 kr, charged as 142 341,96. Both month counts are float
+    // quotients (monthsBetween), so multiplyDivideOre on them would give ,95.
+    const asset = building({
+      acquisition_date: '2024-03-15',
+      acquisition_cost: 1_000_022.8,
+      useful_life_months: 320,
+      value_adjustments: [adjustment({})],
+    })
+    const schedules = [
+      { id: 's-2024', fiscal_period_id: 'fp-2024', planned_depreciation: 29_545, journal_entry_id: 'je-2024' },
+      ...yearly(37_501, ['2025', '2026']),
+      { id: 's-2027', fiscal_period_id: 'fp-2027', planned_depreciation: 27_000, journal_entry_id: 'je-2027' },
+    ]
+    const { supabase } = context(asset, schedules)
+    const preview = await previewValueAdjustment(supabase as never, COMPANY, 'asset-1', {
+      kind: 'impairment_reversal',
+      fiscal_period_id: 'fp-2027',
+      recoverable_amount: 1_000_000,
+      reason: 'Marknaden har återhämtat sig.',
+    })
+    // Without the write-down: 1 000 022,80 - 142 341,96 = 857 680,84; carried
+    // at 1 000 022,80 - 131 547 - 240 000 = 628 475,80.
+    expect(preview.amount).toBe(229_205.04)
+  })
+
   it('never reverses a goodwill write-down', async () => {
     const goodwill = building({
       category: 'immaterial',

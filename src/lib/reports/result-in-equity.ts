@@ -11,6 +11,16 @@ export interface ResultInEquity {
   unclosedResult: number
   /** Whether a transfer off the result accounts was found, so that only `unclosedResult` is still to be added to equity. */
   resultTransferred: boolean
+  /**
+   * What a transfer through 899x that both views hold moved to eget kapital,
+   * credit-positive, when it left more than the öre of whole kronor on the
+   * result accounts: a part, the result before tax, a loss moved as a profit.
+   * Null otherwise, also until `equityVerifikat` show where it went. The form
+   * is then wrong, and partialTransferWarning says by how much.
+   */
+  partTransferred: number | null
+  /** 899x holds more than the öre of a whole transfer: the year's verifikat on eget kapital (loadEquityVerifikat) say whether it went there. */
+  needsEquityVerifikat: boolean
 }
 
 const netCredit = (rows: readonly TrialBalanceRow[], counts: (account: string) => boolean): number =>
@@ -33,21 +43,38 @@ const netCredit = (rows: readonly TrialBalanceRow[], counts: (account: string) =
  * statement. It is read as a transfer when it took the whole result off the
  * result accounts: with 899x counted they are at zero, or hold the öre of a
  * transfer in whole kronor, so the closed balance sheet ties as it stands.
- * Where the result went is the caller's check (resultMovedToEquity). A part,
- * the result before tax or the wrong side leaves something on them, so the
- * caller's balance check sees it.
+ * Where the result went is the caller's check (resultMovedToEquity).
+ *
+ * A part, the result before tax or the wrong side has moved something too,
+ * when `equityVerifikat` show that the verifikat on 899x put all of it on eget
+ * kapital. The balance sheet is then held against what it left
+ * (`unclosedResult`), and `partTransferred` names what it moved: equity
+ * already has that, and adding the whole result once more would put the
+ * balance sheet off by it, not by what is wrong. 899x booked against anything
+ * else (the tax, an öresutjämning, a sale) is not a transfer, and the balance
+ * sheet is off by it.
  */
 export function resultInEquity(
   closedRows: readonly TrialBalanceRow[],
   preClosingRows: readonly TrialBalanceRow[],
+  equityVerifikat: readonly EquityVerifikat[] | null = null,
 ): ResultInEquity {
   const unclosedResult = netCredit(closedRows, isResultatkonto)
   const leftOutOfPreClosing = roundOre(netCredit(preClosingRows, isResultatkonto) - unclosedResult)
-  const wholeResultThroughAretsResultat =
-    agreesInBooks(unclosedResult, 0) && !isZeroOre(netCredit(preClosingRows, isAretsResultatAccount))
+  // Dr 8999 for a profit: what a transfer the pre-closing view holds moved.
+  const throughAretsResultat = roundOre(-netCredit(preClosingRows, isAretsResultatAccount))
+  const wholeResultThroughAretsResultat = agreesInBooks(unclosedResult, 0) && !isZeroOre(throughAretsResultat)
+  const partOnAretsResultat =
+    isZeroOre(leftOutOfPreClosing) && !agreesInBooks(unclosedResult, 0) && !agreesInBooks(throughAretsResultat, 0)
+  const partThroughAretsResultat =
+    partOnAretsResultat &&
+    equityVerifikat !== null &&
+    agreesInBooks(toEquityThroughAretsResultat(equityVerifikat), throughAretsResultat)
   return {
     unclosedResult,
-    resultTransferred: !isZeroOre(leftOutOfPreClosing) || wholeResultThroughAretsResultat,
+    resultTransferred: !isZeroOre(leftOutOfPreClosing) || wholeResultThroughAretsResultat || partThroughAretsResultat,
+    partTransferred: partThroughAretsResultat ? throughAretsResultat : null,
+    needsEquityVerifikat: partOnAretsResultat,
   }
 }
 
@@ -99,6 +126,17 @@ export async function loadEquityVerifikat(
 
 const books = ({ lines }: AccountLinesEntry, counts: (account: string) => boolean): boolean =>
   lines.some((line) => counts(line.account_number))
+
+/** What the verifikat on 899x that both views hold put on eget kapital, credit-positive. */
+function toEquityThroughAretsResultat(verifikat: readonly EquityVerifikat[]): number {
+  return sumOre(
+    verifikat
+      .filter((entry) => !entry.leftOutOfPreClosing && books(entry, isAretsResultatAccount))
+      .flatMap(({ lines }) => lines)
+      .filter((line) => BAS_EQUITY_ACCOUNTS.includes(line.account_number))
+      .map((line) => (Number(line.credit_amount) || 0) - (Number(line.debit_amount) || 0)),
+  )
+}
 
 /**
  * The year's result as its verifikat on eget kapital tell it, credit-positive

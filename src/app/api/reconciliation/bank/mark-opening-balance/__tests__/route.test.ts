@@ -133,6 +133,25 @@ describe('POST /api/reconciliation/bank/mark-opening-balance', () => {
     expect(body.error).toMatch(/kopplad till en banktransaktion/)
   })
 
+  it.each([
+    [
+      'Opening balance would leave out accounts the year opens on: 1510, 2081, 2440',
+      /^Verifikationen är inte årets hela ingående balans\. Året öppnar också med saldon på 1510, 2081, 2440, som den inte har med\./,
+    ],
+    ['Fiscal period already has an opening balance', /^Räkenskapsåret har redan en ingående balans/],
+  ])('refuses a verifikat that is not the year\'s whole IB (#5524): %s', async (message, expected) => {
+    enqueue({ error: { message } })
+
+    const request = createMockRequest('/api/reconciliation/bank/mark-opening-balance', {
+      method: 'POST',
+      body: { journal_entry_id: JE_ID },
+    })
+
+    const { status, body } = await parseJsonResponse<{ error: string }>(await POST(request, emptyParams))
+    expect(status).toBe(400)
+    expect(body.error).toMatch(expected)
+  })
+
   it('falls back to a generic Swedish 400 for an unrecognised RPC error', async () => {
     enqueue({ error: { message: 'something unexpected' } })
 

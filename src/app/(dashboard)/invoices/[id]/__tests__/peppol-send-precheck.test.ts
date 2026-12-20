@@ -38,14 +38,15 @@ describe('the Peppol send dialog says a refusal before Send is pressed', () => {
   it('a refusal puts its reason in the footer, read as a send refusal is, and keeps Send off', () => {
     const refused = check.slice(check.indexOf('if (response.ok || '))
     // The route's envelope through the shared reader: the BIS rules broken, each in the page language.
-    expect(refused).toMatch(/setPeppolRefusal\(getUserErrorMessage\(body, \{\s*context: 'invoice',\s*locale: locale\.startsWith\('sv'\) \? 'sv' : 'en',\s*fallback: t\('peppol_send_failed_description'\),\s*\}\)\)/)
+    expect(refused).toContain('const reason = getUserErrorMessage(body, {')
+    expect(refused).toContain('setPeppolRefusal(current => checkedPeppolRefusal(current, peppolCheckInvoiceId, reason))')
     expect(refused.indexOf('setPeppolRefusal(')).toBeLessThan(refused.indexOf("setPeppolCheck('refused')"))
   })
 
   it('a clean check clears a dry-run refusal: the preview gates now pass', () => {
-    expect(check).not.toMatch(/setPeppolRefusal\(\(/)
+    expect(check).toContain('checkedPeppolRefusal')
     const clean = between(check, 'if (response.ok || ', 'return')
-    expect(clean).toContain('setPeppolRefusal(null)')
+    expect(clean).toContain('setPeppolRefusal(current => checkedPeppolRefusal(current, peppolCheckInvoiceId, null))')
     expect(clean).toContain("setPeppolCheck('clear')")
   })
 
@@ -60,7 +61,7 @@ describe('the Peppol send dialog says a refusal before Send is pressed', () => {
     const request = between(check, 'await fetch(', 'await response.json()')
     expect(request).toContain('signal: AbortSignal.timeout(PEPPOL_CHECK_TIMEOUT_MS)')
     // The abort lands in the catch, which lets Send go unless the check is stale.
-    expect(check).toMatch(/catch \{[^}]*if \(!stale\(\)\) \{\s*setPeppolRefusal\(null\)\s*setPeppolCheck\('clear'\)/)
+    expect(check).toMatch(/catch \{[^}]*if \(!stale\(\)\) \{\s*setPeppolRefusal\(current => checkedPeppolRefusal\(current, peppolCheckInvoiceId, null\)\)\s*setPeppolCheck\('clear'\)/)
   })
 
   it('a usage cap, a sign-in, a rate limit or a server error do not hold Send', () => {

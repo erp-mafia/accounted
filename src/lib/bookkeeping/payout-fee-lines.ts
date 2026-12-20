@@ -25,6 +25,7 @@
  */
 import { PAYMENT_FEE_ACCOUNT } from '@/lib/bookkeeping/payment-fee'
 import { roundOre, sumOre } from '@/lib/money'
+import { ACCOUNT_NUMBER_RE } from '@/lib/invariants/account-number'
 
 /** At most this many fee rows on one bank row (MatchBatchSchema, match_batch_allocate). */
 export const MAX_PAYOUT_FEES = 5
@@ -58,7 +59,7 @@ const PAYOUT_FEE_CLASS = PAYMENT_FEE_ACCOUNT.slice(0, 1)
 
 /** A four-digit account in the fee class. Whether it is active is the chart's answer. */
 export function isPayoutFeeAccount(account: string): boolean {
-  return typeof account === 'string' && /^\d{4}$/.test(account) && account[0] === PAYOUT_FEE_CLASS
+  return typeof account === 'string' && ACCOUNT_NUMBER_RE.test(account) && account[0] === PAYOUT_FEE_CLASS
 }
 
 /** The rows as the verifikat carries them: öre-rounded amounts, the default text where none is given. */

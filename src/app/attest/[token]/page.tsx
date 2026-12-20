@@ -29,7 +29,11 @@ export default async function AttestPage({
   const { beslut } = await searchParams
   const service = createServiceClientNoCookies()
   const log = createLogger('attest-link-page')
-  const resolved = await resolveAttestLink(service, token).catch(() => null)
+  const resolved = await resolveAttestLink(service, token).catch((error) => {
+    // Fails closed: the page opens nothing it could not check.
+    log.error('attest link could not be resolved; shown as no longer valid', error)
+    return null
+  })
 
   // Unknown, expired and used read the same: the link no longer opens
   // anything, and the invoice can still be attested in Accounted.

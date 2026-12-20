@@ -29,7 +29,7 @@ describe('a refused Peppol send says why for as long as its dialog is open', () 
   it('keeps the reason in the footer, and uses the toast only when the dialog was closed meanwhile', () => {
     const refused = send.slice(send.indexOf('} catch (error) {'))
     expect(refused).toContain(
-      "if (peppolDialogOpenRef.current) setPeppolRefusal(reason)\n      else toast({ title: t('peppol_send_failed_title'), description: reason, variant: 'destructive' })",
+      "if (peppolDialogOpenRef.current) setPeppolRefusal({ invoiceId: invoice.id, text: reason, source: 'send' })\n      else toast({ title: t('peppol_send_failed_title'), description: reason, variant: 'destructive' })",
     )
     expect(count(refused, 'toast(')).toBe(1)
     // The dialog closes at the month's limit and once the send went through, never on a refusal.
@@ -56,7 +56,7 @@ describe('a refused Peppol send says why for as long as its dialog is open', () 
     expect(opening).toContain('peppolDialogOpenRef.current = showPeppolSendDialog')
     expect(opening).toContain('if (showPeppolSendDialog) setPeppolRefusal(null)')
     const check = between('const peppolCheckInvoiceId', '}, [showPeppolSendDialog, peppolAttachmentsBusy')
-    expect(check).toContain('setPeppolRefusal(null)')
+    expect(check).toContain('checkedPeppolRefusal(current, peppolCheckInvoiceId, null)')
   })
 
   it('keeps a refused send visible on the page after the dialog closes', () => {

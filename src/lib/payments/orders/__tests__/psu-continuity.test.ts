@@ -23,7 +23,7 @@ beforeEach(() => {
   db = createTableMockSupabase({
     company_settings: { data: { org_number: '556677-8899' } },
     bankid_identities: { data: null },
-    payment_signers: { data: null },
+    company_payment_signers: { data: null },
     payment_order_events: { data: null },
   })
   mock.supabase = db.supabase

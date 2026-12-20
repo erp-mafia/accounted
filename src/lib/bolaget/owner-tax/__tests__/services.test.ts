@@ -9,7 +9,13 @@ import { createTableMockSupabase } from '@/tests/helpers'
 import type { OperationContext } from '@/lib/operations/types'
 
 vi.mock('@/lib/bolaget/share-register', () => ({ loadShareRegisterData: vi.fn() }))
-vi.mock('@/lib/bolaget/capital/dividends', () => ({ loadDividends: vi.fn(), loadDistributions: vi.fn(), listLedgerDividendPayouts: vi.fn() }))
+vi.mock('@/lib/bolaget/capital/dividends', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/bolaget/capital/dividends')>()),
+  loadDividends: vi.fn(),
+  loadDistributions: vi.fn(),
+  payoutsNotCountedAsReceived: vi.fn(),
+  equityPayoutsAwaitingRecipients: vi.fn().mockResolvedValue([]),
+}))
 vi.mock('@/lib/bolaget/capital/contributions', () => ({ loadContributions: vi.fn() }))
 vi.mock('@/lib/bolaget/capital/ku31', () => ({
   loadKu31Settings: vi.fn(),
@@ -46,7 +52,7 @@ vi.mock('@/lib/dates/iso', async (importOriginal) => ({
 }))
 
 const { loadShareRegisterData } = await import('@/lib/bolaget/share-register')
-const { loadDividends, loadDistributions, listLedgerDividendPayouts } = await import('@/lib/bolaget/capital/dividends')
+const { loadDividends, loadDistributions, payoutsNotCountedAsReceived, equityPayoutsAwaitingRecipients } = await import('@/lib/bolaget/capital/dividends')
 const { loadContributions } = await import('@/lib/bolaget/capital/contributions')
 const { loadKu31Settings, famansDerivationFor, companyIdentity } = await import('@/lib/bolaget/capital/ku31')
 const { loadRegisterParties, ensureRegisterParty } = await import('@/lib/bolaget/people')
@@ -123,7 +129,8 @@ beforeEach(() => {
   ] as never)
   vi.mocked(loadDistributions).mockResolvedValue(new Map([['div-1', [{ party_id: ANNA, share_count: 600, amount: 60_000, by_class: [] }, { party_id: HOLDING, share_count: 400, amount: 40_000, by_class: [] }]]]))
   vi.mocked(loadContributions).mockResolvedValue([])
-  vi.mocked(listLedgerDividendPayouts).mockResolvedValue([])
+  vi.mocked(payoutsNotCountedAsReceived).mockResolvedValue([])
+  vi.mocked(equityPayoutsAwaitingRecipients).mockResolvedValue([])
   vi.mocked(accountRangeMovement).mockResolvedValue(0)
   vi.mocked(accountRangeBalance).mockResolvedValue(0)
   vi.mocked(loadKu31Settings).mockResolvedValue({ famansforetag: true } as never)
@@ -382,12 +389,16 @@ describe('loadK10Year', () => {
   })
 
   it('names the year\'s payouts on 2898 without recipients: they count 0 kr and the PDF waits', async () => {
-    vi.mocked(listLedgerDividendPayouts).mockResolvedValue([{ journal_entry_id: 'je-1', voucher: 'A12', entry_date: '2026-05-20', description: 'Utdelning', amount: 100_000, account: '2898' }])
+    vi.mocked(payoutsNotCountedAsReceived).mockResolvedValue([{ journal_entry_id: 'je-1', voucher: 'A12', entry_date: '2026-05-20', description: 'Utdelning', amount: 100_000, account: '2898' }])
     const view = await loadK10Year(ctx, 2026)
-    expect(vi.mocked(listLedgerDividendPayouts).mock.calls[0]!.slice(1)).toEqual([COMPANY, 2026])
-    expect(view.unlinked_dividend_payouts).toHaveLength(1)
-    expect(k10PdfBlockedReason(view)).toContain('A12 2026-05-20 (100 000 kr)')
-    vi.mocked(listLedgerDividendPayouts).mockResolvedValue([])
+    // Matched against every dividend of the register, as KU31 matches them.
+    expect(vi.mocked(payoutsNotCountedAsReceived).mock.calls[0]!.slice(1)).toEqual([COMPANY, 2026, await vi.mocked(loadDividends).mock.results[0]!.value])
+    expect(view.unlinked_dividend_payouts.map((p) => p.journal_entry_id)).toEqual(['je-1'])
+    expect(k10PdfBlockedReason(view)).toMatchObject({ code: 'K10_DIVIDENDS_UNLINKED', messageSv: expect.stringContaining('A12 2026-05-20 (100 000 kr)') })
+    vi.mocked(payoutsNotCountedAsReceived).mockResolvedValue([])
+    // div-2 of the year is still only decided.
+    expect(k10PdfBlockedReason(await loadK10Year(ctx, 2026))).toMatchObject({ code: 'K10_DIVIDEND_UNBOOKED', messageSv: expect.stringContaining('en utdelning med betalningsdag 2026 står som beslutad') })
+    vi.mocked(loadDividends).mockResolvedValue([{ id: 'div-1', status: 'paid', payment_date: '2026-05-15' }, { id: 'div-3', status: 'decided', payment_date: '2027-05-15' }] as never)
     expect(k10PdfBlockedReason(await loadK10Year(ctx, 2026))).toBeNull()
   })
 

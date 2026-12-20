@@ -41,6 +41,7 @@ export async function copyToClipboard(text: string): Promise<CopyResult> {
     await clipboard.writeText(text)
     return 'copied'
   } catch {
+    // Permission refused or the page lost focus: the caller shows the failed state.
     return 'failed'
   }
 }
