@@ -190,8 +190,8 @@ const Ku31StatusOut = z.object({
   last_generated_at: z.string().nullable(),
   blockers: z.array(z.object({ code: z.string(), message_sv: z.string(), party_id: z.string().optional() })),
   warnings: z
-    .array(z.object({ code: z.string(), message_sv: z.string() }))
-    .describe('What the file leaves out without blocking it. KU31_EQUITY_PAYOUT: payouts straight from eget kapital without recipients (equity_payouts). KU31_REPAYMENT_NOT_INCLUDED: a minskning av aktiekapitalet för återbetalning registered in the year, which Skatteverket wants on KU31 (without indragning) or KU32 (inlösen); Accounted does not report it yet.'),
+    .array(z.object({ code: z.string(), message_sv: z.string(), vouchers: z.string().optional().describe('KU31_UNPAID_DIVIDEND: the verifikat it is about.'), amount: z.number().optional().describe('KU31_UNPAID_DIVIDEND: what was unpaid of them when the year ended.') }))
+    .describe('What the file leaves out without blocking it. KU31_EQUITY_PAYOUT: payouts straight from eget kapital without recipients (equity_payouts). KU31_UNPAID_DIVIDEND, once the year has ended: dividends decided on 2898 in it that belong to none the register has for the year, unpaid when it ended. KU31_REPAYMENT_NOT_INCLUDED: a minskning av aktiekapitalet för återbetalning registered in the year, which Skatteverket wants on KU31 (without indragning) or KU32 (inlösen); Accounted does not report it yet.'),
   ready: z.boolean(),
 })
 
@@ -244,6 +244,7 @@ export const ku31StatusGet = defineOperation({
       'KU31_UNBOOKED_DIVIDEND: a dividend with a betalningsdag in the year is only decided; book or cancel it first. One recorded from the ledger and saved by half is refused by the booking: cancel it and record the recipients again.',
       'KU31_LEDGER_PAYOUT: a payout on 2898 in the year (ledger_payouts) has no recipients; gnubok_record_ledger_dividend stages who received it, starting from the aktiebok\'s split (or Bolaget, Kapital in Accounted). Not when it pays a dividend decided in the register (gnubok_create_dividend), such as one transfer in December with the rest in January: that dividend is in KU31 already and would be in it twice.',
       'KU31_EQUITY_PAYOUT (a warning): a verifikat debits 2091 or 2098 against an asset (equity_payouts) and no dividend names it. Ask whether it was a dividend not already in the register; if so, record who received it with gnubok_record_ledger_dividend, or the file leaves it out.',
+      'KU31_UNPAID_DIVIDEND (a warning): a verifikat moved fritt eget kapital to 2898 in the year, it belongs to no dividend the register has for the year, and all or part of it was unpaid when the year ended. Ask when it could be drawn: that is the year it is income, paid or not (IL 42 kap. 12 §), usually the day of the bolagsstämma. In this year and paid since: record who received it on its payout with gnubok_record_ledger_dividend, decided_on being the day it was decided and paid_on the day it could be drawn, in this year; already recorded with days in a later year, cancel that record and record it again. In this year and still unpaid: the file leaves it out, so the company reports it by hand.',
     ],
     example: { response: { data: { income_year: 2026, deadline: '2027-02-01', ready: false, blockers: [{ code: 'KU31_FAMANS_UNANSWERED', message_sv: 'Svara på om bolaget är ett fåmansföretag...' }] }, meta: META } },
   },

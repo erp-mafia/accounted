@@ -41,6 +41,8 @@ import { findFiscalPeriod } from '@/lib/bookkeeping/engine'
 import { generateTrialBalance } from '@/lib/reports/trial-balance'
 import { fetchEntryLines } from '@/lib/bookkeeping/entry-lines'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
+import { accountBalanceThrough } from '@/lib/bookkeeping/account-balance'
+import { correctedOriginalOf, liveEntryOf } from '@/lib/core/bookkeeping/correction-chain'
 import { negatesOriginal } from '@/lib/core/bookkeeping/correction-shape'
 import { roundOre, sumOre } from '@/lib/money'
 import { chunk } from '@/lib/utils'
@@ -1744,6 +1746,241 @@ export async function payoutsAwaitingRecipients(
  */
 export async function equityPayoutsAwaitingRecipients(supabase: SupabaseClient, companyId: string, year: number): Promise<LedgerPayout[]> {
   return unlinkedEquityPayouts(supabase, companyId, `${year}-01-01`, `${year}-12-31`)
+}
+
+/** Dividends of an inkomstår that only the ledger has, and what was unpaid of them when it ended. */
+export interface UnpaidDividends {
+  /** What was unpaid of them together. */
+  amount: number
+  /** The verifikat that decided them, in booked order. Several when the ledger does not say which of them the amount is of. */
+  decisions: Array<{ voucher: string; decided_on: string }>
+}
+
+/** The fritt eget kapital a dividend is decided from, whoever booked it. Not 2093: a shareholder's contribution repaid is no dividend. */
+const DECIDED_FROM_ACCOUNTS: readonly string[] = ['2090', '2091', '2097', '2098', '2099']
+
+/**
+ * The dividends decided on 2898 in an inkomstår that no dividend in the
+ * register stands for, when they were unpaid as the year ended. KU31 and K10
+ * count the register's dividends and wait for the payouts of others, so one
+ * nobody had paid yet is in neither, though a dividend is income of the year
+ * it could be drawn (IL 42 kap. 12 §). Null when there is none, and until the
+ * year has ended: it can still be paid in it.
+ *
+ * A decision is a posted verifikat that moves fritt eget kapital to 2898, for
+ * as much as it moves: never a transfer that came back (D 1930) or another
+ * debt. The register's own are known by their verifikat, and account for their
+ * own amount of it, also when it was corrected to more. A rättelse stands for
+ * the verifikat it corrects; one behind a lock leaves the original posted
+ * (correctEntry), and then the original stands, with the amount it was
+ * corrected to.
+ *
+ * The rest are paid by the year's debits on 2898 that are not the register's
+ * own, and by what the register has for the year without one: recipients
+ * entered on a payout made after it or one that came back, and a dividend only
+ * decided. Recipients are the year's when the dividend was decided in it, or
+ * before it and could be drawn in it (payment_date): then they pay the debt the
+ * year began with when that covers them. Each other payment pays the
+ * decision its record names, else the year's when the
+ * person entered a decision day in it, else the one before it of exactly its
+ * amount, else any before it, the debt the year began with included, and only
+ * then one after it: a payout can be booked before its decision. Less than a
+ * krona for each payout is rounding, not a dividend.
+ */
+export async function dividendsUnpaidAtYearEnd(
+  supabase: SupabaseClient,
+  companyId: string,
+  year: number,
+  dividends: ReadonlyArray<MatchedDividend & Pick<DividendRow, 'payment_date' | 'decision_entry_id'>>,
+): Promise<UnpaidDividends | null> {
+  const from = `${year}-01-01`
+  const yearEnd = `${year}-12-31`
+  const today = todayIsoStockholm()
+  if (today <= yearEnd) return null
+  const { entries, undone } = await ledgerDividendPayouts(supabase, companyId, from, yearEnd)
+  const standing = entries.filter((e) => !undone.has(e.payout.journal_entry_id) && !NO_PAYOUT_SOURCES.includes(e.source_type ?? ''))
+  const register = dividends.filter((d) => d.status !== 'cancelled')
+  const own = new Map(register.filter((d) => d.origin !== 'ledger' && d.decision_entry_id).map((d) => [d.decision_entry_id!, Number(d.total_amount)]))
+  // Nearly every company: no dividend was decided in the year, and nothing more is read.
+  if (!standing.some((e) => e.credit > 0)) return null
+
+  const { originals, ofStanding } = await correctedIn(supabase, companyId, standing)
+  const original = (e: LiabilityEntry) => originals.get(e.payout.journal_entry_id) ?? e.payout.journal_entry_id
+  const booked = standing.filter((e) => !ofStanding.has(e.payout.journal_entry_id))
+  // The register's own too: one behind a lock can have been corrected to more than the register has.
+  const credits = booked.filter((e) => e.credit > 0)
+  const decided = await decidedAmounts(supabase, companyId, credits.map((e) => e.payout.journal_entry_id))
+  const decisions = credits
+    .map((e) => ({
+      ids: [e.payout.journal_entry_id, original(e)],
+      voucher: e.payout.voucher,
+      decided_on: e.payout.entry_date,
+      left: roundOre((decided.get(e.payout.journal_entry_id) ?? 0) - (own.get(original(e)) ?? 0)),
+      mayBeUnpaid: false,
+    }))
+    .filter((d) => d.left > 0)
+  if (decisions.length === 0) return null
+  const owedOn = async (day: string) => {
+    const balance = await accountBalanceThrough(supabase, companyId, DIVIDEND_LIABILITY_ACCOUNT, day)
+    if (balance === null) throw new Error('2898 balance read failed')
+    return roundOre(-balance)
+  }
+  // Nothing on 2898 was unpaid, however it was settled, but for what a rättelse after the year raised a decision by.
+  const correctedHere = new Set([...ofStanding].map((id) => originals.get(id)))
+  const raisedSince = sumOre(credits.filter((e) => !correctedHere.has(e.payout.journal_entry_id)).map((e) => Math.max(0, roundOre((decided.get(e.payout.journal_entry_id) ?? 0) - e.credit))))
+  const most = (await owedOn(yearEnd)) > 0 ? Infinity : raisedSince
+  if (most <= 0) return null
+
+  /** Recipients entered from the ledger for a dividend that could be drawn in the year, decided in it or before. */
+  const drawnInYear = (d: (typeof dividends)[number]) => d.origin === 'ledger' && ku31IncomeYear(d.payment_date) === year
+  const ofYear = (d: (typeof dividends)[number]) =>
+    (d.decided_on >= from && d.decided_on <= yearEnd) || drawnInYear(d) || decisions.some(({ ids }) => d.decision_entry_id !== null && ids.includes(d.decision_entry_id))
+  // The register has a dividend whose decision was reversed here: the same amount booked again by hand is that one.
+  for (const d of register) {
+    if (d.origin === 'ledger' || d.status === 'decided' || !ofYear(d) || booked.some((e) => original(e) === d.decision_entry_id)) continue
+    const again = decisions.find((decision) => decision.left === roundOre(d.total_amount))
+    if (again) again.left = 0
+  }
+
+  const { paying } = await matchLedgerPayouts(supabase, companyId, from, today, dividends, yearEnd)
+  const ownPaying = paying.filter(({ dividend }) => dividend.origin !== 'ledger')
+  const ofRegister = new Set([...register.filter((d) => d.origin !== 'ledger').map((d) => d.payout_entry_id), ...ownPaying.flatMap(({ payouts }) => payouts.map((p) => p.journal_entry_id))])
+
+  // What the year began with on 2898 beside the register's own, or what was paid ahead of a decision then.
+  const before = await owedOn(addDaysIso(from, -1))
+  const [first] = entries
+  const began = before === 0 && first?.source_type === 'opening_balance' ? addedDebt(first) : before
+  const ownBefore = register.filter((d) => d.origin !== 'ledger' && d.status !== 'decided' && d.decided_on < from)
+  const paidOn = await entryStates(supabase, companyId, ownBefore.flatMap((d) => d.payout_entry_id ?? []))
+  const ownOwed = sumOre(
+    ownBefore.map((d) => {
+      if (d.payout_entry_id && (paidOn.get(d.payout_entry_id)?.entry_date ?? '') < from) return 0
+      const paidBefore = ownPaying.filter((m) => m.dividend === d).flatMap((m) => m.payouts.filter((p) => p.entry_date < from))
+      return roundOre(Number(d.total_amount) - sumOre(paidBefore.map((p) => p.amount)))
+    }),
+  )
+  const BEGAN = 'began'
+  const debts = [{ ids: [BEGAN], voucher: '', decided_on: '', left: Math.max(0, roundOre(began - ownOwed)), mayBeUnpaid: false }, ...decisions]
+
+  const debits = booked.filter((e) => e.payout.amount > 0)
+  const inYear = new Set(debits.map(original))
+  const records = register.filter((d) => d.origin === 'ledger' && d.payout_entry_id !== null)
+  const elsewhere = records.filter((d) => ofYear(d) && !inYear.has(d.payout_entry_id!))
+  // One paid straight from eget kapital is another dividend, with no debt on 2898, unless it is of that very decision.
+  const fromEquity = new Set(equityPayoutsIn(elsewhere.length > 0 ? await entryLinesOf(supabase, companyId, elsewhere.map((d) => d.payout_entry_id!), { alsoReversed: true }) : []).map((p) => p.journal_entry_id))
+  const decisionOf = (d: (typeof dividends)[number]): string | null => {
+    if (!fromEquity.has(d.payout_entry_id!)) return d.decision_entry_id
+    return decisions.find(({ ids, decided_on, left }) => ids.includes(d.decision_entry_id ?? '') || (decided_on === d.decided_on && left === roundOre(d.total_amount)))?.ids[0] ?? null
+  }
+  // A decision day the same as the payout's is what the form fills in: it says something only when a decision has that day.
+  const entered = (d: (typeof dividends)[number], paidOn: string) => (d.decided_on !== paidOn || decisions.some((x) => x.decided_on === d.decided_on) ? d.decided_on : null)
+  const payments: Array<{ day: string; amount: number; of: string | null; entered: string | null }> = [
+    ...(began < 0 ? [{ day: from, amount: -began, of: null, entered: null }] : []),
+    ...debits
+      .filter((e) => !ofRegister.has(original(e)) && !ofRegister.has(e.payout.journal_entry_id))
+      .map((e) => {
+        const record = records.find((d) => d.payout_entry_id === original(e))
+        return { day: e.payout.entry_date, amount: e.payout.amount, of: record && !ofYear(record) ? BEGAN : (record?.decision_entry_id ?? null), entered: record ? entered(record, e.payout.entry_date) : null }
+      }),
+    ...elsewhere.map((d) => ({ day: yearEnd, amount: Number(d.total_amount), of: decisionOf(d), entered: d.decided_on })).filter((p, i) => p.of !== null || !fromEquity.has(elsewhere[i]!.payout_entry_id!)),
+    ...register.filter((d) => d.origin !== 'ledger' && d.status === 'decided' && ofYear(d)).map((d) => ({ day: yearEnd, amount: Number(d.total_amount), of: null, entered: d.decided_on })),
+  ].sort((a, b) => Number(a.of === null) - Number(b.of === null) || a.day.localeCompare(b.day))
+  for (const payment of payments) {
+    let amount = payment.amount
+    const pay = (paid: typeof debts) => {
+      if (amount <= 0) return
+      const exact = paid.filter((d) => d.left === amount)
+      for (const d of exact.length === 1 ? exact : paid) {
+        const now = Math.min(d.left, amount)
+        d.left = roundOre(d.left - now)
+        amount = roundOre(amount - now)
+        if (paid.length > 1 && exact.length !== 1) d.mayBeUnpaid = true
+      }
+    }
+    const its = debts.filter((d) => payment.of !== null && d.ids.includes(payment.of))
+    if (its.length > 0) {
+      pay(its)
+      continue
+    }
+    // Decided before the year: the debt it began with first. When that does not cover it, one of the year booked no later than its payout.
+    const earlier = payment.entered !== null && payment.entered < from
+    if (earlier) {
+      if (debts[0]!.left >= amount) pay(debts.slice(0, 1))
+    } else if (payment.entered !== null) {
+      pay(decisions.filter((d) => d.left > 0 && d.decided_on === payment.entered))
+      pay(decisions.filter((d) => d.left > 0))
+    }
+    pay(debts.filter((d) => d.left > 0 && d.decided_on <= payment.day))
+    if (!earlier) pay(debts.filter((d) => d.left > 0 && d.decided_on > payment.day))
+  }
+  const amount = Math.min(most, sumOre(decisions.map((d) => d.left)))
+  if (amount < Math.max(1, payments.length)) return null
+  return { amount, decisions: decisions.filter((d) => d.left > 0 || d.mayBeUnpaid).map(({ voucher, decided_on }) => ({ voucher, decided_on })) }
+}
+
+/**
+ * Of these verifikat, the original each rättelse corrects, and the rättelser
+ * whose original still stands: one behind a lock is never written to, and it
+ * is the one that counts (correctEntry).
+ */
+async function correctedIn(supabase: SupabaseClient, companyId: string, entries: readonly LiabilityEntry[]): Promise<{ originals: Map<string, string>; ofStanding: Set<string> }> {
+  const originals = new Map<string, string>()
+  const ofStanding = new Set<string>()
+  for (const { payout, source_type } of entries) {
+    if (source_type !== 'correction') continue
+    const { data, error } = await supabase.from('journal_entries').select('correction_of_id').eq('company_id', companyId).eq('id', payout.journal_entry_id).maybeSingle()
+    if (error) throw new Error(`journal_entries read failed: ${error.message}`)
+    const original = await correctedOriginalOf(supabase, companyId, { id: payout.journal_entry_id, correction_of_id: (data as { correction_of_id: string | null } | null)?.correction_of_id })
+    if (!original) continue
+    originals.set(payout.journal_entry_id, original.id)
+    if ((await entryStates(supabase, companyId, [original.id])).get(original.id)?.status === 'posted') ofStanding.add(payout.journal_entry_id)
+  }
+  return { originals, ofStanding }
+}
+
+/**
+ * What each of these posted verifikat moves from fritt eget kapital to 2898.
+ * For one a storno takes back all the same (behind a lock the original stays
+ * posted), what its rättelse moves, followed to the one that is posted now: 0
+ * when it was only reversed.
+ */
+async function decidedAmounts(supabase: SupabaseClient, companyId: string, entryIds: readonly string[]): Promise<Map<string, number>> {
+  const moved = async (ids: readonly string[]) => {
+    const fromEquity = new Map<string, number>()
+    const credited = new Map<string, number>()
+    const add = (to: Map<string, number>, id: string, amount: number) => to.set(id, roundOre((to.get(id) ?? 0) + amount))
+    for (const line of ids.length > 0 ? await entryLinesOf(supabase, companyId, ids) : []) {
+      if (DECIDED_FROM_ACCOUNTS.includes(line.account_number)) add(fromEquity, line.journal_entry_id, Number(line.debit_amount) - Number(line.credit_amount))
+      if (line.account_number === DIVIDEND_LIABILITY_ACCOUNT) add(credited, line.journal_entry_id, Number(line.credit_amount))
+    }
+    return new Map([...fromEquity].map(([id, amount]) => [id, Math.max(0, Math.min(amount, credited.get(id) ?? 0))]))
+  }
+  const amounts = await moved(entryIds)
+  if (amounts.size === 0) return amounts
+  const { data, error } = await supabase.from('journal_entries').select('reverses_id').eq('company_id', companyId).eq('status', 'posted').in('reverses_id', [...amounts.keys()])
+  if (error) throw new Error(`journal_entries read failed: ${error.message}`)
+  for (const { reverses_id } of (data ?? []) as Array<{ reverses_id: string }>) {
+    const { data: corrections, error: failed } = await supabase.from('journal_entries').select('id').eq('company_id', companyId).eq('correction_of_id', reverses_id).in('status', ['posted', 'reversed'])
+    if (failed) throw new Error(`journal_entries read failed: ${failed.message}`)
+    const live: string[] = []
+    for (const { id } of (corrections ?? []) as Array<{ id: string }>) {
+      const now = await liveEntryOf(supabase, companyId, id)
+      if ('id' in now) live.push(now.id)
+    }
+    amounts.set(reverses_id, sumOre([...(await moved(live)).values()]))
+  }
+  return amounts
+}
+
+/** The verifikat of such dividends, as the KU31 page and the sentence below name them: "A12 (2026-06-01), A31 (2026-12-10)". */
+export function unpaidDecisions({ decisions }: UnpaidDividends): string {
+  return decisions.map((d) => `${d.voucher} (${d.decided_on})`).join(', ')
+}
+
+/** What KU31 and K10 say about them. `lacks` is what they are missing from. The ledger has the debt, not the day it could be drawn. */
+export function unpaidDividendsSv(year: number, unpaid: UnpaidDividends, lacks: string): string {
+  const one = unpaid.decisions.length === 1
+  return `${krSv(unpaid.amount)} av ${one ? 'utdelningen' : 'utdelningarna'} som bokfördes som ${one ? 'beslutad' : 'beslutade'} i verifikat ${unpaidDecisions(unpaid)} var inte utbetalt när ${year} tog slut. Det hör inte till någon utdelning som registret har för ${year}, så det är inte med i ${lacks}. Kunde pengarna tas ut redan ${year} är de inkomst det året, även om de betalas ut senare. Ange då vem som fick dem under Bolaget, Kapital, på utbetalningen, med dagen utdelningen beslutades och en betalningsdag ${year}. Är de redan inlagda med senare dagar, avbryt den utdelningen först. Är de inte utbetalda än, räkna med dem för hand i det som lämnas till Skatteverket.`
 }
 
 /**

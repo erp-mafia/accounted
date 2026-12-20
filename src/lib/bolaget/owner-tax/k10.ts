@@ -52,7 +52,7 @@
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import { roundOre } from '@/lib/money'
 import { loadContributions } from '../capital/contributions'
-import { countedAsReceivedIn, equityPayoutsAwaitingRecipients, equityPayoutsSv, loadDistributions, loadDividends, payoutsNotCountedAsReceived, unbookedDividendsSv, unbookedIn, type LedgerPayout } from '../capital/dividends'
+import { countedAsReceivedIn, dividendsUnpaidAtYearEnd, equityPayoutsAwaitingRecipients, equityPayoutsSv, loadDistributions, loadDividends, payoutsNotCountedAsReceived, unbookedDividendsSv, unbookedIn, unpaidDividendsSv, type LedgerPayout } from '../capital/dividends'
 import { deriveFamansforetag } from '../capital/famans'
 import { loadKu31Settings } from '../capital/ku31'
 import { loadRegisteredRepayments, registeredRepaymentSv } from '../capital/repayment-reporting'
@@ -240,7 +240,7 @@ export async function loadK10Year(ctx: OperationContext, year: number): Promise<
   const params = k10Parameters(year)
   const startDate = `${year - 1}-12-31`
   const dividendsRead = loadDividends(ctx.supabase, ctx.companyId)
-  const [register, dividends, inputs, payroll, contributions, ku31, unlinkedPayouts, equityPayouts, repayments] = await Promise.all([
+  const [register, dividends, inputs, payroll, contributions, ku31, unlinkedPayouts, equityPayouts, unpaidDividends, repayments] = await Promise.all([
     // Who owned the shares at the start of the year, by the day each event happened (IL 57:11).
     loadShareRegisterData(ctx, startDate, { days: 'event' }),
     dividendsRead,
@@ -252,6 +252,7 @@ export async function loadK10Year(ctx: OperationContext, year: number): Promise<
     // paid with a transfer to each holder is no unlinked money, one only decided is.
     dividendsRead.then((all) => payoutsNotCountedAsReceived(ctx.supabase, ctx.companyId, year, all)),
     equityPayoutsAwaitingRecipients(ctx.supabase, ctx.companyId, year),
+    dividendsRead.then((all) => dividendsUnpaidAtYearEnd(ctx.supabase, ctx.companyId, year, all)),
     // A minskning för återbetalning registered in the year: not in the underlag yet (OWNER-08).
     loadRegisteredRepayments(ctx, year),
   ])
@@ -388,6 +389,7 @@ export async function loadK10Year(ctx: OperationContext, year: number): Promise<
           ? { value: true, source: 'pay' }
           : { value: null, source: null }
     if (equityPayouts.length > 0) warnings.push({ code: 'K10_EQUITY_PAYOUT', message_sv: equityPayoutsSv(year, equityPayouts, 'K10-underlaget') })
+    if (unpaidDividends) warnings.push({ code: 'K10_UNPAID_DIVIDEND', message_sv: unpaidDividendsSv(year, unpaidDividends, 'K10-underlaget') })
     for (const r of repayments) warnings.push({ code: 'K10_REPAYMENT_NOT_INCLUDED', message_sv: registeredRepaymentSv(r) })
     if (qualified.value === null && person.shares > 0) {
       warnings.push({ code: 'K10_QUALIFIED_UNANSWERED', message_sv: `Svara om dina aktier är kvalificerade andelar (57 kap. 4 § IL): K10 gäller bara kvalificerade andelar, och underlaget kan skrivas ut när frågan är besvarad.` })
