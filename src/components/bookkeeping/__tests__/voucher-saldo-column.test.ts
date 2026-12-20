@@ -79,3 +79,47 @@ describe('JournalEntryForm: the saldo column', () => {
     expect(noFigure).toBeLessThan(cell.indexOf('formatAmount(bal)'))
   })
 })
+
+/**
+ * The saldo figure opens the account's posted lines for the period (Fortnox's
+ * saldo window): the main reason a person clicks the figure is to see what
+ * makes it up while keying the next verifikat.
+ */
+describe('JournalEntryForm: the saldo figure opens the account history', () => {
+  it('shows a known saldo as a button that opens the dialog for its account', () => {
+    const cell = saldoCell()
+    expect(cell).toContain('type="button"')
+    expect(cell).toContain('onClick={() => setSaldoHistoryAccount(accountNumber)}')
+    expect(cell).toContain("aria-label={t('saldo_history_open'")
+  })
+
+  it('keeps Enter on the figure out of the form review', () => {
+    expect(saldoCell()).toMatch(
+      /onKeyDown=\{\(e\) => \{\s*if \(e\.key === 'Enter'\) e\.stopPropagation\(\)\s*\}\}/,
+    )
+  })
+
+  it('renders a plain span, with no dialog trigger, when no fiscal period holds the date', () => {
+    const cell = saldoCell()
+    const guard = cell.indexOf('if (!selectedPeriodObj || periodMismatch) {')
+    expect(guard).toBeGreaterThan(-1)
+    expect(guard).toBeLessThan(cell.indexOf('<button'))
+    expect(cell.slice(guard, cell.indexOf('<button'))).toContain('<span translate="no"')
+  })
+
+  it('mounts the dialog over the fiscal period through the voucher date, with the clicked saldo', () => {
+    expect(FORM_SRC).toContain(
+      "import AccountHistoryDialog from '@/components/bookkeeping/AccountHistoryDialog'",
+    )
+    const start = FORM_SRC.indexOf('<AccountHistoryDialog')
+    const end = FORM_SRC.indexOf('onClose={() => setSaldoHistoryAccount(null)}', start)
+    expect(start).toBeGreaterThan(-1)
+    expect(end).toBeGreaterThan(start)
+    const dialog = FORM_SRC.slice(start, end)
+    expect(dialog).toContain('accountNumber={saldoHistoryAccount}')
+    expect(dialog).toContain('periodId={selectedPeriodObj.id}')
+    expect(dialog).toContain('fromDate={selectedPeriodObj.period_start}')
+    expect(dialog).toContain('toDate={entryDate}')
+    expect(dialog).toContain('balance={saldoHistoryBalance}')
+  })
+})

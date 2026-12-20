@@ -33,6 +33,7 @@ import DocumentUploadZone from '@/components/bookkeeping/DocumentUploadZone'
 import InboxDocumentPicker, { type AvailableInboxDoc } from '@/components/bookkeeping/InboxDocumentPicker'
 import UnderlagFileRow from '@/components/transactions/UnderlagFileRow'
 import { KonteringLinesEditor } from '@/components/bookkeeping/KonteringLinesEditor'
+import AccountHistoryDialog from '@/components/bookkeeping/AccountHistoryDialog'
 import { LineVatCodeBadge, LineVatCodeMenu } from '@/components/bookkeeping/LineVatCodeMenu'
 import LineDimensionFields from '@/components/dimensions/LineDimensionFields'
 import { loadBasCatalog, type CatalogAccount } from '@/lib/bookkeeping/bas-catalog-client'
@@ -477,6 +478,9 @@ export default function JournalEntryForm({
   const [accountBalances, setAccountBalances] = useState<Record<string, number | null | 'unknown'>>({})
   // The date the figures in accountBalances were read for.
   const saldoReadFor = useRef<string | null>(null)
+  // The account whose saldo figure was clicked, and whose posted lines the
+  // account-history dialog shows.
+  const [saldoHistoryAccount, setSaldoHistoryAccount] = useState<string | null>(null)
   // Inline account-creation: which line triggered the dialog, and what the
   // user typed in the combobox so we can prefill the dialog.
   const [creatingAccountForLine, setCreatingAccountForLine] = useState<number | null>(null)
@@ -1256,6 +1260,7 @@ export default function JournalEntryForm({
     [locale]
   )
   const selectedPeriodObj = periods.find((p) => p.id === selectedPeriod)
+  const saldoHistoryBalance = saldoHistoryAccount ? accountBalances[saldoHistoryAccount] : undefined
   const selectedPeriodLocked = !!(selectedPeriodObj?.locked_at || selectedPeriodObj?.is_closed)
   const dateIsStated = !!initialDate && entryDate === initialDate
   const dateNotice = voucherDateNotice({
@@ -2271,13 +2276,45 @@ export default function JournalEntryForm({
             // taller than two short lines. translate="no": a translated page
             // would keep a figure's old value once React updates it.
             const delta = draftDeltas[accountNumber]
-            if (!delta) return <span translate="no" className="whitespace-nowrap">{formatAmount(bal)}</span>
-            const after = roundOre(bal + delta)
-            return (
-              <span translate="no" className="inline-flex flex-col items-end whitespace-nowrap leading-tight">
+            const figure = delta ? (
+              <>
                 <span className="text-xs">{formatAmount(bal)}</span>
-                <span className="text-foreground">→ {formatAmount(after)}</span>
-              </span>
+                <span className="text-foreground">→ {formatAmount(roundOre(bal + delta))}</span>
+              </>
+            ) : (
+              formatAmount(bal)
+            )
+            const figureClass = delta
+              ? 'inline-flex flex-col items-end whitespace-nowrap leading-tight'
+              : 'whitespace-nowrap'
+            // No fiscal period holds the date: there are no period lines to
+            // show behind the figure.
+            if (!selectedPeriodObj || periodMismatch) {
+              return (
+                <span translate="no" className={figureClass}>
+                  {figure}
+                </span>
+              )
+            }
+            return (
+              <button
+                type="button"
+                translate="no"
+                onClick={() => setSaldoHistoryAccount(accountNumber)}
+                // Enter in the form opens the review (handleFormKeyDown): a
+                // figure that opens its own dialog keeps its own activation.
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') e.stopPropagation()
+                }}
+                aria-label={t('saldo_history_open', { account: accountNumber, amount: formatAmount(bal) })}
+                title={t('saldo_history_open', { account: accountNumber, amount: formatAmount(bal) })}
+                className={cn(
+                  'rounded-sm text-right underline decoration-dotted underline-offset-4 decoration-foreground/25 transition-colors duration-150 hover:text-foreground hover:decoration-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/70 focus-visible:ring-offset-1 focus-visible:ring-offset-background',
+                  figureClass,
+                )}
+              >
+                {figure}
+              </button>
             )
           },
         }}
@@ -2681,6 +2718,20 @@ export default function JournalEntryForm({
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* The posted lines behind the saldo figure: the account's huvudbok
+          from the fiscal period's first day through the voucher's date. */}
+      {saldoHistoryAccount && typeof saldoHistoryBalance === 'number' && selectedPeriodObj && !periodMismatch && (
+        <AccountHistoryDialog
+          accountNumber={saldoHistoryAccount}
+          accountName={accountNameMap[saldoHistoryAccount]}
+          periodId={selectedPeriodObj.id}
+          fromDate={selectedPeriodObj.period_start}
+          toDate={entryDate}
+          balance={saldoHistoryBalance}
+          onClose={() => setSaldoHistoryAccount(null)}
+        />
+      )}
 
       <VoucherWarningsDialog
         warnings={voucherWarnings}
