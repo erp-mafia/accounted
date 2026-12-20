@@ -6,7 +6,7 @@ import {
 } from '../account-history'
 
 describe('accountHistoryLinesUrl', () => {
-  it('reads the general ledger lines route for one account in the fiscal period through the voucher date', () => {
+  it('reads the general ledger lines route for one account, newest first, through the voucher date', () => {
     const url = accountHistoryLinesUrl({
       periodId: 'period-1',
       accountNumber: '1930',
@@ -19,6 +19,7 @@ describe('accountHistoryLinesUrl', () => {
     expect(params.get('account')).toBe('1930')
     expect(params.get('from_date')).toBe('2026-01-01')
     expect(params.get('to_date')).toBe('2026-03-20')
+    expect(params.get('sort')).toBe('date_desc')
   })
 })
 
@@ -30,19 +31,13 @@ describe('accountHistoryNextUrl', () => {
     toDate: '2026-03-20',
   })
 
-  it('continues the ledger order after the page its cursor names', () => {
-    const next = accountHistoryNextUrl(first, {
-      date: '2026-03-14',
-      voucher_number: 12,
-      line_id: 'line-1',
-    })
+  it('continues the arranged page at the offset the route returned', () => {
+    const next = accountHistoryNextUrl(first, 500)
     expect(next).not.toBeNull()
     const params = new URL(next as string, 'http://localhost').searchParams
-    expect(params.get('period_id')).toBe('period-1')
     expect(params.get('account')).toBe('1930')
-    expect(params.get('after_date')).toBe('2026-03-14')
-    expect(params.get('after_voucher')).toBe('12')
-    expect(params.get('after_line')).toBe('line-1')
+    expect(params.get('sort')).toBe('date_desc')
+    expect(params.get('offset')).toBe('500')
   })
 
   it('returns null when the account has no further lines', () => {

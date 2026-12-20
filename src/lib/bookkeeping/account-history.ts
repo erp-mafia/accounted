@@ -2,9 +2,13 @@
  * The posted lines behind the saldo shown beside an account in the voucher
  * form. The dialog reads the account's huvudbok page from the general-ledger
  * lines route: one account, the fiscal period's first day through the
- * voucher's date, so the rows add up to the saldo that was clicked.
+ * voucher's date, newest first so the postings that make up the current
+ * saldo lead. Each line still carries the saldo after it in ledger order.
  */
 export const ACCOUNT_HISTORY_LINES_URL = '/api/reports/general-ledger/lines'
+
+/** Rows first shown, and each "show more" step (the route answers up to 500). */
+export const ACCOUNT_HISTORY_PAGE_ROWS = 100
 
 export interface AccountHistoryWindow {
   periodId: string
@@ -15,34 +19,23 @@ export interface AccountHistoryWindow {
   toDate: string
 }
 
-/** The first page of the account's lines in the window. */
+/** The first page of the account's lines in the window, newest first. */
 export function accountHistoryLinesUrl(window: AccountHistoryWindow): string {
   const params = new URLSearchParams({
     period_id: window.periodId,
     account: window.accountNumber,
     from_date: window.fromDate,
     to_date: window.toDate,
+    sort: 'date_desc',
   })
   return `${ACCOUNT_HISTORY_LINES_URL}?${params.toString()}`
-}
-
-/** Where the general-ledger lines route says the next page starts. */
-export interface AccountHistoryCursor {
-  date: string
-  voucher_number: number
-  line_id: string
 }
 
 /** The page after `firstUrl`, or null when the account's lines end there. */
 export function accountHistoryNextUrl(
   firstUrl: string,
-  next: AccountHistoryCursor | null | undefined,
+  nextOffset: number | null | undefined,
 ): string | null {
-  if (!next) return null
-  const cursor = new URLSearchParams({
-    after_date: next.date,
-    after_voucher: String(next.voucher_number),
-    after_line: next.line_id,
-  })
-  return `${firstUrl}&${cursor.toString()}`
+  if (nextOffset == null) return null
+  return `${firstUrl}&offset=${nextOffset}`
 }

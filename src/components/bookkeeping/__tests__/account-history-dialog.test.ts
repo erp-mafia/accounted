@@ -12,35 +12,26 @@ vi.mock('next-intl', () => {
 
 const { AccountHistoryView } = await import('../AccountHistoryDialog')
 
-const lines = [
-  {
-    date: '2026-01-02',
-    voucher_series: 'A',
-    voucher_number: 1,
-    journal_entry_id: 'entry-1',
-    description: 'Ingående balans',
-    source_type: 'opening_balance',
-    debit: 1000,
-    credit: 0,
-    balance: 1000,
-  },
-  {
-    date: '2026-03-14',
-    voucher_series: 'A',
-    voucher_number: 12,
-    journal_entry_id: 'entry-12',
-    description: 'Bankkostnader',
-    source_type: 'manual',
-    debit: 0,
-    credit: 1250.5,
-    balance: -250.5,
-  },
-]
+const line = (index: number) => ({
+  date: index === 0 ? '2026-03-14' : '2026-01-02',
+  voucher_series: 'A',
+  voucher_number: index === 0 ? 12 : 1,
+  journal_entry_id: `entry-${index}`,
+  description: index === 0 ? 'Bankkostnader' : 'Ingående balans',
+  source_type: 'manual',
+  debit: index === 0 ? 0 : 1000,
+  credit: index === 0 ? 1250.5 : 0,
+  balance: index === 0 ? -250.5 : 1000,
+})
+
+/** Newest first, as the lines route returns it for the dialog. */
+const lines = [line(0), line(1)]
 
 const renderView = (overrides: Partial<Parameters<typeof AccountHistoryView>[0]> = {}) =>
   renderToStaticMarkup(
     createElement(AccountHistoryView, {
       lines,
+      total: lines.length,
       loading: false,
       error: null,
       hasMore: false,
@@ -57,10 +48,9 @@ const renderView = (overrides: Partial<Parameters<typeof AccountHistoryView>[0]>
 const plain = (html: string) => html.replace(/[\u00a0\u202f]/g, ' ').replace(/\u2212/g, '-')
 
 describe('AccountHistoryView', () => {
-  it('lists the posted lines with their running saldo', () => {
+  it('lists the posted lines newest first with the saldo after each', () => {
     const html = plain(renderView())
-    expect(html).toContain('Ingående balans')
-    expect(html).toContain('Bankkostnader')
+    expect(html.indexOf('Bankkostnader')).toBeLessThan(html.indexOf('Ingående balans'))
     expect(html).toContain('2026-03-14')
     expect(html).toContain('1 000,00')
     expect(html).toContain('1 250,50')
@@ -69,7 +59,7 @@ describe('AccountHistoryView', () => {
 
   it('links every voucher in a new tab so the draft in the form stays', () => {
     const html = renderView()
-    expect(html).toContain('href="/bookkeeping/entry-12"')
+    expect(html).toContain('href="/bookkeeping/entry-0"')
     expect(html).toContain('target="_blank"')
     expect(html).toContain('rel="noopener noreferrer"')
     expect(html).toContain('>A12</a>')
@@ -82,19 +72,35 @@ describe('AccountHistoryView', () => {
     expect(html).toContain('saldo_history_open_ledger')
   })
 
+  it('shows only the newest 100 rows first and offers the rest by count', () => {
+    const many = Array.from({ length: 150 }, (_, i) => ({ ...line(i), journal_entry_id: `entry-${i}` }))
+    const html = renderView({ lines: many, total: 150 })
+    expect(html.split('href="/bookkeeping/').length - 1).toBe(100)
+    expect(html).toContain('load_more:{&quot;shown&quot;:100,&quot;total&quot;:150}')
+  })
+
   it('offers the next page only when the route says another one follows', () => {
-    expect(renderView({ hasMore: true })).toContain('>load_more</button>')
-    expect(renderView({ hasMore: false })).not.toContain('>load_more</button>')
+    const withMore = renderView({ hasMore: true, total: 3 })
+    expect(withMore).toContain('load_more:{&quot;shown&quot;:2,&quot;total&quot;:3}')
+    expect(renderView({ hasMore: false, total: 2 })).not.toContain('load_more:')
+  })
+
+  it('keeps the list in its own scroll area under a sticky column head', () => {
+    const html = renderView()
+    expect(html).toContain('flex min-h-0 flex-1 flex-col')
+    expect(html).toContain('min-h-0 flex-1 overflow-y-auto')
+    expect(html).toContain('[&amp;_th]:sticky')
+    expect(html).toContain('[&amp;_th]:bg-popover')
   })
 
   it('says the account has no posted lines in the period', () => {
-    const html = renderView({ lines: [] })
+    const html = renderView({ lines: [], total: 0 })
     expect(html).toContain('saldo_history_empty_title')
     expect(html).toContain('saldo_history_empty_description')
   })
 
   it('shows the load error with a retry when the first page fails', () => {
-    const html = renderView({ lines: [], error: 'boom' })
+    const html = renderView({ lines: [], total: 0, error: 'boom' })
     expect(html).toContain('role="alert"')
     expect(html).toContain('boom')
     expect(html).toContain('>retry</button>')
@@ -106,5 +112,8 @@ describe('AccountHistoryView', () => {
     expect(source).toContain('accountHistoryNextUrl(')
     expect(source).not.toContain("'/api/")
     expect(source).toMatch(/onKeyDown=\{\(e\) => \{\s*if \(e\.key === 'Enter'\) e\.stopPropagation\(\)\s*\}\}/)
+    // Fixed header over the scrolling list, so the account name stays in view.
+    expect(source).toContain('className="flex flex-col overflow-hidden"')
+    expect(source).toContain('<DialogHeader className="shrink-0">')
   })
 })

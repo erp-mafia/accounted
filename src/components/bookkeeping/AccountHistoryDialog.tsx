@@ -1,6 +1,6 @@
 'use client'
 
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
@@ -10,19 +10,20 @@ import { QUIET_LINK_CLASS } from '@/components/ui/dry-table'
 import { DocumentTextIcon } from '@/components/icons'
 import { useReportPages } from '@/lib/hooks/use-report-pages'
 import {
+  ACCOUNT_HISTORY_PAGE_ROWS,
   accountHistoryLinesUrl,
   accountHistoryNextUrl,
-  type AccountHistoryCursor,
 } from '@/lib/bookkeeping/account-history'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { huvudbokDrilldownHref } from '@/lib/reports/report-drilldown'
 import { formatAmount, formatDate } from '@/lib/utils'
 import type { GeneralLedgerLine } from '@/lib/reports/general-ledger'
 
-/** One page of the general-ledger lines route for the account. */
+/** One arranged page of the general-ledger lines route for the account. */
 export interface AccountHistoryPage {
   lines: GeneralLedgerLine[]
-  next?: AccountHistoryCursor | null
+  next_offset?: number | null
+  line_count?: number
 }
 
 interface AccountHistoryDialogProps {
@@ -40,9 +41,11 @@ interface AccountHistoryDialogProps {
 
 /**
  * The posted vouchers behind an account's saldo: the account's huvudbok from
- * the fiscal period's first day through the voucher's date, a page at a time,
- * with the running saldo after each line. The footer repeats the saldo that
- * was clicked, so the list is checked against the figure it explains.
+ * the fiscal period's first day through the voucher's date, newest first,
+ * with the saldo after each line. The first rows are the newest ones, and the
+ * holder stays in the dialog header and column heads while the list scrolls.
+ * The footer repeats the saldo that was clicked, so the list is checked
+ * against the figure it explains.
  */
 export default function AccountHistoryDialog({
   accountNumber,
@@ -61,8 +64,10 @@ export default function AccountHistoryDialog({
   const { pages, loading, error, hasMore, loadMore, retry } = useReportPages<AccountHistoryPage>(
     firstUrl,
     t('saldo_history_load_error'),
-    (page) => accountHistoryNextUrl(firstUrl, page.next),
+    (page) => accountHistoryNextUrl(firstUrl, page.next_offset),
   )
+  const lines = pages.flatMap((page) => page.lines)
+  const total = pages[0]?.line_count ?? lines.length
   const ledgerHref = useMemo(
     () => huvudbokDrilldownHref(accountNumber, { fromDate, toDate }),
     [accountNumber, fromDate, toDate],
@@ -77,13 +82,17 @@ export default function AccountHistoryDialog({
     >
       <DialogContent
         size="wide"
+        // The dialog is a fixed header, a scrolling list and a fixed footer:
+        // the account stays named and the clicked saldo stays in view while
+        // the list scrolls.
+        className="flex flex-col overflow-hidden"
         // Enter on the dialog's own buttons and links stays theirs: the form
         // around the dialog reads Enter as "open the review" otherwise.
         onKeyDown={(e) => {
           if (e.key === 'Enter') e.stopPropagation()
         }}
       >
-        <DialogHeader>
+        <DialogHeader className="shrink-0">
           <DialogTitle>{t('saldo_history_title')}</DialogTitle>
           <DialogDescription>
             <span data-ph-mask="">
@@ -95,7 +104,8 @@ export default function AccountHistoryDialog({
           </DialogDescription>
         </DialogHeader>
         <AccountHistoryView
-          lines={pages.flatMap((page) => page.lines)}
+          lines={lines}
+          total={total}
           loading={loading}
           error={error}
           hasMore={hasMore}
@@ -112,6 +122,8 @@ export default function AccountHistoryDialog({
 
 interface AccountHistoryViewProps {
   lines: GeneralLedgerLine[]
+  /** All lines the account holds in the window, for the "show more" count. */
+  total: number
   loading: boolean
   error: string | null
   hasMore: boolean
@@ -125,6 +137,7 @@ interface AccountHistoryViewProps {
 /** The dialog body for the pages read so far. Rendered in the dialog, and on its own in tests. */
 export function AccountHistoryView({
   lines,
+  total,
   loading,
   error,
   hasMore,
@@ -137,6 +150,9 @@ export function AccountHistoryView({
   const t = useTranslations('journal_form')
   const tLedger = useTranslations('general_ledger')
   const tCommon = useTranslations('common')
+  // The dialog holds the newest rows first and reveals them a page at a time:
+  // a year with hundreds of postings still opens on a short list.
+  const [visibleCount, setVisibleCount] = useState(ACCOUNT_HISTORY_PAGE_ROWS)
 
   if (error && lines.length === 0) {
     return <LoadError title={error} onRetry={onRetry} />
@@ -165,12 +181,22 @@ export function AccountHistoryView({
     )
   }
 
+  const shownLines = lines.slice(0, visibleCount)
+  const hiddenLoaded = lines.length > visibleCount
+  const canShowMore = hiddenLoaded || hasMore
+  const showMore = () => {
+    setVisibleCount((count) => count + ACCOUNT_HISTORY_PAGE_ROWS)
+    // All lines already read are shown: the next step reads the next page.
+    if (!hiddenLoaded && hasMore) onLoadMore()
+  }
+
   return (
-    <div className="space-y-3">
-      <div className="overflow-x-auto -mx-2 px-2">
+    <div className="flex min-h-0 flex-1 flex-col gap-3">
+      <div className="min-h-0 flex-1 overflow-y-auto -mx-2 px-2">
         <table className="w-full min-w-[560px] text-sm">
-          <thead className="[&_th]:font-medium [&_th]:text-xs [&_th]:tracking-wider [&_th]:text-muted-foreground">
-            <tr className="border-b text-left">
+          {/* Stays under the dialog's account name while the list scrolls. */}
+          <thead className="[&_th]:sticky [&_th]:top-0 [&_th]:z-10 [&_th]:border-b [&_th]:bg-popover [&_th]:font-medium [&_th]:text-xs [&_th]:tracking-wider [&_th]:text-muted-foreground">
+            <tr className="text-left">
               <th className="py-2 w-16">{tLedger('th_voucher')}</th>
               <th className="py-2 w-24">{tLedger('th_date')}</th>
               <th className="py-2">{tLedger('th_description')}</th>
@@ -180,7 +206,7 @@ export function AccountHistoryView({
             </tr>
           </thead>
           <tbody>
-            {lines.map((line, index) => (
+            {shownLines.map((line, index) => (
               <tr key={`${line.journal_entry_id}-${index}`} className="border-b last:border-0">
                 <td className="py-1.5 font-mono text-xs">
                   <a
@@ -214,8 +240,8 @@ export function AccountHistoryView({
         </table>
       </div>
 
-      {(loading || hasMore || error) && (
-        <div className="flex items-center gap-3 text-sm text-muted-foreground">
+      {(loading || canShowMore || error) && (
+        <div className="flex shrink-0 items-center gap-3 text-sm text-muted-foreground">
           {loading && <span>{tLedger('loading_lines')}</span>}
           {error && (
             <>
@@ -225,15 +251,18 @@ export function AccountHistoryView({
               </Button>
             </>
           )}
-          {hasMore && (
-            <Button variant="outline" onClick={onLoadMore}>
-              {tCommon('load_more')}
+          {!loading && canShowMore && (
+            <Button variant="outline" onClick={showMore}>
+              {tLedger('load_more', {
+                shown: Math.min(visibleCount, lines.length),
+                total: Math.max(total, lines.length),
+              })}
             </Button>
           )}
         </div>
       )}
 
-      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t-hairline pt-3 text-sm">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t-hairline pt-3 text-sm">
         <span className="tabular-nums text-muted-foreground" data-ph-mask="">
           {t('saldo_history_balance', { date: formatDate(toDate), amount: formatAmount(balance) })}
         </span>
