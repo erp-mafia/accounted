@@ -185,7 +185,8 @@ export const DoorTileFrame: ComponentType<DoorRowFrameProps> = function DoorTile
     <SourceTile
       logo={{ door }}
       name={doorName(door)}
-      line={status ?? line}
+      // The first visit's small tiles say what a door brings until it is connected; the gallery says where it stands.
+      line={compact && connected !== true ? line : (status ?? line)}
       connected={connected === true}
       actions={children}
       notes={compact ? null : notes}
@@ -256,7 +257,7 @@ export const DigitalTileFrame: ComponentType<DigitalMailboxRowFrameProps> = func
       <SourceTile
         logo={{ door }}
         name={name}
-        line={status ?? line}
+        line={compact ? line : (status ?? line)}
         notes={notes}
         actions={
           <>
