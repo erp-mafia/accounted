@@ -165,18 +165,42 @@ const UNSIGNED_PROVIDER_STATUSES: ReadonlySet<string> = new Set(['RCVD', 'PDNG']
 const SECOND_SIGNATURE_VIA_API = 'AUTHORISATION_PENDING_API'
 
 /**
+ * Messages that are no refusal: Open Payments warns with them on a payment it
+ * goes on with (a flagged payee, a name or an OCR number that could not be
+ * matched), or says who signs next, or that a person cancelled. A cancelled
+ * payment that carries only these was not refused.
+ */
+const NOT_A_REFUSAL: ReadonlySet<string> = new Set([
+  SECOND_SIGNATURE_VIA_API,
+  'CREDITOR_ACCOUNT_FLAGGED',
+  'CREDITOR_NAME_MISMATCH',
+  'CREDITOR_NAME_CLOSE_MATCH',
+  'CREDITOR_NAME_UNVERIFIED',
+  'OCR_REF_INVALID',
+  'PAYMENT_PSU_CANCELLED',
+])
+
+/**
  * The port's state of a payment: the provider's messages, what they say
  * about a second signature, and, for a refused payment, the first of them as
  * the reason (Open Payments answers RJCT with the reason code as its message).
+ * A payment refused in a basket reads CANC once it is closed, and keeps that
+ * message; a payment that was only cancelled carries none, or a warning
+ * (NOT_A_REFUSAL).
  */
 function paymentState(state: { providerStatus: string; status: ProviderPaymentState['status']; messages: string[] }): ProviderPaymentState {
-  const refused = state.status === 'rejected' || state.status === 'failed'
+  const refusalCode =
+    state.status === 'rejected' || state.status === 'failed'
+      ? state.messages[0]
+      : state.status === 'cancelled'
+        ? state.messages.find((message) => !NOT_A_REFUSAL.has(message))
+        : undefined
   return {
     providerStatus: state.providerStatus,
     status: state.status,
     messages: state.messages,
     ...(state.messages.includes(SECOND_SIGNATURE_VIA_API) ? { secondSignatureViaApi: true } : {}),
-    ...(refused && state.messages[0] ? { refusalCode: state.messages[0] } : {}),
+    ...(refusalCode ? { refusalCode } : {}),
   }
 }
 

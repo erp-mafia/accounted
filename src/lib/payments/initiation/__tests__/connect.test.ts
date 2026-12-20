@@ -250,6 +250,16 @@ describe('the operations', () => {
     expect(accepted).not.toHaveProperty('refusalCode')
   })
 
+  // Nordea, 2026-12-18: a payment the bank refused reads CANC once its basket failed, its reason still with it.
+  it('names the reason of a payment the bank refused and then closed as cancelled', async () => {
+    const canc = { providerStatus: 'CANC', status: 'cancelled', messages: ['FORMAT_ERROR'] }
+    expect(await provider(fetchAnswering(200, canc)).getPaymentState(CTX, 'pay-1', 'domestic')).toEqual({ ...canc, refusalCode: 'FORMAT_ERROR' })
+    expect(await provider(fetchAnswering(200, { ...canc, messages: [] })).getPaymentState(CTX, 'pay-1', 'domestic')).not.toHaveProperty('refusalCode')
+    // A warning on a payment that was only cancelled is no refusal, and hides none.
+    expect(await provider(fetchAnswering(200, { ...canc, messages: ['CREDITOR_ACCOUNT_FLAGGED'] })).getPaymentState(CTX, 'pay-1', 'domestic')).not.toHaveProperty('refusalCode')
+    expect(await provider(fetchAnswering(200, { ...canc, messages: ['CREDITOR_ACCOUNT_FLAGGED', 'FORMAT_ERROR'] })).getPaymentState(CTX, 'pay-1', 'domestic')).toMatchObject({ refusalCode: 'FORMAT_ERROR' })
+  })
+
   it('createSigningBasket keys the basket by its sorted payment ids', async () => {
     const fetchMock = fetchAnswering(200, { providerBasketId: 'bask-1' })
     const basket = await provider(fetchMock).createSigningBasket(CTX, ['p-2', 'p-1'])

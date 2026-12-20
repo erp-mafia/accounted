@@ -262,6 +262,8 @@ export interface SigningView {
   second_signature_here?: boolean
   /** A BankID that ended unsigned: the orders whose payments the bank cancelled, approved again, to sign anew in a new signing (signsAnew). Absent from servers before it. */
   sign_anew?: string[]
+  /** The payments for which the bank refused the whole signing, each with its reason as a code (refusedPaymentTexts). Absent from servers before it. */
+  refused_payments?: Array<{ id: string; code: string }>
   /**
    * On a signing start's or restart's answer, and on the signing a refused start left: the bank waits for the BankID of the holder of a
    * private account, and the person at the screen is not known to be the holder, so the flow says whose BankID it takes
