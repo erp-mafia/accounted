@@ -1627,6 +1627,13 @@ export interface SalesOrder {
   /** Customer facts the lines were VAT-validated under; invoicing refuses when they changed. */
   customer_type_snapshot?: CustomerType | null
   customer_vat_validated_snapshot?: boolean | null
+  /**
+   * What the order states about its own VAT (#2906), carried from the offert
+   * or proforma onto its invoices. Both null: the customer's card decides.
+   * Null: saved before the column existed, so its document says (source_vat).
+   * Read through lib/sales-orders/vat-statement.ts.
+   */
+  vat_statement?: import('@/lib/invoices/invoice-vat-override').InvoiceVatOverride | null
   currency: string
   subtotal: number
   vat_amount: number
@@ -1652,6 +1659,7 @@ export interface SalesOrder {
   // Embeds / derived (list + detail responses)
   customer?: Customer | null
   items?: SalesOrderItem[]
+  source_vat?: Pick<Invoice, 'customer_id' | 'vat_treatment_override' | 'delivery_country'> | null
   delivery_progress?: SalesOrderProgress
   invoicing_progress?: SalesOrderProgress
 }

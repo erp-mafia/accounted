@@ -31,11 +31,23 @@ function selectedLabel(children: React.ReactNode, value: string): React.ReactNod
 /**
  * Only a controlled select can be read this way; items a component renders
  * itself are not found, and Radix then fills the label in as before.
+ *
+ * Only a pick is passed on. When the value and the items change together,
+ * Radix's hidden native select reports an empty value for a moment, and no
+ * item can have one: read as a number it put 0 % VAT on a line that had just
+ * moved to 25 %.
  */
-function Select({ children, ...props }: React.ComponentProps<typeof SelectPrimitive.Root>) {
+function Select({ children, onValueChange, ...props }: React.ComponentProps<typeof SelectPrimitive.Root>) {
   return (
     <SelectedLabelContext.Provider value={props.value ? selectedLabel(children, props.value) : undefined}>
-      <SelectPrimitive.Root {...props}>{children}</SelectPrimitive.Root>
+      <SelectPrimitive.Root
+        {...props}
+        onValueChange={(value) => {
+          if (value) onValueChange?.(value)
+        }}
+      >
+        {children}
+      </SelectPrimitive.Root>
     </SelectedLabelContext.Provider>
   )
 }

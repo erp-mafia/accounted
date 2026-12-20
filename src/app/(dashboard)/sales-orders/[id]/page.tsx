@@ -46,6 +46,8 @@ import type { SalesOrderSourceDocument } from '@/lib/sales-orders/load'
 import { invoiceRowStatus } from '@/lib/invoices/status-display'
 import { getDisplayTotal } from '@/lib/bookkeeping/invoice-rounding'
 import { useCompanySettings } from '@/lib/reference-data/hooks'
+import { salesOrderVat } from '@/lib/sales-orders/vat-statement'
+import { getCountryName } from '@/lib/vat/country-codes'
 
 type Transition = 'confirm' | 'cancel' | 'reopen'
 
@@ -252,6 +254,7 @@ export default function SalesOrderDetailPage({ params }: { params: Promise<{ id:
   const status = order.status
   const number = order.order_number ?? ''
   const badgeVariant = STATUS_BADGE_VARIANT[status]
+  const orderVat = order.customer_id ? salesOrderVat(order, order.customer_id) : null
   const canEdit = status === 'draft' || status === 'confirmed'
   const canConfirm = status === 'draft'
   const canDeliver = status === 'confirmed' || status === 'completed'
@@ -405,6 +408,11 @@ export default function SalesOrderDetailPage({ params }: { params: Promise<{ id:
         {order.our_reference && <DefRow label={t('def_our_reference')}>{order.our_reference}</DefRow>}
         {order.invoice_marking?.trim() && (
           <DefRow label={t('def_invoice_marking')}>{order.invoice_marking.trim()}</DefRow>
+        )}
+        {orderVat?.kind === 'stated' && orderVat.pair.delivery_country && (
+          <DefRow label={t('def_goods_destination')}>
+            {getCountryName(orderVat.pair.delivery_country, errorLocale === 'en' ? 'en' : 'sv')}
+          </DefRow>
         )}
         {order.source_invoice_id && (
           <DefRow label={t('def_source_invoice')}>

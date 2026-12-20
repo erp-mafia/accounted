@@ -185,6 +185,32 @@ describe('PATCH /api/sales-orders/[id]', () => {
     expect(body.error.details).toMatchObject({ sales_order_item_id: IDS.item1 })
   })
 
+  it('returns 409 and saves nothing when goods sold abroad get another customer without a destination', async () => {
+    enqueue({
+      data: makeSalesOrder({
+        status: 'confirmed',
+        vat_statement: { vat_treatment: 'export', delivery_country: 'US' },
+        items: [makeSalesOrderItem({ vat_rate: 0 })],
+      }),
+    })
+    enqueue({ data: [] })
+    enqueue({ data: [] })
+    enqueue({ data: null, count: 0 })
+    enqueue({ data: makeOrderCustomer({ id: IDS.otherCustomer, customer_type: 'non_eu_business', country: 'NO' }) })
+    const { status, body } = await parseJsonResponse<{ error: { code: string } }>(
+      await patch({ customer_id: IDS.otherCustomer }),
+    )
+    expect(status).toBe(409)
+    expect(body.error.code).toBe('SALES_ORDER_GOODS_DESTINATION_REQUIRED')
+    expect(findCall('sales_orders', 'update')).toBeUndefined()
+  })
+
+  it('returns 400 for a delivery country no country has', async () => {
+    const { status } = await parseJsonResponse(await patch({ delivery_country: 'ZZ' }))
+    expect(status).toBe(400)
+    expect(supabase.from).not.toHaveBeenCalled()
+  })
+
   it('updates the header and answers with the reloaded order', async () => {
     enqueue({ data: makeSalesOrder({ status: 'draft' }) })
     enqueue({ data: [] })

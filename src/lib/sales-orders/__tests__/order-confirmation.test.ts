@@ -3,13 +3,25 @@
  * invoice from the same order will say, and it never asks for a payment.
  */
 import { describe, expect, it } from 'vitest'
-import { orderConfirmationDocument } from '../order-confirmation'
+import { orderConfirmationDocument as documentFor } from '../order-confirmation'
 import { customerVatChanged } from '../customer-vat'
 import { makeOrderCustomer, makeSalesOrder, makeSalesOrderItem } from './fixtures'
 import { makeCompanySettings } from '@/tests/helpers'
-import { EXPORT_SERVICES_NOTICE_SV, SMALL_BUSINESS_EXEMPTION_NOTICE_SV } from '@/lib/invoices/vat-rules'
+import {
+  EXPORT_SERVICES_NOTICE_SV,
+  resolveInvoiceVatRules,
+  SMALL_BUSINESS_EXEMPTION_NOTICE_SV,
+} from '@/lib/invoices/vat-rules'
+import type { CompanySettings, Customer, SalesOrder } from '@/types'
 
 const company = makeCompanySettings({ vat_registered: true })
+
+/** The document under the customer's own treatment; an order that states its own is in sales-order-vat-boxes. */
+function orderConfirmationDocument(order: SalesOrder, customer: Customer, settings: CompanySettings) {
+  const vat = resolveInvoiceVatRules(customer)
+  if (!vat.ok) throw new Error(vat.code)
+  return documentFor(order, customer, settings, vat.rules)
+}
 
 describe('orderConfirmationDocument', () => {
   it('carries the order as it stands: number, dates, references and exact totals', () => {

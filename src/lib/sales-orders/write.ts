@@ -8,6 +8,8 @@ import { ensureSalesOrderNumber } from './ensure-order-number'
 import { fetchInvoicedQuantities, loadSalesOrder } from './load'
 import { qtyGreater } from './progress'
 import { codeFromPgError, fail, failDb, type ServiceResult } from './result'
+import { CUSTOMER_DECIDES_VAT, requireSalesOrderVat } from './vat-statement'
+import type { InvoiceVatOverride } from '@/lib/invoices/invoice-vat-override'
 
 export type CreateSalesOrderInput = z.infer<typeof CreateSalesOrderSchema>
 export type UpdateSalesOrderInput = z.infer<typeof UpdateSalesOrderSchema>
@@ -38,14 +40,22 @@ async function loadCustomer(
  */
 export async function createSalesOrder(
   supabase: SupabaseClient,
-  params: { companyId: string; userId: string; input: CreateSalesOrderInput; sourceInvoiceId?: string | null },
+  params: {
+    companyId: string
+    userId: string
+    input: CreateSalesOrderInput
+    sourceInvoiceId?: string | null
+    /** What the source document states about its own VAT (#2906); absent: the customer's card decides. */
+    vatStatement?: InvoiceVatOverride | null
+  },
 ): Promise<ServiceResult<{ order: SalesOrder }>> {
   const { companyId, userId, input } = params
   const customerRes = await loadCustomer(supabase, companyId, input.customer_id)
   if (!customerRes.ok) return fail(customerRes.code, customerRes.details)
   const customer = customerRes.customer
 
-  const lines = normalizeSalesOrderLines(input.items, customer)
+  const vatStatement = params.vatStatement ?? CUSTOMER_DECIDES_VAT
+  const lines = normalizeSalesOrderLines(input.items, customer, vatStatement)
   if (!lines.ok) return fail(lines.code, lines.details)
 
   const { data: header, error: headerError } = await supabase
@@ -56,6 +66,7 @@ export async function createSalesOrder(
       customer_id: input.customer_id,
       customer_type_snapshot: customer.customer_type,
       customer_vat_validated_snapshot: customer.vat_number_validated ?? false,
+      vat_statement: vatStatement,
       status: 'draft',
       source_invoice_id: params.sourceInvoiceId ?? null,
       order_date: input.order_date ?? todayIsoStockholm(),
@@ -130,6 +141,17 @@ export async function updateSalesOrder(
   if (!customerRes.ok) return fail(customerRes.code, customerRes.details)
   const customer = customerRes.customer
 
+  // The order's own VAT for the customer it is now for. Goods sold abroad to
+  // another customer need the person's answer, so nothing is saved without it.
+  const vat = requireSalesOrderVat(
+    order,
+    customer,
+    input.delivery_country === undefined
+      ? null
+      : { customer_id: customer.id, delivery_country: input.delivery_country },
+  )
+  if (!vat.ok) return vat
+
   const existing = new Map((order.items ?? []).map((i) => [i.id, i]))
   const lineInputs =
     input.items ??
@@ -150,7 +172,7 @@ export async function updateSalesOrder(
   // header-only save: a stored rate the customer may no longer carry is
   // refused (INVOICE_CREATE_VAT_RULE_VIOLATION) and the snapshot below is
   // only refreshed once the lines pass.
-  const lines = normalizeSalesOrderLines(lineInputs, customer)
+  const lines = normalizeSalesOrderLines(lineInputs, customer, vat.statement)
   if (!lines.ok) return fail(lines.code, lines.details)
   const rows: SalesOrderLineRow[] | null = input.items ? lines.rows : null
   const totals = lines.totals
@@ -188,6 +210,9 @@ export async function updateSalesOrder(
       confirmation_sent_at: customerChanged ? null : undefined,
       customer_type_snapshot: customer.customer_type,
       customer_vat_validated_snapshot: customer.vat_number_validated ?? false,
+      // Written only with the customer or the answer it follows from: an edit
+      // that says nothing about it must not undo a change made meanwhile.
+      vat_statement: customerChanged || input.delivery_country !== undefined ? vat.statement : undefined,
       order_date: input.order_date,
       requested_delivery_date: input.requested_delivery_date,
       currency: input.currency,
