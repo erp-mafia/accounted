@@ -12,7 +12,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { AttnLine } from '@/components/ui/attn-line'
 import { creditorNameMatches } from '@/lib/payments/creditor-name-match'
 import { payingAccountName } from '@/lib/payments/paying-account-label'
-import { formatCurrency, formatDate, formatRowAmount } from '@/lib/utils'
+import { cn, formatCurrency, formatDate, formatRowAmount } from '@/lib/utils'
 import { BankIdSigningFlow, type SigningFlowStage } from './BankIdSigningFlow'
 import { RequestSigningLinkButton, RequestSigningLinkPanel } from './RequestSigningLinkDialog'
 import { BankPaymentsAllowanceLine } from './BankPaymentsAllowance'
@@ -41,6 +41,7 @@ import {
 } from './payments-client'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { OpenSupplierCreditNotice } from '@/components/supplier-invoices/OpenSupplierCreditNotice'
+import { TOTAL_TD_CLASS, VTD_CLASS, VTH_CLASS } from '@/components/ui/dry-table'
 
 /**
  * Betala via banken, from the supplier invoice list or one invoice:
@@ -410,11 +411,11 @@ export default function PayViaBankDialog({ open, onOpenChange, invoiceIds, invoi
                 <div className={previewing ? 'overflow-x-auto opacity-60' : 'overflow-x-auto'}>
                   <table className="w-full border-collapse text-[13px]">
                     <thead>
-                      <tr className="border-b-hairline text-left text-xs text-muted-foreground">
-                        <th className="py-2 pr-3 font-medium">{t('th_supplier')}</th>
-                        <th className="py-2 pr-3 font-medium">{t('th_payee')}</th>
-                        <th className="py-2 pr-3 font-medium">{t('th_date')}</th>
-                        <th className="py-2 text-right font-medium">{t('th_amount')}</th>
+                      <tr>
+                        <th className={VTH_CLASS}>{t('th_supplier')}</th>
+                        <th className={VTH_CLASS}>{t('th_payee')}</th>
+                        <th className={VTH_CLASS}>{t('th_date')}</th>
+                        <th className={cn(VTH_CLASS, 'pr-0 text-right')}>{t('th_amount')}</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -422,8 +423,8 @@ export default function PayViaBankDialog({ open, onOpenChange, invoiceIds, invoi
                         const label = invoiceLabelById?.get(line.supplier_invoice_id) ?? line.supplier_invoice_number
                         const payment = paymentByKey.get(line.supplier_invoice_id)
                         return (
-                          <tr key={line.supplier_invoice_id} className="border-b-hairline align-middle">
-                            <td className="w-1/3 max-w-0 py-2 pr-3">
+                          <tr key={line.supplier_invoice_id} className="align-middle">
+                            <td className={cn(VTD_CLASS, 'w-1/3 max-w-0')}>
                               <div className="flex items-center gap-1">
                                 <div className="min-w-0 flex-1">
                                   <span className="block truncate">{line.supplier_name}</span>
@@ -432,7 +433,7 @@ export default function PayViaBankDialog({ open, onOpenChange, invoiceIds, invoi
                                 {payment && <InvoiceDocumentButton payment={payment} onOpen={setDocumentKey} />}
                               </div>
                             </td>
-                            <td className="whitespace-nowrap py-2 pr-3 tabular-nums">
+                            <td className={cn(VTD_CLASS, 'whitespace-nowrap tabular-nums')}>
                               <span>{line.payee.label}</span>
                               {line.alternative_payee && (
                                 <Badge
@@ -453,13 +454,13 @@ export default function PayViaBankDialog({ open, onOpenChange, invoiceIds, invoi
                               </span>
                               {payment && <DocumentCheckLine payment={payment} className="whitespace-normal" />}
                             </td>
-                            <td className="whitespace-nowrap py-2 pr-3 date-figures">
+                            <td className={cn(VTD_CLASS, 'whitespace-nowrap date-figures')}>
                               {formatDate(line.requested_execution_date)}
                               {line.date_moved_from && (
                                 <span className="block text-xs text-muted-foreground">{t('date_moved', { from: formatDate(line.date_moved_from) })}</span>
                               )}
                             </td>
-                            <td className="whitespace-nowrap py-2 text-right tabular-nums">{formatRowAmount(Number(line.amount), line.currency)}</td>
+                            <td className={cn(VTD_CLASS, 'whitespace-nowrap pr-0 text-right tabular-nums')}>{formatRowAmount(Number(line.amount), line.currency)}</td>
                           </tr>
                         )
                       })}
@@ -467,10 +468,10 @@ export default function PayViaBankDialog({ open, onOpenChange, invoiceIds, invoi
                     {lines.length > 1 && typeof preview?.total_amount === 'number' && (
                       <tfoot>
                         <tr>
-                          <td colSpan={3} className="py-2 pr-3 text-muted-foreground">
+                          <td colSpan={3} className={cn(TOTAL_TD_CLASS, 'text-muted-foreground')}>
                             {t('total')}
                           </td>
-                          <td className="py-2 text-right font-medium tabular-nums">{formatCurrency(preview.total_amount, preview.currency ?? 'SEK')}</td>
+                          <td className={cn(TOTAL_TD_CLASS, 'pr-0 text-right tabular-nums')}>{formatCurrency(preview.total_amount, preview.currency ?? 'SEK')}</td>
                         </tr>
                       </tfoot>
                     )}

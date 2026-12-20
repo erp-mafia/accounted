@@ -7,6 +7,7 @@ import { fetchWithTimeout } from '@/lib/http/fetch-with-timeout'
 import { cn, formatCurrency, formatDate } from '@/lib/utils'
 import type { EInvoiceView, EInvoiceViewLine } from '@/lib/invoices/e-invoice-view'
 import type { PeppolInboundParty } from '@/lib/invoices/peppol-inbound-ubl'
+import { VTD_CLASS, VTH_CLASS } from '@/components/ui/dry-table'
 
 const E_INVOICE_FETCH_TIMEOUT_MS = 15_000
 
@@ -100,12 +101,12 @@ function EInvoiceSheet({ view, fileUrl, className }: { view: EInvoiceView; fileU
 
         <table className="w-full border-collapse">
           <thead>
-            <tr className="border-b-hairline text-left text-xs text-muted-foreground">
-              <th className="py-2 pr-3 font-medium">{t('einvoice_line_description')}</th>
-              <th className="py-2 pr-3 text-right font-medium">{t('einvoice_line_quantity')}</th>
-              <th className="py-2 pr-3 text-right font-medium">{t('einvoice_line_price')}</th>
-              <th className="py-2 pr-3 text-right font-medium">{t('einvoice_line_vat')}</th>
-              <th className="py-2 text-right font-medium">{t('einvoice_line_amount')}</th>
+            <tr>
+              <th className={VTH_CLASS}>{t('einvoice_line_description')}</th>
+              <th className={cn(VTH_CLASS, 'text-right')}>{t('einvoice_line_quantity')}</th>
+              <th className={cn(VTH_CLASS, 'text-right')}>{t('einvoice_line_price')}</th>
+              <th className={cn(VTH_CLASS, 'text-right')}>{t('einvoice_line_vat')}</th>
+              <th className={cn(VTH_CLASS, 'pr-0 text-right')}>{t('einvoice_line_amount')}</th>
             </tr>
           </thead>
           <tbody>
@@ -191,15 +192,15 @@ function Party({ title, party, orgLabel, vatLabel }: { title: string; party: Pep
 function LineRow({ line, money }: { line: EInvoiceViewLine; money: (amount: number | null) => string }) {
   const quantity = line.quantity === null ? '' : `${line.quantity.toLocaleString('sv-SE')}${line.unit ? ` ${line.unit}` : ''}`
   return (
-    <tr className="border-b-hairline align-top">
-      <td className="py-2 pr-3">
+    <tr className="align-top">
+      <td className={VTD_CLASS}>
         <span>{line.name}</span>
         {line.description && line.description !== line.name && <span className="block text-xs text-muted-foreground">{line.description}</span>}
       </td>
-      <td className="py-2 pr-3 text-right tabular-nums">{quantity}</td>
-      <td className="py-2 pr-3 text-right tabular-nums">{money(line.priceAmount)}</td>
-      <td className="py-2 pr-3 text-right tabular-nums">{line.vatPercent === null ? '' : `${line.vatPercent} %`}</td>
-      <td className="py-2 text-right tabular-nums">{money(line.lineExtensionAmount)}</td>
+      <td className={cn(VTD_CLASS, 'text-right tabular-nums')}>{quantity}</td>
+      <td className={cn(VTD_CLASS, 'text-right tabular-nums')}>{money(line.priceAmount)}</td>
+      <td className={cn(VTD_CLASS, 'text-right tabular-nums')}>{line.vatPercent === null ? '' : `${line.vatPercent} %`}</td>
+      <td className={cn(VTD_CLASS, 'pr-0 text-right tabular-nums')}>{money(line.lineExtensionAmount)}</td>
     </tr>
   )
 }

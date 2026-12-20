@@ -8,6 +8,8 @@ import {
   type CorrectionLineInput,
 } from '@/components/bookkeeping/correction-preview-rows'
 import type { JournalEntryLine } from '@/types'
+import { VTD_CLASS, VTH_CLASS } from '@/components/ui/dry-table'
+import { cn } from '@/lib/utils'
 
 interface Props {
   originalLines: JournalEntryLine[]
@@ -54,32 +56,32 @@ export default function CorrectionPreview({ originalLines, correctedLines }: Pro
 
       <div className="hidden sm:block overflow-hidden">
         <table className="w-full text-sm">
-          <thead className="[&_th]:font-medium [&_th]:text-xs [&_th]:text-muted-foreground bg-muted/30">
+          <thead>
             <tr>
-              <th className="px-3 py-2 text-left w-56">Konto</th>
-              <th className="px-3 py-2 text-right">Original</th>
-              <th className="px-3 py-2 text-right">Storno</th>
-              <th className="px-3 py-2 text-right">Rättelse</th>
-              <th className="px-3 py-2 text-right border-l-hairline">Förändring</th>
+              <th className={cn(VTH_CLASS, 'w-56')}>Konto</th>
+              <th className={cn(VTH_CLASS, 'text-right')}>Original</th>
+              <th className={cn(VTH_CLASS, 'text-right')}>Storno</th>
+              <th className={cn(VTH_CLASS, 'text-right')}>Rättelse</th>
+              <th className={cn(VTH_CLASS, 'pr-0 text-right border-l-hairline')}>Förändring</th>
             </tr>
           </thead>
           <tbody>
             {rows.map((row) => (
               <tr key={row.account_number} className="border-t-hairline">
-                <td className="px-3 py-1.5">
+                <td className={VTD_CLASS}>
                   <AccountNumber number={row.account_number} showName size="sm" />
                 </td>
-                <td className={`px-3 py-1.5 text-right tabular-nums ${signClass(row.original)}`}>
+                <td className={cn(VTD_CLASS, 'text-right tabular-nums', signClass(row.original))}>
                   {formatSignedAmount(row.original)}
                 </td>
-                <td className={`px-3 py-1.5 text-right tabular-nums ${signClass(row.storno)}`}>
+                <td className={cn(VTD_CLASS, 'text-right tabular-nums', signClass(row.storno))}>
                   {formatSignedAmount(row.storno)}
                 </td>
-                <td className={`px-3 py-1.5 text-right tabular-nums ${isRemoved(row) ? 'text-muted-foreground' : signClass(row.correction)}`}>
+                <td className={cn(VTD_CLASS, 'text-right tabular-nums', isRemoved(row) ? 'text-muted-foreground' : signClass(row.correction))}>
                   {!hasAnyCorrection ? '-' : isRemoved(row) ? 'tas bort' : formatSignedAmount(row.correction)}
                 </td>
                 <td
-                  className={`px-3 py-1.5 text-right tabular-nums border-l-hairline font-medium ${signClass(row.delta)}`}
+                  className={cn(VTD_CLASS, 'pr-0 text-right tabular-nums border-l-hairline font-medium', signClass(row.delta))}
                 >
                   {hasAnyCorrection ? formatSignedAmount(row.delta) : '-'}
                 </td>

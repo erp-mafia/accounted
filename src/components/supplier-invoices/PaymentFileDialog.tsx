@@ -22,12 +22,13 @@ import { useToast } from '@/components/ui/use-toast'
 import { downloadFile } from '@/lib/browser/download-file'
 import { failureDescription } from '@/lib/browser/action-failure'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
-import { formatCurrency } from '@/lib/utils'
+import { cn, formatCurrency } from '@/lib/utils'
 import { parseAmountInput } from '@/lib/money'
 import type { PayingAccountSummary } from '@/lib/payments/paying-account'
 import { payingAccountName } from '@/lib/payments/paying-account-label'
 import type { OpenSupplierCredit } from '@/lib/supplier-invoices/open-credits'
 import { OpenSupplierCreditNotice } from './OpenSupplierCreditNotice'
+import { TOTAL_TD_CLASS, VTD_CLASS, VTH_CLASS } from '@/components/ui/dry-table'
 
 interface PreviewLine {
   id: string
@@ -264,18 +265,18 @@ export default function PaymentFileDialog({
               <div className="overflow-x-auto">
                 <table className="w-full border-collapse text-[13px]">
                   <thead>
-                    <tr className="border-b-hairline text-left text-xs text-muted-foreground">
-                      <th className="py-2 pr-3 font-medium">{t('th_supplier')}</th>
-                      <th className="py-2 pr-3 font-medium">{t('th_payee')}</th>
-                      <th className="py-2 pr-3 font-medium">{t('th_reference')}</th>
-                      <th className="py-2 pr-3 font-medium">{t('th_payment_date')}</th>
-                      <th className="py-2 text-right font-medium">{t('th_amount')}</th>
+                    <tr>
+                      <th className={VTH_CLASS}>{t('th_supplier')}</th>
+                      <th className={VTH_CLASS}>{t('th_payee')}</th>
+                      <th className={VTH_CLASS}>{t('th_reference')}</th>
+                      <th className={VTH_CLASS}>{t('th_payment_date')}</th>
+                      <th className={cn(VTH_CLASS, 'pr-0 text-right')}>{t('th_amount')}</th>
                     </tr>
                   </thead>
                   <tbody>
                     {preview.eligible.map((line) => (
-                      <tr key={line.id} className="border-b-hairline align-middle">
-                        <td className="max-w-0 w-1/3 py-2 pr-3">
+                      <tr key={line.id} className="align-middle">
+                        <td className={cn(VTD_CLASS, 'max-w-0 w-1/3')}>
                           <span className="block truncate">{line.supplier_name}</span>
                           <span className="flex flex-wrap items-center gap-1 text-xs text-muted-foreground">
                             <span className="tabular-nums">{line.invoice_number ?? tInvoices('number_missing')}</span>
@@ -290,13 +291,13 @@ export default function PaymentFileDialog({
                             ))}
                           </span>
                         </td>
-                        <td className="whitespace-nowrap py-2 pr-3 tabular-nums">
+                        <td className={cn(VTD_CLASS, 'whitespace-nowrap tabular-nums')}>
                           {line.payee.label}
                         </td>
-                        <td className="max-w-[120px] truncate whitespace-nowrap py-2 pr-3 tabular-nums text-muted-foreground">
+                        <td className={cn(VTD_CLASS, 'max-w-[120px] truncate whitespace-nowrap tabular-nums text-muted-foreground')}>
                           {line.reference.value}
                         </td>
-                        <td className="whitespace-nowrap py-2 pr-3">
+                        <td className={cn(VTD_CLASS, 'whitespace-nowrap')}>
                           <Input
                             type="date"
                             value={dates[line.id] ?? line.payment_date}
@@ -306,7 +307,7 @@ export default function PaymentFileDialog({
                             className="h-8 w-[140px] text-xs tabular-nums"
                           />
                         </td>
-                        <td className="whitespace-nowrap py-2 text-right">
+                        <td className={cn(VTD_CLASS, 'whitespace-nowrap pr-0 text-right')}>
                           <Input
                             inputMode="decimal"
                             value={amounts[line.id] ?? String(line.amount)}
@@ -322,10 +323,10 @@ export default function PaymentFileDialog({
                   </tbody>
                   <tfoot>
                     <tr>
-                      <td colSpan={4} className="py-2 pr-3 text-right text-muted-foreground">
+                      <td colSpan={4} className={cn(TOTAL_TD_CLASS, 'text-right text-muted-foreground')}>
                         {t('total_label')}
                       </td>
-                      <td className="whitespace-nowrap py-2 text-right font-medium tabular-nums">
+                      <td className={cn(TOTAL_TD_CLASS, 'whitespace-nowrap pr-0 text-right tabular-nums')}>
                         {formatCurrency(total)}
                       </td>
                     </tr>

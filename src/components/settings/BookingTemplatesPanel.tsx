@@ -38,6 +38,7 @@ import type { BookingTemplateLibrary, BookingTemplateLibraryLine } from '@/types
 import { invalidateReferenceData } from '@/lib/reference-data/invalidate'
 import { useAccounts, useBookingTemplates } from '@/lib/reference-data/hooks'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
+import { VTD_CLASS, VTH_CLASS } from '@/components/ui/dry-table'
 
 export function BookingTemplatesPanel() {
   const t = useTranslations('settings_booking_templates')
@@ -543,29 +544,29 @@ function TemplateSection({
                     <p className="mb-2 text-xs text-muted-foreground">{tt.description}</p>
                   )}
                   <table className="w-full text-xs">
-                    <thead className="[&_th]:font-medium [&_th]:text-xs [&_th]:text-muted-foreground">
-                      <tr className="border-b-hairline">
-                        <th className="w-14 py-1 text-left">{t('th_account')}</th>
-                        <th className="py-1 text-left">{t('th_description')}</th>
-                        <th className="w-16 py-1 text-center">{t('th_type')}</th>
-                        <th className="w-12 py-1 text-right">{t('th_debit')}</th>
-                        <th className="w-12 py-1 text-right">{t('th_credit')}</th>
+                    <thead>
+                      <tr>
+                        <th className={cn(VTH_CLASS, 'w-14')}>{t('th_account')}</th>
+                        <th className={VTH_CLASS}>{t('th_description')}</th>
+                        <th className={cn(VTH_CLASS, 'w-16 text-center')}>{t('th_type')}</th>
+                        <th className={cn(VTH_CLASS, 'w-12 text-right')}>{t('th_debit')}</th>
+                        <th className={cn(VTH_CLASS, 'w-12 pr-0 text-right')}>{t('th_credit')}</th>
                       </tr>
                     </thead>
                     <tbody>
                       {tt.lines.map((line: BookingTemplateLibraryLine, i: number) => {
                         const vatRate = line.type === 'vat' ? templateLineVatRate(line) : undefined
                         return (
-                          <tr key={i} className="border-b-hairline last:border-0">
-                            <td className="py-1 font-mono">{line.account}</td>
-                            <td className="py-1">{templateLineLabel(line, (account) => accountNames.get(account))}</td>
-                            <td className="py-1 text-center">
+                          <tr key={i}>
+                            <td className={cn(VTD_CLASS, 'font-mono')}>{line.account}</td>
+                            <td className={VTD_CLASS}>{templateLineLabel(line, (account) => accountNames.get(account))}</td>
+                            <td className={cn(VTD_CLASS, 'text-center')}>
                               {vatRate
                                 ? t('vat_with_rate', { rate: (vatRate * 100).toFixed(0) })
                                 : line.type === 'settlement' ? t('type_settlement') : t('type_cost_revenue')}
                             </td>
-                            <td className="py-1 text-right">{line.side === 'debit' ? t('debit_short') : ''}</td>
-                            <td className="py-1 text-right">{line.side === 'credit' ? t('credit_short') : ''}</td>
+                            <td className={cn(VTD_CLASS, 'text-right')}>{line.side === 'debit' ? t('debit_short') : ''}</td>
+                            <td className={cn(VTD_CLASS, 'pr-0 text-right')}>{line.side === 'credit' ? t('credit_short') : ''}</td>
                           </tr>
                         )
                       })}

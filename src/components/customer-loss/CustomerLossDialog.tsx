@@ -18,6 +18,7 @@ import { useAccounts } from '@/lib/reference-data/hooks'
 import { getBasLoadedByNumber } from '@/lib/bookkeeping/bas-lazy'
 import { useBasReference } from '@/lib/bookkeeping/use-bas-reference'
 import { postCustomerLoss, uploadEvidence } from './use-customer-loss'
+import { VTD_CLASS, VTH_CLASS } from '@/components/ui/dry-table'
 
 interface Props {
   invoiceId: string
@@ -264,18 +265,18 @@ function LossVoucherTable({ lines, t }: { lines: PreviewLine[]; t: (key: string)
   return (
     <table className="w-full border-collapse text-[13px]">
       <thead>
-        <tr className="text-xs text-muted-foreground">
-          <th className="py-1 text-left font-normal">{t('preview_account')}</th>
-          <th className="py-1 text-right font-normal">{t('preview_debit')}</th>
-          <th className="py-1 text-right font-normal">{t('preview_credit')}</th>
+        <tr>
+          <th className={VTH_CLASS}>{t('preview_account')}</th>
+          <th className={cn(VTH_CLASS, 'text-right')}>{t('preview_debit')}</th>
+          <th className={cn(VTH_CLASS, 'pr-0 text-right')}>{t('preview_credit')}</th>
         </tr>
       </thead>
       <tbody>
         {lines.map((line, i) => (
           <tr key={`${line.account_number}-${i}`} className="border-t-hairline">
-            <td className="py-1 pr-3">{accountWithName(line.account_number, accounts, getBasLoadedByNumber(line.account_number)?.account_name)}</td>
-            <td className="py-1 text-right tabular-nums">{line.debit_amount > 0 ? formatLossAmount(line.debit_amount) : ''}</td>
-            <td className="py-1 text-right tabular-nums">{line.credit_amount > 0 ? formatLossAmount(line.credit_amount) : ''}</td>
+            <td className={VTD_CLASS}>{accountWithName(line.account_number, accounts, getBasLoadedByNumber(line.account_number)?.account_name)}</td>
+            <td className={cn(VTD_CLASS, 'text-right tabular-nums')}>{line.debit_amount > 0 ? formatLossAmount(line.debit_amount) : ''}</td>
+            <td className={cn(VTD_CLASS, 'pr-0 text-right tabular-nums')}>{line.credit_amount > 0 ? formatLossAmount(line.credit_amount) : ''}</td>
           </tr>
         ))}
       </tbody>

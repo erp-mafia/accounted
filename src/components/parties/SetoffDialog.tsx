@@ -12,8 +12,9 @@ import { isIsoDateShaped } from '@/lib/invariants'
 import type { CounterpartyPayable, CounterpartyReceivable } from '@/lib/invoices/counterparty-setoff/open-items'
 import { setoffDefaultAmount } from '@/lib/invoices/counterparty-setoff/plan'
 import { parseAmountInput } from '@/lib/money'
-import { formatCurrency, formatDate, formatRowAmount } from '@/lib/utils'
+import { cn, formatCurrency, formatDate, formatRowAmount } from '@/lib/utils'
 import { postSetoff, type SetoffPreview } from './counterparty-client'
+import { VTD_CLASS, VTH_CLASS } from '@/components/ui/dry-table'
 
 interface Props {
   partyId: string
@@ -227,18 +228,18 @@ export function SetoffDialog({ partyId, counterpartyName, receivables, payables,
           {result && result.lines.length > 0 ? (
             <table className="w-full border-collapse text-[13px]">
               <thead>
-                <tr className="text-xs text-muted-foreground">
-                  <th className="py-1 text-left font-normal">{t('setoff_preview_account')}</th>
-                  <th className="py-1 text-right font-normal">{t('setoff_preview_debit')}</th>
-                  <th className="py-1 text-right font-normal">{t('setoff_preview_credit')}</th>
+                <tr>
+                  <th className={VTH_CLASS}>{t('setoff_preview_account')}</th>
+                  <th className={cn(VTH_CLASS, 'text-right')}>{t('setoff_preview_debit')}</th>
+                  <th className={cn(VTH_CLASS, 'pr-0 text-right')}>{t('setoff_preview_credit')}</th>
                 </tr>
               </thead>
               <tbody>
                 {result.lines.map((line) => (
                   <tr key={line.account_number} className="border-t-hairline">
-                    <td className="py-1 pr-3 tabular-nums">{line.account_number}</td>
-                    <td className="py-1 text-right tabular-nums">{line.debit_amount > 0 ? formatRowAmount(line.debit_amount) : ''}</td>
-                    <td className="py-1 text-right tabular-nums">{line.credit_amount > 0 ? formatRowAmount(line.credit_amount) : ''}</td>
+                    <td className={cn(VTD_CLASS, 'tabular-nums')}>{line.account_number}</td>
+                    <td className={cn(VTD_CLASS, 'text-right tabular-nums')}>{line.debit_amount > 0 ? formatRowAmount(line.debit_amount) : ''}</td>
+                    <td className={cn(VTD_CLASS, 'pr-0 text-right tabular-nums')}>{line.credit_amount > 0 ? formatRowAmount(line.credit_amount) : ''}</td>
                   </tr>
                 ))}
               </tbody>

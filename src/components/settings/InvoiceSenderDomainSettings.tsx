@@ -19,6 +19,8 @@ import { getErrorMessage as getUserErrorMessage, type ErrorLocale } from '@/lib/
 import { useFormat } from '@/lib/hooks/use-format'
 import { useCompany } from '@/contexts/CompanyContext'
 import { copyToClipboard } from '@/lib/browser/copy-to-clipboard'
+import { VTD_CLASS, VTH_CLASS } from '@/components/ui/dry-table'
+import { cn } from '@/lib/utils'
 
 const BASE = '/api/extensions/ext/email/sending-domain'
 
@@ -349,22 +351,22 @@ export function InvoiceSenderDomainSettings({ companyName }: { companyName: stri
                 <div className="overflow-x-auto">
                   <table className="w-full text-sm">
                     <thead>
-                      <tr className="border-b-hairline">
-                        <th className="px-3 py-2 text-left text-xs font-medium text-muted-foreground">{t('dns_type')}</th>
-                        <th className="px-3 py-2 text-left text-xs font-medium text-muted-foreground">{t('dns_name')}</th>
-                        <th className="px-3 py-2 text-left text-xs font-medium text-muted-foreground">{t('dns_value')}</th>
-                        <th className="px-3 py-2 text-left text-xs font-medium text-muted-foreground">{t('dns_status')}</th>
-                        <th className="px-3 py-2" />
+                      <tr>
+                        <th className={VTH_CLASS}>{t('dns_type')}</th>
+                        <th className={VTH_CLASS}>{t('dns_name')}</th>
+                        <th className={VTH_CLASS}>{t('dns_value')}</th>
+                        <th className={VTH_CLASS}>{t('dns_status')}</th>
+                        <th className={cn(VTH_CLASS, 'pr-0')} />
                       </tr>
                     </thead>
                     <tbody>
                       {records.map((r, i) => (
-                        <tr key={`${r.type}-${r.name}-${i}`} className="border-b-hairline last:border-0">
-                          <td className="px-3 py-2 font-mono text-xs">{r.type}</td>
-                          <td className="px-3 py-2 font-mono text-xs break-all">{r.name}</td>
-                          <td className="px-3 py-2 font-mono text-xs break-all">{r.value}</td>
-                          <td className="px-3 py-2 font-mono text-xs">{r.status}</td>
-                          <td className="px-3 py-2 text-right">
+                        <tr key={`${r.type}-${r.name}-${i}`}>
+                          <td className={cn(VTD_CLASS, 'font-mono text-xs')}>{r.type}</td>
+                          <td className={cn(VTD_CLASS, 'font-mono text-xs break-all')}>{r.name}</td>
+                          <td className={cn(VTD_CLASS, 'font-mono text-xs break-all')}>{r.value}</td>
+                          <td className={cn(VTD_CLASS, 'font-mono text-xs')}>{r.status}</td>
+                          <td className={cn(VTD_CLASS, 'pr-0 text-right')}>
                             <Button
                               type="button"
                               variant="ghost"

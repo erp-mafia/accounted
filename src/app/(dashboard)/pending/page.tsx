@@ -23,7 +23,7 @@ import { AnchoredPanel } from '@/components/ui/anchored-panel'
 import { Kbd } from '@/components/ui/count-tile'
 import { ContextPicker } from '@/components/common/ContextPicker'
 import { SegmentedControl } from '@/components/ui/segmented-control'
-import { RowSelectCheckbox, HOVER_REVEAL_CLASS, LIST_BLEED_CLASS, QUIET_LINK_CLASS } from '@/components/ui/dry-table'
+import { HOVER_REVEAL_CLASS, LIST_BLEED_CLASS, QUIET_LINK_CLASS, RowSelectCheckbox, VTD_CLASS, VTH_CLASS } from '@/components/ui/dry-table'
 import { useBulkSelection } from '@/lib/hooks/use-bulk-selection'
 import {
   SlideOver,
@@ -2952,21 +2952,21 @@ function BulkApproveSummary({ ops, titleId }: { ops: PendingOperation[]; titleId
           {group.accounts.length > 0 && (
             <table className="w-full text-xs tabular-nums">
               <thead>
-                <tr className="text-muted-foreground">
-                  <th className="py-1 text-left font-normal">{t('shared_ack_account')}</th>
-                  <th className="py-1 text-right font-normal">{t('shared_ack_debit')}</th>
-                  <th className="py-1 text-right font-normal">{t('shared_ack_credit')}</th>
+                <tr>
+                  <th className={VTH_CLASS}>{t('shared_ack_account')}</th>
+                  <th className={cn(VTH_CLASS, 'text-right')}>{t('shared_ack_debit')}</th>
+                  <th className={cn(VTH_CLASS, 'pr-0 text-right')}>{t('shared_ack_credit')}</th>
                 </tr>
               </thead>
               <tbody>
                 {group.accounts.map((account) => (
                   <tr key={account.account_number} className="border-t-hairline">
-                    <td className="py-1">
+                    <td className={VTD_CLASS}>
                       <span className="font-mono">{account.account_number}</span>
                       {account.account_name ? ` ${account.account_name}` : ''}
                     </td>
-                    <td className="py-1 text-right font-mono">{account.debit > 0 ? formatAmount(account.debit) : ''}</td>
-                    <td className="py-1 text-right font-mono">{account.credit > 0 ? formatAmount(account.credit) : ''}</td>
+                    <td className={cn(VTD_CLASS, 'text-right font-mono')}>{account.debit > 0 ? formatAmount(account.debit) : ''}</td>
+                    <td className={cn(VTD_CLASS, 'pr-0 text-right font-mono')}>{account.credit > 0 ? formatAmount(account.credit) : ''}</td>
                   </tr>
                 ))}
               </tbody>
