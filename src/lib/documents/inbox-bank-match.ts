@@ -514,6 +514,51 @@ export async function searchProposableBankRows(
   return (await unclaimed(supabase, companyId, free, search.inboxItemId)).map(toProposable)
 }
 
+/** Where to look for open rows by amount: the days, and the money-out filters (lib/operations/inbox-booked-payments.ts paymentRowFilters). */
+export interface OpenBankRowSearch {
+  from: string
+  to: string
+  filters: ReadonlyArray<{ amounts: number[] } | { bands: string }>
+}
+
+/**
+ * The open bank rows, money out, in the days, with one of the amounts or
+ * inside one of the ranges: unbooked, and free and unclaimed as a proposal
+ * needs (rowIsFree, no payment row, paired with no inbox item), for a whole
+ * list of documents at once. A row holding any document is not open here.
+ * Throws on a failed read.
+ */
+export async function searchOpenBankRowsByAmount(
+  supabase: SupabaseClient,
+  companyId: string,
+  search: OpenBankRowSearch,
+): Promise<ProposableBankRow[]> {
+  const rows: BankRowState[] = []
+  for (const filter of search.filters) {
+    const query = supabase
+      .from('transactions')
+      .select('id, date, amount, currency, amount_sek, exchange_rate, description, original_description, merchant_name, reference, counterparty_account, journal_entry_id, is_ignored, invoice_id, supplier_invoice_id, receipt_id, document_id, potential_invoice_id, potential_supplier_invoice_id, potential_journal_entry_id, potential_rot_rut_payout_request_id, potential_match_method, transaction_voucher_links(journal_entry_id, role)')
+      .eq('company_id', companyId)
+      .is('journal_entry_id', null)
+      .eq('is_ignored', false)
+      .lt('amount', 0)
+      .gte('date', search.from)
+      .lte('date', search.to)
+    const { data, error } = await ('amounts' in filter ? query.in('amount', filter.amounts) : query.or(filter.bands)).limit(1000)
+    if (error) fail('open bank rows read', error)
+    rows.push(...((data ?? []) as unknown as BankRowState[]))
+  }
+  const seen = new Set<string>()
+  const free = rows.filter((row) => {
+    if (seen.has(row.id)) return false
+    seen.add(row.id)
+    return rowIsFree(row, null)
+  })
+  if (free.length === 0) return []
+  const claims = await claimsOn(supabase, companyId, free.map((row) => row.id))
+  return free.filter((row) => !claims.paid.has(row.id) && !claims.pairedWith.has(row.id)).map(toProposable)
+}
+
 /**
  * The proposal to show for an item, or null: none stored, the item no longer
  * open or no longer reading the same, or its bank row booked, gone or claimed

@@ -61,6 +61,13 @@
  *     (POST /items/:id/match-transaction with the fit check), which completes
  *     it on the row's verifikat for good (no Ångra: underlag on a booked
  *     verifikat stays); never registered or booked again;
+ *   - pick_payment: a purchase paid with one of the company's own cards
+ *     (./card-payment.ts) whose bank row more than one row could be: each
+ *     candidate is one press, through the same door as accept_bank_match (an
+ *     open row: POST /items/:id/match-transaction) or attach_to_payment (a
+ *     booked row: the same with the fit check). The company paid it, so it is
+ *     never asked who paid: match_purchase is "none of them" (the row picker),
+ *     someone paying privately stays the third answer for a misread card;
  *   - a copy of a supplier invoice already registered or booked (./same-invoice.ts
  *     handled_item_id: the same supplier and invoice number, also when that
  *     invoice is booked through its receipt): never asked to be paid or
@@ -116,6 +123,7 @@ import { itemHeadline, type InkorgItem, type ReadingRetry, type UnderlagStatus }
 import type { SameFileOnEntry } from './same-file'
 import { skatteverketLetter, type SkattekontoPayment } from './skatteverket-letter'
 import { namedPaymentAccount, paymentAccountOfCard, type InkorgPaymentAccount } from './payment-accounts'
+import type { CardPayment, CardPaymentCandidate } from './card-payment'
 
 export type DecisionAction =
   | 'accept_bank_match'
@@ -146,6 +154,7 @@ export type DecisionAction =
   | 'file_letter'
   | 'open_skattekonto'
   | 'attach_to_payment'
+  | 'pick_payment'
 
 export type DecisionQuestion =
   | 'already_paid'
@@ -167,6 +176,8 @@ export type DecisionQuestion =
   | 'payment_booked'
   | 'final_tax'
   | 'skatteverket_letter'
+  | 'which_payment'
+  | 'company_card'
 
 export type DecisionEvidence =
   | { kind: 'reading' }
@@ -236,6 +247,28 @@ export type DecisionEvidence =
       level: BankMatch['evidence_level']
       /** The bank row names the card the document (or its receipt) was paid with, and that weighed in. */
       cardAgrees: boolean
+      /**
+       * The proposal is the one bank row a purchase paid with this company
+       * card could be (./card-payment.ts), not match on arrival's: the card's
+       * last four. Absent for match on arrival.
+       */
+      companyCard?: string
+    }
+  | {
+      /** Paid with this company card (./card-payment.ts): the bank rows that could be its payment, one to pick. */
+      kind: 'payment_candidates'
+      cardLast4: string
+      rows: CardPaymentCandidate[]
+    }
+  | {
+      /**
+       * Paid with this company card, and no bank row found for it. account:
+       * the card is registered on an account no bank row comes in for, and the
+       * purchase is booked against that account.
+       */
+      kind: 'company_card'
+      cardLast4: string
+      account: boolean
     }
 
 export interface FocusDecision {
@@ -320,7 +353,7 @@ function whoPaidAnswers(
   if (paymentAccounts.length === 0) {
     return { actions: ['match_purchase', privately, ...rest.slice(0, 1)], quietActions: rest.slice(1) }
   }
-  const shown = evidence?.kind === 'paid_with' ? evidence.cardLast4 : null
+  const shown = evidence?.kind === 'paid_with' || evidence?.kind === 'company_card' ? evidence.cardLast4 : null
   const card = shown ?? item.extracted_data?.payment?.cardLast4 ?? companion?.extracted_data?.payment?.cardLast4 ?? null
   return {
     actions: paymentAccountOfCard(paymentAccounts, card)
@@ -328,6 +361,110 @@ function whoPaidAnswers(
       : ['match_purchase', 'paid_from_account', privately],
     quietActions: [...rest],
     paymentAccount: namedPaymentAccount(paymentAccounts, card),
+  }
+}
+
+/** A bank row booked without underlag, as payment_booked shows it. */
+interface BookedPaymentRowShown {
+  transaction_id: string
+  journal_entry_id: string
+  voucher: string | null
+  date: string
+  amount: number
+  currency: string
+}
+
+/**
+ * Paid and booked already: the bank row that paid it is on a posted verifikat
+ * without underlag. This is that booking's document, so the one answer puts it
+ * there; registering or booking it again would book the purchase twice.
+ * Another row stays one pick away.
+ */
+function paymentBookedDecision(paid: BookedPaymentRowShown): FocusDecision {
+  return {
+    question: 'payment_booked',
+    evidence: {
+      kind: 'payment_booked',
+      transactionId: paid.transaction_id,
+      journalEntryId: paid.journal_entry_id,
+      voucher: paid.voucher,
+      date: paid.date,
+      amount: paid.amount,
+      currency: paid.currency,
+    },
+    actions: ['attach_to_payment', 'match_purchase'],
+    quietActions: ['not_underlag'],
+    editorEscape: true,
+  }
+}
+
+/**
+ * A purchase paid with one of the company's own cards (./card-payment.ts):
+ * the company's account paid it, so the question is which bank row, never
+ * who paid.
+ *   - one row: proposed as a bank match would be (an open row is linked,
+ *     accept_bank_match through match-transaction, never register_and_settle,
+ *     which settles only match on arrival's stored proposal), or, booked
+ *     without underlag, as payment_booked;
+ *   - several: "Någon av dessa?" (pick_payment), the row picker as "none of
+ *     them";
+ *   - none: the company card paid it and no row is found: the row picker
+ *     first, or the card's own account when it is one no bank row comes in
+ *     for (whoPaidAnswers); `rest` are the answers after them.
+ * Someone paying privately stays the third answer throughout: a card read as
+ * the company's may still be misread.
+ */
+function companyCardDecision(
+  item: InkorgItem,
+  payment: CardPayment,
+  startable: InkorgStartable,
+  paymentAccounts: readonly InkorgPaymentAccount[],
+  invoiceQuiet: DecisionAction[],
+  rest: readonly DecisionAction[],
+): FocusDecision {
+  const privately = privatelyPaid(startable)
+  if (payment.kind === 'one') {
+    const row = payment.row
+    if (row.journal_entry_id) return paymentBookedDecision({ ...row, journal_entry_id: row.journal_entry_id })
+    return {
+      question: 'already_paid',
+      evidence: {
+        kind: 'bank_match',
+        transactionId: row.transaction_id,
+        date: row.date,
+        amount: row.amount,
+        currency: row.currency,
+        counterparty: row.counterparty,
+        basis: 'rule_amount_date',
+        // The row names the seller or the card: trolig, as match on arrival says it; the amount alone: möjlig.
+        level: row.seller_agrees || row.card_agrees ? 'trolig' : 'mojlig',
+        cardAgrees: row.card_agrees,
+        companyCard: payment.card,
+      },
+      actions: ['accept_bank_match', 'match_purchase', privately],
+      quietActions: invoiceQuiet,
+      editorEscape: true,
+    }
+  }
+  if (payment.kind === 'several') {
+    return {
+      question: 'which_payment',
+      evidence: { kind: 'payment_candidates', cardLast4: payment.card, rows: payment.rows },
+      actions: ['pick_payment', 'match_purchase', privately],
+      quietActions: ['not_underlag'],
+      editorEscape: true,
+    }
+  }
+  const evidence: DecisionEvidence = {
+    kind: 'company_card',
+    cardLast4: payment.card,
+    account: paymentAccountOfCard(paymentAccounts, payment.card) !== null,
+  }
+  return {
+    question: 'company_card',
+    evidence,
+    ...whoPaidAnswers(item, null, evidence, startable, paymentAccounts, rest),
+    editorEscape: true,
   }
 }
 
@@ -588,22 +725,7 @@ export function focusDecision(
   // the purchase twice. Another row stays one pick away, and a bank row the
   // check proposes (an open one) comes first.
   if (!context.bankMatch && item.booked_payment && !item.pairing) {
-    const paid = item.booked_payment
-    return {
-      question: 'payment_booked',
-      evidence: {
-        kind: 'payment_booked',
-        transactionId: paid.transaction_id,
-        journalEntryId: paid.journal_entry_id,
-        voucher: paid.voucher,
-        date: paid.date,
-        amount: paid.amount,
-        currency: paid.currency,
-      },
-      actions: ['attach_to_payment', 'match_purchase'],
-      quietActions: ['not_underlag'],
-      editorEscape: true,
-    }
+    return paymentBookedDecision(item.booked_payment)
   }
 
   // Waiting for the first decision.
@@ -654,6 +776,15 @@ export function focusDecision(
       quietActions: invoiceQuiet,
       editorEscape: true,
     }
+  }
+  // Paid with one of the company's own cards, as the receipt (or the receipt
+  // an invoice came with) says (./card-payment.ts): the company paid it, so
+  // the question is which bank row, never who paid. Without a company card
+  // (none read, or a card the company does not know) who paid stays the question.
+  if (item.card_payment && (paid || kind === 'receipt')) {
+    const registrable = startable.supplierInvoices && !item.pairing
+    const rest: DecisionAction[] = paid ? ['not_underlag'] : registrable ? ['not_underlag', 'register_invoice'] : ['not_underlag']
+    return companyCardDecision(item, item.card_payment, startable, paymentAccounts, invoiceQuiet, rest)
   }
   if (paid) {
     // Paid, by the receipt it came with, and no bank row found for it: who

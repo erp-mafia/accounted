@@ -395,7 +395,13 @@ export function missingPieces(ctx: AffarContextCore): AffarMissing[] {
   }
   // Paid with a company card no bank feed brings rows in for: booked against
   // that account, never matched to a bank row, so no bank row is missing.
-  if (question === 'who_paid' && !ctx.transaction_id && state.inkorg?.actions[0] !== 'paid_from_account') add('bank_row')
+  if (
+    (question === 'who_paid' || question === 'company_card' || question === 'which_payment') &&
+    !ctx.transaction_id &&
+    state.inkorg?.actions[0] !== 'paid_from_account'
+  ) {
+    add('bank_row')
+  }
   if (question === 'invoice_paid' || (state.supplier_invoice?.via === 'document' && state.supplier_invoice.open && !ctx.transaction_id)) {
     add('payment')
   }
@@ -613,6 +619,7 @@ const ACTION_SV: Record<DecisionAction, string> = {
   file_letter: 'arkivera brevet',
   open_skattekonto: 'öppna Skattekonto',
   attach_to_payment: 'lägg till dokumentet på verifikatet där betalningen redan är bokförd',
+  pick_payment: 'välj vilken av bankraderna med beloppet som betalade köpet med företagets kort',
 }
 
 const DOOR_SV: Record<ToBookDoor, string> = {

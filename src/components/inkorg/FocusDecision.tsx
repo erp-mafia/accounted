@@ -33,6 +33,7 @@ import { newEditorHref } from '@/lib/invoices/editor/new-editor-params'
 import { cn, formatCurrency } from '@/lib/utils'
 import { shortDate } from '@/lib/inkorg/dates'
 import { removalPutsBack, type DecisionAction, type DecisionEvidence, type FocusDecision as Decision } from '@/lib/inkorg/decision'
+import type { CardPaymentCandidate } from '@/lib/inkorg/card-payment'
 import type { BankMatchNoMatchReason } from '@/lib/documents/inbox-bank-match'
 import { itemHeadline, type InkorgItem } from '@/lib/inkorg/items'
 import { ownerPaidLines, templateCostAccount, type CounterpartyTemplateMatch } from '@/lib/inkorg/owner-paid'
@@ -69,6 +70,12 @@ const ONE_CLICK_FORMS: Partial<Record<DecisionAction, ReadonlyArray<NonNullable<
   book: ['direct'],
   register_invoice: ['register'],
 }
+
+/**
+ * Evidence that already says where the payment is, or that none is found: the
+ * bank check's reason for proposing nothing would contradict it.
+ */
+const BANK_CHECK_SILENT: ReadonlySet<DecisionEvidence['kind']> = new Set(['bank_match', 'payment_booked', 'payment_candidates', 'company_card'])
 
 /** What POST /items/:id/suggest-booking answers, as far as the focus view reads it. */
 export interface SuggestedBooking {
@@ -226,6 +233,8 @@ export function FocusDecision({
   )
   const [expensePayer, setExpensePayer] = useState<ExpensePayer | null>(null)
   const [busy, setBusy] = useState<DecisionAction | null>(null)
+  // "Någon av dessa?": the bank row being linked, while its press is on its way.
+  const [pickingRow, setPickingRow] = useState<string | null>(null)
   const data = item.extracted_data
   // What "Bokför mot kundfordringar" opens with: the sale on the invoice date (lib/inkorg/own-sale.ts).
   const [ownSale, setOwnSale] = useState<OwnSale | null>(null)
@@ -315,6 +324,33 @@ export function FocusDecision({
       await onDone({ leaves: true })
     } finally {
       setBusy(null)
+    }
+  }
+
+  /**
+   * "Någon av dessa?" (pick_payment): the row the person pressed, through the
+   * door its kind already has. An open row is linked as accept_bank_match
+   * links one (Ångra releases it); a booked row gets the document as its
+   * underlag as attach_to_payment does, after the fit check, for good.
+   */
+  async function pickPayment(row: CardPaymentCandidate) {
+    setBusy('pick_payment')
+    setPickingRow(row.transaction_id)
+    try {
+      if (row.journal_entry_id) {
+        const res = await post(`${ITEM_URL(item.id)}/match-transaction`, { transaction_id: row.transaction_id, check_fit: true })
+        if (!res.ok) return failed(t('attach_to_payment_failed'), res)
+        toast({ title: row.voucher ? t('attached_to_payment', { voucher: row.voucher }) : t('attached_to_payment_no_voucher') })
+        await onDone({ leaves: true })
+        return
+      }
+      const res = await post(`${ITEM_URL(item.id)}/match-transaction`, { transaction_id: row.transaction_id })
+      if (!res.ok) return failed(t('bank_match_failed'), res)
+      await onDone({ leaves: false })
+      offerUndoMatch(t('matched'))
+    } finally {
+      setBusy(null)
+      setPickingRow(null)
     }
   }
 
@@ -480,9 +516,18 @@ export function FocusDecision({
     return !evidenceRow || plan.transactionId === evidenceRow
   }
 
-  /** The primary answer waits while the plan asks the person what was bought, or where the seller is. */
+  /**
+   * The primary answer waits while the plan asks the person what was bought, or where the seller is: only
+   * when the plan books the row the answer names, since otherwise the answer links the row and books nothing.
+   */
   function waitsForAnswer(action: DecisionAction, index: number): boolean {
-    return index === 0 && !!plan?.form && (plan.ask === 'category' || plan.ask === 'seller_country') && !!ONE_CLICK_FORMS[action]
+    return (
+      index === 0 &&
+      !!plan?.form &&
+      (plan.ask === 'category' || plan.ask === 'seller_country') &&
+      !!ONE_CLICK_FORMS[action] &&
+      (!evidenceRow || plan.transactionId === evidenceRow)
+    )
   }
 
   function book() {
@@ -579,11 +624,15 @@ export function FocusDecision({
           <Button key={action} variant={variant} className={width} onClick={() => setOpen('match')}>
             {paidLooking
               ? t('action_pick_other_row')
-              : decision.question === 'invoice_paid'
-                ? t('action_match_paid')
-                : decision.question === 'own_invoice'
-                  ? t('action_match_payment')
-                  : t('action_match_company')}
+              : decision.question === 'which_payment'
+                ? t('action_none_of_them')
+                : decision.question === 'company_card'
+                  ? t('action_pick_row')
+                  : decision.question === 'invoice_paid'
+                    ? t('action_match_paid')
+                    : decision.question === 'own_invoice'
+                      ? t('action_match_payment')
+                      : t('action_match_company')}
           </Button>
         )
       case 'expense':
@@ -772,6 +821,9 @@ export function FocusDecision({
       case 'credit':
         // The credit note's own panel: which invoice it credits, and Kreditera.
         return null
+      case 'pick_payment':
+        // The candidate rows are the answer, each with its own press, listed under the question.
+        return null
     }
   }
 
@@ -794,7 +846,9 @@ export function FocusDecision({
       ? t('q_already_paid_on', { date: shortDate(evidence.date, locale) })
       : evidence?.kind === 'not_read' && evidence.retry
         ? t('q_not_read_provider')
-        : t(`q_${decision.question}`)
+        : evidence?.kind === 'payment_candidates' && evidence.rows.length === 1
+          ? t('q_which_payment_one')
+          : t(`q_${decision.question}`)
   const rendered = buttons.map(renderAction).filter(Boolean)
   // The item is on its way to the supplier ledger: its accounts are changed in the invoice form (a row each,
   // so one invoice can be split on several), which one click skips. The verifikat editor under it books
@@ -819,11 +873,16 @@ export function FocusDecision({
           <BankMatchEvidence evidence={evidence} item={item} />
         ) : evidence?.kind === 'tax_account' ? (
           <TaxAccountEvidence evidence={evidence} />
+        ) : evidence?.kind === 'payment_candidates' ? (
+          <ReadOnlyLock locked={!canWrite} title={lockedTitle} block>
+            <PaymentCandidates evidence={evidence} picking={pickingRow} disabled={busy !== null} onPick={(row) => void pickPayment(row)} />
+          </ReadOnlyLock>
         ) : (
           <Evidence evidence={evidence} suggestion={suggestion} />
         )}
-        {/* What the bank check found, when it proposed no payment; a document with nothing to search by says nothing here. */}
-        {evidence?.kind !== 'bank_match' && noMatchReason && noMatchReason !== 'not_searchable' && (
+        {/* What the bank check found, when it proposed no payment; a document with nothing to search by says nothing
+            here, and neither does one whose evidence already says where its payment is or that none is found. */}
+        {!(evidence && BANK_CHECK_SILENT.has(evidence.kind)) && noMatchReason && noMatchReason !== 'not_searchable' && (
           <p className="text-xs text-muted-foreground">{t(`bank_check_${noMatchReason}`)}</p>
         )}
       </div>
@@ -1152,6 +1211,10 @@ function Evidence({ evidence, suggestion }: { evidence: DecisionEvidence | null;
       }
       case 'same_file_on':
         return t('ev_same_file_on', { voucher: evidence.voucher })
+      case 'company_card':
+        return t(evidence.account ? 'ev_company_card_account' : 'ev_company_card_no_row', { last4: evidence.cardLast4 })
+      case 'payment_candidates':
+        return null
       case 'payment_booked':
         return evidence.voucher
           ? t('ev_payment_booked', {
@@ -1256,12 +1319,64 @@ function BankMatchEvidence({ evidence, item }: { evidence: Extract<DecisionEvide
       </div>
       <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-muted-foreground">
         <span>
-          {t(evidence.level === 'mojlig' ? 'reason_mojlig' : evidence.cardAgrees ? 'reason_rule_amount_date_card' : `reason_${evidence.basis}`, { doc })}
+          {evidence.companyCard
+            ? t('reason_company_card', { doc, last4: evidence.companyCard })
+            : t(evidence.level === 'mojlig' ? 'reason_mojlig' : evidence.cardAgrees ? 'reason_rule_amount_date_card' : `reason_${evidence.basis}`, { doc })}
         </span>
         <span className="inline-flex items-center rounded-md border border-border px-2 py-0.5 text-xs leading-none tracking-[0.02em] text-foreground">
           {t(`level_${evidence.level}`)}
         </span>
       </p>
+    </div>
+  )
+}
+
+/**
+ * "Någon av dessa?": the bank rows a purchase paid with the company's card
+ * could be (lib/inkorg/card-payment.ts), each as a row of its own with the
+ * day, the bank's text, the amount and whether it is booked, and one press
+ * that makes it the payment. Under them the line says why these: the card is
+ * the company's, and these rows have the amount around the date.
+ */
+function PaymentCandidates({
+  evidence,
+  picking,
+  disabled,
+  onPick,
+}: {
+  evidence: Extract<DecisionEvidence, { kind: 'payment_candidates' }>
+  picking: string | null
+  disabled: boolean
+  onPick: (row: CardPaymentCandidate) => void
+}) {
+  const t = useTranslations('inkorg')
+  const locale = useLocale()
+  return (
+    <div className="space-y-3">
+      <p className="text-[13px] text-muted-foreground">{t('ev_payment_candidates', { last4: evidence.cardLast4, count: evidence.rows.length })}</p>
+      <ul aria-label={t('payment_candidates_label')} className="space-y-2">
+        {evidence.rows.map((row) => (
+          <li key={row.transaction_id} className="flex items-center gap-3 rounded-lg px-4 py-3 text-[13px] bg-control shadow-raised">
+            <span className="shrink-0 tabular-nums">{shortDate(row.date, locale)}</span>
+            <span data-ph-mask="" className="min-w-0 flex-1 truncate font-mono text-xs">
+              {row.counterparty ?? t('ev_bank_match_unknown')}
+            </span>
+            <span className="shrink-0 text-xs text-muted-foreground">
+              {row.journal_entry_id
+                ? row.voucher
+                  ? t('payment_candidate_booked', { voucher: row.voucher })
+                  : t('payment_candidate_booked_no_voucher')
+                : t('payment_candidate_open')}
+            </span>
+            <span data-ph-mask="" className="shrink-0 tabular-nums">
+              {formatCurrency(row.amount, row.currency)}
+            </span>
+            <Button variant="outline" disabled={disabled} loading={picking === row.transaction_id} onClick={() => onPick(row)}>
+              {t('action_this_row')}
+            </Button>
+          </li>
+        ))}
+      </ul>
     </div>
   )
 }
