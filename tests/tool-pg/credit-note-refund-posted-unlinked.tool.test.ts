@@ -5,13 +5,16 @@
  * second try paid the customer twice in the books. The door finds the standing
  * verifikat and refuses; a person links or reverses it (BFL 5 kap 5 §).
  *
+ * The same when the refund stops one step later: its payment row is written
+ * and the credit note's paid_amount never counted it.
+ *
  * Over a real PostgREST and Postgres. The test loses the answer, as a timeout
  * does; the database has carried the call out.
  */
 import { randomUUID } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 import { createJournalEntry, reverseEntry } from '@/lib/bookkeeping/engine'
-import { refundCreditNote, type RefundCreditNoteRow } from '@/lib/invoices/refund-credit-note'
+import { refundCreditNote, type RefundCreditNoteParams, type RefundCreditNoteRow } from '@/lib/invoices/refund-credit-note'
 import { seedCompany } from '@/tests/pg/fixtures'
 import { getPool } from '@/tests/pg/setup'
 import { createToolPgClient } from './client'
@@ -26,6 +29,19 @@ function clientLosingFirstCommitAnswer() {
       if (lost || method !== 'POST' || !url.includes('/rpc/commit_journal_entry')) return
       lost = true
       throw new TypeError('fetch failed')
+    },
+  })
+}
+
+/** The process stops once the payment row is written: nothing after it happens. */
+function clientStoppingAfterPaymentRow() {
+  let stopped = false
+  return createToolPgClient({
+    beforeRequest: async () => {
+      if (stopped) throw new TypeError('fetch failed')
+    },
+    afterResponse: async (method, url) => {
+      if (method === 'POST' && url.includes('/invoice_payments')) stopped = true
     },
   })
 }
@@ -69,7 +85,7 @@ async function creditedInvoice(creditType: 'credit_note' | 'invoice_paid') {
   })
   await pool.query(`UPDATE public.invoices SET journal_entry_id = $1 WHERE id = $2`, [credit.id, creditNoteId])
 
-  const refund = async (client: typeof supabase, options: { force?: boolean; dryRun?: boolean } = {}) => {
+  const refund = async (client: typeof supabase, options: Partial<Pick<RefundCreditNoteParams, 'force' | 'dryRun' | 'customLines'>> = {}) => {
     const { data, error } = await supabase.from('invoices').select('*, customer:customers(name)').eq('id', creditNoteId).single()
     if (error) throw error
     return refundCreditNote(client, companyId, userId, {
@@ -94,10 +110,13 @@ async function creditedInvoice(creditType: 'credit_note' | 'invoice_paid') {
   return { refund, books, supabase, companyId, userId }
 }
 
-describe('the refund of a kreditfaktura whose verifikat was posted and never linked', () => {
-  it('is booked once, until a person has reversed it', async () => {
+describe('the refund of a kreditfaktura that the credit note never counted', () => {
+  it.each([
+    ['its verifikat was never linked', clientLosingFirstCommitAnswer],
+    ['it stopped after its payment row', clientStoppingAfterPaymentRow],
+  ])('is booked once, until a person has reversed it: %s', async (_how, failingClient) => {
     const credit = await creditedInvoice('credit_note')
-    expect(await credit.refund(clientLosingFirstCommitAnswer())).toMatchObject({ ok: false })
+    expect(await credit.refund(failingClient())).toMatchObject({ ok: false })
     const after = await credit.books()
     expect(after).toMatchObject({ receivable: 0, bank: -1250 })
     expect(after.refunds).toHaveLength(1)
@@ -114,6 +133,27 @@ describe('the refund of a kreditfaktura whose verifikat was posted and never lin
     await reverseEntry(credit.supabase, credit.companyId, credit.userId, after.refunds[0]!)
     expect(await credit.refund(credit.supabase)).toMatchObject({ ok: true, amount: 1250, owedAfter: 0 })
     expect(await credit.books()).toMatchObject({ receivable: 0, bank: -1250 })
+  })
+
+  it('takes nothing from an earlier part refund when it is reversed', async () => {
+    const credit = await creditedInvoice('credit_note')
+    const part = (amount: number) => ({
+      customLines: [
+        { account_number: '1510', debit_amount: amount, credit_amount: 0 },
+        { account_number: '1930', debit_amount: 0, credit_amount: amount },
+      ],
+    })
+    expect(await credit.refund(credit.supabase, part(500))).toMatchObject({ ok: true, owedAfter: 750 })
+    const [first] = (await credit.books()).refunds
+    expect(await credit.refund(clientStoppingAfterPaymentRow(), part(300))).toMatchObject({ ok: false })
+    const stopped = (await credit.books()).refunds.find((id) => id !== first)!
+
+    const refused = await credit.refund(credit.supabase)
+    expect(refused).toMatchObject({ ok: false, code: 'VOUCHER_POSTED_NOT_LINKED', details: { journal_entry_id: stopped } })
+    await reverseEntry(credit.supabase, credit.companyId, credit.userId, stopped)
+
+    expect(await credit.books()).toMatchObject({ refunds: [first], receivable: -750, bank: -500 })
+    expect(await credit.refund(credit.supabase, { dryRun: true })).toMatchObject({ ok: true, amount: 750, owedAfter: 0 })
   })
 
   it('is not confused with the credit note\'s own verifikat, also when that was posted as invoice_paid', async () => {
