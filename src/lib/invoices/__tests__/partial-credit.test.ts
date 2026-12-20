@@ -7,7 +7,7 @@
  * 'credited'. A full credit is unchanged (credit-invoice.test.ts).
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { createTableMockSupabase } from '@/tests/helpers'
+import { createRowsMockSupabase, createTableMockSupabase } from '@/tests/helpers'
 import { eventBus } from '@/lib/events'
 import type { Logger } from '@/lib/logger'
 import { roundOre } from '@/lib/money'
@@ -20,6 +20,14 @@ const mocks = vi.hoisted(() => ({
   renderInvoicePdfBuffer: vi.fn(),
   uploadDocument: vi.fn(),
 }))
+
+// The restore of an unbooked draft asks the books on the service role first:
+// here they hold no verifikat for the invoice.
+vi.mock('@/lib/supabase/server', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/supabase/server')>()),
+  createServiceClient: () => noBooks.supabase,
+}))
+const noBooks = createRowsMockSupabase({ journal_entries: [] })
 
 vi.mock('@/lib/api/v1/check-period-lock', () => ({ checkPeriodLock: mocks.checkPeriodLock }))
 vi.mock('@/lib/bookkeeping/engine', async (importOriginal) => ({

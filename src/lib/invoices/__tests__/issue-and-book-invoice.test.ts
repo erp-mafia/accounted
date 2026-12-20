@@ -10,6 +10,13 @@ import type { Logger } from '@/lib/logger'
 
 const { supabase: mockSupabase, enqueue, reset, findCalls } = createQueuedMockSupabase()
 
+// The service role, asked only when the caller's own client did not reach the invoice.
+const service = createQueuedMockSupabase()
+vi.mock('@/lib/supabase/server', () => ({
+  createClient: vi.fn(),
+  createServiceClient: () => service.supabase,
+}))
+
 const mockEnsureInvoiceNumber = vi.fn()
 vi.mock('@/lib/invoices/ensure-invoice-number', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/invoices/ensure-invoice-number')>()),
@@ -478,6 +485,48 @@ describe('issueAndBookInvoice', () => {
     expect(mockUploadDocument).not.toHaveBeenCalled()
   })
 
+  describe('when the session that issued the invoice no longer reaches it', () => {
+    // After a company switch in another tab the insert of the verifikat is
+    // refused and every other statement matches no row.
+    const refusal = { code: '42501', message: 'new row violates row-level security policy for table "journal_entries"' }
+
+    beforeEach(() => {
+      service.reset()
+      enqueue({ data: [{ id: 'inv-1' }], error: null }) // CAS flip, before the switch
+      mockCreateInvoiceJournalEntry.mockRejectedValue(refusal)
+      enqueue({ data: null, error: null }) // the session sees no verifikat
+      enqueue({ data: [], error: null }) // and its way back matches no row
+    })
+
+    it('puts the draft back on the service role, for this invoice alone', async () => {
+      service.enqueue({ data: [], error: null }) // no posted verifikat
+      service.enqueue({ data: [{ id: 'inv-1' }], error: null })
+
+      expect(await issue()).toMatchObject({ ok: false, errorCode: 'INVOICE_MARK_SENT_BOOK_FAILED' })
+      expect(service.findCalls('invoices', 'update')).toEqual([[{ status: 'draft' }]])
+      expect(service.findCalls('invoices', 'eq')).toEqual([['id', 'inv-1'], ['company_id', 'company-1'], ['status', 'sent']])
+      expect(service.findCalls('invoices', 'is')).toEqual([['journal_entry_id', null]])
+    })
+
+    it('leaves it issued when a verifikat the session could not see is posted: a draft would be booked twice', async () => {
+      service.enqueue({ data: [{ id: 'je-7' }], error: null })
+
+      expect(await issue()).toMatchObject({ ok: false })
+      expect(service.findCalls('journal_entries', 'eq')).toEqual([['company_id', 'company-1'], ['source_id', 'inv-1'], ['status', 'posted']])
+      expect(findCalls('invoices', 'update')).toEqual([[{ status: 'sent' }]])
+      expect(service.findCalls('invoices', 'update')).toEqual([])
+    })
+
+    it('leaves it issued when the books cannot be read', async () => {
+      service.enqueue({ data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } })
+
+      expect(await issue()).toMatchObject({ ok: false })
+      expect(findCalls('invoices', 'update')).toEqual([[{ status: 'sent' }]])
+      expect(service.findCalls('invoices', 'update')).toEqual([])
+      expect(log.error).toHaveBeenCalled()
+    })
+  })
+
   describe('when the booking failed although its verifikat may be posted', () => {
     const lostAnswer = new Error('fetch failed')
     const unread = { data: null, error: { message: 'canceling statement due to statement timeout' } }
@@ -928,6 +977,17 @@ describe('issueAndBookInvoice: kontantfaktura, paid at issue (crm#1281)', () => 
     // Nothing reaches the customer for a sale the ledger does not have.
     expect(mockUploadDocument).not.toHaveBeenCalled()
     expect(mockRecordManualInvoiceDelivery).not.toHaveBeenCalled()
+  })
+
+  it('stays issued when the payment failed but its verifikat stands: a draft would be booked twice', async () => {
+    enqueue({ data: [{ id: 'inv-1' }], error: null }) // CAS flip to sent
+    mockSettleInvoicePayment.mockResolvedValue({ ok: false, code: 'UPDATE_FAILED', error: new Error('fetch failed') })
+    service.reset()
+    service.enqueue({ data: [{ id: 'je-cash' }], error: null }) // posted, never linked
+
+    expect(await issuePaid()).toEqual({ ok: false, errorCode: 'INVOICE_MARK_SENT_BOOK_FAILED' })
+    expect(findCalls('invoices', 'update')).toEqual([[{ status: 'sent' }]])
+    expect(service.findCalls('invoices', 'update')).toEqual([])
   })
 
   it("hands the engine's refusal (a payment account outside the chart) to the door", async () => {

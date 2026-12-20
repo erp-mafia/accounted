@@ -8,6 +8,7 @@ import { clientIpFromHeaders } from '@/lib/supabase/auth-forwarding'
 import { userSessionFetch } from '@/lib/supabase/auth-call-budget'
 import { withActorHeader } from '@/lib/supabase/actor-header'
 import { withTraceHeader } from '@/lib/supabase/trace-header'
+import { withCompanyHeader } from '@/lib/supabase/company-pin'
 import { withEmptyPagePastEnd } from '@/lib/supabase/page-past-end'
 import { withShortGatewayErrorPage } from '@/lib/supabase/gateway-error-page'
 
@@ -50,18 +51,23 @@ const safeKey = isBuildPlaceholder ? 'placeholder' : key
  * gateway's HTML error page as one short message
  * (lib/supabase/gateway-error-page.ts). Its PostgREST requests carry the
  * request's trace id, which the audit log keeps (lib/supabase/trace-header.ts).
+ *
+ * `actsInCompany` keeps the client's writes in that company when the person
+ * switches company in another tab (lib/supabase/company-pin.ts). Pass only a
+ * company the door has resolved and checked.
  */
-export async function createClient() {
+export async function createClient(options: { actsInCompany?: string } = {}) {
   const cookieStore = await cookies()
   const requestHeaders = await currentRequestHeaders()
   const requestProtocol = requestProtocolFromHeaders(requestHeaders)
   const sessionFetch = userSessionFetch(clientIpFromHeaders(requestHeaders))
+  const requestFetch = options.actsInCompany ? withCompanyHeader(options.actsInCompany, sessionFetch) : sessionFetch
 
   return createServerClient(
     safeUrl,
     safeKey,
     {
-      global: { fetch: withShortGatewayErrorPage(withEmptyPagePastEnd(withTraceHeader(sessionFetch))) },
+      global: { fetch: withShortGatewayErrorPage(withEmptyPagePastEnd(withTraceHeader(requestFetch))) },
       cookieOptions: supabaseAuthCookieOptions(requestProtocol),
       cookies: {
         getAll() {

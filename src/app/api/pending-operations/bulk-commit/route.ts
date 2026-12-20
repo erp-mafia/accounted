@@ -3,15 +3,16 @@ import { withRouteContext } from '@/lib/api/with-route-context'
 import { validateBody } from '@/lib/api/validate'
 import { PendingOperationsBulkSchema } from '@/lib/api/schemas'
 import { commitPendingOperation } from '@/lib/pending-operations/commit'
+import { pinnedApprovalClient } from '@/lib/pending-operations/approval-client'
+import { approvalStanding } from '@/lib/pending-operations/approval-standing'
+import { getErrorEntry } from '@/lib/errors/structured-errors'
 import { oldestStagedFirst } from '@/lib/pending-operations/commit-order'
 import { recordAppApproval } from '@/lib/pending-operations/record-app-approval'
 import { sharedAcknowledgmentGroup } from '@/lib/pending-operations/shared-acknowledgment'
 import { createAttestDecisionBatch } from '@/lib/supplier-invoices/attest-decision-notify'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { createStartBudget } from '@/lib/pending-operations/bulk-commit-budget'
-import { countBulkResults, outcomeAfterLostAnswer, type BulkCommitItemResult } from '@/lib/pending-operations/bulk-commit-run'
-import { failedForCompanyContext } from '@/lib/company/company-context-refusal'
-import { getErrorEntry } from '@/lib/errors/structured-errors'
+import { countBulkResults, type BulkCommitItemResult } from '@/lib/pending-operations/bulk-commit-run'
 import type { PendingOperation } from '@/types'
 
 // Commits run one after another, and an approved match_batch_allocate of
@@ -66,13 +67,20 @@ export const POST = withRouteContext(
     // flush is in a finally, one mail per company and attester.
     // Oldest staged first, not the order the list happened to show (crm#1815).
     const commitOrder = oldestStagedFirst(ids, opsById)
-    // Where the run stopped because the session no longer writes in this
-    // company (its active company was switched in another tab).
-    let stoppedAt: number | null = null
-    // The answer the stopped proposal would have had on its own.
-    let stoppedOwnResult: BulkCommitItemResult | null = null
+    // Every approval of the run is pinned to this company: a company switch
+    // in another tab cannot move the ones still to come (approval-client.ts).
+    const pinned = await pinnedApprovalClient(companyId)
+    // The door checked the person's standing as the run began, and a run
+    // lasts minutes: each proposal asks again before it starts, so one whose
+    // membership, role or seat was taken away meanwhile starts nothing more.
+    let standingLost = false
+    const notAllowed = getErrorEntry('FORBIDDEN')?.message_sv ?? 'Du har inte behörighet att göra det här i företaget.'
     try {
-      for (const [index, id] of commitOrder.entries()) {
+      for (const id of commitOrder) {
+        if (standingLost) {
+          results.push({ id, status: 'not_started', error: notAllowed })
+          continue
+        }
         const op = opsById.get(id)
         if (!op) {
           results.push({ id, status: 'failed', error: 'Åtgärden kunde inte hittas.' })
@@ -104,14 +112,26 @@ export const POST = withRouteContext(
           continue
         }
 
-        const result = await commitPendingOperation(supabase, user.id, companyId, op, {
+        let standing: Awaited<ReturnType<typeof approvalStanding>> | 'unknown'
+        try {
+          standing = await approvalStanding(pinned, companyId, user.id)
+        } catch (err) {
+          // Not checked is not allowed: nothing more starts.
+          log.error('bulk approval: the approver\'s standing could not be read', err as Error)
+          standing = 'unknown'
+        }
+        if (standing !== 'may_approve') {
+          log.warn('bulk approval stopped: the approver may no longer approve in this company', { operationId: id, standing })
+          standingLost = true
+          results.push({ id, status: 'not_started', error: notAllowed })
+          continue
+        }
+
+        const result = await commitPendingOperation(pinned, user.id, companyId, op, {
           userEmail: user.email,
           commitMethod: 'bulk_accept',
           actor: { type: 'user', ...(user.email ? { label: user.email } : {}) },
           attestDecisions,
-          // The session's own client runs it: a batch inside one operation
-          // stops at a company switch too, not only the run between them.
-          stopAtCompanySwitch: true,
         })
         await recordAppApproval({
           companyId,
@@ -135,55 +155,15 @@ export const POST = withRouteContext(
           const mapped = getErrorMessage(result.error ?? null, {
             statusCode: result.http_status ?? 500,
           })
-          const own: BulkCommitItemResult =
+          results.push(
             result.status === 'rejected' && result.auto_rejected
               ? { id, status: 'rejected', error: mapped }
-              : { id, status: 'failed', error: mapped }
-          if (await failedForCompanyContext(supabase, user.id, companyId, result)) {
-            // Not about the proposal: every claim and write left is refused
-            // the same way (the update policy hides the rows from the
-            // session), so each was reported as already claimed by another
-            // caller. The run stops here and the proposals are answered below.
-            stoppedAt = index
-            stoppedOwnResult = own
-            break
-          }
-          results.push(own)
+              : { id, status: 'failed', error: mapped },
+          )
         }
       }
     } finally {
       await attestDecisions.flush()
-    }
-
-    if (stoppedAt !== null) {
-      // The proposal the switch met is answered from its stored status: still
-      // 'pending' when its claim was refused (not started, and the page's next
-      // request gets the door's refusal); 'committing' when the switch came
-      // while it ran, as its outcome cannot be written in this company now
-      // and the recovery sweep settles it. Any other stored status is its own
-      // outcome, written before the switch. The ones after it were not tried.
-      const reason = getErrorEntry('ACTIVE_COMPANY_CHANGED')?.message_sv ?? 'Aktivt företag har bytts i en annan flik.'
-      const [stopped, ...rest] = commitOrder.slice(stoppedAt)
-      const { data: stored, error: storedError } = await supabase
-        .from('pending_operations')
-        .select('status')
-        .eq('id', stopped)
-        .eq('company_id', companyId)
-        .maybeSingle()
-      const storedStatus = stored?.status as PendingOperation['status'] | undefined
-      // Unread, how it ended is not known: unconfirmed, never the claim's refusal.
-      results.push(
-        storedError || storedStatus === 'pending' || storedStatus === 'committing' || !stoppedOwnResult
-          ? outcomeAfterLostAnswer(stopped, storedStatus, reason)
-          : stoppedOwnResult,
-      )
-      for (const id of rest) results.push({ id, status: 'not_started', error: reason })
-      log.warn('bulk approval stopped: the session may no longer write in this company', {
-        stoppedAtOperation: stopped,
-        storedStatus: stored?.status ?? null,
-        left: rest.length,
-        committed: results.filter((r) => r.status === 'committed').length,
-      })
     }
 
     const counts = countBulkResults(results)
@@ -196,11 +176,7 @@ export const POST = withRouteContext(
       not_started: counts.not_started,
     }
 
-    // `stopped` tells the page why the rest waits, so it asks the tab guard
-    // to check the active company even when no further request is sent.
-    return NextResponse.json({
-      data: { results, summary, ...(stoppedAt !== null ? { stopped: 'ACTIVE_COMPANY_CHANGED' } : {}) },
-    })
+    return NextResponse.json({ data: { results, summary } })
   },
   { requireWrite: true },
 )

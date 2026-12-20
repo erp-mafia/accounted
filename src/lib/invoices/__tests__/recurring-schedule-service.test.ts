@@ -2,6 +2,14 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 
 // Every plan emails; the month's free emails have their own tests (lib/usage).
 const freeEmailLimitRefusal = vi.hoisted(() => vi.fn(async (): Promise<unknown> => null))
+// The restore of an unbooked draft asks the books on the service role first:
+// here they hold no verifikat for the invoice.
+vi.mock('@/lib/supabase/server', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/supabase/server')>()),
+  createServiceClient: () => noBooks.supabase,
+}))
+const noBooks = createRowsMockSupabase({ journal_entries: [] })
+
 vi.mock('@/lib/usage/free-email', async () => ({ ...(await import('@/tests/free-email-fake')), freeEmailLimitRefusal }))
 import type { SupabaseClient } from '@supabase/supabase-js'
 import {
@@ -13,7 +21,7 @@ import {
   RecurringInvoiceKeptError,
   RecurringRecordNotLandedError,
 } from '@/lib/invoices/recurring-schedule-service'
-import { createQueuedMockSupabase, makeCustomer, makeCompanySettings } from '@/tests/helpers'
+import { createRowsMockSupabase, createQueuedMockSupabase, makeCustomer, makeCompanySettings } from '@/tests/helpers'
 import { eventBus } from '@/lib/events'
 import { SMALL_BUSINESS_EXEMPTION_NOTICE_SV } from '@/lib/invoices/vat-rules'
 import { InvoiceNumberSeriesBehindError } from '@/lib/invoices/ensure-invoice-number'

@@ -29,8 +29,14 @@ const mockCommit = vi.fn(async (..._args: unknown[]): Promise<CommitResult> => (
 vi.mock('@/lib/pending-operations/commit', () => ({
   commitPendingOperation: (...args: unknown[]) => mockCommit(...args),
 }))
+// The session client the approval commits through, pinned to the company the
+// door checked: its own object here, never the one that follows the tab.
+const pinnedClient = vi.hoisted(() => ({ pinned: true }))
+const pinnedApprovalClient = vi.hoisted(() => vi.fn(async (_companyId: string) => pinnedClient))
+vi.mock('@/lib/pending-operations/approval-client', () => ({ pinnedApprovalClient }))
 
 import { POST } from '../route'
+import { getActiveCompanyId } from '@/lib/company/context'
 
 type Envelope = {
   error: { code: string; message: string; details?: Record<string, unknown> } | string
@@ -210,8 +216,37 @@ describe('POST /api/pending-operations/:id/commit: a refused approval', () => {
     expect(opts.keepFixableRefusals).toBe(true)
     expect(opts.commitMethod).toBe('user_accept')
     expect(opts).not.toHaveProperty('acknowledgedWarnings')
-    // The session's own client runs the approval: a batch stops at a switch.
-    expect(opts.stopAtCompanySwitch).toBe(true)
+    // Pinned to the company: nothing in it stops at a switch.
+    expect(opts).not.toHaveProperty('stopAtCompanySwitch')
+  })
+
+  it('commits through the pinned client in the company the door checked', async () => {
+    const { status } = await approve('categorize_transaction', { status: 'committed', operation_status: 'committed' })
+    expect(status).toBe(200)
+    const [client, userId, companyId] = mockCommit.mock.calls[0]
+    expect(client).toBe(pinnedClient)
+    expect(pinnedApprovalClient).toHaveBeenCalledWith('company-1')
+    expect(userId).toBe('user-1')
+    expect(companyId).toBe('company-1')
+  })
+
+  it('finishes in its own company when the active company is switched in another tab while it runs', async () => {
+    // The door resolves company-1; from the moment the approval starts, the
+    // person's active company is company-2, as after a switch in another tab.
+    mockCommit.mockImplementationOnce(async () => {
+      vi.mocked(getActiveCompanyId).mockResolvedValue('company-2')
+      return { status: 'committed', data: { journal_entry_id: 'je-1' }, operation_status: 'committed' }
+    })
+    enqueue({ data: operationRow('categorize_transaction'), error: null })
+    const request = createMockRequest('/api/pending-operations/op-1/commit', { method: 'POST' })
+    const { status, body } = await parseJsonResponse<Envelope>(await POST(request, routeParams))
+    vi.mocked(getActiveCompanyId).mockResolvedValue('company-1')
+
+    expect(status).toBe(200)
+    expect(body).toEqual({ data: { journal_entry_id: 'je-1' } })
+    expect(mockCommit).toHaveBeenCalledTimes(1)
+    expect(mockCommit.mock.calls[0][0]).toBe(pinnedClient)
+    expect(mockCommit.mock.calls[0][2]).toBe('company-1')
   })
 
   it('VOUCHER_NEEDS_CONFIRMATION: the proposal stays pending and the warnings reach the client', async () => {

@@ -123,10 +123,12 @@ export async function runBulkCommit({
       if (!result || result.status === 'not_started') held.push(id)
       else outcomes.set(id, result)
     }
-    // The route always starts the first proposal it is given, so a round
-    // without one outcome is a fault: never send the same ids forever.
+    // The route starts the first proposal it is given unless the person may no
+    // longer approve in the company: a round without one outcome is never sent
+    // again, and the route's reason stays on its proposals.
     if (held.length === round.length) {
-      stopWith([...held, ...queue])
+      for (const id of held) outcomes.set(id, answered.get(id) ?? { id, status: 'not_started' })
+      stopWith(queue)
       break
     }
     // The held proposals go first in the next request: commit order stays.
