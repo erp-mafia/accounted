@@ -7831,6 +7831,7 @@
     "book_direct_bank_change": "Byt",
     "book_direct_balanced": "Balanserar",
     "book_direct_off_by": "Skiljer {amount} kr",
+    "bank_rows_none_alike": "Inget i banken liknar underlaget. Sök på leverantören eller en text på bankraden.",
     "upload_queue_stopped_title": "Uppladdningen stannade",
     "upload_queue_stopped_description": "{count, plural, one {# fil laddades inte upp.} other {# filer laddades inte upp.}}",
     "upload_waiting": "Väntar {seconds} s på uppladdningsgränsen…",

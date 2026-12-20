@@ -234,6 +234,15 @@ export function calculateMerchantSimilarity(name1: string, name2: string): numbe
 }
 
 /**
+ * The similarity from which two names agree on calculateMerchantSimilarity's
+ * scale: substring, token-subset or near-identical names. Below it the score
+ * is edit distance between unrelated strings. The bank matchers' "trolig"
+ * level (bank-match/decide.ts re-exports it) and the supplier evidence an
+ * underlag gives a bank row (underlag-bank-candidates.ts).
+ */
+export const NAME_AGREEMENT = 0.8
+
+/**
  * Compute the relative amount variance between a bank transaction and an
  * underlag (receipt/invoice) total, currency-aware. Feeds the `amountVariance`
  * argument of calculateMatchConfidence.

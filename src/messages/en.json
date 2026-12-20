@@ -7831,6 +7831,7 @@
     "book_direct_bank_change": "Change",
     "book_direct_balanced": "Balances",
     "book_direct_off_by": "Off by {amount} kr",
+    "bank_rows_none_alike": "Nothing in the bank looks like this document. Search by supplier or by text on the bank transaction.",
     "upload_queue_stopped_title": "The upload stopped",
     "upload_queue_stopped_description": "{count, plural, one {# file was not uploaded.} other {# files were not uploaded.}}",
     "upload_waiting": "Waiting {seconds} s for the upload limit…",
