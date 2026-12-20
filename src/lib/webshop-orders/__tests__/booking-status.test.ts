@@ -4,6 +4,7 @@ import {
   isCancelledInStore,
   isCancelledWithoutRefund,
   isHideable,
+  isMarkable,
   isVoidable,
   isVoidOutdated,
   isWebshopBookingReleased,
@@ -92,6 +93,22 @@ describe('isHideable', () => {
     expect(isHideable(row({ manually_booked_at: MARKED }))).toBe(false)
     expect(isHideable(row({ status: 'cancelled', manually_booked_at: MARKED, manually_voided: true }))).toBe(false)
     expect(isHideable(row({ hidden_at: MARKED }))).toBe(false)
+  })
+})
+
+describe('isMarkable', () => {
+  it('an open row may be marked as booked outside, also one that does not book from here', () => {
+    expect(isMarkable(row())).toBe(true)
+    expect(isMarkable(row({ row_type: 'refund', status: 'refund' }))).toBe(true)
+    expect(isMarkable(row({ is_paid: false, status: 'pending' }))).toBe(true)
+    expect(isMarkable(row({ status: 'cancelled' }))).toBe(true)
+  })
+
+  it('a row that names a verifikat or an invoice, or is marked or hidden, is not', () => {
+    expect(isMarkable(row({ journal_entry_id: 'je-1' }))).toBe(false)
+    expect(isMarkable(row({ invoice_id: 'inv-1' }))).toBe(false)
+    expect(isMarkable(row({ manually_booked_at: MARKED }))).toBe(false)
+    expect(isMarkable(row({ hidden_at: MARKED }))).toBe(false)
   })
 })
 

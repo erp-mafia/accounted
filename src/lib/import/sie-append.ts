@@ -11,7 +11,7 @@ import { mappingsToMap } from './account-mapper'
 import { closedPeriodRefusal, prepareSIEVouchers } from './sie-import'
 import { getEffectiveOpeningBalances } from './sie-parser'
 import { appendOpeningBalanceDifferences, booksMatchFilePreviousYearWithResult, FILE_OPENING_OFF_CAUSES } from './sie-continuity'
-import type { SIEPreparedEntry } from './sie-job-contract'
+import type { SIEPreparedEntry, SIEPreparedLine } from './sie-job-contract'
 import type { AccountMapping, OpeningBalanceDifference, ParsedSIEFile, SIEVoucher } from './types'
 
 /**
@@ -88,6 +88,8 @@ export interface SIEAppendVoucher {
   matchedVoucher: string | null
   /** Carries a year-end line (88xx, 89xx or the form's result account). */
   yearEnd: boolean
+  /** The lines as the job books them. Only with SIEAppendOptions.includeLines. */
+  lines?: SIEPreparedLine[]
 }
 
 export interface SIEAppendSeries {
@@ -135,6 +137,8 @@ export interface SIEAppendOptions {
   voucherSeries?: string
   /** Keyed by the series a voucher would be booked in: its own, or voucherSeries. */
   seriesMap?: Record<string, string>
+  /** Put each listed voucher's lines in the plan. What a preview shows, never a job option. */
+  includeLines?: boolean
 }
 
 const LIST_LIMIT = 500
@@ -477,6 +481,7 @@ export async function planSIEAppend(
       amount: roundOre(entry.lines.reduce((sum, line) => sum + line.debit_amount, 0)), verdict: verdict.verdict,
       series: options.seriesMap?.[entry.series] ?? entry.series, matchedVoucher: verdict.voucher,
       yearEnd: entry.lines.some(line => isYearEndAccount(line.account_number, resultAccount)),
+      ...(options.includeLines ? { lines: entry.lines } : {}),
     })
   }
   const counts = {

@@ -11,6 +11,14 @@ const mocks = vi.hoisted(() => ({
   opened: vi.fn(),
   kivra: vi.fn(),
   bank: vi.fn(),
+  after: vi.fn(),
+  registers: vi.fn(),
+}))
+
+vi.mock('next/server', async (load) => ({ ...(await load<typeof import('next/server')>()), after: (...a: unknown[]) => mocks.after(...a) }))
+vi.mock('@/lib/clients/connect-link/register-read', async (load) => ({
+  ...(await load<typeof import('@/lib/clients/connect-link/register-read')>()),
+  readRegistersForLink: (...a: unknown[]) => mocks.registers(...a),
 }))
 
 vi.mock('@/lib/auth/api-keys', () => ({ createServiceClientNoCookies: vi.fn(() => ({ marker: 'service' })) }))
@@ -170,6 +178,23 @@ describe('POST /api/anslut/:token/answer', () => {
     const res = await answerPost(req({ pep: false, note: 'dropped' }), params)
     expect(res.status).toBe(200)
     expect(mocks.answerPep).toHaveBeenCalledWith(expect.anything(), 'identity-1', { pep: false, note: null })
+  })
+
+  it("has the registers read after a firmatecknare's first answer, and only then", async () => {
+    mocks.answerPep.mockResolvedValue({ ...IDENTITY, pep: false, answered_at: '2026-12-16T10:01:00Z' })
+    await answerPost(req({ pep: false }), params)
+    expect(mocks.after).toHaveBeenCalledTimes(1)
+    expect(mocks.registers).not.toHaveBeenCalled()
+    await (mocks.after.mock.calls[0]![0] as () => Promise<void>)()
+    expect(mocks.registers).toHaveBeenCalledWith({ marker: 'service' }, LINK, expect.anything())
+
+    // The same answer again, and an answer from someone who does not sign for the company.
+    mocks.readSitting.mockResolvedValue({ ...IDENTITY, pep: false, answered_at: '2026-12-16T10:01:00Z' })
+    await answerPost(req({ pep: false }), params)
+    mocks.readSitting.mockResolvedValue({ ...IDENTITY, signatory: false })
+    mocks.answerPep.mockResolvedValue({ ...IDENTITY, signatory: false, pep: false, answered_at: '2026-12-16T10:02:00Z' })
+    await answerPost(req({ pep: false }), params)
+    expect(mocks.after).toHaveBeenCalledTimes(1)
   })
 })
 

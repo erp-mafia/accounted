@@ -10,6 +10,7 @@
  * the amount ambiguous and produce no suggestion; the user then picks the
  * person in the payout dialog.
  */
+import { ownerSettlementAccount } from '@/lib/company/entity-type'
 import { roundOre } from '@/lib/money'
 import type { ExpensePayoutDue } from '@/lib/worklist/types'
 
@@ -30,6 +31,36 @@ export interface ExpenseClaimRowForGrouping {
  */
 export function expenseClaimantKey(row: { employee_id: string | null; claimant_name: string }): string {
   return row.employee_id ?? `owner:${row.claimant_name.trim().toLowerCase()}`
+}
+
+/** An enskild firma owner's claim is an egen insättning (2018), repaid as an eget uttag (2013). */
+const OWNER_DEPOSIT_ACCOUNT = ownerSettlementAccount('enskild_firma', 'contribution')
+const OWNER_WITHDRAWAL_ACCOUNT = ownerSettlementAccount('enskild_firma', 'withdrawal')
+
+/** What a payout of some claims debits on one account. */
+export interface ExpensePayoutDebit {
+  account_number: string
+  amount_sek: number
+}
+
+/**
+ * What a payout of these claims debits, one row per account: the mirror of
+ * the database's expense_payout_debits. One person's claims can sit on two
+ * debt accounts, once a corrected verifikat has moved one of them. An enskild
+ * firma owner's claim on 2018 (egen insättning) is repaid as an eget uttag on
+ * 2013 (DECISIONS 2026-09-06).
+ */
+export function expensePayoutDebits(
+  claims: ReadonlyArray<{ liability_account: string; amount_sek: number | string }>,
+): ExpensePayoutDebit[] {
+  const byAccount = new Map<string, number>()
+  for (const claim of claims) {
+    const account = claim.liability_account === OWNER_DEPOSIT_ACCOUNT ? OWNER_WITHDRAWAL_ACCOUNT : claim.liability_account
+    byAccount.set(account, roundOre((byAccount.get(account) ?? 0) + (Number(claim.amount_sek) || 0)))
+  }
+  return [...byAccount.entries()]
+    .map(([account_number, amount_sek]) => ({ account_number, amount_sek }))
+    .sort((a, b) => a.account_number.localeCompare(b.account_number))
 }
 
 /** One person's outstanding total on the Utlägg page. */
@@ -66,14 +97,16 @@ export function outstandingByClaimant(
  * Claims on 2018 (an enskild firma owner's egen insättning) are skipped: the
  * firm owes its owner nothing, a later withdrawal is eget uttag booked from
  * the bank line like any other, so there is no Betala row and no transfer
- * to pair. Only 2893 (AB owner) and 2820 (employee) are debts.
+ * to pair. The others are debts (28xx).
  */
 export function groupExpenseClaimsByPerson(rows: ExpenseClaimRowForGrouping[]): ExpensePayoutDue[] {
   const byPerson = new Map<string, ExpensePayoutDue>()
+  const claimsOf = new Map<string, ExpenseClaimRowForGrouping[]>()
   for (const row of rows) {
-    if (row.liability_account === '2018') continue
+    if (row.liability_account === OWNER_DEPOSIT_ACCOUNT) continue
     const key = expenseClaimantKey(row)
     const amount = Number(row.amount_sek) || 0
+    claimsOf.set(key, [...(claimsOf.get(key) ?? []), row])
     const existing = byPerson.get(key)
     if (existing) {
       existing.claim_count += 1
@@ -87,7 +120,7 @@ export function groupExpenseClaimsByPerson(rows: ExpenseClaimRowForGrouping[]): 
         key,
         employee_id: row.employee_id,
         claimant_name: row.claimant_name,
-        liability_account: row.liability_account,
+        debits: [],
         claim_count: 1,
         claim_ids: [row.id],
         total_sek: roundOre(amount),
@@ -95,6 +128,7 @@ export function groupExpenseClaimsByPerson(rows: ExpenseClaimRowForGrouping[]): 
       })
     }
   }
+  for (const [key, person] of byPerson) person.debits = expensePayoutDebits(claimsOf.get(key) ?? [])
   return [...byPerson.values()].sort((a, b) =>
     a.oldest_expense_date < b.oldest_expense_date ? -1 : a.oldest_expense_date > b.oldest_expense_date ? 1 : 0,
   )

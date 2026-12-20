@@ -9,10 +9,10 @@ const SV = JSON.parse(read('../../../messages/sv.json'))
 const EN = JSON.parse(read('../../../messages/en.json'))
 
 /**
- * A new verifikat opens on today's date whatever year the sidebar shows, and
- * the form closes after each booking. The repo does not render components in
- * tests, so the source shape is pinned; the rule itself is tested in
- * lib/bookkeeping/__tests__/voucher-date-notice.test.ts.
+ * A new verifikat can open on today's date while the sidebar shows another
+ * year, and every verifikat gets a form of its own. The repo does not render
+ * components in tests, so the source shape is pinned; the rule itself is
+ * tested in lib/bookkeeping/__tests__/voucher-date-notice.test.ts.
  */
 describe('the date notice on a new verifikat', () => {
   it('holds the date against the year picked in the sidebar, in both dialogs', () => {
@@ -37,7 +37,7 @@ describe('the date notice on a new verifikat', () => {
     expect(reviewDialog).toContain('{dateNoticeLine}')
   })
 
-  it('reads the month before from outside the form, which closes after each booking', () => {
+  it('reads the month before from outside the form, which is a new one for every verifikat', () => {
     expect(FORM).toContain('useState(() => lastPostedMonth(company?.id))')
     const remembered = FORM.indexOf('if (!dateIsStated) rememberPostedMonth(company?.id, entryDate)')
     expect(remembered).toBeGreaterThan(-1)

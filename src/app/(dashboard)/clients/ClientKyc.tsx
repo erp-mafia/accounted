@@ -1,28 +1,26 @@
 'use client'
 
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
-import { AttnLine } from '@/components/ui/attn-line'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { DialogConsequence } from '@/components/ui/dialog'
+import { DoneChip } from '@/components/ui/done-chip'
 import { EmptyState, LoadError } from '@/components/ui/empty-state'
 import { Label } from '@/components/ui/label'
 import { LateReveal, Skeleton } from '@/components/ui/skeleton'
 import { SlideOver, SlideOverBody, SlideOverContent, SlideOverFooter, SlideOverHeader } from '@/components/ui/slide-over'
 import { Textarea } from '@/components/ui/textarea'
-import { SettingsSelect } from '@/components/settings/SettingsRows'
+import { drawsAttention, reasonSentences, suggestedAssignmentKey } from '@/lib/clients/kyc-draft'
 import {
   KYC_IDENTITY_METHODS,
   KYC_RISK_LEVELS,
   KYC_TEXT_MAX_LENGTH,
   type ClientKycAnswer,
   type ClientKycView,
-  type KycBeneficialOwners,
   type KycIdentityMethod,
   type KycRecord,
-  type KycRegisterCheck,
   type KycRiskLevel,
   type KycSummary,
   type RegisterCheckAnswer,
@@ -30,8 +28,8 @@ import {
 } from '@/lib/clients/kyc-fields'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { useFormat } from '@/lib/hooks/use-format'
-import { formatOrgNumberDisplay } from '@/lib/invariants/org-number'
 import { formatDate } from '@/lib/utils'
+import { BooksRow, ChoiceTrack, CompanyRow, KycRow, OwnersRow, RowAction } from './ClientKycRows'
 
 const CELL_BUTTON_CLASS =
   '-mx-1 flex items-center gap-2 whitespace-nowrap rounded-sm px-1 text-left transition-colors duration-150 hover:bg-secondary/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2'
@@ -39,6 +37,11 @@ const CELL_BUTTON_CLASS =
 interface KycCellProps {
   /** The record in force, null while the client has none. */
   summary: KycSummary | null
+  /**
+   * What the client's own part says: it has answered and the byrå's assessment
+   * is left (ready), or a link that asks is out (waiting).
+   */
+  progress?: 'ready' | 'waiting' | null
   disabled: boolean
   clientName: string
   onOpen: () => void
@@ -46,11 +49,11 @@ interface KycCellProps {
 
 /**
  * One client in the Kundkännedom column. The day the record in force was
- * made, muted; a chip only where the client deviates: none made yet (the
- * outline chip, not yet done) or a high risk. The cell opens the drawer and
- * stops the row's click-through.
+ * made, muted, as is a client without one; a chip only where the byrå has
+ * something to do (the client has answered) or to know (a high risk). The
+ * cell opens the drawer and stops the row's click-through.
  */
-export function KycCell({ summary, disabled, clientName, onOpen }: KycCellProps) {
+export function KycCell({ summary, progress = null, disabled, clientName, onOpen }: KycCellProps) {
   const t = useTranslations('clients')
   return (
     <button
@@ -67,7 +70,11 @@ export function KycCell({ summary, disabled, clientName, onOpen }: KycCellProps)
       // together they would tie a named client to the byrå's risk view.
       className={`${CELL_BUTTON_CLASS} ph-no-capture`}
     >
-      {summary ? (
+      {progress === 'ready' ? (
+        <Badge variant="outline" data-ph-mask="">
+          {t('kyc_ready')}
+        </Badge>
+      ) : summary ? (
         <>
           {summary.risk_level === 'high' && (
             <Badge variant="warning" data-ph-mask="">
@@ -77,9 +84,7 @@ export function KycCell({ summary, disabled, clientName, onOpen }: KycCellProps)
           <span className="date-figures text-muted-foreground">{formatDate(summary.made_on)}</span>
         </>
       ) : (
-        <Badge variant="outline" data-ph-mask="">
-          {t('kyc_missing')}
-        </Badge>
+        <span className="text-muted-foreground">{t(progress === 'waiting' ? 'kyc_waiting' : 'kyc_missing')}</span>
       )}
     </button>
   )
@@ -87,7 +92,8 @@ export function KycCell({ summary, disabled, clientName, onOpen }: KycCellProps)
 
 interface KycForm {
   risk_level: KycRiskLevel | ''
-  risk_reason: string
+  /** The byrå's own words; null while it follows the facts (reasonSentences). */
+  risk_reason: string | null
   pep: 'yes' | 'no' | ''
   pep_note: string
   purpose: string
@@ -97,7 +103,7 @@ interface KycForm {
 
 const EMPTY_FORM: KycForm = {
   risk_level: '',
-  risk_reason: '',
+  risk_reason: null,
   pep: '',
   pep_note: '',
   purpose: '',
@@ -106,13 +112,23 @@ const EMPTY_FORM: KycForm = {
 }
 
 /**
- * A new assessment starts from what the client told on its connect link: the
- * PEP answer, and BankID as the way identity was checked. The byrå still sets
- * the risk, the purpose and what it did about a yes.
+ * A new assessment starts from what is known: the client's answer on its
+ * connect link (the PEP question, and BankID as the way identity was
+ * checked), and from the record in force the assignment and, without an
+ * answer, how identity was checked. Never the risk: that is the byrå's to say
+ * each time.
  */
-function prefilledForm(answer: ClientKycAnswer | null): KycForm {
-  if (!answer) return EMPTY_FORM
-  return { ...EMPTY_FORM, pep: answer.pep === true ? 'yes' : answer.pep === false ? 'no' : '', identity_methods: ['bankid'] }
+function startingForm(view: ClientKycView, suggestedPurpose: string): KycForm {
+  const answer = view.client_answer
+  const current = view.records[0] ?? null
+  const form: KycForm = {
+    ...EMPTY_FORM,
+    purpose: current?.purpose ?? suggestedPurpose,
+    pep: answer?.pep === true ? 'yes' : answer?.pep === false ? 'no' : '',
+    identity_methods: answer ? ['bankid'] : (current?.identity_methods ?? []),
+    identity_note: answer ? '' : (current?.identity_note ?? ''),
+  }
+  return view.register_check && !view.register_check_due ? withRegisterExtract(form) : form
 }
 
 /** The registers were read: the identity of the company is checked against them too. The byrå can untick it. */
@@ -120,11 +136,9 @@ function withRegisterExtract(form: KycForm): KycForm {
   return form.identity_methods.includes('registry_extract') ? form : { ...form, identity_methods: ['registry_extract', ...form.identity_methods] }
 }
 
-/** Every question the act asks has an answer; the server holds the same rule (lib/clients/kyc.ts). */
-function formComplete(form: KycForm): boolean {
+/** The facts the act asks for are in; the server holds the same rule (lib/clients/kyc.ts). */
+function factsComplete(form: KycForm): boolean {
   return (
-    form.risk_level !== '' &&
-    form.risk_reason.trim() !== '' &&
     form.pep !== '' &&
     (form.pep === 'no' || form.pep_note.trim() !== '') &&
     form.purpose.trim() !== '' &&
@@ -141,6 +155,15 @@ interface ClientKycDrawerProps {
   onSaved?: (companyId: string, summary: KycSummary) => void
   /** The footer's sentence when the caller may not make a new record; the viewer's by default. */
   readOnlyNote?: string
+  /** The client has answered since the record in force: open on a new assessment. */
+  awaiting?: boolean
+  /** Opens the dialog that sends the client its link. Absent where links are not sent from here. */
+  onSendLink?: (companyId: string) => void
+  /** When a link that asks the client is out, the day it was sent. */
+  linkSentAt?: string | null
+  /** The next client whose assessment waits, offered once this one is saved. */
+  next?: { companyId: string; name: string } | null
+  onNext?: (companyId: string) => void
 }
 
 type Load = { state: 'loading' } | { state: 'failed' } | { state: 'ready'; view: ClientKycView }
@@ -148,30 +171,45 @@ type Load = { state: 'loading' } | { state: 'failed' } | { state: 'ready'; view:
 /** The register read of a new assessment: not asked for, running, no answer, or the byrå's reads are used (the form works without it). */
 type RegisterRead = 'idle' | 'reading' | 'failed' | 'not_found' | RegisterLimit
 
+/** What the drawer shows: the record in force, the offer to let the client answer first, or a new assessment. */
+type Mode = 'record' | 'invite' | 'assess'
+
 /**
- * One client's kundkännedom in a right drawer over the client list: the
- * record in force (risk, PEP answer, purpose, identity check, the company's
- * beneficial owners as it assessed them, who and when), the earlier records
- * folded under it, and a new assessment, which supersedes the one in force.
- * A client without a record opens on the form. A new assessment offers to read
- * Bolagsverket's registers when the byrå has no recent read, and shows what
- * they said above its own questions: the record links to it. Only a press
- * reads them, never opening the drawer: the byrå's reads are counted.
- * Tidigare klienter opens it on a former client, read only.
+ * One client's kundkännedom in a right drawer over the client list. What is
+ * known about the client stands as rows, each with where it comes from: who
+ * identified on the connect link, the owners and the state Bolagsverket's
+ * registers gave, the PEP answer and the byrå's assignment. Under them the
+ * one thing only the byrå can say: the risk, with a reason that starts as the
+ * facts above it in words. Every row can be filled in or changed by hand.
+ *
+ * A client nobody has heard from opens on the offer to send it the link,
+ * which answers most of the rows; Fyll i själv goes past it. A new record
+ * supersedes the one in force and the earlier fold under it. The registers are
+ * read when the client answers on its link (lib/clients/connect-link/
+ * register-read.ts) or on a press here, never by opening the drawer: the
+ * byrå's reads are counted. Tidigare klienter opens it on a former client,
+ * read only.
  */
-export function ClientKycDrawer({ target, onOpenChange, onSaved, readOnlyNote }: ClientKycDrawerProps) {
+export function ClientKycDrawer({ target, onOpenChange, onSaved, readOnlyNote, awaiting = false, onSendLink, linkSentAt = null, next = null, onNext }: ClientKycDrawerProps) {
   const t = useTranslations('clients')
   const tCommon = useTranslations('common')
   const locale = useLocale() as ErrorLocale
+  const { formatDateLong } = useFormat()
   const [load, setLoad] = useState<Load>({ state: 'loading' })
-  const [editing, setEditing] = useState(false)
+  const [mode, setMode] = useState<Mode>('record')
   const [form, setForm] = useState<KycForm>(EMPTY_FORM)
   const [saving, setSaving] = useState(false)
+  const [justSaved, setJustSaved] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
   const [registerRead, setRegisterRead] = useState<RegisterRead>('idle')
   const companyId = target?.companyId ?? null
   // The client the drawer shows now: an answer about the one before it is dropped.
   const shownFor = useRef<string | null>(null)
+  // How to open is settled when the drawer opens, not when the list around it changes.
+  const opening = useRef({ awaiting, invites: false })
+  useEffect(() => {
+    opening.current = { awaiting, invites: onSendLink !== undefined }
+  })
 
   const readRegister = useCallback(async (id: string) => {
     setRegisterRead('reading')
@@ -197,39 +235,60 @@ export function ClientKycDrawer({ target, onOpenChange, onSaved, readOnlyNote }:
     }
   }, [])
 
-  /** Open the form on what is known: the client's own answers, and a recent read of the registers. */
-  const startAssessment = useCallback((from: ClientKycView) => {
-    const answered = prefilledForm(from.client_answer ?? null)
-    setForm(from.register_check && !from.register_check_due ? withRegisterExtract(answered) : answered)
-    setEditing(true)
-  }, [])
+  const startAssessment = useCallback(
+    (from: ClientKycView) => {
+      setForm(startingForm(from, from.set_up_for ? t(suggestedAssignmentKey(from.set_up_for)) : ''))
+      setJustSaved(false)
+      setMode('assess')
+    },
+    [t],
+  )
 
-  const fetchView = useCallback(async (id: string) => {
-    setLoad({ state: 'loading' })
-    try {
-      const res = await fetch(`/api/clients/${id}/kyc`)
-      const body = (await res.json().catch(() => ({}))) as { data?: ClientKycView }
-      if (shownFor.current !== id) return
-      if (!res.ok || !body.data) throw new Error(`kyc read ${res.status}`)
-      setLoad({ state: 'ready', view: body.data })
-      if (body.data.records.length === 0 && body.data.can_write) startAssessment(body.data)
-    } catch {
-      if (shownFor.current === id) setLoad({ state: 'failed' })
-    }
-  }, [startAssessment])
+  const fetchView = useCallback(
+    async (id: string) => {
+      setLoad({ state: 'loading' })
+      try {
+        const res = await fetch(`/api/clients/${id}/kyc`)
+        const body = (await res.json().catch(() => ({}))) as { data?: ClientKycView }
+        if (shownFor.current !== id) return
+        if (!res.ok || !body.data) throw new Error(`kyc read ${res.status}`)
+        const view = body.data
+        setLoad({ state: 'ready', view })
+        if (!view.can_write || (view.records.length > 0 && !opening.current.awaiting)) return
+        if (view.records.length === 0 && view.client_answer?.pep == null && opening.current.invites) setMode('invite')
+        else startAssessment(view)
+      } catch {
+        if (shownFor.current === id) setLoad({ state: 'failed' })
+      }
+    },
+    [startAssessment],
+  )
 
   useEffect(() => {
     shownFor.current = companyId
     if (!companyId) return
     setForm(EMPTY_FORM)
     setSaveError(null)
-    setEditing(false)
+    setMode('record')
+    setJustSaved(false)
     setRegisterRead('idle')
     void fetchView(companyId)
   }, [companyId, fetchView])
 
+  const view = load.state === 'ready' ? load.view : null
+  const current = view?.records[0] ?? null
+  const facts = view?.register_check?.facts ?? null
+  const answeredBy = view?.client_answer?.pep === false ? view.client_answer.name : null
+  const books = view && view.books !== 'none' ? view.books : null
+  const writtenReason = useMemo(
+    () => reasonSentences({ facts, pep: form.pep, answeredBy, books }).map((s) => t(s.key, 'values' in s ? s.values : undefined)).join(' '),
+    [facts, form.pep, answeredBy, books, t],
+  )
+  const reason = form.risk_reason ?? writtenReason
+  const complete = factsComplete(form) && form.risk_level !== '' && reason.trim() !== ''
+
   async function save() {
-    if (!target || !formComplete(form)) return
+    if (!target || !complete) return
     setSaving(true)
     setSaveError(null)
     try {
@@ -238,7 +297,7 @@ export function ClientKycDrawer({ target, onOpenChange, onSaved, readOnlyNote }:
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           risk_level: form.risk_level,
-          risk_reason: form.risk_reason,
+          risk_reason: reason,
           pep: form.pep === 'yes',
           pep_note: form.pep === 'yes' ? form.pep_note : null,
           purpose: form.purpose,
@@ -252,10 +311,11 @@ export function ClientKycDrawer({ target, onOpenChange, onSaved, readOnlyNote }:
         return
       }
       setLoad({ state: 'ready', view: body.data })
-      setEditing(false)
+      setMode('record')
+      setJustSaved(true)
       setForm(EMPTY_FORM)
-      const current = body.data.records[0]
-      if (current) onSaved?.(target.companyId, { created_at: current.created_at, made_on: current.made_on, risk_level: current.risk_level, pep: current.pep })
+      const saved = body.data.records[0]
+      if (saved) onSaved?.(target.companyId, { created_at: saved.created_at, made_on: saved.made_on, risk_level: saved.risk_level, pep: saved.pep })
     } catch (error) {
       setSaveError(`${t('kyc_save_failed')} ${getErrorMessage(error, { locale })}`)
     } finally {
@@ -263,13 +323,10 @@ export function ClientKycDrawer({ target, onOpenChange, onSaved, readOnlyNote }:
     }
   }
 
-  const view = load.state === 'ready' ? load.view : null
-  const current = view?.records[0] ?? null
-
   return (
     <SlideOver open={target !== null} onOpenChange={onOpenChange}>
       <SlideOverContent aria-describedby={undefined}>
-        <SlideOverHeader kicker={target?.name} title={editing ? t('kyc_new') : t('kyc_title')} />
+        <SlideOverHeader kicker={target?.name} title={t('kyc_title')} />
         {/* ph-no-capture: the byrå's AML record of a named client stays out of session replays whole. */}
         <SlideOverBody className="ph-no-capture space-y-5">
           {load.state === 'loading' && (
@@ -280,19 +337,31 @@ export function ClientKycDrawer({ target, onOpenChange, onSaved, readOnlyNote }:
             </LateReveal>
           )}
           {load.state === 'failed' && companyId && <LoadError title={t('kyc_load_failed')} onRetry={() => void fetchView(companyId)} />}
-          {view && !editing && !current && <EmptyState title={t('kyc_none')} description={t('kyc_read_only')} />}
-          {view?.client_answer && <ClientAnswerLine answer={view.client_answer} />}
-          {view && editing && companyId && (
-            <RegisterBlock check={view.register_check} due={view.register_check_due} read={registerRead} onRead={() => void readRegister(companyId)} />
+          {view && mode === 'record' && !current && <EmptyState title={t('kyc_none')} description={t('kyc_read_only')} />}
+          {view && mode === 'invite' && (
+            <section className="space-y-1">
+              <h3 className="text-[15px] font-medium leading-[22px] text-strong">{t(linkSentAt ? 'kyc_invite_waiting_title' : 'kyc_invite_title')}</h3>
+              <p className="text-[13px] leading-5 text-foreground/80">
+                {linkSentAt ? t('kyc_invite_waiting_body', { date: formatDateLong(linkSentAt) }) : t('kyc_invite_body')}
+              </p>
+            </section>
           )}
-          {view && editing && (
-            <KycFormFields form={form} onChange={setForm} owners={view.beneficial_owners} registerRead={view.register_check !== null || registerRead === 'reading'} disabled={saving} />
+          {view && mode === 'assess' && companyId && (
+            <KycAssessment
+              view={view}
+              form={form}
+              onChange={setForm}
+              reason={reason}
+              registerRead={registerRead}
+              onReadRegister={() => void readRegister(companyId)}
+              disabled={saving}
+            />
           )}
-          {view && !editing && current && (
+          {view && mode === 'record' && current && (
             <>
-              <KycRecordView record={current} />
+              <KycRecordView record={current} answer={view.client_answer} justSaved={justSaved} />
               {view.records.length > 1 && (
-                <section className="space-y-1 border-t-hairline pt-4">
+                <section className="space-y-1">
                   <h3 className="text-[12px] font-medium leading-4 text-muted-foreground">{t('kyc_history')}</h3>
                   {view.records.slice(1).map((record) => (
                     <details key={record.id} className="group">
@@ -304,7 +373,7 @@ export function ClientKycDrawer({ target, onOpenChange, onSaved, readOnlyNote }:
                         </span>
                       </summary>
                       <div className="pb-3 pt-2">
-                        <KycRecordView record={record} />
+                        <KycRecordView record={record} answer={null} />
                       </div>
                     </details>
                   ))}
@@ -313,35 +382,55 @@ export function ClientKycDrawer({ target, onOpenChange, onSaved, readOnlyNote }:
             </>
           )}
         </SlideOverBody>
-        {view && (editing || current) && (
+        {view && mode === 'invite' && companyId && (
           <SlideOverFooter>
-            {editing ? (
-              <>
-                <DialogConsequence className={saveError ? 'text-destructive' : undefined}>
-                  {saveError ?? t('kyc_consequence')}
-                </DialogConsequence>
-                <Button
-                  variant="ghost"
-                  disabled={saving}
-                  onClick={() => {
-                    setSaveError(null)
-                    if (current) setEditing(false)
-                    else onOpenChange(false)
-                  }}
-                >
-                  {tCommon('cancel')}
-                </Button>
-                {/* Waits for the registers: a record saved before their answer would not link to it. */}
-                <Button loading={saving} disabled={!formComplete(form) || registerRead === 'reading'} onClick={() => void save()}>
-                  {t('kyc_save')}
-                </Button>
-              </>
+            <Button variant={linkSentAt ? 'outline' : 'ghost'} onClick={() => startAssessment(view)}>
+              {t('kyc_invite_self')}
+            </Button>
+            <Button variant={linkSentAt ? 'ghost' : 'default'} onClick={() => onSendLink?.(companyId)}>
+              {t(linkSentAt ? 'connect_send_again' : 'connect_send')}
+            </Button>
+          </SlideOverFooter>
+        )}
+        {view && mode === 'assess' && (
+          <SlideOverFooter>
+            <DialogConsequence className={saveError ? 'text-destructive' : undefined}>{saveError ?? t('kyc_consequence')}</DialogConsequence>
+            <Button
+              variant="ghost"
+              disabled={saving}
+              onClick={() => {
+                setSaveError(null)
+                if (current) setMode('record')
+                else onOpenChange(false)
+              }}
+            >
+              {tCommon('cancel')}
+            </Button>
+            {/* Waits for the registers: a record saved before their answer would not link to it. */}
+            <Button loading={saving} disabled={!complete || registerRead === 'reading'} onClick={() => void save()}>
+              {form.risk_level ? t(`kyc_save_${form.risk_level}`) : t('kyc_pick_risk')}
+            </Button>
+          </SlideOverFooter>
+        )}
+        {view && mode === 'record' && current && (
+          <SlideOverFooter>
+            {justSaved ? (
+              next && onNext ? (
+                <>
+                  <Button variant="ghost" onClick={() => onOpenChange(false)}>
+                    {tCommon('close')}
+                  </Button>
+                  <Button className="min-w-0" onClick={() => onNext(next.companyId)}>
+                    <span className="truncate" data-ph-mask="">
+                      {t('kyc_next', { client: next.name })}
+                    </span>
+                  </Button>
+                </>
+              ) : (
+                <Button onClick={() => onOpenChange(false)}>{tCommon('close')}</Button>
+              )
             ) : view.can_write ? (
-              <Button
-                onClick={() => startAssessment(view)}
-              >
-                {t('kyc_new')}
-              </Button>
+              <Button onClick={() => startAssessment(view)}>{t('kyc_new')}</Button>
             ) : (
               <DialogConsequence>{readOnlyNote ?? t('kyc_read_only')}</DialogConsequence>
             )}
@@ -352,314 +441,286 @@ export function ClientKycDrawer({ target, onOpenChange, onSaved, readOnlyNote }:
   )
 }
 
-/** One label over its value, as the drawer reads a record. */
-function Fact({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <div className="space-y-1">
-      <div className="text-[12px] font-medium leading-4 text-foreground/80">{label}</div>
-      <div className="whitespace-pre-line text-[13px] leading-5 text-foreground" data-ph-mask="">
-        {children}
-      </div>
-    </div>
-  )
-}
-
-/** What the client told on its connect link, above the record: input to the byrå's own assessment. */
-function ClientAnswerLine({ answer }: { answer: ClientKycAnswer }) {
-  const t = useTranslations('clients')
-  const pep =
-    answer.pep === true
-      ? t('kyc_client_answer_pep_yes', { note: answer.pep_note ?? '' })
-      : answer.pep === false
-        ? t('kyc_client_answer_pep_no')
-        : t('kyc_client_answer_pep_none')
-  return (
-    <p className="rounded-lg bg-secondary/50 px-3 py-2 text-[13px] text-foreground" data-ph-mask="">
-      {t('kyc_client_answer', { name: answer.name, date: formatDate(answer.identified_on) })}
-      {answer.signatory ? ` ${t('kyc_client_answer_signatory')}` : ''} {pep}
-    </p>
-  )
-}
-
-/**
- * What Bolagsverket's registers said, as facts beside the byrå's own words:
- * the beneficial owners first (the search the act asks for), then who runs
- * and signs for the company, its business, and anything a reader should see
- * before trusting the rest.
- */
-function RegisterFactsView({ check }: { check: KycRegisterCheck }) {
-  const t = useTranslations('clients')
-  const { facts } = check
-  const owners = facts.beneficial_owners
-  return (
-    <div className="space-y-4">
-      {/* The company the registers answered about, by the number asked for. */}
-      <p className="text-[13px] text-foreground/80">
-        {facts.name}, {formatOrgNumberDisplay(facts.org_number)}
-      </p>
-      {(!facts.active || (facts.remarks?.length ?? 0) > 0) && (
-        <AttnLine>
-          {[
-            ...(facts.active ? [] : [t('kyc_register_not_active')]),
-            ...(facts.remarks ?? []).map((r) => (r.date ? `${r.text} (${formatDate(r.date)})` : r.text)),
-          ].join('. ')}
-        </AttnLine>
-      )}
-      <Fact label={t('kyc_owners')}>
-        {owners.owners.length > 0
-          ? owners.owners.map((o) => (o.extent ? `${o.name}, ${o.extent.toLowerCase()}` : o.name)).join('\n')
-          : t('kyc_register_owners_none')}
-        {owners.owners.length > 0 && owners.registered_on && (
-          <span className="block text-foreground/80">{t('kyc_register_owners_since', { date: formatDate(owners.registered_on) })}</span>
-        )}
-        {owners.owners.length === 0 && (
-          <span className="block text-foreground/80">
-            {owners.statement ? `${owners.statement} ` : ''}
-            {t('kyc_register_owners_none_hint')}
-          </span>
-        )}
-      </Fact>
-      <Fact label={t('kyc_register_people')}>
-        {facts.people === null
-          ? t('kyc_register_part_missing')
-          : facts.people.length === 0
-            ? t('kyc_register_people_none')
-            : facts.people.map((p) => (p.roles.length > 0 ? `${p.name}, ${p.roles.join(', ').toLowerCase()}` : p.name)).join('\n')}
-      </Fact>
-      {facts.signatories && <Fact label={t('kyc_register_signatories')}>{facts.signatories}</Fact>}
-      {facts.business && <Fact label={t('kyc_register_business')}>{facts.business}</Fact>}
-    </div>
-  )
-}
-
-interface RegisterBlockProps {
-  check: KycRegisterCheck | null
-  due: boolean
-  read: RegisterRead
-  onRead: () => void
-}
-
-/** The registers above a new assessment: the offer to read them, being read, what they said and when, or why there is no answer. */
-function RegisterBlock({ check, due, read, onRead }: RegisterBlockProps) {
-  const t = useTranslations('clients')
-  const tCommon = useTranslations('common')
-  if (read === 'idle' && !check && !due) return null
-  return (
-    <section className="space-y-3 border-b-hairline pb-5" aria-busy={read === 'reading' || undefined}>
-      <h3 className="text-[13px] font-medium text-strong">
-        {check && read !== 'reading' ? t('kyc_register_title_read', { date: formatDate(check.checked_on) }) : t('kyc_register_title')}
-      </h3>
-      <div role="status">
-        {read === 'reading' && <span className="sr-only">{t('kyc_register_reading')}</span>}
-        {read === 'not_found' && <p className="text-[13px] text-muted-foreground">{t('kyc_register_not_found')}</p>}
-        {read === 'failed' && (
-          <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-muted-foreground">
-            {t('kyc_register_failed')}
-            <Button variant="outline" onClick={onRead}>
-              {tCommon('retry')}
-            </Button>
-          </p>
-        )}
-        {typeof read === 'object' && (
-          <p className="text-[13px] text-muted-foreground">
-            {t('kyc_register_limit', { count: read.allowance, date: formatDate(read.frees_on) })}
-            {read.can_earn ? ` ${t('kyc_register_limit_earn')}` : ''}
-          </p>
-        )}
-      </div>
-      {read === 'idle' && due && (
-        <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-muted-foreground">
-          {t('kyc_register_offer')}
-          <Button variant="outline" onClick={onRead}>
-            {t('kyc_register_read')}
-          </Button>
-        </p>
-      )}
-      {read === 'reading' ? (
-        <div className="space-y-3">
-          {[1, 2, 3].map((i) => (
-            <Skeleton key={i} className="h-5 w-full" />
-          ))}
-        </div>
-      ) : (
-        check && <RegisterFactsView check={check} />
-      )}
-    </section>
-  )
-}
-
-/** The company's beneficial owners as the assessment holds them, or that it had none. */
-function OwnersLine({ owners, missing }: { owners: KycBeneficialOwners | null; missing: string }) {
-  const t = useTranslations('clients')
-  if (!owners) return <>{missing}</>
-  const date = formatDate(owners.assessed_on)
-  return owners.conclusion === 'owners_identified' && owners.names.length > 0 ? (
-    <>{t('kyc_owners_named', { names: owners.names.join(', '), date })}</>
-  ) : (
-    <>{t('kyc_owners_none_found', { date })}</>
-  )
-}
-
-function KycRecordView({ record }: { record: KycRecord }) {
-  const t = useTranslations('clients')
-  const { formatDateLong } = useFormat()
-  return (
-    <div className="space-y-4">
-      <Fact label={t('kyc_risk')}>
-        <span className="flex items-center gap-2">
-          {record.risk_level === 'high' ? (
-            <Badge variant="warning" data-ph-mask="">
-              {t('kyc_risk_high')}
-            </Badge>
-          ) : (
-            t(`kyc_risk_${record.risk_level}`)
-          )}
-        </span>
-        <span className="block text-foreground/80">{record.risk_reason}</span>
-      </Fact>
-      <Fact label={t('kyc_pep_label')}>
-        {record.pep ? t('kyc_pep_yes') : t('kyc_pep_no')}
-        {record.pep_note && <span className="block text-foreground/80">{record.pep_note}</span>}
-      </Fact>
-      <Fact label={t('kyc_purpose')}>{record.purpose}</Fact>
-      <Fact label={t('kyc_identity')}>
-        {record.identity_methods.map((m) => t(`kyc_identity_${m}`)).join(', ')}
-        {record.identity_note && <span className="block text-foreground/80">{record.identity_note}</span>}
-      </Fact>
-      {(record.beneficial_owners || !record.register_check) && (
-        <Fact label={t(record.register_check ? 'kyc_owners_own' : 'kyc_owners')}>
-          <OwnersLine owners={record.beneficial_owners} missing={t('kyc_owners_missing_record')} />
-        </Fact>
-      )}
-      {record.register_check && (
-        <section className="space-y-3 border-t-hairline pt-4">
-          <h3 className="text-[13px] font-medium text-strong">
-            {t('kyc_register_title_read', { date: formatDate(record.register_check.checked_on) })}
-          </h3>
-          <RegisterFactsView check={record.register_check} />
-        </section>
-      )}
-      <Fact label={t('kyc_made_by')}>
-        {t('kyc_made_by_value', { name: record.created_by_name ?? t('kyc_unknown_author'), date: formatDateLong(record.made_on) })}
-      </Fact>
-    </div>
-  )
-}
-
-interface KycFormFieldsProps {
+interface KycAssessmentProps {
+  view: ClientKycView
   form: KycForm
-  onChange: (form: KycForm) => void
-  /** The company's latest beneficial owner assessment, which the record will link to. */
-  owners: KycBeneficialOwners | null
-  /** The registers' beneficial owners stand above the form, or are on their way: the company's own assessment shows only when it has one. */
-  registerRead: boolean
+  onChange: React.Dispatch<React.SetStateAction<KycForm>>
+  /** The reason as it stands: the byrå's words, or the facts in words. */
+  reason: string
+  registerRead: RegisterRead
+  onReadRegister: () => void
   disabled: boolean
 }
 
-function KycFormFields({ form, onChange, owners, registerRead, disabled }: KycFormFieldsProps) {
+/** A new assessment: what is known about the client, each row changeable, and the risk for the byrå to choose. */
+function KycAssessment({ view, form, onChange, reason, registerRead, onReadRegister, disabled }: KycAssessmentProps) {
   const t = useTranslations('clients')
-  const set = <K extends keyof KycForm>(key: K, value: KycForm[K]) => onChange({ ...form, [key]: value })
+  const answer = view.client_answer
+  const set = <K extends keyof KycForm>(key: K, value: KycForm[K]) => onChange((f) => ({ ...f, [key]: value }))
+  // A row opens its fields when nothing is known yet, or when the byrå asks to change it.
+  const [editing, setEditing] = useState({ identity: form.identity_methods.length === 0, pep: form.pep === '', purpose: form.purpose === '' })
+  const toggle = (row: keyof typeof editing) => setEditing((e) => ({ ...e, [row]: !e[row] }))
+  const change = { open: t('kyc_change'), close: t('kyc_change_done') }
+  const facts = view.register_check?.facts ?? null
+  const books = view.books === 'none' ? null : view.books
+  const attention = drawsAttention({ facts, pep: form.pep, books })
+  const hint = !factsComplete(form)
+    ? t('kyc_hint_fill')
+    : form.risk_level === 'high' && form.risk_reason === null
+      ? t('kyc_hint_high')
+      : attention
+        ? t(`kyc_hint_${attention}`)
+        : facts
+          ? t(books ? 'kyc_hint_nothing_books' : 'kyc_hint_nothing')
+          : t('kyc_hint_unread')
+
   return (
-    <div className="space-y-5">
-      <div className="space-y-1">
-        <Label htmlFor="kyc-risk">{t('kyc_risk')}</Label>
-        <SettingsSelect
-          id="kyc-risk"
+    <>
+      <section>
+        <h3 className="border-b-hairline pb-2 text-[13px] font-medium text-strong">{t('kyc_about')}</h3>
+        <KycRow
+          label={t('kyc_row_identity')}
+          value={editing.identity ? undefined : answer ? t('kyc_identified_bankid', { name: answer.name }) : form.identity_methods.map((m) => t(`kyc_identity_${m}`)).join(', ')}
+          source={editing.identity ? undefined : answer ? <IdentifiedOn answer={answer} /> : form.identity_note || undefined}
+          action={form.identity_methods.length > 0 && <RowAction open={editing.identity} onToggle={() => toggle('identity')} labels={change} about={t('kyc_row_identity')} />}
+        >
+          {editing.identity && <IdentityFields form={form} set={set} disabled={disabled} />}
+        </KycRow>
+        {(view.register_check || view.register_check_due || view.beneficial_owners) && (
+          <OwnersRow
+            check={view.register_check}
+            own={view.beneficial_owners}
+            unknown={t(registerRead === 'reading' ? 'kyc_register_reading' : 'kyc_owners_unread')}
+            action={
+              view.register_check_due &&
+              (registerRead === 'idle' || registerRead === 'reading' || registerRead === 'failed') && (
+                <Button variant="outline" loading={registerRead === 'reading'} disabled={disabled} onClick={onReadRegister}>
+                  {t('kyc_register_read')}
+                </Button>
+              )
+            }
+          >
+            <RegisterReadNote read={registerRead} />
+          </OwnersRow>
+        )}
+        <KycRow
+          label={t('kyc_row_pep')}
+          value={
+            editing.pep
+              ? undefined
+              : form.pep === 'yes'
+                ? t('kyc_pep_yes')
+                : answer?.pep === false
+                  ? t('kyc_pep_answered_no', { name: answer.name })
+                  : t('kyc_pep_no')
+          }
+          source={!editing.pep && form.pep === 'yes' && answer?.pep ? t('kyc_pep_answered_yes', { name: answer.name, note: answer.pep_note ?? '' }) : undefined}
+          standsOut={form.pep === 'yes'}
+          action={form.pep !== '' && <RowAction open={editing.pep} onToggle={() => toggle('pep')} labels={change} about={t('kyc_row_pep')} />}
+        >
+          {editing.pep && (
+            <>
+              <p className="text-[13px] leading-5 text-foreground">{t('kyc_pep')}</p>
+              <ChoiceTrack
+                label={t('kyc_pep')}
+                value={form.pep}
+                disabled={disabled}
+                options={[
+                  { value: 'no', label: t('kyc_pep_no') },
+                  { value: 'yes', label: t('kyc_pep_yes') },
+                ]}
+                onChange={(pep) => set('pep', pep)}
+              />
+            </>
+          )}
+          {form.pep === 'yes' && (
+            <div className="space-y-1">
+              <Label htmlFor="kyc-pep-note">{t('kyc_pep_note')}</Label>
+              <Textarea
+                id="kyc-pep-note"
+                value={form.pep_note}
+                disabled={disabled}
+                maxLength={KYC_TEXT_MAX_LENGTH}
+                rows={3}
+                placeholder={t('kyc_pep_note_placeholder')}
+                onChange={(e) => set('pep_note', e.target.value)}
+              />
+            </div>
+          )}
+        </KycRow>
+        {facts && <CompanyRow facts={facts} />}
+        {view.books && <BooksRow books={view.books} />}
+        <KycRow
+          label={t('kyc_row_assignment')}
+          value={editing.purpose ? undefined : form.purpose}
+          action={form.purpose.trim() !== '' && <RowAction open={editing.purpose} onToggle={() => toggle('purpose')} labels={change} about={t('kyc_row_assignment')} />}
+        >
+          {editing.purpose && (
+            <Textarea
+              aria-label={t('kyc_purpose')}
+              value={form.purpose}
+              disabled={disabled}
+              maxLength={KYC_TEXT_MAX_LENGTH}
+              rows={2}
+              placeholder={t('kyc_purpose_placeholder')}
+              onChange={(e) => set('purpose', e.target.value)}
+            />
+          )}
+        </KycRow>
+      </section>
+      <section className="space-y-3">
+        <div className="space-y-1">
+          <h3 className="text-[13px] font-medium text-strong">{t('kyc_yours')}</h3>
+          <p className="text-[13px] leading-5 text-foreground/80">{hint}</p>
+        </div>
+        <ChoiceTrack
+          wide
+          label={t('kyc_risk')}
           value={form.risk_level}
           disabled={disabled}
-          onChange={(e) => set('risk_level', e.target.value as KycForm['risk_level'])}
-        >
-          <option value="">{t('kyc_choose')}</option>
-          {KYC_RISK_LEVELS.map((level) => (
-            <option key={level} value={level}>
-              {t(`kyc_risk_${level}`)}
-            </option>
-          ))}
-        </SettingsSelect>
-      </div>
-      <div className="space-y-1">
-        <Label htmlFor="kyc-risk-reason">{t('kyc_risk_reason')}</Label>
-        <Textarea
-          id="kyc-risk-reason"
-          value={form.risk_reason}
-          disabled={disabled}
-          maxLength={KYC_TEXT_MAX_LENGTH}
-          rows={3}
-          placeholder={t('kyc_risk_reason_placeholder')}
-          onChange={(e) => set('risk_reason', e.target.value)}
+          options={KYC_RISK_LEVELS.map((level) => ({ value: level, label: t(`kyc_risk_${level}`) }))}
+          onChange={(level) => set('risk_level', level)}
         />
-      </div>
-      <div className="space-y-1">
-        <Label htmlFor="kyc-pep">{t('kyc_pep')}</Label>
-        <SettingsSelect id="kyc-pep" value={form.pep} disabled={disabled} onChange={(e) => set('pep', e.target.value as KycForm['pep'])}>
-          <option value="">{t('kyc_choose')}</option>
-          <option value="no">{t('kyc_pep_no')}</option>
-          <option value="yes">{t('kyc_pep_yes')}</option>
-        </SettingsSelect>
-      </div>
-      {form.pep === 'yes' && (
         <div className="space-y-1">
-          <Label htmlFor="kyc-pep-note">{t('kyc_pep_note')}</Label>
+          <Label htmlFor="kyc-risk-reason">{t('kyc_risk_reason')}</Label>
           <Textarea
-            id="kyc-pep-note"
-            value={form.pep_note}
+            id="kyc-risk-reason"
+            value={reason}
             disabled={disabled}
             maxLength={KYC_TEXT_MAX_LENGTH}
             rows={3}
-            placeholder={t('kyc_pep_note_placeholder')}
-            onChange={(e) => set('pep_note', e.target.value)}
+            placeholder={t('kyc_risk_reason_placeholder')}
+            onChange={(e) => set('risk_reason', e.target.value)}
           />
         </div>
-      )}
-      <div className="space-y-1">
-        <Label htmlFor="kyc-purpose">{t('kyc_purpose')}</Label>
-        <Textarea
-          id="kyc-purpose"
-          value={form.purpose}
-          disabled={disabled}
-          maxLength={KYC_TEXT_MAX_LENGTH}
-          rows={3}
-          placeholder={t('kyc_purpose_placeholder')}
-          onChange={(e) => set('purpose', e.target.value)}
-        />
-      </div>
+      </section>
+    </>
+  )
+}
+
+/** When the person on the link identified, and whether the register lists them as signing for the company. */
+function IdentifiedOn({ answer }: { answer: ClientKycAnswer }) {
+  const t = useTranslations('clients')
+  return t(answer.signatory ? 'kyc_identified_signatory' : 'kyc_identified_other', { date: formatDate(answer.identified_on) })
+}
+
+/** Why the registers gave no answer, for the row that asked them: the assessment can be made without it. */
+function RegisterReadNote({ read }: { read: RegisterRead }) {
+  const t = useTranslations('clients')
+  const note =
+    read === 'failed'
+      ? t('kyc_register_failed')
+      : read === 'not_found'
+        ? t('kyc_register_not_found')
+        : typeof read === 'object'
+          ? `${t('kyc_register_limit', { count: read.allowance, date: formatDate(read.frees_on) })}${read.can_earn ? ` ${t('kyc_register_limit_earn')}` : ''}`
+          : null
+  return (
+    <div role="status" className="text-[12px] leading-4 text-muted-foreground empty:hidden">
+      {note}
+    </div>
+  )
+}
+
+interface IdentityFieldsProps {
+  form: KycForm
+  set: <K extends keyof KycForm>(key: K, value: KycForm[K]) => void
+  disabled: boolean
+}
+
+function IdentityFields({ form, set, disabled }: IdentityFieldsProps) {
+  const t = useTranslations('clients')
+  const needsNote = form.identity_methods.includes('other')
+  return (
+    <>
       <fieldset className="space-y-2">
-        <legend className="pb-1 text-[12px] font-medium leading-4 text-foreground/80">{t('kyc_identity')}</legend>
+        <legend className="sr-only">{t('kyc_identity')}</legend>
         {KYC_IDENTITY_METHODS.map((method) => (
-          <label key={method} className="flex items-center gap-2 text-[13px]">
+          <label key={method} className="flex items-center gap-2 text-[13px] leading-5">
             <Checkbox
               checked={form.identity_methods.includes(method)}
               disabled={disabled}
               onCheckedChange={(checked) =>
-                set(
-                  'identity_methods',
-                  checked === true ? [...form.identity_methods, method] : form.identity_methods.filter((m) => m !== method),
-                )
+                set('identity_methods', checked === true ? [...form.identity_methods, method] : form.identity_methods.filter((m) => m !== method))
               }
             />
             <span>{t(`kyc_identity_${method}`)}</span>
           </label>
         ))}
       </fieldset>
-      <div className="space-y-1">
-        <Label htmlFor="kyc-identity-note" optional={!form.identity_methods.includes('other')}>
-          {t('kyc_identity_note')}
-        </Label>
-        <Textarea
-          id="kyc-identity-note"
-          value={form.identity_note}
-          disabled={disabled}
-          maxLength={KYC_TEXT_MAX_LENGTH}
-          rows={2}
-          placeholder={t('kyc_identity_note_placeholder')}
-          onChange={(e) => set('identity_note', e.target.value)}
-        />
-      </div>
-      {(owners || !registerRead) && (
-        <Fact label={t(registerRead ? 'kyc_owners_own' : 'kyc_owners')}>
-          <OwnersLine owners={owners} missing={t('kyc_owners_missing')} />
-        </Fact>
+      {(needsNote || form.identity_note !== '') && (
+        <div className="space-y-1">
+          <Label htmlFor="kyc-identity-note" optional={!needsNote}>
+            {t('kyc_identity_note')}
+          </Label>
+          <Textarea
+            id="kyc-identity-note"
+            value={form.identity_note}
+            disabled={disabled}
+            maxLength={KYC_TEXT_MAX_LENGTH}
+            rows={2}
+            placeholder={t('kyc_identity_note_placeholder')}
+            onChange={(e) => set('identity_note', e.target.value)}
+          />
+        </div>
       )}
+    </>
+  )
+}
+
+interface KycRecordViewProps {
+  record: KycRecord
+  /** The client's own answer, for the record in force; null for the earlier ones. */
+  answer: ClientKycAnswer | null
+  justSaved?: boolean
+}
+
+/** One record as it was made: the byrå's judgement first, then the facts it rests on. */
+function KycRecordView({ record, answer, justSaved = false }: KycRecordViewProps) {
+  const t = useTranslations('clients')
+  const { formatDateLong } = useFormat()
+  return (
+    <div className="space-y-5">
+      <section className="space-y-2">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          {justSaved ? (
+            <DoneChip>{t(`kyc_saved_${record.risk_level}`)}</DoneChip>
+          ) : record.risk_level === 'high' ? (
+            <Badge variant="warning" data-ph-mask="">
+              {t('kyc_risk_high')}
+            </Badge>
+          ) : (
+            <span className="text-[13px] font-medium text-strong" data-ph-mask="">
+              {t(`kyc_risk_${record.risk_level}`)}
+            </span>
+          )}
+          <span className="text-[12px] text-muted-foreground" data-ph-mask="">
+            {t('kyc_made_by_value', { name: record.created_by_name ?? t('kyc_unknown_author'), date: formatDateLong(record.made_on) })}
+          </span>
+        </div>
+        <p className="whitespace-pre-line text-[13px] leading-5 text-foreground" data-ph-mask="">
+          {record.risk_reason}
+        </p>
+      </section>
+      <section>
+        <h3 className="border-b-hairline pb-2 text-[13px] font-medium text-strong">{t('kyc_about')}</h3>
+        <KycRow
+          label={t('kyc_row_identity')}
+          value={record.identity_methods.map((m) => t(`kyc_identity_${m}`)).join(', ')}
+          source={
+            record.identity_note || answer ? (
+              <>
+                {record.identity_note}
+                {answer && <span className="block">{t('kyc_client_answer', { name: answer.name, date: formatDate(answer.identified_on) })}</span>}
+              </>
+            ) : undefined
+          }
+        />
+        <OwnersRow check={record.register_check} own={record.beneficial_owners} unknown={t('kyc_owners_missing_record')} />
+        <KycRow label={t('kyc_row_pep')} value={record.pep ? t('kyc_pep_yes') : t('kyc_pep_no')} source={record.pep_note} standsOut={record.pep} />
+        {record.register_check && <CompanyRow facts={record.register_check.facts} />}
+        <KycRow label={t('kyc_row_assignment')} value={record.purpose} />
+      </section>
     </div>
   )
 }

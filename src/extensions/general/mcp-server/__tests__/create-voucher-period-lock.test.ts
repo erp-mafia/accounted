@@ -141,4 +141,37 @@ describe('gnubok_create_voucher: a date in the year after the latest one', () =>
     expect(inserted.params.fiscal_period_id).toBeUndefined()
     expect(findCall('fiscal_periods', 'insert')).toBeUndefined()
   })
+
+  it('refuses an opening balance there that leaves accounts out, before anybody is asked to approve it (#5524)', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-16T10:00:00Z') })
+    mockFindFiscalPeriod.mockResolvedValue(null)
+    const { supabase, enqueue, findCall } = createQueuedMockSupabase()
+    for (let read = 0; read < 2; read++) {
+      enqueue({ data: [{ period_start: '2026-01-01', period_end: '2026-12-31' }] })
+      enqueue({ data: { role: 'owner' } })
+    }
+    enqueue({ data: [{ account_number: '1510', balance: 250 }] })
+
+    const staged = runWithActor({ type: 'mcp_oauth', userId: 'user-1' }, () =>
+      createVoucher.execute(
+        {
+          entry_date: '2027-01-01',
+          description: 'Aktieägartillskott',
+          is_opening_balance: true,
+          lines: [
+            { account_number: '1930', debit_amount: 40000 },
+            { account_number: '2093', credit_amount: 40000 },
+          ],
+        },
+        'company-1',
+        'user-1',
+        supabase as never,
+      ),
+    )
+    await expect(staged).rejects.toMatchObject({ code: 'OB_LEAVES_ACCOUNTS_OUT', message: expect.stringContaining('1510') })
+    vi.useRealTimers()
+
+    expect(supabase.rpc).toHaveBeenCalledWith('opening_balance_accounts_left_out', expect.objectContaining({ p_period_start: '2027-01-01' }))
+    expect(findCall('pending_operations', 'insert')).toBeUndefined()
+  })
 })

@@ -70,9 +70,15 @@ type Chain = Array<{ method: string; args: unknown[] }>
 const asksMatchedElsewhere = (chain: Chain) =>
   chain.some((c) => c.method === 'select' && c.args[0] === 'matched_transaction_id')
 
-/** invoice_inbox_items by what is asked: the rows the item is matched to (none unless given), else its reading. */
+/** The read is about DOC itself, not about the copy of it this row would get. */
+const asksForSource = (chain: Chain) =>
+  chain.some((c) => c.method === 'eq' && c.args[0] === 'document_id' && c.args[1] === DOC)
+
+/** invoice_inbox_items by what is asked: the rows DOC's item is matched to (none unless given), else its reading. */
 const inboxItems = (matchedElsewhere: string[] = []) => (chain: Chain) =>
-  asksMatchedElsewhere(chain) ? { data: matchedElsewhere.map((id) => ({ matched_transaction_id: id })) } : READING
+  asksMatchedElsewhere(chain)
+    ? { data: asksForSource(chain) ? matchedElsewhere.map((id) => ({ matched_transaction_id: id })) : [] }
+    : READING
 
 function db(overrides: Record<string, unknown> = {}) {
   return createTableMockSupabase({
@@ -448,7 +454,11 @@ describe('gnubok_attach_document_to_transaction: staging', () => {
   it('stages a copy, titled as one, when copy is asked and another transaction holds the document', async () => {
     const OTHER = 'c0c0c0c0-0000-4000-8000-000000000003'
     const { supabase, findCalls } = db({
-      transactions: [{ data: TX_ROW }, { data: [{ id: OTHER, document_id: DOC }] }],
+      // The other row holds the source; nothing holds the copy made for this one.
+      transactions: [
+        { data: TX_ROW },
+        (chain: Chain) => ({ data: asksForSource(chain) ? [{ id: OTHER, document_id: DOC }] : [] }),
+      ],
       invoice_inbox_items: inboxItems([OTHER]),
       bank_row_anchors: { data: [] },
     })
@@ -473,7 +483,12 @@ describe('gnubok_attach_document_to_transaction: staging', () => {
 
   it('stages a copy instead of refusing a document another verifikat holds', async () => {
     const { supabase } = db({
-      document_attachments: { data: { ...DOC_ROW, journal_entry_id: 'b0b0b0b0-0000-4000-8000-000000000002' } },
+      // The copy for this row is not made yet.
+      document_attachments: (chain: Chain) => ({
+        data: chain.some((c) => c.method === 'eq' && c.args[0] === 'id' && c.args[1] === DOC)
+          ? { ...DOC_ROW, journal_entry_id: 'b0b0b0b0-0000-4000-8000-000000000002' }
+          : null,
+      }),
       transaction_voucher_links: { data: [] },
     })
     const result = (await tool.execute(

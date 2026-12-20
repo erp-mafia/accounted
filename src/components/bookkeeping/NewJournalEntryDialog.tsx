@@ -14,6 +14,7 @@ import {
 import { SegmentedControl } from '@/components/ui/segmented-control'
 import { Skeleton } from '@/components/ui/skeleton'
 import JournalEntryForm, { type FormLine } from '@/components/bookkeeping/JournalEntryForm'
+import { useVoucherRun, type CreatedVoucher } from '@/components/bookkeeping/use-voucher-run'
 import DocumentViewerPane from '@/components/bookkeeping/DocumentViewerPane'
 import { DOCUMENT_SPLIT_GRID, DocumentSplitDivider, useDocumentSplit } from '@/components/bookkeeping/DocumentSplit'
 import type { UploadedFile } from '@/components/bookkeeping/DocumentUploadZone'
@@ -47,7 +48,7 @@ export interface SkvLinkPrefill {
 interface Props {
   open: boolean
   onOpenChange: (open: boolean) => void
-  /** Fired after a verifikat is created/saved as draft. */
+  /** Fired after a verifikat is created/saved as draft; the dialog closes itself when it is done. */
   onCreated: () => void
   /** Fired with the created entry's id (both posted and draft saves). */
   onEntryCreated?: (entryId: string) => void
@@ -64,6 +65,10 @@ interface Props {
  * "Ny verifikat" as a modal: the dialog you type a manual voucher into,
  * instead of an inline tab. Wraps the standalone JournalEntryForm; the form's
  * own review/confirm dialogs stack on top of this one.
+ *
+ * It stays open after each verifikat, on a blank one (useVoucherRun), until
+ * the person closes it. A copied verifikat or a skattekonto row is one
+ * verifikat: the dialog closes after it.
  *
  * Once a file attached in the form has uploaded, or a document was picked
  * from the inbox, the dialog shows it beside the konteringsrader (crm#1954),
@@ -83,6 +88,13 @@ export default function NewJournalEntryDialog({
 }: Props) {
   const t = useTranslations('bookkeeping')
   const activeSkvPrefill = copyPrefill ? null : (skvPrefill ?? null)
+  const prefilled = !!copyPrefill || !!activeSkvPrefill
+  const { round, previous, next } = useVoucherRun()
+  const handleCreated = (created: CreatedVoucher) => {
+    onCreated()
+    if (prefilled) onOpenChange(false)
+    else next(created)
+  }
   const [hasUnsavedInput, setHasUnsavedInput] = useState(false)
   const [uploadedFiles, setUploadedFiles] = useState<UploadedFile[]>([])
   const [pickedInboxDocs, setPickedInboxDocs] = useState<AvailableInboxDoc[]>([])
@@ -219,9 +231,11 @@ export default function NewJournalEntryDialog({
                 </div>
               )}
               <JournalEntryForm
-                key={copyPrefill?.sourceId ?? activeSkvPrefill?.transactionId ?? 'fresh'}
+                key={copyPrefill?.sourceId ?? activeSkvPrefill?.transactionId ?? `fresh-${round}`}
                 bare
-                onCreated={onCreated}
+                suggestDate={!prefilled}
+                previousVoucher={prefilled ? null : previous}
+                onCreated={handleCreated}
                 onEntryCreated={onEntryCreated}
                 initialLines={copyPrefill?.lines ?? activeSkvPrefill?.lines}
                 initialDate={activeSkvPrefill?.date}

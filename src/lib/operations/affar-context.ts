@@ -612,6 +612,7 @@ const ACTION_SV: Record<DecisionAction, string> = {
   book_sale: 'bokför fakturan som försäljning',
   file_letter: 'arkivera brevet',
   open_skattekonto: 'öppna Skattekonto',
+  attach_to_payment: 'lägg till dokumentet på verifikatet där betalningen redan är bokförd',
 }
 
 const DOOR_SV: Record<ToBookDoor, string> = {

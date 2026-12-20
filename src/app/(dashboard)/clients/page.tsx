@@ -13,7 +13,8 @@ import { loadByraPrice } from '@/lib/byra-billing/price'
 import { byraPriceView, companyOwnPriceView, type ClientsAccessView } from '@/lib/byra-billing/view'
 import { readClientSort } from '@/lib/clients/aggregate'
 import { fetchClientOverview } from '@/lib/clients/fetch-client-overview'
-import { hasFormerKycClients, loadLatestKycByCompany } from '@/lib/clients/kyc'
+import { hasFormerKycClients, loadLatestAnswerByCompany, loadLatestKycByCompany } from '@/lib/clients/kyc'
+import { CLIENTS_KYC_PARAM } from '@/lib/clients/kyc-fields'
 import { loadClientConnectCells } from '@/lib/clients/connect-link/overview'
 import { listTakeInCandidates, takeInNotice } from '@/lib/clients/take-in'
 import { getStripe } from '@/lib/stripe/client'
@@ -90,6 +91,18 @@ export default async function ClientsPage({
   ).catch((error: unknown) => {
     log.warn('customer due diligence read failed: the column is left out', { error: error instanceof Error ? error.message : String(error) })
     return null
+  })
+
+  // Which clients have answered on their connect link, for the assessments
+  // that wait. Best-effort: a failed read leaves the column as it would be
+  // without links.
+  const answeredRead = loadLatestAnswerByCompany(
+    supabase,
+    overview.team.id,
+    overview.clients.map((c) => c.companyId),
+  ).catch((error: unknown) => {
+    log.warn('client link answers read failed: the waiting assessments are left out', { error: error instanceof Error ? error.message : String(error) })
+    return {}
   })
 
   // The Kopplat column: per client, the bank, Skatteverket and Kivra, and
@@ -169,15 +182,18 @@ export default async function ClientsPage({
     access?.price && access.paidCount > 0
       ? t(access.price.interval === 'year' ? 'per_year' : 'per_month', { amount: formatKronor(access.price.totalNowOre / 100) })
       : null
-  const paidReturn = (await searchParams).access === 'paid'
+  const params = await searchParams
+  const paidReturn = params.access === 'paid'
   const takeIn = await takeInRead
   const kyc = await kycRead
+  const kycAnswered = await answeredRead
   const connect = await connectRead
   const hasFormer = await formerRead
   const accessShown = showAccess ? access : null
 
   // One attention line at a time: back from Stripe, the card line; then the
-  // companies outside the client list; then the test's end.
+  // companies outside the client list; then the test's end. With none of them
+  // the list says how many assessments wait (ClientsTable).
   const attention =
     accessShown && paidReturn ? (
       <AttnLine tone="info">{t('access_paid_return')}</AttnLine>
@@ -245,6 +261,9 @@ export default async function ClientsPage({
         canCreate={canCreate}
         access={showAccess ? access : null}
         kyc={kyc}
+        kycAnswered={kycAnswered}
+        kycOpen={overview.clients.find((c) => c.companyId === params[CLIENTS_KYC_PARAM])?.companyId ?? null}
+        attentionTaken={attention !== null}
         connect={connect}
         initialSort={readClientSort((preferences?.ui_state as UserUiState | null | undefined)?.client_sort)}
       />

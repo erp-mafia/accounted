@@ -76,7 +76,7 @@ describe('⌘K finds the inbox, where an utlägg starts', () => {
   })
 
   it('answers "utlägg", "kvitto" and the old inbox names', () => {
-    for (const query of ['utlägg', 'kvitto', 'eget utlägg', 'betalat privat', 'underlag', 'dokumentinkorg']) {
+    for (const query of ['utlägg', 'kvitto', 'eget utlägg', 'betalat privat', 'underlag', 'dokumentinkorg', 'inkommande', 'incoming']) {
       expect(paletteFinds(INBOX_SEARCH_KEYWORDS, query)).toBe(true)
     }
   })

@@ -11,7 +11,7 @@ import { isUuid } from '@/lib/invariants/uuid'
 
 const MAX_ROWS = 500
 const LIST_COLUMNS =
-  'id, date, description, merchant_name, amount, currency, amount_sek, exchange_rate, reference, journal_entry_id, reconciliation_method, is_ignored, cash_account_id, document_id'
+  'id, date, description, merchant_name, amount, currency, amount_sek, exchange_rate, reference, journal_entry_id, reconciliation_method, is_ignored, cash_account_id, document_id, import_source'
 // An open row also answers what the matcher pointed it at, so a list of open
 // work can name the suggestion beside the row (components/transactions/
 // potential-matches.ts revalidates the pointers before they are shown), and

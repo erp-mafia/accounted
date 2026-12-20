@@ -67,7 +67,7 @@ export default function ExpensePayoutMatchDialog({
                   : t('claims_other', { count: match.claim_count, date: formatDate(match.oldest_expense_date) })}
               </p>
               <p className="text-xs text-muted-foreground tabular-nums pt-2 border-t-hairline">
-                {match.liability_account} D {formatCurrency(amount, 'SEK')} · 19xx K {formatCurrency(amount, 'SEK')}
+                {match.debits.map((d) => `${d.account_number} D ${formatCurrency(d.amount_sek, 'SEK')}`).join(' · ')} · 19xx K {formatCurrency(amount, 'SEK')}
               </p>
               <p className="text-xs text-muted-foreground">{t('outcome')}</p>
             </div>

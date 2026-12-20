@@ -409,8 +409,7 @@ export default function ExpenseClaimsPage() {
   const selectedTotal = selectedClaims.reduce((sum, c) => sum + c.amount_sek, 0)
   const selectionValid =
     selectedClaims.length > 0 &&
-    new Set(selectedClaims.map(expenseClaimantKey)).size === 1 &&
-    new Set(selectedClaims.map((c) => c.liability_account)).size === 1
+    new Set(selectedClaims.map(expenseClaimantKey)).size === 1
   // An employee's claims can be paid through the bank, to the account on the
   // employee card; an owner has no card (lib/expenses/bank-payment.ts). A
   // claim that waits for its attest is not paid through the bank.

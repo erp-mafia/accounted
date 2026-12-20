@@ -74,18 +74,18 @@ type Shown = 'new inbox' | 'workspace' | 'paywall' | 'sandbox lock' | 'not found
 /** One request to one address: what the route shows, or where it sends the request. */
 async function request(address: string): Promise<{ shown: Shown } | { to: string }> {
   const url = new URL(address, 'https://app.example')
+  const query: Record<string, string | string[]> = {}
+  for (const key of new Set(url.searchParams.keys())) {
+    const values = url.searchParams.getAll(key)
+    query[key] = values.length > 1 ? values : values[0]
+  }
   try {
     if (url.pathname === NEW_PAGE) {
-      const page = await InkorgRoute()
+      const page = await InkorgRoute({ searchParams: Promise.resolve(query) })
       expect(page.type).toBe(InkorgPage)
       return { shown: 'new inbox' }
     }
     const [, , sector, slug] = url.pathname.split('/')
-    const query: Record<string, string | string[]> = {}
-    for (const key of new Set(url.searchParams.keys())) {
-      const values = url.searchParams.getAll(key)
-      query[key] = values.length > 1 ? values : values[0]
-    }
     const page = await ExtensionWorkspacePage({ params: Promise.resolve({ sector, slug }), searchParams: Promise.resolve(query) })
     if (page.type === ExtensionWorkspaceLoader) return { shown: 'workspace' }
     if (page.type === ExtensionUpsellState) return { shown: 'paywall' }
@@ -245,5 +245,31 @@ describe('a company whose inbox is the workspace: both routes as before', () => 
     state.capability = false
     expect(await follow(NEW_PAGE)).toEqual({ trail: [NEW_PAGE], shown: 'new inbox' })
     expect(await follow(WORKSPACE)).toEqual({ trail: [WORKSPACE, NEW_PAGE], shown: 'new inbox' })
+  })
+})
+
+describe('/inkorg where the decision inbox is the company\'s one inbox', () => {
+  beforeEach(() => {
+    vi.stubEnv('INKORG_V2_COMPANY_IDS', 'company-1')
+    vi.stubEnv('ATT_GORA_LIST_COMPANY_IDS', 'company-1')
+    vi.stubEnv('BOOKING_SCREEN_COMPANY_IDS', 'company-1')
+  })
+
+  it('leads to Inkorg under Att göra, to the row, tab or way in the address named', async () => {
+    expect(await request(NEW_PAGE)).toEqual({ to: '/att-gora' })
+    expect(await request(`${NEW_PAGE}?fokus=item-1`)).toEqual({ to: '/att-gora?dokument=item-1' })
+    expect(await request(`${NEW_PAGE}?fokus=forsta`)).toEqual({ to: '/att-gora' })
+    expect(await request(`${NEW_PAGE}?view=missing`)).toEqual({ to: '/att-gora?grupp=hitta' })
+    expect(await request(`${NEW_PAGE}?view=door:mailbox`)).toEqual({ to: '/att-gora?kalla=mailbox' })
+  })
+
+  it('leaves the workspace and its sandbox lock where Inkommande is not the new page', async () => {
+    vi.stubEnv('INKORG_V2_COMPANY_IDS', 'company-2')
+    expect(await request(NEW_PAGE)).toEqual({ to: WORKSPACE })
+  })
+
+  it('shows Inkommande for a company without the decision inbox', async () => {
+    vi.stubEnv('ATT_GORA_LIST_COMPANY_IDS', 'company-2')
+    expect(await request(NEW_PAGE)).toEqual({ shown: 'new inbox' })
   })
 })
