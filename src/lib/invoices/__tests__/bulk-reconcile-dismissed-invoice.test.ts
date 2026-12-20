@@ -55,7 +55,7 @@ const heldBySplit = {
   transaction_voucher_links: [{ id: 'link-1', company_id: COMPANY, transaction_id: 'tx-1', journal_entry_id: 'je-1' }],
 }
 
-const run = (supabase: unknown, options: { dryRun?: boolean; invoiceIds?: string[]; keepDismissed?: boolean } = {}) =>
+const run = (supabase: unknown, options: { dryRun?: boolean; invoiceIds?: string[]; keepClaims?: boolean } = {}) =>
   reconcileSupplierInvoiceVouchers({ supabase: supabase as never, companyId: COMPANY, userId: 'user-1', ...options })
 const books = (tables: Record<string, Record<string, unknown>[]>) =>
   createRowsMockSupabase({
@@ -105,10 +105,42 @@ describe('reconcileSupplierInvoiceVouchers: a verifikat the dismissed bank row h
     const result = await run(books({ ...heldByPointer, payment_match_log: [dismissed('tx-1', 'si-1')] }), {
       dryRun: true,
       invoiceIds: ['si-1'],
-      keepDismissed: true,
+      keepClaims: true,
     })
 
     expect(result).toMatchObject({ links: [{ supplier_invoice_id: 'si-1', journal_entry_id: 'je-1' }], review: [] })
+  })
+
+  it('keeps the claims of rivals planned in one batch, so an invoice of another batch does not win their verifikat', async () => {
+    // Two invoices fit je-1 in the first batch and a third in the second: the
+    // settle phase refuses a verifikat that more than one plan of the job names.
+    const all = books({ supplier_invoices: [invoice('si-1'), invoice('si-2'), invoice('si-3')] })
+    const plans = []
+    for (const invoiceIds of [['si-1', 'si-2'], ['si-3']]) {
+      plans.push(await run(all, { dryRun: true, invoiceIds, keepClaims: true }))
+    }
+
+    expect(plans.flatMap((plan) => plan.links).map((l) => [l.supplier_invoice_id, l.journal_entry_id])).toEqual([
+      ['si-1', 'je-1'],
+      ['si-2', 'je-1'],
+      ['si-3', 'je-1'],
+    ])
+  })
+
+  it('still sends a claim to review when a payment took the verifikat while the batch was planned', async () => {
+    const payments: Record<string, unknown>[] = []
+    find.mockImplementation((async (_supabase: unknown, _company: unknown, { id }: { id: string }) => {
+      if (id === 'si-2') payments.push({ id: 'p-1', company_id: COMPANY, journal_entry_id: 'je-1' })
+      return [candidate('je-1')]
+    }) as never)
+
+    const result = await run(books({ supplier_invoices: [invoice('si-1'), invoice('si-2')], supplier_invoice_payments: payments }), {
+      dryRun: true,
+      invoiceIds: ['si-1', 'si-2'],
+      keepClaims: true,
+    })
+
+    expect(result).toMatchObject({ links: [], unmatched: 1, review: [{ supplier_invoice_id: 'si-1', reason: 'voucher_contested' }] })
   })
 
   it('breaks no tie: another invoice that fits the verifikat as well still goes to review', async () => {

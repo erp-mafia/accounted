@@ -1605,7 +1605,7 @@ describe('records the review lists', () => {
       db.rows.push({ ...planned('a', null), state: 'linked', receipt: {} })
       mocks.reconcile.mockResolvedValueOnce({ links: [], review: [] })
       await runProviderMigrationWorker({ supabase: db.supabase, jobId: db.job.id })
-      expect(mocks.reconcile).toHaveBeenCalledWith(expect.objectContaining({ dryRun: true, keepDismissed: true }))
+      expect(mocks.reconcile).toHaveBeenCalledWith(expect.objectContaining({ dryRun: true, keepClaims: true }))
     })
 
     it('goes to review when it would settle, and the rest of the batch settles', async () => {

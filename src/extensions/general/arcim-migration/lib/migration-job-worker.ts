@@ -638,7 +638,7 @@ const NOT_ITS_PAYMENT: ReadonlySet<ReconcileReviewReason> = new Set<ReconcileRev
  * The settle phase's records. A planned payment whose invoice a person has
  * dismissed for a bank row of the verifikat goes to review. Asked here and not
  * when planned: the plan stays on the receipt, and the followup refuses every
- * invoice of the job that claims the same verifikat, in whichever batch. A
+ * invoice of the job that claims the same verifikat, in the same batch or another. A
  * failed read settles nothing of the batch.
  */
 async function settleRecords(supabase: SupabaseClient, job: ProviderMigrationJob, chunks: MigrationChunk[]): Promise<Record<string, unknown>[]> {
@@ -672,7 +672,7 @@ async function followupBatch(supabase: SupabaseClient, job: ProviderMigrationJob
     })
   } else if (job.phase === 'reconcile') {
     const result = await reconcileSupplierInvoiceVouchers({ supabase, companyId: job.company_id, userId: job.user_id,
-      dryRun: true, keepDismissed: true, invoiceIds: chunks.map(c => c.target_id!), maxInvoices: BATCH_SIZE })
+      dryRun: true, keepClaims: true, invoiceIds: chunks.map(c => c.target_id!), maxInvoices: BATCH_SIZE })
     records = chunks.map(c => {
       const found = result.review.find(item => item.supplier_invoice_id === c.target_id)
       const review = found && !NOT_ITS_PAYMENT.has(found.reason) ? found : undefined
