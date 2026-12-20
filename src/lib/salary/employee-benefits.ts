@@ -43,6 +43,7 @@ import {
 } from '@/lib/api/schemas'
 import { calculateBikeBenefit } from '@/lib/salary/benefits'
 import { invalidateRunCalculation, invalidateRunCalculationAgain } from '@/lib/salary/invalidate-calculation'
+import { clearsOpenRuns } from '@/lib/salary/open-run'
 
 export type EmployeeBenefitResult<T> =
   | { ok: true; data: T }
@@ -256,22 +257,24 @@ export async function createEmployeeBenefit(
 
   // Object literal, not a spread: tests/schema/no-phantom-columns can only
   // check payload keys it can read statically.
-  const { data, error } = await supabase
-    .from('employee_benefits')
-    .insert({
-      employee_id: preview.employee_id,
-      company_id: args.companyId,
-      user_id: args.userId,
-      benefit_type: preview.benefit_type,
-      description: preview.description,
-      monthly_value: preview.monthly_value,
-      valid_from: preview.valid_from,
-      valid_to: preview.valid_to,
-      metadata: preview.metadata,
-      is_active: preview.is_active,
-    })
-    .select('id, employee_id, benefit_type, description, monthly_value, valid_from, valid_to, metadata, is_active, created_at, updated_at')
-    .single()
+  const { data, error } = await clearsOpenRuns(
+    supabase
+      .from('employee_benefits')
+      .insert({
+        employee_id: preview.employee_id,
+        company_id: args.companyId,
+        user_id: args.userId,
+        benefit_type: preview.benefit_type,
+        description: preview.description,
+        monthly_value: preview.monthly_value,
+        valid_from: preview.valid_from,
+        valid_to: preview.valid_to,
+        metadata: preview.metadata,
+        is_active: preview.is_active,
+      })
+      .select('id, employee_id, benefit_type, description, monthly_value, valid_from, valid_to, metadata, is_active, created_at, updated_at')
+      .single(),
+  )
 
   if (error) {
     return { ok: false, ...mapWriteError(error) }
@@ -370,23 +373,25 @@ export async function updateEmployeeBenefit(
   const invalidated = await invalidateRunCalculation(supabase, args.companyId, { employeeId: args.employeeId })
   if (invalidated) return invalidated
 
-  const { data, error } = await supabase
-    .from('employee_benefits')
-    // Literal keys so the phantom-column scanner can verify every column;
-    // undefined values are dropped by supabase-js serialisation.
-    .update({
-      description: updates.description,
-      monthly_value: updates.monthly_value,
-      valid_from: updates.valid_from,
-      valid_to: updates.valid_to,
-      metadata: updates.metadata,
-      is_active: updates.is_active,
-    })
-    .eq('id', args.benefitId)
-    .eq('employee_id', args.employeeId)
-    .eq('company_id', args.companyId)
-    .select('id, employee_id, benefit_type, description, monthly_value, valid_from, valid_to, metadata, is_active, created_at, updated_at')
-    .maybeSingle()
+  const { data, error } = await clearsOpenRuns(
+    supabase
+      .from('employee_benefits')
+      // Literal keys so the phantom-column scanner can verify every column;
+      // undefined values are dropped by supabase-js serialisation.
+      .update({
+        description: updates.description,
+        monthly_value: updates.monthly_value,
+        valid_from: updates.valid_from,
+        valid_to: updates.valid_to,
+        metadata: updates.metadata,
+        is_active: updates.is_active,
+      })
+      .eq('id', args.benefitId)
+      .eq('employee_id', args.employeeId)
+      .eq('company_id', args.companyId)
+      .select('id, employee_id, benefit_type, description, monthly_value, valid_from, valid_to, metadata, is_active, created_at, updated_at')
+      .maybeSingle(),
+  )
 
   if (error) {
     // The row's existence was established above, so a 23514 here is the
@@ -442,13 +447,15 @@ export async function deleteEmployeeBenefit(
   // #2695). The next recalculation drops the draft derived line by its
   // back-link and never re-derives an inactive benefit.
   const keepAndDeactivate = async (): Promise<EmployeeBenefitResult<EmployeeBenefitDeleteOutcome>> => {
-    const { data: kept, error: keepError } = await supabase
-      .from('employee_benefits')
-      .update({ is_active: false })
-      .eq('id', args.benefitId)
-      .eq('employee_id', args.employeeId)
-      .eq('company_id', args.companyId)
-      .select('id')
+    const { data: kept, error: keepError } = await clearsOpenRuns(
+      supabase
+        .from('employee_benefits')
+        .update({ is_active: false })
+        .eq('id', args.benefitId)
+        .eq('employee_id', args.employeeId)
+        .eq('company_id', args.companyId)
+        .select('id'),
+    )
     if (keepError) {
       return { ok: false, ...mapWriteError(keepError) }
     }
@@ -479,13 +486,15 @@ export async function deleteEmployeeBenefit(
   // Hard delete with RETURNING so the caller can tell a hit from a no-op: a
   // filtered DELETE reports no error when the id is unknown or belongs to
   // another company, and both routes answer that with 404.
-  const { data, error } = await supabase
-    .from('employee_benefits')
-    .delete()
-    .eq('id', args.benefitId)
-    .eq('employee_id', args.employeeId)
-    .eq('company_id', args.companyId)
-    .select('id')
+  const { data, error } = await clearsOpenRuns(
+    supabase
+      .from('employee_benefits')
+      .delete()
+      .eq('id', args.benefitId)
+      .eq('employee_id', args.employeeId)
+      .eq('company_id', args.companyId)
+      .select('id'),
+  )
 
   // 23503: a recalculation derived a line between the count above and this
   // delete (#2801). The count could never close that gap; the foreign key

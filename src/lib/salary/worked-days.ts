@@ -31,7 +31,8 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { z } from 'zod'
 import { applyListPage } from '@/lib/api/v1/pagination'
-import { invalidateRunCalculation, invalidateRunCalculationAgain } from './invalidate-calculation'
+import { invalidateRegisterReaders, invalidateRunCalculationAgain } from './invalidate-calculation'
+import { clearsOpenRuns, runNoLongerOpen } from './open-run'
 import { CarriedToRunIdSchema, registerRowReadByRun } from './late-days'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { checkRegisterRangeDelete, planRegisterUpsert } from './register-locks'
@@ -341,15 +342,12 @@ export async function listCompanyWorkedDays(
 }
 
 /**
- * Replace one day: the dashboard's single-day form. Delete + insert on the
- * natural key rather than the native upsert: the form describes every field
- * of the day, so an omitted field means "not set" and the row is rewritten
- * from scratch (new id, new created_at). Returns the full stored row. A day
- * carried to a later run keeps its carry.
- *
- * Not atomic: if the insert is rejected (24h cap) the old row is already
- * gone. API callers use upsertWorkedDays, which is. A day without hours is
- * one scheduled day of the employee (defaultDayHours), the form's own default.
+ * Replace one day: the dashboard's single-day form. The form describes every
+ * field of the day, so an omitted field means "not set" and the upsert names
+ * them all. One statement: a refused write (the 24h cap, a run approved
+ * since) leaves the stored day as it was. Returns the full stored row. A day
+ * carried to a later run keeps its carry. A day without hours is one
+ * scheduled day of the employee (defaultDayHours), the form's own default.
  */
 export async function replaceWorkedDay(
   supabase: SupabaseClient,
@@ -359,6 +357,8 @@ export async function replaceWorkedDay(
     day: Omit<WorkedDayInput, 'hours'> & { hours?: number }
     /** The later run (a draft) that takes the day if a paid or declared run already read its date. */
     carriedToRunId?: string | null
+    /** Set by the function itself (open-run.ts runNoLongerOpen): a draft that reads the days moved on, and the lock is asked once more. */
+    askedAgain?: boolean
   },
 ): Promise<WorkedDaysResult<WorkedDayRow & Record<string, unknown>>> {
   const emp = await assertWorkedDaysEmployee(supabase, args.companyId, args.employeeId)
@@ -373,54 +373,45 @@ export async function replaceWorkedDay(
   if (!planned.ok) return planned
   const { plan } = planned
 
-  const invalidated =
-    (await invalidateRunCalculation(supabase, args.companyId, {
-      employeeId: args.employeeId,
-      workedDays: { from: args.day.work_date, to: args.day.work_date },
-    })) ??
-    (await invalidateRunCalculation(supabase, args.companyId, {
-      employeeId: args.employeeId,
-      salaryRunIds: plan.carriedReaderRunIds,
-    }))
-  if (invalidated) return invalidated
+  const cleared = await invalidateRegisterReaders(supabase, args.companyId, {
+    employeeId: args.employeeId,
+    workedDays: { from: args.day.work_date, to: args.day.work_date },
+    salaryRunIds: plan.carriedReaderRunIds,
+  })
+  if (!cleared.ok) return cleared
 
-  const { error: deleteError } = await supabase
-    .from('salary_worked_days')
-    .delete()
-    .eq('company_id', args.companyId)
-    .eq('employee_id', args.employeeId)
-    .eq('work_date', args.day.work_date)
+  const { data, error } = await clearsOpenRuns(
+    supabase
+      .from('salary_worked_days')
+      .upsert(
+        {
+          company_id: args.companyId,
+          employee_id: args.employeeId,
+          work_date: args.day.work_date,
+          hours: args.day.hours ?? defaultDayHours(emp.data.hours_per_week, emp.data.workdays_per_week),
+          notes: args.day.notes ?? null,
+          salary_run_employee_id: args.day.salary_run_employee_id ?? null,
+          start_time: args.day.start_time ?? null,
+          end_time: args.day.end_time ?? null,
+          carried_to_run_id: plan.carriedTo.get(args.day.work_date) ?? null,
+        },
+        { onConflict: 'employee_id,work_date' },
+      )
+      .select()
+      .single(),
+    { spared: cleared.spared, drafts: plan.draftReaderRunIds },
+  )
 
-  if (deleteError) {
-    return { ok: false, code: 'INTERNAL_ERROR', details: dbDetails(deleteError) }
+  if (error) {
+    if (runNoLongerOpen(error) && !args.askedAgain) return replaceWorkedDay(supabase, { ...args, askedAgain: true })
+    return { ok: false, ...mapWorkedDaysWriteError(error) }
   }
-
-  const { data, error } = await supabase
-    .from('salary_worked_days')
-    .insert({
-      company_id: args.companyId,
-      employee_id: args.employeeId,
-      work_date: args.day.work_date,
-      hours: args.day.hours ?? defaultDayHours(emp.data.hours_per_week, emp.data.workdays_per_week),
-      notes: args.day.notes ?? null,
-      salary_run_employee_id: args.day.salary_run_employee_id ?? null,
-      start_time: args.day.start_time ?? null,
-      end_time: args.day.end_time ?? null,
-      carried_to_run_id: plan.carriedTo.get(args.day.work_date) ?? null,
-    })
-    .select()
-    .single()
-
-  // The day is deleted whatever the insert answers.
   await invalidateRunCalculationAgain(
     supabase,
     args.companyId,
     { employeeId: args.employeeId, workedDays: { from: args.day.work_date, to: args.day.work_date } },
     { employeeId: args.employeeId, salaryRunIds: plan.carriedReaderRunIds },
   )
-  if (error) {
-    return { ok: false, ...mapWorkedDaysWriteError(error) }
-  }
   return { ok: true, data: data as unknown as WorkedDayRow & Record<string, unknown> }
 }
 
@@ -465,6 +456,8 @@ export async function upsertWorkedDays(
      * claim is no longer the report's, however late the write arrives.
      */
     reportClaim?: ReportClaim
+    /** Set by the function itself (open-run.ts runNoLongerOpen): a draft that reads the days moved on, and the lock is asked once more. */
+    askedAgain?: boolean
   },
 ): Promise<WorkedDaysResult<{ count: number; days: WorkedDayRow[] | WorkedDayPreview[] }>> {
   const emp = await assertWorkedDaysEmployee(supabase, args.companyId, args.employeeId)
@@ -546,30 +539,30 @@ export async function upsertWorkedDays(
   if (args.stillOnTime && !args.stillOnTime()) return tooLate
 
   const dates = args.days.map((day) => day.work_date).sort()
-  const invalidated =
-    (await invalidateRunCalculation(supabase, args.companyId, {
-      employeeId: args.employeeId,
-      workedDays: { from: dates[0], to: dates[dates.length - 1] },
-    })) ??
-    (await invalidateRunCalculation(supabase, args.companyId, {
-      employeeId: args.employeeId,
-      salaryRunIds: plan.carriedReaderRunIds,
-    }))
-  if (invalidated) return invalidated
+  const cleared = await invalidateRegisterReaders(supabase, args.companyId, {
+    employeeId: args.employeeId,
+    workedDays: { from: dates[0], to: dates[dates.length - 1] },
+    salaryRunIds: plan.carriedReaderRunIds,
+  })
+  if (!cleared.ok) return cleared
 
   if (args.stillOnTime && !args.stillOnTime()) return tooLate
-  const write = supabase
-    .from('salary_worked_days')
-    .upsert(
-      rows.map((row, i) =>
-        upsertRow(args.days[i], row, { omitted: args.keepOmitted === true, carry: !args.carriedToRunId }),
-      ),
-      { onConflict: 'employee_id,work_date' },
-    )
-    .select('id, work_date, hours, start_time, end_time, notes, salary_run_employee_id, carried_to_run_id, created_at, updated_at')
+  const write = clearsOpenRuns(
+    supabase
+      .from('salary_worked_days')
+      .upsert(
+        rows.map((row, i) =>
+          upsertRow(args.days[i], row, { omitted: args.keepOmitted === true, carry: !args.carriedToRunId }),
+        ),
+        { onConflict: 'employee_id,work_date' },
+      )
+      .select('id, work_date, hours, start_time, end_time, notes, salary_run_employee_id, carried_to_run_id, created_at, updated_at'),
+    { spared: cleared.spared, drafts: plan.draftReaderRunIds },
+  )
   const { data, error } = await namingReportClaim(write, WORKED_HOURS_CLAIM_HEADER, args.reportClaim)
 
   if (error) {
+    if (runNoLongerOpen(error) && !args.askedAgain) return upsertWorkedDays(supabase, { ...args, askedAgain: true })
     return { ok: false, ...mapWorkedDaysWriteError(error) }
   }
   await invalidateRunCalculationAgain(
@@ -592,6 +585,8 @@ export async function deleteWorkedDaysRange(
     to: string
     /** Validate only; do not delete. */
     dryRun?: boolean
+    /** Set by the function itself (open-run.ts runNoLongerOpen): a draft that reads the days moved on, and the lock is asked once more. */
+    askedAgain?: boolean
   },
 ): Promise<WorkedDaysResult<{ deleted_count: number }>> {
   const emp = await assertWorkedDaysEmployee(supabase, args.companyId, args.employeeId)
@@ -623,26 +618,26 @@ export async function deleteWorkedDaysRange(
     return { ok: true, data: { deleted_count: count ?? 0 } }
   }
 
-  const invalidated =
-    (await invalidateRunCalculation(supabase, args.companyId, {
-      employeeId: args.employeeId,
-      workedDays: { from: args.from, to: args.to },
-    })) ??
-    (await invalidateRunCalculation(supabase, args.companyId, {
-      employeeId: args.employeeId,
-      salaryRunIds: checked.carriedReaderRunIds,
-    }))
-  if (invalidated) return invalidated
+  const cleared = await invalidateRegisterReaders(supabase, args.companyId, {
+    employeeId: args.employeeId,
+    workedDays: { from: args.from, to: args.to },
+    salaryRunIds: checked.carriedReaderRunIds,
+  })
+  if (!cleared.ok) return cleared
 
-  const { count, error } = await supabase
-    .from('salary_worked_days')
-    .delete({ count: 'exact' })
-    .eq('company_id', args.companyId)
-    .eq('employee_id', args.employeeId)
-    .gte('work_date', args.from)
-    .lte('work_date', args.to)
+  const { count, error } = await clearsOpenRuns(
+    supabase
+      .from('salary_worked_days')
+      .delete({ count: 'exact' })
+      .eq('company_id', args.companyId)
+      .eq('employee_id', args.employeeId)
+      .gte('work_date', args.from)
+      .lte('work_date', args.to),
+    { spared: cleared.spared, drafts: checked.draftReaderRunIds },
+  )
 
   if (error) {
+    if (runNoLongerOpen(error) && !args.askedAgain) return deleteWorkedDaysRange(supabase, { ...args, askedAgain: true })
     return { ok: false, code: 'INTERNAL_ERROR', details: dbDetails(error) }
   }
   await invalidateRunCalculationAgain(

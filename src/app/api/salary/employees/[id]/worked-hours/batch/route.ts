@@ -4,9 +4,10 @@ import { validateBody } from '@/lib/api/validate'
 import { BatchUpsertWorkedDaysSchema } from '@/lib/api/schemas'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
-import { invalidateRunCalculation, invalidateRunCalculationAgain } from '@/lib/salary/invalidate-calculation'
+import { invalidateRegisterReaders, invalidateRunCalculationAgain } from '@/lib/salary/invalidate-calculation'
+import { clearsOpenRuns, runNoLongerOpen } from '@/lib/salary/open-run'
 import { runOfPayslip } from '@/lib/salary/late-days'
-import { planRegisterUpsert, registerRefusalMessageSv } from '@/lib/salary/register-locks'
+import { planRegisterUpsert, registerRefusalMessageSv, type RegisterLockFailure } from '@/lib/salary/register-locks'
 import { defaultDayHours } from '@/lib/salary/work-schedule'
 import { assertWorkedDaysEmployee, mapWorkedDaysWriteError } from '@/lib/salary/worked-days'
 
@@ -22,6 +23,26 @@ interface ExistingWorkedDay {
   salary_run_employee_id: string | null
   start_time: string | null
   end_time: string | null
+}
+
+/** The register lock's refusal as this route answers it. */
+function lockRefusal(failure: RegisterLockFailure, progress: { inserted?: number; conflicts?: BatchConflict[] } = {}) {
+  if (failure.code === 'INTERNAL_ERROR') {
+    return NextResponse.json({ error: getUserErrorMessage(failure.details), ...progress }, { status: 500 })
+  }
+  const entry = getErrorEntry(failure.code)
+  return NextResponse.json(
+    {
+      error:
+        registerRefusalMessageSv(failure.code, failure.details as unknown as Record<string, unknown>, 'dashboard') ??
+        entry?.message_sv ??
+        'Datumen är låsta av en lönekörning',
+      code: failure.code,
+      details: failure.details,
+      ...progress,
+    },
+    { status: entry?.httpStatus ?? 409 },
+  )
 }
 
 export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
@@ -48,29 +69,10 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
     // read are refused as one 409 before anything is prefetched or written.
     // A day on a date a paid or declared run read, registered from a
     // payslip's calendar, is a late day that payslip's run takes.
-    const planned = await planRegisterUpsert(supabase, companyId, {
-      kind: 'worked',
-      employeeId,
-      dates: uniqueDates,
-      carriedToRunId: await runOfPayslip(supabase, companyId, body.salary_run_employee_id),
-    })
-    if (!planned.ok) {
-      if (planned.code === 'INTERNAL_ERROR') {
-        return NextResponse.json({ error: getUserErrorMessage(planned.details) }, { status: 500 })
-      }
-      const entry = getErrorEntry(planned.code)
-      return NextResponse.json(
-        {
-          error:
-            registerRefusalMessageSv(planned.code, planned.details as unknown as Record<string, unknown>, 'dashboard') ??
-            entry?.message_sv ??
-            'Datumen är låsta av en lönekörning',
-          code: planned.code,
-          details: planned.details,
-        },
-        { status: entry?.httpStatus ?? 409 },
-      )
-    }
+    const carriedToRunId = await runOfPayslip(supabase, companyId, body.salary_run_employee_id)
+    const askLock = () => planRegisterUpsert(supabase, companyId, { kind: 'worked', employeeId, dates: uniqueDates, carriedToRunId })
+    const planned = await askLock()
+    if (!planned.ok) return lockRefusal(planned)
     const { plan } = planned
 
     // Read the rows the batch overwrites. The batch carries one shared value
@@ -94,17 +96,13 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
     )
 
     const sortedDates = [...uniqueDates].sort()
-    const invalidated =
-      (await invalidateRunCalculation(supabase, companyId, {
-        employeeId,
-        workedDays: { from: sortedDates[0], to: sortedDates[sortedDates.length - 1] },
-      })) ??
-      (await invalidateRunCalculation(supabase, companyId, {
-        employeeId,
-        salaryRunIds: plan.carriedReaderRunIds,
-      }))
-    if (invalidated) {
-      return NextResponse.json({ error: getUserErrorMessage(invalidated.details) }, { status: 500 })
+    const cleared = await invalidateRegisterReaders(supabase, companyId, {
+      employeeId,
+      workedDays: { from: sortedDates[0], to: sortedDates[sortedDates.length - 1] },
+      salaryRunIds: plan.carriedReaderRunIds,
+    })
+    if (!cleared.ok) {
+      return NextResponse.json({ error: getUserErrorMessage(cleared.details) }, { status: 500 })
     }
     const invalidateAgain = () =>
       invalidateRunCalculationAgain(
@@ -139,28 +137,31 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
         start_time: existing?.start_time ?? null,
         end_time: existing?.end_time ?? null,
       }
-      const { error } = await supabase
-        .from('salary_worked_days')
-        .upsert(
-          {
-            company_id: companyId,
-            employee_id: employeeId,
-            work_date: date,
-            // hours is the point of the batch: it always overwrites.
-            hours,
-            // Everything else: the body wins when it carries a value, otherwise
-            // the day keeps what it already had.
-            notes: body.notes ?? existing?.notes ?? null,
-            salary_run_employee_id:
-              body.salary_run_employee_id ?? existing?.salary_run_employee_id ?? null,
-            start_time: shiftWindow.start_time,
-            end_time: shiftWindow.end_time,
-            // The carry the register lock decided: kept for a registered
-            // day, the payslip's run for a late one, none otherwise.
-            carried_to_run_id: plan.carriedTo.get(date) ?? null,
-          },
-          { onConflict: 'employee_id,work_date' },
-        )
+      const { error } = await clearsOpenRuns(
+        supabase
+          .from('salary_worked_days')
+          .upsert(
+            {
+              company_id: companyId,
+              employee_id: employeeId,
+              work_date: date,
+              // hours is the point of the batch: it always overwrites.
+              hours,
+              // Everything else: the body wins when it carries a value, otherwise
+              // the day keeps what it already had.
+              notes: body.notes ?? existing?.notes ?? null,
+              salary_run_employee_id:
+                body.salary_run_employee_id ?? existing?.salary_run_employee_id ?? null,
+              start_time: shiftWindow.start_time,
+              end_time: shiftWindow.end_time,
+              // The carry the register lock decided: kept for a registered
+              // day, the payslip's run for a late one, none otherwise.
+              carried_to_run_id: plan.carriedTo.get(date) ?? null,
+            },
+            { onConflict: 'employee_id,work_date' },
+          ),
+        { spared: cleared.spared, drafts: plan.draftReaderRunIds },
+      )
       if (error) {
         // 24h cap trigger uses ERRCODE check_violation (23514) and a Swedish
         // message starting with "Total tid"; the shared classifier maps that
@@ -173,9 +174,15 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
           conflicts.push({ date, reason: getUserErrorMessage(error) })
           continue
         }
-        // Unexpected error: the dates written so far stay written (each is a
-        // complete day), the rest are untouched.
+        // The dates written so far stay written (each is a complete day), the
+        // rest are untouched.
         await invalidateAgain()
+        // A draft that reads the days moved on since the lock was asked: what
+        // the lock says now. Anything else is unexpected.
+        if (runNoLongerOpen(error)) {
+          const now = await askLock()
+          if (!now.ok) return lockRefusal(now, { inserted, conflicts })
+        }
         return NextResponse.json(
           { error: getUserErrorMessage(error), inserted, conflicts },
           { status: 500 },

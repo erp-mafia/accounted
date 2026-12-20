@@ -19,11 +19,13 @@ import {
   upsertAbsenceDay,
   upsertAbsenceRange,
 } from '@/lib/salary/absence'
+import { INPUT_HEADER } from '@/lib/salary/open-run'
 
 // The step every input write takes has its own suite (invalidate-calculation.test.ts).
 vi.mock('@/lib/salary/invalidate-calculation', async (original) => ({
   ...(await original<typeof import('@/lib/salary/invalidate-calculation')>()),
   invalidateRunCalculation: vi.fn(async () => null),
+  invalidateRegisterReaders: vi.fn(async () => ({ ok: true, spared: [] })),
   invalidateRunCalculationAgain: vi.fn(async () => undefined),
 }))
 
@@ -389,7 +391,7 @@ describe('upsertAbsenceRange', () => {
       const result = await write({ reportId: 'request-1', claimedAt: '2026-03-02T10:00:00.123456+00:00' })
 
       expect(result.ok).toBe(true)
-      expect(mock.findCall('salary_absence_days', 'setHeader')).toEqual([
+      expect(mock.findCalls('salary_absence_days', 'setHeader')).toContainEqual([
         ABSENCE_CLAIM_HEADER,
         'request-1 2026-03-02T10:00:00.123456+00:00',
       ])
@@ -402,7 +404,7 @@ describe('upsertAbsenceRange', () => {
 
       await write()
 
-      expect(mock.findCall('salary_absence_days', 'setHeader')).toBeUndefined()
+      expect(mock.findCalls('salary_absence_days', 'setHeader').map(([name]) => name)).toEqual([INPUT_HEADER])
     })
 
     it('maps the refusal of a write whose claim is gone to ABSENCE_CLAIM_LOST', async () => {
@@ -434,19 +436,19 @@ describe('upsertAbsenceRange', () => {
       })
 
     it('writes nothing, not even a run invalidation, once it answers false', async () => {
-      const { invalidateRunCalculation } = await import('@/lib/salary/invalidate-calculation')
+      const { invalidateRegisterReaders } = await import('@/lib/salary/invalidate-calculation')
       mock.enqueue({ data: { id: EMPLOYEE_ID } })
       enqueueNoLockingRuns()
 
       const result = await write(() => false)
 
       expect(result).toEqual({ ok: false, code: 'ABSENCE_WRITE_TOO_LATE' })
-      expect(invalidateRunCalculation).not.toHaveBeenCalled()
+      expect(invalidateRegisterReaders).not.toHaveBeenCalled()
       expect(mock.findCall('salary_absence_days', 'upsert')).toBeUndefined()
     })
 
     it('asks again after the run invalidation and stops the upsert when time ran out meanwhile', async () => {
-      const { invalidateRunCalculation } = await import('@/lib/salary/invalidate-calculation')
+      const { invalidateRegisterReaders } = await import('@/lib/salary/invalidate-calculation')
       mock.enqueue({ data: { id: EMPLOYEE_ID } })
       enqueueNoLockingRuns()
       const answers = [true, false]
@@ -454,7 +456,7 @@ describe('upsertAbsenceRange', () => {
       const result = await write(() => answers.shift() ?? false)
 
       expect(result).toEqual({ ok: false, code: 'ABSENCE_WRITE_TOO_LATE' })
-      expect(invalidateRunCalculation).toHaveBeenCalled()
+      expect(invalidateRegisterReaders).toHaveBeenCalled()
       expect(mock.findCall('salary_absence_days', 'upsert')).toBeUndefined()
     })
 

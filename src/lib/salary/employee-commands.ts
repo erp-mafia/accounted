@@ -47,6 +47,7 @@ import {
 import { recordSammaloneregelnKollektivavtal } from '@/lib/salary/sammaloneregeln-kollektivavtal-record'
 import { followEmployeeSalaryInDraftRuns } from '@/lib/salary/run-employees'
 import { changesCalculationInput, invalidateRunCalculation, invalidateRunCalculationAgain } from '@/lib/salary/invalidate-calculation'
+import { clearsOpenRuns } from '@/lib/salary/open-run'
 import { EMPLOYEE_NUMBER_UNIQUE_INDEX, findEmployeesByNumber } from '@/lib/salary/employee-number'
 
 export type EmployeeCommandResult<T> =
@@ -489,13 +490,14 @@ export async function updateEmployee(
     if (invalidated) return invalidated
   }
 
-  const { data, error } = await supabase
+  const write = supabase
     .from('employees')
     .update(writes)
     .eq('id', args.employeeId)
     .eq('company_id', args.companyId)
     .select(selectColumns(args.columns))
     .single()
+  const { data, error } = await (calculationInput ? clearsOpenRuns(write) : write)
 
   if (error) {
     if (error.code === '23505') {

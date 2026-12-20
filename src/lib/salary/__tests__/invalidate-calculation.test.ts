@@ -635,6 +635,156 @@ describe('a write that found the run before approval and lands after it', () => 
     expect(staleEmployees(db, RUN)).toEqual(['anna'])
   })
 
+  const payable = (db: Db) => {
+    for (const id of everyone) db.edit('employees', id, { clearing_number: '8327', bank_account_number: '123456789' })
+  }
+
+  /** The seed with a sick day and a worked day in the run's window, for the range deletes to remove. */
+  const withRegisteredDays = () => ({
+    ...seed(),
+    salary_absence_days: [{ id: 'sick-1', company_id: C, employee_id: 'anna', absence_date: '2026-09-08', absence_type: 'sick', hours: 8, carried_to_run_id: null }],
+    salary_worked_days: [{ id: 'worked-1', company_id: C, employee_id: 'anna', work_date: '2026-09-07', hours: 8, carried_to_run_id: null }],
+  })
+
+  // The widest gap of a door that writes its input to a table of its own:
+  // after the door's first clear a calculation reads every input as it was;
+  // the door writes its input; the calculation begins, saves and ends, and
+  // the draft is approved, all before the door's second clear. The input's
+  // own statement has to leave the rows it reaches without a calculation.
+  const readBeforeSavedAfter = async (name: string, write: Door[1], rows: Record<string, Row[]>) => {
+    let stage: 'clear' | 'write' | 'calculation reads' | 'after the write' | 'done' = 'clear'
+    let calculation: Promise<{ ok: boolean }> | null = null
+    let calculated: { ok: boolean } | null = null
+    let approval: { ok: boolean } | null = null
+    let atBegin = () => {}
+    let goOn = () => {}
+    const begins = new Promise<void>((resolve) => { atBegin = resolve })
+    const mayBegin = new Promise<void>((resolve) => { goOn = resolve })
+    const db: Db = createPayrollFakeDb(rows, {
+      beforeStatement: async ({ table, op }) => {
+        if (stage === 'calculation reads' && table === 'begin_salary_run_save') {
+          stage = 'after the write'
+          atBegin()
+          return mayBegin
+        }
+        if (stage === 'clear') {
+          if (table === 'salary_run_employees' && op === 'update') stage = 'write'
+          // A door that finds no run to clear goes straight to its write.
+          if (table !== 'salary_absence_days' || op === 'select') return
+          stage = 'write'
+        }
+        // Its first statement drops derived lines; the input goes in the next.
+        if (name === 'deletePayInputs' && table === 'salary_line_items') return
+        if (stage === 'write' && op !== 'select') {
+          stage = 'calculation reads'
+          calculation = calculateIn(db)() as Promise<{ ok: boolean }>
+          // Every input is read; the door's write goes first.
+          return begins
+        }
+        if (stage === 'after the write') {
+          stage = 'done'
+          goOn()
+          calculated = await calculation
+          approval = await approveFromDraft(db)
+        }
+      },
+    })
+    payable(db)
+
+    expect(await write(db)).toMatchObject({ ok: true })
+    expect(calculated).toEqual({ ok: false, code: 'SALARY_RUN_CALCULATE_INPUT_CHANGED' })
+    expect(approval).toMatchObject({ ok: false, code: 'SALARY_APPROVE_BLOCKED' })
+    expect(statusOf(db)).toBe('draft')
+    return db
+  }
+
+  it.each(DOORS)('%s: a calculation that read before the write cannot save after it, and no approval takes the old figures', async (name, write, expected) => {
+    const db = await readBeforeSavedAfter(name, write, withRegisteredDays())
+    expect(staleEmployees(db, RUN)).toEqual(expected)
+  })
+
+  // The calculation prices with the company's conventions as they are now; the
+  // run carries those of its last calculation, or none before its first.
+  it.each([
+    ['no recorded conventions', {}],
+    ['the conventions of an earlier calculation', { salary_calculation_policy: { long_leave: 'workdays' } }],
+  ])("next month's leave under the company's calendar convention, the run with %s: the same", async (_name, calculation_params) => {
+    const rows = withRegisteredDays()
+    const db = await readBeforeSavedAfter(
+      'upsertAbsenceDay',
+      (into) => upsertAbsenceDay(into.supabase, { companyId: C, employeeId: 'anna', day: { absence_date: '2026-10-01', absence_type: 'parental', hours: 8 } }),
+      {
+        ...rows,
+        company_settings: [{ company_id: C, salary_calculation_policy: { long_leave: 'calendar_after_five_workdays' } }],
+        salary_runs: rows.salary_runs.map((run) => (run.id === RUN ? { ...run, calculation_params } : run)),
+      },
+    )
+    expect(staleEmployees(db, RUN)).toEqual(['anna'])
+  })
+
+  // A register day belongs to the run that reads its date, and the lock
+  // check found that run a draft. Approved before the day lands, the run
+  // never sees it and no later run reads it: the day has to be refused, as
+  // the lock refuses it a moment later.
+  const REGISTER_DOORS = DOORS.filter(([name]) =>
+    ['upsertAbsenceDay', 'upsertAbsenceRange', 'deleteAbsenceRange', 'replaceWorkedDay', 'upsertWorkedDays', 'deleteWorkedDaysRange', 'upsertPayInputs', 'deletePayInputs'].includes(name),
+  )
+  const registers = (db: Db) =>
+    ['salary_absence_days', 'salary_worked_days', 'salary_pay_inputs'].map((table) => db.rows(table))
+
+  it.each(REGISTER_DOORS)('%s, the run approved before the first clear: the register is refused and left as it was', async (_name, write) => {
+    const before = registers(createPayrollFakeDb(withRegisteredDays()))
+    const { db, result, approval } = await approvedDuring(write, ({ op }) => op !== 'select', withRegisteredDays)
+
+    expect(approval).toMatchObject({ ok: true })
+    expect(result).toMatchObject({ ok: false, code: 'SALARY_REGISTER_DATES_LOCKED_BY_RUN', details: { salary_run_id: RUN, reason: 'run_not_settled' } })
+    expect(registers(db)).toEqual(before)
+  })
+
+  it.each(REGISTER_DOORS)('%s, the run calculated and approved between the clear and the write: refused and left as it was', async (_name, write) => {
+    const before = registers(createPayrollFakeDb(withRegisteredDays()))
+    let stage: 'clear' | 'write' | 'done' = 'clear'
+    let approval: { ok: boolean } | null = null
+    const db: Db = createPayrollFakeDb(withRegisteredDays(), {
+      beforeStatement: async ({ table, op }) => {
+        if (stage === 'clear' && table === 'salary_run_employees' && op === 'update') stage = 'write'
+        else if (stage === 'write' && op !== 'select') {
+          stage = 'done'
+          expect(await calculateIn(db)()).toMatchObject({ ok: true })
+          approval = await approveFromDraft(db)
+        }
+      },
+    })
+    payable(db)
+
+    const result = await write(db)
+
+    expect(approval).toMatchObject({ ok: true })
+    expect(result).toMatchObject({ ok: false, code: 'SALARY_REGISTER_DATES_LOCKED_BY_RUN', details: { salary_run_id: RUN, reason: 'run_not_settled' } })
+    expect(registers(db)).toEqual(before)
+  })
+
+  it('replaceWorkedDay: the run approved before any one of its statements, the stored day is still there', async () => {
+    for (let at = 1; at <= 4; at++) {
+      let writes = 0
+      let inside = false
+      const db: Db = createPayrollFakeDb(withRegisteredDays(), {
+        beforeStatement: async ({ op }) => {
+          if (inside || op === 'select' || ++writes !== at) return
+          inside = true
+          await calculateIn(db)()
+          await approveFromDraft(db)
+          inside = false
+        },
+      })
+      payable(db)
+
+      const result = await replaceWorkedDay(db.supabase, { companyId: C, employeeId: 'anna', day: { work_date: '2026-09-07', hours: 6 } })
+
+      expect(db.rows('salary_worked_days').map((row) => row.hours), `approved before write ${at}`).toEqual([result.ok ? 6 : 8])
+    }
+  })
+
   // One calculation's save begins; a bonus is added and a second calculation
   // of the run saves in full; the draft is approved; the first one writes on.
   it('a calculation whose save another calculation took over writes nothing more, and the approved run keeps the other one', async () => {
@@ -878,6 +1028,37 @@ describe('the inputs, read from the code', () => {
     }
     expect(writes).toBeGreaterThan(15)
     expect(unheld).toEqual([])
+  }, 30_000)
+
+  it('every write to an input table of its own names what it reaches', () => {
+    // Writes of something no calculation reads, or of a run nobody has calculated.
+    const NOT_AN_INPUT: Record<string, number> = {
+      'src/lib/salary/pay-types.ts': 1, // a new pay type: no input names it yet
+      'src/app/api/sandbox/seed/route.ts': 99, // a seed writes whole runs
+    }
+    const files = execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard', 'src'], { encoding: 'utf8' })
+      .split('\n')
+      .filter((file) => /\.tsx?$/.test(file) && !file.includes('__tests__'))
+    const tables = INPUT_TABLES.filter((table) => table !== 'salary_line_items')
+    const write = new RegExp(`from\\('(?:${tables.join('|')})'\\)(?:\\s|//[^\\n]*\\n)*\\.(?:insert|update|upsert|delete)\\(`, 'g')
+    const unnamed: string[] = []
+    let writes = 0
+    for (const file of files) {
+      const source = readFileSync(file, 'utf8')
+      let allowed = NOT_AN_INPUT[file] ?? 0
+      for (const match of source.matchAll(write)) {
+        writes += 1
+        const before = source.slice(Math.max(0, match.index - 120), match.index).replace(/\s+/g, '')
+        // Wrapped, or built first and wrapped where it is sent.
+        const built = /(?:const|let)(\w+)=(?:ctx\.)?supabase\.$/.exec(before)
+        if (/clearsOpenRuns\(supabase\.$/.test(before)) continue
+        if (built && source.includes(`clearsOpenRuns(${built[1]}`)) continue
+        if (allowed-- > 0) continue
+        unnamed.push(`${file}:${source.slice(0, match.index).split('\n').length}`)
+      }
+    }
+    expect(writes).toBeGreaterThan(20)
+    expect(unnamed).toEqual([])
   }, 30_000)
 
   it('every door clears again after its write', () => {

@@ -35,6 +35,7 @@ import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import { roundOre } from '@/lib/money'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { invalidateRunCalculation, invalidateRunCalculationAgain } from '@/lib/salary/invalidate-calculation'
+import { clearsOpenRuns } from '@/lib/salary/open-run'
 import { escapeLikePattern } from '@/lib/supabase/like-pattern'
 import { RUN_COMPUTED_TAX_ACCOUNT_MESSAGE, isRunComputedTaxAccount } from '@/lib/salary/line-account-override'
 import { employeeReportableProblem } from '@/lib/salary/pay-type-item-types'
@@ -322,13 +323,14 @@ export async function updateSalaryPayType(
     if (invalidated) return invalidated
   }
 
-  const { data, error } = await ctx.supabase
+  const write = ctx.supabase
     .from('salary_pay_types')
     .update(updates)
     .eq('id', payTypeId)
     .eq('company_id', ctx.companyId)
     .select(COLUMNS)
     .maybeSingle()
+  const { data, error } = await (changesFigures ? clearsOpenRuns(write) : write)
   if (error) {
     ctx.log.error('salary_pay_types update failed', error)
     return { ok: false, code: 'INTERNAL_ERROR', error }
