@@ -154,6 +154,22 @@ describe('createSupplierInvoice: självfaktura', () => {
     expect(result.warnings.map((w) => w.code)).not.toContain('SELF_BILL_DOCUMENT_ARCHIVE_FAILED')
   })
 
+  const ARRIVAL_TAKEN = { data: null, error: { code: '23505', message: 'duplicate key value violates unique constraint "idx_supplier_invoices_company_arrival_number"' } }
+
+  it('issues nothing more when the ankomstnummer is taken: it may be the same request, sent twice', async () => {
+    setUp()
+    db.setTable('supplier_invoices', [ARRIVAL_TAKEN, { data: CREATED }])
+    expect(await createSupplierInvoice(ctx(), body())).toMatchObject({ ok: false, code: 'SI_CREATE_FAILED' })
+    expect(db.payloads('supplier_invoices', 'insert')).toHaveLength(1)
+  })
+
+  it('draws the next ankomstnummer for a draft, which can be issued only once', async () => {
+    setUp()
+    db.setTable('supplier_invoices', [ARRIVAL_TAKEN, { data: CREATED }])
+    expect(await createSupplierInvoice(ctx(), body(), { selfBillingDraftId: 'draft-1' })).toMatchObject({ ok: true })
+    expect(db.payloads('supplier_invoices', 'insert')).toHaveLength(2)
+  })
+
   it('warns, and keeps the registration, when the document could not be archived', async () => {
     setUp()
     mockArchive.mockResolvedValue(null)

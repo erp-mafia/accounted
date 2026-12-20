@@ -4,5 +4,5 @@ export default {
   home: 'src/lib/supplier-invoices/arrival-number.ts: insertWithArrivalNumber',
   why: 'get_next_arrival_number reserves nothing. Four doors drew a number and inserted on their own, and each failed the caller when two invoices were registered at once.',
   sanctioned: ['lib/supplier-invoices/arrival-number.ts'],
-  match: [/rpc\(\s*['"]get_next_arrival_number['"]/],
+  match: [/['"]get_next_arrival_number['"]/],
 }

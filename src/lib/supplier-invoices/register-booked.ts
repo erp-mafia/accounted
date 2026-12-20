@@ -704,7 +704,7 @@ export async function registerBookedSupplierInvoice(
 > {
   let planned = await planBookedSupplierInvoiceRegistration(supabase, companyId, input)
   if (!planned.ok) return planned
-  const { plan } = planned
+  let { plan } = planned
 
   const insert = (arrivalNumber: number) => supabase
     .from('supplier_invoices')
@@ -744,10 +744,12 @@ export async function registerBookedSupplierInvoice(
 
   // An ankomstnummer of the old reskontra is kept as it is, never drawn anew.
   // The invoice that took a drawn one may be this same invoice, sent twice: no
-  // index holds one invoice per verifikat, so the rules are asked again.
+  // index holds one invoice per verifikat, so the rules are asked again, and
+  // what they answer now is what is registered.
   const inserted = plan.arrivalNumber === null
     ? await insertWithArrivalNumber(supabase, companyId, insert, async () => {
         planned = await planBookedSupplierInvoiceRegistration(supabase, companyId, input)
+        if (planned.ok) plan = planned.plan
         return planned.ok
       })
     : { drawn: true as const, arrivalNumber: plan.arrivalNumber, ...(await insert(plan.arrivalNumber)) }

@@ -1068,7 +1068,11 @@ export async function createSupplierInvoice(
       default_dimensions: defaultDimensions,
     })
     .select()
-    .single())
+    .single(),
+  // A self-billing invoice gets its number from the insert, so nothing but its
+  // draft tells the same request sent twice from two invoices: without one the
+  // refusal stands, and no second document is issued.
+  async () => !selfBilled || options.selfBillingDraftId !== undefined)
   if (!inserted.drawn) {
     log.error('arrival number generation failed', (inserted.error as Error | null) ?? new Error('null arrival_number'))
     return {
