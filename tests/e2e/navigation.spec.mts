@@ -193,14 +193,14 @@ test.describe('server-seeded voucher details', () => {
       await firstReadRequested
       await page.evaluate(() => window.dispatchEvent(new Event('online')))
       await page.locator(`a[href="/supplier-invoices/${invoice.id}"]`).filter({ hasText: 'E2E-RECOVERED' }).waitFor({ state: 'visible' })
-      await page.getByText('recovered-source-document.pdf', { exact: true }).waitFor({ state: 'visible' })
+      await page.getByRole('button', { name: 'recovered-source-document.pdf', exact: true }).waitFor({ state: 'visible' })
       const olderRead = page.waitForResponse(response => response.headers()['x-e2e-document-read'] === '1')
       releaseFirstRead()
       await olderRead
       // Allow the late fetch and React update to settle before checking that
       // an earlier empty read cannot erase the recovered source document.
       await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
-      await expect(page.getByText('recovered-source-document.pdf', { exact: true })).toBeVisible()
+      await expect(page.getByRole('button', { name: 'recovered-source-document.pdf', exact: true })).toBeVisible()
     })
     expect(retries).toBe(1)
   })
