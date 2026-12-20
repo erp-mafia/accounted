@@ -764,6 +764,60 @@ describe('a write that found the run before approval and lands after it', () => 
     expect(registers(db)).toEqual(before)
   })
 
+  it('a pay-input replace: a run that reads only the new rows does not stop the delete of the old ones', async () => {
+    const rows = seed()
+    const anna = rows.employees[0]
+    let done = false
+    const db: Db = createPayrollFakeDb({
+      ...rows,
+      salary_runs: [...rows.salary_runs, draftRun(C, 'run-oct', { period_year: 2026, period_month: 10, payment_date: '2026-10-25', calculation_params: {} })],
+      salary_run_employees: [...rows.salary_run_employees, rosterRow(C, 'run-oct', anna, {})],
+      salary_pay_inputs: [...rows.salary_pay_inputs, { ...rows.salary_pay_inputs[0], id: 'pi-oct', input_date: '2026-10-05' }],
+    }, {
+      beforeStatement: async ({ table, op }) => {
+        if (done || table !== 'salary_pay_inputs' || op !== 'delete') return
+        done = true
+        expect(await calculateIn(db)()).toMatchObject({ ok: true })
+        expect(await approveFromDraft(db)).toMatchObject({ ok: true })
+      },
+    })
+    payable(db)
+
+    const result = await upsertPayInputs(db.supabase, {
+      companyId: C,
+      request: {
+        source: 'planday',
+        rows: [{ employee_number: 'A-17', pay_type_code: 'OB1', date: '2026-09-10', quantity: 7 }],
+        replace: { from: '2026-09-01', to: '2026-10-31' },
+      },
+    })
+
+    expect(done).toBe(true)
+    expect(result).toMatchObject({ ok: true, data: { count: 1, deleted_count: 1 } })
+    expect(db.rows('salary_pay_inputs').map((row) => row.input_date)).toEqual(['2026-09-10'])
+  })
+
+  it('deletePayInputs: asked again part-way, it counts what it had already removed', async () => {
+    const rows = seed()
+    let deletes = 0
+    const db: Db = createPayrollFakeDb({
+      ...rows,
+      salary_pay_inputs: Array.from({ length: 201 }, (_, i) => ({ ...rows.salary_pay_inputs[0], id: `pi-${i}`, external_ref: String(i) })),
+    }, {
+      beforeStatement: async ({ table, op }) => {
+        if (table === 'salary_pay_inputs' && op === 'delete') {
+          // In review as the second statement lands, taken back to draft before the lock is asked again.
+          if (++deletes === 2) db.edit('salary_runs', RUN, { status: 'review' })
+        } else if (deletes === 2) db.edit('salary_runs', RUN, { status: 'draft' })
+      },
+    })
+
+    const result = await deletePayInputs(db.supabase, { companyId: C, source: 'planday', from: '2026-09-01', to: '2026-09-30' })
+
+    expect(result).toEqual({ ok: true, data: { deleted_count: 201 } })
+    expect(db.rows('salary_pay_inputs')).toEqual([])
+  })
+
   it('replaceWorkedDay: the run approved before any one of its statements, the stored day is still there', async () => {
     for (let at = 1; at <= 4; at++) {
       let writes = 0

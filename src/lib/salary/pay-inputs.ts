@@ -643,14 +643,16 @@ function sparedByBoth(soFar: string[] | null, spared: string[]): string[] {
  * NO ACTION key keeps an input a line still names), then the rows. A line
  * on a run past draft keeps its input: the database refuses (23503,
  * PAY_INPUT_IN_USE), which the checks before this (register-locks.ts,
- * inUseRefusal) rule out unless the run moved on in between.
+ * inUseRefusal) rule out unless the run moved on in between. A draft named
+ * in `reach` that is past draft stops it too: runMovedOn, with the rows
+ * earlier statements had removed.
  */
 async function deleteRows(
   supabase: SupabaseClient,
   companyId: string,
   ids: readonly string[],
   reach: InputReach,
-): Promise<{ ok: true; deleted: number } | { ok: false; code: string; details: Record<string, unknown>; runMovedOn?: boolean }> {
+): Promise<{ ok: true; deleted: number } | { ok: false; code: string; details: Record<string, unknown>; runMovedOn?: { deleted: number } }> {
   if (ids.length === 0) return { ok: true, deleted: 0 }
   let deleted = 0
   // A bounded IN list per statement.
@@ -672,7 +674,7 @@ async function deleteRows(
       reach,
     )
     if (error) {
-      if (runNoLongerOpen(error)) return { ...internal(error), runMovedOn: true }
+      if (runNoLongerOpen(error)) return { ...internal(error), runMovedOn: { deleted } }
       // A run that went past draft between the lock check and this delete.
       if ((error as { code?: string }).code === '23503') {
         return { ok: false, code: 'PAY_INPUT_IN_USE', details: { salary_pay_input_ids: chunk } }
@@ -799,6 +801,8 @@ export async function upsertPayInputs(
     for (const id of planned.plan.draftReaderRunIds) drafts.add(id)
     readerRunIds.set(employeeId, readers)
   }
+  // The delete answers to the runs that read what it removes, not to those of the new rows.
+  const staleDrafts = new Set<string>()
   const staleByEmployee = new Map<string, Array<{ id: string; input_date: string }>>()
   for (const row of staleRows) {
     const list = staleByEmployee.get(row.employee_id) ?? []
@@ -817,7 +821,7 @@ export async function upsertPayInputs(
     if (!checked.ok) return { ...checked, details: { ...checked.details, employee_id: employeeId } }
     const readers = readerRunIds.get(employeeId) ?? new Set<string>()
     for (const id of checked.carriedReaderRunIds) readers.add(id)
-    for (const id of checked.draftReaderRunIds) drafts.add(id)
+    for (const id of checked.draftReaderRunIds) staleDrafts.add(id)
     readerRunIds.set(employeeId, readers)
   }
   const staleInUse = await inUseRefusal(
@@ -877,7 +881,7 @@ export async function upsertPayInputs(
     if (!cleared.ok) return cleared
     spared = sparedByBoth(spared, cleared.spared)
   }
-  const reach: InputReach = { spared: spared ?? [], drafts: Array.from(drafts) }
+  const reach: InputReach = { spared: spared ?? [], drafts: Array.from(new Set([...drafts, ...staleDrafts])) }
 
   if (args.stillOnTime && !args.stillOnTime()) return tooLate
   const write = clearsOpenRuns(
@@ -919,7 +923,7 @@ export async function upsertPayInputs(
     supabase,
     companyId,
     staleRows.map((row) => row.id),
-    reach,
+    { ...reach, drafts: Array.from(staleDrafts) },
   )
   // The rows are written whatever the delete answered.
   for (const [employeeId, span] of spans) {
@@ -931,7 +935,11 @@ export async function upsertPayInputs(
     )
   }
   if (!removed.ok) {
-    if (removed.runMovedOn && !args.askedAgain) return upsertPayInputs(supabase, { ...args, askedAgain: true })
+    if (removed.runMovedOn && !args.askedAgain) {
+      const again = await upsertPayInputs(supabase, { ...args, askedAgain: true })
+      if (again.ok) again.data.deleted_count += removed.runMovedOn.deleted
+      return again
+    }
     return { ok: false, code: removed.code, details: removed.details }
   }
 
@@ -1018,7 +1026,11 @@ export async function deletePayInputs(
     )
   }
   if (!removed.ok) {
-    if (removed.runMovedOn && !args.askedAgain) return deletePayInputs(supabase, { ...args, askedAgain: true })
+    if (removed.runMovedOn && !args.askedAgain) {
+      const again = await deletePayInputs(supabase, { ...args, askedAgain: true })
+      if (again.ok) again.data.deleted_count += removed.runMovedOn.deleted
+      return again
+    }
     return { ok: false, code: removed.code, details: removed.details }
   }
   return { ok: true, data: { deleted_count: removed.deleted } }
