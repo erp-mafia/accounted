@@ -71,7 +71,7 @@ vi.mock('@/lib/supabase/server', async (importOriginal) => ({
 }))
 
 import { POST } from '../route'
-import { claimFreeEmails } from '@/lib/usage/free-email'
+import { claimFreeEmails, releaseFreeEmails } from '@/lib/usage/free-email'
 import { requireAuth } from '@/lib/auth/require-auth'
 import { getEmailService } from '@/lib/email/service'
 import { rotateLinkForEmployee } from '@/lib/salary/payslips/links'
@@ -86,7 +86,7 @@ function authed(supabase: unknown) {
   } as never)
 }
 
-function mockEmail(result: { success: boolean; messageId?: string; error?: string }) {
+function mockEmail(result: { success: boolean; messageId?: string; error?: string; outcomeUnknown?: boolean }) {
   const sendEmail = vi.fn().mockResolvedValue(result)
   vi.mocked(getEmailService).mockResolvedValue({
     sendEmail,
@@ -360,7 +360,7 @@ describe('POST /api/salary/runs/[id]/payslips/send', () => {
   it('records provider failures without failing the whole batch', async () => {
     const { supabase, enqueueMany } = createQueuedMockSupabase()
     authed(supabase)
-    mockEmail({ success: false, error: 'rate limited' })
+    mockEmail({ success: false, error: 'rate limited', outcomeUnknown: false })
 
     enqueueMany([
       { data: RUN },
@@ -387,6 +387,48 @@ describe('POST /api/salary/runs/[id]/payslips/send', () => {
     expect(body.data.errors).toHaveLength(1)
     expect(body.data.errors?.[0]).toContain('rate limited')
   })
+
+  it.each([
+    ['says so', () => Promise.resolve({ success: false, error: 'timeout', outcomeUnknown: true })],
+    ['cannot tell', () => Promise.resolve({ success: false, error: 'SMTP error' })],
+    ['throws', () => Promise.reject(new Error('socket hang up'))],
+  ])('no clear answer says the payslip may have arrived and asks to check first (the service %s)', async (_, answer) => {
+    const { supabase, enqueueMany, findCalls } = createQueuedMockSupabase()
+    authed(supabase)
+    mockEmail({ success: true }).mockImplementation(answer)
+
+    enqueueMany([
+      { data: RUN },
+      { data: { name: 'Bolaget AB', org_number: '5560000000' } },
+      {
+        data: [
+          {
+            employee_id: 'emp-1',
+            employee: { first_name: 'Anna', last_name: 'A', email: 'anna@example.test' },
+          },
+        ],
+      },
+      ...ISSUE_SECTIONS,
+    ])
+
+    const request = createMockRequest('/api/salary/runs/run-1/payslips/send', { method: 'POST' })
+    const response = await POST(request, createMockRouteParams({ id: 'run-1' }))
+    const { status, body } = await parseJsonResponse<{
+      data: { sent: number; unconfirmed?: number; errors: string[] }
+    }>(response)
+
+    expect(status).toBe(200)
+    expect(body.data).toMatchObject({ sent: 0, unconfirmed: 1 })
+    expect(body.data.errors).toEqual([expect.stringContaining('Anna A: ')])
+    expect(body.data.errors[0]).toContain('kan ha kommit fram')
+    expect(body.data.errors[0]).toContain('Fråga den anställde innan du skickar igen')
+    // Never recorded as sent, and the record says that it may have arrived.
+    expect(findCalls('salary_payslip_deliveries', 'insert')).toEqual([
+      [expect.objectContaining({ status: 'failed', error_message: expect.stringContaining('kan ha kommit fram') })],
+    ])
+    expect(releaseFreeEmails).not.toHaveBeenCalled()
+  })
+
   describe('payslip sections fixed at first send', () => {
     const EMPLOYEES = {
       data: [

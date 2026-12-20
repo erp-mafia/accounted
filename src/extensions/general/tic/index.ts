@@ -1350,7 +1350,15 @@ export const ticExtension: Extension = {
             host,
           })
 
-          if (!sent.ok) {
+          // No clear answer from the email service: the mail may have arrived,
+          // and rolling back would kill the link in it. The account stays, a
+          // BankID login sends a new mail, and a new signup starts over.
+          const mailUnconfirmed = !sent.ok && sent.outcomeUnknown === true
+          if (mailUnconfirmed) {
+            log.error('bankid signup confirmation mail: no clear answer, account kept', { message: sent.message })
+          }
+
+          if (!sent.ok && !mailUnconfirmed) {
             log.error('bankid signup confirmation mail failed', { step: sent.step, message: sent.message })
             await rollbackSignup(`confirmation mail (${sent.step})`)
             // The session was already consumed above, so this flow cannot be
@@ -1377,6 +1385,7 @@ export const ticExtension: Extension = {
             data: {
               status: 'confirmation_sent',
               email: trimmedEmail!,
+              ...(mailUnconfirmed ? { mail_unconfirmed: true } : {}),
             },
           }))
         } catch (error) {

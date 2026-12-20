@@ -99,6 +99,8 @@ export function RegisterClient({ authSettings }: { authSettings: GoTrueAuthSetti
   const [isLoading, setIsLoading] = useState(false)
   const [isCancelling, setIsCancelling] = useState(false)
   const [isRegistered, setIsRegistered] = useState(false)
+  // The mail service gave no clear answer: the confirmation mail may have arrived.
+  const [mailUnconfirmed, setMailUnconfirmed] = useState(false)
   const [duplicateEmail, setDuplicateEmail] = useState<string | null>(null)
   // Invite-only brand domain (signup gate said no): the form is replaced by
   // an interstitial pointing at the canonical Accounted signup.
@@ -288,6 +290,7 @@ export function RegisterClient({ authSettings }: { authSettings: GoTrueAuthSetti
       // the mailed link. Same inbox screen as the e-mail signup path.
       if (json.data?.status === 'confirmation_sent') {
         setEmail(json.data.email ?? emailValue)
+        setMailUnconfirmed(json.data.mail_unconfirmed === true)
         setIsRegistered(true)
         return
       }
@@ -588,7 +591,7 @@ export function RegisterClient({ authSettings }: { authSettings: GoTrueAuthSetti
       <StandalonePage>
         <StandaloneHeading
           title={t('confirm_email_title')}
-          sub={t.rich('confirm_email_body', {
+          sub={t.rich(mailUnconfirmed ? 'confirm_email_body_unclear' : 'confirm_email_body', {
             email,
             strong: (chunks) => <span className="font-medium text-foreground">{chunks}</span>,
           })}

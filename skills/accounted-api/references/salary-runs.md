@@ -1931,6 +1931,7 @@ Sends each employee on the run (or only those in employee_ids) an email with a s
 - Employees without an email address are skipped and counted in `skipped`, not an error: fix the address with PATCH /employees/{id} and send again.
 - Refused with 403 from the sandbox company (SALARY_PAYSLIPS_SEND_SANDBOX). Without a subscription a company sends 25 emails a month, invoices and payslips together: a run with more employees with an address than are left is refused whole, dry run too (409 EMAIL_FREE_LIMIT_REACHED, details.left).
 - channel kivra or billo is refused before anything is sent while sending through that mailbox is not active for the company (409 DIGITAL_MAILBOX_SENDING_NOT_ACTIVE with details.state: off, switched on by a person under Settings, Connections; pending, waiting for the provider to approve; rejected, declined by the provider), while Kivra lacks the employer address, email and phone in the company settings (400 DIGITAL_MAILBOX_EMPLOYER_CONTACT_MISSING), and, for Kivra, which is priced per payslip, past what the month includes until the charge for more is open (409 USAGE_LIMIT_REACHED, or USAGE_SUBSCRIPTION_REQUIRED without a subscription): an owner or administrator of a paying company opens it under Settings, Subscription, Usage, at the price stated there, any other member asks there and support opens it, and an agent never opens it. The dry run applies the same refusals.
+- A delivery counted in `unconfirmed` may have arrived although its status is failed: the mail provider gave no clear answer. Ask the employee before you send it again.
 - Not idempotent towards the recipients: a replay with a new Idempotency-Key emails everyone again.
 - The first send (or the first employee-copy PDF, whichever comes first) fixes which payslip sections the employee copy of this run prints, from salary_payslip_show_employer_cost / salary_payslip_show_breakdown at that moment. Changing those settings afterwards never changes a payslip of this run that employees already have; re-sending keeps the fixed sections.
 
@@ -1961,6 +1962,7 @@ Response `200`:
     sent: number,
     skipped: number,
     failed: number,
+    unconfirmed?: number,
     total: number,
     deliveries: { employee_id: string, employee_name: string, status: "sent" | "failed" | "skipped", channel: "email" | "kivra" | "billo", error: string | null }[]
   },

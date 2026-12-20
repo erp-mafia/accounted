@@ -5,6 +5,8 @@ import type { SalaryRun } from '@/types'
 export interface PayslipDeliveriesSummary {
   sent: number
   failed: number
+  /** Of failed, the emails that may have arrived: the mail provider gave no clear answer. */
+  unconfirmed?: number
   skipped: number
   last_sent_at: string | null
 }

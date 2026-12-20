@@ -11,6 +11,7 @@ import { recordAppApproval } from '@/lib/pending-operations/record-app-approval'
 import { sharedAcknowledgmentGroup } from '@/lib/pending-operations/shared-acknowledgment'
 import { createAttestDecisionBatch } from '@/lib/supplier-invoices/attest-decision-notify'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
+import { unconfirmedPayslipsOf } from '@/lib/salary/payslips/delivery-status'
 import { createStartBudget } from '@/lib/pending-operations/bulk-commit-budget'
 import { countBulkResults, type BulkCommitItemResult } from '@/lib/pending-operations/bulk-commit-run'
 import type { PendingOperation } from '@/types'
@@ -142,7 +143,9 @@ export const POST = withRouteContext(
           ...(sharedGroup ? { sharedAcknowledgment: sharedGroup } : {}),
         })
         if (result.status === 'committed') {
-          results.push({ id, status: 'committed' })
+          // Approved, and yet something to check: the page says so once, for the run.
+          const unconfirmedPayslips = unconfirmedPayslipsOf(op.operation_type, result.data)
+          results.push({ id, status: 'committed', ...(unconfirmedPayslips > 0 ? { unconfirmed_payslips: unconfirmedPayslips } : {}) })
         } else {
           // The executor's error strings mix Swedish user messages with raw
           // Supabase/Zod English: map to Swedish before they land in the

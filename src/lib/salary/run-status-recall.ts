@@ -48,7 +48,7 @@ import { formatAgiPeriodCompact, formatAgiPeriodDashed } from '@/lib/deadlines/a
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import { eventBus } from '@/lib/events'
 import { isSalaryInBankPaymentError } from '@/lib/salary/payment/in-bank-payment'
-import { PAYSLIP_SENT_STATUSES } from '@/lib/salary/payslips/delivery-status'
+import { PAYSLIP_SEND_UNCONFIRMED, PAYSLIP_SENT_STATUSES } from '@/lib/salary/payslips/delivery-status'
 
 /**
  * AGI declaration states that mean Skatteverket has, is about to have, or may
@@ -479,6 +479,23 @@ export async function unapproveSalaryRun(
       log.error('salary run unapprove: payslip delivery read failed', dbError(payslipsSentError, 'Payslip deliveries'))
       return { ok: false, code: 'SALARY_RUN_UNAPPROVE_FAILED' }
     }
+    // None known to be sent: one may still have arrived, its email having got
+    // no clear answer (isUnconfirmedPayslipDelivery).
+    let mayHaveArrived = false
+    if (!payslipsSent) {
+      const { count: unconfirmed, error: unconfirmedError } = await supabase
+        .from('salary_payslip_deliveries')
+        .select('id', { count: 'exact', head: true })
+        .eq('company_id', companyId)
+        .eq('salary_run_id', salaryRunId)
+        .eq('status', 'failed')
+        .eq('error_message', PAYSLIP_SEND_UNCONFIRMED)
+      if (unconfirmedError) {
+        log.error('salary run unapprove: unconfirmed payslip read failed', dbError(unconfirmedError, 'Payslip deliveries'))
+        return { ok: false, code: 'SALARY_RUN_UNAPPROVE_FAILED' }
+      }
+      mayHaveArrived = (unconfirmed ?? 0) > 0
+    }
     return {
       ok: true,
       dryRun: true,
@@ -496,6 +513,9 @@ export async function unapproveSalaryRun(
             : []),
           ...((payslipsSent ?? 0) > 0
             ? ['Payslips were already emailed; employees keep the links until payslips are sent again.']
+            : []),
+          ...(mayHaveArrived
+            ? ['A payslip email got no clear answer from the mail provider: the employee may already have the link.']
             : []),
         ],
       },

@@ -456,6 +456,27 @@ describe('POST /bankid/complete', () => {
       expect(recordSignupAcceptances).not.toHaveBeenCalled()
     })
 
+    it('keeps the account when the mail may have gone out: its link must still work', async () => {
+      vi.mocked(collectBankIdResult).mockResolvedValue(makeSession())
+      const { admin } = mockServiceClient([
+        { data: null }, // pnr lookup → not linked
+        { error: null }, // identity insert OK
+      ])
+      vi.mocked(sendBankIdSignupConfirmation).mockResolvedValueOnce({ ok: false, step: 'send', message: 'timeout', outcomeUnknown: true })
+
+      const req = createMockRequest('/api/extensions/ext/tic/bankid/complete', {
+        method: 'POST',
+        headers: await flowCookie('signup'),
+        body: { email: 'fresh@example.com' },
+      })
+      const { status, body } = await parseJsonResponse<{ data?: Record<string, unknown> }>(await findCompleteHandler()(req))
+
+      expect(status).toBe(200)
+      expect(body.data).toEqual({ status: 'confirmation_sent', email: 'fresh@example.com', mail_unconfirmed: true })
+      expect(admin.deleteUser).not.toHaveBeenCalled()
+      expect(recordSignupAcceptances).toHaveBeenCalled()
+    })
+
     it('deletes the created user when the app_metadata update fails', async () => {
       vi.mocked(collectBankIdResult).mockResolvedValue(makeSession())
       const { admin } = mockServiceClient([

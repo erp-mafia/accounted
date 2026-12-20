@@ -8,7 +8,7 @@ import { foreignKeyRefusal } from '@/lib/errors/foreign-key-refusal'
 import { dbError } from '@/lib/errors/db-error'
 import { updateDraftSalaryRun, type SalaryRunHeaderPatch } from '@/lib/salary/update-run'
 import { deleteDraftSalaryRun } from '@/lib/salary/delete-run'
-import { isPayslipSentStatus } from '@/lib/salary/payslips/delivery-status'
+import { isPayslipSentStatus, isUnconfirmedPayslipDelivery } from '@/lib/salary/payslips/delivery-status'
 
 export const GET = withRouteContext<{ params: Promise<{ id: string }> }>(
   'salary.runs.get',
@@ -112,7 +112,7 @@ export const GET = withRouteContext<{ params: Promise<{ id: string }> }>(
         // Latest payslip delivery per employee → counts for the Lönebesked step.
         supabase
           .from('salary_payslip_deliveries')
-          .select('employee_id, status, sent_at')
+          .select('employee_id, status, sent_at, error_message')
           .eq('salary_run_id', id)
           .eq('company_id', companyId)
           .order('sent_at', { ascending: false }),
@@ -130,22 +130,27 @@ export const GET = withRouteContext<{ params: Promise<{ id: string }> }>(
     // unread list would show none sent and invite sending them again.
     if (deliveriesResult.error) return errorResponse(dbError(deliveriesResult.error, 'salary_payslip_deliveries read failed'), log)
     const deliveries = deliveriesResult.data
-    const latestByEmployee = new Map<string, string>()
+    const latestByEmployee = new Map<string, NonNullable<typeof deliveries>[number]>()
     for (const d of deliveries || []) {
       if (!latestByEmployee.has(d.employee_id)) {
-        latestByEmployee.set(d.employee_id, d.status)
+        latestByEmployee.set(d.employee_id, d)
       }
     }
     const deliveriesSummary = {
       sent: 0,
       failed: 0,
+      // Of failed, the emails that may have arrived all the same.
+      unconfirmed: 0,
       skipped: 0,
       last_sent_at: deliveries?.[0]?.sent_at ?? null,
     }
-    for (const status of latestByEmployee.values()) {
-      if (isPayslipSentStatus(status)) deliveriesSummary.sent++
-      else if (status === 'skipped') deliveriesSummary.skipped++
-      else deliveriesSummary.failed++
+    for (const latest of latestByEmployee.values()) {
+      if (isPayslipSentStatus(latest.status)) deliveriesSummary.sent++
+      else if (latest.status === 'skipped') deliveriesSummary.skipped++
+      else {
+        deliveriesSummary.failed++
+        if (isUnconfirmedPayslipDelivery(latest)) deliveriesSummary.unconfirmed++
+      }
     }
 
     return NextResponse.json({

@@ -252,6 +252,25 @@ describe('POST /api/pending-operations/bulk-commit', () => {
     expect(mockRecordAppApproval).not.toHaveBeenCalled()
   })
 
+  it('says on the result when approved payslips may have arrived without a clear answer', async () => {
+    enqueue({ data: [makeOp({ operation_type: 'send_payslips' }), makeOp({ id: VALID_ID_2, operation_type: 'send_payslips' })] })
+    mockCommit
+      .mockResolvedValueOnce({ status: 'committed', data: { sent: 1, failed: 2, unconfirmed: 2 } })
+      .mockResolvedValueOnce({ status: 'committed', data: { sent: 3, failed: 0 } })
+
+    const request = createMockRequest('/api/pending-operations/bulk-commit', {
+      method: 'POST',
+      body: { ids: [VALID_ID_1, VALID_ID_2] },
+    })
+    const { status, body } = await parseJsonResponse<{ data: { results: unknown[] } }>(await POST(request, emptyParams))
+
+    expect(status).toBe(200)
+    expect(body.data.results).toEqual([
+      { id: VALID_ID_1, status: 'committed', unconfirmed_payslips: 2 },
+      { id: VALID_ID_2, status: 'committed' },
+    ])
+  })
+
   it('hands every commit one batch for the staged attests\' answers and flushes it once, after the loop', async () => {
     enqueue({
       data: [VALID_ID_1, VALID_ID_2, VALID_ID_3].map((id, i) =>
