@@ -10,13 +10,13 @@ import type { ReminderChannel } from './channel'
 import { createEmailReminderChannel } from './channels/email'
 import {
   REMINDER_BATCH_ITEM_KIND,
-  reminderBatchParamsSchema,
   remainingReminderItems,
   type ReminderBatchCommitResult,
   type ReminderBatchItem,
   type ReminderBatchParams,
   type ReminderBatchSkipReason,
 } from './batch'
+import { reminderBatchParamsSchema } from './batch-schema'
 import { dispatchReminder, type DispatchReminderOutcome } from './dispatch'
 
 /**

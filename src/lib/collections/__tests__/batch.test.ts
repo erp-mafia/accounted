@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { batchConfirmationMatches, batchParamsSchema, batchSkipReason, collectionWorkCounts, remainingBatchItems, type BatchItem } from '../batch'
+import { batchConfirmationMatches, batchSkipReason, collectionWorkCounts, remainingBatchItems, type BatchItem } from '../batch'
+import { batchParamsSchema } from '../batch-schema'
 
 const A = '11111111-1111-4111-8111-1111111111aa'
 const B = '11111111-1111-4111-8111-1111111111bb'

@@ -3,13 +3,13 @@
     "First-load JavaScript per page, brotli kB, checked by `node scripts/perf/page-js.mjs --check` in the build job of every merge request pipeline.",
     "The pages are the ten most visited ones (scripts/perf/README.md, 'Page budgets'), with /login as the floor every signed-in page sits on.",
     "The numbers are those of the CI build, which compiles core with no extensions; a production build ships more and is measured the same way with --next-dir.",
-    "jsBrotliKb is the budget: measuredKb plus 3 %, rounded up to 5 kB. Room for ordinary growth, not for a new library. measuredKb is the size the budget was last set from (2026-12-07, once the error registry's sentences left the first load), kept so the next change to a budget shows what it started from.",
+    "jsBrotliKb is the budget: measuredKb plus 3 %, rounded up to 5 kB. Room for ordinary growth, not for a new library. measuredKb is the size the budget was last set from (2026-12-07, once the error registry's sentences left the first load; /, /pending and /invoices 2026-12-20, once Zod left theirs), kept so the next change to a budget shows what it started from.",
     "A change that makes a page legitimately heavier raises its budget in the same merge request, with the before and after numbers in the description."
   ],
   "pages": {
     "/": {
-      "jsBrotliKb": 555,
-      "measuredKb": 536
+      "jsBrotliKb": 545,
+      "measuredKb": 527
     },
     "/transactions": {
       "jsBrotliKb": 650,
@@ -20,8 +20,8 @@
       "measuredKb": 554
     },
     "/pending": {
-      "jsBrotliKb": 610,
-      "measuredKb": 591
+      "jsBrotliKb": 590,
+      "measuredKb": 568
     },
     "/inkorg": {
       "jsBrotliKb": 765,
@@ -36,8 +36,8 @@
       "measuredKb": 505
     },
     "/invoices": {
-      "jsBrotliKb": 545,
-      "measuredKb": 527
+      "jsBrotliKb": 535,
+      "measuredKb": 517
     },
     "/invoices/[id]": {
       "jsBrotliKb": 685,
