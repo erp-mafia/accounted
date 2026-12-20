@@ -28,7 +28,7 @@ import {
 // call runs as a result of loading this module, populating the shared
 // ENDPOINTS map that listEndpoints() reads from.
 import '@/lib/api/v1/load-routes'
-import { RESOURCES, type ResourceGroup } from './reference-resources'
+import { LISTED_RESOURCES, RESOURCES, type ResourceGroup } from './reference-resources'
 
 /** Discover the resource a given endpoint path belongs to. Returns null if it doesn't fit any. */
 function classifyEndpoint(path: string): ResourceGroup | null {
@@ -283,7 +283,7 @@ export function buildReferenceOverviewMd(): string {
   lines.push('')
   lines.push('## Resources')
   lines.push('')
-  for (const r of RESOURCES) {
+  for (const r of LISTED_RESOURCES) {
     lines.push(`### [${r.label}](/docs/api/reference/${r.slug})`)
     lines.push('')
     lines.push(r.description)
