@@ -3476,13 +3476,17 @@ export default function TransactionsPage() {
   const nextDay = useMemo(
     () =>
       bookPerDay
-        ? nextBookingDay(
-            inboxItems.flatMap((item) => (item.source === 'bank' && !exitingIds.has(item.data.id) ? [item.data] : [])),
-            // One set, one kind: a day's fees and payouts are never one samlingsverifikat.
-            (row) => rowProposal(templateSuggestions[row.id])?.template_id ?? null,
-          )
+        ? (() => {
+            const rows = inboxItems.flatMap((item) => (item.source === 'bank' && !exitingIds.has(item.data.id) ? [item.data] : []))
+            // One set, one kind: a day's fees and payouts are never one samlingsverifikat. The kind is
+            // the row's proposal as the chip and Bokför read it (rowProposalFor, the one resolver).
+            const kinds = new Map(rows.map((row) => [row.id, rowProposalFor(row)?.template_id ?? null]))
+            return nextBookingDay(rows, (row) => kinds.get(row.id) ?? null)
+          })()
         : null,
-    [bookPerDay, exitingIds, inboxItems, templateSuggestions],
+    // rowProposalFor follows the review's choices and the suggestions, which it reads.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [bookPerDay, exitingIds, inboxItems, reviewChoices, templateSuggestions],
   )
 
   async function handleBulkBookSuccess() {
