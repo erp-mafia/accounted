@@ -10,7 +10,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { InfoTooltip } from '@/components/ui/info-tooltip'
 import MunicipalityCombobox from './MunicipalityCombobox'
 import { needsTaxTable } from '@/lib/salary/tax-table-rule'
-import { TAX_COLUMN_OPTIONS, deriveTaxColumn } from '@/lib/salary/tax-column'
+import { deriveTaxColumn, taxColumnAgeLimit, taxColumnOptions } from '@/lib/salary/tax-column'
 import { stockholmYearMonth } from '@/lib/dates/iso'
 
 export interface EmployeeTaxValue {
@@ -357,7 +357,7 @@ export default function EmployeeTaxCard({
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    {TAX_COLUMN_OPTIONS.map((opt) => (
+                    {taxColumnOptions(incomeYear).map((opt) => (
                       <SelectItem key={opt.value} value={String(opt.value)}>
                         {opt.value}. {opt.label}
                       </SelectItem>
@@ -366,11 +366,11 @@ export default function EmployeeTaxCard({
                 </Select>
                 {!columnTouched && derivedColumn != null ? (
                   <p className="text-xs text-muted-foreground">
-                    {t('tax_column_suggested_under_66')}
+                    {t('tax_column_suggested', { age: taxColumnAgeLimit(incomeYear) })}
                   </p>
                 ) : isSenior && !columnTouched ? (
                   <p className="text-xs text-attn">
-                    {t('tax_column_senior_warning')}
+                    {t('tax_column_senior_warning', { age: taxColumnAgeLimit(incomeYear) })}
                   </p>
                 ) : null}
               </div>

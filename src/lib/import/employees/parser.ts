@@ -258,7 +258,7 @@ export async function parseEmployeesFile(
     if (salary_type === 'hourly' && hourly !== null) stated.push('hourly_rate')
 
     // Tax: the table from the file, or from the kommun when the route has
-    // the map. The column from the file, else derived from age (1 under 66).
+    // the map. The column from the file, else derived from age (deriveTaxColumn).
     const tableRaw = cell(columns.tax_table_col)
     const municipality = cell(columns.municipality_col) ?? undefined
     let tax_table_number: number | undefined
