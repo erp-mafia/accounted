@@ -711,7 +711,7 @@ export async function runOpenPaymentsSync(supabase: SupabaseClient, input: RunOp
     if ((sieOverlap || mailedLedgers.length > 0) && imported > 0 && !rawInsertOnly) {
       await sweepAfterOverlappingSync(supabase, {
         companyId, userId, connectionId, ledgerAccounts: sieOverlap ? ledgerAccounts : mailedLedgers,
-        fromDate: window.fromDate, toDate: window.toDate, returnedMin, log,
+        fromDate: window.fromDate, toDate: window.toDate, returnedMin, sieImportId: sieImport?.id ?? null, log,
       })
     }
     if (deadlineReached) {

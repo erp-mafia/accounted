@@ -124,7 +124,7 @@ describe('the books keep the busy account on 1930', () => {
   it('lists only the moves made first on a dry run, and makes none', async () => {
     const { supabase } = connectedBank({ busy: '1931', small: '1930' }, [rows('busy', '1930', 46), rows('small', '1940', 6)])
 
-    expect(await move(supabase, { dryRun: true })).toEqual([{ cashAccountId: 'small', from: '1930', to: '1940' }])
+    expect(await move(supabase, { dryRun: true })).toEqual({ moves: [{ cashAccountId: 'small', from: '1930', to: '1940' }], stopped: false })
     expect(changeLedgers).not.toHaveBeenCalled()
   })
 

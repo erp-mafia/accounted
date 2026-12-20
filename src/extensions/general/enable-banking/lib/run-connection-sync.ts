@@ -219,6 +219,7 @@ export async function runConnectionSync(input: ConnectionSyncInput): Promise<Con
       fromDate,
       toDate,
       returnedMin,
+      sieImportId: sieImport?.id ?? null,
       log,
     })
   }

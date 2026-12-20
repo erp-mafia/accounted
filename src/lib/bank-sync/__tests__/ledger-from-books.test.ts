@@ -127,7 +127,7 @@ describe('moveBankAccountsToBooksLedgers', () => {
       { cash_account_id: 'ca-busy', from_ledger: '1931', to_ledger: '1930' },
     ]))
 
-    const moves = await moveBankAccountsToBooksLedgers(supabase as never, { companyId: COMPANY, userId: USER, connectionId: CONNECTION })
+    const { moves } = await moveBankAccountsToBooksLedgers(supabase as never, { companyId: COMPANY, userId: USER, connectionId: CONNECTION })
 
     expect(loadSuggestions).toHaveBeenCalledWith(supabase, COMPANY, { connectionId: CONNECTION })
     expect(changeLedgers).toHaveBeenCalledWith(
@@ -158,7 +158,7 @@ describe('moveBankAccountsToBooksLedgers', () => {
       transactions: { data: [{ id: 'tx-linked' }], error: null },
     })
 
-    expect(await moveBankAccountsToBooksLedgers(supabase as never, { companyId: COMPANY, userId: USER, connectionId: CONNECTION })).toEqual([])
+    expect(await moveBankAccountsToBooksLedgers(supabase as never, { companyId: COMPANY, userId: USER, connectionId: CONNECTION })).toEqual({ moves: [], stopped: false })
     expect(loadSuggestions).not.toHaveBeenCalled()
     expect(changeLedgers).not.toHaveBeenCalled()
     // One cheap probe per account: a linked row, scoped to the company and the account.
@@ -177,7 +177,7 @@ describe('moveBankAccountsToBooksLedgers', () => {
       suggestions: [swap({ kind: 'move' }, [account({ basis: 'balance', hits: 0 })])],
     })
 
-    expect(await moveBankAccountsToBooksLedgers(supabase as never, { companyId: COMPANY, userId: USER, connectionId: CONNECTION })).toEqual([])
+    expect(await moveBankAccountsToBooksLedgers(supabase as never, { companyId: COMPANY, userId: USER, connectionId: CONNECTION })).toEqual({ moves: [], stopped: false })
     expect(changeLedgers).not.toHaveBeenCalled()
   })
 
@@ -185,7 +185,7 @@ describe('moveBankAccountsToBooksLedgers', () => {
     const { supabase } = freshBooks()
     loadSuggestions.mockResolvedValue({ connectionFound: true, suggestions: [swap()] })
 
-    const moves = await moveBankAccountsToBooksLedgers(supabase as never, { companyId: COMPANY, userId: USER, dryRun: true })
+    const { moves } = await moveBankAccountsToBooksLedgers(supabase as never, { companyId: COMPANY, userId: USER, dryRun: true })
 
     expect(changeLedgers).not.toHaveBeenCalled()
     expect(moves).toEqual([
@@ -199,7 +199,7 @@ describe('moveBankAccountsToBooksLedgers', () => {
     loadSuggestions.mockResolvedValue({ connectionFound: true, suggestions: [swap()] })
     changeLedgers.mockResolvedValue({ ok: false, code: 'BANK_SELECTION_LEDGER_CONFLICT' })
 
-    expect(await moveBankAccountsToBooksLedgers(supabase as never, { companyId: COMPANY, userId: USER, connectionId: CONNECTION })).toEqual([])
+    expect(await moveBankAccountsToBooksLedgers(supabase as never, { companyId: COMPANY, userId: USER, connectionId: CONNECTION })).toEqual({ moves: [], stopped: false })
     expect(logged.warn).toHaveBeenCalledWith(
       'ledger move from the books refused; the suggestion stays for a person',
       expect.objectContaining({ companyId: COMPANY, connectionId: CONNECTION, code: 'BANK_SELECTION_LEDGER_CONFLICT' }),
@@ -220,10 +220,13 @@ describe('moveBankAccountsToBooksLedgers', () => {
       .mockResolvedValueOnce(changed([{ cash_account_id: 'ca-savings', from_ledger: '1930', to_ledger: '1940' }]))
       .mockResolvedValueOnce(changed([{ cash_account_id: 'ca-busy', from_ledger: '1931', to_ledger: '1930' }]))
 
-    expect(await moveBankAccountsToBooksLedgers(supabase as never, { companyId: COMPANY, userId: USER, connectionId: CONNECTION })).toEqual([
-      { cashAccountId: 'ca-savings', from: '1930', to: '1940' },
-      { cashAccountId: 'ca-busy', from: '1931', to: '1930' },
-    ])
+    expect(await moveBankAccountsToBooksLedgers(supabase as never, { companyId: COMPANY, userId: USER, connectionId: CONNECTION })).toEqual({
+      moves: [
+        { cashAccountId: 'ca-savings', from: '1930', to: '1940' },
+        { cashAccountId: 'ca-busy', from: '1931', to: '1930' },
+      ],
+      stopped: false,
+    })
   })
 
   it('gives each ledger account out once per run, whatever the next read says', async () => {
@@ -258,7 +261,7 @@ describe('moveBankAccountsToBooksLedgers', () => {
       .mockResolvedValueOnce(changed([{ cash_account_id: 'ca-savings', from_ledger: '1930', to_ledger: '1940' }]))
       .mockResolvedValueOnce(changed([{ cash_account_id: 'ca-busy', from_ledger: '1931', to_ledger: '1930' }]))
 
-    const moves = await moveBankAccountsToBooksLedgers(supabase as never, { companyId: COMPANY, userId: USER, connectionId: CONNECTION })
+    const { moves } = await moveBankAccountsToBooksLedgers(supabase as never, { companyId: COMPANY, userId: USER, connectionId: CONNECTION })
 
     expect(moves.map((move) => move.cashAccountId)).toEqual(['ca-savings', 'ca-busy'])
   })
@@ -270,9 +273,10 @@ describe('moveBankAccountsToBooksLedgers', () => {
       .mockRejectedValue(new Error('statement timeout'))
     changeLedgers.mockResolvedValue(changed([{ cash_account_id: 'ca-busy', from_ledger: '1931', to_ledger: '1930' }]))
 
-    expect(await moveBankAccountsToBooksLedgers(supabase as never, { companyId: COMPANY, userId: USER, connectionId: CONNECTION })).toEqual([
-      { cashAccountId: 'ca-busy', from: '1931', to: '1930' },
-    ])
+    expect(await moveBankAccountsToBooksLedgers(supabase as never, { companyId: COMPANY, userId: USER, connectionId: CONNECTION })).toEqual({
+      moves: [{ cashAccountId: 'ca-busy', from: '1931', to: '1930' }],
+      stopped: true,
+    })
   })
 
   describe('the primary account', () => {
@@ -423,7 +427,7 @@ describe('moveBankAccountsToBooksLedgers', () => {
         [...tradeFor1930, suggestion('move', [move('ca-other', '1935', '1950')])],
       ])
 
-      expect(await run(supabase)).toHaveLength(3)
+      expect((await run(supabase)).moves).toHaveLength(3)
       expect(primary()).toBe('ca-busy')
     })
 
@@ -473,7 +477,7 @@ describe('moveBankAccountsToBooksLedgers', () => {
       const { supabase, primary } = company(firstListed(), [tradeFor1930])
       loadSuggestions.mockRejectedValue(new Error('statement timeout'))
 
-      expect(await run(supabase)).toHaveLength(2)
+      expect((await run(supabase)).moves).toHaveLength(2)
       expect(primary()).toBe('ca-busy')
     })
 
@@ -499,7 +503,7 @@ describe('moveBankAccountsToBooksLedgers', () => {
       const { supabase, setTable, primary } = company(firstListed(), [tradeFor1930])
       setTable('rpc:set_cash_account_primary', { error: { message: 'permission denied' } })
 
-      expect(await run(supabase)).toHaveLength(2)
+      expect((await run(supabase)).moves).toHaveLength(2)
       expect(primary()).toBe('ca-savings')
       expect(logged.error).toHaveBeenCalledWith(expect.stringContaining('primary account not kept on 1930'), expect.anything())
     })
@@ -509,7 +513,7 @@ describe('moveBankAccountsToBooksLedgers', () => {
     const { supabase } = freshBooks()
     loadSuggestions.mockRejectedValue(new Error('statement timeout'))
 
-    await expect(moveBankAccountsToBooksLedgers(supabase as never, { companyId: COMPANY, userId: USER })).resolves.toEqual([])
+    await expect(moveBankAccountsToBooksLedgers(supabase as never, { companyId: COMPANY, userId: USER })).resolves.toEqual({ moves: [], stopped: true })
     expect(changeLedgers).not.toHaveBeenCalled()
     expect(logged.warn).toHaveBeenCalledWith(
       'ledger move from the books stopped; an account not moved yet stays where it was',
@@ -520,7 +524,7 @@ describe('moveBankAccountsToBooksLedgers', () => {
   it('never throws when the cash accounts cannot be read', async () => {
     const { supabase } = createTableMockSupabase({ cash_accounts: { data: null, error: { code: '57014', message: 'timeout' } } })
 
-    await expect(moveBankAccountsToBooksLedgers(supabase as never, { companyId: COMPANY, userId: USER })).resolves.toEqual([])
+    await expect(moveBankAccountsToBooksLedgers(supabase as never, { companyId: COMPANY, userId: USER })).resolves.toEqual({ moves: [], stopped: true })
     expect(loadSuggestions).not.toHaveBeenCalled()
   })
 })
