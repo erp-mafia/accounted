@@ -52,10 +52,10 @@ import type { SalaryLineItemType } from '@/types'
 import { DERIVED_ABSENCE_TYPES, DERIVED_PREMIUM_TYPES } from './calculated-line-items'
 import { PRE_APPROVAL_STATUSES } from './calculation-state'
 import { employeeNumberKey } from './employee-number'
-import { invalidateRunCalculation, invalidateRunCalculationAgain } from './invalidate-calculation'
+import { invalidateRegisterReaders, invalidateRunCalculationAgain } from './invalidate-calculation'
 import { CarriedToRunIdSchema } from './late-days'
 import { isBaseSalaryDisplayLine, isDeductionLineType } from './line-item-roles'
-import { onlyOpenRuns } from './open-run'
+import { clearsOpenRuns, onlyOpenRuns, runNoLongerOpen, type InputReach } from './open-run'
 import { PAY_TYPE_ITEM_TYPES } from './pay-type-item-types'
 import { checkRegisterRangeDelete, loadRegisterRuns, planRegisterUpsert } from './register-locks'
 import { namingReportClaim, type ReportClaim } from './report-claim'
@@ -632,19 +632,27 @@ async function inUseRefusal(
   return inUse.size > 0 ? { ok: false, code: 'PAY_INPUT_IN_USE', details: { salary_pay_input_ids: Array.from(inUse) } } : null
 }
 
+/** The runs a statement over several employees may leave: those no one's rows reach. Null: no employee yet. */
+function sparedByBoth(soFar: string[] | null, spared: string[]): string[] {
+  return soFar === null ? spared : soFar.filter((id) => spared.includes(id))
+}
+
 /**
  * Remove rows the register no longer holds: first the lines draft runs
  * derived from them (the next calculation would drop them anyway, and the
  * NO ACTION key keeps an input a line still names), then the rows. A line
  * on a run past draft keeps its input: the database refuses (23503,
  * PAY_INPUT_IN_USE), which the checks before this (register-locks.ts,
- * inUseRefusal) rule out unless the run moved on in between.
+ * inUseRefusal) rule out unless the run moved on in between. A draft named
+ * in `reach` that is past draft stops it too: runMovedOn, with the rows
+ * earlier statements had removed.
  */
 async function deleteRows(
   supabase: SupabaseClient,
   companyId: string,
   ids: readonly string[],
-): Promise<{ ok: true; deleted: number } | { ok: false; code: string; details: Record<string, unknown> }> {
+  reach: InputReach,
+): Promise<{ ok: true; deleted: number } | { ok: false; code: string; details: Record<string, unknown>; runMovedOn?: { deleted: number } }> {
   if (ids.length === 0) return { ok: true, deleted: 0 }
   let deleted = 0
   // A bounded IN list per statement.
@@ -656,13 +664,17 @@ async function deleteRows(
       supabase.from('salary_line_items').delete().eq('company_id', companyId).in('source_pay_input_id', chunk),
     )
     if (lineError) return internal(lineError)
-    const { data, error } = await supabase
-      .from('salary_pay_inputs')
-      .delete()
-      .eq('company_id', companyId)
-      .in('id', chunk)
-      .select('id')
+    const { data, error } = await clearsOpenRuns(
+      supabase
+        .from('salary_pay_inputs')
+        .delete()
+        .eq('company_id', companyId)
+        .in('id', chunk)
+        .select('id'),
+      reach,
+    )
     if (error) {
+      if (runNoLongerOpen(error)) return { ...internal(error), runMovedOn: { deleted } }
       // A run that went past draft between the lock check and this delete.
       if ((error as { code?: string }).code === '23503') {
         return { ok: false, code: 'PAY_INPUT_IN_USE', details: { salary_pay_input_ids: chunk } }
@@ -702,6 +714,8 @@ export async function upsertPayInputs(
     stillOnTime?: () => boolean
     /** The approval claim the write names (PAY_INPUT_CLAIM_HEADER); refused as PAY_INPUTS_CLAIM_LOST once it is gone. */
     reportClaim?: ReportClaim
+    /** Set by the function itself (open-run.ts runNoLongerOpen): a draft that reads the days moved on, and the lock is asked once more. */
+    askedAgain?: boolean
   },
 ): Promise<
   PayInputResult<{
@@ -757,6 +771,7 @@ export async function upsertPayInputs(
   if (!snapshot.ok) return snapshot
   const carriedTo = new Map<string, string | null>()
   const readerRunIds = new Map<string, Set<string>>()
+  const drafts = new Set<string>()
   const groups = new Map<string, ResolvedRow[]>()
   for (const row of resolved) {
     const groupKey = [row.employeeId, row.payType.id, row.externalRef].join('|')
@@ -783,8 +798,11 @@ export async function upsertPayInputs(
     }
     const readers = readerRunIds.get(employeeId) ?? new Set<string>()
     for (const id of planned.plan.carriedReaderRunIds) readers.add(id)
+    for (const id of planned.plan.draftReaderRunIds) drafts.add(id)
     readerRunIds.set(employeeId, readers)
   }
+  // The delete answers to the runs that read what it removes, not to those of the new rows.
+  const staleDrafts = new Set<string>()
   const staleByEmployee = new Map<string, Array<{ id: string; input_date: string }>>()
   for (const row of staleRows) {
     const list = staleByEmployee.get(row.employee_id) ?? []
@@ -803,6 +821,7 @@ export async function upsertPayInputs(
     if (!checked.ok) return { ...checked, details: { ...checked.details, employee_id: employeeId } }
     const readers = readerRunIds.get(employeeId) ?? new Set<string>()
     for (const id of checked.carriedReaderRunIds) readers.add(id)
+    for (const id of checked.draftReaderRunIds) staleDrafts.add(id)
     readerRunIds.set(employeeId, readers)
   }
   const staleInUse = await inUseRefusal(
@@ -851,41 +870,48 @@ export async function upsertPayInputs(
   }
   for (const row of resolved) widen(row.employeeId, row.date)
   for (const row of staleRows) widen(row.employee_id, row.input_date)
+  // One statement writes every employee's rows: it leaves the runs none of them reaches.
+  let spared: string[] | null = null
   for (const [employeeId, span] of spans) {
-    const invalidated =
-      (await invalidateRunCalculation(supabase, companyId, { employeeId, payInputs: span })) ??
-      (await invalidateRunCalculation(supabase, companyId, {
-        employeeId,
-        salaryRunIds: Array.from(readerRunIds.get(employeeId) ?? []),
-      }))
-    if (invalidated) return invalidated
+    const cleared = await invalidateRegisterReaders(supabase, companyId, {
+      employeeId,
+      payInputs: span,
+      salaryRunIds: Array.from(readerRunIds.get(employeeId) ?? []),
+    })
+    if (!cleared.ok) return cleared
+    spared = sparedByBoth(spared, cleared.spared)
   }
+  const reach: InputReach = { spared: spared ?? [], drafts: Array.from(new Set([...drafts, ...staleDrafts])) }
 
   if (args.stillOnTime && !args.stillOnTime()) return tooLate
-  const write = supabase
-    .from('salary_pay_inputs')
-    .upsert(
-      resolved.map((row) => ({
-        company_id: companyId,
-        employee_id: row.employeeId,
-        pay_type_id: row.payType.id,
-        input_date: row.date,
-        quantity: row.quantity,
-        unit_price: row.storedUnitPrice,
-        amount: row.storedAmount,
-        description: row.description,
-        dimensions: row.dimensions,
-        source,
-        external_ref: row.externalRef,
-        carried_to_run_id: carryOf(row),
-      })),
-      { onConflict: 'employee_id,input_date,pay_type_id,source,external_ref' },
-    )
-    .select(
-      'id, employee_id, pay_type_id, input_date, quantity, unit_price, amount, description, dimensions, source, external_ref, carried_to_run_id, created_at, updated_at',
-    )
+  const write = clearsOpenRuns(
+    supabase
+      .from('salary_pay_inputs')
+      .upsert(
+        resolved.map((row) => ({
+          company_id: companyId,
+          employee_id: row.employeeId,
+          pay_type_id: row.payType.id,
+          input_date: row.date,
+          quantity: row.quantity,
+          unit_price: row.storedUnitPrice,
+          amount: row.storedAmount,
+          description: row.description,
+          dimensions: row.dimensions,
+          source,
+          external_ref: row.externalRef,
+          carried_to_run_id: carryOf(row),
+        })),
+        { onConflict: 'employee_id,input_date,pay_type_id,source,external_ref' },
+      )
+      .select(
+        'id, employee_id, pay_type_id, input_date, quantity, unit_price, amount, description, dimensions, source, external_ref, carried_to_run_id, created_at, updated_at',
+      ),
+    reach,
+  )
   const { data, error } = await namingReportClaim(write, PAY_INPUT_CLAIM_HEADER, args.reportClaim)
   if (error) {
+    if (runNoLongerOpen(error) && !args.askedAgain) return upsertPayInputs(supabase, { ...args, askedAgain: true })
     // salary_pay_inputs_report_claim_held: the approval's claim is no longer the report's.
     if ((error as { message?: string }).message?.includes('EMPLOYEE_PAY_INPUT_REPORT_CLAIM_LOST')) {
       return { ok: false, code: 'PAY_INPUTS_CLAIM_LOST' }
@@ -897,6 +923,7 @@ export async function upsertPayInputs(
     supabase,
     companyId,
     staleRows.map((row) => row.id),
+    { ...reach, drafts: Array.from(staleDrafts) },
   )
   // The rows are written whatever the delete answered.
   for (const [employeeId, span] of spans) {
@@ -907,7 +934,14 @@ export async function upsertPayInputs(
       { employeeId, salaryRunIds: Array.from(readerRunIds.get(employeeId) ?? []) },
     )
   }
-  if (!removed.ok) return removed
+  if (!removed.ok) {
+    if (removed.runMovedOn && !args.askedAgain) {
+      const again = await upsertPayInputs(supabase, { ...args, askedAgain: true })
+      if (again.ok) again.data.deleted_count += removed.runMovedOn.deleted
+      return again
+    }
+    return { ok: false, code: removed.code, details: removed.details }
+  }
 
   const codes = new Map(payTypesLoad.payTypes.map((p) => [p.id, p.code]))
   const stored = (data ?? []) as unknown as PayInputRow[]
@@ -931,6 +965,8 @@ export async function deletePayInputs(
     to: string
     employeeId?: string
     dryRun?: boolean
+    /** Set by the function itself (open-run.ts runNoLongerOpen): a draft that reads the days moved on, and the lock is asked once more. */
+    askedAgain?: boolean
   },
 ): Promise<PayInputResult<{ deleted_count: number }>> {
   const window = await loadWindowRows(supabase, args.companyId, args)
@@ -942,6 +978,7 @@ export async function deletePayInputs(
     byEmployee.set(row.employee_id, dates)
   }
   const readers = new Map<string, string[]>()
+  const drafts = new Set<string>()
   for (const [employeeId, dates] of byEmployee) {
     dates.sort()
     const checked = await checkRegisterRangeDelete(supabase, args.companyId, {
@@ -953,6 +990,7 @@ export async function deletePayInputs(
     })
     if (!checked.ok) return { ...checked, details: { ...checked.details, employee_id: employeeId } }
     readers.set(employeeId, checked.carriedReaderRunIds)
+    for (const id of checked.draftReaderRunIds) drafts.add(id)
   }
   const inUse = await inUseRefusal(
     supabase,
@@ -962,19 +1000,21 @@ export async function deletePayInputs(
   if (inUse) return inUse
   if (args.dryRun) return { ok: true, data: { deleted_count: window.rows.length } }
 
+  let spared: string[] | null = null
   for (const [employeeId, dates] of byEmployee) {
-    const invalidated =
-      (await invalidateRunCalculation(supabase, args.companyId, {
-        employeeId,
-        payInputs: { from: dates[0], to: dates[dates.length - 1] },
-      })) ??
-      (await invalidateRunCalculation(supabase, args.companyId, { employeeId, salaryRunIds: readers.get(employeeId) ?? [] }))
-    if (invalidated) return invalidated
+    const cleared = await invalidateRegisterReaders(supabase, args.companyId, {
+      employeeId,
+      payInputs: { from: dates[0], to: dates[dates.length - 1] },
+      salaryRunIds: readers.get(employeeId) ?? [],
+    })
+    if (!cleared.ok) return cleared
+    spared = sparedByBoth(spared, cleared.spared)
   }
   const removed = await deleteRows(
     supabase,
     args.companyId,
     window.rows.map((row) => row.id),
+    { spared: spared ?? [], drafts: Array.from(drafts) },
   )
   // A delete that failed part-way can have removed rows.
   for (const [employeeId, dates] of byEmployee) {
@@ -985,7 +1025,14 @@ export async function deletePayInputs(
       { employeeId, salaryRunIds: readers.get(employeeId) ?? [] },
     )
   }
-  if (!removed.ok) return removed
+  if (!removed.ok) {
+    if (removed.runMovedOn && !args.askedAgain) {
+      const again = await deletePayInputs(supabase, { ...args, askedAgain: true })
+      if (again.ok) again.data.deleted_count += removed.runMovedOn.deleted
+      return again
+    }
+    return { ok: false, code: removed.code, details: removed.details }
+  }
   return { ok: true, data: { deleted_count: removed.deleted } }
 }
 

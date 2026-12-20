@@ -30,6 +30,11 @@
  *     save in x-accounted-salary-save is refused once the run's save token
  *     is another (OPEN_RUN_HOLD_TABLES, the salary_run_employees_while_open
  *     and salary_line_items_while_open triggers).
+ *   - a write to an input table that names its reach in
+ *     x-accounted-salary-input is refused when a draft it names is past
+ *     draft, and clears the calculation of the rows it reaches on every run
+ *     before approval it does not spare (INPUT_REACH, the
+ *     salary_input_clears_open_runs triggers).
  *
  * Every executed statement is recorded in `queries`, which is what the
  * query-count measurements read.
@@ -108,6 +113,21 @@ const MAX_ROWS = 1000
 const OPEN_RUN_HOLD_TABLES = new Set(['salary_run_employees', 'salary_line_items'])
 const OPEN_RUN_HEADER = 'x-accounted-salary-run-open'
 const SAVE_HEADER = 'x-accounted-salary-save'
+const INPUT_HEADER = 'x-accounted-salary-input'
+
+/** Whose roster rows a write to an input table reaches (the triggers' argument). */
+const INPUT_REACH: Record<string, 'employee' | 'employee_id' | 'company' | 'run'> = {
+  employees: 'employee',
+  salary_absence_days: 'employee_id',
+  salary_worked_days: 'employee_id',
+  salary_pay_inputs: 'employee_id',
+  employee_benefits: 'employee_id',
+  employee_recurring_lines: 'employee_id',
+  employee_opening_balances: 'employee_id',
+  shift_premium_rules: 'company',
+  salary_pay_types: 'company',
+  salary_runs: 'run',
+}
 
 interface SelectItem {
   kind: 'star' | 'column' | 'embed'
@@ -355,6 +375,35 @@ export function createPayrollFakeDb(seed: Record<string, Row[]>, options: Payrol
       }
       return { error: null, closed, parents }
     }
+    /** What the input trigger does with the written rows: a refusal, or the clears. Nothing written, nothing done. */
+    const reachOf = (rows: Row[]): { error: Row | null; clear: () => void } => {
+      const named = headers[INPUT_HEADER]
+      const scope = INPUT_REACH[table]
+      if (!named || !scope || rows.length === 0) return { error: null, clear: () => {} }
+      const { spared, drafts } = JSON.parse(named) as { spared: string[]; drafts: string[] }
+      const runs = tables.salary_runs ?? []
+      const moved = runs.find((run) => drafts.includes(run.id as string) && run.status !== 'draft')
+      if (moved) return { error: { code: 'PT409', message: 'SALARY_RUN_NOT_OPEN', hint: moved.status as string }, clear: () => {} }
+      const reached = rows.map((row) => ({ ...row }))
+      return {
+        error: null,
+        clear: () => {
+          for (const sre of tables.salary_run_employees ?? []) {
+            const run = runs.find((candidate) => candidate.id === sre.salary_run_id)
+            if (!run || (run.status !== 'draft' && run.status !== 'review') || spared.includes(run.id as string)) continue
+            const hit = reached.some(
+              (row) =>
+                row.company_id === sre.company_id &&
+                (scope === 'company' ||
+                  (scope === 'run' ? row.id === run.id : row[scope === 'employee' ? 'id' : 'employee_id'] === sre.employee_id)),
+            )
+            if (!hit) continue
+            sre.calculation_breakdown = null
+            stamp('salary_run_employees', sre, 'updated')
+          }
+        },
+      }
+    }
     const refused = (error: Row) => {
       queries.push({ table, op, rows: 0 })
       return { data: null, error }
@@ -433,6 +482,8 @@ export function createPayrollFakeDb(seed: Record<string, Row[]>, options: Payrol
             return { data: null, error: violation }
           }
         }
+        const input = reachOf(proposed)
+        if (input.error) return refused(input.error)
         const written: Row[] = []
         const conflictColumns = onConflict.split(',').map((c) => c.trim())
         for (const row of proposed) {
@@ -452,6 +503,7 @@ export function createPayrollFakeDb(seed: Record<string, Row[]>, options: Payrol
           }
         }
         clearParents(held.parents)
+        input.clear()
         queries.push({ table, op, rows: written.length })
         return selectItems ? shape(written.map((row) => wire(row))) : { data: null, error: null }
       }
@@ -461,11 +513,14 @@ export function createPayrollFakeDb(seed: Record<string, Row[]>, options: Payrol
         const held = holds(store.filter(rowMatches))
         if (held.error) return refused(held.error)
         const updated = store.filter(rowMatches).filter((row) => !held.closed.has(row))
+        const input = reachOf(updated)
+        if (input.error) return refused(input.error)
         for (const row of updated) {
           Object.assign(row, patch)
           stamp(table, row, 'updated')
         }
         clearParents(held.parents)
+        input.clear()
         queries.push({ table, op, rows: updated.length })
         return selectItems ? shape(updated.map((row) => wire(row))) : { data: null, error: null }
       }
@@ -475,10 +530,13 @@ export function createPayrollFakeDb(seed: Record<string, Row[]>, options: Payrol
       const heldDelete = holds(store.filter(rowMatches))
       if (heldDelete.error) return refused(heldDelete.error)
       const removed = store.filter(rowMatches).filter((row) => !heldDelete.closed.has(row))
+      const inputDelete = reachOf(removed)
+      if (inputDelete.error) return refused(inputDelete.error)
       for (let i = store.length - 1; i >= 0; i--) {
         if (removed.includes(store[i])) store.splice(i, 1)
       }
       clearParents(heldDelete.parents)
+      inputDelete.clear()
       queries.push({ table, op, rows: removed.length })
       return selectItems ? shape(removed.map((row) => wire(row))) : { data: null, error: null }
     }

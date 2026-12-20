@@ -20,7 +20,10 @@ import { createRecordingSupabase } from './recording-supabase'
 import { computePremiumLines } from '@/lib/salary/shift-premium-engine'
 import type { ShiftPremiumRule } from '@/types'
 
-const { supabase, enqueue, reset, insertedRows, selectedColumns, ops } = createRecordingSupabase()
+const { supabase, enqueue, reset, selectedColumns, ops } = createRecordingSupabase()
+
+/** Payloads of every recorded write of a day, in call order. */
+const writtenRows = () => ops.filter((op) => op.verb === 'upsert' && op.payload).map((op) => op.payload!)
 
 /** The register-lock lookups every write makes right after the employee check: runs, then the registered day. */
 const enqueueNoLockingRuns = () => {
@@ -61,6 +64,7 @@ import { GET, POST } from '../route'
 vi.mock('@/lib/salary/invalidate-calculation', async (original) => ({
   ...(await original<typeof import('@/lib/salary/invalidate-calculation')>()),
   invalidateRunCalculation: vi.fn(async () => null),
+  invalidateRegisterReaders: vi.fn(async () => ({ ok: true, spared: [] })),
   invalidateRunCalculationAgain: vi.fn(async () => undefined),
 }))
 
@@ -139,14 +143,13 @@ describe('POST /api/salary/employees/[id]/worked-hours', () => {
     )
     expect(response.status).toBe(400)
     // Nothing was written.
-    expect(insertedRows()).toHaveLength(0)
+    expect(writtenRows()).toHaveLength(0)
   })
 
   it('upserts a worked day (happy path)', async () => {
     enqueue({ data: { id: 'emp-1', salary_type: 'hourly' } }) // loadEmployee
     enqueueNoLockingRuns()
-    enqueue({ data: null }) // delete existing
-    enqueue({ data: { id: 'wd-1', work_date: '2026-07-01', hours: 8 } }) // insert
+    enqueue({ data: { id: 'wd-1', work_date: '2026-07-01', hours: 8 } }) // upsert
 
     const response = await POST(post({ work_date: '2026-07-01', hours: 8 }), params)
     const { status, body } = await parseJsonResponse<{ data: { id: string } }>(response)
@@ -158,13 +161,12 @@ describe('POST /api/salary/employees/[id]/worked-hours', () => {
   it('takes one scheduled day of the employee when the hours are left out', async () => {
     enqueue({ data: { id: 'emp-1', hours_per_week: 40, workdays_per_week: 4 } }) // loadEmployee
     enqueueNoLockingRuns()
-    enqueue({ data: null }) // delete existing
-    enqueue({ data: { id: 'wd-1', work_date: '2026-07-01', hours: 10 } }) // insert
+    enqueue({ data: { id: 'wd-1', work_date: '2026-07-01', hours: 10 } }) // upsert
 
     const response = await POST(post({ work_date: '2026-07-01' }), params)
 
     expect(response.status).toBe(201)
-    expect(insertedRows()[0]).toMatchObject({ hours: 10 })
+    expect(writtenRows()[0]).toMatchObject({ hours: 10 })
   })
 
   it('returns 404 when the employee is not in the company', async () => {
@@ -190,15 +192,14 @@ describe('POST /api/salary/employees/[id]/worked-hours', () => {
     expect(body.code).toBe('SALARY_REGISTER_DATES_LOCKED_BY_RUN')
     expect(body.error).toContain('Återställ den till utkast')
     expect(body.details).toMatchObject({ salary_run_id: 'run-jul', locked_dates: ['2026-07-01'] })
-    // Neither the delete nor the insert of the replace ran: the register was only read.
+    // Nothing was written: the register was only read.
     expect(ops.filter((op) => op.table === 'salary_worked_days').map((op) => op.verb)).toEqual(['select'])
-    expect(insertedRows()).toHaveLength(0)
+    expect(writtenRows()).toHaveLength(0)
   })
 
   it('writes start_time and end_time to the database', async () => {
     enqueue({ data: { id: 'emp-1', salary_type: 'hourly' } }) // loadEmployee
     enqueueNoLockingRuns()
-    enqueue({ data: null }) // delete existing
     enqueue({
       data: {
         id: 'wd-1',
@@ -207,7 +208,7 @@ describe('POST /api/salary/employees/[id]/worked-hours', () => {
         start_time: '22:00',
         end_time: '06:00',
       },
-    }) // insert
+    }) // upsert
 
     const response = await POST(
       post({ work_date: '2026-07-01', hours: 8, start_time: '22:00', end_time: '06:00' }),
@@ -215,7 +216,7 @@ describe('POST /api/salary/employees/[id]/worked-hours', () => {
     )
 
     expect(response.status).toBe(201)
-    const rows = insertedRows()
+    const rows = writtenRows()
     expect(rows).toHaveLength(1)
     expect(rows[0]).toMatchObject({
       work_date: '2026-07-01',
@@ -228,12 +229,11 @@ describe('POST /api/salary/employees/[id]/worked-hours', () => {
   it('stores NULL times when the caller omits the shift window', async () => {
     enqueue({ data: { id: 'emp-1', salary_type: 'hourly' } })
     enqueueNoLockingRuns()
-    enqueue({ data: null })
     enqueue({ data: { id: 'wd-1' } })
 
     await POST(post({ work_date: '2026-07-01', hours: 8 }), params)
 
-    expect(insertedRows()[0]).toMatchObject({ start_time: null, end_time: null })
+    expect(writtenRows()[0]).toMatchObject({ start_time: null, end_time: null })
   })
 
   it('makes a night shift trigger OB natt (regression: times used to be dropped)', async () => {
@@ -242,7 +242,6 @@ describe('POST /api/salary/employees/[id]/worked-hours', () => {
     // times were persisted this employee got no OB-tillägg at all.
     enqueue({ data: { id: 'emp-1', salary_type: 'hourly' } })
     enqueueNoLockingRuns()
-    enqueue({ data: null })
     enqueue({ data: { id: 'wd-1' } })
 
     await POST(
@@ -250,7 +249,7 @@ describe('POST /api/salary/employees/[id]/worked-hours', () => {
       params,
     )
 
-    const inserted = insertedRows()[0]
+    const inserted = writtenRows()[0]
     const lines = computePremiumLines({
       employeeId: 'emp-1',
       baseHourlyRate: 200,
@@ -277,7 +276,6 @@ describe('POST /api/salary/employees/[id]/worked-hours', () => {
     // 08:00-17:00 fallback would have billed 9 h of the wrong hours instead.
     enqueue({ data: { id: 'emp-1', salary_type: 'hourly' } })
     enqueueNoLockingRuns()
-    enqueue({ data: null })
     enqueue({ data: { id: 'wd-1' } })
 
     await POST(
@@ -285,7 +283,7 @@ describe('POST /api/salary/employees/[id]/worked-hours', () => {
       params,
     )
 
-    const inserted = insertedRows()[0]
+    const inserted = writtenRows()[0]
     const lines = computePremiumLines({
       employeeId: 'emp-1',
       baseHourlyRate: 200,

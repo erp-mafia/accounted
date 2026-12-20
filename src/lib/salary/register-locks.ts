@@ -18,6 +18,11 @@
  * worked hour: what it pays was never paid, so a late one is owed, whatever
  * the employee's pay type was then.
  *
+ * The lock is asked in one request and the day written in the next, so the
+ * write names the drafts that read its days and the database refuses it once
+ * one of them is past draft (draftReaderRunIds; clearsOpenRuns, open-run.ts).
+ * The door then asks the lock again and answers what it says.
+ *
  * Draft runs never lock: they recalculate on demand. A corrected original
  * never locks the days already registered: its correction run reads them in
  * its place. Its pay went out, though, so a new day in its window is a late
@@ -338,11 +343,20 @@ export interface RegisterUpsertPlan {
    * calculation for the employee is cleared with the write.
    */
   carriedReaderRunIds: string[]
+  /**
+   * The drafts whose lock would refuse the write once they are past draft:
+   * the runs that read the days. The write names them and is refused when one
+   * has moved on since this plan read it (clearsOpenRuns, open-run.ts).
+   */
+  draftReaderRunIds: string[]
 }
 
 export type RegisterUpsertPlanResult = { ok: true; plan: RegisterUpsertPlan } | RegisterLockFailure
 
-export type RegisterDeleteCheckResult = { ok: true; carriedReaderRunIds: string[] } | RegisterLockFailure
+/** draftReaderRunIds: as in RegisterUpsertPlan. */
+export type RegisterDeleteCheckResult =
+  | { ok: true; carriedReaderRunIds: string[]; draftReaderRunIds: string[] }
+  | RegisterLockFailure
 
 interface CompanyRun {
   id: string
@@ -671,6 +685,25 @@ function rowRefusal(runs: CompanyRun[], row: RegisterRow, employeeRuns?: Readonl
   return { run, date: row.date, reason: runIsSettled(run) ? 'read_by_settled_run' : 'run_not_settled' }
 }
 
+/**
+ * The drafts that would hold a day had they been approved: the lock's own
+ * rule (`holder`, the run it refuses a day for), asked with one draft at a
+ * time taken as approved.
+ */
+function draftReaders<T>(
+  runs: CompanyRun[],
+  days: readonly T[],
+  holder: (runs: CompanyRun[], day: T) => CompanyRun | null | undefined,
+): string[] {
+  return runs
+    .filter((run) => run.status === 'draft')
+    .filter((draft) => {
+      const approved = runs.map((run) => (run.id === draft.id ? { ...run, status: 'approved' } : run))
+      return days.some((day) => holder(approved, day)?.id === draft.id)
+    })
+    .map((draft) => draft.id)
+}
+
 function toRegisterRows(kind: RegisterKind, data: unknown): RegisterRow[] {
   const rows = (Array.isArray(data) ? data : []) as Array<{
     absence_date?: string
@@ -955,7 +988,7 @@ export async function planRegisterUpsert(
   },
 ): Promise<RegisterUpsertPlanResult> {
   const dates = Array.from(new Set(args.dates)).sort()
-  const plan: RegisterUpsertPlan = { carriedTo: new Map(), carriedReaderRunIds: [] }
+  const plan: RegisterUpsertPlan = { carriedTo: new Map(), carriedReaderRunIds: [], draftReaderRunIds: [] }
   if (dates.length === 0) return { ok: true, plan }
 
   const loaded = args.companyRuns ? { runs: args.companyRuns.runs as CompanyRun[] } : await loadCompanyRuns(supabase, companyId)
@@ -1101,6 +1134,14 @@ export async function planRegisterUpsert(
   }
 
   plan.carriedReaderRunIds = Array.from(readers)
+  const drafts = new Set(
+    draftReaders(runs, dates, (asRead, date) => {
+      const row = existingByDate.get(date)
+      return row ? rowRefusal(asRead, row, employeeRuns)?.run : newDayWindowRun(asRead, date, paidByCorrected, employeeRuns)
+    }),
+  )
+  if (lateDates.length > 0 && args.carriedToRunId) drafts.add(args.carriedToRunId)
+  plan.draftReaderRunIds = Array.from(drafts)
   return { ok: true, plan }
 }
 
@@ -1125,7 +1166,7 @@ export async function checkRegisterRangeDelete(
 ): Promise<RegisterDeleteCheckResult> {
   const loadedRows = await loadRangeRows(supabase, companyId, args)
   if ('error' in loadedRows) return internal(loadedRows.error)
-  if (loadedRows.rows.length === 0) return { ok: true, carriedReaderRunIds: [] }
+  if (loadedRows.rows.length === 0) return { ok: true, carriedReaderRunIds: [], draftReaderRunIds: [] }
 
   const loaded = await loadCompanyRuns(supabase, companyId)
   if ('error' in loaded) return internal(loaded.error)
@@ -1146,5 +1187,9 @@ export async function checkRegisterRangeDelete(
   }
   const locked = lockFailure(refusals, runs, new Set())
   if (locked) return locked
-  return { ok: true, carriedReaderRunIds: Array.from(readers) }
+  return {
+    ok: true,
+    carriedReaderRunIds: Array.from(readers),
+    draftReaderRunIds: draftReaders(runs, loadedRows.rows, (asRead, row) => rowRefusal(asRead, row, employeeRunsLoad.runs)?.run),
+  }
 }

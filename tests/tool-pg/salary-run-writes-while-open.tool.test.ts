@@ -10,7 +10,7 @@
  */
 import { randomUUID } from 'node:crypto'
 import { beforeEach, describe, expect, it } from 'vitest'
-import { heldToSave, onlyOpenRuns, whileRunOpen } from '@/lib/salary/open-run'
+import { clearsOpenRuns, heldToSave, onlyOpenRuns, whileRunOpen } from '@/lib/salary/open-run'
 import { writeRosterRowAsRead } from '@/lib/salary/run-calculation'
 import { seedCompany } from '@/tests/pg/fixtures'
 import { getPool } from '@/tests/pg/setup'
@@ -99,6 +99,24 @@ describe('salary writes held to an open run over a real PostgREST', () => {
 
     expect(await breakdown(draftRow)).toBeNull()
     expect(await breakdown(approvedRow)).not.toBeNull()
+  })
+
+  it('an input write names its reach: the draft is cleared, and a day is refused once its run is approved', async () => {
+    const client = createToolPgClient()
+    const { rows } = await getPool().query<{ employee_id: string }>(`SELECT employee_id FROM public.salary_run_employees WHERE id = $1`, [draftRow])
+    const sickDay = (date: string) => ({ company_id: companyId, employee_id: rows[0]!.employee_id, absence_date: date, absence_type: 'sick', hours: 8 })
+    const upsert = (date: string, drafts: string[]) =>
+      clearsOpenRuns(
+        client.from('salary_absence_days').upsert(sickDay(date), { onConflict: 'employee_id,absence_date,absence_type' }).select('id').single(),
+        { spared: [], drafts },
+      )
+
+    expect((await upsert('2026-09-07', [draftRun])).error).toBeNull()
+    expect(await breakdown(draftRow)).toBeNull()
+    expect(await breakdown(approvedRow)).not.toBeNull()
+
+    const refused = await upsert('2026-08-07', [approvedRun])
+    expect(refused.error).toMatchObject({ code: 'PT409', message: 'SALARY_RUN_NOT_OPEN', hint: 'approved' })
   })
 
   it("holds the run with a calculation's save token, which the save's writes and its end name", async () => {
