@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { signingFinished } from '../BankIdSigningFlow'
+import { signingFinished, stageAfter } from '../BankIdSigningFlow'
 import type { SigningView } from '../payments-client'
 
 const view = (status: SigningView['status'], failure_code: string | null, sign_anew: string[] = []): SigningView => ({
@@ -16,6 +16,17 @@ const view = (status: SigningView['status'], failure_code: string | null, sign_a
 describe('where the signing flow goes after a poll (crm#1470)', () => {
   it('stays on the signing step, to sign anew, when the BankID ended unsigned and the server let the orders go', () => {
     expect(signingFinished(view('failed', 'SIGNING_SESSION_EXPIRED', ['o1']))).toBe(false)
+  })
+
+  it('stops, naming the payment, when the bank refused the signing for it and nothing can be signed from here', () => {
+    const refused_payments = [{ id: 'o2', code: 'FORMAT_ERROR' }]
+    expect(stageAfter({ ...view('failed', 'PAYMENT_FAILED'), refused_payments })).toBe('stopped')
+    // The other payments were let go: they are signed anew without it.
+    expect(stageAfter({ ...view('failed', 'PAYMENT_FAILED', ['o1']), refused_payments })).toBe('signing')
+    // Not on the signing link, which would sign the refused payment with them.
+    expect(stageAfter({ ...view('failed', 'PAYMENT_FAILED', ['o1']), refused_payments }, true)).toBe('stopped')
+    expect(stageAfter(view('failed', 'PSU_RIGHTS_MISSING'))).toBe('done')
+    expect(stageAfter(view('awaiting_signature', null))).toBe('signing')
   })
 
   it('shows the result when nothing is offered to sign anew', () => {

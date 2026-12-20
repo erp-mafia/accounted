@@ -83,7 +83,7 @@ export function PaymentSigningLinkPage({ token, initial }: PaymentSigningLinkPag
   const [resumeNumber, setResumeNumber] = useState<string | null>(null)
 
   useEffect(() => {
-    if (stage === 'done') forgetSigningLinkPersonalNumber(token)
+    if (stage === 'done' || stage === 'stopped') forgetSigningLinkPersonalNumber(token)
   }, [stage, token])
 
   const orders = data.orders.map((o) => ({ id: o.payment_order_id, payee_name: o.payee_name, amount: o.amount, currency: o.currency }))

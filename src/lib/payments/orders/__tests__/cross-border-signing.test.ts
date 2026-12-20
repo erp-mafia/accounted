@@ -121,6 +121,21 @@ describe('startPaymentSigning: a payment abroad', () => {
     })
   })
 
+  it('sends the whole payee name from Nordea too: the cut is for a Swedish account only', async () => {
+    const name = 'Beispiel Maschinenbau und Anlagentechnik GmbH'
+    const fields = { ...ABROAD, payee_name: name, debtor_snapshot: { ...order('o1').debtor_snapshot, bic: 'NDEASESS' } }
+    const provider = fakeProvider({ createPayment: vi.fn().mockRejectedValue(new Error('stop here')) })
+    registerPaymentInitiationProvider(provider)
+    const single = batch({ signing_target: 'payment', order_count: 1, total_amount: 130, currency: 'EUR' })
+    db.setTable('payment_orders', [{ data: [order('o1', fields)] }, { data: [{ id: 'o1' }] }, { data: [{ id: 'o1' }] }, { data: [] }])
+    db.setTable('rpc:claim_payment_orders_for_signing', { data: { ok: true, batch: single, orders: [claimedOrder('o1', fields)] } })
+    db.setTable('payment_order_batches', { data: single })
+
+    await startPaymentSigning(ctx, { orderIds: ['o1'], method: 'qr', signer: SIGNER }).catch(() => undefined)
+
+    expect((provider.createPayment as ReturnType<typeof vi.fn>).mock.calls[0]![1]).toMatchObject({ payee: { type: 'iban', name } })
+  })
+
   it('releases the order and sends nothing when the quote is refused', async () => {
     const provider = fakeProvider({ createFxQuote: vi.fn().mockRejectedValue(new Error('down')) })
     registerPaymentInitiationProvider(provider)
