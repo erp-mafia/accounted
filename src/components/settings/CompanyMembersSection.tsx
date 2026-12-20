@@ -24,7 +24,8 @@ import { PROFILES, isProfileId, latestProfile, packagesOffIn, type ProfileId } f
 import { isInviteExpired } from '@/components/settings/invite-expiry'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { GRANTABLE_COMPANY_ROLES } from '@/lib/company/member-roles'
-import { cn, formatDateLong } from '@/lib/utils'
+import { cn } from '@/lib/utils'
+import { useFormat } from '@/lib/hooks/use-format'
 import { ArrowPathIcon, EnvelopeIcon, PlusIcon, TrashIcon } from '@/components/icons'
 
 interface CompanyMemberItem {
@@ -67,6 +68,7 @@ interface ShareableInvite {
 export function CompanyMembersSection() {
   const t = useTranslations('settings_company')
   const locale = useLocale()
+  const { formatDateLong } = useFormat()
   const errorLocale = locale as ErrorLocale
   const { toast } = useToast()
   const { company, showsEmployees } = useCompany()

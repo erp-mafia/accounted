@@ -1256,7 +1256,7 @@ export default function EmployeeDetailPage({ params }: { params: Promise<{ id: s
             {/* Solid footer outside the scroll area: always visible, never
                 overlaps content (the body above scrolls independently). */}
             <div className="flex justify-end gap-3 border-t-hairline bg-background px-6 py-4">
-              <Button type="button" variant="outline" onClick={() => setIsEditOpen(false)}>
+              <Button type="button" variant="ghost" onClick={() => setIsEditOpen(false)}>
                 {t('form_cancel')}
               </Button>
               <Button type="submit" disabled={saving || !canWrite}>

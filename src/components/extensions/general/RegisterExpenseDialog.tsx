@@ -556,7 +556,7 @@ export default function RegisterExpenseDialog({ open, onOpenChange, item, payer,
         </div>
 
         <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={isSubmitting}>
+          <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={isSubmitting}>
             {t('expense_cancel')}
           </Button>
           <Button onClick={handleSubmit} disabled={!canSubmit} loading={isSubmitting}>

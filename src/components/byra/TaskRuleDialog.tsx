@@ -355,7 +355,7 @@ function TaskRuleForm({
       </div>
 
       <DialogFooter>
-        <Button type="button" variant="outline" disabled={saving} onClick={() => onOpenChange(false)}>
+        <Button type="button" variant="ghost" disabled={saving} onClick={() => onOpenChange(false)}>
           {t('cancel')}
         </Button>
         <Button type="submit" loading={saving}>

@@ -299,7 +299,7 @@ export function AccountDangerZone() {
           </div>
           <DialogFooter>
             <Button
-              variant="outline"
+              variant="ghost"
               onClick={() => {
                 setShowDialog(false)
                 setConfirmText('')

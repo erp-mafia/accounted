@@ -338,7 +338,7 @@ export function RequestSignatureDialog({ documentId, fileName, onOpenChange, onC
             ) : null}
 
             <DialogFooter>
-              <Button type="button" variant="outline" onClick={close} disabled={busy}>
+              <Button type="button" variant="ghost" onClick={close} disabled={busy}>
                 {t('cancel')}
               </Button>
               <Button type="submit" loading={busy} disabled={busy || (showErrors && !formValid)}>

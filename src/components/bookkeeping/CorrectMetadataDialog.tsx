@@ -187,7 +187,7 @@ export default function CorrectMetadataDialog({ entry, open, onOpenChange, onCor
         </div>
 
         <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={isSubmitting}>
+          <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={isSubmitting}>
             Avbryt
           </Button>
           <Button onClick={() => handleSubmit()} disabled={!hasChange || isSubmitting}>

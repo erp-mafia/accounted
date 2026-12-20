@@ -333,7 +333,7 @@ export function PruneAccountsDialog({ open, onOpenChange, onPruned }: PruneAccou
         )}
 
         <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={isDeleting}>
+          <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={isDeleting}>
             {tCommon('cancel')}
           </Button>
           <Button

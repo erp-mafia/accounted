@@ -26,7 +26,8 @@ import {
 } from '@/components/settings/TeamCompanyAccessDialog'
 import { isInviteExpired } from '@/components/settings/invite-expiry'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
-import { cn, formatDateLong } from '@/lib/utils'
+import { cn } from '@/lib/utils'
+import { useFormat } from '@/lib/hooks/use-format'
 
 // Role dropdowns use the Radix Select for its styled popup (the native
 // <select> list cannot be styled and clashes with the panel), but the
@@ -95,6 +96,7 @@ interface ShareableInvite {
  */
 export function TeamPanel() {
   const t = useTranslations('settings_team_panel')
+  const { formatDateLong } = useFormat()
   const errorLocale = useLocale() as ErrorLocale
   const { toast } = useToast()
   // null = the roster is not known: still loading, or the read failed

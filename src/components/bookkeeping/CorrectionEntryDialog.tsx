@@ -506,7 +506,7 @@ export default function CorrectionEntryDialog({ entry, open, onOpenChange, onCor
         </div>
 
         <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={isSubmitting}>
+          <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={isSubmitting}>
             Avbryt
           </Button>
           <Button
@@ -529,7 +529,7 @@ export default function CorrectionEntryDialog({ entry, open, onOpenChange, onCor
               {t('deep_chain_body', { depth: deepChainDepth ?? 3 })}
             </p>
             <DialogFooter>
-              <Button variant="outline" onClick={() => setDeepChainDepth(null)} disabled={isSubmitting}>
+              <Button variant="ghost" onClick={() => setDeepChainDepth(null)} disabled={isSubmitting}>
                 {t('deep_chain_cancel')}
               </Button>
               <Button
@@ -554,7 +554,7 @@ export default function CorrectionEntryDialog({ entry, open, onOpenChange, onCor
               {t('negates_original_body', { voucher: formatVoucher(entry) })}
             </p>
             <DialogFooter>
-              <Button variant="outline" onClick={() => setNegatesOriginal(false)} disabled={isSubmitting}>
+              <Button variant="ghost" onClick={() => setNegatesOriginal(false)} disabled={isSubmitting}>
                 {t('negates_original_cancel')}
               </Button>
               <Button

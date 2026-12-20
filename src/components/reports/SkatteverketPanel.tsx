@@ -726,7 +726,7 @@ function SkatteverketPanelInner({
         setNotice({ kind: 'info', text: 'Inget beslut hittades för perioden' })
       } else {
         const tid = result.data?.beslutadTidpunkt
-        const tidLabel = tid ? ` (beslutad ${formatDateLong(tid)})` : ''
+        const tidLabel = tid ? ` (beslutad ${formatDateLong(tid, 'sv')})` : ''
         setNotice({ kind: 'success', text: `Beslut hittades${tidLabel}` })
         onFilingConfirmed?.()
       }

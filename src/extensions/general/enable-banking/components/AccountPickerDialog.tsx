@@ -1223,7 +1223,7 @@ export function AccountPickerDialog({
         <DialogFooter>
           <Button
             type="button"
-            variant="outline"
+            variant="ghost"
             onClick={() => onOpenChange(false)}
             disabled={isSaving}
           >

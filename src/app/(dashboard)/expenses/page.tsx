@@ -2239,7 +2239,7 @@ export default function ExpenseClaimsPage() {
           </div>
 
           <DialogFooter className="shrink-0">
-            <Button type="button" variant="outline" onClick={resetCreate} disabled={submitting}>
+            <Button type="button" variant="ghost" onClick={resetCreate} disabled={submitting}>
               {t('form_cancel')}
             </Button>
             {step === 2 && (
@@ -2345,7 +2345,7 @@ export default function ExpenseClaimsPage() {
           <DialogFooter>
             <Button
               type="button"
-              variant="outline"
+              variant="ghost"
               onClick={() => setDeleting(null)}
               disabled={submitting}
             >
@@ -2393,7 +2393,7 @@ export default function ExpenseClaimsPage() {
           <DialogFooter>
             <Button
               type="button"
-              variant="outline"
+              variant="ghost"
               onClick={() => {
                 setRejecting(null)
                 setRejectComment('')
@@ -2429,7 +2429,7 @@ export default function ExpenseClaimsPage() {
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => setReleasing(null)} disabled={submitting}>
+            <Button type="button" variant="ghost" onClick={() => setReleasing(null)} disabled={submitting}>
               {t('form_cancel')}
             </Button>
             <Button type="button" variant="destructive" onClick={handleRelease} loading={submitting}>
@@ -2481,7 +2481,7 @@ export default function ExpenseClaimsPage() {
           <DialogFooter>
             <Button
               type="button"
-              variant="outline"
+              variant="ghost"
               onClick={() => setPaying(false)}
               disabled={submitting}
             >

@@ -369,7 +369,7 @@ export default function CorrectOpeningBalanceDialog({
         )}
 
         <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={isSubmitting}>
+          <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={isSubmitting}>
             Avbryt
           </Button>
           <Button onClick={handleSubmit} disabled={!state?.canSubmit || isSubmitting}>

@@ -16,7 +16,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { DestructiveConfirmDialog, useDestructiveConfirm } from '@/components/ui/destructive-confirm-dialog'
-import { EmptyState } from '@/components/ui/empty-state'
+import { EmptyState, LoadError } from '@/components/ui/empty-state'
 import { HelpPopover } from '@/components/ui/help-popover'
 import { useToast } from '@/components/ui/use-toast'
 import { SettingsGroup } from '@/components/settings/SettingsRows'
@@ -41,6 +41,8 @@ export function OAuthClientsPanel({ className }: { className?: string } = {}) {
 
   const [clients, setClients] = useState<OAuthClient[]>([])
   const [isLoading, setIsLoading] = useState(true)
+  // A list that could not be read says so (LoadError), never "no clients".
+  const [loadFailed, setLoadFailed] = useState(false)
   const [isCreating, setIsCreating] = useState(false)
   const [showCreateDialog, setShowCreateDialog] = useState(false)
   const [clientName, setClientName] = useState('')
@@ -50,15 +52,18 @@ export function OAuthClientsPanel({ className }: { className?: string } = {}) {
     try {
       const res = await fetch('/api/settings/oauth-clients')
       const json = await res.json()
-      if (json.data) {
-        setClients(json.data.filter((c: OAuthClient) => !c.revoked_at))
+      if (!res.ok || !Array.isArray(json.data)) {
+        setLoadFailed(true)
+        return
       }
+      setClients(json.data.filter((c: OAuthClient) => !c.revoked_at))
+      setLoadFailed(false)
     } catch {
-      toast({ title: t('toast_fetch_failed'), variant: 'destructive' })
+      setLoadFailed(true)
     } finally {
       setIsLoading(false)
     }
-  }, [toast, t])
+  }, [])
 
   useEffect(() => {
     fetchClients()
@@ -137,6 +142,14 @@ export function OAuthClientsPanel({ className }: { className?: string } = {}) {
 
         {isLoading ? (
           <SettingsListSkeleton lineClassName="h-7" />
+        ) : loadFailed && clients.length === 0 ? (
+          <LoadError
+            title={t('toast_fetch_failed')}
+            onRetry={() => {
+              setIsLoading(true)
+              void fetchClients()
+            }}
+          />
         ) : clients.length === 0 ? (
           <EmptyState
             icon={GlobeAltIcon}
@@ -208,7 +221,7 @@ export function OAuthClientsPanel({ className }: { className?: string } = {}) {
             </div>
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setShowCreateDialog(false)}>
+            <Button variant="ghost" onClick={() => setShowCreateDialog(false)}>
               {t('cancel')}
             </Button>
             <Button onClick={handleCreate} disabled={!redirectUri.trim()} loading={isCreating}>

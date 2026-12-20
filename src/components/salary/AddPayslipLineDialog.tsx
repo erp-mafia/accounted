@@ -582,7 +582,7 @@ export function AddPayslipLineDialog({
         </div>
 
         <DialogFooter>
-          <Button type="button" variant="outline" onClick={reset} disabled={submitting}>
+          <Button type="button" variant="ghost" onClick={reset} disabled={submitting}>
             {t('add_line_cancel')}
           </Button>
           <Button type="button" onClick={handleAdd} loading={submitting}>

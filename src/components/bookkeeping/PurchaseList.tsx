@@ -144,7 +144,7 @@ export function PurchaseList() {
   const yearEmpty = page !== null && page.counts.all === 0 && !needle && filter === 'all'
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-8">
       <PageHeader title={t('title')} help={<HelpPopover>{t('help')}</HelpPopover>} />
 
       {/* The toolbar hides while there is nothing to filter (convention 17). */}

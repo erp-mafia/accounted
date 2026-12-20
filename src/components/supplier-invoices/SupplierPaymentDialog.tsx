@@ -408,7 +408,7 @@ export function SupplierPaymentDialog({
                 <BankAppQrDisclosure qr={bankAppQr} />
 
                 <div className="flex justify-end gap-2">
-                  <Button variant="outline" onClick={() => onOpenChange(false)}>
+                  <Button variant="ghost" onClick={() => onOpenChange(false)}>
                     {t('cancel')}
                   </Button>
                   <Button
@@ -496,7 +496,7 @@ export function SupplierPaymentDialog({
               })}
             </div>
             <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-              <Button variant="outline" onClick={() => setDuplicateCandidates(null)}>
+              <Button variant="ghost" onClick={() => setDuplicateCandidates(null)}>
                 {t('cancel')}
               </Button>
               <Button variant="outline" onClick={() => handleMarkPaid(true)} disabled={isProcessing}>

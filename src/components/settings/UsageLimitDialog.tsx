@@ -130,7 +130,7 @@ export function UsageLimitDialog({
             <Button onClick={() => onOpenChange(false)}>{t('close')}</Button>
           ) : (
             <>
-              <Button variant="outline" onClick={() => onOpenChange(false)} disabled={busy}>
+              <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={busy}>
                 {t('cancel')}
               </Button>
               <Button onClick={() => void submit()} loading={busy} disabled={busy}>

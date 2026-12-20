@@ -138,7 +138,7 @@ export default function RetagLineDialog({ open, onOpenChange, line, onRetagged }
         {error && <p className="text-sm text-destructive">{error}</p>}
 
         <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={isSaving}>
+          <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={isSaving}>
             Avbryt
           </Button>
           <Button onClick={handleSave} disabled={!reasonValid} loading={isSaving}>

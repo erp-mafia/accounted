@@ -41,9 +41,9 @@ import { cn, formatRowAmount } from '@/lib/utils'
 import {
   formatCurrency,
   formatDate,
-  formatDateLong,
   formatDateTime,
 } from '@/lib/utils'
+import { useFormat } from '@/lib/hooks/use-format'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { useBulkSelection } from '@/lib/hooks/use-bulk-selection'
 import { rowsNeedingInterestDate } from '@/lib/skatteverket/interest-period'
@@ -132,6 +132,7 @@ interface TransaktionerEnvelope {
 
 export default function SkattekontoPage() {
   const { toast } = useToast()
+  const { formatDateLong } = useFormat()
   const { canWrite, lockedTitle } = useViewerLock()
   const t = useTranslations('skattekonto')
   const errorLocale = useLocale() as ErrorLocale

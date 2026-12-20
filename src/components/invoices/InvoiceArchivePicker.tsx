@@ -325,7 +325,7 @@ export function InvoiceArchivePicker({
           )}
 
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={close}>
+            <Button type="button" variant="ghost" onClick={close}>
               {t('picker_cancel')}
             </Button>
             <Button type="button" onClick={confirm} disabled={selected.length === 0}>

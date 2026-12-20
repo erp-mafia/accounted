@@ -112,7 +112,7 @@ export default function SupplierInvoiceMatchSuggestionDialog({
             ))}
           </div>
           <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-            <Button variant="outline" onClick={onCancel}>
+            <Button variant="ghost" onClick={onCancel}>
               {tCommon('cancel')}
             </Button>
             <Button variant="outline" onClick={onBookAnyway} disabled={processing}>

@@ -614,7 +614,7 @@ export default function BulkOrderBookingDialog({
           ) : (
             <>
               <Button
-                variant="outline"
+                variant="ghost"
                 onClick={() => onOpenChange(false)}
                 disabled={submitting}
               >

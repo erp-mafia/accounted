@@ -2514,7 +2514,7 @@ export default function JournalEntryList({
             )}
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setBulkOpen(false)} disabled={bulkSubmitting}>
+            <Button variant="ghost" onClick={() => setBulkOpen(false)} disabled={bulkSubmitting}>
               {t('bulk_cancel')}
             </Button>
             <Button onClick={handleBulkConfirm} disabled={!bulkCount} loading={bulkSubmitting}>

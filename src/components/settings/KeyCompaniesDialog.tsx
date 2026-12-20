@@ -123,7 +123,7 @@ export function KeyCompaniesDialog({
           <p className="text-xs text-muted-foreground">{t('companies_help')}</p>
         </div>
         <DialogFooter>
-          <Button variant="outline" onClick={onClose}>
+          <Button variant="ghost" onClick={onClose}>
             {t('cancel')}
           </Button>
           <Button onClick={handleSave} disabled={selected.size === 0} loading={isSaving}>

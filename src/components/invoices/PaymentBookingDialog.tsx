@@ -572,7 +572,7 @@ export default function PaymentBookingDialog({
 
         {(duplicateCandidates && duplicateCandidates.length > 0) || tab === 'new' ? (
           <DialogFooter>
-            <Button variant="outline" onClick={() => onOpenChange(false)} disabled={isSubmitting}>
+            <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={isSubmitting}>
               {t('cancel')}
             </Button>
             {duplicateCandidates && duplicateCandidates.length > 0 ? (

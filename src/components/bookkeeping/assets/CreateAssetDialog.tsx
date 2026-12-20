@@ -307,7 +307,7 @@ export function CreateAssetDialog({ open, onOpenChange, onCreated }: CreateAsset
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className={isK3 ? 'sm:max-w-2xl' : 'sm:max-w-md'}>
+      <DialogContent size={isK3 ? 'wide' : 'form'}>
         <DialogHeader>
           <DialogTitle>Ny anläggningstillgång</DialogTitle>
         </DialogHeader>
@@ -546,7 +546,7 @@ export function CreateAssetDialog({ open, onOpenChange, onCreated }: CreateAsset
           )}
         </div>
         <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={submitting}>
+          <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={submitting}>
             Avbryt
           </Button>
           <Button onClick={handleSubmit} loading={submitting}>

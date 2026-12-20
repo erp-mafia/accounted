@@ -332,7 +332,7 @@ export function CompanyMigrationResetDialog({
         ) : null}
 
         <DialogFooter>
-          <Button variant="outline" onClick={() => handleOpenChange(false)} disabled={isResetting}>
+          <Button variant="ghost" onClick={() => handleOpenChange(false)} disabled={isResetting}>
             {t('danger_cancel')}
           </Button>
           {eligibility?.eligible ? (

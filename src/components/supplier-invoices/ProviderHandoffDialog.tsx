@@ -231,7 +231,7 @@ export default function ProviderHandoffDialog({ open, onOpenChange, provider, in
         )}
         <DialogFooter>
           {/* A new button once some were refused: the pressed one is gone, and the focus goes to the one that is left. */}
-          <Button key={refused ? 'close' : 'cancel'} autoFocus={refused !== null} variant="outline" disabled={sending} onClick={() => onOpenChange(false)}>
+          <Button key={refused ? 'close' : 'cancel'} autoFocus={refused !== null} variant="ghost" disabled={sending} onClick={() => onOpenChange(false)}>
             {refused ? t('close') : t('cancel')}
           </Button>
           {!refused && preview && preview.eligible.length > 0 && (

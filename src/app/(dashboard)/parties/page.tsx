@@ -273,7 +273,7 @@ function CounterpartsPage() {
   const scbEnabled = !!list?.scbConfigured
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-8">
       <PageHeader
         title={t('cp_title')}
         help={<HelpPopover>{t('cp_help')}</HelpPopover>}
@@ -420,7 +420,7 @@ function CounterpartsPage() {
               }}
             />
             <DialogFooter>
-              <Button variant="outline" onClick={() => setRename(null)}>
+              <Button variant="ghost" onClick={() => setRename(null)}>
                 {tCommon('cancel')}
               </Button>
               <Button onClick={() => void saveRename()} disabled={busy || !rename.name.trim()}>

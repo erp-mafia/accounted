@@ -105,7 +105,7 @@ function OmbudSignatoryLinkDialogInner({ onClose }: { onClose: (changed: boolean
             <p className="text-xs leading-relaxed text-muted-foreground">{t('valid_weeks')}</p>
             {error && <AttnLine>{error}</AttnLine>}
             <DialogFooter>
-              <Button variant="outline" onClick={close}>
+              <Button variant="ghost" onClick={close}>
                 {t('cancel')}
               </Button>
               <Button onClick={() => void create()} loading={busy}>

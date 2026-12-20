@@ -153,7 +153,7 @@ function AccessForm({
       )}
 
       <DialogFooter>
-        <Button variant="outline" onClick={onCancel} disabled={saving}>
+        <Button variant="ghost" onClick={onCancel} disabled={saving}>
           {tCommon('cancel')}
         </Button>
         <Button onClick={() => onSave(all ? null : chosen)} disabled={!canSave} loading={saving}>

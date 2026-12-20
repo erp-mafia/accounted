@@ -199,7 +199,7 @@ export function CompanyDangerZone({ deleteDoor, onDeleteDoorChange }: CompanyDan
             />
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={closeDeleteDialog} disabled={isDeleting}>
+            <Button variant="ghost" onClick={closeDeleteDialog} disabled={isDeleting}>
               {t('danger_cancel')}
             </Button>
             <Button

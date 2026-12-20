@@ -71,7 +71,7 @@ export default function VoucherWarningsDialog({
             })}
           </ul>
           <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-            <Button variant="outline" onClick={onCancel} disabled={processing}>
+            <Button variant="ghost" onClick={onCancel} disabled={processing}>
               {cancelLabel ?? t('cancel')}
             </Button>
             <Button onClick={onConfirm} loading={processing}>

@@ -461,7 +461,7 @@ export function CollectionCaseCard({
             )}
             {error && <p className="text-[13px] text-destructive">{error}</p>}
             <DialogFooter>
-              <Button variant="outline" onClick={() => setDialog(null)} disabled={busy}>
+              <Button variant="ghost" onClick={() => setDialog(null)} disabled={busy}>
                 {tp('send_cancel')}
               </Button>
               <Button variant={spec.destructive ? 'destructive' : 'default'} onClick={() => void confirm()} loading={busy} disabled={!canConfirm}>

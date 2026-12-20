@@ -1137,7 +1137,7 @@ function NewRecurringScheduleForm({
       </Card>
 
       <div className="flex justify-end gap-2">
-        <Button type="button" variant="outline" onClick={onCancel}>
+        <Button type="button" variant="ghost" onClick={onCancel}>
           {t('cancel')}
         </Button>
         <Button type="submit" disabled={isSubmitting}>

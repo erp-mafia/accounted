@@ -156,7 +156,7 @@ export function ActivateAccountsDialog({
         </div>
 
         <DialogFooter>
-          <Button variant="outline" onClick={onCancel} disabled={submitting}>
+          <Button variant="ghost" onClick={onCancel} disabled={submitting}>
             Avbryt
           </Button>
           <Button onClick={handleConfirm} disabled={!canConfirm} loading={submitting}>

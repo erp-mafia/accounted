@@ -240,7 +240,7 @@ export function PurchaseCategoryChip({
                 {t('clear')}
               </Button>
             )}
-            <Button type="button" variant="outline" disabled={saving !== null} onClick={() => setOpen(false)}>
+            <Button type="button" variant="ghost" disabled={saving !== null} onClick={() => setOpen(false)}>
               {t('cancel')}
             </Button>
             <Button

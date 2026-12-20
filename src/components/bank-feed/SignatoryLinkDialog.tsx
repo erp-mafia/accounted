@@ -167,7 +167,7 @@ function SignatoryLinkDialogInner({ options, onClose }: { options: SignatoryLink
             <p className="text-xs text-muted-foreground">{t('valid_days')}</p>
             {error && <AttnLine>{error}</AttnLine>}
             <DialogFooter>
-              <Button type="button" variant="outline" onClick={onClose}>
+              <Button type="button" variant="ghost" onClick={onClose}>
                 {t('cancel')}
               </Button>
               <Button type="submit" loading={busy} disabled={!emailValid}>

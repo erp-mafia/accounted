@@ -242,7 +242,7 @@ export default function SplitOpeningBalanceDialog({ fiscalPeriodId, open, onOpen
         )}
 
         <DialogFooter>
-          <Button variant="outline" disabled={applying} onClick={() => onOpenChange(false)}>
+          <Button variant="ghost" disabled={applying} onClick={() => onOpenChange(false)}>
             {t('cancel')}
           </Button>
           <Button disabled={!preview?.can_apply} loading={applying} onClick={apply}>

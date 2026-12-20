@@ -243,7 +243,7 @@ export function VatFilingStatusCard({
             {error && <p className="text-[13px] text-destructive">{error}</p>}
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setOpen(false)} disabled={busy}>
+            <Button variant="ghost" onClick={() => setOpen(false)} disabled={busy}>
               {tCommon('cancel')}
             </Button>
             <Button

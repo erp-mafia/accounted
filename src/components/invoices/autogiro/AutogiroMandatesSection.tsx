@@ -211,7 +211,7 @@ function LinkCustomerDialog({
           />
         </div>
         <DialogFooter className="gap-2 sm:gap-0">
-          <Button type="button" variant="outline" disabled={saving} onClick={onClose}>
+          <Button type="button" variant="ghost" disabled={saving} onClick={onClose}>
             {tCommon('cancel')}
           </Button>
           <Button

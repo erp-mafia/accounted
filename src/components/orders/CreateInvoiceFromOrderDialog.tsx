@@ -282,7 +282,7 @@ export default function CreateInvoiceFromOrderDialog({
         </div>
 
         <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={submitting}>
+          <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={submitting}>
             {t('cancel')}
           </Button>
           <Button onClick={handleCreate} disabled={submitting || blocked}>

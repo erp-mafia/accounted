@@ -552,7 +552,7 @@ export function StockCountRegister() {
           <TotalsTable totals={formTotals} label={categoryLabel} t={t} />
 
           <div className="flex justify-end gap-2">
-            <Button variant="outline" onClick={() => setForm(null)} disabled={saving}>{t('cancel')}</Button>
+            <Button variant="ghost" onClick={() => setForm(null)} disabled={saving}>{t('cancel')}</Button>
             <Button onClick={saveForm} loading={saving}>{t('save')}</Button>
           </div>
         </section>
@@ -781,7 +781,7 @@ export function StockCountRegister() {
             )}
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setSignOpen(false)} disabled={saving}>{t('cancel')}</Button>
+            <Button variant="ghost" onClick={() => setSignOpen(false)} disabled={saving}>{t('cancel')}</Button>
             <Button onClick={sign} loading={saving} disabled={!signerName.trim()}>
               {signMode === 'bankid' ? t('sign_bankid') : t('sign')}
             </Button>

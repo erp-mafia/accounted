@@ -494,7 +494,7 @@ export function FeedConnectorPanel<C extends FeedPanelConnection, P extends Feed
                         {tf('disconnect_confirm')}
                       </Button>
                       <Button
-                        variant="outline"
+                        variant="ghost"
                         onClick={() => setConfirmDisconnectId(null)}
                         disabled={blocked}
                       >

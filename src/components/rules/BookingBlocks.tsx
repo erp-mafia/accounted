@@ -358,7 +358,7 @@ export default function BookingBlocks() {
               </p>
             )}
             <DialogFooter className="gap-2 sm:gap-2">
-              <Button type="button" variant="outline" onClick={() => setAdding(false)} disabled={saving}>
+              <Button type="button" variant="ghost" onClick={() => setAdding(false)} disabled={saving}>
                 {t('cancel')}
               </Button>
               <Button type="submit" loading={saving}>

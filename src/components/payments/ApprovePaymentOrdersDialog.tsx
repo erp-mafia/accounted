@@ -151,7 +151,7 @@ export function ApprovePaymentOrdersDialog({ orders, onOpenChange, onApproved, o
         <InvoiceDocumentSheet payment={payments.find((p) => p.key === documentKey) ?? null} onClose={() => setDocumentKey(null)} />
         {/* Three buttons can outgrow one line (a longer count, English): let the footer wrap instead of clipping the first button. */}
         <DialogFooter className="sm:flex-wrap sm:gap-y-2">
-          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={busy}>
+          <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={busy}>
             {t('cancel')}
           </Button>
           {onRequestSignature && (

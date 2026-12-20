@@ -215,7 +215,7 @@ export default function SpendVoucherPicker({ itemId, rawSha256, currentEntryId, 
       ) : null}
 
       <div className="flex justify-end gap-2">
-        <Button variant="outline" onClick={onCancel} disabled={submitting}>
+        <Button variant="ghost" onClick={onCancel} disabled={submitting}>
           {t('link_cancel')}
         </Button>
         <Button onClick={() => void link()} disabled={!canConfirm} loading={submitting}>

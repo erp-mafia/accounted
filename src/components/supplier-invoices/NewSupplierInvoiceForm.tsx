@@ -3427,7 +3427,7 @@ export default function NewSupplierInvoiceForm({
             </div>
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setShowNewSupplier(false)}>
+            <Button variant="ghost" onClick={() => setShowNewSupplier(false)}>
               {t('cancel')}
             </Button>
             <Button onClick={handleCreateSupplier} loading={isCreatingSupplier}>

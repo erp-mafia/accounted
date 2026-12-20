@@ -339,7 +339,7 @@ export default function MarkOrderBookedDialog({
             </Button>
           ) : (
             <>
-              <Button variant="outline" onClick={() => onOpenChange(false)} disabled={submitting}>
+              <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={submitting}>
                 {t('cancel')}
               </Button>
               <Button onClick={handleConfirm} loading={submitting}>

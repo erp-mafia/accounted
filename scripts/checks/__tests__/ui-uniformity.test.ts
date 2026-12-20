@@ -181,6 +181,29 @@ describe('findInSource', () => {
     expect(rules(`const ok = <div className="rounded-lg border border-border" />`)).toEqual([])
   })
 
+  it('flags an outline dismiss button, not a ghost one or another outline action', () => {
+    expect(rules(`const b = <Button variant="outline" onClick={close}>{t('cancel')}</Button>`)).toEqual(['cancel-not-ghost'])
+    expect(rules(`const b = <Button variant="outline" onClick={close}>\n  Avbryt\n</Button>`)).toEqual(['cancel-not-ghost'])
+    expect(rules(`const b = <Button variant="ghost" onClick={close}>{tCommon('cancel')}</Button>`)).toEqual([])
+    expect(rules(`const b = <Button variant="outline" onClick={back}>{t('back')}</Button>`)).toEqual([])
+    expect(rules(`const b = <Button variant="outline" onClick={no}>{t('dialog_duplicate_cancel')}</Button>`)).toEqual(['cancel-not-ghost'])
+    expect(rules(`const b = <Button variant="outline" onClick={no}>{cancelLabel ?? t('cancel')}</Button>`)).toEqual(['cancel-not-ghost'])
+    expect(rules(`const b = <Button variant="outline" onClick={no}>{done ? t('close') : t('cancel')}</Button>`)).toEqual(['cancel-not-ghost'])
+    expect(rules(`const b = <Button variant="outline" onClick={end}>{t('cancel_subscription')}</Button>`)).toEqual([])
+    // A dismiss made the primary on purpose (the safe choice) is not an outline button.
+    expect(rules(`const b = <Button onClick={no}>{t('dialog_duplicate_cancel')}</Button>`)).toEqual([])
+  })
+
+  it('flags a long date without the UI locale in a client component', () => {
+    const head = `'use client'\nimport { formatDateLong } from '@/lib/utils'\n`
+    expect(rules(head + `const a = formatDateLong(row.created_at)`)).toEqual(['long-date-without-locale'])
+    expect(rules(head + `const a = formatDateLong(row.created_at, locale)`)).toEqual([])
+    expect(rules(`'use client'\nimport { useFormat } from '@/lib/hooks/use-format'\nconst { formatDateLong } = useFormat()\nconst a = formatDateLong(x)`)).toEqual([])
+    expect(rules(`import { formatDateLong } from '@/lib/utils'\nconst a = formatDateLong(x)`)).toEqual([])
+    // The hook's formatDateLong shadows the import inside the component.
+    expect(rules(head + `function C() {\n  const { formatDateLong } = useFormat()\n  return formatDateLong(x)\n}`)).toEqual([])
+  })
+
   it('reads class strings, not comments or import paths', () => {
     expect(rules(`// the old list used shadow-lg and duration-200\nimport x from './shadow-lg'`)).toEqual([])
   })

@@ -109,7 +109,7 @@ export default function BatchDuplicateDialog({
           </div>
         </div>
         <DialogFooter>
-          <Button variant="outline" onClick={onCancel} disabled={processing}>
+          <Button variant="ghost" onClick={onCancel} disabled={processing}>
             {t('dialog_duplicate_cancel')}
           </Button>
           <Button onClick={onBookAll} loading={processing}>

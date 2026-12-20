@@ -19,7 +19,7 @@ export default async function KallorRoute() {
   if (!companyId || !isDecisionInboxEnabled(companyId)) redirect(WAYS_IN_HREF)
   const [t, hintClosed] = await Promise.all([getTranslations('kallor'), readKallorHintClosed()])
   return (
-    <div className="space-y-4">
+    <div className="space-y-8">
       <PageHeader title={t('title')} help={<HelpPopover>{t('intro')}</HelpPopover>} />
       <KallorGallery hintClosed={hintClosed} />
     </div>

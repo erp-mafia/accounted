@@ -337,7 +337,7 @@ function timeAgo(iso: string): string {
   if (h < 24) return `${h} h sedan`
   const d = Math.floor(h / 24)
   if (d < 30) return `${d} d sedan`
-  return formatDateLong(iso)
+  return formatDateLong(iso, 'sv')
 }
 
 function pickAmount(item: InboxItem): number | null {

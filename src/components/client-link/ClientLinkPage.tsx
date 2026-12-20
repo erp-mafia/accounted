@@ -283,7 +283,7 @@ function Start({
             <a href={bankIdAutostartHref(identify.session.autoStartToken)}>{t('open_bankid')}</a>
           </Button>
         )}
-        <Button variant="outline" onClick={() => setIdentify({ kind: 'idle', failed: null })}>
+        <Button variant="ghost" onClick={() => setIdentify({ kind: 'idle', failed: null })}>
           {t('cancel')}
         </Button>
         {!scanned && (

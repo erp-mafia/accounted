@@ -458,7 +458,7 @@ export function RunHeader({
             ))}
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => onPayslipDialogOpenChange(false)}>
+            <Button variant="ghost" onClick={() => onPayslipDialogOpenChange(false)}>
               {t('payslips_channel_cancel')}
             </Button>
             <Button
@@ -490,7 +490,7 @@ export function RunHeader({
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setCorrectOpen(false)}>
+            <Button variant="ghost" onClick={() => setCorrectOpen(false)}>
               {t('correct_dialog_cancel')}
             </Button>
             <Button

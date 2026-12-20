@@ -145,7 +145,7 @@ export function CustomerMergeDialog({
           {error ? <p className="text-[13px] text-destructive">{error}</p> : null}
         </div>
         <DialogFooter>
-          <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={busy}>
+          <Button type="button" variant="ghost" onClick={() => onOpenChange(false)} disabled={busy}>
             {tCommon('cancel')}
           </Button>
           <Button type="button" onClick={() => void confirm()} loading={busy} disabled={!preview || !!error}>

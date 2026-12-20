@@ -340,7 +340,7 @@ export function SendToCollectionDialog({ invoiceId, invoiceNumber, currency, ope
         )}
 
         <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={sending}>
+          <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={sending}>
             {tp('send_cancel')}
           </Button>
           {availability.start === 'ready' && (

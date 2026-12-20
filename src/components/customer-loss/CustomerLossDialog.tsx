@@ -244,7 +244,7 @@ export function CustomerLossDialog({ invoiceId, invoiceNumber, view, providerNam
         </div>
 
         <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={sending}>
+          <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={sending}>
             {t('cancel')}
           </Button>
           <Button onClick={() => void send()} loading={sending} disabled={!canSend}>

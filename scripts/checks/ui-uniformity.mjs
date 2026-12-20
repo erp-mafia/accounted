@@ -80,6 +80,14 @@
  *                           section divides with. A line that carries its own
  *                           colour (a red rule, a split button's seam) or is
  *                           dashed is a different line and passes.
+ *   long-date-without-locale  formatDateLong(date) from lib/utils in a client
+ *                           component: it writes Swedish month names under the
+ *                           English UI. Use useFormat()'s formatDateLong, or
+ *                           pass the locale ('sv' on a Swedish-only screen).
+ *   cancel-not-ghost        an outline <Button> that only says Avbryt
+ *                           ({t('cancel')}, {tCommon('cancel')}, "Avbryt"): the
+ *                           dismiss is the quiet ghost button, the primary is
+ *                           the one raised choice (convention 13).
  *
  * The message catalogues (messages/sv.json, messages/en.json) are read too:
  *   three-dot-ellipsis      a message written with "..." instead of "…".
@@ -310,6 +318,21 @@ function isDateLike(node, sf) {
   return false
 }
 
+// Whether `name` is bound by a declaration in a block around `node` (the
+// `const { formatDateLong } = useFormat()` that shadows an import), below the
+// file's own top level.
+function bindsName(binding, name) {
+  if (ts.isIdentifier(binding)) return binding.text === name
+  return binding.elements.some((e) => !ts.isOmittedExpression(e) && bindsName(e.name, name))
+}
+function declaredInScope(node, name) {
+  for (let n = node.parent; n && !ts.isSourceFile(n); n = n.parent) {
+    if (ts.isBlock(n) && n.statements.some((st) => ts.isVariableStatement(st) && st.declarationList.declarations.some((d) => bindsName(d.name, name)))) return true
+    if (ts.isFunctionLike(n) && n.parameters.some((p) => bindsName(p.name, name))) return true
+  }
+  return false
+}
+
 // A JSX text that is all its element holds (`<span>–</span>`), not a
 // separator between two values (`{from} – {to}`).
 function isOnlyChild(node) {
@@ -326,11 +349,39 @@ function isUiText(node) {
   return !!n && (ts.isJsxAttribute(n) || ts.isJsxExpression(n))
 }
 
+// A button whose whole label is the dismiss: "Avbryt", a message key named
+// cancel or *_cancel (t('cancel'), t('form_cancel')), or one of two such
+// keys (`cancelLabel ?? t('cancel')`, `done ? t('close') : t('cancel')`).
+const CANCEL_CALL_RE = /^\w+\((['"])(?:[\w.]*_)?cancel\1\)$/
+function isCancelExpression(e, sf) {
+  if (ts.isParenthesizedExpression(e)) return isCancelExpression(e.expression, sf)
+  if (ts.isConditionalExpression(e)) return isCancelExpression(e.whenTrue, sf) || isCancelExpression(e.whenFalse, sf)
+  if (ts.isBinaryExpression(e) && e.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken) return isCancelExpression(e.right, sf)
+  return CANCEL_CALL_RE.test(e.getText(sf))
+}
+function isCancelLabel(el, sf) {
+  const parts = el.children.filter((c) => !(ts.isJsxText(c) && !c.text.trim()))
+  if (parts.length !== 1) return false
+  const only = parts[0]
+  if (ts.isJsxText(only)) return only.text.trim() === 'Avbryt'
+  return ts.isJsxExpression(only) && !!only.expression && isCancelExpression(only.expression, sf)
+}
+
 /** All findings in one source file. `file` is the path relative to the source root. */
 export function findInSource(file, text) {
   const kind = file.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS
   const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, kind)
   const findings = []
+  // formatDateLong taken from lib/utils (not from useFormat) in a client file.
+  const isClient = /^\s*['"]use client['"]/.test(text)
+  const rawLongDate = isClient && sf.statements.some(
+    (st) =>
+      ts.isImportDeclaration(st) &&
+      st.moduleSpecifier.text === '@/lib/utils' &&
+      st.importClause?.namedBindings &&
+      ts.isNamedImports(st.importClause.namedBindings) &&
+      st.importClause.namedBindings.elements.some((e) => e.name.text === 'formatDateLong'),
+  )
   const push = (node, rule, detail) => {
     const { line } = sf.getLineAndCharacterOfPosition(node.getStart(sf))
     findings.push({ file, where: `${file}:${line + 1}`, rule, detail })
@@ -375,6 +426,13 @@ export function findInSource(file, text) {
       if (fill) push(node, 'see-through-sticky', fill)
     }
 
+    if (ts.isJsxElement(node) && tagName(node.openingElement) === 'Button' && isCancelLabel(node, sf)) {
+      const variant = node.openingElement.attributes.properties.find((a) => ts.isJsxAttribute(a) && a.name.getText(sf) === 'variant')
+      if (variant?.initializer && variant.initializer.getText(sf).replace(/["'{}]/g, '') === 'outline') {
+        push(node, 'cancel-not-ghost', 'variant="outline"')
+      }
+    }
+
     if (ts.isJsxElement(node) && tagName(node.openingElement) === 'Button' && containsTag(node, sf, (t) => t === 'SpinnerIcon')) {
       push(node, 'button-spinner', 'SpinnerIcon inside <Button>')
     }
@@ -407,6 +465,17 @@ export function findInSource(file, text) {
       } else if (method === 'toLocaleString' && isDateLike(receiver, sf)) {
         push(node, 'raw-date-format', `${receiver.getText(sf)}.toLocaleString`)
       }
+    }
+
+    if (
+      rawLongDate &&
+      ts.isCallExpression(node) &&
+      ts.isIdentifier(node.expression) &&
+      node.expression.text === 'formatDateLong' &&
+      node.arguments.length === 1 &&
+      !declaredInScope(node, 'formatDateLong')
+    ) {
+      push(node, 'long-date-without-locale', 'formatDateLong(date)')
     }
 
     if (ts.isJsxText(node) && THREE_DOTS_RE.test(node.text)) push(node, 'three-dot-ellipsis', node.text.trim())
@@ -513,6 +582,8 @@ export const UI_UNIFORMITY_HINTS = {
   'three-dot-ellipsis': 'write the ellipsis as one character: "Sparar…", not "Sparar..."',
   'dash-placeholder': "an empty value is '-', as in every list and DefEmpty",
   'em-dash-in-text': 'use a colon, comma or semicolon instead of an em dash; a range keeps its en dash (1–28)',
+  'long-date-without-locale': "take formatDateLong from useFormat() (lib/hooks/use-format), or pass the locale: formatDateLong(date, locale)",
+  'cancel-not-ghost': 'a dismiss is variant="ghost"; the dialog\'s one primary carries the weight',
   'full-divider': 'divide with the hairline: border-t-hairline / border-b-hairline, border-t-total on a Summa row, divide-y-hairline on a list',
   'see-through-sticky': 'give it an opaque background and lay the tint over it: POPOVER_STICKY_FILL_CLASS (components/ui/popover-surface.ts) in a popover, bg-background bg-linear-to-b from-muted to-muted on the page',
 }

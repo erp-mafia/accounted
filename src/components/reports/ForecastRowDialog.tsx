@@ -145,7 +145,7 @@ export function ForecastRowDialog({ today, onOpenChange, onAdded }: ForecastRowD
             {amountText !== '' && !amountValid && <div className="text-xs text-destructive">{t('form_amount_invalid')}</div>}
           </div>
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={busy}>
+            <Button type="button" variant="ghost" onClick={() => onOpenChange(false)} disabled={busy}>
               {t('form_cancel')}
             </Button>
             <Button type="submit" loading={busy} disabled={!canSubmit}>

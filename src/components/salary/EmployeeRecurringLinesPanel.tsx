@@ -406,7 +406,7 @@ export function EmployeeRecurringLinesPanel({
           </div>
 
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={reset} disabled={submitting}>{t('form_cancel')}</Button>
+            <Button type="button" variant="ghost" onClick={reset} disabled={submitting}>{t('form_cancel')}</Button>
             <Button type="button" onClick={handleAdd} loading={submitting}>
               {t('form_save')}
             </Button>

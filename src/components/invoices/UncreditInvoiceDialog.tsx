@@ -153,7 +153,7 @@ export default function UncreditInvoiceDialog({
   if (view.kind === 'loading') {
     body = <p className="text-sm text-muted-foreground">{t('uncredit_loading')}</p>
     footer = (
-      <Button variant="outline" onClick={() => onOpenChange(false)}>
+      <Button variant="ghost" onClick={() => onOpenChange(false)}>
         {tCommon('cancel')}
       </Button>
     )
@@ -219,7 +219,7 @@ export default function UncreditInvoiceDialog({
     )
     footer = (
       <>
-        <Button variant="outline" onClick={() => onOpenChange(false)} disabled={submitting}>
+        <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={submitting}>
           {tCommon('cancel')}
         </Button>
         <Button

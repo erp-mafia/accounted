@@ -186,7 +186,7 @@ export function BulkHandoverDialog({ open, onOpenChange, invoices, displayName, 
             <Button onClick={() => onOpenChange(false)}>{tp('batch_close')}</Button>
           ) : (
             <>
-              <Button variant="outline" onClick={() => onOpenChange(false)} disabled={summary.running}>
+              <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={summary.running}>
                 {tp('send_cancel')}
               </Button>
               <Button onClick={() => void send()} loading={summary.running} disabled={loading || toSend.length === 0 || ran}>

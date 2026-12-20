@@ -232,7 +232,7 @@ export default function TransactionAttachDocumentDialog({
         </div>
 
         <DialogFooter>
-          <Button variant="outline" disabled={isAttaching} onClick={() => onOpenChange(false)}>
+          <Button variant="ghost" disabled={isAttaching} onClick={() => onOpenChange(false)}>
             {t('cancel')}
           </Button>
           <Button disabled={!selectedDocumentId} loading={isAttaching} onClick={handleAttach}>

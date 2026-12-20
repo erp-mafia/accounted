@@ -127,7 +127,7 @@ export default function MoveTransactionCashAccountDialog({
         </div>
         <DialogFooter className="gap-2 sm:gap-0">
           <Button
-            variant="outline"
+            variant="ghost"
             onClick={() => onOpenChange(false)}
             disabled={isSaving}
           >

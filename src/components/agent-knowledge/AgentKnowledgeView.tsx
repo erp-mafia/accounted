@@ -8,7 +8,7 @@ import {
   SettingsSectionHeader,
 } from '@/components/settings/SettingsRows'
 import { EmptyState } from '@/components/ui/empty-state'
-import { formatDateLong } from '@/lib/utils'
+import { useFormat } from '@/lib/hooks/use-format'
 import type { LedgerContext } from '@/lib/agent-context/ledger-context'
 import type { DeepLedgerContext } from '@/lib/agent-context/ledger-deep'
 import type { AgentCompetence } from '@/lib/agent-context/agent-competence'
@@ -31,6 +31,7 @@ export function AgentKnowledgeView({
   heading?: boolean
 }) {
   const t = useTranslations('agentKnowledge')
+  const { formatDateLong } = useFormat()
 
   const { meta, explicit_rules, vat_profile, conventions } = context
 

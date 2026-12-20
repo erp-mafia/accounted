@@ -528,7 +528,7 @@ export function FinanceLeaseRegister() {
             ))}
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setCreating(false)} disabled={saving}>
+            <Button variant="ghost" onClick={() => setCreating(false)} disabled={saving}>
               {t('cancel')}
             </Button>
             <Button onClick={create} loading={saving} disabled={!form.name.trim() || !form.start_date}>

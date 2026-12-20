@@ -226,7 +226,7 @@ export function TaxAssessmentNoticesPanel() {
                 {saving ? t('saving') : t(editingId ? 'update_action' : 'save_action')}
               </Button>
               {editingId && (
-                <Button type="button" variant="outline" onClick={resetForm} disabled={saving}>
+                <Button type="button" variant="ghost" onClick={resetForm} disabled={saving}>
                   {t('cancel')}
                 </Button>
               )}

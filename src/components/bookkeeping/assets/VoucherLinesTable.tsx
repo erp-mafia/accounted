@@ -65,7 +65,7 @@ export function VoucherDialogFooter({
 }) {
   return (
     <DialogFooter>
-      <Button variant="outline" onClick={onCancel} disabled={busy}>
+      <Button variant="ghost" onClick={onCancel} disabled={busy}>
         {t('cancel')}
       </Button>
       <Button onClick={() => onRun(!previewed)} loading={busy}>

@@ -67,7 +67,7 @@ export function ArkivReview() {
   const openSheet = (q: ArkivQuestion) => setOpen(decisionDocumentFor(q))
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-8">
       <PageHeader
         title={t('review_title')}
         help={<HelpPopover>{t('review_help')}</HelpPopover>}

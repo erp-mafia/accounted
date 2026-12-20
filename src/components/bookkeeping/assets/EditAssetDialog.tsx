@@ -394,7 +394,7 @@ export function EditAssetDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className={isK3 || hasComponents ? 'sm:max-w-2xl' : 'sm:max-w-md'}>
+      <DialogContent size={isK3 || hasComponents ? 'wide' : 'form'}>
         <DialogHeader>
           <DialogTitle>Ändra anläggningstillgång</DialogTitle>
         </DialogHeader>
@@ -714,7 +714,7 @@ export function EditAssetDialog({
             <span className="hidden sm:block" />
           )}
           <div className="flex flex-col-reverse gap-2 sm:flex-row">
-            <Button variant="outline" onClick={() => onOpenChange(false)} disabled={submitting}>
+            <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={submitting}>
               Avbryt
             </Button>
             <Button

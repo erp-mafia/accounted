@@ -245,7 +245,7 @@ function ClientLinkDialogBody({
         </div>
       )}
       <DialogFooter>
-        <Button variant="outline" onClick={onClose}>
+        <Button variant="ghost" onClick={onClose}>
           {t('connect_cancel')}
         </Button>
         <Button onClick={send} loading={sending} disabled={!view || nothingChosen || !email.trim().includes('@')}>

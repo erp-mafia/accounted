@@ -340,7 +340,7 @@ export default function RotRutPayoutMatchDialog({
         )}
 
         <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={isConfirming}>
+          <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={isConfirming}>
             {t('cancel')}
           </Button>
           <Button

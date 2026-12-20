@@ -2662,7 +2662,7 @@ export default function JournalEntryForm({
             <DialogDescription>{t('clear_all_confirm_body')}</DialogDescription>
           </DialogHeader>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setShowClearConfirm(false)}>
+            <Button variant="ghost" onClick={() => setShowClearConfirm(false)}>
               {t('clear_all_cancel')}
             </Button>
             <Button

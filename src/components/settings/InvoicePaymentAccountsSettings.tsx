@@ -852,7 +852,7 @@ export function InvoicePaymentAccountsSettings({
                           {account.invoice_payee ? t('hide_on_invoices') : t('show_on_invoices')}
                         </button>
                         <div className="flex gap-2">
-                          <Button type="button" variant="outline" onClick={cancelEdit} disabled={isSaving}>
+                          <Button type="button" variant="ghost" onClick={cancelEdit} disabled={isSaving}>
                             {t('cancel')}
                           </Button>
                           <Button type="button" onClick={saveEdit} disabled={isSaving}>
@@ -911,7 +911,7 @@ export function InvoicePaymentAccountsSettings({
               </SettingsRow>
               {renderPayeeFields(newCurrency, 'payee-new')}
               <div className="flex justify-end gap-2 px-1 py-3">
-                <Button type="button" variant="outline" onClick={cancelEdit} disabled={isSaving}>
+                <Button type="button" variant="ghost" onClick={cancelEdit} disabled={isSaving}>
                   {t('cancel')}
                 </Button>
                 <Button type="button" onClick={saveNew} disabled={isSaving}>

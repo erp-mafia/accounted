@@ -238,7 +238,7 @@ export function FiscalYearEditDialog({
         </div>
 
         <DialogFooter>
-          <Button variant="outline" onClick={() => handleOpenChange(false)} disabled={isSaving}>
+          <Button variant="ghost" onClick={() => handleOpenChange(false)} disabled={isSaving}>
             {t('fy_confirm_cancel')}
           </Button>
           <Button onClick={handleSave} disabled={!canSave} loading={isSaving}>

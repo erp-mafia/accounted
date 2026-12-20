@@ -334,7 +334,7 @@ export function HandoverBatchDialog({ operationId, open, onOpenChange, onCommitt
             <Button onClick={() => onOpenChange(false)}>{tp('batch_close')}</Button>
           ) : (
             <>
-              <Button variant="outline" onClick={() => onOpenChange(false)} disabled={sending}>
+              <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={sending}>
                 {tp('send_cancel')}
               </Button>
               {view?.status === 'pending' && (

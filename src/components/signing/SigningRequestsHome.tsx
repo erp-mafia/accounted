@@ -149,7 +149,7 @@ export function SigningRequestsHome() {
   }
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-8">
       <PageHeader
         title={t('list_title')}
         help={<HelpPopover>{signing.available ? t('list_help_upload') : t('list_help')}</HelpPopover>}

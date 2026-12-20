@@ -557,7 +557,7 @@ export function CapitalEvents() {
   function confirmFooter(onCancel: () => void, submit: (dryRun: boolean) => void, confirmLabel: string) {
     return (
       <DialogFooter>
-        <Button variant="outline" onClick={onCancel} disabled={busy}>
+        <Button variant="ghost" onClick={onCancel} disabled={busy}>
           {t('cancel')}
         </Button>
         {preview ? (

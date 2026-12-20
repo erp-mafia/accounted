@@ -440,7 +440,7 @@ export default function LinkVoucherPicker({
       )}
 
       <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-        <Button variant="outline" onClick={onCancel} disabled={submitting}>
+        <Button variant="ghost" onClick={onCancel} disabled={submitting}>
           {t('cancel')}
         </Button>
         <Button

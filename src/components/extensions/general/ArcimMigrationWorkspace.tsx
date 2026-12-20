@@ -1115,13 +1115,13 @@ export function ProviderStep({
                       {consent.companyName && <>{consent.companyName} · </>}
                       {lastImport ? (
                         <>
-                          Senaste import {formatDateLong(lastImport.imported_at ?? lastImport.created_at)}
+                          Senaste import {formatDateLong(lastImport.imported_at ?? lastImport.created_at, 'sv')}
                           {lastImport.transactions_count != null && (
                             <span className="tabular-nums">, {lastImport.transactions_count} verifikationer</span>
                           )}
                         </>
                       ) : (
-                        <>Ansluten {consent.createdAt ? formatDateLong(consent.createdAt) : ''}</>
+                        <>Ansluten {consent.createdAt ? formatDateLong(consent.createdAt, 'sv') : ''}</>
                       )}
                     </p>
                     {(connectionStatus?.entityCounts.customers ?? 0) > 0 && (

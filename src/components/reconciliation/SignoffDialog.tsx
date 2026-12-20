@@ -356,7 +356,7 @@ export function SignoffDialog({
           )}
         </div>
         <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={busy}>
+          <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={busy}>
             {t('signoff_cancel')}
           </Button>
           <Button onClick={() => void submit()} disabled={!canSubmit} aria-busy={busy}>

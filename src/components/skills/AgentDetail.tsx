@@ -628,7 +628,7 @@ export function ShareBox({ status, canWrite, onShare, publishedUrl, reviewNote, 
             {failed && <p role="alert" className={styles.shareHint}>{failed}</p>}
           </form>
           <DialogFooter className="gap-2 sm:gap-2">
-            <Button variant="outline" onClick={() => setOpen(false)}>{t('cancel')}</Button>
+            <Button variant="ghost" onClick={() => setOpen(false)}>{t('cancel')}</Button>
             <Button type="submit" form="share-form" disabled={!canWrite || !confirmed || !handleOk} loading={state === 'sending'}>{t('share_submit')}</Button>
           </DialogFooter>
         </DialogContent>

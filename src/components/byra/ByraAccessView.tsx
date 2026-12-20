@@ -18,7 +18,8 @@ import { useListViewAddress } from '@/lib/hooks/use-list-view-address'
 import { readListSearch } from '@/lib/navigation/list-view-query'
 import { CONNECTION_PERMISSIONS, connectionReach, limitedStates, type PermissionState } from '@/lib/byra/access-model'
 import { permissionMessageKey } from '@/lib/permissions/catalog'
-import { cn, formatDateLong } from '@/lib/utils'
+import { cn } from '@/lib/utils'
+import { useFormat } from '@/lib/hooks/use-format'
 import type { AccessConnection, AccessPerson, AccessSide, ByraAccess } from '@/lib/byra/access'
 import type { ConnectionCalls } from '@/lib/byra/access-calls'
 import { ConnectionLimitsEditor, useSaveLimits } from './ConnectionLimitsEditor'
@@ -346,6 +347,7 @@ function ConnectionBody({ connection, clientName }: { connection: AccessConnecti
   const t = useTranslations('byra_access')
   const tPermissions = useTranslations('permissions')
   const actorWords = useActorWords()
+  const { formatDateLong } = useFormat()
   const [editing, setEditing] = useState(false)
   const { save, saving, error } = useSaveLimits(connection.id)
   const { limits, mayLimit } = connection

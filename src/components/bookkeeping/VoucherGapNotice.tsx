@@ -419,7 +419,7 @@ export default function VoucherGapNotice({
             {t('gap_dialog_counter', { count: draft.length, max: EXPLANATION_MAX })}
           </p>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setTarget(null)} disabled={saving}>
+            <Button variant="ghost" onClick={() => setTarget(null)} disabled={saving}>
               {t('gap_cancel')}
             </Button>
             <Button onClick={save} loading={saving} disabled={draft.trim().length === 0}>

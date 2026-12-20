@@ -215,7 +215,7 @@ function SignatoryFlow({
   const titleMark = flowShowsBankMark(state, titleBank)
   const title = flowTitle(state, titleBank, tFlow)
   const cancelButton = (
-    <Button variant="outline" onClick={requestCancel}>
+    <Button variant="ghost" onClick={requestCancel}>
       {tFlow('cancel')}
     </Button>
   )

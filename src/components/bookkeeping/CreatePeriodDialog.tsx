@@ -202,7 +202,7 @@ export default function CreatePeriodDialog({ open, onOpenChange, entryDate, peri
             </div>
 
             <DialogFooter>
-              <Button variant="outline" onClick={() => onOpenChange(false)} disabled={isSubmitting}>
+              <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={isSubmitting}>
                 {tCommon('cancel')}
               </Button>
               <Button onClick={handleCreate} disabled={!name || !periodStart || !periodEnd} loading={isSubmitting}>

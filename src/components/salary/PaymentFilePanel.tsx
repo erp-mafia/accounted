@@ -429,7 +429,7 @@ export function PaymentFilePanel({
           {t('new_version_confirm')}
         </label>
         <DialogFooter>
-          <Button variant="outline" onClick={() => setNewVersionOpen(false)} disabled={downloading}>
+          <Button variant="ghost" onClick={() => setNewVersionOpen(false)} disabled={downloading}>
             {t('new_version_cancel')}
           </Button>
           <Button onClick={() => void handleNewVersion()} disabled={!newVersionConfirmed} loading={downloading}>

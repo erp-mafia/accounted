@@ -151,7 +151,7 @@ export function RequestSigningLinkPanel({ orders, onClose, onIssued, withHeader 
       <p className="text-xs text-muted-foreground">{t('valid_hours')}</p>
       {error && <AttnLine>{error}</AttnLine>}
       <DialogFooter>
-        <Button type="button" variant="outline" onClick={onClose} disabled={busy !== null}>
+        <Button type="button" variant="ghost" onClick={onClose} disabled={busy !== null}>
           {t('cancel')}
         </Button>
         <Button type="button" variant="outline" onClick={() => issue('copy')} loading={busy === 'copy'} disabled={busy !== null || !emailValid}>

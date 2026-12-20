@@ -4103,7 +4103,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
               </DialogConsequence>
             )}
             <Button
-              variant="outline"
+              variant="ghost"
               onClick={() => setShowPeppolSendDialog(false)}
               disabled={isSendingPeppol}
             >
@@ -4143,7 +4143,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
           </DialogHeader>
           <DialogFooter>
             <Button
-              variant="outline"
+              variant="ghost"
               onClick={() => setMailboxConfirmProvider(null)}
               disabled={isSendingMailbox}
             >
@@ -4193,7 +4193,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setShowDeleteDialog(false)} disabled={isDeleting}>
+            <Button variant="ghost" onClick={() => setShowDeleteDialog(false)} disabled={isDeleting}>
               {t('delete_dialog_cancel')}
             </Button>
             <Button variant="destructive" onClick={deleteInvoice} loading={isDeleting}>
@@ -4232,7 +4232,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
             </AttnLine>
           )}
           <DialogFooter>
-            <Button variant="outline" onClick={() => setShowFinalizeDialog(false)} disabled={isFinalizing}>
+            <Button variant="ghost" onClick={() => setShowFinalizeDialog(false)} disabled={isFinalizing}>
               {t('finalize_dialog_cancel')}
             </Button>
             <Button onClick={finalizeInvoice} loading={isFinalizing}>
@@ -4268,7 +4268,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
             </DialogDescription>
           </DialogHeader>
           <DialogFooter className="sm:flex-wrap sm:gap-2 sm:space-x-0">
-            <Button variant="outline" onClick={() => setDraftDownloadPrompt(null)}>
+            <Button variant="ghost" onClick={() => setDraftDownloadPrompt(null)}>
               {tCommon('cancel')}
             </Button>
             <Button
@@ -4325,7 +4325,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
           </DialogHeader>
           <DialogFooter>
             <Button
-              variant="outline"
+              variant="ghost"
               onClick={() => setPdfArchiveIssue(null)}
               disabled={isDownloading}
             >

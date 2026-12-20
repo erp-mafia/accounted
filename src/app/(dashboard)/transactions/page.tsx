@@ -5740,7 +5740,7 @@ export default function TransactionsPage() {
               ))}
             </div>
             <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-              <Button variant="outline" onClick={() => setCiMatchSuggestion(null)}>
+              <Button variant="ghost" onClick={() => setCiMatchSuggestion(null)}>
                 Avbryt
               </Button>
               <Button

@@ -1574,7 +1574,7 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
             </div>
           )}
           <DialogFooter>
-            <Button variant="outline" onClick={() => setApproveOverride(null)} disabled={actionLoading === 'approve'}>
+            <Button variant="ghost" onClick={() => setApproveOverride(null)} disabled={actionLoading === 'approve'}>
               {t('approve_override_cancel')}
             </Button>
             <Button onClick={() => doApprove(true)} loading={actionLoading === 'approve'}>

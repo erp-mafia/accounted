@@ -282,7 +282,7 @@ export function FiscalYearResetDialog({
             </Button>
           )}
           <Button
-            variant="outline"
+            variant="ghost"
             onClick={() => handleOpenChange(false)}
             disabled={isResetting}
           >

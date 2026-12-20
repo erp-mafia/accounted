@@ -256,7 +256,7 @@ function AccessChoice({
         <p className="pt-1 text-xs text-muted-foreground">{t('access_terms')}</p>
       </div>
       <DialogFooter>
-        <Button variant="outline" disabled={pending} onClick={onDone}>
+        <Button variant="ghost" disabled={pending} onClick={onDone}>
           {t('cancel')}
         </Button>
         <Button

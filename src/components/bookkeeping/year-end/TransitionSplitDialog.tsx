@@ -185,7 +185,7 @@ export function TransitionSplitDialog({
               {t('split_undo')}
             </Button>
           )}
-          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={busy}>
+          <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={busy}>
             {t('cancel')}
           </Button>
           <Button onClick={save} loading={busy}>

@@ -289,7 +289,7 @@ export function DeadlineForm({
             <div className="flex items-center gap-2">
               <Button
                 type="button"
-                variant="outline"
+                variant="ghost"
                 onClick={() => onOpenChange(false)}
               >
                 Avbryt

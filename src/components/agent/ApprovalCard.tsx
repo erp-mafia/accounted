@@ -488,7 +488,7 @@ export default function ApprovalCard({
               Avvisa
             </Button>
             <Button
-              variant="outline"
+              variant="ghost"
               onClick={() => setShowRejectForm(false)}
               disabled={isBusy}
               className="flex-1"
@@ -514,7 +514,7 @@ export default function ApprovalCard({
               Aktivera och godkänn
             </Button>
             <Button
-              variant="outline"
+              variant="ghost"
               onClick={() => setAccountsToActivate(null)}
               disabled={isBusy}
               className="flex-1"

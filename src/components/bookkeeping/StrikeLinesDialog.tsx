@@ -396,7 +396,7 @@ export default function StrikeLinesDialog({ entry, open, onOpenChange, onCorrect
               <span data-ph-mask="">{refusalMessage}</span>
             </DialogConsequence>
           )}
-          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={isSubmitting}>
+          <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={isSubmitting}>
             Avbryt
           </Button>
           <Button onClick={handleSubmit} disabled={!canSubmit || isSubmitting}>

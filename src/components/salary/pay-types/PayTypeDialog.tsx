@@ -233,7 +233,7 @@ export function PayTypeDialog({
         </div>
 
         <DialogFooter>
-          <Button type="button" variant="outline" disabled={saving} onClick={close}>
+          <Button type="button" variant="ghost" disabled={saving} onClick={close}>
             {t('cancel')}
           </Button>
           <Button type="button" onClick={handleSave} loading={saving}>

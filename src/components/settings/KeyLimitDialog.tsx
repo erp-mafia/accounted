@@ -150,7 +150,7 @@ export function KeyLimitDialog({
           </p>
         </div>
         <DialogFooter>
-          <Button variant="outline" onClick={onClose}>
+          <Button variant="ghost" onClick={onClose}>
             {t('cancel')}
           </Button>
           <Button onClick={handleSave} disabled={!parsed.valid} loading={isSaving}>

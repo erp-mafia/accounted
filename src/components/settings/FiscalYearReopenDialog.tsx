@@ -290,7 +290,7 @@ export function FiscalYearReopenDialog({
         ) : null}
 
         <DialogFooter>
-          <Button variant="outline" onClick={() => handleOpenChange(false)} disabled={isReopening}>
+          <Button variant="ghost" onClick={() => handleOpenChange(false)} disabled={isReopening}>
             {t('fy_confirm_cancel')}
           </Button>
           {eligibility?.eligible ? (

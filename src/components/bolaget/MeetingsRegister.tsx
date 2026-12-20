@@ -1056,7 +1056,7 @@ export function MeetingsRegister() {
             </div>
           )}
           <DialogFooter>
-            <Button variant="outline" onClick={() => setEditForm(null)} disabled={busy}>
+            <Button variant="ghost" onClick={() => setEditForm(null)} disabled={busy}>
               {t('cancel')}
             </Button>
             <Button onClick={saveEdit} loading={busy}>
@@ -1230,7 +1230,7 @@ export function MeetingsRegister() {
             </div>
           )}
           <DialogFooter>
-            <Button variant="outline" onClick={() => setDecisionForm(null)} disabled={busy}>
+            <Button variant="ghost" onClick={() => setDecisionForm(null)} disabled={busy}>
               {t('cancel')}
             </Button>
             <Button onClick={saveDecision} loading={busy}>
@@ -1282,7 +1282,7 @@ export function MeetingsRegister() {
             </div>
           )}
           <DialogFooter>
-            <Button variant="outline" onClick={() => setSignForm(null)} disabled={busy}>
+            <Button variant="ghost" onClick={() => setSignForm(null)} disabled={busy}>
               {t('cancel')}
             </Button>
             <Button onClick={sign} loading={busy} disabled={signForm?.mode === 'manual' && !signForm.names.trim()}>

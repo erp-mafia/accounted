@@ -140,7 +140,7 @@ export function RequestMorePaymentsDialog({
             )}
             {error && <AttnLine>{error}</AttnLine>}
             <DialogFooter>
-              <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={busy}>
+              <Button type="button" variant="ghost" onClick={() => onOpenChange(false)} disabled={busy}>
                 {t('cancel')}
               </Button>
               <Button type="submit" loading={busy} disabled={busy || !valid}>
@@ -301,7 +301,7 @@ export function BuyPaymentPacksDialog({
         )}
         {error && <AttnLine>{error}</AttnLine>}
         <DialogFooter>
-          <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={busy}>
+          <Button type="button" variant="ghost" onClick={() => onOpenChange(false)} disabled={busy}>
             {t('cancel')}
           </Button>
           <Button type="submit" loading={busy} disabled={busy || !direction}>

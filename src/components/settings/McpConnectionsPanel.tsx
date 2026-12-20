@@ -8,7 +8,6 @@ import {
   CommandLineIcon,
   DevicePhoneMobileIcon,
   KeyIcon,
-  SpinnerIcon,
 } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { LoadError } from '@/components/ui/empty-state'
@@ -18,6 +17,7 @@ import { AttnLine } from '@/components/ui/attn-line'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/info-tooltip'
 import { DestructiveConfirmDialog, useDestructiveConfirm } from '@/components/ui/destructive-confirm-dialog'
 import { SettingsGroup, SettingsSeg } from '@/components/settings/SettingsRows'
+import { SettingsListSkeleton } from '@/components/settings/SettingsLoadingSkeleton'
 import {
   CLAUDE_CONNECTORS_HOME,
   CONNECT_TARGETS,
@@ -406,13 +406,7 @@ export function McpConnectionsPanel({
     </div>
   )
 
-  if (isLoading) {
-    return (
-      <div className="flex items-center justify-center py-12">
-        <SpinnerIcon className="h-5 w-5 animate-spin text-muted-foreground" />
-      </div>
-    )
-  }
+  if (isLoading) return <SettingsListSkeleton rows={3} />
 
   // Unknown is not "nothing connected": the hero and the tiles would invite a
   // user who is already connected to add a second connection.

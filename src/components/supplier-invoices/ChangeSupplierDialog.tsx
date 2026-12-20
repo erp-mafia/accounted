@@ -90,7 +90,7 @@ export function ChangeSupplierDialog({
           {booked && <p className="text-[13px] text-muted-foreground">{t('change_supplier_booked_note')}</p>}
         </div>
         <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={saving}>
+          <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={saving}>
             {tCommon('cancel')}
           </Button>
           <Button onClick={() => void save()} loading={saving} disabled={!supplierId}>

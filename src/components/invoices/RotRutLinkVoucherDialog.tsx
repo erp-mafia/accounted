@@ -196,7 +196,7 @@ export default function RotRutLinkVoucherDialog({
         )}
 
         <DialogFooter>
-          <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={linking}>
+          <Button type="button" variant="ghost" onClick={() => onOpenChange(false)} disabled={linking}>
             {t('link_voucher_cancel')}
           </Button>
           <Button type="button" onClick={() => void link()} disabled={!selected} loading={linking}>

@@ -370,7 +370,7 @@ export function AccountingFrameworkForm({ current, onSaved }: AccountingFramewor
             </div>
           )}
           <DialogFooter>
-            <Button variant="outline" onClick={resetDialog} disabled={saving}>
+            <Button variant="ghost" onClick={resetDialog} disabled={saving}>
               Avbryt
             </Button>
             <Button

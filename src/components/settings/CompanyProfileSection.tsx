@@ -154,7 +154,7 @@ export function CompanyProfileSection() {
             {submitting ? 'Hämtar…' : 'Hämta'}
           </Button>
           {fetchedAt && (
-            <SettingsRowNote>Uppdaterad {formatDateLong(fetchedAt)}</SettingsRowNote>
+            <SettingsRowNote>Uppdaterad {formatDateLong(fetchedAt, 'sv')}</SettingsRowNote>
           )}
           {error && <span className="basis-full text-xs text-destructive">{error}</span>}
         </form>

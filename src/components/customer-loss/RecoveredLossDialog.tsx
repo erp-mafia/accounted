@@ -115,7 +115,7 @@ export function RecoveredLossDialog({ invoiceId, invoiceNumber, left, closing, t
           </div>
         </div>
         <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={sending}>
+          <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={sending}>
             {t('cancel')}
           </Button>
           <Button onClick={() => void send()} loading={sending} disabled={!canSend}>

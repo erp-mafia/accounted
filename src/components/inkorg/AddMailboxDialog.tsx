@@ -1362,7 +1362,7 @@ function BilloCreateForm({ onCancel, onCreated }: { onCancel: () => void; onCrea
       {attention}
 
       <DialogFooter>
-        <Button type="button" variant="outline" onClick={onCancel} disabled={submitting}>
+        <Button type="button" variant="ghost" onClick={onCancel} disabled={submitting}>
           {tCommon('cancel')}
         </Button>
         <Button type="submit" loading={submitting} disabled={!canSubmit}>

@@ -428,7 +428,7 @@ export function MatchVoucherDialog({
         </div>
 
         <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={submitting}>
+          <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={submitting}>
             Avbryt
           </Button>
           <Button onClick={handleConfirm} disabled={!canSubmit} loading={submitting}>

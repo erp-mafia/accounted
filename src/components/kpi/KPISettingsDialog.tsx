@@ -251,7 +251,7 @@ export function KPISettingsDialog({ preferences, onSave, saving }: KPISettingsDi
           </button>
           <div className="flex gap-2">
             <DialogClose asChild>
-              <Button variant="outline" disabled={saving}>
+              <Button variant="ghost" disabled={saving}>
                 {tCommon('cancel')}
               </Button>
             </DialogClose>

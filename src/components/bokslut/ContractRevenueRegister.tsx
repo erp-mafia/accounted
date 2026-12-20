@@ -582,7 +582,7 @@ export function ContractRevenueRegister() {
             </div>
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setEditing(null)} disabled={saving}>
+            <Button variant="ghost" onClick={() => setEditing(null)} disabled={saving}>
               {t('cancel')}
             </Button>
             <Button onClick={saveContract} loading={saving} disabled={!form.name.trim() || !form.figures_as_of}>

@@ -347,7 +347,7 @@ export function ReminderBatchDialog({ operationId, open, onOpenChange, onCommitt
             <Button onClick={() => onOpenChange(false)}>{t('batch_close')}</Button>
           ) : (
             <>
-              <Button variant="outline" disabled={sending} onClick={() => onOpenChange(false)}>
+              <Button variant="ghost" disabled={sending} onClick={() => onOpenChange(false)}>
                 {t('batch_cancel')}
               </Button>
               {pending && canApprove && (

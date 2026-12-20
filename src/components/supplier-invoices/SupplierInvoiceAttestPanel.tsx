@@ -277,7 +277,7 @@ export function SupplierInvoiceAttestPanel({
             aria-label={t('reject_comment_label')}
           />
           <DialogFooter>
-            <Button variant="outline" onClick={() => setRejectOpen(false)} disabled={busy !== null}>
+            <Button variant="ghost" onClick={() => setRejectOpen(false)} disabled={busy !== null}>
               {t('cancel')}
             </Button>
             <Button onClick={() => void reject()} loading={busy === 'reject'}>

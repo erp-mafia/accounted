@@ -549,7 +549,7 @@ export function EditAccountDialog({ open, onOpenChange, account, onSaved }: Edit
         </div>
 
         <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)}>
+          <Button variant="ghost" onClick={() => onOpenChange(false)}>
             Avbryt
           </Button>
           <Button onClick={handleSave} disabled={!accountName.trim()} loading={isSaving}>
