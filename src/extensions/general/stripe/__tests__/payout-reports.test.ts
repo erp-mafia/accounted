@@ -334,18 +334,23 @@ describe('archiveStripePayoutReports', () => {
     expect(error).not.toHaveBeenCalled()
   })
 
-  it('leaves a payout too large for the whole run without a report, and the next one still gets its own', async () => {
-    vi.useFakeTimers({ toFake: ['Date'] })
+  it('leaves a payout too large for a whole run without a report, and lets another go first the next night', async () => {
     payoutsList.mockResolvedValue({ data: [payout(1), payout(2)], has_more: false })
-    answerPerPayout({ po_1: slowPayout(1, 1000, 3), po_2: slowPayout(2, 4, 4) })
-    const deadlineMs = Date.now() + 60_000
+    const night = async (date: string) => {
+      vi.useFakeTimers({ toFake: ['Date'], now: new Date(`${date}T03:30:00Z`) })
+      answerPerPayout({ po_1: slowPayout(1, 1000, 3), po_2: slowPayout(2, 4, 4) })
+      const deadlineMs = Date.now() + 60_000
+      const pins = await run([payoutRow(1), payoutRow(2)], {}, deadlineMs)
+      // The page being read at the deadline is the last one asked for (here it takes its whole three seconds).
+      expect(Date.now()).toBeLessThan(deadlineMs + 3_000)
+      return pins
+    }
 
-    const pins = await run([payoutRow(1), payoutRow(2)], {}, deadlineMs)
+    const nights = [await night('2026-12-20'), await night('2026-12-21')]
 
-    expect(pins).toEqual([pin('row-2')])
-    expect(warn).toHaveBeenCalledTimes(1)
+    expect(nights.filter((pins) => pins.length > 0)).toEqual([[pin('row-2')]])
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('could not be listed in time'), expect.objectContaining({ payoutId: 'po_1' }))
-    expect(Date.now()).toBeLessThanOrEqual(deadlineMs)
+    expect(error).not.toHaveBeenCalled()
   })
 
   it('goes on after the Stripe client itself ended a page for lack of time', async () => {

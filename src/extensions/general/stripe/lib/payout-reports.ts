@@ -437,9 +437,10 @@ async function archiveForConnection(
 
 /**
  * The payouts that needed longer than their share, once every connection has
- * had its turn: what is left of the run, split evenly over those still
- * waiting, so one that is never done leaves the next its part. How many were
- * archived.
+ * had its turn. One at a time, each with all that is left of the run: split
+ * between them, several large ones would each get too little every night. The
+ * night decides who is first, so one that is never done keeps the others
+ * waiting some nights, never all. How many were archived.
  */
 async function archiveWaiting(
   supabase: SupabaseClient,
@@ -448,25 +449,30 @@ async function archiveWaiting(
   deadlineMs: number,
   log: Logger,
 ): Promise<number> {
-  const companies = new Set<string>()
+  const first = Math.floor(Date.now() / 86_400_000) % Math.max(waiting.length, 1)
   let count = 0
-  for (const [index, job] of waiting.entries()) {
-    const share = (deadlineMs - Date.now()) / (waiting.length - index)
-    const outcome = await tryReport(supabase, stripe, job, Date.now() + Math.floor(share), log)
-    if (outcome === 'archived') {
-      count += 1
-      companies.add(job.connection.company_id)
-    }
+  for (const job of [...waiting.slice(first), ...waiting.slice(0, first)]) {
+    const { connection } = job
+    const outcome = await tryReport(supabase, stripe, job, deadlineMs, log)
     if (outcome === 'out_of_time') {
       log.warn('stripe payout has no report tonight: its transactions could not be listed in time', {
-        connectionId: job.connection.id,
+        connectionId: connection.id,
         payoutId: job.payout.id,
         listed: job.txnsRead.length,
       })
     }
-  }
-  for (const companyId of companies) {
-    if (Date.now() < deadlineMs) await carryOntoVerifikat(supabase, companyId)
+    // Done with tonight: a large payout's transactions are not held while the next one is read.
+    job.txnsRead = []
+    if (outcome !== 'archived') continue
+    count += 1
+    try {
+      if (Date.now() < deadlineMs) await carryOntoVerifikat(supabase, connection.company_id)
+    } catch (err) {
+      log.error('stripe payout report could not be put on its verifikat', err as Error, {
+        connectionId: connection.id,
+        companyId: connection.company_id,
+      })
+    }
   }
   return count
 }
