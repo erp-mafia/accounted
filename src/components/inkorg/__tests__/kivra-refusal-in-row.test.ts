@@ -1,7 +1,8 @@
 /**
  * A refused Kivra connect is answered under the row, with BankID there when
- * that is what is missing, on Vägar in (where "Lägg till brevlåda" leads) and
- * on Kopplingar. The onboarding step draws the same row without it. Components are not rendered
+ * that is what is missing, on Källor's Kivra tile (Inställningar and Att
+ * göra, and the Inkorg's first-visit card, which draw the same tile). The
+ * onboarding step draws the same row without it. Components are not rendered
  * in this suite (vitest runs in `node`), so the wiring is pinned on the
  * component source.
  */
@@ -13,9 +14,10 @@ const read = (file: string) => fs.readFileSync(path.resolve(__dirname, '../..', 
 const dialog = read('inkorg/AddMailboxDialog.tsx')
 
 describe('a refused Kivra connect', () => {
-  it('stays under the row on Vägar in and on Kopplingar', () => {
-    expect(read('settings/sections/WaysInSettingsContent.tsx')).toMatch(/<KivraRow [^\n]*\brefusalInRow\b[^\n]*\/>/)
-    expect(read('settings/sections/ConnectionsSettingsContent.tsx')).toMatch(/<KivraRow [^\n]*\brefusalInRow\b[^\n]*\/>/)
+  it('stays under the tile on Källor, the one place Kivra is connected from settings', () => {
+    expect(read('kallor/source-tiles.tsx')).toMatch(/<KivraRow [^\n]*\brefusalInRow\b[^\n]*\/>/)
+    // Kopplingar names Källor in one row instead of repeating its rows.
+    expect(read('settings/sections/ConnectionsSettingsContent.tsx')).not.toContain('<KivraRow')
   })
 
   it('is left as it was in the onboarding step', () => {

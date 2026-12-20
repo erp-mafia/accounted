@@ -295,6 +295,14 @@ export interface UserUiState {
   // begin), keyed per company (companyId -> ISO timestamp,
   // lib/transactions/books-start-rows.ts): it is not asked again.
   inkorg_start_answered?: Record<string, string>
+  // When this user closed the Inkorg's first-visit card that asks for the
+  // bank, the mail and the other sources, keyed per company (companyId ->
+  // ISO timestamp, lib/kallor/sources.ts firstRunDue): it is not shown again.
+  kallor_intro_closed?: Record<string, string>
+  // When this user put off the one suggestion over Källor ("Inte nu"), keyed
+  // per company (companyId -> ISO timestamp, lib/kallor/sources.ts
+  // kallorSuggestion).
+  kallor_hint_closed?: Record<string, string>
   // When this user closed the Inkorg's line about the pages it took in (Att
   // bokföra, Att godkänna, Frågor; lib/worklist/inkorg-moved.ts): ISO
   // timestamp. Per user, not per company: it is the menu that changed.

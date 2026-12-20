@@ -22,7 +22,7 @@ const GMAIL = vendorLook('gmail')
  * on (extensions/general/mail, consentToReading), so the lines say what is
  * then read and that it can be turned off; elsewhere they say the search
  * that runs only when asked. Neither claims more than the backend does
- * (MailConnectionsPanel's own list of claims), and the privacy policy has
+ * (MailAccessFacts's own list of claims), and the privacy policy has
  * the rest.
  */
 export function GmailConnectDialog({

@@ -11,7 +11,7 @@ import { GMAIL_ACCESS_EMAIL, gmailAccessMailto } from './mail-connections'
  * mail program with the request to us already written. It goes to Accounted
  * on every host, a byrå's branded one included (GMAIL_ACCESS_EMAIL).
  */
-export function RequestGmailAccessButton({ variant = 'default' }: { variant?: 'default' | 'outline' }) {
+export function RequestGmailAccessButton({ variant = 'default' }: { variant?: 'default' | 'outline' | 'row' }) {
   const t = useTranslations('mail')
   const company = useCompanyOptional()?.company ?? null
   const name = company?.name ?? ''

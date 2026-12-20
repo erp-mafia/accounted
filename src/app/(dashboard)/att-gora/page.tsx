@@ -26,6 +26,8 @@ import { getDashboardAuthContext, getDashboardCompanyId, getDashboardSettings, r
  * The next step Hem names (lib/worklist/next-step-facts.ts, where it is
  * switched on) is read here too, so the Inkorg offers the same: prepared
  * work to approve, or the person's AI to prepare the rows under Bokför.
+ * Whether the person closed the first-visit card about the sources
+ * (components/kallor/KallorFirstRun) comes from the same preferences row.
  */
 export default async function DecisionInboxRoute() {
   const [{ supabase, user }, companyId] = await Promise.all([getDashboardAuthContext(), getDashboardCompanyId(), redirectInvoicerOffPage()])
@@ -60,6 +62,7 @@ export default async function DecisionInboxRoute() {
         seenAt: (preferences?.ui_state as UserUiState | null | undefined)?.inkorg_moved_seen ?? null,
         now,
       })}
+      kallorIntroClosed={Boolean((preferences?.ui_state as UserUiState | null | undefined)?.kallor_intro_closed?.[companyId])}
     />
   )
 }
