@@ -499,13 +499,13 @@ Example response `200`:
 **Mark a booked dividend paid: book D 2898 / K bank, or link the payout verifikat already booked from the bank.**
 `scope:bookkeeping:write · risk:high · idempotent · dry-run`
 
-With journal_entry_id, links a posted verifikat that debits 2898 (what the bank feed books as Utbetald utdelning) instead of booking a second one; otherwise posts the payout through the engine on paid_on (the betalningsdag when omitted). Booking is refused while unlinked verifikat already pay the dividend's amount on 2898, one or several adding up to it give or take less than a krona for each, unless book_new is true. A verifikat belongs to one dividend only. The KU31 deadline for the year is raised. Dry-runnable.
+With journal_entry_id, links a posted verifikat that debits 2898 (what the bank feed books as Utbetald utdelning) instead of booking a second one; otherwise posts the payout through the engine on paid_on (the betalningsdag when omitted). Booking is refused while unlinked verifikat already pay the dividend's amount on 2898, one or several adding up to it give or take less than a krona for each, unless book_new is true. With more than twelve such verifikat to choose from, a set of some of them can be missed. A verifikat belongs to one dividend only. The KU31 deadline for the year is raised. Dry-runnable.
 
 **Use when:** The dividend left the bank.
 **Do not use for:** A dividend not yet booked (POST /dividends/{id}/book first).
 
 **Pitfalls:**
-- DIVIDEND_PAYOUT_ALREADY_BOOKED: details.candidates lists the payout verifikat already in the ledger; link one with journal_entry_id. When several pay it with rounded amounts, KU31 and K10 still ask about the others afterwards: record no recipients for those, or the dividend is counted twice.
+- DIVIDEND_PAYOUT_ALREADY_BOOKED: details.candidates lists the payout verifikat already in the ledger; link one with journal_entry_id. Amounts that differ from the dividend are a guess: check that they pay this one before linking, and book a new payout with book_new when they do not. When several pay it with rounded amounts, the others can still block KU31 and K10 until the amounts add up to the öre: record no recipients for those, or the dividend is counted twice.
 - DIVIDEND_PAYOUT_ENTRY_INVALID: the linked verifikat is not posted or does not debit 2898.
 - DIVIDEND_ENTRY_TAKEN: another dividend already names that verifikat.
 

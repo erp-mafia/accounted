@@ -1031,8 +1031,9 @@ async function ledgerPayoutEntry(supabase: SupabaseClient, companyId: string, en
  *
  * When none of them pays it to the öre, those that do but for their rounding
  * are offered (roundedPayoutsPaying), of the payouts the matching gives no
- * other dividend. That is a guess, for the person to settle here: KU31 and K10
- * never pass over a payout for it.
+ * other dividend, and as there those before the next decision first, booked
+ * or only in the register: later ones may be the next dividend's. That is a guess, for the person to settle
+ * here: KU31 and K10 never pass over a payout for it.
  */
 export async function dividendPayoutCandidates(supabase: SupabaseClient, companyId: string, dividend: Pick<DividendRow, 'id' | 'decided_on' | 'total_amount'>): Promise<LedgerPayout[]> {
   const today = todayIsoStockholm()
@@ -1043,8 +1044,13 @@ export async function dividendPayoutCandidates(supabase: SupabaseClient, company
   const whole = (p: LedgerPayout) => p.amount === roundOre(dividend.total_amount)
   const toTheOre = [...unlinked.filter((p) => ownIds.has(p.journal_entry_id) || whole(p)), ...annulled.filter((p) => whole(p) && undone.get(p.journal_entry_id)!.length > 0)]
   if (toTheOre.length > 0) return toTheOre.sort(inBookedOrder)
-  const standing = left.filter((p) => p.entry_date >= dividend.decided_on && p.account === DIVIDEND_LIABILITY_ACCOUNT)
-  return roundedPayoutsPaying(standing.sort(inBookedOrder), roundOre(dividend.total_amount))
+  const standing = left.filter((p) => p.entry_date >= dividend.decided_on && p.account === DIVIDEND_LIABILITY_ACCOUNT).sort(inBookedOrder)
+  if (standing.length === 0) return []
+  const total = roundOre(dividend.total_amount)
+  const decisionDays = [...(await liabilityCreditDays(supabase, companyId, dividend.decided_on, today, undone)), ...dividends.filter((d) => d.status !== 'cancelled').map((d) => d.decided_on)]
+  const next = decisionDays.filter((day) => day > dividend.decided_on).sort()[0]
+  const beforeNext = next === undefined ? [] : roundedPayoutsPaying(standing.filter((p) => p.entry_date < next), total)
+  return beforeNext.length > 0 ? beforeNext : roundedPayoutsPaying(standing, total)
 }
 
 /**
@@ -1126,14 +1132,15 @@ export async function payDividend(ctx: OperationContext, input: PayDividendInput
   if (input.book_new !== true) {
     const candidates = await dividendPayoutCandidates(ctx.supabase, ctx.companyId, dividend)
     if (candidates.length > 0) {
-      const together = paidByRoundedTransfers(candidates, dividend.total_amount)
-        ? ' Beloppen är avrundade, så KU31 och K10 frågar efteråt fortfarande om de andra. Ange inga mottagare för dem om de betalar den här utdelningen: då räknas den två gånger.'
-        : ' Betalar de utdelningen tillsammans räcker det med ett.'
+      const vouchers = candidates.map((c) => `${c.voucher} (${c.entry_date})`).join(', ')
+      const one = candidates.length === 1
       return {
         ok: false,
         code: 'DIVIDEND_PAYOUT_ALREADY_BOOKED',
         details: { candidates: candidates.map((c) => ({ journal_entry_id: c.journal_entry_id, voucher: c.voucher, entry_date: c.entry_date, amount: c.amount })) },
-        messageSv: `Utbetalningen finns redan bokförd i ${candidates.map((c) => `${c.voucher} (${c.entry_date})`).join(', ')}. Koppla ${candidates.length === 1 ? 'det verifikatet' : 'ett av dem'} i stället för att bokföra en ny utbetalning.${candidates.length === 1 ? '' : together}`,
+        messageSv: paidByRoundedTransfers(candidates, dividend.total_amount)
+          ? `Utbetalningen ser ut att redan vara bokförd, avrundad, i ${vouchers}. Kontrollera om ${one ? 'verifikatet' : 'de'} betalar den här utdelningen och koppla ${one ? 'det i så fall' : 'i så fall ett av dem'} i stället för att bokföra en ny utbetalning.${one ? '' : ' Så länge beloppen inte stämmer på öret kan de andra ändå spärra KU31 och K10. Ange inga mottagare för dem om de betalar den här utdelningen, annars räknas den två gånger.'}`
+          : `Utbetalningen finns redan bokförd i ${vouchers}. Koppla ${one ? 'det verifikatet' : 'ett av dem'} i stället för att bokföra en ny utbetalning.${one ? '' : ' Betalar de utdelningen tillsammans räcker det med ett.'}`,
       }
     }
   }
@@ -1501,7 +1508,7 @@ function roundedPayoutsPaying(candidates: readonly LedgerPayout[], amount: numbe
       const payouts = [...chosen, candidates[i]!]
       const left = roundOre(rest - candidates[i]!.amount)
       consider(payouts, left)
-      if (left > 0) search(i + 1, left, payouts)
+      search(i + 1, left, payouts)
     }
   }
   search(0, amount, [])

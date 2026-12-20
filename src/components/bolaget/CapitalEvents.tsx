@@ -270,6 +270,12 @@ export function CapitalEvents() {
 
   const linking = action?.kind === 'pay' && Boolean(action.form.payout) && action.form.payout !== NEW_PAYOUT
 
+  /** What the step says of the payouts it offers: the ones that pay the dividend, or a guess from rounded amounts. */
+  function payExistingText(payouts: LedgerPayout[], total: number): string {
+    if (!paidByRoundedTransfers(payouts, total)) return t('pay_existing')
+    return payouts.length > 1 ? t('pay_existing_rounded_several') : t('pay_existing_rounded')
+  }
+
   async function submitAction(dryRun: boolean) {
     if (!action) return
     const url = `/api/bolaget/capital/dividends/${action.dividend.dividend_id}/${action.kind}`
@@ -1100,7 +1106,7 @@ export function CapitalEvents() {
                 <div className="grid gap-4 sm:grid-cols-2">
                   {(action.payouts ?? []).length > 0 && (
                     <div className="space-y-1 sm:col-span-2">
-                      <p className="text-[13px] text-muted-foreground">{t(paidByRoundedTransfers(action.payouts ?? [], action.dividend.total_amount) ? 'pay_existing_rounded' : 'pay_existing')}</p>
+                      <p className="text-[13px] text-muted-foreground">{payExistingText(action.payouts ?? [], action.dividend.total_amount)}</p>
                       <Label htmlFor="cap-pay-payout">{t('field_payout_entry')}</Label>
                       <SettingsSelect
                         id="cap-pay-payout"

@@ -852,6 +852,7 @@ describe('a dividend paid with transfers that were rounded', () => {
     { sent: 'one to each of three holders, beside a small payout nobody has recorded', ledger: [...thirds, paid('other', '2026-06-11', 4.5)], other: 'other' },
     { sent: 'one to each of three holders, beside a payout that comes less close', ledger: [paid('other', '2026-06-05', 33_335), ...transfers(33_333, 33_333.5, 33_333)], other: 'other' },
     { sent: 'one, beside another that comes less close', ledger: [paid('other', '2026-06-05', 99_999.1), ...transfers(99_999.99)], other: 'other' },
+    { sent: 'one to each of two holders, rounded up, and half a krona besides', ledger: transfers(50_001, 50_001, 0.5) },
     { sent: 'one to each of three holders after another dividend was decided', ledger: [decided('next', '2026-06-05', 40_000), ...thirds], other: 'next' },
   ])('$sent: offered instead of paid again, and KU31 and K10 ask about every one as before', async ({ amount = total, ledger, other }) => {
     const payouts = ledger.map((v) => v.id).filter((id) => id !== 'next')
@@ -863,13 +864,40 @@ describe('a dividend paid with transfers that were rounded', () => {
     await expectK10(books, payouts, amount / 2)
   })
 
-  it('several: the step says that KU31 and K10 still ask about the others once one is linked, as they do', async () => {
+  it('several: the step asks whether they pay it, and says that KU31 and K10 are held back by the others once one is linked, as they are', async () => {
     const refused = await open({ ledger: [decision(), ...thirds], register: [register()] }).payNew('d')
-    expect(refused).toMatchObject({ ok: false, messageSv: expect.stringContaining('KU31 och K10 frågar efteråt fortfarande om de andra') })
+    expect(refused).toMatchObject({ ok: false, messageSv: expect.stringMatching(/ser ut att.*Kontrollera om de betalar den här utdelningen.*de andra ändå spärra KU31 och K10/) })
     expect(refused).not.toMatchObject({ messageSv: expect.stringContaining('räcker det med ett') })
     const linked = open({ ledger: [decision(), ...thirds], register: [register({ status: 'paid', payout: 't1' })] })
     expect(await linked.ku31()).toEqual(['t2', 't3'])
     await expectK10(linked, ['t2', 't3'], total / 2)
+  })
+
+  it('one: the step asks whether it pays the dividend, and linking it leaves nothing to hold KU31 and K10 back', async () => {
+    const refused = await open({ ledger: [decision(), ...transfers(99_999.99)], register: [register()] }).payNew('d')
+    expect(refused).toMatchObject({ ok: false, messageSv: expect.stringMatching(/ser ut att.*Kontrollera om verifikatet betalar den här utdelningen och koppla det i så fall i stället för att bokföra en ny utbetalning\.$/) })
+    const linked = open({ ledger: [decision(), ...transfers(99_999.99)], register: [register({ status: 'paid', payout: 't1' })] })
+    expect(await linked.ku31()).toEqual([])
+    await expectK10(linked, [], total / 2)
+  })
+
+  it('several, and what they were short booked on 2898 after one was linked: nothing holds KU31 and K10 back', async () => {
+    const linked = open({ ledger: [decision(), ...thirds, paid('rest', '2026-06-20', 1)], register: [register({ status: 'paid', payout: 't1' })] })
+    expect(await linked.ku31()).toEqual([])
+    await expectK10(linked, [], total / 2)
+  })
+
+  it('the next dividend sent the same way: each is offered its own, however much closer or how many the later ones are', async () => {
+    const next = decided('decision-2', '2026-08-01', total)
+    const later = ['2026-08-10', '2026-08-11', '2026-08-12'].map((day, i) => paid(`n${i + 1}`, day, 33_333.33))
+    const both: Registered[] = [register(), { id: 'e', day: '2026-08-01', total, status: 'booked', decision: 'decision-2' }]
+    const books = open({ ledger: [decision(), ...thirds, next, ...later], register: both })
+    expect(await books.offers('d')).toEqual(['t1', 't2', 't3'])
+    expect(await books.offers('e')).toEqual(['n1', 'n2', 'n3'])
+    const notBooked = open({ ledger: [decision(), ...thirds, ...later], register: [register(), { id: 'e', day: '2026-08-01', total, status: 'decided' }] })
+    expect(await notBooked.offers('d')).toEqual(['t1', 't2', 't3'])
+    const others = Array.from({ length: 10 }, (_, i) => paid(`other${i}`, '2026-08-20', 1_000 + i))
+    expect(await open({ ledger: [decision(), ...thirds, next, ...others], register: [register()] }).offers('d')).toEqual(['t1', 't2', 't3'])
   })
 
   it('a payout it is not said to be of can still be booked: the person can tell', async () => {
