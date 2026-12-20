@@ -99,15 +99,21 @@ export type CarriedInvoiceVat =
   /** The source sold goods abroad to another customer: the person says where these go. */
   | { kind: 'choose' }
 
+/** The answer as a statement: the country alone, so the treatment follows from it (resolveInvoiceVatRules). */
+export function answeredGoodsDestination(choice: GoodsDestinationChoice): CarriedInvoiceVat {
+  return choice.delivery_country
+    ? { kind: 'stated', pair: { vat_treatment: null, delivery_country: choice.delivery_country } }
+    : { kind: 'customer' }
+}
+
 /**
  * The VAT statement an invoice carries for the customer it is now for.
  *
  * The same customer keeps the statement. For another one a goods delivery is
  * asked about, never assumed: where the goods are transported decides between
  * export, an intra-EU supply and Swedish VAT (ML 10 kap.), and the new
- * customer's card cannot say it. The answer is the country alone, so the
- * treatment follows from it (resolveInvoiceVatRules). A statement without a
- * country (Swedish VAT) was about the old customer and is dropped.
+ * customer's card cannot say it. A statement without a country (Swedish VAT)
+ * was about the old customer and is dropped.
  */
 export function carriedInvoiceVat(
   source: { customer_id: string; vat_statement: InvoiceVatOverride | null },
@@ -117,9 +123,7 @@ export function carriedInvoiceVat(
   const stated = source.vat_statement
   if (!carriesOwnVat(stated)) return { kind: 'customer' }
   if (stated.delivery_country && choice?.customer_id === customerId) {
-    return choice.delivery_country
-      ? { kind: 'stated', pair: { vat_treatment: null, delivery_country: choice.delivery_country } }
-      : { kind: 'customer' }
+    return answeredGoodsDestination(choice)
   }
   if (customerId === source.customer_id) return { kind: 'stated', pair: stated }
   return stated.delivery_country ? { kind: 'choose' } : { kind: 'customer' }

@@ -35,7 +35,8 @@ export async function loadSalesOrder(
 ): Promise<ServiceResult<{ order: SalesOrder }>> {
   const { data, error } = await supabase
     .from('sales_orders')
-    .select('*, customer:customers(*), items:sales_order_items!sales_order_items_sales_order_id_fkey(*)')
+    // source_vat: what the document the order was made of states about its VAT (vat-statement.ts).
+    .select('*, customer:customers(*), items:sales_order_items!sales_order_items_sales_order_id_fkey(*), source_vat:invoices!sales_orders_source_invoice_id_fkey(customer_id, vat_treatment_override, delivery_country)')
     .eq('id', orderId)
     .eq('company_id', companyId)
     .maybeSingle()

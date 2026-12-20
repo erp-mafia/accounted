@@ -732,6 +732,7 @@ import { normalizeSalesOrderLines } from '@/lib/sales-orders/lines'
 import { hasOpenInvoices } from '@/lib/sales-orders/write'
 import { pickLines } from '@/lib/sales-orders/create-invoice-from-order'
 import type { ServiceFailure } from '@/lib/sales-orders/result'
+import { requireSalesOrderVat } from '@/lib/sales-orders/vat-statement'
 import {
   findMatchingVouchersForInvoice,
   validateVoucherForInvoiceLink,
@@ -13119,6 +13120,8 @@ export const tools: McpTool[] = [
       if (!order.customer_id) {
         throw codedRefusal('SALES_ORDER_CUSTOMER_MISSING', `Cannot invoice sales order ${label}: SALES_ORDER_CUSTOMER_MISSING. Set a customer first.`)
       }
+      const vat = requireSalesOrderVat(order, { id: order.customer_id })
+      if (!vat.ok) throwSalesOrderFailure(vat, `Cannot invoice sales order ${label}`)
 
       // The same picker the service runs at commit, against the CURRENT
       // invoiced quantities: nothing left to bill, or a pick above

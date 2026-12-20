@@ -48,6 +48,7 @@ import {
   FALLBACK_VAT_RATE,
 } from '@/components/invoices/line-vat-rates'
 import { VatTreatmentNotice } from '@/components/invoices/VatTreatmentNotice'
+import { GoodsDestinationField } from '@/components/invoices/GoodsDestinationField'
 import { AttnLine } from '@/components/ui/attn-line'
 import { deriveSwedishVatNumber } from '@/lib/vat/vat-number'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -163,7 +164,7 @@ import {
   normalizeDeliveryAddress,
 } from '@/lib/invoices/delivery-address'
 import { postalPlaceLine } from '@/lib/invoices/postal-address'
-import { getAllCountryOptions, getCountryOptions } from '@/lib/vat/country-codes'
+import { getCountryOptions } from '@/lib/vat/country-codes'
 import { isInvoiceLinePostingAccount } from '@/lib/invoices/posting-account'
 import UnitPicker from '@/components/invoices/UnitPicker'
 import {
@@ -447,8 +448,6 @@ const PAYEE_DEFAULT = '__default__'
 // The Land picker's "Kundens land": the delivery address states no country of
 // its own ('' in the form, null stored).
 const DELIVERY_COUNTRY_CUSTOMER = '__customer__'
-// The goods destination select's answer "the customer's card decides the VAT".
-const GOODS_DESTINATION_CUSTOMER_VAT = '__customer_vat__'
 const GOODS_DESTINATION_ID = 'invoice-goods-destination'
 
 // The intents that go through the confirm dialog: a send, a create without
@@ -2380,13 +2379,9 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
 
   // Where the goods go for this customer, answered: the lines move to the
   // answer's rates like a customer switch (line-vat-rates.ts).
-  function handleGoodsDestinationChange(value: string) {
-    // The select clears itself while its options change; only a pick is an answer.
-    if (!value || !selectedCustomer) return
-    const choice: GoodsDestinationChoice = {
-      customer_id: watchCustomerId,
-      delivery_country: value === GOODS_DESTINATION_CUSTOMER_VAT ? null : value,
-    }
+  function handleGoodsDestinationChange(deliveryCountry: string | null) {
+    if (!selectedCustomer) return
+    const choice: GoodsDestinationChoice = { customer_id: watchCustomerId, delivery_country: deliveryCountry }
     setGoodsDestination(choice)
     const carried = carriedVatFor(watchCustomerId, choice)
     const nextPlan = resolveLineVatRates(selectedCustomer, carried.kind === 'stated' ? carried.pair : null)
@@ -3973,10 +3968,6 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
   const markingShown = markingOpen || !!watchInvoiceMarking
   const deliveryAddressShown = deliveryAddressOpen || normalizeDeliveryAddress(watch('delivery_address')) !== null
   const deliveryCountryOptions = useMemo(() => getCountryOptions(locale === 'en' ? 'en' : 'sv'), [locale])
-  const goodsDestinationOptions = useMemo(
-    () => (goodsDestinationShown ? getAllCountryOptions(locale === 'en' ? 'en' : 'sv') : []),
-    [goodsDestinationShown, locale],
-  )
 
   // Skattereduktion: the rows that claim one, and what the section says.
   const deductionRowIndexes = (watchItems ?? [])
@@ -4777,36 +4768,14 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
                 customer (lib/invoices/copy-invoice.ts). */}
             {goodsDestinationShown && (
               <div className="mt-4 space-y-2">
-                <div className="flex items-center gap-1">
-                  <Label htmlFor={GOODS_DESTINATION_ID} className={FIELD_LABEL_CLASS}>
-                    {tForm('goods_destination_label')}
-                  </Label>
-                  <HelpPopover className="shrink-0">{tForm('goods_destination_hint')}</HelpPopover>
-                </div>
-                <Select
-                  value={
-                    carriedVat.kind === 'stated'
-                      ? carriedVat.pair.delivery_country ?? ''
-                      : carriedVat.kind === 'customer'
-                        ? GOODS_DESTINATION_CUSTOMER_VAT
-                        : ''
-                  }
-                  onValueChange={handleGoodsDestinationChange}
+                <GoodsDestinationField
+                  id={GOODS_DESTINATION_ID}
+                  carried={carriedVat}
+                  onAnswer={handleGoodsDestinationChange}
                   // The rows follow the answer by the customer's card, so it waits for the list.
                   disabled={!selectedCustomer || customersLoading}
-                >
-                  <SelectTrigger id={GOODS_DESTINATION_ID} className="text-[13px]">
-                    <SelectValue placeholder={tForm('goods_destination_placeholder')} />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value={GOODS_DESTINATION_CUSTOMER_VAT}>{tForm('goods_destination_customer_vat')}</SelectItem>
-                    {goodsDestinationOptions.map((option) => (
-                      <SelectItem key={option.code} value={option.code}>
-                        {option.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                  labelClassName={FIELD_LABEL_CLASS}
+                />
                 {carriedVatRules?.ok === false && selectedCustomer && (
                   <AttnLine
                     className="text-muted-foreground"

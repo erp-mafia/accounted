@@ -4454,6 +4454,16 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
     message_sv: 'Kundens momsuppgifter (kundtyp eller VAT-nummer) har ändrats sedan kundordern prissattes. Öppna och spara kundordern igen så att momssatserna kontrolleras, innan du fakturerar eller skickar en orderbekräftelse.',
     message_en: 'The customer VAT facts (customer type or VAT number validation) changed after the sales order was priced. Open and save the order again so the VAT rates are re-checked, before you invoice it or send an order confirmation.',
   },
+  SALES_ORDER_GOODS_DESTINATION_REQUIRED: {
+    httpStatus: 409,
+    message_sv: 'Kundordern gäller varor som lämnar Sverige och har fått en annan kund. Öppna kundordern, välj vart varorna levereras och spara, innan du fakturerar eller skickar en orderbekräftelse.',
+    message_en: 'The sales order is for goods leaving Sweden and now has another customer. Open the order, choose where the goods are delivered and save, before you invoice it or send an order confirmation.',
+  },
+  SALES_ORDER_VAT_BOUND_TO_CUSTOMER: {
+    httpStatus: 409,
+    message_sv: 'Kundorderns moms gäller bara kunden den skapades för, till exempel omvänd betalningsskyldighet för byggtjänster. Behåll den kunden, eller skapa en offert till den andra kunden och gör en kundorder av den.',
+    message_en: 'The VAT on this sales order only holds for the customer it was created for, such as reverse charge for construction services. Keep that customer, or create a quote for the other one and turn it into an order.',
+  },
   INVOICE_UPDATE_DROPS_ORDER_LINK: {
     httpStatus: 409,
     message_sv: 'Fakturan är skapad från en kundorder och ändringen skulle tappa kopplingen till orderraderna. Skicka med sales_order_item_id på raderna, eller makulera fakturan och skapa en ny från kundordern.',

@@ -7548,6 +7548,10 @@ export const CreateSalesOrderSchema = z.object({
 // invoiced quantity); lines without an id are new; omitted ids are deleted.
 export const UpdateSalesOrderSchema = CreateSalesOrderSchema.partial().extend({
   items: z.array(SalesOrderItemSchema).min(1).max(500).optional(),
+  // Where the goods go: the answer an order for goods sold abroad needs when
+  // it gets another customer. Null: the customer's card decides the VAT.
+  // Omitted, the order keeps what it states.
+  delivery_country: InvoiceVatOverrideShape.delivery_country,
 })
 
 export const SalesOrderTransitionSchema = z.object({

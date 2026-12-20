@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Invoice, InvoiceItem, SalesOrder } from '@/types'
+import { statedInvoiceVat } from '@/lib/invoices/copy-invoice'
 import { createSalesOrder } from './write'
 import { codeFromPgError, fail, failDb, type ServiceResult } from './result'
 
@@ -110,6 +111,8 @@ export async function convertToSalesOrder(
     companyId,
     userId,
     sourceInvoiceId: invoiceId,
+    // Goods sold abroad stay goods: the customer's card only knows services.
+    vatStatement: statedInvoiceVat(source),
     input: {
       customer_id: source.customer_id,
       currency: source.currency,
