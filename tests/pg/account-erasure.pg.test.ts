@@ -322,6 +322,9 @@ const RETAINED = new Set([
   // an erased sponsor's agents can no longer act.
   'agent_identities.paused_by',
   'agent_identities.sponsor_user_id',
+  // Who at the byrå limited a connection, and each change of it: the byrå's record.
+  'connection_limits.set_by',
+  'connection_limit_changes.changed_by',
   'booking_template_hidden.hidden_by',
   'booking_template_library.created_by',
   'brand_signup_allowlist.created_by',

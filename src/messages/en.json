@@ -28175,11 +28175,12 @@
     "no_file_proposal_missing": "No supporting document is linked yet.",
     "underlag_no_preview": "The file cannot be shown here. Open it instead.",
     "proposal_failed": "The proposal could not be loaded. It may already have been approved or rejected.",
-    "trail_waits": "Waiting for someone to approve it. Nothing is booked yet."
+    "trail_waits": "Waiting for someone to approve it. Nothing is booked yet.",
+    "next_connection_limit": "The firm has limited what the connection may do at the client. An owner or admin changes it under Access; otherwise a person does it at the client."
   },
   "byra_access": {
     "title": "Access",
-    "help": "Everyone who reaches the firm's clients and what they may do. Choose a client to see who reaches it. An agent may never do more than the person it acts for. Nothing is changed here: roles are changed under Team, a connection under Agents at the client.",
+    "help": "Everyone who reaches the firm's clients and what they may do. Choose a client to see who reaches it. Open one of the firm's connections to pause it or decide what it may do at the clients. It never gets more than its key and the person it acts for. Roles are changed under Team.",
     "not_allowed": "Access is shown to the firm's owners and admins.",
     "group_byra": "The firm",
     "group_client": "At the clients",
@@ -28228,11 +28229,25 @@
     "section_acts_for": "Acts for {person}",
     "reaches_all": "All {count} clients.",
     "reaches_none": "Reaches no client.",
-    "about_paused": "Paused: the connection can do nothing until it is started again.",
+    "about_paused": "Paused by the firm: the connection reaches none of the firm's clients until it is started again.",
     "about_test": "Test key: it never writes for real.",
     "about_personal": "The key belongs to {person}. If {person} leaves the firm, the key stops working.",
     "about_created": "Connected {date}.",
     "about_last_used": "Last used {date}.",
-    "about_never_used": "Never used."
+    "about_never_used": "Never used.",
+    "about_paused_by_person": "Paused by the person it acts for. Only that person can start it again.",
+    "action_pause": "Pause",
+    "action_resume": "Start again",
+    "action_edit": "Change",
+    "edit_kicker": "Change what the connection may do",
+    "edit_applies_at": "Applies at",
+    "edit_paused": "Paused",
+    "edit_paused_everywhere": "The connection is paused at every client. Start it again there.",
+    "edit_not_granted": "The connection does not have that permission. Connect it again to give it.",
+    "edit_note": "Holds from the next call. Proposes: a person approves it under Approvals.",
+    "limited_by_firm": "Limited by the firm",
+    "section_exceptions": "Exceptions",
+    "exception_remove": "Remove the exception for {client}",
+    "exception_elsewhere": "A client the connection no longer reaches"
   }
 }

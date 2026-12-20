@@ -5,9 +5,10 @@ import { createLogger } from '@/lib/logger'
 // Not lib/company/context: that module imports next/headers for the legacy
 // company cookie, and this file is reachable from bundles where that import
 // is a build error.
-import { getActiveCompanyId } from '@/lib/company/active-company'
+import { getActiveCompanyId, liveCompanyIdsOfUser } from '@/lib/company/active-company'
 import type { StructuredErrorRemediation } from '@/lib/errors/structured-errors'
 import { toError } from '@/lib/errors/to-error'
+import { parseLimitLevels, type ConnectionLimits, type LimitLevels } from '@/lib/permissions/connection-limits'
 import { partnerClientNames, partnerSlugOf } from './oauth-partner-clients'
 
 const KEY_PREFIX = 'gnubok_sk_'
@@ -284,6 +285,7 @@ export interface CredentialFacts {
   client?: string | null
   clientName?: string | null
   unattendedCommitLimit?: number | null
+  connectionLimits?: ConnectionLimits | null
 }
 
 /**
@@ -307,8 +309,14 @@ export function credentialActor(key: CredentialFacts): {
   label: string
   userId?: string
   unattendedCommitLimit?: number
+  connectionLimits?: ConnectionLimits
 } {
-  const ceiling = typeof key.unattendedCommitLimit === 'number' ? { unattendedCommitLimit: key.unattendedCommitLimit } : {}
+  // What bounds the credential rides with it: its ceiling, and what the byrå
+  // lets it do at each client (read where a staged operation is committed).
+  const ceiling = {
+    ...(typeof key.unattendedCommitLimit === 'number' ? { unattendedCommitLimit: key.unattendedCommitLimit } : {}),
+    ...(key.connectionLimits ? { connectionLimits: key.connectionLimits } : {}),
+  }
   const person = key.userId ? { userId: key.userId } : {}
   if (key.serviceAccount) return { type: 'service_account', label: key.serviceAccount.name, ...person, ...ceiling }
   if (key.client || key.apiKeyName === OAUTH_MCP_KEY_NAME) {
@@ -402,6 +410,20 @@ export async function validateApiKey(
        */
       readOnlyCompanyIds: string[] | null
       /**
+       * What the byrå lets the connection do at its clients
+       * (connection_limits, migration 20261220194217), per company: a
+       * permission it may never use there, or only propose with. Only
+       * narrows. null when there are none. The write gates of MCP and v1 and
+       * the commit of a staged operation read it.
+       */
+      connectionLimits?: ConnectionLimits | null
+      /**
+       * Companies where the byrå paused the connection. Already out of
+       * `allowedCompanyIds`, so every door refuses them; kept apart only so a
+       * door can say why. null when there are none.
+       */
+      pausedCompanyIds?: string[] | null
+      /**
        * The service account the key belongs to, or null for a person's key
        * (and for every key while the deployed DB has not run 20261016120000).
        * A service-account key reaches exactly the account's company: the
@@ -446,6 +468,8 @@ export async function validateApiKey(
   const supabase = createServiceClientNoCookies()
 
   const uncounted = options.count === false
+  // Beside the validation, not after it: the limits add no round trip to a call.
+  const limitsRead = readConnectionLimits(supabase, hash)
   let { data, error } = await supabase.rpc(
     'validate_and_increment_api_key',
     uncounted ? { p_key_hash: hash, p_count: false } : { p_key_hash: hash },
@@ -502,9 +526,33 @@ export async function validateApiKey(
     return { error: 'Invalid API key', status: 401 }
   }
 
+  // Same fail-closed rule for what the byrå limits: limits that could not be
+  // read, or not understood, refuse the key rather than let it act without them.
+  const limits = await limitsRead
+  if (limits === 'unreadable') {
+    createLogger('auth/api-keys').error('refusing key whose connection limits could not be read', {
+      apiKeyId: row.api_key_id,
+    })
+    return { error: 'Invalid API key', status: 401 }
+  }
+
   const companyId: string | null =
     row.company_id ?? (await bindUnboundKey(supabase, row.user_id, row.api_key_id))
   const client = nonEmptyString(row.client)
+  // A paused client leaves the key's reach here, the one place every door
+  // takes it from. The default company stays as it is even when it is paused:
+  // a call that names no company is then refused, never answered for another.
+  let reach = allowedCompanyIds
+  if (limits.paused.length > 0) {
+    try {
+      reach = await reachWithout(supabase, row.user_id, allowedCompanyIds, limits.paused)
+    } catch (err) {
+      createLogger('auth/api-keys').error('refusing key: its reach without the paused companies was not read', toError(err), {
+        apiKeyId: row.api_key_id,
+      })
+      return { error: 'Invalid API key', status: 401 }
+    }
+  }
 
   return {
     userId: row.user_id,
@@ -523,13 +571,62 @@ export async function validateApiKey(
     // month-end because a defence-in-depth read blipped would be far worse
     // than not enforcing.
     unattendedCommitLimit: parseUnattendedCommitLimit(row.unattended_commit_limit),
-    allowedCompanyIds,
-    readOnlyCompanyIds,
+    allowedCompanyIds: reach,
+    // Stays a subset of the reach above.
+    readOnlyCompanyIds: limits.paused.length > 0 ? (readOnlyCompanyIds?.filter((id) => !limits.paused.includes(id.toLowerCase())) ?? null) : readOnlyCompanyIds,
+    connectionLimits: limits.byCompany.size > 0 ? limits.byCompany : null,
+    pausedCompanyIds: limits.paused.length > 0 ? limits.paused : null,
     serviceAccount: parseServiceAccount(row.service_account_id, row.service_account_name),
     agentIdentityId: nonEmptyString(row.agent_identity_id),
     client,
     clientName: await registeredClientName(supabase, client),
   }
+}
+
+interface KeyLimits {
+  byCompany: Map<string, LimitLevels>
+  /** Company ids, lower case. */
+  paused: string[]
+}
+
+/**
+ * What the byrå limits for this key (connection_limits_for_key). A failed read
+ * is asked once more; a second failure, or a row that cannot be understood, is
+ * 'unreadable' and the caller refuses the key. A database that has not run
+ * 20261220194217 (PGRST202, or 42883 when its schema cache is ahead) holds no
+ * limits. Never rejects: it runs beside the validation.
+ */
+async function readConnectionLimits(supabase: SupabaseClient, hash: string): Promise<KeyLimits | 'unreadable'> {
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const { data, error } = await supabase.rpc('connection_limits_for_key', { p_key_hash: hash })
+      if (error?.code === 'PGRST202' || error?.code === '42883') return { byCompany: new Map(), paused: [] }
+      if (error) continue
+      const limits: KeyLimits = { byCompany: new Map(), paused: [] }
+      for (const row of (data ?? []) as Array<{ company_id?: unknown; paused?: unknown; levels?: unknown }>) {
+        const company = nonEmptyString(row.company_id)?.toLowerCase()
+        const levels = parseLimitLevels(row.levels)
+        if (!company || levels === null || typeof row.paused !== 'boolean') return 'unreadable'
+        if (row.paused) limits.paused.push(company)
+        else if (Object.keys(levels).length > 0) limits.byCompany.set(company, levels)
+      }
+      return limits
+    } catch {
+      // Asked once more below, then unreadable.
+    }
+  }
+  return 'unreadable'
+}
+
+/**
+ * The key's reach without the paused companies. A key without a list reaches
+ * every company its person is a live member of, so the list is written out.
+ * What is left may be empty: the key then reaches nothing.
+ */
+async function reachWithout(supabase: SupabaseClient, userId: string, allowed: string[] | null, paused: readonly string[]): Promise<string[]> {
+  const out = new Set(paused)
+  const reach = allowed ?? (await liveCompanyIdsOfUser(supabase, userId))
+  return reach.filter((id) => !out.has(id.toLowerCase()))
 }
 
 /**

@@ -344,8 +344,8 @@ function WaitingBody({ row, operationId }: { row: ActivityRow; operationId: stri
 function StoppedBody({ row }: { row: ActivityRow }) {
   const t = useTranslations('byra_activity')
   const kind = row.errorKind ?? 'execution'
-  const nextKey = NEXT_STEP_KINDS.has(kind) ? `next_${kind}` : 'next_execution'
   const code = row.errorCode ?? null
+  const nextKey = code?.startsWith('CONNECTION_') ? 'next_connection_limit' : NEXT_STEP_KINDS.has(kind) ? `next_${kind}` : 'next_execution'
   const facts: Array<[string, string]> = [
     ...(code ? [[t('builders_code'), code] as [string, string]] : []),
     [t('builders_tool'), row.tool ?? ''],

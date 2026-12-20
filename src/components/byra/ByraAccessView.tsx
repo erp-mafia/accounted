@@ -11,16 +11,17 @@ import { EmptyByraClients, EmptyState } from '@/components/ui/empty-state'
 import { ContextPicker } from '@/components/common/ContextPicker'
 import { ToolbarSearch, TOOLBAR_SEARCH_END_CLASS } from '@/components/ui/toolbar-search'
 import { LIST_BLEED_CLASS, TD_CLASS, TH_CLASS } from '@/components/ui/dry-table'
-import { SlideOver, SlideOverBody, SlideOverContent, SlideOverHeader } from '@/components/ui/slide-over'
+import { SlideOver, SlideOverBody, SlideOverContent, SlideOverFooter, SlideOverHeader } from '@/components/ui/slide-over'
 import { LateReveal, Skeleton } from '@/components/ui/skeleton'
 import { CpuChipIcon, KeyIcon, ShieldCheckIcon } from '@/components/icons'
 import { useListViewAddress } from '@/lib/hooks/use-list-view-address'
 import { readListSearch } from '@/lib/navigation/list-view-query'
-import { CONNECTION_PERMISSIONS, type PermissionState } from '@/lib/byra/access-model'
+import { CONNECTION_PERMISSIONS, connectionReach, limitedStates, type PermissionState } from '@/lib/byra/access-model'
 import { permissionMessageKey } from '@/lib/permissions/catalog'
 import { cn, formatDateLong } from '@/lib/utils'
 import type { AccessConnection, AccessPerson, AccessSide, ByraAccess } from '@/lib/byra/access'
 import type { ConnectionCalls } from '@/lib/byra/access-calls'
+import { ConnectionLimitsEditor, useSaveLimits } from './ConnectionLimitsEditor'
 import { FullWidthCell, GroupBand, type ColumnSpan } from './GroupBand'
 import { useActorWords } from './activity-words'
 
@@ -42,7 +43,8 @@ const SECTION_LABEL_CLASS = 'mb-2 text-xs font-medium text-muted-foreground'
  * may do and how many clients it reaches. Choosing a client answers the other
  * question, who reaches it. A line opens its drawer: a person with their
  * clients and the connections that act for them, a connection permission by
- * permission with its calls over the last day. Nothing is changed here.
+ * permission with its calls over the last day. The byrå's own connections are
+ * paused and limited from their drawer; nothing else is changed here.
  */
 export default function ByraAccessView({ data }: { data: ByraAccess }) {
   const t = useTranslations('byra_access')
@@ -286,7 +288,7 @@ function AccessDrawer({
             onOpenConnection={(id) => onOpen({ kind: 'connection', id })}
           />
         )}
-        {connection && <ConnectionBody connection={connection} clientName={clientName} />}
+        {connection && <ConnectionBody key={connection.id} connection={connection} clientName={clientName} />}
       </SlideOverContent>
     </SlideOver>
   )
@@ -344,8 +346,11 @@ function ConnectionBody({ connection, clientName }: { connection: AccessConnecti
   const t = useTranslations('byra_access')
   const tPermissions = useTranslations('permissions')
   const actorWords = useActorWords()
+  const [editing, setEditing] = useState(false)
+  const { save, saving, error } = useSaveLimits(connection.id)
+  const { limits, mayLimit } = connection
   const state = connection.paused
-    ? t('about_paused')
+    ? t(connection.pausedByPerson ? 'about_paused_by_person' : 'about_paused')
     : connection.test
       ? t('about_test')
       : connection.actorType === 'api_key' && connection.personName
@@ -353,7 +358,11 @@ function ConnectionBody({ connection, clientName }: { connection: AccessConnecti
         : null
   return (
     <>
-      <SlideOverHeader kicker={t(`kind_${connection.actorType}`)} title={actorWords(connection)} />
+      <SlideOverHeader kicker={t(editing ? 'edit_kicker' : `kind_${connection.actorType}`)} title={actorWords(connection)} />
+      {editing ? (
+        <ConnectionLimitsEditor connection={connection} clientName={clientName} onDone={() => setEditing(false)} />
+      ) : (
+      <>
       <SlideOverBody className="space-y-6">
         <div className="space-y-1 text-sm">
           {state && <p className="text-foreground">{state}</p>}
@@ -369,16 +378,52 @@ function ConnectionBody({ connection, clientName }: { connection: AccessConnecti
             {CONNECTION_PERMISSIONS.map((permission) => (
               <li key={permission} className="flex h-9 items-center justify-between gap-3 border-b-hairline text-sm">
                 <span className="text-foreground">{tPermissions(`${permissionMessageKey(permission)}.label` as never)}</span>
-                <StateText state={connection.permissions[permission]} />
+                <span className="flex shrink-0 items-center gap-2">
+                  {connection.permissions[permission] !== connection.granted[permission] && <span className="text-xs text-muted-foreground">{t('limited_by_firm')}</span>}
+                  <StateText state={connection.permissions[permission]} />
+                </span>
               </li>
             ))}
           </ul>
           <p className="mt-2 text-xs text-muted-foreground">{connection.readOnly ? t('read_only_note') : t('never_note')}</p>
         </section>
 
+        {limits.exceptions.length > 0 && (
+          <section>
+            <h3 className={SECTION_LABEL_CLASS}>{t('section_exceptions')}</h3>
+            <ul className="text-sm">
+              {limits.exceptions.map((exception) => (
+                <li key={exception.companyId} className="flex min-h-9 items-center justify-between gap-3 border-b-hairline">
+                  <span className="min-w-0 truncate text-foreground">{clientName.get(exception.companyId) ?? t('exception_elsewhere')}</span>
+                  <span className="shrink-0 text-muted-foreground">
+                    {exception.paused ? t('chip_paused') : t(`may_${connectionReach(limitedStates(connection.granted, exception))}`)}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+
         <CallsSection connection={connection} />
         <ClientsSection companyIds={connection.companyIds} clientName={clientName} />
       </SlideOverBody>
+      {mayLimit && (
+        <SlideOverFooter>
+          {error && (
+            <p role="alert" className="mr-auto min-w-0 text-xs text-destructive">
+              {error}
+            </p>
+          )}
+          <Button variant="outline" loading={saving} onClick={() => save({ ...limits, paused: !limits.paused })}>
+            {t(limits.paused ? 'action_resume' : 'action_pause')}
+          </Button>
+          <Button onClick={() => setEditing(true)} disabled={saving}>
+            {t('action_edit')}
+          </Button>
+        </SlideOverFooter>
+      )}
+      </>
+      )}
     </>
   )
 }

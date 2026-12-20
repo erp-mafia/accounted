@@ -6,10 +6,12 @@ vi.mock('@supabase/supabase-js', () => ({
 
 const contextMocks = vi.hoisted(() => ({
   getActiveCompanyId: vi.fn(),
+  liveCompanyIdsOfUser: vi.fn(),
 }))
 
 vi.mock('@/lib/company/active-company', () => ({
   getActiveCompanyId: (...args: unknown[]) => contextMocks.getActiveCompanyId(...args),
+  liveCompanyIdsOfUser: (...args: unknown[]) => contextMocks.liveCompanyIdsOfUser(...args),
 }))
 
 import {
@@ -38,8 +40,25 @@ import { createQueuedMockSupabase } from '@/tests/helpers'
 
 const mockCreateClient = vi.mocked(createClient)
 
+/** What connection_limits_for_key answers: no limits unless a test says so. */
+let limitsAnswer: () => { data: unknown; error: unknown }
+
+/**
+ * The client of a test, with the limits read answered apart: it runs beside
+ * every validation, so the test's own rpc mock still sees only the calls the
+ * validation makes.
+ */
+function besideLimits<T extends { rpc: (...args: never[]) => unknown }>(client: T): T {
+  const rpc = client.rpc as unknown as (...args: unknown[]) => unknown
+  return {
+    ...client,
+    rpc: (...args: unknown[]) => (args[0] === 'connection_limits_for_key' ? Promise.resolve(limitsAnswer()) : rpc(...args)),
+  }
+}
+
 beforeEach(() => {
   vi.clearAllMocks()
+  limitsAnswer = () => ({ data: [], error: null })
 })
 
 // ============================================================
@@ -319,7 +338,7 @@ describe('validateApiKey', () => {
   function setupMockRpc(response: { data: unknown; error: unknown }) {
     const mockRpc = vi.fn().mockResolvedValue(response)
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    mockCreateClient.mockReturnValue({ rpc: mockRpc } as any)
+    mockCreateClient.mockReturnValue(besideLimits({ rpc: mockRpc }) as any)
   }
 
   it('rejects keys not starting with "gnubok_sk_"', async () => {
@@ -349,7 +368,7 @@ describe('validateApiKey', () => {
     it('counts by default: the key hash only', async () => {
       const mockRpc = vi.fn().mockResolvedValue({ data: [ROW], error: null })
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      mockCreateClient.mockReturnValue({ rpc: mockRpc } as any)
+      mockCreateClient.mockReturnValue(besideLimits({ rpc: mockRpc }) as any)
 
       await validateApiKey('gnubok_sk_test-key-value')
       expect(mockRpc).toHaveBeenCalledTimes(1)
@@ -359,7 +378,7 @@ describe('validateApiKey', () => {
     it('count false authenticates with p_count false', async () => {
       const mockRpc = vi.fn().mockResolvedValue({ data: [ROW], error: null })
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      mockCreateClient.mockReturnValue({ rpc: mockRpc } as any)
+      mockCreateClient.mockReturnValue(besideLimits({ rpc: mockRpc }) as any)
 
       const result = await validateApiKey('gnubok_sk_test-key-value', { count: false })
       expect(mockRpc).toHaveBeenCalledTimes(1)
@@ -373,7 +392,7 @@ describe('validateApiKey', () => {
         .mockResolvedValueOnce({ data: null, error: { code: 'PGRST202', message: 'Could not find the function' } })
         .mockResolvedValueOnce({ data: [ROW], error: null })
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      mockCreateClient.mockReturnValue({ rpc: mockRpc } as any)
+      mockCreateClient.mockReturnValue(besideLimits({ rpc: mockRpc }) as any)
 
       const result = await validateApiKey('gnubok_sk_test-key-value', { count: false })
       expect(mockRpc).toHaveBeenCalledTimes(2)
@@ -384,7 +403,7 @@ describe('validateApiKey', () => {
     it('does not ask again on any other failure: the key is refused', async () => {
       const mockRpc = vi.fn().mockResolvedValue({ data: null, error: { code: '57014', message: 'timeout' } })
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      mockCreateClient.mockReturnValue({ rpc: mockRpc } as any)
+      mockCreateClient.mockReturnValue(besideLimits({ rpc: mockRpc }) as any)
 
       const result = await validateApiKey('gnubok_sk_test-key-value', { count: false })
       expect(mockRpc).toHaveBeenCalledTimes(1)
@@ -474,6 +493,8 @@ describe('validateApiKey', () => {
       unattendedCommitLimit: null,
       allowedCompanyIds: null,
       readOnlyCompanyIds: null,
+      connectionLimits: null,
+      pausedCompanyIds: null,
       serviceAccount: null,
       agentIdentityId: null,
       client: null,
@@ -503,6 +524,8 @@ describe('validateApiKey', () => {
       unattendedCommitLimit: null,
       allowedCompanyIds: null,
       readOnlyCompanyIds: null,
+      connectionLimits: null,
+      pausedCompanyIds: null,
       serviceAccount: null,
       agentIdentityId: null,
       client: null,
@@ -535,6 +558,8 @@ describe('validateApiKey', () => {
       unattendedCommitLimit: null,
       allowedCompanyIds: null,
       readOnlyCompanyIds: null,
+      connectionLimits: null,
+      pausedCompanyIds: null,
       serviceAccount: null,
       agentIdentityId: null,
       client: null,
@@ -570,7 +595,7 @@ describe('validateApiKey', () => {
         name === 'api_key_refusal' ? { data: 'AGENT_PAUSED', error: null } : { data: [], error: null },
       )
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      mockCreateClient.mockReturnValue({ rpc: mockRpc } as any)
+      mockCreateClient.mockReturnValue(besideLimits({ rpc: mockRpc }) as any)
 
       const result = await validateApiKey('gnubok_sk_test-key-value')
       expect(result).toEqual({ error: expect.stringMatching(/paused/i), status: 403, code: 'AGENT_PAUSED' })
@@ -581,7 +606,7 @@ describe('validateApiKey', () => {
         name === 'api_key_refusal' ? { data: 'SOMETHING_NEW', error: null } : { data: [], error: null },
       )
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      mockCreateClient.mockReturnValue({ rpc: mockRpc } as any)
+      mockCreateClient.mockReturnValue(besideLimits({ rpc: mockRpc }) as any)
 
       expect(await validateApiKey('gnubok_sk_test-key-value')).toEqual({ error: 'Invalid API key', status: 401 })
     })
@@ -620,7 +645,7 @@ describe('validateApiKey', () => {
           : { data: [], error: null },
       )
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      mockCreateClient.mockReturnValue({ rpc: mockRpc } as any)
+      mockCreateClient.mockReturnValue(besideLimits({ rpc: mockRpc }) as any)
 
       const result = await validateApiKey('gnubok_sk_test-key-value')
       expect(result).toMatchObject({ status: 403, code: 'SERVICE_ACCOUNT_SUSPENDED' })
@@ -636,7 +661,7 @@ describe('validateApiKey', () => {
         const mock = createQueuedMockSupabase()
         mock.enqueueMany([{ data: [] }, { data: 'SERVICE_ACCOUNT_SUSPENDED' }, keyRead, companyRead])
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        mockCreateClient.mockReturnValue(mock.supabase as any)
+        mockCreateClient.mockReturnValue(besideLimits(mock.supabase) as any)
         return mock
       }
 
@@ -691,7 +716,7 @@ describe('validateApiKey', () => {
         const mock = createQueuedMockSupabase()
         mock.enqueueMany([{ data: [] }, { data: 'AGENT_PAUSED' }])
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        mockCreateClient.mockReturnValue(mock.supabase as any)
+        mockCreateClient.mockReturnValue(besideLimits(mock.supabase) as any)
 
         expect(await validateApiKey('gnubok_sk_test-key-value')).toMatchObject({ status: 403, code: 'AGENT_PAUSED' })
         expect(mock.supabase.from).not.toHaveBeenCalled()
@@ -705,7 +730,7 @@ describe('validateApiKey', () => {
           : { data: [], error: null },
       )
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      mockCreateClient.mockReturnValue({ rpc: mockRpc } as any)
+      mockCreateClient.mockReturnValue(besideLimits({ rpc: mockRpc }) as any)
 
       expect(await validateApiKey('gnubok_sk_test-key-value')).toEqual({ error: 'Invalid API key', status: 401 })
     })
@@ -713,7 +738,7 @@ describe('validateApiKey', () => {
     it('does not look up a refusal when the validation itself failed', async () => {
       const mockRpc = vi.fn().mockResolvedValue({ data: null, error: { message: 'db error' } })
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      mockCreateClient.mockReturnValue({ rpc: mockRpc } as any)
+      mockCreateClient.mockReturnValue(besideLimits({ rpc: mockRpc }) as any)
 
       expect(await validateApiKey('gnubok_sk_test-key-value')).toEqual({ error: 'Invalid API key', status: 401 })
       expect(mockRpc).toHaveBeenCalledTimes(1)
@@ -740,7 +765,7 @@ describe('validateApiKey', () => {
         error: null,
       })
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      mockCreateClient.mockReturnValue({ rpc, from } as any)
+      mockCreateClient.mockReturnValue(besideLimits({ rpc, from }) as any)
 
       const result = await validateApiKey('gnubok_sk_test-key-value')
 
@@ -758,7 +783,7 @@ describe('validateApiKey', () => {
         error: null,
       })
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      mockCreateClient.mockReturnValue({ rpc, from } as any)
+      mockCreateClient.mockReturnValue(besideLimits({ rpc, from }) as any)
 
       const result = await validateApiKey('gnubok_sk_test-key-value')
 
@@ -775,7 +800,7 @@ describe('validateApiKey', () => {
         error: null,
       })
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      mockCreateClient.mockReturnValue({ rpc, from } as any)
+      mockCreateClient.mockReturnValue(besideLimits({ rpc, from }) as any)
 
       expect(await validateApiKey('gnubok_sk_test-key-value')).toMatchObject({ client: 'claude', clientName: null })
       expect(from).not.toHaveBeenCalled()
@@ -980,6 +1005,74 @@ describe('validateApiKey', () => {
     })
   })
 
+  describe('what the byrå limits (connection_limits, migration 20261220194217)', () => {
+    const row = (over: Record<string, unknown> = {}) => ({
+      data: [{ user_id: 'user-123', company_id: 'company-456', scopes: ['transactions:read'], rate_limited: false, ...over }],
+      error: null,
+    })
+
+    it('answers none for a key without limits, and on a database without them', async () => {
+      setupMockRpc(row())
+      expect(await validateApiKey('gnubok_sk_test-key-value')).toMatchObject({ connectionLimits: null, pausedCompanyIds: null, allowedCompanyIds: null })
+      limitsAnswer = () => ({ data: null, error: { code: 'PGRST202', message: 'Could not find the function' } })
+      expect(await validateApiKey('gnubok_sk_test-key-value')).toMatchObject({ connectionLimits: null, pausedCompanyIds: null })
+    })
+
+    it('hands over the limits per company, and lets them ride with who the key acts as', async () => {
+      setupMockRpc(row())
+      limitsAnswer = () => ({ data: [{ company_id: 'Company-456', paused: false, levels: { 'bookkeeping.write': 'propose' } }], error: null })
+      const result = await validateApiKey('gnubok_sk_test-key-value')
+      if ('error' in result) throw new Error(result.error)
+      expect(result.connectionLimits?.get('company-456')).toEqual({ 'bookkeeping.write': 'propose' })
+      expect(credentialActor(result).connectionLimits).toBe(result.connectionLimits)
+      expect(result.allowedCompanyIds).toBeNull()
+    })
+
+    it('takes a paused company out of the list, and of its read-only part, and leaves the default as it was', async () => {
+      setupMockRpc(row({ allowed_company_ids: ['company-456', 'company-789'], read_only_company_ids: ['company-456'] }))
+      limitsAnswer = () => ({ data: [{ company_id: 'company-456', paused: true, levels: {} }], error: null })
+      // The default stays the paused one: a call naming no company is refused, never answered for another.
+      expect(await validateApiKey('gnubok_sk_test-key-value')).toMatchObject({
+        companyId: 'company-456',
+        allowedCompanyIds: ['company-789'],
+        readOnlyCompanyIds: [],
+        pausedCompanyIds: ['company-456'],
+      })
+    })
+
+    it('writes the list out for a key that reached every company, and refuses the key when it cannot', async () => {
+      setupMockRpc(row())
+      limitsAnswer = () => ({ data: [{ company_id: 'company-456', paused: true, levels: {} }], error: null })
+      contextMocks.liveCompanyIdsOfUser.mockResolvedValueOnce(['company-456', 'company-789'])
+      expect(await validateApiKey('gnubok_sk_test-key-value')).toMatchObject({ allowedCompanyIds: ['company-789'] })
+      expect(contextMocks.liveCompanyIdsOfUser).toHaveBeenCalledWith(expect.anything(), 'user-123')
+      contextMocks.liveCompanyIdsOfUser.mockRejectedValueOnce(new Error('timeout'))
+      expect(await validateApiKey('gnubok_sk_test-key-value')).toEqual({ error: 'Invalid API key', status: 401 })
+    })
+
+    it('asks once more when the read fails, then refuses the key', async () => {
+      setupMockRpc(row())
+      const answers = [{ data: null, error: { code: '57014', message: 'timeout' } }, { data: [], error: null }]
+      limitsAnswer = () => answers.shift()!
+      expect(await validateApiKey('gnubok_sk_test-key-value')).toMatchObject({ userId: 'user-123' })
+      limitsAnswer = () => ({ data: null, error: { code: '57014', message: 'timeout' } })
+      expect(await validateApiKey('gnubok_sk_test-key-value')).toEqual({ error: 'Invalid API key', status: 401 })
+    })
+
+    it('refuses the key on limits it cannot read', async () => {
+      setupMockRpc(row())
+      for (const bad of [
+        { company_id: 'company-456', paused: false, levels: { 'bookkeeping.write': 'sometimes' } },
+        { company_id: 'company-456', paused: false, levels: { unknown: 'never' } },
+        { company_id: 'company-456', paused: 'yes', levels: {} },
+        { company_id: null, paused: true, levels: {} },
+      ]) {
+        limitsAnswer = () => ({ data: [bad], error: null })
+        expect(await validateApiKey('gnubok_sk_test-key-value')).toEqual({ error: 'Invalid API key', status: 401 })
+      }
+    })
+  })
+
   describe('unbound keys (minted before the first company existed, issue #1814)', () => {
     function setupUnboundKeyClient(rpcRow: Record<string, unknown>) {
       const chain = {
@@ -992,7 +1085,7 @@ describe('validateApiKey', () => {
       const from = vi.fn().mockReturnValue(chain)
       const rpc = vi.fn().mockResolvedValue({ data: [rpcRow], error: null })
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      mockCreateClient.mockReturnValue({ rpc, from } as any)
+      mockCreateClient.mockReturnValue(besideLimits({ rpc, from }) as any)
       return { from, chain }
     }
 

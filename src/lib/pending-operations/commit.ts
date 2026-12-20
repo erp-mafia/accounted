@@ -224,6 +224,8 @@ import { hasCapability, capabilityBlockedError } from '@/lib/entitlements/has-ca
 import { CAPABILITY, PAID_OPERATION_CAPABILITY_MAP } from '@/lib/entitlements/keys'
 import { freeEmailLimitRefusal } from '@/lib/usage/free-email'
 import { isSandboxCompany, SANDBOX_BLOCKED_MESSAGE_SV } from '@/lib/sandbox/guard'
+import { limitRefusal, limitsAt } from '@/lib/permissions/connection-limits'
+import { pendingTypeDoor } from '@/lib/permissions/doors'
 import { exceedsUnattendedLimit, unattendedCeiling } from './unattended-limit'
 import {
   generateInvoiceEmailHtml,
@@ -7276,6 +7278,24 @@ export async function commitPendingOperation(
       ),
       progress,
     )
+  // What the byrå lets the approving connection do at this client. Off the
+  // request's actor scope when the caller did not hand it over, so no approval
+  // door has to know of it. Refused before anything runs: the operation stays
+  // pending for a person. A person's own approval carries no limits.
+  const limited = limitRefusal(
+    limitsAt(opts.actor?.connectionLimits ?? getActor()?.connectionLimits, companyId),
+    pendingTypeDoor(pendingOp.operation_type, operationForPendingType(pendingOp.operation_type)),
+    { action: 'approve' },
+  )
+  if (limited) {
+    return {
+      status: 'failed',
+      error: getErrorEntry(limited)?.message_sv ?? limited,
+      http_status: 403,
+      code: limited,
+      operation_status: 'pending',
+    }
+  }
   if (!opts.actor) return run()
   // The key's unattended ceiling is the operation's, priced on its preview
   // before the claim below, where a refusal keeps it pending. The executor

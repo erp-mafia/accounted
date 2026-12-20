@@ -24,6 +24,8 @@ import { isMembershipActive } from '@/lib/entitlements/multi-user'
 import { createLogger } from '@/lib/logger'
 import { roleAllowsScope } from '@/lib/auth/invoicer-role'
 import { mapWithConcurrency } from '@/lib/concurrency'
+import { limitRefusal, limitsAt } from '@/lib/permissions/connection-limits'
+import { scopeDoorSpec } from '@/lib/permissions/doors'
 
 const log = createLogger('api/events')
 
@@ -228,7 +230,18 @@ export async function GET(request: Request) {
     userId = authResult.userId
     keyCompanyId = authResult.companyId
     const keyScopes = authResult.scopes
-    holdsFamilyScope = (scope) => hasScope(keyScopes, scope)
+    // The feed serves the key's own company and never reads the allowlist, so
+    // a pause by the byrå is answered here.
+    const home = authResult.companyId?.toLowerCase()
+    if (home && authResult.pausedCompanyIds?.includes(home)) {
+      return errorResponseFromCode('CONNECTION_PAUSED', log, { details: { companyId: authResult.companyId } })
+    }
+    // Payroll events need the permission as well as the scope, where the byrå limits it.
+    const limits = home ? limitsAt(authResult.connectionLimits, home) : null
+    holdsFamilyScope = (scope) => {
+      const door = scopeDoorSpec(scope, true)
+      return hasScope(keyScopes, scope) && limitRefusal(limits, door && { ...door, stageable: false }) === null
+    }
     // Guard 3: test keys. A test key is simulation-only for WRITES (the v1
     // wrapper forces dry-run and blocks non-simulatable mutations with
     // TEST_KEY_WRITE_BLOCKED). This endpoint has no write path at all, so the
