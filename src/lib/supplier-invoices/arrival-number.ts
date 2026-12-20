@@ -24,29 +24,29 @@ export function isArrivalNumberTaken(error: { code?: string; message?: string } 
   return error?.code === '23505' && (error.message ?? '').includes('idx_supplier_invoices_company_arrival_number')
 }
 
-export type ArrivalNumberInsert<T> =
+export type ArrivalNumberInsert<Answer> =
   /** No number could be drawn: nothing was inserted. Null when the database answered none. */
   | { drawn: false; error: DbError | null }
   /** What the (last) insert answered. */
-  | { drawn: true; arrivalNumber: number; data: T | null; error: DbError | null }
+  | ({ drawn: true; arrivalNumber: number } & Answer)
 
 /**
  * Draw the company's next ankomstnummer and insert the row `insert` builds for
  * it. `stillRight` is asked before each new try, for a caller whose checks the
  * invoice that took the number may have changed: on false the refusal stands.
  */
-export async function insertWithArrivalNumber<T>(
+export async function insertWithArrivalNumber<Answer extends { data: unknown; error: DbError | null }>(
   supabase: SupabaseClient,
   companyId: string,
-  insert: (arrivalNumber: number) => PromiseLike<{ data: T | null; error: DbError | null }>,
+  insert: (arrivalNumber: number) => PromiseLike<Answer>,
   stillRight: () => Promise<boolean> = async () => true,
-): Promise<ArrivalNumberInsert<T>> {
+): Promise<ArrivalNumberInsert<Answer>> {
   for (let draw = 1; ; draw++) {
     const { data: next, error: drawError } = await supabase.rpc('get_next_arrival_number', { p_company_id: companyId })
     if (drawError || next == null) return { drawn: false, error: drawError }
     const arrivalNumber = Number(next)
-    const { data, error } = await insert(arrivalNumber)
-    if (draw < MAX_DRAWS && isArrivalNumberTaken(error) && (await stillRight())) continue
-    return { drawn: true, arrivalNumber, data, error }
+    const answer = await insert(arrivalNumber)
+    if (draw < MAX_DRAWS && isArrivalNumberTaken(answer.error) && (await stillRight())) continue
+    return { drawn: true, arrivalNumber, ...answer }
   }
 }
