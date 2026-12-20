@@ -5,6 +5,7 @@
  * actor a relayed approval commits under (commitStagedOperation).
  */
 import type { CommitActor } from '@/lib/bookkeeping/actor-context'
+import type { ConnectionLimits } from '@/lib/permissions/connection-limits'
 
 /** The connection facts that decide it (server.ts ActorContext). */
 export interface McpActorFacts {
@@ -12,6 +13,7 @@ export interface McpActorFacts {
   label?: string
   oauthKey?: boolean
   serviceAccountId?: string | null
+  connectionLimits?: ConnectionLimits | null
 }
 
 /**
@@ -37,8 +39,15 @@ export function mcpCommitActorType(actor: McpActorFacts | undefined): CommitActo
  * The key's unattended ceiling stays out: MCP tools that write directly were
  * never bound by it (a relayed approval prices its operation itself), and
  * binding them is a decision of its own, not a side effect of naming who acts.
+ * What the byrå limits rides along: the commit of a staged operation reads it,
+ * whichever tool approves.
  */
 export function mcpToolCallActor(actor: McpActorFacts | undefined, userId: string): CommitActor | null {
   if (actor?.type !== 'api_key' || !userId) return null
-  return { type: mcpCommitActorType(actor), ...(actor.label ? { label: actor.label } : {}), userId }
+  return {
+    type: mcpCommitActorType(actor),
+    ...(actor.label ? { label: actor.label } : {}),
+    userId,
+    ...(actor.connectionLimits ? { connectionLimits: actor.connectionLimits } : {}),
+  }
 }

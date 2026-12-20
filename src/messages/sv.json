@@ -28166,11 +28166,12 @@
     "no_file_proposal_missing": "Inget underlag är kopplat än.",
     "underlag_no_preview": "Filen kan inte visas här. Öppna den i stället.",
     "proposal_failed": "Förslaget kunde inte hämtas. Det kan redan vara godkänt eller avvisat.",
-    "trail_waits": "Väntar på att någon godkänner. Inget är bokfört än."
+    "trail_waits": "Väntar på att någon godkänner. Inget är bokfört än.",
+    "next_connection_limit": "Byrån har begränsat vad kopplingen får göra hos klienten. En ägare eller administratör ändrar det under Åtkomst, annars gör en person det hos klienten."
   },
   "byra_access": {
     "title": "Åtkomst",
-    "help": "Alla som når byråns klienter och vad de får göra. Välj en klient för att se vilka som når just den. En agent får aldrig göra mer än personen den agerar åt. Här ändras inget: roller ändras under Team, en koppling under Agenter hos klienten.",
+    "help": "Alla som når byråns klienter och vad de får göra. Välj en klient för att se vilka som når just den. Öppna en av byråns kopplingar för att pausa den eller bestämma vad den får göra hos klienterna. Den får aldrig mer än nyckeln och personen den agerar åt. Roller ändras under Team.",
     "not_allowed": "Åtkomst visas för byråns ägare och administratörer.",
     "group_byra": "Byrån",
     "group_client": "Hos kunderna",
@@ -28219,11 +28220,25 @@
     "section_acts_for": "Agerar åt {person}",
     "reaches_all": "Alla {count} klienter.",
     "reaches_none": "Når ingen klient.",
-    "about_paused": "Pausad: kopplingen kan inte göra något förrän den startas igen.",
+    "about_paused": "Pausad av byrån: kopplingen når ingen av byråns klienter förrän den startas igen.",
     "about_test": "Testnyckel: den skriver aldrig på riktigt.",
     "about_personal": "Nyckeln hör till {person}. Slutar {person} på byrån slutar nyckeln att fungera.",
     "about_created": "Kopplad {date}.",
     "about_last_used": "Senast använd {date}.",
-    "about_never_used": "Aldrig använd."
+    "about_never_used": "Aldrig använd.",
+    "about_paused_by_person": "Pausad av personen den agerar åt. Bara den personen kan starta den igen.",
+    "action_pause": "Pausa",
+    "action_resume": "Starta igen",
+    "action_edit": "Ändra",
+    "edit_kicker": "Ändra vad kopplingen får göra",
+    "edit_applies_at": "Gäller hos",
+    "edit_paused": "Pausad",
+    "edit_paused_everywhere": "Kopplingen är pausad hos alla klienter. Starta den igen där.",
+    "edit_not_granted": "Kopplingen har inte den behörigheten. Koppla den igen för att ge den.",
+    "edit_note": "Gäller från nästa anrop. Föreslår: en person godkänner i Att godkänna.",
+    "limited_by_firm": "Begränsat av byrån",
+    "section_exceptions": "Undantag",
+    "exception_remove": "Ta bort undantaget för {client}",
+    "exception_elsewhere": "En klient kopplingen inte når längre"
   }
 }

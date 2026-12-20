@@ -11416,6 +11416,45 @@ const AGENT_IDENTITY: Record<string, StructuredErrorEntry> = {
         'Stop and tell the user the agent is paused; do not retry or reconnect. The person responsible for the agent resumes it under Settings in Accounted.',
     },
   },
+  // What an accounting firm lets a connection do at its clients
+  // (connection_limits, lib/permissions/connection-limits.ts). The key and the
+  // rest of its reach are untouched: only an owner or admin of the firm lifts it.
+  CONNECTION_PAUSED: {
+    httpStatus: 403,
+    message_sv:
+      'Byrån har pausat den här kopplingen hos klienten. En ägare eller administratör på byrån kan starta den igen under Åtkomst.',
+    message_en:
+      "The accounting firm has paused this connection at the client. An owner or admin of the firm can start it again under Access.",
+    retryable: false,
+    remediation: {
+      description:
+        'Stop and tell the user the firm has paused this connection at this client; do not retry or reconnect. Other clients the connection reaches are not affected.',
+    },
+  },
+  CONNECTION_LIMIT_NEVER: {
+    httpStatus: 403,
+    message_sv:
+      'Byrån låter inte den här kopplingen göra det här hos klienten. En ägare eller administratör på byrån ändrar det under Åtkomst.',
+    message_en:
+      "The accounting firm does not let this connection do this at the client. An owner or admin of the firm changes it under Access.",
+    retryable: false,
+    remediation: {
+      description:
+        'Do not retry, and do not look for another tool that does the same. Tell the user what you wanted to do, so a person can do it in Accounted or ask the firm to change the limit.',
+    },
+  },
+  CONNECTION_LIMIT_PROPOSE: {
+    httpStatus: 403,
+    message_sv:
+      'Den här kopplingen får bara föreslå det här hos klienten. En person godkänner i Att godkänna.',
+    message_en:
+      'This connection may only propose this at the client. A person approves it in Accounted.',
+    retryable: false,
+    remediation: {
+      description:
+        'Stage the change instead of making it: use the staging tool, or ?stage=true on the REST endpoint where it is supported. Never approve it yourself; tell the user it waits for them under Att godkänna.',
+    },
+  },
 }
 
 // ─────────────────────────────────────────────────────────────────

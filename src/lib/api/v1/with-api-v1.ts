@@ -131,6 +131,8 @@ import { WRAPPED_RESPONSE_HEADERS } from './security-headers'
 import { API_V1_VERSION, API_V1_VERSION_HEADER } from './version'
 import { v1EndpointDoor, type OperationLike } from '@/lib/permissions/doors'
 import { agentShadow, type AgentShadowTarget, type TodayOutcome } from '@/lib/permissions/shadow'
+import { limitRefusal, limitsAt, type ConnectionLimits } from '@/lib/permissions/connection-limits'
+import type { DoorRule } from '@/lib/permissions/doors'
 
 const IDEMPOTENCY_HEADER = 'Idempotency-Key'
 const DRY_RUN_HEADER = 'X-Dry-Run'
@@ -584,6 +586,14 @@ interface CompanyGateInput {
   userId: string
   allowedCompanyIds: string[] | null
   readOnlyCompanyIds: string[] | null
+  /** Where the byrå paused the key (validateApiKey().pausedCompanyIds): out of the allowlist already, named so the answer can say why. */
+  pausedCompanyIds: string[] | null
+  /** What the byrå lets the key do at its clients (lib/permissions/connection-limits.ts). */
+  connectionLimits: ConnectionLimits | null
+  /** The endpoint's door, read only where a limit applies. */
+  door: () => DoorRule | null
+  /** The call stages its write, or writes nothing (a dry run, a test key). */
+  staged: boolean
   method: string
   /** The endpoint's operation id, for the role's per-operation rule (roleAllowsApiOperation). */
   operation: string
@@ -646,6 +656,14 @@ async function checkCompanyAccessGate(
       requestId,
       ...(notFoundDetails ? { details: notFoundDetails } : {}),
     }))
+  }
+
+  // Paused by the byrå at this client: out of the allowlist below, which would
+  // answer 404. The person is a member here and the key was let in, so the
+  // answer says what happened instead; an integrator cannot fix a 404.
+  if (input.pausedCompanyIds?.some((id) => id.toLowerCase() === companyId.toLowerCase())) {
+    log.warn('connection paused by the firm at the requested company', { companyId, ...forensic })
+    return refuse(await v1ErrorResponseFromCode('CONNECTION_PAUSED', log, { requestId, details: { companyId } }))
   }
 
   // Per-key company allowlist (api_key_companies): a member company the
@@ -782,6 +800,20 @@ async function checkCompanyAccessGate(
           'This API key has read-only access to this company: write requests are refused. Give the key write access to the company under Agents > Connect an agent.',
       },
     }), { role: membershipRole, permissionRefusal: 'CONNECTION_READ_ONLY' })
+  }
+
+  // What the byrå lets this key do at the client. After the gates above: the
+  // scope and the role have said yes, and a limit only narrows. A write the
+  // key may only propose passes with ?stage=true.
+  const limited = limitRefusal(limitsAt(input.connectionLimits, companyId), input.connectionLimits ? input.door() : null, {
+    staged: input.staged,
+  })
+  if (limited) {
+    log.warn('connection limit refused the request', { companyId, method, operation, code: limited, ...forensic })
+    return refuse(
+      await v1ErrorResponseFromCode(limited, log, { requestId, details: { companyId, required_scope: requiredScope } }),
+      { role: membershipRole },
+    )
   }
 
   // Multi-user seat gate: the API-key surface is a chokepoint like the
@@ -1046,6 +1078,10 @@ export function withApiV1<P extends DynamicParams = { params: Promise<Record<str
         userId: auth.userId,
         allowedCompanyIds: auth.allowedCompanyIds,
         readOnlyCompanyIds: auth.readOnlyCompanyIds,
+        pausedCompanyIds: auth.pausedCompanyIds ?? null,
+        connectionLimits: auth.connectionLimits ?? null,
+        door: () => (endpoint ? v1EndpointDoor(endpoint, options.doorOperation) : null),
+        staged: parseStageFlag(url) === true || isDryRun(request, url) || auth.mode === 'test',
         method: request.method,
         operation,
         requiredScope,

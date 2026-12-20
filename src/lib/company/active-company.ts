@@ -2,6 +2,8 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import type { CompanyRole } from '@/types'
 import { getMultiUserState, isMultiUserEnforced } from '@/lib/entitlements/multi-user'
 import { isMembershipDormant, MULTI_USER_GRACE_DAYS } from '@/lib/entitlements/multi-user-state'
+import { fetchAllRows } from '@/lib/supabase/fetch-all'
+import { ofLiveCompanies } from './live-company'
 
 /**
  * Active-company resolution with no Next.js request-scope dependency.
@@ -315,4 +317,20 @@ async function getActiveCompanyIdViaQueriesUngated(
 
   // Fallback: first non-archived membership by created_at (already fetched)
   return firstCompany?.company_id ?? null
+}
+
+/**
+ * Every company the person is a live member of (a deleted company is left
+ * out), in a fixed order. For a caller on the service role that must name a
+ * person's reach instead of leaving it open, as the key check does when a
+ * byrå paused the key at some of them (lib/auth/api-keys.ts). Throws when the
+ * read fails: "could not check" is not "every company".
+ */
+export async function liveCompanyIdsOfUser(supabase: SupabaseClient, userId: string): Promise<string[]> {
+  const rows = await fetchAllRows<{ company_id: string }>(({ from, to }) =>
+    ofLiveCompanies(supabase.from('company_members').select('company_id, companies!inner(archived_at)').eq('user_id', userId))
+      .order('company_id', { ascending: true })
+      .range(from, to),
+  )
+  return rows.map((row) => row.company_id)
 }

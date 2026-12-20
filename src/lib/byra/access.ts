@@ -2,8 +2,8 @@
  * Åtkomst in the byrå cockpit: everyone and everything that reaches the
  * byrå's clients, on one page. The byrå's own people and the connections
  * they made (AI sign-ins, API keys), the service accounts homed at a client,
- * and the clients' own people and connections. Read only; nothing is
- * written for it.
+ * and the clients' own people and connections, with what the byrå limits for
+ * its own connections (connection_limits; saved by ./connection-limits.ts).
  *
  * For the byrå's owners and admins: the people who manage the team. The
  * reads of keys, company lists and names go through the service role,
@@ -27,11 +27,16 @@ import { getByraMembership, type ClientOverview } from '@/lib/clients/fetch-clie
 import { fetchCompanySettingsNames } from '@/lib/company/settings-names'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { readInSlices } from '@/lib/supabase/read-in-slices'
+import { isMissingTableError } from '@/lib/bookkeeping/business-event-link'
+import { parseLimitLevels } from '@/lib/permissions/connection-limits'
 import {
   connectionPermissionStates,
   connectionReach,
+  limitedStates,
   managesByra,
+  NO_LIMITS,
   readOnlyEverywhere,
+  type ConnectionLimitSet,
   type ConnectionPermission,
   type ConnectionReach,
   type PermissionState,
@@ -61,16 +66,24 @@ export interface AccessConnection {
   companyIds: string[]
   /** A test key: its writes are dry runs. */
   test: boolean
-  /** The AI connection was paused (agent_identities.paused_at). */
+  /** Paused: by its own person everywhere (agent_identities.paused_at), or by the byrå at its clients. */
   paused: boolean
+  /** Paused by its own person, which only they can lift. */
+  pausedByPerson: boolean
   /** Read-only at every client it reaches (its company list says read). */
   readOnly: boolean
   lastUsedAt: string | null
   createdAt: string
   /** The key's per-minute limit: a call past it waits a minute. */
   rateLimitRpm: number
+  /** What the key gives, before the byrå's limits. */
+  granted: Record<ConnectionPermission, PermissionState>
+  /** What it may do at the byrå's clients: the key's, narrowed by the limit for every client. */
   permissions: Record<ConnectionPermission, PermissionState>
   reach: ConnectionReach
+  /** What the byrå limits, and whether it may: its own people's connections only. */
+  limits: ConnectionLimitSet
+  mayLimit: boolean
 }
 
 export type ByraAccess =
@@ -124,6 +137,34 @@ function pushTo<K, V>(map: Map<K, V[]>, key: K, value: V): void {
   const list = map.get(key)
   if (list) list.push(value)
   else map.set(key, [value])
+}
+
+/**
+ * What the byrå limits, by agent identity. Null while the table is not there
+ * (the code shipped before its migration): nothing is limited then, and
+ * nothing can be. Throws when the read fails or a level is not understood, so
+ * the page never shows a connection as freer than it is.
+ */
+async function loadLimitSets(service: SupabaseClient, teamId: string): Promise<Map<string, ConnectionLimitSet> | null> {
+  type Row = { agent_identity_id: string; company_id: string | null; paused: boolean; levels: unknown }
+  let rows: Row[]
+  try {
+    rows = await fetchAllRows<Row & { id: string }>(({ from, to }) =>
+      service.from('connection_limits').select('id, agent_identity_id, company_id, paused, levels').eq('team_id', teamId).order('id', { ascending: true }).range(from, to),
+    )
+  } catch (error) {
+    if (isMissingTableError(error as { code?: string })) return null
+    throw error
+  }
+  const sets = new Map<string, ConnectionLimitSet>()
+  for (const row of rows) {
+    const levels = parseLimitLevels(row.levels)
+    if (!levels) throw new Error('connection_limits: a stored level is not understood')
+    const set = sets.get(row.agent_identity_id) ?? { paused: false, levels: {}, exceptions: [] }
+    if (row.company_id === null) sets.set(row.agent_identity_id, { ...set, paused: row.paused, levels })
+    else sets.set(row.agent_identity_id, { ...set, exceptions: [...set.exceptions, { companyId: row.company_id, paused: row.paused, levels }] })
+  }
+  return sets
 }
 
 /**
@@ -221,7 +262,7 @@ export async function loadByraAccess(
   const identityIds = [...new Set(keys.map((k) => k.agent_identity_id).filter((id): id is string => !!id))]
 
   const partnerSlugs = keys.map((k) => partnerSlugOf(k.client)).filter((slug): slug is string => slug !== null)
-  const [lists, identities, partnerNames] = await Promise.all([
+  const [lists, identities, partnerNames, limitSets] = await Promise.all([
     readInSlices<{ api_key_id: string; company_id: string; access: string }>(keyIds, async (slice) => ({
       data: await fetchAllRows<{ api_key_id: string; company_id: string; access: string }>(({ from, to }) =>
         service
@@ -237,6 +278,7 @@ export async function loadByraAccess(
     readInSlices<{ id: string; paused_at: string | null }>(identityIds, (slice) => service.from('agent_identities').select('id, paused_at').in('id', slice)),
     // A partner's connection is named by the partner (a failed read names it as an AI connection).
     partnerSlugs.length > 0 ? partnerClientNames(service, partnerSlugs) : Promise.resolve(new Map<string, string>()),
+    loadLimitSets(service, team.id),
   ])
   if (lists.error) throw lists.error
   if (identities.error) throw identities.error
@@ -277,11 +319,14 @@ export async function loadByraAccess(
       serviceAccount: account ? { id: account.id, name: account.name } : null,
     })
     const readOnly = readOnlyEverywhere(reach, access.get(key.id) ?? null)
-    const permissions = connectionPermissionStates({
+    const limits = (key.agent_identity_id && limitSets?.get(key.agent_identity_id)) || NO_LIMITS
+    const granted = connectionPermissionStates({
       kind: actor.type === 'service_account' ? 'service_account' : actor.type === 'mcp_oauth' ? 'oauth' : 'manual',
       scopes: key.scopes,
       companyAccess: readOnly ? 'read' : 'write',
     })
+    const permissions = limitedStates(granted, { paused: false, levels: limits.levels })
+    const pausedByPerson = key.agent_identity_id ? paused.has(key.agent_identity_id) : false
     const person = account ? account.sponsor_user_id : key.user_id
     connections.push({
       id: key.id,
@@ -292,13 +337,17 @@ export async function loadByraAccess(
       personName: nameOf(person),
       companyIds: reach,
       test: key.mode === 'test',
-      paused: key.agent_identity_id ? paused.has(key.agent_identity_id) : false,
+      paused: pausedByPerson || limits.paused,
+      pausedByPerson,
       readOnly,
       lastUsedAt: key.last_used_at,
       createdAt: key.created_at,
       rateLimitRpm: key.rate_limit_rpm ?? 100,
+      granted,
       permissions,
       reach: connectionReach(permissions),
+      limits,
+      mayLimit: limitSets !== null && sideOf(person) === 'byra' && key.agent_identity_id !== null,
     })
   }
 

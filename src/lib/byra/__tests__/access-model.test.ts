@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { connectionPermissionStates, connectionReach, effectiveScopes, managesByra, readOnlyEverywhere } from '../access-model'
+import { connectionPermissionStates, connectionReach, effectiveScopes, levelsWith, limitAtClient, limitedState, limitedStates, withClientPause, managesByra, readOnlyEverywhere, withinGrant } from '../access-model'
 
 describe('connectionPermissionStates', () => {
   it('reads an AI sign-in that stages bookings as Föreslår, and its reads as Ja', () => {
@@ -68,5 +68,48 @@ describe('managesByra', () => {
     expect(managesByra('owner')).toBe(true)
     expect(managesByra('admin')).toBe(true)
     expect(managesByra('member')).toBe(false)
+  })
+})
+
+describe('what the byrå limits', () => {
+  const granted = connectionPermissionStates({ kind: 'manual', scopes: ['reports:read', 'transactions:write', 'payroll:read'] })
+
+  it('only narrows: a limit never gives what the key does not', () => {
+    expect(limitedState('self', 'propose')).toBe('propose')
+    expect(limitedState('self', 'never')).toBe('no')
+    expect(limitedState('no', 'propose')).toBe('no')
+    expect(limitedState('propose', 'propose')).toBe('propose')
+    expect(limitedState('yes', undefined)).toBe('yes')
+    expect(withinGrant('propose', 'self')).toBe(false)
+    expect(withinGrant('propose', 'no')).toBe(true)
+  })
+
+  it('a pause leaves nothing', () => {
+    expect(new Set(Object.values(limitedStates(granted, { paused: true, levels: {} })))).toEqual(new Set(['no']))
+    expect(limitedStates(granted, { paused: false, levels: { 'bookkeeping.write': 'propose' } })).toEqual({ ...granted, 'bookkeeping.write': 'propose' })
+  })
+
+  it('stores a level only below what the key gives, so a limit lifted is no limit', () => {
+    expect(levelsWith({}, 'bookkeeping.write', 'self', 'propose')).toEqual({ 'bookkeeping.write': 'propose' })
+    expect(levelsWith({ 'bookkeeping.write': 'never', invoicing: 'never' }, 'bookkeeping.write', 'self', 'self')).toEqual({ invoicing: 'never' })
+    expect(levelsWith({}, 'bookkeeping.write', 'propose', 'propose')).toEqual({})
+    expect(levelsWith({}, 'payroll.read', 'yes', 'no')).toEqual({ 'payroll.read': 'never' })
+  })
+
+  it('a client’s own levels replace the ones for every client, and a pause for every client holds there too', () => {
+    const levels = { 'bookkeeping.write': 'propose' as const }
+    const exceptions = [{ companyId: 'c1', paused: false, levels: { invoicing: 'never' as const } }]
+    expect(limitAtClient({ paused: false, levels, exceptions }, 'c1')).toEqual({ paused: false, levels: { invoicing: 'never' } })
+    expect(limitAtClient({ paused: false, levels, exceptions }, 'c2')).toEqual({ paused: false, levels })
+    expect(limitAtClient({ paused: true, levels, exceptions }, 'c1').paused).toBe(true)
+  })
+
+  it('lifting a client’s pause never gives more than applies at every client', () => {
+    const levels = { 'bookkeeping.write': 'propose' as const }
+    const onlyPaused = { paused: false, levels, exceptions: [{ companyId: 'c1', paused: true, levels: {} }] }
+    expect(withClientPause(onlyPaused, 'c1', false)).toEqual({ paused: false, levels })
+    const ownLevels = { paused: false, levels, exceptions: [{ companyId: 'c1', paused: true, levels: { invoicing: 'never' as const } }] }
+    expect(withClientPause(ownLevels, 'c1', false)).toEqual({ paused: false, levels: { invoicing: 'never' } })
+    expect(withClientPause({ ...onlyPaused, exceptions: [] }, 'c1', true)).toEqual({ paused: true, levels })
   })
 })

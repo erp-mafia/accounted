@@ -16,6 +16,7 @@
  * returns undefined: the same no-attribution default as a server call
  * outside a runWithActor() scope.
  */
+import type { ConnectionLimits } from '@/lib/permissions/connection-limits'
 import { globalSingleton } from '@/lib/global-singleton'
 
 export interface CommitActor {
@@ -56,6 +57,13 @@ export interface CommitActor {
    * and the cookie-session routes cannot reach the check that reads it.
    */
   unattendedCommitLimit?: number | null
+  /**
+   * What the byrå lets this credential do at its clients, by company
+   * (lib/permissions/connection-limits.ts). Set for a key credential only, by
+   * the same validation as the ceiling above, and read where a staged
+   * operation is committed: a connection that may only propose never approves.
+   */
+  connectionLimits?: ConnectionLimits | null
   /**
    * The person booked without seeing the booking's review: a row's one
    * click, the Inkorg's one click, a bulk booking. Such a commit is never

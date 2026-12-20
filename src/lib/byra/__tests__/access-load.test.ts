@@ -129,3 +129,58 @@ describe('loadByraAccess', () => {
     expect(new Set(peopleRead?.args[1] as string[])).toEqual(new Set(['anna', 'johan', 'lina']))
   })
 })
+
+describe('loadByraAccess: what the byrå limits', () => {
+  const load = async () => {
+    const data = await loadByraAccess(asClient(session), asClient(service), 'anna')
+    if (!data?.allowed) throw new Error('not allowed')
+    return data.connections
+  }
+  const claude = key({ id: 'k-limited', agent_identity_id: 'agent-1', scopes: ['reports:read', 'transactions:write', 'pending_operations:approve'] })
+  const onlyKey = (row: ReturnType<typeof key>) =>
+    service.setTable('api_keys', (chain) => ({ data: chain.some((c) => c.method === 'not') ? [] : [row] }))
+
+  it('narrows what the connection may do, keeps what its key gives, and says the byrå may change it', async () => {
+    onlyKey(claude)
+    service.setTable('connection_limits', {
+      data: [
+        { id: 'l1', agent_identity_id: 'agent-1', company_id: null, paused: false, levels: { 'bookkeeping.write': 'propose' } },
+        { id: 'l2', agent_identity_id: 'agent-1', company_id: 'c2', paused: true, levels: {} },
+      ],
+    })
+    const [connection] = await load()
+    expect(connection.granted['bookkeeping.write']).toBe('self')
+    expect(connection.permissions['bookkeeping.write']).toBe('propose')
+    expect(connection).toMatchObject({ paused: false, mayLimit: true, reach: 'propose' })
+    expect(connection.limits).toEqual({ paused: false, levels: { 'bookkeeping.write': 'propose' }, exceptions: [{ companyId: 'c2', paused: true, levels: {} }] })
+    expect(service.calls).toContainEqual(expect.objectContaining({ table: 'connection_limits', method: 'eq', args: ['team_id', 'team-1'] }))
+  })
+
+  it('tells a pause by the byrå from one by the person it acts for', async () => {
+    onlyKey(claude)
+    service.setTable('connection_limits', { data: [{ id: 'l1', agent_identity_id: 'agent-1', company_id: null, paused: true, levels: {} }] })
+    service.setTable('agent_identities', { data: [{ id: 'agent-1', paused_at: null }] })
+    expect((await load())[0]).toMatchObject({ paused: true, pausedByPerson: false })
+    service.setTable('connection_limits', { data: [] })
+    service.setTable('agent_identities', { data: [{ id: 'agent-1', paused_at: '2026-12-18T10:00:00Z' }] })
+    expect((await load())[0]).toMatchObject({ paused: true, pausedByPerson: true })
+  })
+
+  it('leaves a client’s own connection to the client', async () => {
+    onlyKey(key({ ...claude, user_id: 'lina' }))
+    service.setTable('connection_limits', { data: [] })
+    expect((await load())[0]).toMatchObject({ side: 'client', mayLimit: false })
+  })
+
+  it('shows the page without limits, and lets none be set, before the table is there', async () => {
+    onlyKey(claude)
+    service.setTable('connection_limits', { data: null, error: { code: 'PGRST205', message: 'not found' } })
+    expect((await load())[0]).toMatchObject({ mayLimit: false, limits: { paused: false, levels: {}, exceptions: [] } })
+  })
+
+  it('throws on a level it does not understand, rather than show the connection as freer than it is', async () => {
+    onlyKey(claude)
+    service.setTable('connection_limits', { data: [{ id: 'l1', agent_identity_id: 'agent-1', company_id: null, paused: false, levels: { 'bookkeeping.write': 'maybe' } }] })
+    await expect(load()).rejects.toThrow()
+  })
+})

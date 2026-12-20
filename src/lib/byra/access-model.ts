@@ -17,6 +17,7 @@
  */
 import { API_KEY_SCOPES, DEFAULT_SCOPES, scopeKind, type ApiKeyScope } from '@/lib/auth/scope-catalog'
 import type { Permission } from '@/lib/permissions/catalog'
+import type { LimitLevels } from '@/lib/permissions/connection-limits'
 import { deriveMandate, type AgentKeyKind } from '@/lib/permissions/mandate'
 
 /** Whether a byrå role manages the team, and so sees Åtkomst: owners and admins. */
@@ -92,4 +93,85 @@ export function connectionReach(states: Record<ConnectionPermission, PermissionS
 export function readOnlyEverywhere(reach: readonly string[], access: ReadonlyMap<string, 'read' | 'write'> | null): boolean {
   if (!access || reach.length === 0) return false
   return reach.every((companyId) => access.get(companyId.toLowerCase()) === 'read')
+}
+
+// ── What the byrå limits (connection_limits) ──────────────────────────
+
+/**
+ * The permissions a byrå can limit for a connection. Reading the books is not
+ * one: a connection that may not read them can do nothing, which is a pause.
+ */
+export const LIMITABLE_PERMISSIONS = [
+  'bookkeeping.write',
+  'invoicing',
+  'payments.prepare',
+  'payroll.read',
+  'payroll.write',
+  'tax.prepare',
+  'periods',
+] as const satisfies readonly ConnectionPermission[]
+export type LimitablePermission = (typeof LIMITABLE_PERMISSIONS)[number]
+
+/** What applies at one place: every client, or the one client an exception names. */
+export interface ConnectionLimit {
+  paused: boolean
+  levels: LimitLevels
+}
+
+export interface ConnectionLimitSet extends ConnectionLimit {
+  /** Clients with levels of their own, which replace the ones above there, or a pause of their own. */
+  exceptions: Array<ConnectionLimit & { companyId: string }>
+}
+
+export const NO_LIMITS: ConnectionLimitSet = { paused: false, levels: {}, exceptions: [] }
+
+const STATE_RANK: Readonly<Record<PermissionState, number>> = { no: 0, propose: 1, yes: 2, self: 2 }
+
+/** A permission's state under a limit: never above what the key itself gives. */
+export function limitedState(granted: PermissionState, level: LimitLevels[ConnectionPermission]): PermissionState {
+  if (level === 'never') return 'no'
+  if (level === 'propose' && granted === 'self') return 'propose'
+  return granted
+}
+
+/** Every permission's state under a limit. A pause leaves nothing. */
+export function limitedStates(granted: Record<ConnectionPermission, PermissionState>, limit: ConnectionLimit): Record<ConnectionPermission, PermissionState> {
+  return Object.fromEntries(
+    CONNECTION_PERMISSIONS.map((permission) => [permission, limit.paused ? 'no' : limitedState(granted[permission], limit.levels[permission])]),
+  ) as Record<ConnectionPermission, PermissionState>
+}
+
+/** The states a permission can be set to, lowest first. One above what the key gives is shown, and cannot be chosen. */
+export function stateChoices(permission: LimitablePermission): PermissionState[] {
+  return READ_PERMISSIONS.has(permission) ? ['no', 'yes'] : ['no', 'propose', 'self']
+}
+
+export function withinGrant(granted: PermissionState, state: PermissionState): boolean {
+  return STATE_RANK[state] <= STATE_RANK[granted]
+}
+
+/** The levels after a permission is set to `state`: what the key gives anyway needs no limit, so it follows the key if the key changes. */
+export function levelsWith(levels: LimitLevels, permission: LimitablePermission, granted: PermissionState, state: PermissionState): LimitLevels {
+  const { [permission]: _replaced, ...rest } = levels
+  if (STATE_RANK[state] >= STATE_RANK[granted]) return rest
+  return { ...rest, [permission]: state === 'no' ? 'never' : 'propose' }
+}
+
+/**
+ * The limit that applies at a client: its own levels, else those for every
+ * client. A pause for every client holds at each of them.
+ */
+export function limitAtClient(set: ConnectionLimitSet, companyId: string): ConnectionLimit {
+  const own = set.exceptions.find((exception) => exception.companyId === companyId)
+  return { paused: set.paused || own?.paused === true, levels: (own ?? set).levels }
+}
+
+/**
+ * A client's own limit after its pause is switched. Lifted, a client that was
+ * only paused goes back to what applies at every client, never to no limit.
+ */
+export function withClientPause(set: ConnectionLimitSet, companyId: string, paused: boolean): ConnectionLimit {
+  const own = set.exceptions.find((exception) => exception.companyId === companyId)
+  const onlyPaused = own?.paused === true && Object.keys(own.levels).length === 0
+  return { paused, levels: own && !onlyPaused ? own.levels : set.levels }
 }
