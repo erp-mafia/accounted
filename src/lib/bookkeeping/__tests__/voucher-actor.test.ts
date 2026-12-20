@@ -7,7 +7,7 @@ import {
   isImportedVoucher,
   matchesVoucherWhoFilter,
   voucherActorKind,
-  VoucherWhoFilterSchema,
+  isVoucherWhoFilter,
   type VoucherActorColumns,
 } from '../voucher-actor'
 
@@ -105,11 +105,12 @@ describe('the who filter', () => {
   })
 
   it('accepts the three filters as the query parameter and nothing else', () => {
-    expect(VoucherWhoFilterSchema.safeParse('person').success).toBe(true)
-    expect(VoucherWhoFilterSchema.safeParse('automatic').success).toBe(true)
-    expect(VoucherWhoFilterSchema.safeParse('corrections').success).toBe(true)
-    expect(VoucherWhoFilterSchema.safeParse('all').success).toBe(false)
-    expect(VoucherWhoFilterSchema.safeParse('person,automatic').success).toBe(false)
+    expect(isVoucherWhoFilter('person')).toBe(true)
+    expect(isVoucherWhoFilter('automatic')).toBe(true)
+    expect(isVoucherWhoFilter('corrections')).toBe(true)
+    expect(isVoucherWhoFilter('all')).toBe(false)
+    expect(isVoucherWhoFilter('person,automatic')).toBe(false)
+    expect(isVoucherWhoFilter(null)).toBe(false)
   })
 
   it('narrows the list query to a person, as column filters', () => {

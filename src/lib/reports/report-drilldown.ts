@@ -1,4 +1,4 @@
-import { DimensionsBagSchema } from '@/lib/bookkeeping/dimension-resolver'
+import { isDimensionTag } from '@/lib/bookkeeping/dimension-bag'
 import { isIsoDateShaped } from '@/lib/invariants/iso-date'
 import { MAX_DIMENSION_FILTER_CODES } from './dimension-filter'
 
@@ -89,7 +89,7 @@ export function parseDrilldownParams(params: URLSearchParams): {
     dimNo &&
     codes.length > 0 &&
     codes.length <= MAX_DIMENSION_FILTER_CODES &&
-    codes.every((code) => DimensionsBagSchema.safeParse({ [dimNo]: code }).success)
+    codes.every((code) => isDimensionTag(dimNo, code))
       ? { dimNo, codes }
       : null
 

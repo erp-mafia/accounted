@@ -1,4 +1,4 @@
-import { DimensionsBagSchema } from '@/lib/bookkeeping/dimension-resolver'
+import { isDimensionTag } from '@/lib/bookkeeping/dimension-bag'
 import { slugifyCompanyName } from './xlsx-export'
 
 /**
@@ -49,7 +49,7 @@ type ParsedDimensionFilter<T> = { ok: true; dimensions?: T } | { ok: false; erro
  * into the `dimensions` option the report generators accept.
  *
  * Absent params are fine (unfiltered report). A half-provided pair, a second
- * dim_no or dim_code, or a value that fails DimensionsBagSchema (SIE framing
+ * dim_no or dim_code, or a value that fails isDimensionTag (SIE framing
  * charset, length) is a 400: never silently ignored, or the user would read
  * an unfiltered report as a filtered one. The reports that take several
  * codes parse with parseDimensionSelectionParams.
@@ -104,7 +104,7 @@ export function parseDimensionSelectionParams(
     }
   }
   for (const code of codes) {
-    if (!DimensionsBagSchema.safeParse({ [dimNo]: code }).success) {
+    if (!isDimensionTag(dimNo, code)) {
       return { ok: false, error: 'Invalid dimension filter' }
     }
   }
