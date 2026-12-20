@@ -1,4 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import StripeClient from 'stripe'
 import type Stripe from 'stripe'
 import type { SupabaseClient } from '@supabase/supabase-js'
 
@@ -300,18 +303,83 @@ describe('archiveStripePayoutReports', () => {
     expect(error).toHaveBeenCalledTimes(1)
   })
 
-  it('gives up on a payout too large to list in time, and goes on to the next', async () => {
+  /** A payout whose transactions take `seconds` a page, `pages` pages of them: its report needs them all. */
+  function slowPayout(n: number, pages: number, seconds: number) {
+    const txns = Array.from({ length: pages }, (_, i) => ({
+      id: `txn_${n}_${i}`, type: 'charge', amount: 49_100 / pages, fee: 0, currency: 'sek', created: CREATED,
+    }))
+    return (startingAfter: string | undefined) => {
+      vi.setSystemTime(Date.now() + seconds * 1000)
+      const at = startingAfter ? txns.findIndex((txn) => txn.id === startingAfter) + 1 : 0
+      return { data: txns.slice(at, at + 1), has_more: at + 1 < pages }
+    }
+  }
+  function answerPerPayout(answers: Record<string, ReturnType<typeof slowPayout>>) {
+    balanceTransactionsList.mockImplementation(async (params: { payout: string; starting_after?: string }) =>
+      answers[params.payout](params.starting_after))
+  }
+  const readsOf = (payoutId: string) =>
+    balanceTransactionsList.mock.calls.filter(([params]) => params.payout === payoutId).map(([params]) => params.starting_after)
+
+  it('finishes a payout that needs longer than its share after the others, from where it stopped', async () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     payoutsList.mockResolvedValue({ data: [payout(1), payout(2)], has_more: false })
-    balanceTransactionsList.mockImplementationOnce(async () => {
-      vi.setSystemTime(Date.now() + 11_000)
-      return { data: [{ id: 'txn_1', type: 'charge', amount: 1, fee: 0, currency: 'sek', created: CREATED }], has_more: true }
-    })
+    answerPerPayout({ po_1: slowPayout(1, 4, 6), po_2: slowPayout(2, 1, 1) })
 
     const pins = await run([payoutRow(1), payoutRow(2)])
 
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining('could not be listed in time'), expect.objectContaining({ payoutId: 'po_1' }))
+    expect(pins).toEqual([pin('row-2'), pin('row-1')])
+    expect(readsOf('po_1')).toEqual([undefined, 'txn_1_0', 'txn_1_1', 'txn_1_2'])
+    expect(warn).not.toHaveBeenCalled()
+    expect(error).not.toHaveBeenCalled()
+  })
+
+  it('leaves a payout too large for the whole run without a report, and the next one still gets its own', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    payoutsList.mockResolvedValue({ data: [payout(1), payout(2)], has_more: false })
+    answerPerPayout({ po_1: slowPayout(1, 1000, 3), po_2: slowPayout(2, 4, 4) })
+    const deadlineMs = Date.now() + 60_000
+
+    const pins = await run([payoutRow(1), payoutRow(2)], {}, deadlineMs)
+
     expect(pins).toEqual([pin('row-2')])
+    expect(warn).toHaveBeenCalledTimes(1)
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('could not be listed in time'), expect.objectContaining({ payoutId: 'po_1' }))
+    expect(Date.now()).toBeLessThanOrEqual(deadlineMs)
+  })
+
+  it('goes on after the Stripe client itself ended a page for lack of time', async () => {
+    // The real client against a server that answers the second page too late the first time it is asked.
+    const asked: Array<string | null> = []
+    const server = createServer((request, response) => {
+      const after = new URL(request.url!, 'http://stripe').searchParams.get('starting_after')
+      const late = after !== null && !asked.includes(after)
+      asked.push(after)
+      const page = after === null
+        ? { data: [{ id: 'txn_1', type: 'charge', amount: 30_000, fee: 500, currency: 'sek', created: CREATED }], has_more: true }
+        : { data: [{ id: 'txn_2', type: 'charge', amount: 20_000, fee: 400, currency: 'sek', created: CREATED }], has_more: false }
+      // The first page leaves 100 ms of the payout's ten seconds.
+      if (after === null) vi.setSystemTime(Date.now() + 9_900)
+      setTimeout(() => {
+        response.setHeader('content-type', 'application/json')
+        response.end(JSON.stringify({ object: 'list', ...page }))
+      }, late ? 1_000 : 0)
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const client = new StripeClient('sk_test_local', {
+      host: '127.0.0.1', port: (server.address() as AddressInfo).port, protocol: 'http', telemetry: false,
+    })
+    balanceTransactionsList.mockImplementation((...args: Parameters<Stripe['balanceTransactions']['list']>) =>
+      client.balanceTransactions.list(...args))
+    try {
+      expect(await run([payoutRow(1)])).toEqual([pin('row-1')])
+    } finally {
+      server.closeAllConnections()
+      server.close()
+    }
+    expect(asked).toEqual([null, 'txn_1', 'txn_1'])
+    expect(error).not.toHaveBeenCalled()
   })
 
   it('gives a slow answer from Stripe no longer than the payout has', async () => {
