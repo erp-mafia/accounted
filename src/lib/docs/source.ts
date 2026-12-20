@@ -122,7 +122,7 @@ export function buildLlmsFullMd(): string {
   }
   const under = (prefix: string): string[] => pages.filter((p) => p.path.startsWith(prefix)).map((p) => p.markdown)
   const sections = [
-    ...['index', 'connect-claude', 'versioning', 'webhooks', 'errors', 'reference'].map(markdownOf),
+    ...['index', 'connect-claude', 'anslut-claude', 'cli', 'kommandorad', 'versioning', 'webhooks', 'errors', 'reference'].map(markdownOf),
     ...under('reference/'),
     // Two recipe slugs are aliases that serve another recipe's text, so the
     // same text goes in once.

@@ -45,14 +45,21 @@ describe('docs source', () => {
     }
   })
 
-  it('writes links the app serves with its full address, and leaves no other root link the site cannot serve', () => {
+  it('puts every page in the one-file docs', () => {
+    const full = source.buildLlmsFullMd()
+    expect(source.buildSourcePages().filter((p) => !full.includes(p.markdown.trim())).map((p) => p.path)).toEqual([])
+  })
+
+  it('writes links the app serves with its full address, and every other root link names a page the site has', () => {
     const openapi = source.buildSourceIndex().nav.flatMap((s) => s.links).find((l) => l.label === 'OpenAPI 3.1 spec')
     expect(openapi?.href).toBe(`${APP}/api/v1/openapi.json`)
-    const servedBySite = /^\/(docs\/api(?=[/#]|$)|llms\.txt$|llms-full\.txt$)/
-    const dead = source
-      .buildSourcePages()
-      .flatMap((p) => [...p.markdown.matchAll(/\]\((\/[^)\s]*)\)/g)].map((m) => `${p.path}: ${m[1]}`))
-      .filter((link) => !servedBySite.test(link.split(': ')[1]))
+    const pages = source.buildSourcePages()
+    const served = new Set(['/llms.txt', '/llms-full.txt', '/docs/api', ...pages.map((p) => `/docs/api/${p.path}`)])
+    const dead = pages.flatMap((p) =>
+      [...p.markdown.matchAll(/\]\((\/[^)\s]*)/g)]
+        .filter((m) => !served.has(m[1].split('#')[0].replace(/\/$/, '').replace(/(^\/docs\/api.*)\.md$/, '$1')))
+        .map((m) => `${p.path}: ${m[1]}`),
+    )
     expect(dead).toEqual([])
   })
 
