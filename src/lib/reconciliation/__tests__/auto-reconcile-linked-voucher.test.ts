@@ -40,6 +40,8 @@ function createQueueMockSupabase(rejected: { dismissals?: MockAnswer; payments?:
           const fixed =
             record.table === 'payment_match_log' && reads ? (rejected.dismissals ?? NO_ROWS)
             : record.table === 'supplier_invoice_payments' ? (rejected.payments ?? NO_ROWS)
+            // The copies a repeated SIE import left of those payments' verifikat: none.
+            : record.table === 'journal_entries' && record.calls.some((call) => call.method === 'select' && String(call.args[0]).includes('source_voucher_number')) ? NO_ROWS
             : null
           const next = fixed ?? resultQueue.shift() ?? { data: null, error: null }
           return (resolve: (v: unknown) => void) => resolve(next)

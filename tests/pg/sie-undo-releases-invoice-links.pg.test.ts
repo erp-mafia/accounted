@@ -341,6 +341,23 @@ describe('SIE import undo: the invoice register follows the storno', () => {
       supplierInvoice: { status: 'paid', registration_journal_entry_id: second, payment_journal_entry_id: first },
     })
     expect(await movedLinks(next)).toEqual({ invoices: 0, supplierRegistrations: 0, supplierPayments: 0 })
+
+    // What readVouchersOfRejectedInvoices (src/lib/reconciliation/rejected-pairs.ts)
+    // finds the live copy by: the payment row still names the reversed one, and
+    // the posted copy is of the same year, source series and source number.
+    const [copyOfFirst] = await entriesOf(next)
+    await client.query('RESET ROLE')
+    const { rows: copies } = await client.query(
+      `SELECT n.id, o.status AS old_status, n.status AS new_status, o.source_type AS old_type, n.source_type AS new_type
+         FROM public.supplier_invoice_payments p
+         JOIN public.journal_entries o ON o.id = p.journal_entry_id
+         JOIN public.journal_entries n ON n.company_id = o.company_id AND n.id <> o.id AND n.fiscal_period_id = o.fiscal_period_id
+          AND n.source_voucher_series = o.source_voucher_series AND n.source_voucher_number = o.source_voucher_number
+        WHERE p.supplier_invoice_id = $1`, [supplierInvoice])
+    await asServiceRole()
+    expect(copies).toEqual([
+      { id: copyOfFirst, old_status: 'reversed', new_status: 'posted', old_type: 'import', new_type: 'import' },
+    ])
   })
 
   it('moves that fail leave every link where it was, and the import still completes', async () => {

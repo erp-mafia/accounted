@@ -40,6 +40,7 @@ import { counterpartySearchTerms } from './duplicate-payment-guard'
 import type { SupplierInvoice, Supplier } from '@/types'
 import { MATCHABLE_SUPPLIER_INVOICE_STATUSES } from '@/lib/bookkeeping/matchable-statuses'
 import type { ScopeFreeLinkBasis } from '@/lib/links/link-basis'
+import { readRejectedInvoicesOfVouchers } from '@/lib/reconciliation/rejected-pairs'
 
 const log = createLogger('bulk-reconcile-supplier-vouchers')
 
@@ -109,6 +110,7 @@ export type ReconcileReviewReason =
   | 'voucher_contested' // one voucher is the top pick for >1 invoice, or RPC rejected
   | 'paid_before_invoice' // every candidate is dated before the invoice (PH 241)
   | 'names_other_invoice' // every candidate cites another invoice's number (PH 264)
+  | 'dismissed_for_bank_row' // a person has said the best candidate's bank row did not pay the invoice
 
 export interface ReconcileLink {
   supplier_invoice_id: string
@@ -422,6 +424,16 @@ export async function reconcileSupplierInvoiceVouchers(
       a.invoice.id.localeCompare(b.invoice.id),
   )
 
+  // What a person has dismissed for a verifikat's bank row is never linked to
+  // that verifikat here. Asked after the uniqueness rules, so a dismissal only
+  // ever takes a link away and settles no tie. A failed read stops the run
+  // before the first link.
+  const dismissed = await readRejectedInvoicesOfVouchers(
+    supabase,
+    companyId,
+    safePlans.map((plan) => plan.top!.journal_entry_id),
+  )
+
   let done = 0
   for (const plan of safePlans) {
     const top = plan.top!
@@ -434,6 +446,17 @@ export async function reconcileSupplierInvoiceVouchers(
         supplier_invoice_id: plan.invoice.id,
         supplier_invoice_number: plan.invoice.supplier_invoice_number ?? null,
         reason: 'voucher_contested',
+        candidates: plan.candidates,
+      })
+      continue
+    }
+
+    if (dismissed.get(top.journal_entry_id)?.has(plan.invoice.id)) {
+      result.ambiguous++
+      result.review.push({
+        supplier_invoice_id: plan.invoice.id,
+        supplier_invoice_number: plan.invoice.supplier_invoice_number ?? null,
+        reason: 'dismissed_for_bank_row',
         candidates: plan.candidates,
       })
       continue
