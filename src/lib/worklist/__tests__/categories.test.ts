@@ -44,6 +44,7 @@ import {
   countUnbookedTransactions,
   countOpenBankRows,
   countFoundPairs,
+  countFeedRowsFoldedAway,
   countVerifikatMissingDocument,
   listExpensePayoutsDue,
   listExpensePayoutSuggestions,
@@ -147,6 +148,41 @@ describe('countOpenBankRows', () => {
   it('soft-fails to 0 on query error', async () => {
     enqueue({ error: { message: 'boom' } })
     await expect(countOpenBankRows(supabase, COMPANY)).resolves.toBe(0)
+  })
+})
+
+describe('countFeedRowsFoldedAway', () => {
+  it('answers the feed rows less one per cash account holding them', async () => {
+    enqueue({
+      data: [
+        { cash_account_id: 'stripe-acct', import_source: 'stripe' },
+        { cash_account_id: 'stripe-acct', import_source: 'stripe' },
+        { cash_account_id: 'feed-acct', import_source: 'payment_feed' },
+        { cash_account_id: null, import_source: 'stripe' },
+      ],
+      count: 4,
+    })
+    // Three rows in the list: one per cash account, and one for the feed row on no account.
+    await expect(countFeedRowsFoldedAway(supabase, COMPANY)).resolves.toBe(1)
+    expect(findCalls('open_bank_rows', 'eq')).toContainEqual(['company_id', COMPANY])
+    expect(findCalls('open_bank_rows', 'in')).toContainEqual(['import_source', ['stripe', 'payment_feed']])
+  })
+
+  it('takes the total from the count past the rows it reads', async () => {
+    enqueue({ data: [{ cash_account_id: 'stripe-acct', import_source: 'stripe' }], count: 1295 })
+    await expect(countFeedRowsFoldedAway(supabase, COMPANY)).resolves.toBe(1294)
+  })
+
+  it('answers 0 when no open row is a feed row', async () => {
+    enqueue({ data: [], count: 0 })
+    await expect(countFeedRowsFoldedAway(supabase, COMPANY)).resolves.toBe(0)
+  })
+
+  it('answers 0 on a failed read without reporting a failed count: every row is then counted', async () => {
+    enqueue({ error: { message: 'boom' } })
+    const { result, failed } = await watchCountFailures(COMPANY, () => countFeedRowsFoldedAway(supabase, COMPANY))
+    expect(result).toBe(0)
+    expect(failed).toEqual([])
   })
 })
 

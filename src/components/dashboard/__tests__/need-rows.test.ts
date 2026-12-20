@@ -33,6 +33,14 @@ describe('countRowSpecs: with the booking screen switched on', () => {
     expect(countRowSpecs(on({ inbox_document: 9 }, { toBook: { bankRows: 3, foundPairs: 2 } }))[0]).toMatchObject({ count: 3 + 7 })
   })
 
+  it('counts a feed\'s rows as one per cash account where the decision inbox gathers them so', () => {
+    // 346 open bank rows, 295 of them one provider's events on one account: the list holds 52.
+    const folded = countRowSpecs(on({ book_skattekonto: 1 }, { toBook: { bankRows: 346, foundPairs: 0, feedRowsFolded: 294 } }))[0]
+    expect(folded).toMatchObject({ key: 'to-book', count: 52 + 1, things: 52 + 1 })
+    // Without the figure every bank row counts, as before.
+    expect(countRowSpecs(on({}, { toBook: { bankRows: 346, foundPairs: 0 } }))[0]).toMatchObject({ count: 346 })
+  })
+
   it('counts the skattekonto events in the same row', () => {
     const specs = countRowSpecs(on({ book_transaction: 498, book_skattekonto: 4, inbox_document: 43 }))
     expect(specs.map((s) => s.key)).toEqual(['to-book'])

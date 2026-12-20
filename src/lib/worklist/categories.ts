@@ -26,6 +26,7 @@ import { readInSlices } from '@/lib/supabase/read-in-slices'
 import { listExpenseClaimsAwaitingPayout } from '@/lib/salary/expense-claim-payout-state'
 import { INBOX_ITEM_DOCUMENT_HOLD, isOpenInboxItem, whereInboxItemOpen, withDocumentHold, type DocumentHoldRow } from '@/lib/documents/inbox-item-state'
 import { BANK_ROW_PAIRING_LEVELS } from '@/lib/documents/inbox-bank-match'
+import { FEED_CONNECTOR_IMPORT_SOURCES, feedFoldKey } from '@/lib/bookkeeping/feed-rows'
 import { INBOX_ITEM_SORTED_PLACE, sortedOutOfInbox, type SortedItemFields } from '@/lib/intake/sorted-place'
 import { documentsHeldByOpenExpenseReports } from '@/lib/documents/expense-report-hold'
 import { filterTypeQuestions } from '@/lib/documents/type-questions'
@@ -220,6 +221,37 @@ export async function countOpenBankRows(supabase: SupabaseClient, companyId: str
     .eq('company_id', companyId)
   if (error) return logAndZero('book_transaction', companyId, error)
   return count ?? 0
+}
+
+/** The most open feed rows read to tell which cash accounts hold them: one page. */
+export const FEED_FOLD_SCAN_CAP = 1000
+
+/**
+ * How many fewer rows the decision inbox lists for the open bank rows than
+ * countOpenBankRows counts: it lists a feed connector's rows
+ * (lib/bookkeeping/feed-rows.ts) as one row per cash account (foldRows in
+ * next-step-list.ts, by feedFoldKey), so they are the feed rows less one per
+ * cash account holding them. 0 when no open row is a feed row. Past
+ * FEED_FOLD_SCAN_CAP rows, the accounts are those of the rows read. A failed
+ * read answers 0 and is not a failed count: each row is then counted, which
+ * shows more to do, never less.
+ */
+export async function countFeedRowsFoldedAway(supabase: SupabaseClient, companyId: string): Promise<number> {
+  const { data, count, error } = await supabase
+    .from('open_bank_rows')
+    .select('cash_account_id, import_source', { count: 'exact' })
+    .eq('company_id', companyId)
+    .in('import_source', [...FEED_CONNECTOR_IMPORT_SOURCES])
+    .limit(FEED_FOLD_SCAN_CAP)
+  if (error) {
+    const { message, code } = toError(error)
+    log.warn('feed rows could not be read to count them as one per cash account', { companyId, reason: message, code })
+    return 0
+  }
+  const rows = (data ?? []) as { cash_account_id: string | null; import_source: string }[]
+  if (rows.length === 0) return 0
+  const folds = new Set(rows.map((row) => feedFoldKey(row.cash_account_id, row.import_source))).size
+  return Math.max(0, (count ?? rows.length) - folds)
 }
 
 /**
