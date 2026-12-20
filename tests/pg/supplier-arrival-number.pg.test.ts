@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { isArrivalNumberTaken } from '@/lib/supplier-invoices/arrival-number'
 import { seedCompany } from '@/tests/pg/fixtures'
 import { getPool, withUserContext } from '@/tests/pg/setup'
 
@@ -106,6 +107,35 @@ describe('get_next_arrival_number: configurable start floor', () => {
     await ensureSettings(b.userId, b.companyId, 1)
     expect(await nextArrival(a.companyId)).toBe(500)
     expect(await nextArrival(b.companyId)).toBe(1)
+  })
+})
+
+describe('two supplier invoices registered at the same moment', () => {
+  it('draw the same number, the second is refused whole by the arrival number index, and the next number is free', async () => {
+    const { userId, companyId } = await seedCompany()
+    const supplierId = await insertSupplier(userId, companyId)
+    const drawn = await Promise.all([nextArrival(companyId), nextArrival(companyId)])
+    expect(drawn).toEqual([1, 1])
+
+    // Both invoices on that number, each on its own connection: one gets in.
+    const attempts = await Promise.allSettled(
+      ['A', 'B'].map((number) =>
+        getPool().query(
+          `INSERT INTO public.supplier_invoices
+             (user_id, company_id, supplier_id, arrival_number, supplier_invoice_number, invoice_date, due_date)
+           VALUES ($1, $2, $3, 1, $4, '2026-06-01', '2026-06-30')`,
+          [userId, companyId, supplierId, number],
+        ),
+      ),
+    )
+    const refused = attempts.filter((attempt) => attempt.status === 'rejected')
+    expect(refused).toHaveLength(1)
+    // What insertWithArrivalNumber (src/lib/supplier-invoices/arrival-number.ts) tries again on.
+    expect(isArrivalNumberTaken(refused[0]!.reason as { code?: string; message?: string })).toBe(true)
+
+    const { rows } = await getPool().query('SELECT arrival_number FROM public.supplier_invoices WHERE company_id = $1', [companyId])
+    expect(rows).toEqual([{ arrival_number: 1 }])
+    expect(await nextArrival(companyId)).toBe(2)
   })
 })
 

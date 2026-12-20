@@ -812,6 +812,19 @@ describe('registerBookedSupplierInvoice', () => {
     expect(!result.ok && result.code).toBe('SI_REGISTER_NUMBER_TAKEN')
   })
 
+  it('draws the next ankomstnummer when another invoice took the first', async () => {
+    const { supabase, payloads, setTable } = books({
+      laterInvoices: [
+        { error: { code: '23505', message: 'duplicate key value violates unique constraint "idx_supplier_invoices_company_arrival_number"' } },
+        { data: { id: 'new-supplier-invoice', arrival_number: 502 } },
+      ],
+    })
+    setTable('rpc:get_next_arrival_number', [{ data: 501 }, { data: 502 }])
+    const result = await registerBookedSupplierInvoice(supabase as never, COMPANY_ID, USER_ID, input())
+    expect(result).toMatchObject({ ok: true, arrivalNumber: 502 })
+    expect(payloads('supplier_invoices', 'insert').map((row) => (row as { arrival_number: number }).arrival_number)).toEqual([501, 502])
+  })
+
   it('answers an old ankomstnummer taken between the plan and the insert as taken', async () => {
     const { supabase } = books({
       laterInvoices: [{ error: { code: '23505', message: 'duplicate key value violates unique constraint "idx_supplier_invoices_company_arrival_number"' } }],

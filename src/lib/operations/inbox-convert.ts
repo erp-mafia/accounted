@@ -68,6 +68,7 @@
  */
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import type { CreateSupplierInvoiceSchema } from '@/lib/api/schemas'
+import { insertWithArrivalNumber } from '@/lib/supplier-invoices/arrival-number'
 import { resolveSupplierInvoiceDueDate } from '@/lib/supplier-invoices/due-date'
 import type { z } from 'zod'
 import type { CoreEvent } from '@/lib/events/types'
@@ -930,20 +931,12 @@ export async function convertInboxItemToSupplierInvoice(
     log.info('inbox invoice states bank details the supplier card lacks', { supplierId: supplier.id, alert: payeeAssessment.alert })
   }
 
-  const { data: arrivalNum, error: arrivalError } = await supabase.rpc('get_next_arrival_number', {
-    p_company_id: companyId,
-  })
-  if (arrivalError) {
-    log.error('inbox convert: arrival number allocation failed', arrivalError as unknown as Error)
-    return { ok: false, code: 'SI_CREATE_FAILED', details: { step: 'arrival_number' } }
-  }
-
-  const { data: invoice, error: invoiceError } = await supabase
+  const inserted = await insertWithArrivalNumber(supabase, companyId, (arrivalNumber) => supabase
     .from('supplier_invoices')
     .insert({
       user_id: userId,
       company_id: companyId,
-      arrival_number: arrivalNum,
+      arrival_number: arrivalNumber,
       ...invoiceRow,
       // What the document itself says to pay to, validated: a payment
       // compares it with the supplier card instead of trusting either.
@@ -953,7 +946,12 @@ export async function convertInboxItemToSupplierInvoice(
       payee_bic: payeeAssessment.stated.payee_bic,
     })
     .select()
-    .single()
+    .single())
+  if (!inserted.drawn) {
+    log.error('inbox convert: arrival number allocation failed', (inserted.error as Error | null) ?? new Error('null arrival_number'))
+    return { ok: false, code: 'SI_CREATE_FAILED', details: { step: 'arrival_number' } }
+  }
+  const { data: invoice, error: invoiceError } = inserted
 
   if (invoiceError || !invoice) {
     // A unique-index hit on (company_id, supplier_id, supplier_invoice_number)

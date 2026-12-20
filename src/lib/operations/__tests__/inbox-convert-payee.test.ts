@@ -102,6 +102,22 @@ describe('inbox convert: the account the document states', () => {
     expect(db.payloads('suppliers', 'update')).toEqual([])
   })
 
+  it('registers once, on the next ankomstnummer, when another invoice took the first', async () => {
+    setUp({ bankgiro: '5050-1055' })
+    db.setTable('rpc:get_next_arrival_number', [{ data: 42 }, { data: 43 }])
+    db.setTable('supplier_invoices', (chain) => {
+      const row = chain.find((call) => call.method === 'insert')?.args[0] as { arrival_number: number } | undefined
+      return row?.arrival_number === 42
+        ? { error: { code: '23505', message: 'duplicate key value violates unique constraint "idx_supplier_invoices_company_arrival_number"' } }
+        : { data: { id: 'invoice-1', status: 'registered', registration_journal_entry_id: null } }
+    })
+
+    expect((await convert()).ok).toBe(true)
+
+    expect(db.payloads('supplier_invoices', 'insert').map((row) => (row as { arrival_number: number }).arrival_number)).toEqual([42, 43])
+    expect(db.payloads('supplier_invoice_items', 'insert')).toHaveLength(1)
+  })
+
   it('touches nothing on a dry run', async () => {
     setUp({ bankgiro: '5050-1055' })
     const outcome = await convertInboxItemToSupplierInvoice(
