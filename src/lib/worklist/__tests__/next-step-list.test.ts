@@ -6,6 +6,7 @@ import {
   buildNextStepList,
   documentPlace,
   foldMembers,
+  foldPreviousSystem,
   exactTransactionIds,
   nextStepCount,
   NEXT_STEP_GROUPS,
@@ -120,6 +121,12 @@ describe("where a document goes: the Inkorg's question for it", () => {
       same_invoice: { item_ids: ['booked'], handled_item_id: 'booked' },
     })
     expect(documentPlace(copy, TODAY)).toBe('koppla')
+  })
+
+  it('Koppla for an invoice or a receipt whose payment is booked already: it goes onto that verifikat', () => {
+    const booked_payment = { transaction_id: 'tx-9', journal_entry_id: 'je-9', voucher: 'A88', date: '2026-11-12', amount: -459, currency: 'SEK' }
+    expect(documentPlace(makeItem({ extracted_data: reading({ documentKind: 'receipt', totals: { total: 459 } }), booked_payment }), TODAY)).toBe('koppla')
+    expect(documentPlace(makeItem({ extracted_data: reading({ documentKind: 'supplier_invoice', totals: { total: 459 } }), booked_payment }), TODAY)).toBe('koppla')
   })
 
   it('lists an unpaid invoice by its due date, red once it has passed', () => {
@@ -378,5 +385,40 @@ describe('rows dealt with together are one row that unfolds', () => {
     const fold = hitta.find((r) => r.key === 'portal:vercel')!
     expect(fold.subject).toMatchObject({ kind: 'fold', fold: { kind: 'portal', vendor: 'Vercel', url: vercel.url } })
     expect(foldMembers(fold).map((m) => [m.key, m.place])).toEqual([['tx:v2', 'hitta'], ['tx:v1', 'hitta']])
+  })
+})
+
+describe('a payment no receipt exists for is booked, never hunted for', () => {
+  it('Bokför for a payment to Skatteverket, a salary, the bank fees, a supplier payment file and an utlägg; Hitta for a purchase', () => {
+    const rows = [
+      bank('tax', { description: 'Betalning BG 5050-1055 Skatteverket', amount: -23950 }),
+      bank('salary', { description: 'Lön november', amount: -31000 }),
+      bank('fees', { description: 'Avgifter Nordea', amount: -11 }),
+      bank('file', { description: 'Fil bet 4', amount: -18426 }),
+      bank('payout', { description: 'Utlägg Anna', amount: -1141 }),
+      bank('purchase', { description: 'KJELL & CO', amount: -589 }),
+    ]
+    const list = buildNextStepList(sources({ bankRows: rows, missingUnderlag: new Set(rows.map((r) => r.id)) }))
+    for (const id of ['tax', 'salary', 'fees', 'file', 'payout']) expect(groupOf(list, `tx:${id}`)).toBe('bokfor')
+    expect(groupOf(list, 'tx:purchase')).toBe('hitta')
+  })
+})
+
+describe("the previous system's rows are one row under Bokför", () => {
+  it('gathers them from Hitta and Bokför into one row whose answer marks them, and leaves the rest', () => {
+    const rows = [bank('old-buy', { date: '2026-05-04' }), bank('old-in', { date: '2026-05-05', amount: 900 }), bank('new', { date: '2026-11-04' })]
+    const list = buildNextStepList(sources({ bankRows: rows, missingUnderlag: new Set(['old-buy', 'new']) }))
+    const folded = foldPreviousSystem(list, { cutoff: '2026-06-30', transactionIds: ['old-buy', 'old-in'] })
+    const bokfor = folded.groups.find((g) => g.group === 'bokfor')!.rows
+    const fold = bokfor.find((r) => r.key === 'prev:2026-06-30')!
+    expect(fold.subject).toMatchObject({ kind: 'fold', fold: { kind: 'previous', cutoff: '2026-06-30' } })
+    expect(foldMembers(fold).map((m) => [m.key, m.place])).toEqual([['tx:old-in', 'bokfor'], ['tx:old-buy', 'bokfor']])
+    expect(folded.groups.find((g) => g.group === 'hitta')!.rows.map((r) => r.key)).toEqual(['tx:new'])
+  })
+
+  it('changes nothing without such rows', () => {
+    const list = buildNextStepList(sources({ bankRows: [bank('a')] }))
+    expect(foldPreviousSystem(list, null)).toBe(list)
+    expect(foldPreviousSystem(list, { cutoff: '2026-06-30', transactionIds: ['elsewhere'] })).toBe(list)
   })
 })

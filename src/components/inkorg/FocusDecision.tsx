@@ -197,7 +197,8 @@ export function FocusDecision({
   const { toast } = useToast()
   const locale = useLocale()
   const router = useRouter()
-  const paidLooking = decision.question === 'already_paid'
+  // Looks paid by a bank row, open or booked: picking another row is "another payment".
+  const paidLooking = decision.question === 'already_paid' || decision.question === 'payment_booked'
   // Registered as a supplier invoice: whether that invoice is paid, as its own page says it.
   const registeredInvoiceId = decision.question === 'supplier_invoice_done' ? item.created_supplier_invoice_id : null
   const registeredFacts = useSupplierInvoicePaymentFacts(registeredInvoiceId ? [{ id: registeredInvoiceId }] : [])[registeredInvoiceId ?? '']
@@ -292,6 +293,26 @@ export function FocusDecision({
       if (!res.ok) return failed(t('bank_match_failed'), res)
       await onDone({ leaves: false })
       offerUndoMatch(t('matched'))
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  /**
+   * Paid and booked already (payment_booked): the document goes onto the
+   * verifikat of the bank row that paid it, through the match door, which
+   * completes it there. Final, so the fit check runs first and refuses a
+   * document that plainly belongs to another purchase.
+   */
+  async function attachToPayment() {
+    if (decision.evidence?.kind !== 'payment_booked') return
+    const { transactionId, voucher } = decision.evidence
+    setBusy('attach_to_payment')
+    try {
+      const res = await post(`${ITEM_URL(item.id)}/match-transaction`, { transaction_id: transactionId, check_fit: true })
+      if (!res.ok) return failed(t('attach_to_payment_failed'), res)
+      toast({ title: voucher ? t('attached_to_payment', { voucher }) : t('attached_to_payment_no_voucher') })
+      await onDone({ leaves: true })
     } finally {
       setBusy(null)
     }
@@ -651,6 +672,21 @@ export function FocusDecision({
         return (
           <Button key={action} variant={variant} className={width} disabled={busy !== null} loading={busy === 'attach_to_booking'} onClick={() => void attachToBooking()}>
             {voucher ? t('action_attach_to_booking', { voucher }) : t('action_attach_to_booking_no_voucher')}
+          </Button>
+        )
+      }
+      case 'attach_to_payment': {
+        const voucher = decision.evidence?.kind === 'payment_booked' ? decision.evidence.voucher : null
+        return (
+          <Button
+            key={action}
+            variant={variant}
+            className={width}
+            disabled={busy !== null || waits}
+            loading={busy === 'attach_to_payment'}
+            onClick={() => void attachToPayment()}
+          >
+            {voucher ? t('action_attach_to_payment', { voucher }) : t('action_attach_to_payment_no_voucher')}
           </Button>
         )
       }
@@ -1116,6 +1152,14 @@ function Evidence({ evidence, suggestion }: { evidence: DecisionEvidence | null;
       }
       case 'same_file_on':
         return t('ev_same_file_on', { voucher: evidence.voucher })
+      case 'payment_booked':
+        return evidence.voucher
+          ? t('ev_payment_booked', {
+              date: shortDate(evidence.date, locale),
+              amount: formatCurrency(Math.abs(evidence.amount), evidence.currency),
+              voucher: evidence.voucher,
+            })
+          : t('ev_payment_booked_no_voucher', { date: shortDate(evidence.date, locale), amount: formatCurrency(Math.abs(evidence.amount), evidence.currency) })
     }
   })()
 

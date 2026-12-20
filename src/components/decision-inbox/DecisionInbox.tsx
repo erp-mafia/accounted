@@ -64,7 +64,7 @@ import {
   parseSource,
   proposalReviewHref,
 } from '@/lib/worklist/decision-inbox-address'
-import { exactTransactionIds, type NextStepPlace, type NextStepRow } from '@/lib/worklist/next-step-list'
+import { exactTransactionIds, foldPreviousSystem, type NextStepPlace, type NextStepRow } from '@/lib/worklist/next-step-list'
 import type { IntakeSourceId } from '@/lib/intake/sources'
 import { DecisionList, rowElementId } from './DecisionList'
 import type { RowFaceSources } from './row-face'
@@ -220,7 +220,10 @@ function DecisionInboxInner({ documentsOnDesk, questionsEnabled, startable, owne
   )
   const focusActions = useFocusActions({ refresh: refreshDocuments, bringBack, onRemovalUndone })
   const hiddenItems = useMemo(() => new Set([...focusActions.booking, ...focusActions.following]), [focusActions.booking, focusActions.following])
-  const list = useMemo(() => withoutItems(read.list, hiddenItems), [read.list, hiddenItems])
+  // The bank rows the previous system already booked (the notice's read below): one row of their own under Bokför.
+  const [previousRows, setPreviousRows] = useState<{ cutoff: string; transactionIds: string[] } | null>(null)
+  const openPreviousConfirm = useRef<(() => void) | null>(null)
+  const list = useMemo(() => foldPreviousSystem(withoutItems(read.list, hiddenItems), previousRows), [read.list, hiddenItems, previousRows])
 
   // A row's way off the list reads the list again as a decision does, with the menu's counts.
   const rowActions = useRowActions({ refreshBankRows: () => handled('bank'), refreshDocuments: () => handled('task') })
@@ -409,13 +412,17 @@ function DecisionInboxInner({ documentsOnDesk, questionsEnabled, startable, owne
     setReviewing(toBook.readyMatches.filter((m) => chosen.has(m.transactionId)))
   }
 
-  // Bank rows from before the imported books end: the line and the confirm Att bokföra and
-  // Bankrader show, the page's one attention line. Not asked while exact matches wait for their press.
+  // Bank rows from before the imported books end: the confirm Att bokföra and Bankrader show,
+  // offered here by the list's own row for them (Förra bokföringen), so it competes with no line.
   const bankRowCount = useMemo(() => toBook.rows.filter((r) => r.kind === 'bank').length, [toBook.rows])
   const previousSystemNotice = usePreviousSystemRowsNotice({
-    openRowCount: (canWrite && exact.length > 0) || toBook.readyPending ? 0 : bankRowCount,
+    openRowCount: bankRowCount,
     onMarked: () => void toBook.refreshBankRows(),
     onShowIgnored: () => router.push(IGNORED_ROWS_HREF),
+    // The rows are one row of the list (Förra bokföringen), which offers the confirm: no line of its own.
+    onRows: setPreviousRows,
+    openConfirmRef: openPreviousConfirm,
+    lineHidden: true,
   })
 
   const contextOf = (row: NextStepRow): StageContext => ({
@@ -505,6 +512,7 @@ function DecisionInboxInner({ documentsOnDesk, questionsEnabled, startable, owne
           selectable={removableSet}
           unfolded={unfolded}
           onToggleFold={toggleFold}
+          onMarkPreviousSystem={() => openPreviousConfirm.current?.()}
         />
         <RemoveSeveralBar selection={selection} selectableCount={removableIds.length} putBackIds={putBackIds} onRemoved={() => handled('document')} />
         {/* The way back for what was removed by mistake, for whoever may remove. */}

@@ -131,6 +131,8 @@ function useAskText(): (ask: RowAsk) => string {
           : t('fold_feed', { count: ask.count })
       case 'fold_portal':
         return t('fold_portal', { count: ask.count })
+      case 'fold_previous':
+        return t('fold_previous', { count: ask.count, date: shortDate(ask.cutoff, locale) })
     }
   }
 }
@@ -165,6 +167,7 @@ export function DecisionList({
   notices,
   unfolded = NONE_UNFOLDED,
   onToggleFold,
+  onMarkPreviousSystem,
 }: {
   list: NextStepList
   /** The place whose rows are listed (shownPlace). */
@@ -199,6 +202,8 @@ export function DecisionList({
   unfolded?: ReadonlySet<string>
   /** Unfold or fold one. */
   onToggleFold?: (key: string) => void
+  /** Opens the confirm that marks the previous system's rows as booked there; left out, the fold offers none. */
+  onMarkPreviousSystem?: () => void
 }) {
   const t = useTranslations('decision_inbox')
   const tGroups = useTranslations('att_gora_list')
@@ -304,13 +309,15 @@ export function DecisionList({
    */
   const renderFold = ({ row, face, ask }: (typeof faces)[number], fold: RowFold) => {
     const open = unfolded.has(row.key)
-    const title = face.title ?? tList('unnamed')
+    const title = fold.kind === 'previous' ? t('fold_previous_title') : (face.title ?? tList('unnamed'))
     const action =
       fold.kind === 'feed'
         ? fold.cashAccountId
           ? { href: `/transactions?source=acct:${fold.cashAccountId}`, label: t('fold_feed_action'), external: false }
           : null
-        : { href: fold.url, label: t('fold_portal_action'), external: true }
+        : fold.kind === 'portal'
+          ? { href: fold.url, label: t('fold_portal_action'), external: true }
+          : null
     const members = open ? fold.members.map((member: NextStepRow) => {
       const memberFace = rowFace(member, faceSources)
       return { row: member, face: memberFace, ask: memberFace.ask ? askText(memberFace.ask) : null }
@@ -329,7 +336,13 @@ export function DecisionList({
             <span className="date-figures hidden w-[5.5rem] shrink-0 whitespace-nowrap text-xs text-muted-foreground sm:block">
               {row.date ? formatDate(row.date) : null}
             </span>
-            <BrandMark name={face.counterpart?.name ?? title} variant="mark" size={22} logoUrl={face.counterpart?.logoUrl ?? null} />
+            {fold.kind === 'previous' ? (
+              <GlyphMark size={22}>
+                <ClockIcon aria-hidden="true" className="h-3 w-3 text-muted-foreground" />
+              </GlyphMark>
+            ) : (
+              <BrandMark name={face.counterpart?.name ?? title} variant="mark" size={22} logoUrl={face.counterpart?.logoUrl ?? null} />
+            )}
             <span data-ph-mask="" className="min-w-0 flex-1 truncate text-strong">
               {title}
               {ask && <span className="text-muted-foreground">{` · ${ask}`}</span>}
@@ -347,6 +360,11 @@ export function DecisionList({
                 {action.label}
               </Link>
             ))}
+          {fold.kind === 'previous' && onMarkPreviousSystem && (
+            <button type="button" onClick={onMarkPreviousSystem} className={cn(QUIET_LINK_CLASS, 'shrink-0 px-2 text-[13px]')}>
+              {t('fold_previous_action')}
+            </button>
+          )}
         </li>
         {members.map((entry) => renderRow(entry, true))}
       </Fragment>

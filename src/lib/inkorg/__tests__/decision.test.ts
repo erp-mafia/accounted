@@ -575,6 +575,35 @@ describe('focusDecision: a copy of an invoice already registered or booked', () 
   })
 })
 
+describe('focusDecision: paid and booked already, without underlag', () => {
+  const booked_payment = { transaction_id: 'tx-9', journal_entry_id: 'je-9', voucher: 'A88', date: '2026-11-12', amount: -459, currency: 'SEK' }
+  const receipt = makeItem({ extracted_data: reading({ documentKind: 'receipt', totals: { total: 459 } }), booked_payment })
+  const invoice = makeItem({ extracted_data: reading({ documentKind: 'supplier_invoice', totals: { total: 459 }, invoice: { dueDate: '2026-11-30' } }), booked_payment })
+
+  it('asks to put it on that verifikat, never to pay, register or book it again', () => {
+    for (const item of [receipt, invoice]) {
+      const d = focusDecision(item, { today: '2026-12-20', startable: ALL_STARTABLE })
+      expect(d.question).toBe('payment_booked')
+      expect(d.evidence).toEqual({ kind: 'payment_booked', transactionId: 'tx-9', journalEntryId: 'je-9', voucher: 'A88', date: '2026-11-12', amount: -459, currency: 'SEK' })
+      expect(d.actions).toEqual(['attach_to_payment', 'match_purchase'])
+      expect(d.quietActions).toEqual(['not_underlag'])
+      expect(d.actions).not.toContain('register_and_settle')
+      expect(d.actions).not.toContain('register_invoice')
+    }
+  })
+
+  it('gives way to an open bank row the check proposes, and to a copy of a registered invoice', () => {
+    const match = { transaction_id: 'tx-1', date: '2026-11-26', amount: -459, currency: 'SEK', counterparty: 'ACME', basis: 'rule_amount_date' as const, evidence_level: 'trolig' as const }
+    expect(focusDecision(receipt, { bankMatch: match }).question).toBe('already_paid')
+    const copy = makeItem({ ...invoice, same_invoice: { item_ids: ['reg'], handled_item_id: 'reg' } })
+    expect(focusDecision(copy, {}).question).toBe('same_invoice_handled')
+  })
+
+  it('has no Ångra: underlag on a booked verifikat stays', () => {
+    expect(canUndo('attach_to_payment')).toBe(false)
+  })
+})
+
 // PH 101: a receipt dropped in Dokument was filed in the Inkorg before its reading, and only a failed reading
 // offered "Läs igen", so a company that can read documents had no way to read it short of uploading it again.
 describe('focusDecision: a document nobody read', () => {
