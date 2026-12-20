@@ -15873,7 +15873,7 @@
     "review_warning_hourly_no_hours": "Timlön utan arbetade timmar",
     "review_warning_reports_waiting": "{count, plural, one {# rapport väntar på beslut} other {# rapporter väntar på beslut}}",
     "review_warning_sports_compensation_limit": "Årets idrottsersättning har nått {limit}: skatt och arbetsgivaravgifter ska betalas",
-    "review_warning_sports_compensation_earlier": "Årets ersättning har nått {limit}: arbetsgivaravgifter ska betalas även på {exempt} som betalats ut som idrottsersättning tidigare i år",
+    "review_warning_sports_compensation_earlier": "Årets ersättning har nått {limit}: {exempt} har betalats ut utan arbetsgivaravgifter tidigare i år. Var det idrottsersättning ska avgifter betalas även på det",
     "review_warning_employment_ends": "Slutar {date}: kontrollera slutlönen och semesterersättningen"
   },
   "salary_agi": {

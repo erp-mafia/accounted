@@ -23615,7 +23615,7 @@ export const tools: McpTool[] = [
       const { data: roster, error: rosterError } = await supabase
         .from('salary_run_employees')
         .select(
-          'id, employee_id, calculation_breakdown, gross_salary, tax_withheld, tax_withheld_override, net_salary, avgifter_amount, avgifter_amount_override, vacation_accrual, vacation_accrual_avgifter, employee:employees(first_name, last_name, clearing_number, bank_account_number, email, f_skatt_status)',
+          'id, employee_id, calculation_breakdown, gross_salary, tax_withheld, tax_withheld_override, net_salary, avgifter_amount, avgifter_amount_override, avgifter_category, vacation_accrual, vacation_accrual_avgifter, employee:employees(first_name, last_name, clearing_number, bank_account_number, email, f_skatt_status)',
         )
         .eq('salary_run_id', id)
         .eq('company_id', companyId)
@@ -25131,7 +25131,7 @@ export const tools: McpTool[] = [
         salary_type: { type: 'string', enum: ['monthly', 'hourly'] },
         monthly_salary: { type: 'number', description: 'Required unless salary_type is hourly, which needs hourly_rate' },
         hourly_rate: { type: 'number' },
-        tax_table_number: { type: 'number', description: '29-42; required for A-skatt non-sidoinkomst' },
+        tax_table_number: { type: 'number', description: '29-42; A-skatt, not sidoinkomst or idrott' },
         tax_column: { type: 'number' },
         tax_municipality: { type: 'string', description: 'Folkbokföringskommun; required when tax_table_number is set' },
         is_sidoinkomst: { type: 'boolean' },

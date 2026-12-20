@@ -874,7 +874,7 @@ describe('tools/list payload size guard', () => {
     //   * 2026-12-19: sports_compensation on gnubok_create_employee and
     //     gnubok_update_employee (bare on the update), paid for on the update
     //     tool: the workdays, vacation days, jämkning and Växa-stöd notes it
-    //     repeated from the create tool. Measured 67 558. Ceiling unchanged.
+    //     repeated from the create tool. Ceiling unchanged.
     expect(approxTokens).toBeLessThan(FULL_CATALOG_CEILING)
   })
 
@@ -1165,8 +1165,7 @@ describe('tools/list payload size guard', () => {
     // (shorter account_override and dimensions). Measured 63 143 (main
     // 63 148), the full catalog 67 552 (main 67 557). Ceilings unchanged.
     // 2026-12-19: sports_compensation on the two employee tools, paid for on
-    // the update tool (see the full catalog case). Measured 63 149. Ceiling
-    // unchanged.
+    // the update tool (see the full catalog case). Ceiling unchanged.
     expect(simple).toBeLessThan(SIMPLE_CATALOG_CEILING)
   })
 

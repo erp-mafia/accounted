@@ -39,10 +39,16 @@ describe('sportsCompensationYearPay', () => {
     mock = createQueuedMockSupabase()
   })
 
-  const paid = (taxable_income: number, month: number, avgifter_category = 'sports_compensation') => ({
+  const paid = (
+    taxable_income: number,
+    month: number,
+    avgifter_category = 'sports_compensation',
+    avgifter_basis_override: number | null = null,
+  ) => ({
     employee_id: 'e1',
     taxable_income,
     avgifter_category,
+    avgifter_basis_override,
     salary_run_id: `run-${month}`,
     salary_run: { period_year: 2026, period_month: month },
   })
@@ -64,22 +70,31 @@ describe('sportsCompensationYearPay', () => {
       openingRows: [],
       ...over,
     })
-  // Two reads: who was paid idrottsersättning earlier in the year, then the sums.
+  // Two reads: who was paid without avgifter earlier in the year, then the sums.
   const enqueueRows = (rows: ReturnType<typeof paid>[]) => {
-    mock.enqueue({ data: rows.filter((row) => row.avgifter_category === 'sports_compensation') })
+    mock.enqueue({ data: rows.filter((row) => row.avgifter_category === 'sports_compensation' || row.avgifter_basis_override === 0) })
     mock.enqueue({ data: rows })
   }
 
   it('answers nobody, after one read, when nobody is or was paid idrottsersättning', async () => {
     mock.enqueue({ data: [] })
     expect((await read({ currentIds: [] })).size).toBe(0)
-    expect(mock.findCalls('salary_run_employees', 'eq')).toContainEqual(['avgifter_category', 'sports_compensation'])
+    expect(mock.findCall('salary_run_employees', 'or')).toEqual([
+      'avgifter_category.eq.sports_compensation,avgifter_basis_override.eq.0',
+    ])
     expect(mock.findCalls('salary_run_employees', 'select')).toHaveLength(1)
   })
 
   it('answers an employee who was paid it earlier in the year and no longer is', async () => {
     enqueueRows([paid(10000, 7), paid(12000, 8, 'standard')])
     expect((await read({ currentIds: [] })).get('e1')).toEqual({ paid: 22000, exempt: 10000 })
+  })
+
+  it('counts a month adjusted by hand to no avgiftsunderlag, but not F-skatt', async () => {
+    enqueueRows([paid(10000, 7, 'standard', 0), paid(5000, 8, 'standard'), paid(2000, 9, 'sports_compensation')])
+    expect((await read({ currentIds: [] })).get('e1')).toEqual({ paid: 17000, exempt: 12000 })
+    enqueueRows([paid(10000, 7, 'exempt', 0)])
+    expect((await read({ currentIds: [] })).size).toBe(0)
   })
 
   it('sums what the year has paid, without the run itself or the one it corrects', async () => {

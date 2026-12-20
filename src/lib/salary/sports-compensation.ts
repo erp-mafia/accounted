@@ -50,14 +50,15 @@ export function reachesSportsCompensationLimit(yearPay: number, prisbasbelopp: n
  * förening": "Föreningen ska bara dra skatt på lönen i augusti").
  */
 export const SPORTS_COMPENSATION_CORRECT_EARLIER = {
-  sv: 'Korrigera de tidigare lönekörningarna och sätt skatteavdraget till 0 kr i dem (Avancerat läge): skatt dras bara från och med månaden då gränsen nåddes.',
-  en: 'Correct the earlier salary runs and set the tax withholding to SEK 0 in them (Advanced mode): tax is withheld only from the month the limit was reached.',
+  sv: 'Korrigera de tidigare lönekörningarna och sätt skatteavdraget till 0 kr i dem (Avancerat läge): skatt dras bara från och med månaden då gränsen nåddes. Rensa där också ett avgiftsunderlag som justerats till 0 kr för hand.',
+  en: 'Correct the earlier salary runs and set the tax withholding to SEK 0 in them (Advanced mode): tax is withheld only from the month the limit was reached. Also clear a contribution basis that was adjusted to SEK 0 by hand there.',
 } as const
 
 export const SPORTS_COMPENSATION_FORM_ERROR =
   'Idrottsersättning gäller bara en allmännyttig ideell förening som främjar idrott (socialavgiftslagen 2 kap. 19 §)'
 
-/** Avgifter typed in on a payslip that declares none (FK131): refused when it is saved, and by the AGI. */
+/** Avgifter typed in on a payslip that declares none (FK131): refused when saved, at the approval, and by the AGI. */
 export const SPORTS_COMPENSATION_AVGIFT_ERROR =
   'Lönebeskedet är beräknat som idrottsersättning, som inte är underlag för arbetsgivaravgifter. ' +
+  'Rensa justeringen av arbetsgivaravgiften i Avancerat läge. ' +
   'Ska avgifter betalas, ta bort markeringen Idrottsersättning på den anställde och beräkna om.'

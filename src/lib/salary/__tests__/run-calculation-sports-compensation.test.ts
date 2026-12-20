@@ -24,6 +24,7 @@ interface Paid {
   status?: string
   benefits?: number
   category?: string
+  basisOverride?: number
 }
 
 function scenario(pay: number, paid: Paid[] = [], over: Row = {}): Record<string, Row[]> {
@@ -60,6 +61,7 @@ function scenario(pay: number, paid: Paid[] = [], over: Row = {}): Record<string
           gross_salary: p.amount,
           taxable_income: p.amount + (p.benefits ?? 0),
           avgifter_category: p.category ?? 'sports_compensation',
+          avgifter_basis_override: p.basisOverride ?? null,
         }),
       ),
     ],
@@ -152,7 +154,7 @@ describe('runSalaryCalculation: idrottsersättning', () => {
     const earlier: Paid[] = [{ amount: 10000, month: 6 }, { amount: 10000, month: 7 }]
     const { db, result } = await calculate(scenario(10000, earlier, UNTICKED))
     if (!result.ok) throw new Error(JSON.stringify(result))
-    const [warning] = result.warnings.filter((w) => w.includes('Tidigare i år har idrottsersättning'))
+    const [warning] = result.warnings.filter((w) => w.includes('Tidigare i år har ersättning betalats ut utan arbetsgivaravgifter'))
     expect(warning).toContain('Tove Testsson')
     expect(warning).toContain('sätt skatteavdraget till 0 kr')
     expect((await loadRunReview(db.supabase, C, RUN))!.employees[0].warnings).toContainEqual({
@@ -166,6 +168,42 @@ describe('runSalaryCalculation: idrottsersättning', () => {
     expect((await limitWarnings(scenario(10000, corrected, UNTICKED))).sv).toEqual([])
     // Below the limit the earlier months stay free from avgifter.
     expect((await limitWarnings(scenario(9599, earlier, UNTICKED))).sv).toEqual([])
+  })
+
+  it('warns about earlier months adjusted by hand before the tick existed', async () => {
+    const byHand: Paid[] = [{ amount: 20000, month: 9, category: 'standard', basisOverride: 0 }]
+    const { db, result } = await calculate(scenario(10000, byHand, UNTICKED))
+    if (!result.ok) throw new Error(JSON.stringify(result))
+    const [warning] = result.warnings.filter((w) => w.includes('Tidigare i år har ersättning betalats ut'))
+    expect(warning).toContain('Var det idrottsersättning')
+    expect(warning).toContain('Rensa där också ett avgiftsunderlag')
+    expect((await loadRunReview(db.supabase, C, RUN))!.employees[0].warnings).toContainEqual({
+      code: 'sports_compensation_earlier',
+      blocking: false,
+      exempt: 20000,
+      limit: 29600,
+    })
+  })
+
+  it('never warns about months adjusted by hand where the legal form pays no idrottsersättning', async () => {
+    const seed = scenario(10000, [{ amount: 20000, month: 9, category: 'standard', basisOverride: 0 }], UNTICKED)
+    seed.company_settings[0].entity_type = 'aktiebolag'
+    expect((await limitWarnings(seed)).sv).toEqual([])
+  })
+
+  it('refuses a tick left behind by a change of legal form, by name', async () => {
+    const seed = scenario(5000)
+    seed.company_settings[0].entity_type = 'aktiebolag'
+    const { result } = await calculate(seed)
+    expect(result).toMatchObject({ ok: false, code: 'VALIDATION_ERROR' })
+    expect(JSON.stringify(result)).toContain('Tove Testsson: Idrottsersättning gäller bara')
+  })
+
+  it('reads the legal form from the company when the settings have none', async () => {
+    const seed = scenario(5000)
+    seed.company_settings[0].entity_type = null
+    seed.companies = [{ id: C, entity_type: 'ideell_forening' }]
+    expect((await calculate(seed)).result.ok).toBe(true)
   })
 
   const correction = (category: string, over: Row, basisOverride: number | null = null) => {

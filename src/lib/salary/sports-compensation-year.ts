@@ -12,6 +12,7 @@ interface PaidRow {
   employee_id: string
   taxable_income: number | null
   avgifter_category: string | null
+  avgifter_basis_override: number | null
   salary_run_id: string
   salary_run: { period_year: number; period_month: number }
 }
@@ -19,8 +20,19 @@ interface PaidRow {
 export interface SportsCompensationYear {
   /** Everything paid in the year outside this run. */
   paid: number
-  /** The part of it that was paid as idrottsersättning, with no avgifter. */
+  /** The part of it that was paid without avgifter (paidWithoutAvgifter). */
   exempt: number
+}
+
+/**
+ * A payslip declared as not avgiftspliktig: calculated as idrottsersättning,
+ * or its avgiftsunderlag adjusted to 0 kr by hand, which is how
+ * idrottsersättning was paid before the tick existed. F-skatt ('exempt') is
+ * another rule.
+ */
+function paidWithoutAvgifter(row: PaidRow): boolean {
+  if (row.avgifter_category === SPORTS_COMPENSATION_CATEGORY) return true
+  return row.avgifter_category !== 'exempt' && row.avgifter_basis_override != null && Number(row.avgifter_basis_override) === 0
 }
 
 /**
@@ -33,15 +45,15 @@ export interface SportsCompensationYear {
  * kap. 10 §: löner, arvoden, förmåner och andra ersättningar för arbete).
  *
  * Answers only for those it can matter to: the employees paid
- * idrottsersättning in this run (`currentIds`), and those who were earlier in
- * the year and no longer are. The avgifter on the earlier pay fall due when
+ * idrottsersättning in this run (`currentIds`), and those who were paid without
+ * avgifter earlier in the year (paidWithoutAvgifter). The avgifter on the earlier pay fall due when
  * the year reaches the limit, whatever the tick says by then (SAL 2 kap. 24 §).
  */
 export async function sportsCompensationYearPay(
   supabase: SupabaseClient,
   args: {
     companyId: string
-    /** Everyone in the run. */
+    /** Everyone in the run, or only `currentIds` where the legal form never pays idrottsersättning. */
     employeeIds: string[]
     /** Those whose payslip in this run is idrottsersättning. */
     currentIds: string[]
@@ -56,24 +68,30 @@ export async function sportsCompensationYearPay(
   const year = Number(args.paymentDate.slice(0, 4))
   const excluded = new Set(args.excludeRunIds)
 
-  const paidRows = async (employeeIds: string[], category?: string) => {
+  const paidRows = async (employeeIds: string[], onlyWithoutAvgifter = false) => {
     const rows = (await fetchAllRows(({ from, to }) => {
       const query = supabase
         .from('salary_run_employees')
         .select(
-          'employee_id, taxable_income, avgifter_category, salary_run_id, salary_run:salary_runs!inner(period_year, period_month, payment_date, status)',
+          'employee_id, taxable_income, avgifter_category, avgifter_basis_override, salary_run_id, salary_run:salary_runs!inner(period_year, period_month, payment_date, status)',
         )
         .eq('company_id', args.companyId)
         .in('employee_id', employeeIds)
         .in('salary_run.status', YTD_COUNTED_STATUSES)
         .gte('salary_run.payment_date', `${year}-01-01`)
         .lte('salary_run.payment_date', `${year}-12-31`)
-      return (category ? query.eq('avgifter_category', category) : query).order('id').range(from, to)
+      return (
+        onlyWithoutAvgifter
+          ? query.or(`avgifter_category.eq.${SPORTS_COMPENSATION_CATEGORY},avgifter_basis_override.eq.0`)
+          : query
+      )
+        .order('id')
+        .range(from, to)
     })) as unknown as PaidRow[]
     return rows.filter((row) => !excluded.has(row.salary_run_id))
   }
 
-  const earlier = await paidRows(args.employeeIds, SPORTS_COMPENSATION_CATEGORY)
+  const earlier = (await paidRows(args.employeeIds, true)).filter(paidWithoutAvgifter)
   const ids = [...new Set([...args.currentIds, ...earlier.map((row) => row.employee_id)])]
   if (ids.length === 0) return years
 
@@ -91,7 +109,7 @@ export async function sportsCompensationYearPay(
     const sum = years.get(row.employee_id)!
     const amount = Number(row.taxable_income) || 0
     sum.paid = roundOre(sum.paid + amount)
-    if (row.avgifter_category === SPORTS_COMPENSATION_CATEGORY) sum.exempt = roundOre(sum.exempt + amount)
+    if (paidWithoutAvgifter(row)) sum.exempt = roundOre(sum.exempt + amount)
   }
   return years
 }

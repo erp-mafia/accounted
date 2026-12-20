@@ -15873,7 +15873,7 @@
     "review_warning_hourly_no_hours": "Hourly pay without worked hours",
     "review_warning_reports_waiting": "{count, plural, one {# report waits for a decision} other {# reports wait for a decision}}",
     "review_warning_sports_compensation_limit": "This year's sports compensation has reached {limit}: tax and employer contributions are due",
-    "review_warning_sports_compensation_earlier": "This year's pay has reached {limit}: employer contributions are due also on the {exempt} paid as sports compensation earlier this year",
+    "review_warning_sports_compensation_earlier": "This year's pay has reached {limit}: {exempt} was paid without employer contributions earlier this year. If it was sports compensation, contributions are due on it too",
     "review_warning_employment_ends": "Leaves {date}: check the final pay and vacation compensation"
   },
   "salary_agi": {

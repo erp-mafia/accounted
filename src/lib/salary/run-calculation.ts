@@ -105,6 +105,7 @@ import { describeLateDates, isHandDeductionLine, lateDayReaderRunIds, lateDaysSu
 import type { MoneyLineItemType } from './account-mapping'
 import { RECURRING_TEXT_SORT_ORDER, isTextRow } from './text-rows'
 import { computePremiumLines, premiumPayBasis } from './shift-premium-engine'
+import { getCompanyEntityType } from '@/lib/company/context'
 import { paysSportsCompensation } from '@/lib/company/entity-type'
 import { multiplyOre, roundOre } from '@/lib/money'
 import { isMissingColumnError } from '@/lib/pending-operations/agent-reason'
@@ -120,6 +121,7 @@ import { needsTaxTable } from './tax-table-rule'
 import {
   SPORTS_COMPENSATION_CATEGORY,
   SPORTS_COMPENSATION_CORRECT_EARLIER,
+  SPORTS_COMPENSATION_FORM_ERROR,
   reachesSportsCompensationLimit,
   sportsCompensationLimit,
 } from './sports-compensation'
@@ -529,6 +531,11 @@ export async function runSalaryCalculation(
   //    engine needs. We accumulate ALL errors so the caller sees a complete
   //    list rather than fixing one and discovering the next on the retry.
   const validationErrors: string[] = []
+  // The tick outlives a change of the company's legal form: checked here too,
+  // not only when it is saved (employee-commands.ts).
+  const sportsOutsideForm =
+    runEmployees.some((sre) => sre.employee?.sports_compensation === true) &&
+    !paysSportsCompensation(companySettings?.entity_type ?? (await getCompanyEntityType(supabase, companyId)))
   for (const sre of runEmployees) {
     const emp = sre.employee
     if (!emp) continue
@@ -545,6 +552,9 @@ export async function runSalaryCalculation(
     // the semesterlönegrundande hours of registered absence.
     if (emp.salary_type === 'hourly' && !payLinesAsGiven && (!emp.hourly_rate || emp.hourly_rate <= 0)) {
       validationErrors.push(`${name}: Timlön saknas eller är 0`)
+    }
+    if (sportsOutsideForm && emp.sports_compensation === true) {
+      validationErrors.push(`${name}: ${SPORTS_COMPENSATION_FORM_ERROR}. Ta bort markeringen Idrottsersättning på den anställde`)
     }
     if (needsTaxTable(emp) && !emp.tax_table_number) {
       validationErrors.push(`${name}: Skattetabell saknas (krävs för A-skatt)`)
@@ -2567,12 +2577,12 @@ export async function runSalaryCalculation(
     const limit = sportsCompensationLimit(config.prisbasbelopp).toLocaleString('sv-SE')
     pushBilingual({
       sv:
-        `Tidigare i år har idrottsersättning betalats ut utan arbetsgivaravgifter till ${names}, och årets ersättning har nått ${limit} kr (ett halvt prisbasbelopp). ` +
-        'Arbetsgivaravgifter ska betalas även på den ersättningen. ' +
+        `Tidigare i år har ersättning betalats ut utan arbetsgivaravgifter till ${names}, och årets ersättning har nått ${limit} kr (ett halvt prisbasbelopp). ` +
+        'Var det idrottsersättning ska arbetsgivaravgifter betalas även på den. ' +
         SPORTS_COMPENSATION_CORRECT_EARLIER.sv,
       en:
-        `Sports compensation was paid without employer contributions earlier this year to ${names}, and this year's pay has reached SEK ${limit} (half a price base amount). ` +
-        'Employer contributions are due on that pay too. ' +
+        `Pay without employer contributions was paid earlier this year to ${names}, and this year's pay has reached SEK ${limit} (half a price base amount). ` +
+        'If it was sports compensation, employer contributions are due on that pay too. ' +
         SPORTS_COMPENSATION_CORRECT_EARLIER.en,
     })
   }

@@ -33,6 +33,8 @@ import { lateDayReaderRunIds } from './late-days'
 import { loadRunAbsence } from './derive-absence-line-items'
 import { loadRunWorkedHours } from './worked-days'
 import { pricedPayType } from './line-item-roles'
+import { getCompanyEntityType } from '@/lib/company/context'
+import { paysSportsCompensation } from '@/lib/company/entity-type'
 import { needsTaxTable } from './tax-table-rule'
 import { SPORTS_COMPENSATION_CATEGORY, reachesSportsCompensationLimit, sportsCompensationLimit } from './sports-compensation'
 import { sportsCompensationYearPay } from './sports-compensation-year'
@@ -131,7 +133,7 @@ export interface ReviewEmployeeFacts {
   reports_waiting: number
   /**
    * Only for an employee paid idrottsersättning in this run (`current`) or
-   * earlier in the year (`exempt`, without avgifter): the year's pay with this
+   * without avgifter earlier in the year (`exempt`): the year's pay with this
    * payslip, and the prisbasbelopp the run was calculated with.
    */
   sports_compensation?: { current: boolean; paid: number; exempt: number; prisbasbelopp: number } | null
@@ -397,13 +399,16 @@ export async function loadRunReview(supabase: SupabaseClient, companyId: string,
       .select('employee_id, checked_at, checked_by, checked_net')
       .eq('company_id', companyId)
       .eq('salary_run_id', runId),
-    sportsCompensationYearPay(supabase, {
-      companyId,
-      employeeIds,
-      currentIds: sportsIds,
-      paymentDate: run.payment_date,
-      excludeRunIds: [runId, ...(run.corrects_run_id ? [run.corrects_run_id] : [])],
-    }),
+    getCompanyEntityType(supabase, companyId).then((entityType) =>
+      sportsCompensationYearPay(supabase, {
+        companyId,
+        // As in the calculation: nobody else's earlier pay where the legal form never pays it.
+        employeeIds: paysSportsCompensation(entityType) ? employeeIds : sportsIds,
+        currentIds: sportsIds,
+        paymentDate: run.payment_date,
+        excludeRunIds: [runId, ...(run.corrects_run_id ? [run.corrects_run_id] : [])],
+      }),
+    ),
   ])
   for (const r of [absenceReports, hourReports, payInputReports, checks]) if (r.error) throw r.error
 
