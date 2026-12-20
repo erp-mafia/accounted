@@ -107,6 +107,7 @@ import { resultAccounts } from '@/lib/suggestion-log/inbox-classify'
 import { recordSupplierInvoicePaymentRow } from '@/lib/invoices/supplier-invoice-payment-row'
 import { linkBasisColumns } from '@/lib/links/stamp'
 import { refuseWhenPairBooked } from '@/lib/operations/inbox-pair-guard'
+import { insertWithArrivalNumber } from '@/lib/supplier-invoices/arrival-number'
 import { resolveSupplierInvoiceDueDate } from '@/lib/supplier-invoices/due-date'
 import { invoiceDefaultDimensions } from '@/lib/suppliers/default-dimensions'
 import { buildSelfBillingSnapshot, type SelfBillingSnapshot } from '@/lib/supplier-invoices/self-billing/snapshot'
@@ -985,20 +986,6 @@ export async function createSupplierInvoice(
     }
   }
 
-  const { data: arrivalNum, error: arrivalError } = await supabase
-    .rpc('get_next_arrival_number', { p_company_id: companyId })
-  if (arrivalError || arrivalNum == null) {
-    log.error('arrival number generation failed', (arrivalError as Error) ?? new Error('null arrival_number'))
-    return {
-      ok: false,
-      code: 'SI_CREATE_FAILED',
-      details: {
-        reason: arrivalError ? getUserErrorMessage(arrivalError) : 'no arrival number',
-        step: 'arrival_number',
-      },
-    }
-  }
-
   // Representation (BAS 6070-6079): ingående moms is deductible on a base of
   // at most 300 SEK excl. moms per person and occasion (ML 2023:200 13 kap.
   // 24-25 §§; 300 is the base, not the deduction), and a meal lost its
@@ -1026,14 +1013,14 @@ export async function createSupplierInvoice(
     })
   }
 
-  const { data: invoice, error: invoiceError } = await supabase
+  const inserted = await insertWithArrivalNumber(supabase, companyId, (arrivalNumber) => supabase
     .from('supplier_invoices')
     .insert({
       user_id: userId,
       company_id: companyId,
       supplier_id: body.supplier_id,
       document_id: documentId,
-      arrival_number: arrivalNum,
+      arrival_number: arrivalNumber,
       // A self-billing invoice's number is drawn from the series by the
       // insert trigger (assign_self_billing_number), never supplied.
       supplier_invoice_number: selfBilled ? null : body.supplier_invoice_number,
@@ -1081,7 +1068,23 @@ export async function createSupplierInvoice(
       default_dimensions: defaultDimensions,
     })
     .select()
-    .single()
+    .single(),
+  // A self-billing invoice gets its number from the insert, so nothing but its
+  // draft tells the same request sent twice from two invoices: without one the
+  // refusal stands, and no second document is issued.
+  async () => !selfBilled || options.selfBillingDraftId !== undefined)
+  if (!inserted.drawn) {
+    log.error('arrival number generation failed', (inserted.error as Error | null) ?? new Error('null arrival_number'))
+    return {
+      ok: false,
+      code: 'SI_CREATE_FAILED',
+      details: {
+        reason: inserted.error ? getUserErrorMessage(inserted.error) : 'no arrival number',
+        step: 'arrival_number',
+      },
+    }
+  }
+  const { data: invoice, error: invoiceError } = inserted
 
   if (invoiceError || !invoice) {
     return duplicateOrInsertFailure(ctx, body, invoiceError)

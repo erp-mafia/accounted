@@ -217,6 +217,8 @@ describe('POST /items/:id/convert', () => {
       { data: makeSupplier({ id: SUPPLIER_UUID, supplier_type: 'swedish_business' }) },
       { data: makeCompanySettings({ accounting_method: 'accrual' }) },
     ])
+    supabase.rpc.mockImplementation(((name: string) =>
+      Promise.resolve({ data: name === 'get_next_arrival_number' ? 42 : null, error: null })) as never)
     const request = createMockRequest('/items/item-1/convert', {
       method: 'POST',
       body: {

@@ -74,6 +74,7 @@ import { linkBasisColumns } from '@/lib/links/stamp'
 import { checkAccountingMethod } from '@/lib/company/accounting-method'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
+import { insertWithArrivalNumber } from './arrival-number'
 import { bookSupplierInvoice } from './book-service'
 import { supplierMovedFrom } from '@/lib/bookkeeping/supplier-invoice-moved'
 import { creditNoteSelfBillingSnapshot, type SelfBillingSnapshot } from './self-billing/snapshot'
@@ -596,21 +597,13 @@ export async function creditSupplierInvoice(
         }
       : failure
 
-  const { data: arrivalNumber, error: arrivalError } = await supabase.rpc('get_next_arrival_number', {
-    p_company_id: companyId,
-  })
-  if (arrivalError || arrivalNumber == null) {
-    log.error('credit: arrival number allocation failed', (arrivalError as unknown as Error) ?? new Error('null'))
-    return afterOriginal({ ok: false, code: 'SI_CREDIT_FAILED', details: { step: 'arrival_number' } })
-  }
-
-  const { data: inserted, error: insertError } = await supabase
+  const insertion = await insertWithArrivalNumber(supabase, companyId, (arrivalNumber) => supabase
     .from('supplier_invoices')
     .insert(
       buildSupplierCreditNoteRow(original, {
         userId,
         companyId,
-        arrivalNumber: arrivalNumber as number,
+        arrivalNumber,
         date: creditDate,
         supplierCreditNoteNumber: creditNumber,
         documentId,
@@ -618,7 +611,12 @@ export async function creditSupplierInvoice(
       }),
     )
     .select()
-    .single()
+    .single())
+  if (!insertion.drawn) {
+    log.error('credit: arrival number allocation failed', (insertion.error as Error | null) ?? new Error('null'))
+    return afterOriginal({ ok: false, code: 'SI_CREDIT_FAILED', details: { step: 'arrival_number' } })
+  }
+  const { data: inserted, error: insertError } = insertion
   if (insertError || !inserted) {
     log.error('credit: credit note insert failed', insertError as unknown as Error, { supplierInvoiceId })
     return afterOriginal({
