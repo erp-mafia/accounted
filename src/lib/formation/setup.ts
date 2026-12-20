@@ -121,6 +121,20 @@ function unwrap<T>(outcome: { ok: true; data?: T } | { ok: false; code: string }
 
 const VOUCHER_TEXT = 'Aktiekapital vid bolagets bildande'
 
+/** Whether the audit log shows a verifikat deleted while it was a draft, as delete_last_voucher records it. */
+async function deletedWhileDraft(service: SupabaseClient, companyId: string, entryId: string): Promise<boolean> {
+  const { data, error } = await service
+    .from('audit_log')
+    .select('old_state')
+    .eq('company_id', companyId)
+    .eq('table_name', 'journal_entries')
+    .eq('record_id', entryId)
+    .eq('action', 'DELETE')
+  if (error) throw new Error(`audit_log read failed: ${error.message}`)
+  const states = (data ?? []).map((r) => (r as { old_state: { status?: unknown } | null }).old_state?.status)
+  return states.length > 0 && states.every((status) => status === 'draft')
+}
+
 /**
  * The share capital voucher, posted once. Its draft is named in the setup
  * state before it is posted, so a run that stopped halfway, whichever answer
@@ -138,13 +152,13 @@ async function shareCapitalVoucher(ctx: OperationContext, service: SupabaseClien
     const named = (await getFormation(service, formation.user_id, formation.id))?.setup_state?.voucher
     const draftId = typeof named === 'string' ? named : null
     const entry = draftId ? (await entryStates(ctx.supabase, ctx.companyId, [draftId])).get(draftId) : undefined
-    // Reversed or deleted by hand: booked all the same as far as setup goes, never again here. A deleted one may
-    // have been posted (delete_last_voucher), and nothing tells the two apart, so setup does not book it again;
-    // the share capital is then booked by hand, as before this change.
-    if (draftId && (!entry || entry.status === 'posted' || entry.status === 'reversed')) return draftId
+    // A draft deleted by hand (delete_last_voucher) posted nothing: booked anew. One reversed, or deleted once it was
+    // posted or with nothing to tell which, was booked as far as setup goes and is never booked again here.
+    const deletedDraft = draftId !== null && !entry && (await deletedWhileDraft(service, ctx.companyId, draftId))
+    if (draftId && !deletedDraft && (!entry || entry.status === 'posted' || entry.status === 'reversed')) return draftId
     if (draftId && entry?.status === 'draft') return (await postNamedDraft(ctx, draftId, { table: 'company_formations', rowId: formation.id })).id
     // Named none, or one never posted that is cancelled for good.
-    if (draftId && entry?.status !== 'cancelled') throw codedRefusal('FORMATION_SETUP_FAILED', `The share capital voucher ${draftId} is ${entry?.status ?? 'missing'}.`)
+    if (draftId && !deletedDraft && entry?.status !== 'cancelled') throw codedRefusal('FORMATION_SETUP_FAILED', `The share capital voucher ${draftId} is ${entry?.status ?? 'missing'}.`)
     const left = await unnamedVouchers(ctx, {
       account: credit,
       side: 'credit',

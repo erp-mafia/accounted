@@ -87,6 +87,18 @@ async function vouchers(formation: Formation): Promise<Record<string, number>> {
   return Object.fromEntries(rows.map((r) => [r.status, r.n]))
 }
 
+/** Deletes the formation's voucher as delete_last_voucher does, with its audit row. */
+async function deletedByHand(formation: Formation) {
+  const { rows } = await getPool().query<{ id: string; status: string }>(`SELECT id, status FROM public.journal_entries WHERE company_id = $1 AND description = $2`, [formation.companyId, TEXT])
+  const entry = rows[0]!
+  await withTriggersOff(`DELETE FROM public.journal_entries WHERE id = $1`, [entry.id])
+  await getPool().query(
+    `INSERT INTO public.audit_log (user_id, company_id, action, table_name, record_id, actor_id, old_state, description)
+     VALUES ($1, $2, 'DELETE', 'journal_entries', $3, $1, $4, 'Deleted (delete_last_voucher RPC)')`,
+    [formation.userId, formation.companyId, entry.id, JSON.stringify({ id: entry.id, status: entry.status })],
+  )
+}
+
 async function formationRow(formation: Formation) {
   const { rows } = await getPool().query<{ status: string; setup_state: { voucher?: string } }>(`SELECT status, setup_state FROM public.company_formations WHERE id = $1`, [formation.formationId])
   return rows[0]!
@@ -143,14 +155,21 @@ describe('the share capital voucher of a formation', () => {
     expect(rows[0]!.status).toBe('posted')
   })
 
-  it('is not booked again by setup when the voucher it names was deleted by hand', async () => {
-    const formation = await registeredFormation()
-    await setUp(formation, clientDyingAfter(namingTheDraft())).catch(() => undefined)
-    // As delete_last_voucher deletes one, a draft or the last posted voucher: nothing tells the two apart afterwards.
-    await withTriggersOff(`DELETE FROM public.journal_entries WHERE company_id = $1 AND description = $2`, [formation.companyId, TEXT])
-    await setUp(formation)
-    expect(await vouchers(formation)).toEqual({})
-    expect((await formationRow(formation)).status).toBe('set_up')
+  it('is booked anew when the draft it names was deleted by hand', async () => {
+    const drafted = await registeredFormation()
+    await setUp(drafted, clientDyingAfter(namingTheDraft())).catch(() => undefined)
+    await deletedByHand(drafted)
+    await setUp(drafted)
+    expect(await vouchers(drafted)).toEqual({ posted: 1 })
+  })
+
+  it('is not booked again when the posted voucher it names was deleted by hand', async () => {
+    const posted = await registeredFormation()
+    await setUp(posted, clientDyingAfter(committing)).catch(() => undefined)
+    await deletedByHand(posted)
+    await setUp(posted)
+    expect(await vouchers(posted)).toEqual({})
+    expect((await formationRow(posted)).status).toBe('set_up')
   })
 
   it('is never booked beside a posted one that the setup state does not name', async () => {
