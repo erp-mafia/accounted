@@ -128,15 +128,26 @@ export async function postStep(ctx: OperationContext, step: ClaimedStep): Promis
     return null
   }
   try {
-    return await postingPort.commitJournalEntry({ supabase: ctx.supabase, companyId: ctx.companyId, userId: ctx.userId, entryId: draft.id })
+    return await postNamedDraft(ctx, draft.id, { table: step.table, rowId: step.id })
   } catch (error) {
-    const posted = await postedDespiteCommitError(ctx.supabase, draft.id)
-    if (posted) {
-      ctx.log.warn('[bolaget] the posting answered an error but the verifikat stands', { ...where, entryId: draft.id })
-      return posted
-    }
     await undo(draft.id, true)
     throw error
+  }
+}
+
+/**
+ * Posts a draft that a row names as its verifikat. Posted once, whoever posts
+ * it first: an error to the posting is no refusal when the verifikat stands,
+ * its answer was lost or another call posted it meanwhile.
+ */
+export async function postNamedDraft(ctx: OperationContext, draftId: string, row: { table: string; rowId: string }): Promise<{ id: string }> {
+  try {
+    return await postingPort.commitJournalEntry({ supabase: ctx.supabase, companyId: ctx.companyId, userId: ctx.userId, entryId: draftId })
+  } catch (error) {
+    const posted = await postedDespiteCommitError(ctx.supabase, draftId)
+    if (!posted) throw error
+    ctx.log.warn('[bolaget] the posting answered an error but the verifikat stands', { companyId: ctx.companyId, ...row, entryId: draftId })
+    return posted
   }
 }
 
