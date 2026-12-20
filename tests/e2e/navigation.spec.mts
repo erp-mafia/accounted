@@ -106,7 +106,7 @@ test.describe('server-seeded voucher details', () => {
   test.skip(!existsSync(path.join(root, 'src/lib/bookkeeping/journal-entry-detail.ts')),
     'Requires the separate voucher-detail performance contribution')
 
-  test('journal entry details render before their background refresh within budget', async ({ page }, info) => {
+  test('journal entry details render and save notes without a duplicate detail read', async ({ page }, info) => {
     const response = await page.request.get('/api/bookkeeping/journal-entries?status=posted&limit=1&include_related=false')
     expect(response.ok()).toBe(true)
     const entry = (await response.json()).data[0]
@@ -116,36 +116,22 @@ test.describe('server-seeded voucher details', () => {
       const path = new URL(request.url()).pathname
       if (path.startsWith(`/api/bookkeeping/journal-entries/${entry.id}/`)) detailRequests.push(path)
     })
-    let releaseRefresh!: () => void
-    const heldRefresh = new Promise<void>(resolve => { releaseRefresh = resolve })
-    await page.route(`**/api/bookkeeping/journal-entries/${entry.id}/detail`, async route => {
-      await heldRefresh
-      await route.continue()
-    })
-    const refreshed = page.waitForResponse(
-      response => new URL(response.url()).pathname.endsWith(`/${entry.id}/detail`),
-      { timeout: 15_000 },
-    ).catch(() => null)
     const note = `E2E note before refresh ${info.project.name}`
     await page.route(`**/api/bookkeeping/journal-entries/${entry.id}/notes`, route => route.fulfill({ json: { data: {} } }))
-    try {
-      await measured(info, 'Open journal entry details', BUDGET.navigation, async () => {
-        await page.goto(`/bookkeeping/${entry.id}`)
-        await page.getByRole('heading', { name: 'Kontorader', exact: true }).waitFor({ state: 'visible' })
-      })
-      // Editing immediately must work even before SWR's background read has
-      // populated its cache from the server-rendered seed.
-      await page.getByRole('button', { name: /^(?:Redigera|Lägg till) anteckning$/ }).click()
-      await page.getByPlaceholder('Intern anteckning...').fill(note)
-      await measured(info, 'Save note before background refresh', BUDGET.interaction, async () => {
-        await page.getByRole('button', { name: 'Spara', exact: true }).click()
-        await expect(page.getByText(note, { exact: true })).toBeVisible()
-      })
-    } finally { releaseRefresh() }
-    expect((await refreshed)?.ok()).toBe(true)
+    await measured(info, 'Open journal entry details', BUDGET.navigation, async () => {
+      await page.goto(`/bookkeeping/${entry.id}`)
+      await page.getByRole('heading', { name: 'Kontorader', exact: true }).waitFor({ state: 'visible' })
+    })
+    // Editing immediately works from the server-rendered seed without a duplicate JSON read.
+    await page.getByRole('button', { name: /^(?:Redigera|Lägg till) anteckning$/ }).click()
+    await page.getByPlaceholder('Intern anteckning...').fill(note)
+    await measured(info, 'Save note from server seed', BUDGET.interaction, async () => {
+      await page.getByRole('button', { name: 'Spara', exact: true }).click()
+      await expect(page.getByText(note, { exact: true })).toBeVisible()
+    })
     await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
     await expect(page.getByText(note, { exact: true })).toBeVisible()
-    expect(detailRequests.filter(path => path.endsWith('/detail'))).toHaveLength(1)
+    expect(detailRequests.filter(path => path.endsWith('/detail'))).toHaveLength(0)
     expect(detailRequests.filter(path => /\/(chain|references|retag-log|rattelse-log)$/.test(path))).toHaveLength(0)
   })
 
@@ -200,6 +186,8 @@ test.describe('server-seeded voucher details', () => {
     await measured(info, 'Recover optional voucher references', BUDGET.navigation, async () => {
       await page.goto(`/bookkeeping/${entry.id}`)
       await page.getByRole('heading', { name: 'Kontorader', exact: true }).waitFor({ state: 'visible' })
+      // A reconnect is a real refresh after the server seed, rather than a duplicate mount read.
+      await page.evaluate(() => window.dispatchEvent(new Event('online')))
       await page.locator(`a[href="/supplier-invoices/${invoice.id}"]`).filter({ hasText: 'E2E-RECOVERED' }).waitFor({ state: 'visible' })
       await page.getByText('recovered-source-document.pdf', { exact: true }).waitFor({ state: 'visible' })
       const olderRead = page.waitForResponse(response => response.headers()['x-e2e-document-read'] === '1')
