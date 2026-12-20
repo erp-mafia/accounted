@@ -369,7 +369,7 @@ export function CapitalEvents() {
       ...(dryRun ? {} : { besides_contribution_ids: preview?.same_booked_contribution_ids ?? null }),
     }
     const result = await post('/api/bolaget/capital/contributions', body, dryRun, t('contribution_failed'))
-    // Nothing says whether it was booked when the answer was lost: a new preview does.
+    // A refusal may say it is booked already: a new preview shows which one.
     if (!result.ok) return setPreview(null)
     if (dryRun) return setPreview(result.data ?? null)
     setContributionForm(null)

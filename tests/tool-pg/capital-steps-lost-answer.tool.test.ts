@@ -230,7 +230,9 @@ describe('an aktieägartillskott', () => {
     const preview = await createShareholderContribution(whole, input(anna), { dryRun: true })
     expect(preview).toMatchObject({ ok: true, preview: { same_booked_contribution_ids: [first.data.shareholder_contribution_id], warnings: [expect.stringMatching(/redan bokfört i verifikat A\d+/)] } })
     const another = { ...input(anna), besides_contribution_ids: [first.data.shareholder_contribution_id] }
-    expect(await createShareholderContribution(whole, another, { dryRun: false })).toMatchObject({ ok: true })
+    const second = await createShareholderContribution(whole, another, { dryRun: false })
+    expect(second).toMatchObject({ ok: true })
+    expect(second).not.toHaveProperty('warnings')
     // Sent again, its answer lost: the one just booked is not among those it names.
     expect(await createShareholderContribution(whole, another, { dryRun: false })).toMatchObject({ ok: false, code: 'CONTRIBUTION_ALREADY_BOOKED' })
     expect(await standing(company, 'Villkorat aktieägartillskott')).toBe(2)

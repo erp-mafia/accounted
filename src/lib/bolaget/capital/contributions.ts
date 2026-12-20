@@ -217,7 +217,8 @@ async function enteredBefore(
   return {
     seen: new Set(same.map((a) => a.id)),
     booked: standing.map((s) => s.id),
-    warnings: vouchers
+    // For the preview: the one who books has said it is another payment.
+    warnings: vouchers && dryRun
       ? [warning(
           'CONTRIBUTION_SAME_BOOKED',
           `Samma ägare, dag och belopp är redan bokfört i verifikat ${vouchers}. Bokför bara om det gäller ytterligare en betalning.`,
