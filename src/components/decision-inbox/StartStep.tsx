@@ -34,7 +34,16 @@ const IMPORT_HREF = '/import?mode=sie'
 
 const BOOKS_START_PATH = '/api/transactions/books-start'
 
-async function readStep(): Promise<StartStep> {
+/**
+ * The step's read, by company: the inbox starts it beside its own reads
+ * (DecisionInbox), so the step is known when the list is and the list does
+ * not wait a second round trip behind it.
+ */
+export function booksStartStepKey(companyId: string | null, canWrite: boolean): readonly [string, string] | null {
+  return canWrite && companyId ? ['inkorg:books-start-step', companyId] : null
+}
+
+export async function readBooksStartStep(): Promise<StartStep> {
   const response = await fetch(BOOKS_START_PATH)
   if (!response.ok) throw new Error(`start step read failed: ${response.status}`)
   return ((await response.json()) as { data: StartStep }).data
@@ -79,7 +88,7 @@ function useBooksStartStep({ help, onRowsSetAside, onShowIgnored }: Omit<StartSt
   const { canWrite } = useCanWrite()
   const companyId = useCompanyOptional()?.company?.id ?? null
 
-  const { data: step, error, mutate } = useSWR(canWrite && companyId ? ['inkorg:books-start-step', companyId] : null, readStep)
+  const { data: step, error, mutate } = useSWR(booksStartStepKey(companyId, canWrite), readBooksStartStep)
   // The companies answered here: the step leaves at once, whatever the save does.
   const [answered, setAnswered] = useState<ReadonlySet<string>>(() => new Set())
   const [confirming, setConfirming] = useState(false)
