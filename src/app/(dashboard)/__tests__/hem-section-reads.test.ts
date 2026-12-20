@@ -6,7 +6,7 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import type { ReactElement } from 'react'
-import { createTableMockSupabase } from '@/tests/helpers'
+import { createRowsMockSupabase, createTableMockSupabase, withImportedEntries } from '@/tests/helpers'
 import { parsePlace } from '@/lib/worklist/decision-inbox-address'
 
 // React's cache() memoizes only inside a server render: the same per-module
@@ -243,5 +243,77 @@ describe('what Hem reads reaches what shows it', () => {
 
     expect(checklist.props.hasMcpKey).toBe(connected)
     expect(reads.readAiConnection).toHaveBeenCalledWith(SERVICE_CLIENT, 'user-1')
+  })
+})
+
+describe('an empty list in a company that has booked nothing here', () => {
+  type Row = Record<string, unknown>
+  const verifikat = (source_type: string, extra: Row = {}): Row => ({
+    id: `je-${source_type}`, company_id: 'company-1', status: 'posted', entry_date: '2026-03-01', source_type, ...extra,
+  })
+  const IMPORTED = [verifikat('import', { import_batch_id: 'imp-1' }), verifikat('opening_balance', { import_batch_id: 'imp-1' })]
+  const BANK_ROW = { id: 't-1', company_id: 'company-1' }
+
+  const emptyStateProps = async (rows: { journal_entries: Row[]; transactions?: Row[]; bank_connections?: Row[] }, setupOpen: boolean) => {
+    request.supabase = createRowsMockSupabase(withImportedEntries({
+      sie_imports: rows.journal_entries.includes(IMPORTED[0]) ? [{ id: 'imp-1', company_id: 'company-1', status: 'completed' }] : [],
+      transactions: [],
+      bank_connections: [],
+      ...rows,
+    })).supabase
+    const { sections } = await freshRequest()
+    const { props } = (await sections.HemPanesSection({
+      companyId: 'company-1',
+      userId: 'user-1',
+      now: new Date('2026-12-11T08:00:00Z'),
+      setupOpen,
+    })) as ReactElement<{ emptyLedger: boolean; noBankFeed: boolean }>
+    return { emptyLedger: props.emptyLedger, noBankFeed: props.noBankFeed }
+  }
+
+  it('does not count the imported books as got going, with Kom igång closed or open', async () => {
+    expect(await emptyStateProps({ journal_entries: IMPORTED }, false)).toEqual({ emptyLedger: false, noBankFeed: true })
+    expect(await emptyStateProps({ journal_entries: IMPORTED }, true)).toEqual({ emptyLedger: true, noBankFeed: false })
+  })
+
+  it('counts a verifikat booked here, beside imported books or alone', async () => {
+    const done = { emptyLedger: false, noBankFeed: false }
+    const booked = verifikat('manual', { entry_date: '2026-04-01' })
+    for (const setupOpen of [false, true]) {
+      expect(await emptyStateProps({ journal_entries: [...IMPORTED, booked] }, setupOpen)).toEqual(done)
+      expect(await emptyStateProps({ journal_entries: [booked] }, setupOpen)).toEqual(done)
+    }
+  })
+
+  it('leaves imported books whose bank rows can arrive the ordinary empty list, with Kom igång closed or open', async () => {
+    const done = { emptyLedger: false, noBankFeed: false }
+    for (const setupOpen of [false, true]) {
+      expect(await emptyStateProps({ journal_entries: IMPORTED, transactions: [BANK_ROW] }, setupOpen)).toEqual(done)
+      expect(await emptyStateProps({
+        journal_entries: IMPORTED,
+        bank_connections: [{ id: 'b-1', company_id: 'company-1', status: 'active' }],
+      }, setupOpen)).toEqual(done)
+    }
+  })
+
+  it('still points a company with no books at all to the open Kom igång, with a bank or without', async () => {
+    const notStarted = { emptyLedger: true, noBankFeed: false }
+    expect(await emptyStateProps({ journal_entries: [] }, true)).toEqual(notStarted)
+    expect(await emptyStateProps({ journal_entries: [], transactions: [BANK_ROW] }, true)).toEqual(notStarted)
+  })
+
+  it('never reads a failed ledger read as nothing booked', async () => {
+    const failing = createTableMockSupabase()
+    failing.setTable('journal_entries', { data: null, error: { message: 'timeout', code: '57014' } })
+    failing.setTable('transactions', { data: [], count: 0 })
+    failing.setTable('bank_connections', { data: [] })
+    for (const setupOpen of [false, true]) {
+      request.supabase = failing.supabase
+      const { sections } = await freshRequest()
+      const { props } = (await sections.HemPanesSection({
+        companyId: 'company-1', userId: 'user-1', now: new Date('2026-12-11T08:00:00Z'), setupOpen,
+      })) as ReactElement<Record<string, unknown>>
+      expect(props).toMatchObject({ emptyLedger: false, noBankFeed: false })
+    }
   })
 })
