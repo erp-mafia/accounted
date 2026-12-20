@@ -9,7 +9,13 @@ import { whereSkatteverketRow } from '@/lib/skatteverket/skattekonto-open-rows'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { ID_READ_CHUNK } from '@/lib/supabase/read-in-slices'
 import { chunk } from '@/lib/utils'
-import { combinedMatchWindow, parseAgiPeriod, type EntryView, type OpenRowMatches } from './skattekonto-match'
+import {
+  combinedMatchWindow,
+  EXACT_LINK_MAX_DAYS,
+  nameSameDeclaration,
+  type EntryView,
+  type OpenRowMatches,
+} from './skattekonto-match'
 
 const log = createLogger('skattekonto-exact-links')
 
@@ -42,7 +48,6 @@ const log = createLogger('skattekonto-exact-links')
  * with basis rule_amount_date, and like every link it lasts as long as its
  * verifikat (releaseReversedLinks).
  */
-export const EXACT_LINK_MAX_DAYS = 3
 const RIVAL_WINDOW_DAYS = 14
 const UNBOOKED_RIVAL_WINDOW_DAYS = 45
 const EXACT_LINK_RULE_ID = 'skattekonto_exact_match'
@@ -72,13 +77,6 @@ type AmountOnDay = Pick<ExactLinkRow, 'id' | 'transaktionsdatum' | 'belopp_skatt
 
 const daysApart = (a: string, b: string): number => Math.abs(daysBetweenIso(a, b))
 
-/** Both texts name a declaration month, and not the same one. */
-function nameDifferentMonths(rowText: string | null, entryText: string): boolean {
-  const a = rowText ? parseAgiPeriod(rowText) : null
-  const b = a && parseAgiPeriod(entryText)
-  return !!a && !!b && (a.year !== b.year || a.month !== b.month)
-}
-
 /** The pairs the matcher's own answer already proves one to one. */
 export function exactPairs(rows: ExactLinkRow[], matches: OpenRowMatches): ExactPair[] {
   const wantedBy = new Map<string, number>()
@@ -104,7 +102,7 @@ export function exactPairs(rows: ExactLinkRow[], matches: OpenRowMatches): Exact
     if (matches.suggestions.get(row.id)?.journal_entry_id !== only.journal_entry_id) continue
     if (netOf(view) !== amount) continue
     if (daysApart(row.transaktionsdatum, only.entry_date) > EXACT_LINK_MAX_DAYS) continue
-    if (nameDifferentMonths(row.transaktionstext, only.description)) continue
+    if (nameSameDeclaration(row.transaktionstext, only.description) === false) continue
     // Closer than 14 days it would be a candidate above; a named month reaches further back.
     const { from } = combinedMatchWindow(row.transaktionsdatum, [row])
     if (unexplained.some((v) => v.entry.entry_date >= from && v.entry.entry_date < row.transaktionsdatum && netOf(v) === amount)) continue

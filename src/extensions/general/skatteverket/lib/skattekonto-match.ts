@@ -9,11 +9,13 @@ import { ID_READ_CHUNK } from '@/lib/supabase/read-in-slices'
 import { resolveSkattekontoAccount, type SkattekontoLedgerAccount } from '@/lib/skatteverket/skattekonto-account'
 import { assertSkattekontoInBooks } from '@/lib/company/skattekonto-in-books'
 import { KRONOFOGDEN_ROW_REFUSAL, isKronofogdenOnlyRow } from '@/lib/skatteverket/skattekonto-open-rows'
-import { SKATTEKONTO_MONTH_NUMBERS } from '@/lib/tax/skattekonto-declared-periods'
+import { parseDeclaredPeriod, SKATTEKONTO_MONTH_NUMBERS, type DeclaredPeriod } from '@/lib/tax/skattekonto-declared-periods'
 import { findCancelledEntryIds, loadLiveSkattekontoEntries } from '@/lib/skatteverket/skattekonto-cancelled-entries'
 import { fetchLiveLedgerSettlements } from '@/lib/reconciliation/ledger-settlement-store'
+import { earliestVerifikatDate, isPassedOver } from '@/lib/reconciliation/skattekonto-ledger-plan'
 import {
   evaluateSkattekontoLink,
+  skattekontoEntryNet,
   groupSettlesEntry,
   LINKED_ROWS_READ_FAILED,
   linkSkattekontoRows,
@@ -44,6 +46,8 @@ import {
  */
 
 const DATE_WINDOW_DAYS = 14
+/** A verifikat this near the row is the same event by its date alone, unless the row names a declaration period. */
+export const EXACT_LINK_MAX_DAYS = 3
 /** Most events combined against one verifikat (tax + avgift + a correction or two). */
 const MAX_COMBINED_EVENTS = 4
 /** Open events considered in one combination search; bounds the subset search. */
@@ -206,6 +210,26 @@ function parseMonthNameAgiPeriod(
   return null
 }
 
+/**
+ * The declaration a text names, AGI or moms, with its first and last month;
+ * null when it names none. A verifikat booked here says "Skattekonto: " before
+ * the row's own text.
+ */
+function namedDeclaration(text: string | null | undefined): DeclaredPeriod | null {
+  if (!text) return null
+  const agi = parseAgiPeriod(text)
+  if (!agi) return parseDeclaredPeriod(text.replace(/^\s*skattekonto:\s*/i, ''))
+  const month = periodKey(agi.year, agi.month)
+  return { kind: 'agi', from: month, to: month }
+}
+
+/** Do two texts name the same declaration? A quarter is often named by its last month. Null when either names none. */
+export function nameSameDeclaration(a: string | null | undefined, b: string | null | undefined): boolean | null {
+  const first = namedDeclaration(a)
+  const second = first && namedDeclaration(b)
+  return first && second ? first.kind === second.kind && first.to === second.to : null
+}
+
 function isValidPeriod(year: number, month: number): boolean {
   return Number.isFinite(year) && Number.isFinite(month)
     && year >= 2000 && year <= 2100
@@ -310,6 +334,8 @@ export type EntryView = {
     entry_date: string
     description: string
     status: 'draft' | 'posted'
+    /** The ingående balans carries no event of its own. */
+    is_opening_balance?: boolean
   }
   lines: Array<{ account_number: string; debit_amount: number; credit_amount: number }>
   /** Amounts of SKV rows already linked to this entry. */
@@ -367,6 +393,7 @@ export async function loadEntryViews(
         entry_date: e.entry_date,
         description: e.description ?? '',
         status: e.status,
+        is_opening_balance: e.source_type === 'opening_balance',
       },
       lines: e.lines
         .filter(l => l.account_number === account)
@@ -568,6 +595,10 @@ function unambiguousCombinedMatches<R extends CombinableRow>(
  *      suggestion that are identical (same date, amount, sign and text) and
  *      share the same candidates nobody else wants are assigned one to one,
  *      since which identical row links where does not change the ledger.
+ *   5. A proposal that passes over an earlier open verifikat of the same
+ *      amount is taken back (withoutPassedOver): Skatteverket draws a
+ *      declaration up to two months after its period, so next month's
+ *      verifikat can be the only one within 14 days of this month's row.
  *
  * Verifikat that are economically cancelled (a storno pair, in-app or
  * imported, see lib/skatteverket/skattekonto-cancelled-entries.ts) or held
@@ -637,7 +668,8 @@ export async function matchOpenRows(
   const widest = unmatched
     .map(r => combinedMatchWindow(r.transaktionsdatum, [r]).from)
     .sort()[0]
-  const from = widest < addDays(dates[0], -DATE_WINDOW_DAYS) ? widest : addDays(dates[0], -DATE_WINDOW_DAYS)
+  // Back to the earliest verifikat withoutPassedOver weighs, too.
+  const from = [widest, addDays(dates[0], -DATE_WINDOW_DAYS), ...unmatched.map(r => earliestOwnVerifikat([r]))].sort()[0]
   const to = addDays(dates[dates.length - 1], DATE_WINDOW_DAYS)
 
   // AGI period extraction across the batch.
@@ -866,7 +898,86 @@ export async function matchOpenRows(
     for (const id of sharedIds) usedEntries.add(id)
   }
 
+  withoutPassedOver(ordered, suggestions, candidatesByRow, viewList, account)
   return { suggestions, candidatesByRow, entryViews, account }
+}
+
+/**
+ * The earliest date of a verifikat that may hold these rows of one day: no
+ * declaration is booked before the (last) month it is for, and rows that name
+ * none, or not the same, reach as far back as the ledger plan does.
+ */
+function earliestOwnVerifikat(rows: Array<{ transaktionsdatum: string; transaktionstext?: string | null }>): string {
+  const months = rows.map(r => namedDeclaration(r.transaktionstext)?.to)
+  return months[0] && months.every(m => m === months[0])
+    ? `${months[0]}-01`
+    : earliestVerifikatDate(rows[0].transaktionsdatum)
+}
+
+/**
+ * Take back every proposal that passes over an earlier open verifikat the
+ * same rows settle just as well (isPassedOver). Rows go in date order, so a
+ * proposal taken back leaves its verifikat open for the next month's row, and
+ * one shifted month takes back the shifted ones after it.
+ *
+ *   - A verifikat the row's own salary run booked stands.
+ *   - A verifikat whose text names the row's declaration stands, unless an
+ *     earlier one names it too. One that names another is never a rival, and
+ *     neither is the ingående balans.
+ *   - A verifikat dated within EXACT_LINK_MAX_DAYS of the row is the row's by
+ *     its date, unless its text names another declaration, so it is judged as
+ *     the sync's own links are (exactPairs): in doubt only when the row names
+ *     an AGI month and the earlier verifikat is the amount in full and fits
+ *     no open row.
+ */
+function withoutPassedOver(
+  ordered: Array<{ id: string; transaktionsdatum: string; transaktionstext?: string | null; belopp_skatteverket: number }>,
+  suggestions: Map<string, SkattekontoMatchCandidate>,
+  candidatesByRow: Map<string, SkattekontoMatchCandidate[]>,
+  views: EntryView[],
+  account: SkattekontoLedgerAccount,
+): void {
+  /** The date of the first row each proposed verifikat holds. */
+  const heldFrom = new Map<string, string>()
+  for (const row of ordered) {
+    const entryId = suggestions.get(row.id)?.journal_entry_id
+    if (entryId && !heldFrom.has(entryId)) heldFrom.set(entryId, row.transaktionsdatum)
+  }
+  const fitsARow = new Set([...candidatesByRow.values()].flatMap(list => list.map(c => c.journal_entry_id)))
+
+  for (const row of ordered) {
+    const proposal = suggestions.get(row.id)
+    if (!proposal) continue
+    const group = [row, ...ordered.filter(r => proposal.combined_with?.some(c => c.id === r.id))]
+    if (group.some(r => suggestions.get(r.id)?.matched_via_agi_period)) continue
+    const says = (description: string, same: boolean) =>
+      group.some(r => nameSameDeclaration(r.transaktionstext, description) === same)
+    const near =
+      Math.abs(daysBetweenIso(proposal.entry_date, row.transaktionsdatum)) <= EXACT_LINK_MAX_DAYS &&
+      !says(proposal.description, false)
+    if (near && !sharedPeriodStart(group)) continue
+
+    const named = says(proposal.description, true)
+    const earliest = earliestOwnVerifikat(group)
+    const amounts = group.map(r => Number(r.belopp_skatteverket))
+    const total = roundOre(amounts.reduce((sum, a) => sum + a, 0))
+    const passedOver = views.some(
+      ({ entry, lines, linked }) =>
+        linked.length === 0 &&
+        !entry.is_opening_balance &&
+        !(near && fitsARow.has(entry.id)) &&
+        (says(entry.description, true) || (!named && !says(entry.description, false))) &&
+        isPassedOver({ date: entry.entry_date, heldFrom: heldFrom.get(entry.id) }, proposal.entry_date, {
+          date: row.transaktionsdatum,
+          earliest,
+        }) &&
+        (near ? skattekontoEntryNet(lines, account).net === total : groupSettlesEntry(lines, amounts, account).ok),
+    )
+    if (!passedOver) continue
+    for (const r of group) suggestions.delete(r.id)
+    // A verifikat of the row's own days is not open for a later month's row.
+    if (!near) heldFrom.delete(proposal.journal_entry_id)
+  }
 }
 
 function daysBetweenIso(a: string, b: string): number {

@@ -41,6 +41,7 @@ export interface EntryForCancellation {
   voucher_series?: string | null
   voucher_number?: number | null
   description?: string | null
+  source_type?: string | null
   reverses_id?: string | null
   reversed_by_id?: string | null
   lines: Array<{
@@ -255,7 +256,7 @@ async function readEntriesPaged(
   const heads = await fetchEntryLines<HeadRow>({
     supabase,
     entryColumns:
-      'id, entry_date, status, voucher_series, voucher_number, description, reverses_id, reversed_by_id',
+      'id, entry_date, status, voucher_series, voucher_number, description, source_type, reverses_id, reversed_by_id',
     lineColumns: 'debit_amount, credit_amount',
     filterEntries: (q: EntryLinesQuery) =>
       q
