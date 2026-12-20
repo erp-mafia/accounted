@@ -25,6 +25,7 @@ import { cn, formatDate } from '@/lib/utils'
 import { DocumentArrowUpIcon, FolderOpenIcon, SpinnerIcon } from '@/components/icons'
 import type { FiscalPeriod } from '@/types'
 import { FIELD_CLASS, FIELD_LINE_CLASS } from '@/components/ui/field-classes'
+import { Checkbox } from '@/components/ui/checkbox'
 import type {
   UnderlagPlan,
   UnderlagPlanCandidate,
@@ -358,13 +359,6 @@ export default function UnderlagImportWizard({ onBack }: { onBack?: () => void }
 
   const includeAll = useMemo(() => includeAllState(rows), [rows])
   const anySelectable = useMemo(() => rows.some((row) => row.targetId), [rows])
-  // `indeterminate` is a DOM property, not an attribute.
-  const includeAllRef = useCallback(
-    (node: HTMLInputElement | null) => {
-      if (node) node.indeterminate = includeAll === 'some'
-    },
-    [includeAll],
-  )
 
   /**
    * Resolve a reference the user typed for a row whose filename said nothing.
@@ -632,15 +626,12 @@ export default function UnderlagImportWizard({ onBack }: { onBack?: () => void }
               <thead>
                 <tr>
                   <th className={cn(TH_CLASS, 'w-10')}>
-                    <input
-                      ref={includeAllRef}
-                      type="checkbox"
-                      className="h-4 w-4 rounded-sm border-border"
-                      checked={includeAll === 'all'}
+                    <Checkbox
+                      checked={includeAll === 'all' ? true : includeAll === 'some' ? 'indeterminate' : false}
                       disabled={!anySelectable || isLoading}
                       aria-label={t('underlag_include_all')}
                       title={t('underlag_include_all')}
-                      onChange={() => setRows((prev) => setIncludeAll(prev, includeAllState(prev) !== 'all'))}
+                      onCheckedChange={() => setRows((prev) => setIncludeAll(prev, includeAllState(prev) !== 'all'))}
                     />
                   </th>
                   <th className={TH_CLASS}>{t('underlag_col_file')}</th>
@@ -652,14 +643,12 @@ export default function UnderlagImportWizard({ onBack }: { onBack?: () => void }
                 {rows.map((row) => (
                   <tr key={row.id} className="hover:bg-secondary/35">
                     <td className={TD_CLASS}>
-                      <input
-                        type="checkbox"
-                        className="h-4 w-4 rounded-sm border-border"
+                      <Checkbox
                         checked={row.selected}
                         disabled={!row.targetId}
                         aria-label={t('underlag_col_include')}
-                        onChange={(e) =>
-                          updateRow(row.id, { selected: e.target.checked })
+                        onCheckedChange={(value) =>
+                          updateRow(row.id, { selected: value === true })
                         }
                       />
                     </td>

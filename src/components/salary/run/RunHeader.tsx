@@ -444,7 +444,7 @@ export function RunHeader({
                 <input
                   type="radio"
                   name="payslip-channel"
-                  className="mt-1"
+                  className="mt-1 h-4 w-4 shrink-0 accent-foreground"
                   checked={pickedChannel === channel}
                   onChange={() => setChannelChoice(channel)}
                 />

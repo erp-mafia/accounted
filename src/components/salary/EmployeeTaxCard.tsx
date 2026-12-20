@@ -230,12 +230,10 @@ export default function EmployeeTaxCard({
           </div>
           <div className="flex items-end pb-2">
             <label className="flex items-center gap-2 text-sm">
-              <input
-                type="checkbox"
+              <Checkbox
                 checked={sido}
-                onChange={(e) => setSido(e.target.checked)}
+                onCheckedChange={(value) => setSido(value === true)}
                 disabled={disabled}
-                className="rounded-sm border-border"
               />
               <InfoTooltip content={t('tax_sidoinkomst_tooltip')}>
                 {t('tax_sidoinkomst_label')}

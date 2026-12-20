@@ -24,6 +24,7 @@ import { formatCurrency } from '@/lib/utils'
 import { ConnectDialogSlot, useConnectDialog, type ConnectStep } from '@/components/connect/use-connect-dialog'
 import { peppolOrderReceiving } from '@/lib/invoices/peppol-order-receiving'
 import { useLocale } from 'next-intl'
+import { Checkbox } from '@/components/ui/checkbox'
 
 interface PeppolRegistrationView {
   participant_scheme: string
@@ -349,11 +350,10 @@ export function PeppolReceiveSettings() {
             <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
               {!receivingBlocked && (
                 <label className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
-                  <input
-                    type="checkbox"
-                    className="h-4 w-4 shrink-0 rounded-sm border-border"
+                  <Checkbox
+                    className="shrink-0"
                     checked={wantsReceiving}
-                    onChange={(event) => setWantsReceiving(event.target.checked)}
+                    onCheckedChange={(value) => setWantsReceiving(value === true)}
                     disabled={isRequesting || !canWrite}
                   />
                   <span>{t('request_receiving_label')}</span>

@@ -966,7 +966,7 @@ export function AccountPickerDialog({
                     checked={lookbackMode === 'gap-fill'}
                     onChange={() => { lookbackTouched.current = true; setLookbackMode('gap-fill') }}
                     disabled={isSaving}
-                    className="mt-1"
+                    className="mt-1 h-4 w-4 shrink-0 accent-foreground"
                   />
                   <span>
                     <span className="block">Fortsätt där förra hämtningen slutade <span className="text-muted-foreground">(rekommenderas)</span></span>
@@ -985,7 +985,7 @@ export function AccountPickerDialog({
                   checked={lookbackMode === 'fast'}
                   onChange={() => { lookbackTouched.current = true; setLookbackMode('fast') }}
                   disabled={isSaving}
-                  className="mt-1"
+                  className="mt-1 h-4 w-4 shrink-0 accent-foreground"
                 />
                 <span>
                   <span className="block">Senaste 90 dagar{!gapFill && <span className="text-muted-foreground"> (rekommenderas)</span>}</span>
@@ -1003,7 +1003,7 @@ export function AccountPickerDialog({
                   checked={lookbackMode === 'fiscal-year'}
                   onChange={() => { lookbackTouched.current = true; setLookbackMode('fiscal-year') }}
                   disabled={isSaving}
-                  className="mt-1"
+                  className="mt-1 h-4 w-4 shrink-0 accent-foreground"
                 />
                 <span>
                   <span className="block">Sedan räkenskapsårets början</span>
@@ -1022,7 +1022,7 @@ export function AccountPickerDialog({
                   checked={lookbackMode === 'custom'}
                   onChange={() => { lookbackTouched.current = true; setLookbackMode('custom') }}
                   disabled={isSaving}
-                  className="mt-1"
+                  className="mt-1 h-4 w-4 shrink-0 accent-foreground"
                 />
                 <span className="flex-1">
                   <span className="block">Anpassat datum</span>

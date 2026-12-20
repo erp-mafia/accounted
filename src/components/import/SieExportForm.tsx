@@ -12,6 +12,7 @@ import { useExportDownload } from '@/lib/hooks/use-export-download'
 import { useCompanySettings } from '@/lib/reference-data/hooks'
 import { datesInYear, resolveSIESelection } from '@/lib/reports/sie-export-selection'
 import type { FiscalPeriod } from '@/types'
+import { Checkbox } from '@/components/ui/checkbox'
 
 /**
  * The SIE export's choices and its download: a fiscal year, all of it or the
@@ -144,13 +145,11 @@ export function SieExportFields({ form }: { form: SieExportFormState }) {
               const name = voucherSeriesLabel(letter, seriesLabels)
               return (
                 <label key={letter} className="flex cursor-pointer items-center gap-2 text-sm">
-                  <input
-                    type="checkbox"
-                    className="h-4 w-4 rounded-sm border-border"
+                  <Checkbox
                     checked={series.includes(letter)}
-                    onChange={(e) =>
+                    onCheckedChange={(value) =>
                       form.setSeries((chosen) =>
-                        e.target.checked ? [...chosen, letter].sort() : chosen.filter((s) => s !== letter),
+                        value === true ? [...chosen, letter].sort() : chosen.filter((s) => s !== letter),
                       )
                     }
                   />
@@ -170,20 +169,18 @@ export function SieExportFields({ form }: { form: SieExportFormState }) {
       )}
       <div className="space-y-2">
         <label className="flex cursor-pointer items-start gap-2 text-sm text-muted-foreground">
-          <input
-            type="checkbox"
-            className="mt-0.5 h-4 w-4 rounded-sm border-border"
+          <Checkbox
+            className="mt-0.5"
             checked={form.excludeClosing}
-            onChange={(e) => form.setExcludeClosing(e.target.checked)}
+            onCheckedChange={(value) => form.setExcludeClosing(value === true)}
           />
           <span>{t('export_sie_exclude_closing_label')}</span>
         </label>
         <label className="flex cursor-pointer items-start gap-2 text-sm text-muted-foreground">
-          <input
-            type="checkbox"
-            className="mt-0.5 h-4 w-4 rounded-sm border-border"
+          <Checkbox
+            className="mt-0.5"
             checked={form.cp437}
-            onChange={(e) => form.setCp437(e.target.checked)}
+            onCheckedChange={(value) => form.setCp437(value === true)}
           />
           <span>{t('export_sie_cp437_label')}</span>
         </label>

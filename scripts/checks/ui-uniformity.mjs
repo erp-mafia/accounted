@@ -42,6 +42,12 @@
  *                           border-border) instead of composing FIELD_CLASS:
  *                           heights drifted to 36px and the focus halo and
  *                           the invalid hairline went missing.
+ *   native-checkbox         an <input type="checkbox"> outside components/ui:
+ *                           the browser's box beside the Checkbox primitive
+ *                           (a 16px ink box) on the next form.
+ *   radio-look              a native radio without the 16px ink look
+ *                           (h-4 w-4 accent-foreground): some were the
+ *                           browser's blue, some 14px.
  *   button-icon-size        an icon in a <Button> set at 12 or 14px: button
  *                           icons are 16px (h-4 w-4) at every button size;
  *                           a chevron caret may be smaller.
@@ -472,6 +478,15 @@ export function findInSource(file, text) {
       const attr = (name) => node.attributes.properties.find((a) => ts.isJsxAttribute(a) && a.name.getText(sf) === name)
       const type = attr('type')?.initializer?.getText(sf) ?? ''
       const cls = attr('className')?.initializer
+      if (tagName(node) === 'input' && /^["']checkbox["']$/.test(type) && !file.startsWith('components/ui/')) {
+        push(node, 'native-checkbox', 'input')
+      }
+      if (tagName(node) === 'input' && /^["']radio["']$/.test(type)) {
+        const text = cls ? stringsIn(cls).join(' ') : ''
+        if (!/(?:^|\s)sr-only(?:\s|$)/.test(text) && !(/(?:^|\s)h-4(?:\s|$)/.test(text) && /(?:^|\s)accent-foreground(?:\s|$)/.test(text))) {
+          push(node, 'radio-look', 'input')
+        }
+      }
       if (cls && !/checkbox|radio|file|hidden|range|color/.test(type)) {
         const text = cls.getText(sf)
         if (!/FIELD_CLASS/.test(text) && stringsIn(cls).some((v) => /(?:^|\s)(?:bg-control|shadow-raised|border-border)(?:\s|$)/.test(v))) {
@@ -627,6 +642,8 @@ export const UI_UNIFORMITY_HINTS = {
   'tracked-label': 'labels are 12px/500 without tracking, like TH_CLASS: drop tracking-wide*',
   'underline-offset': 'links underline at underline-offset-[3px], like QUIET_LINK_CLASS and the Button link variant',
   'hand-rolled-field': 'compose FIELD_CLASS (and FIELD_LINE_CLASS for one line) from components/ui/field-classes, or use Input / Textarea / Select',
+  'native-checkbox': 'use <Checkbox> from components/ui/checkbox (checked may be \'indeterminate\'; onCheckedChange gives the value)',
+  'radio-look': 'give a native radio h-4 w-4 shrink-0 accent-foreground, or sr-only when a card draws the choice',
   'button-icon-size': 'a button icon is h-4 w-4 (16px); only a chevron caret may be smaller',
   'button-spinner': 'pass loading={busy} to <Button>; it renders and spaces the spinner itself',
   'off-token-duration': 'use duration-100 for the press, duration-150 for state changes, duration-300 for layout changes',

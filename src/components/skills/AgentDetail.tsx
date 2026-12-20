@@ -50,6 +50,7 @@ import { RoutineOffer, RoutinePanel } from './RoutinePanel'
 import { isPeriodFlow, parseRoutineQuery, parseRoutineSent } from '@/lib/agent-skills/routine'
 import { agentIdFromSegment, agentStatus, fetchConnections, readAgents, readCatalog, readOptions, readUsage, readWorklist, knowledgeHref, simulatedClient, simulatedConnection, KNOWLEDGE_FAILED_PARAM, KNOWLEDGE_FAILED_VALUE, type SkillSummary } from './data'
 import styles from './skills.module.css'
+import { Checkbox } from '@/components/ui/checkbox'
 
 // Skriv själv, loaded when an own flow is edited (it imports this file's fields, so not statically).
 const CreateItem = dynamic(() => import('./CreateItem').then((m) => m.CreateItem))
@@ -621,7 +622,7 @@ export function ShareBox({ status, canWrite, onShare, publishedUrl, reviewNote, 
               <small id="share-handle-hint" className={styles.shareRule} data-invalid={handle && !handleOk ? '' : undefined}>{t(reserved ? 'share_handle_reserved' : 'share_handle_hint')}</small>
             </label>
             <label className={styles.shareCheck} htmlFor="share-confirm">
-              <input id="share-confirm" type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} />
+              <Checkbox id="share-confirm" checked={confirmed} onCheckedChange={(value) => setConfirmed(value === true)} />
               {t('share_confirm')}
             </label>
             <small className={styles.muted}>{t('share_license')}</small>

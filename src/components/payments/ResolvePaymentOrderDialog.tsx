@@ -99,7 +99,7 @@ export function ResolvePaymentOrderDialog({ order, onOpenChange, onResolved }: R
             <input
               type="radio"
               name="resolution"
-              className="mt-1"
+              className="mt-1 h-4 w-4 shrink-0 accent-foreground"
               checked={choice === 'not_at_bank'}
               onChange={() => setChoice('not_at_bank')}
             />
@@ -109,7 +109,7 @@ export function ResolvePaymentOrderDialog({ order, onOpenChange, onResolved }: R
             </span>
           </label>
           <label className="flex items-start gap-3 rounded-lg p-4 bg-control shadow-raised">
-            <input type="radio" name="resolution" className="mt-1" checked={choice === 'paid'} onChange={() => setChoice('paid')} />
+            <input type="radio" name="resolution" className="mt-1 h-4 w-4 shrink-0 accent-foreground" checked={choice === 'paid'} onChange={() => setChoice('paid')} />
             <span className="min-w-0 flex-1">
               <span className="block">{t('resolve_paid')}</span>
               <span className="block text-xs text-muted-foreground">{t('resolve_paid_hint')}</span>

@@ -460,7 +460,7 @@ export function ManualMatchMode({ account, window, onChanged }: ManualMatchModeP
                             onChange={() => toggleEntry(item.item_id)}
                             onClick={(e) => e.stopPropagation()}
                             aria-label={item.description}
-                            className="h-3.5 w-3.5 accent-foreground"
+                            className="h-4 w-4 shrink-0 accent-foreground"
                           />
                         )}
                       </td>
