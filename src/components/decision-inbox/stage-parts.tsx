@@ -8,17 +8,31 @@ import { BrandMark } from '@/components/parties/BrandMark'
 import { QUIET_LINK_CLASS } from '@/components/ui/dry-table'
 import { FocusDocumentPreview, useDocumentMeta } from '@/components/inkorg/FocusDocumentPreview'
 import { FOCUS_SHEET_CLASS } from '@/components/inkorg/FocusDesk'
+import { SkatteverketMark } from './SkatteverketMark'
 
 /**
  * The head of an opened row that is not a document, as Inkommande heads an
  * opened document (FocusStage): who it is, one muted line of what it is, and
  * the amount in the headline numerals, beside the name where the column has
- * the room and under it where it does not, over a hairline.
+ * the room and under it where it does not, over a hairline. Skatteverket's
+ * own record carries Skatteverket's mark, as its row in the list does.
  */
-export function PaneHead({ name, meta, amount, chip }: { name: string; meta: ReactNode; amount?: string | null; chip?: ReactNode }) {
+export function PaneHead({
+  name,
+  meta,
+  amount,
+  chip,
+  skatteverket = false,
+}: {
+  name: string
+  meta: ReactNode
+  amount?: string | null
+  chip?: ReactNode
+  skatteverket?: boolean
+}) {
   return (
     <header className="flex items-start gap-3 border-b-hairline pb-6">
-      <BrandMark name={name} variant="mark" size={40} />
+      {skatteverket ? <SkatteverketMark size={40} /> : <BrandMark name={name} variant="mark" size={40} />}
       <div className="min-w-0 flex-1">
         <h2 data-ph-mask="" className="text-2xl leading-8 tracking-[-0.02em] [overflow-wrap:anywhere] @lg:text-3xl @lg:leading-9">
           {name}

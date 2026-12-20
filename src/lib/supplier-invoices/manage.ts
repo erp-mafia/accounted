@@ -364,7 +364,8 @@ export async function uncreditSupplierInvoice(
     .maybeSingle()
   if (fetchError) {
     log.error('uncredit: reading the original failed', fetchError as unknown as Error, { supplierInvoiceId })
-    return { ok: false, code: 'SI_UNCREDIT_FAILED' }
+    // Nothing is written yet: at approval the proposal stays pending.
+    return { ok: false, code: 'SI_UNCREDIT_FAILED', returnToPending: true }
   }
   if (!row) return NOT_FOUND
   const original = row as OriginalWithPayments
@@ -428,7 +429,7 @@ export async function uncreditSupplierInvoice(
     .neq('status', 'reversed')
     .maybeSingle()
   // Unread, the invoice would be restored with its credit note's verifikat still standing.
-  if (creditNoteError) return failed(creditNoteError)
+  if (creditNoteError) return { ...failed(creditNoteError), returnToPending: true }
 
   const payments = (original.payments as SupplierInvoicePayment[] | null) ?? []
   const restored = restoredAfterUncredit(original, payments)
@@ -604,7 +605,8 @@ async function registeredAgainRefusal(
   try {
     registeredAgain = await registeredAgainAs(ctx.supabase, ctx.companyId, original)
   } catch (err) {
-    return failed(err)
+    // Asked before the first write: at approval the proposal stays pending.
+    return { ...failed(err), returnToPending: true }
   }
   return registeredAgain ? { ok: false, code: 'SI_UNCREDIT_REGISTERED_AGAIN', details: { ...registeredAgain } } : null
 }

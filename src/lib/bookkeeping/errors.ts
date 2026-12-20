@@ -1459,6 +1459,13 @@ export type BookkeepingOperation =
   // link to the draft could not be written, so nothing was posted.
   | 'record_business_event'
   | 'link_business_event'
+  // Reads before a write whose failure is not "not found" (engine.ts): the
+  // open period for a date, the period an entry names, the draft an edit
+  // loads and the verifikat a storno reverses.
+  | 'find_fiscal_period'
+  | 'load_fiscal_period'
+  | 'load_draft_entry'
+  | 'load_reversal_original'
 
 export class BookkeepingDatabaseError extends Error {
   readonly code:

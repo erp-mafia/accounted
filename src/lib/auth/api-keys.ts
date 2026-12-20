@@ -593,7 +593,10 @@ async function codedRefusal(
       return { error: COMPANY_ARCHIVED_REFUSAL, status: 403, code, answer: COMPANY_ARCHIVED_ANSWER }
     }
     return { error: CODED_REFUSALS[code], status: 403, code }
-  } catch {
+  } catch (err) {
+    // Fails closed: the key is refused all the same, with the generic 401
+    // instead of the coded 403.
+    createLogger('auth/api-keys').warn('key refusal reason not read; answering the generic 401', toError(err))
     return null
   }
 }
@@ -728,7 +731,10 @@ async function bindUnboundKey(
   let companyId: string | null
   try {
     companyId = await getActiveCompanyId(supabase, userId)
-  } catch {
+  } catch (err) {
+    // Fails closed: the key stays unbound and reaches no company on this
+    // call; the next validation resolves the binding again.
+    createLogger('auth/api-keys').warn('unbound key: the active company was not read', toError(err), { apiKeyId })
     return null
   }
   if (!companyId) return null

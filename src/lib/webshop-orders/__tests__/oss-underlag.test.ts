@@ -767,6 +767,20 @@ describe('verifikat placed by the country their accounts name', () => {
     expect(result.ledger_vat_sek).toBe(508.01)
   })
 
+  it('shares a VAT line on the decimal proportions, a refund mirroring the sale', () => {
+    // 75.05 x 2 251.50 / 7 505.00 is exactly 22.515: 22.52 to 19 %, and 7 % takes what is left, 52.53.
+    const sale = underlag(byAccount({ entries: [voucher('e1', [['3149', 118.5], ['3151', 750.5], ['2671', 75.05]])] }))
+    expect(sale.rows.map((row) => [row.country, row.vat_rate, row.net_sek, row.vat_sek, row.rate_mismatch])).toEqual([
+      ['DE', 7, 750.5, 52.53, false],
+      ['DE', 19, 118.5, 22.52, false],
+    ])
+    const refund = underlag(byAccount({ entries: [voucher('e1', [['3149', -118.5], ['3151', -750.5], ['2671', -75.05]])] }))
+    expect(refund.rows.map((row) => [row.country, row.vat_rate, row.net_sek, row.vat_sek])).toEqual([
+      ['DE', 7, -750.5, -52.53],
+      ['DE', 19, -118.5, -22.52],
+    ])
+  })
+
   it('shares a VAT line by unrounded proportions, so sales of a few öre still carry their part', () => {
     // 0.02 at 19 % against 0.01 at 20 %: 38 parts to 20, and each rounds to one öre.
     const result = underlag(byAccount({ entries: [voucher('e1', [['3149', 0.02], ['3150', 0.01], ['2670', 0.02]])] }))

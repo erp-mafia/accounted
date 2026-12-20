@@ -211,7 +211,7 @@ export async function buildMarkPaidPreview(
         .select('*')
         .eq('invoice_id', invoice.id)
         .order('sort_order', { ascending: true })
-      if (error) throw new Error(error.message)
+      if (error) throw dbError(error, null)
       const withItems = { ...invoice, items: (rows ?? []) as InvoiceItem[] } as unknown as Invoice
       lines = buildInvoiceCashLines(
         withItems, entityType, customerName, settlementAccount, undefined, undefined,

@@ -1,5 +1,6 @@
 import type { AssetCategory } from '@/types'
-import { roundOre } from '@/lib/money'
+import { multiplyDivideOre, roundOre } from '@/lib/money'
+import { ISO_DATE_RE } from '@/lib/invariants/iso-date'
 
 export type TaxDepreciationMethod = 'rakenskapsenlig' | 'restvarde'
 export type TaxDepreciationRule = 'huvudregel_30' | 'kompletteringsregel_20'
@@ -89,7 +90,8 @@ export function computeTaxDepreciation(input: TaxDepreciationInput): TaxDeprecia
       ...cohort,
       acquisitionCost: roundOre(cohort.acquisitionCost),
       remainingRate,
-      closingValue: roundOre(cohort.acquisitionCost * remainingRate),
+      // 1 - 0,2 × months / 12 is (60 - months) / 60: taken on those integers, not on the float rate.
+      closingValue: multiplyDivideOre(cohort.acquisitionCost, Math.max(0, 60 - cohort.elapsedMonths), 60),
     }
   })
 
@@ -194,7 +196,7 @@ export function fiscalPeriodMonths(periodStart: string, periodEnd: string): numb
 }
 
 function parseIsoDate(value: string): Date {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) throw new Error(`Invalid ISO date: ${value}`)
+  if (!ISO_DATE_RE.test(value)) throw new Error(`Invalid ISO date: ${value}`)
   const date = new Date(`${value}T00:00:00Z`)
   if (Number.isNaN(date.getTime())) throw new Error(`Invalid ISO date: ${value}`)
   return date

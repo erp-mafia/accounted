@@ -398,6 +398,23 @@ describe('commitSubmitVatDeclaration', () => {
     )
   })
 
+  // Skatteverket's gateway failing inside answers a 401 with
+  // {"error":"Internal server error"}; the transport hands it on as a 503
+  // (api-client isSkvInternalErrorBody). Met at the lock, after the draft was
+  // saved, it keeps the operation as the old SESSION_EXPIRED reading did.
+  it("Skatteverket's internal error at the lock, handed on as its service down, keeps the operation", async () => {
+    mockSkvRequest
+      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ kontrollResultat: { status: 'OK', resultat: [] } }) }) // utkast
+      .mockResolvedValueOnce(new Response('{\n  "error": "Internal server error"\n}', { status: 503 })) // las
+
+    const result = await commitSubmitVatDeclaration({}, 'user-1', 'company-1', VAT_PARAMS)
+
+    expect(result).toMatchObject({
+      ok: false, code: 'SKATTEVERKET_UNAVAILABLE', http_status: 503, recoverable: true,
+      details: { stage: 'lock', draft_saved: true, skv_status: 503 },
+    })
+  })
+
   it('a 500 from Skatteverket is still a refusal: one that comes back every time is not cured by waiting', async () => {
     mockSkvRequest.mockResolvedValueOnce({
       ok: false, status: 500,

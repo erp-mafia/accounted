@@ -1,6 +1,6 @@
 import { searchCompaniesByName, searchCompanyByOrgNumber } from './tic-client'
 import { toTicCallPurpose, type TicCallContext } from '@/lib/tic-budget/budget'
-import { isLensDocumentCeased } from './lens-status'
+import { isLensDocumentCeased, isLensDocumentInactive, lacksTaxRegistrations } from './lens-status'
 import { currentSniCodes } from './sni-codes'
 import { TICAPIError, type TICCompanyDocument } from './tic-types'
 import type {
@@ -111,6 +111,7 @@ export function mapDocumentToLookupResult(doc: TICCompanyDocument): CompanyLooku
   return {
     companyName,
     isCeased,
+    lacksTaxRegistrations: lacksTaxRegistrations(doc),
     address,
     registration,
     bankAccounts,
@@ -177,15 +178,16 @@ export async function searchCompaniesForLookup(
   query: string,
   ctx: TicCallContext = {}
 ): Promise<CompanySearchHit[]> {
-  const docs = await searchCompaniesByName(query, COMPANY_SEARCH_LIMIT, ctx)
+  const found = await searchCompaniesByName(query, COMPANY_SEARCH_LIMIT, ctx)
+  // Stable: inactive companies sink below active ones but keep their rank.
+  const docs = [...found.filter((d) => !isLensDocumentInactive(d)), ...found.filter(isLensDocumentInactive)]
   const hits: CompanySearchHit[] = []
   for (const doc of docs) {
     const orgNumber = lensRegistrationToOrgNumber(doc.registrationNumber)
     if (!orgNumber) continue
     hits.push({ orgNumber, result: mapDocumentToLookupResult(doc) })
   }
-  // Stable: ceased companies sink below active ones but keep their rank.
-  return [...hits.filter((h) => !h.result.isCeased), ...hits.filter((h) => h.result.isCeased)]
+  return hits
 }
 
 /**

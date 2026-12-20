@@ -39,6 +39,8 @@ function hostnameOf(value: string | undefined): string | null {
   try {
     return new URL(value).hostname.toLowerCase() || null
   } catch {
+    // Unparseable: isReservedSenderDomain then refuses every domain while
+    // NEXT_PUBLIC_APP_URL is unreadable (fails closed).
     return null
   }
 }
@@ -63,6 +65,9 @@ export function reservedSenderDomains(): string[] {
 
 /** True when `domain` is a reserved platform domain or a subdomain of one. */
 export function isReservedSenderDomain(domain: string): boolean {
+  // Fails closed: an app URL that cannot be read would drop the app host from
+  // the list, so every domain counts as reserved until it is fixed.
+  if (process.env.NEXT_PUBLIC_APP_URL && !hostnameOf(process.env.NEXT_PUBLIC_APP_URL)) return true
   const d = domain.toLowerCase()
   return reservedSenderDomains().some((r) => d === r || d.endsWith(`.${r}`))
 }

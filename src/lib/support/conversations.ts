@@ -146,6 +146,7 @@ export function conversationsAvailable(): boolean {
   try {
     return Boolean(posthog.conversations?.isAvailable?.())
   } catch {
+    // The SDK threw: Support is not there, and the dialog offers mail.
     return false
   }
 }
@@ -204,6 +205,8 @@ export function currentTicketId(): string | null {
   try {
     return loadedAnalytics()?.conversations?.getCurrentTicketId?.() ?? null
   } catch {
+    // No current ticket known: replyInThread then refuses rather than send
+    // to another ticket.
     return null
   }
 }
@@ -215,6 +218,8 @@ export async function listTickets(): Promise<TicketSummary[]> {
     const res = await posthog.conversations.getTickets({ limit: 20 })
     return (res?.results ?? []).map((t) => toSummary(t as RawTicket))
   } catch {
+    // A list the SDK could not give reads as none: showList keeps the list
+    // on screen, and no message is sent or lost by it.
     return []
   }
 }
@@ -236,6 +241,7 @@ export async function loadThread(ticketId: string): Promise<Thread | null> {
       unreadCount: res.unread_count,
     }
   } catch {
+    // The dialog shows that the thread did not load (showTicket).
     return null
   }
 }
@@ -254,11 +260,12 @@ export async function replyInThread(ticketId: string, text: string): Promise<{ t
   try {
     const posthog = await analyticsReady()
     if (!posthog) return null
-    if (currentTicketId() !== ticketId) await posthog.conversations.getMessages(ticketId).catch(() => null)
+    if (currentTicketId() !== ticketId) await posthog.conversations.getMessages(ticketId).catch(() => null) // checked on the next line
     if (currentTicketId() !== ticketId) return null
     const res = await posthog.conversations.sendMessage(text)
     return res ? { ticketId: res.ticket_id } : null
   } catch {
+    // Not sent: the dialog says so (reply_failed) and keeps the text.
     return null
   }
 }
@@ -270,6 +277,7 @@ export async function startThread(text: string): Promise<{ ticketId: string } | 
     const res = await posthog.conversations.sendMessage(text, undefined, true)
     return res ? { ticketId: res.ticket_id } : null
   } catch {
+    // Not sent: null, which the caller reports as a failed send.
     return null
   }
 }

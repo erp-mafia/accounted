@@ -19,7 +19,7 @@ vi.mock('../ui-map', () => ({
   buildUiGrounding: (...a: unknown[]) => buildUiGrounding(...a),
 }))
 
-import { answerAssistantQuestion } from '../ask-service'
+import { answerAssistantQuestion, companyProfileLine } from '../ask-service'
 import { EmptyModelAnswerError } from '../errors'
 import { replyLanguageRule } from '@/lib/agent/reply-language'
 
@@ -201,7 +201,7 @@ describe('answerAssistantQuestion', () => {
   // page" but was never told which page they were on or what pages exist.
   describe('UI grounding (the assistant names only UI that exists)', () => {
     const GROUNDING =
-      'Användaren är på sidan: Dokument → Inkommande (/e/general/invoice-inbox).\n\nAppens meny för det här bolaget ...'
+      'Användaren är på sidan: Dokument → Inkorg (/e/general/invoice-inbox).\n\nAppens meny för det här bolaget ...'
 
     it('grounds the answer in the page the user asked from and the real menu', async () => {
       buildUiGrounding.mockResolvedValue(GROUNDING)
@@ -267,5 +267,22 @@ describe('answerAssistantQuestion: answer language', () => {
       expect(system).toContain(rule)
       if (locale === 'en') expect(system).not.toContain('Du svarar alltid på svenska')
     }
+  })
+})
+
+describe('companyProfileLine', () => {
+  it('names every legal form by its statutory name, the raw value only when it is not a form', async () => {
+    const cases = [
+      ['enskild_firma', 'Företag: Firma (enskild firma).'],
+      ['aktiebolag', 'Företag: Firma (aktiebolag).'],
+      ['ideell_forening', 'Företag: Firma (ideell förening).'],
+      ['ekonomisk_forening', 'Företag: Firma (ekonomisk förening).'],
+      ['bostadsrattsforening', 'Företag: Firma (bostadsrättsförening).'],
+      ['handelsbolag', 'Företag: Firma (handelsbolag).'],
+    ] as const
+    for (const [entityType, line] of cases) {
+      expect(await companyProfileLine(supabaseWith({ name: 'Firma', entity_type: entityType }), 'c1'), entityType).toBe(line)
+    }
+    expect(await companyProfileLine(supabaseWith({ name: 'Firma' }), 'c1')).toBe('Företag: Firma.')
   })
 })

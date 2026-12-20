@@ -2515,6 +2515,50 @@ describe('previewYearEndClosing', () => {
     expect(preview.bolagsskattMissing).toBe(false)
   })
 
+  it('flags bolagsskattMissing when only an earlier year\'s tax is booked (8920)', async () => {
+    results = [
+      { data: { entity_type: 'aktiebolag' }, error: null },
+      { data: { period_end: '2024-12-31' }, error: null },
+    ]
+    vi.mocked(generateTrialBalance).mockResolvedValue({
+      rows: [
+        { account_number: '3001', account_name: 'Tjänsteintäkter', account_class: 3, closing_debit: 0, closing_credit: 500000 },
+        { account_number: '5010', account_name: 'Lokalhyra', account_class: 5, closing_debit: 100000, closing_credit: 0 },
+        { account_number: '8920', account_name: 'Skatt på grund av ändrad beskattning', account_class: 8, closing_debit: 5000, closing_credit: 0 },
+      ],
+      isBalanced: true,
+      totalDebit: 105000,
+      totalCredit: 500000,
+    } as never)
+
+    const supabase = makeClient()
+    const preview = await previewYearEndClosing(supabase as never, 'company-1', 'user-1', 'fp-1')
+
+    expect(preview.netResult).toBe(395000)
+    expect(preview.bolagsskattMissing).toBe(true)
+  })
+
+  it.each(['8900', '8911'])('does not flag bolagsskattMissing when the year\'s tax is booked on %s', async (account) => {
+    results = [
+      { data: { entity_type: 'aktiebolag' }, error: null },
+      { data: { period_end: '2024-12-31' }, error: null },
+    ]
+    vi.mocked(generateTrialBalance).mockResolvedValue({
+      rows: [
+        { account_number: '3001', account_name: 'Tjänsteintäkter', account_class: 3, closing_debit: 0, closing_credit: 500000 },
+        { account_number: account, account_name: 'Skatt', account_class: 8, closing_debit: 103000, closing_credit: 0 },
+      ],
+      isBalanced: true,
+      totalDebit: 103000,
+      totalCredit: 500000,
+    } as never)
+
+    const supabase = makeClient()
+    const preview = await previewYearEndClosing(supabase as never, 'company-1', 'user-1', 'fp-1')
+
+    expect(preview.bolagsskattMissing).toBe(false)
+  })
+
   it('does not flag bolagsskattMissing for a loss year or for EF', async () => {
     // Loss year, AB
     results = [

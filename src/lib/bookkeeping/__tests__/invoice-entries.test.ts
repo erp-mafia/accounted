@@ -925,6 +925,57 @@ describe('foreign currency without an exchange rate is refused, not relabelled',
 })
 
 /**
+ * An imported OSS sale keeps the rate Fortnox states on its row (19 % DE).
+ * No Swedish treatment stands for it: read as standard_25 it would book on
+ * 3001 and land in ruta 05, so every booking of its rows refuses it.
+ */
+describe('a row at a foreign VAT rate is refused, not booked as a Swedish sale', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  function ossInvoice(overrides: Partial<Invoice> = {}): Invoice {
+    return makeInvoice({
+      currency: 'EUR',
+      exchange_rate: 11.5,
+      subtotal: 100,
+      vat_amount: 19,
+      total: 119,
+      vat_treatment: 'standard_25',
+      items: [makeItem({ line_total: 100, vat_rate: 19, vat_amount: 19 })],
+      ...overrides,
+    })
+  }
+
+  it('the registration (Bokför, issue) refuses and posts nothing', async () => {
+    await expect(createInvoiceJournalEntry(null as never, 'company-1', 'user-1', ossInvoice()))
+      .rejects.toMatchObject({ code: 'INVOICE_BOOKING_FOREIGN_VAT_RATE', rate: 19 })
+    expect(mockedCreateEntry).not.toHaveBeenCalled()
+  })
+
+  it('the kontantmetod payment refuses and posts nothing', async () => {
+    await expect(
+      createInvoiceCashEntry(null as never, 'company-1', 'user-1', ossInvoice(), '2024-06-20', 'enskild_firma', undefined, '1930'),
+    ).rejects.toMatchObject({ code: 'INVOICE_BOOKING_FOREIGN_VAT_RATE' })
+    expect(mockedCreateEntry).not.toHaveBeenCalled()
+  })
+
+  it('a credit note of it refuses and posts nothing', async () => {
+    const creditNote = ossInvoice({
+      credited_invoice_id: 'inv-original',
+      subtotal: -100,
+      vat_amount: -19,
+      total: -119,
+      items: [makeItem({ line_total: -100, quantity: -1, vat_rate: 19, vat_amount: -19 })],
+    })
+
+    await expect(createCreditNoteJournalEntry(null as never, 'company-1', 'user-1', creditNote))
+      .rejects.toMatchObject({ code: 'INVOICE_BOOKING_FOREIGN_VAT_RATE' })
+    expect(mockedCreateEntry).not.toHaveBeenCalled()
+  })
+})
+
+/**
  * The no-items header fallback and the payment entry used to convert through
  * the lenient resolveSekAmount ladder (READ-ONLY CODE ONLY per currency-utils):
  * a rate-less foreign invoice booked via a caller without hydrated items posted

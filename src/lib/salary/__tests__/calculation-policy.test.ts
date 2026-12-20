@@ -255,4 +255,19 @@ describe('monthlyBaseSalary (partial_month)', () => {
     expect(monthlyBaseSalary(half)).toBe(15189.02)
     expect(monthlyBaseSalary({ ...half, employmentEnd: '2037-07-31' })).toBe(0)
   })
+
+  it('prorates by workdays on the exact share, not on the float ratio', () => {
+    // September 2026 has 22 workdays; employed from Monday the 28th covers 3.
+    // 18 752,25 × 3 / 22 is exactly 2 557,125 kr, but the float 3/22 lies
+    // below the true ratio, so pricing on it gave 2 557,12.
+    expect(
+      monthlyBaseSalary({
+        monthlySalary: 18752.25,
+        employmentDegree: 100,
+        employmentStart: '2026-09-28',
+        periodStart: '2026-09-01',
+        periodEnd: '2026-09-30',
+      }),
+    ).toBe(2557.13)
+  })
 })

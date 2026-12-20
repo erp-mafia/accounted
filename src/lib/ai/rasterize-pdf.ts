@@ -89,6 +89,6 @@ export async function rasterizePdf(
       error: err instanceof Error ? err.message : String(err),
     }
   } finally {
-    if (dir) await rm(dir, { recursive: true, force: true }).catch(() => undefined)
+    if (dir) await rm(dir, { recursive: true, force: true }).catch(() => undefined) // Temp-dir cleanup only: the answer is decided and the OS clears tmp.
   }
 }

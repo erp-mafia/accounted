@@ -247,7 +247,9 @@ export const mailExtension: Extension = {
           }
           if (saved.created) await consentToReading(service, verified.companyId, saved.id, verified.userId)
           return NextResponse.redirect(`${settingsUrl}?mail=connected`)
-        } catch {
+        } catch (error) {
+          // The page says the connection failed; the log says why.
+          log.warn('mail connect callback failed', { companyId: verified.companyId, error: error instanceof Error ? error.message : String(error) })
           return NextResponse.redirect(`${settingsUrl}?mail=failed`)
         }
       },

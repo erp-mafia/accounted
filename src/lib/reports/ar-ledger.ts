@@ -286,12 +286,12 @@ export async function generateARLedger(
     .map((entry) => ({
       ...entry,
       invoices: entry.invoices.sort((a, b) => a.due_date.localeCompare(b.due_date)),
-      current: Math.round(entry.current * 100) / 100,
-      days_1_30: Math.round(entry.days_1_30 * 100) / 100,
-      days_31_60: Math.round(entry.days_31_60 * 100) / 100,
-      days_61_90: Math.round(entry.days_61_90 * 100) / 100,
-      days_90_plus: Math.round(entry.days_90_plus * 100) / 100,
-      total_outstanding: Math.round(entry.total_outstanding * 100) / 100,
+      current: roundOre(entry.current),
+      days_1_30: roundOre(entry.days_1_30),
+      days_31_60: roundOre(entry.days_31_60),
+      days_61_90: roundOre(entry.days_61_90),
+      days_90_plus: roundOre(entry.days_90_plus),
+      total_outstanding: roundOre(entry.total_outstanding),
     }))
     // Drop customers whose credit notes fully offset their open invoices
     // (net 0): a settled customer is noise in the reskontra. A total of 0
@@ -320,9 +320,9 @@ export async function generateARLedger(
 
   return {
     entries,
-    total_outstanding: Math.round(total_outstanding * 100) / 100,
-    total_current: Math.round(total_current * 100) / 100,
-    total_overdue: Math.round(total_overdue * 100) / 100,
+    total_outstanding: roundOre(total_outstanding),
+    total_current: roundOre(total_current),
+    total_overdue: roundOre(total_overdue),
     unpaid_count,
     unconverted_fx_count: unconvertedFxCount,
     register_coverage: registerCoverage,

@@ -28,8 +28,8 @@
       "measuredKb": 741
     },
     "/import": {
-      "jsBrotliKb": 515,
-      "measuredKb": 498
+      "jsBrotliKb": 535,
+      "measuredKb": 516
     },
     "/reports/[slug]": {
       "jsBrotliKb": 525,

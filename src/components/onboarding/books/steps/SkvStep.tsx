@@ -129,7 +129,7 @@ export function SkvStep({ ctx }: { ctx: BooksCtx }) {
         const json = (await res.json()) as { data: { saldoSkatteverket: number } | null }
         if (json.data) setSaldo(json.data.saldoSkatteverket)
       })
-      .catch(() => {})
+      .catch(() => {}) // no saldo read: the step shows without the balance
     at(1500, () => dispatch({ type: 'SKV_PHASE', phase: 'done' }))
   }, [at, dispatch, loadFindings, stopWatch])
 
@@ -157,7 +157,7 @@ export function SkvStep({ ctx }: { ctx: BooksCtx }) {
           const json = (await res.json()) as { data: { saldoSkatteverket: number } | null }
           if (json.data) setSaldo(json.data.saldoSkatteverket)
         })
-        .catch(() => {})
+        .catch(() => {}) // no saldo read: the step shows without the balance
     }
   }, [phase, findings?.skv.connected, dispatch])
 

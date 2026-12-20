@@ -3,6 +3,7 @@ import { TOOL_SCOPE_MAP, hasScope } from '@/lib/auth/api-keys'
 import { resolveCompanyEntityType, UnknownEntityTypeError } from '@/lib/company/entity-type'
 import { offersPayroll } from '@/lib/company/offers-payroll'
 import { todayIsoStockholm } from '@/lib/dates/iso'
+import { dbError } from '@/lib/errors/db-error'
 
 interface Capability {
   tool: string
@@ -41,8 +42,8 @@ export const capabilitiesResource: McpResource = {
     // A failed read would show a blocker that is not there ("no fiscal
     // period") or hide one (the company lock), so the read fails instead, as
     // Accounted://period/active does.
-    if (periodError) throw new Error(`Failed to read active period: ${periodError.message}`)
-    if (settingsError) throw new Error(`Failed to read company settings: ${settingsError.message}`)
+    if (periodError) throw dbError(periodError, 'Failed to read active period')
+    if (settingsError) throw dbError(settingsError, 'Failed to read company settings')
 
     // Same resolution as the dashboard layout: company_settings first, the
     // canonical companies row when it is missing. A missing or unknown form

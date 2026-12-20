@@ -28,6 +28,7 @@ import { isZeroRatedInvoiceTreatment, resolveLineVatTreatment } from '@/lib/book
 import { toSingleLine } from '@/lib/utils'
 import type { EntityType } from '@/types'
 import { createLogger } from '@/lib/logger'
+import { roundOre } from '@/lib/money'
 
 const log = createLogger('bookkeeping.accruals.from-invoices')
 
@@ -296,7 +297,7 @@ export function customerInvoiceAccrualPlans(
           targetAccount: target.account,
           balanceAccount: item.accrual_balance_account ?? suggestBalanceAccount('revenue', target.account),
           totalSek:
-            Math.round(resolveSekAmount(item.line_total, null, invoice.currency, invoice.exchange_rate) * 100) / 100,
+            roundOre(resolveSekAmount(item.line_total, null, invoice.currency, invoice.exchange_rate)),
         },
       ]
     })

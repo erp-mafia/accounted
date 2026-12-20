@@ -63,6 +63,7 @@ function resolveHref(href: string, base: string): string | null {
     const url = new URL(href, base)
     return url.protocol === 'https:' || url.protocol === 'http:' ? url.toString() : null
   } catch {
+    // An href that does not resolve is no icon link.
     return null
   }
 }
@@ -73,6 +74,7 @@ function isSvg(type: string | undefined, url: string): boolean {
   try {
     return /\.svgz?$/i.test(new URL(url).pathname)
   } catch {
+    // No path to read: not known to be SVG.
     return false
   }
 }

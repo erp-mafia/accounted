@@ -81,6 +81,7 @@ export function jwtExpiresInSeconds(token: string, nowMs: number = Date.now()): 
     const seconds = Math.floor(exp - nowMs / 1000);
     return seconds > 0 ? seconds : FALLBACK_SECONDS;
   } catch {
+    // Opaque or unparsable: the short fallback, so the refresh engages early.
     return FALLBACK_SECONDS;
   }
 }

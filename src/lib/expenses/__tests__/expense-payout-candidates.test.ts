@@ -1,12 +1,13 @@
 import { describe, it, expect } from 'vitest'
 import {
+  expensePayoutDebits,
   groupExpenseClaimsByPerson,
   matchTransactionsToExpensePayouts,
   outstandingByClaimant,
 } from '../expense-payout-candidates'
 
-const anna = { key: 'emp-1', employee_id: 'emp-1', claimant_name: 'Anna Berg', liability_account: '2820', claim_count: 2, claim_ids: ['c2', 'c3'], total_sek: 1596, oldest_expense_date: '2026-09-02' }
-const owner = { key: 'owner:Jakob', employee_id: null, claimant_name: 'Jakob', liability_account: '2893', claim_count: 1, claim_ids: ['c1'], total_sek: 1240, oldest_expense_date: '2026-09-03' }
+const anna = { key: 'emp-1', employee_id: 'emp-1', claimant_name: 'Anna Berg', debits: [{ account_number: '2820', amount_sek: 1596 }], claim_count: 2, claim_ids: ['c2', 'c3'], total_sek: 1596, oldest_expense_date: '2026-09-02' }
+const owner = { key: 'owner:Jakob', employee_id: null, claimant_name: 'Jakob', debits: [{ account_number: '2893', amount_sek: 1240 }], claim_count: 1, claim_ids: ['c1'], total_sek: 1240, oldest_expense_date: '2026-09-03' }
 
 describe('groupExpenseClaimsByPerson', () => {
   it('sums per person in öre-safe arithmetic and keeps claim ids in date order', () => {
@@ -34,6 +35,35 @@ describe('groupExpenseClaimsByPerson', () => {
       { id: 'b', employee_id: 'emp-1', claimant_name: 'Anna Berg', liability_account: '2820', amount_sek: 200, expense_date: '2026-09-02' },
     ])
     expect(out.map((p) => p.key)).toEqual(['emp-1'])
+  })
+})
+
+describe('expensePayoutDebits', () => {
+  it('debits each debt account with what is owed there, and 2013 for an egen insättning', () => {
+    expect(
+      expensePayoutDebits([
+        { liability_account: '2845', amount_sek: '399.00' },
+        { liability_account: '2820', amount_sek: 0.1 },
+        { liability_account: '2820', amount_sek: 0.2 },
+      ]),
+    ).toEqual([
+      { account_number: '2820', amount_sek: 0.3 },
+      { account_number: '2845', amount_sek: 399 },
+    ])
+    expect(expensePayoutDebits([{ liability_account: '2018', amount_sek: 500 }])).toEqual([{ account_number: '2013', amount_sek: 500 }])
+  })
+
+  it('one person owed on two accounts is one transfer (#3547)', () => {
+    const [person, ...others] = groupExpenseClaimsByPerson([
+      { id: 'a', employee_id: 'emp-1', claimant_name: 'Anna Berg', liability_account: '2820', amount_sek: 100, expense_date: '2026-09-01' },
+      { id: 'b', employee_id: 'emp-1', claimant_name: 'Anna Berg', liability_account: '2845', amount_sek: 399, expense_date: '2026-09-02' },
+    ])
+    expect(others).toEqual([])
+    expect(person).toMatchObject({
+      total_sek: 499,
+      claim_ids: ['a', 'b'],
+      debits: [{ account_number: '2820', amount_sek: 100 }, { account_number: '2845', amount_sek: 399 }],
+    })
   })
 })
 

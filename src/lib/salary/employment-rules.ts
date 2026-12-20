@@ -1,4 +1,5 @@
 import type { EntityType } from '@/types'
+import { isEntityType, usesPersonnummerAsOrgNumber } from '@/lib/company/entity-type'
 
 /**
  * Employment policy: which employment types an entity type may put on payroll.
@@ -33,7 +34,9 @@ export function isEmploymentTypeAllowedForEntity(
   entityType: EntityType | null | undefined,
   employmentType: string | null | undefined,
 ): boolean {
-  if (entityType !== 'enskild_firma') return true
+  // Only where the business is its owner's own person (an enskild firma,
+  // run under the owner's personnummer) is the owner not an employee.
+  if (!isEntityType(entityType) || !usesPersonnummerAsOrgNumber(entityType)) return true
   if (!employmentType) return true
   return !(EF_FORBIDDEN_EMPLOYMENT_TYPES as readonly string[]).includes(employmentType)
 }

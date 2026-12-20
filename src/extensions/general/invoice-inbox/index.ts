@@ -718,7 +718,10 @@ export const invoiceInboxExtension: Extension = {
         // A multi-page paper invoice photographed a page at a time is one
         // item per page: each open row names the others read as the same
         // supplier invoice, so it is registered once (lib/inkorg/same-invoice.ts).
-        const sameInvoice = sameInvoiceItems(items as unknown as SameInvoiceItem[])
+        // An invoice booked through its receipt counts as handled for its copies.
+        const sameInvoice = sameInvoiceItems(items as unknown as SameInvoiceItem[], {
+          bookedPurchase: (id) => pairings.get(id)?.role === 'booked_companion',
+        })
 
         const withLogos = items.map((i) => ({
           ...i,
@@ -1025,6 +1028,7 @@ export const invoiceInboxExtension: Extension = {
         try {
           body = await request.json()
         } catch {
+          // Not JSON: a 400 before anything is read or written.
           return NextResponse.json({ error: 'Invalid JSON' }, { status: 400 })
         }
         if (!body.transaction_id || typeof body.transaction_id !== 'string') {
@@ -1268,7 +1272,10 @@ export const invoiceInboxExtension: Extension = {
       handler: async (_request: Request, ctx: ExtensionContext) => {
         const domain = process.env.RESEND_INBOUND_DOMAIN
         if (!domain) {
-          return NextResponse.json({ error: 'RESEND_INBOUND_DOMAIN not configured' }, { status: 503 })
+          // An install without inbound email is a setting, not an outage: a
+          // 503 here counted every page view as a server error. No address
+          // exists and none can be created, so callers offer neither.
+          return NextResponse.json({ data: { address: null, configured: false } })
         }
 
         try {
@@ -1278,7 +1285,10 @@ export const invoiceInboxExtension: Extension = {
           }
           // Read alongside, never a reason to fail the address: null when unread.
           const [previous, company] = await Promise.all([
-            listPreviousInboxes(ctx.supabase, ctx.companyId).catch(() => null),
+            listPreviousInboxes(ctx.supabase, ctx.companyId).catch((error: unknown) => {
+              ctx.log.warn('previous inbox addresses not read', { error: error instanceof Error ? error.message : String(error) })
+              return null
+            }),
             ctx.supabase.from('companies').select('name').eq('id', ctx.companyId).maybeSingle(),
           ])
           const companyName = (company.data as { name?: string } | null)?.name
@@ -1325,6 +1335,7 @@ export const invoiceInboxExtension: Extension = {
           try {
             body = JSON.parse(raw)
           } catch {
+            // Not JSON: a 400 before the address is touched.
             return NextResponse.json({ error: 'Ogiltig begäran.' }, { status: 400 })
           }
         }

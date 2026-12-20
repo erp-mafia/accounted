@@ -14,6 +14,7 @@ import type {
   AccountMatchType,
   SIEAccountMappingRecord,
 } from './types'
+import { ACCOUNT_NUMBER_RE } from '@/lib/invariants/account-number'
 
 /**
  * Minimal account shape needed for mapping.
@@ -44,7 +45,7 @@ export function isGroupHeaderRedirect(sourceAccount: string, targetAccount: stri
  * forcing the user to map them.
  */
 export function isSystemAccount(accountNumber: string): boolean {
-  if (!/^\d{4}$/.test(accountNumber)) return false
+  if (!ACCOUNT_NUMBER_RE.test(accountNumber)) return false
   const num = parseInt(accountNumber, 10)
   return num < 1000
 }
@@ -59,7 +60,7 @@ export function isSystemAccount(accountNumber: string): boolean {
  * it (class 9, 5-digit numbers) the user must pick a target.
  */
 export function isValidBASRange(accountNumber: string): boolean {
-  if (!/^\d{4}$/.test(accountNumber)) return false
+  if (!ACCOUNT_NUMBER_RE.test(accountNumber)) return false
   const num = parseInt(accountNumber, 10)
   return num >= 1000 && num <= 8999
 }

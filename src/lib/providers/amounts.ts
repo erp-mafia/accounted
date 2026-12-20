@@ -1,5 +1,5 @@
 import { netVat } from '@/lib/bookkeeping/gross-split';
-import { roundOre } from '@/lib/money';
+import { multiplyOre, roundOre } from '@/lib/money';
 
 /**
  * Numeric field readers for provider payloads.
@@ -104,7 +104,7 @@ export function multiplyIfBothPresent(
   b: number | undefined,
 ): number | undefined {
   if (a === undefined || b === undefined) return undefined;
-  return roundOre(a * b);
+  return multiplyOre(a, b);
 }
 
 /**

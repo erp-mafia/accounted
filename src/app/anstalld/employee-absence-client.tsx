@@ -12,6 +12,7 @@ import { StandaloneMessage, StandalonePage, StandaloneSmall, STANDALONE_LINK_CLA
 import { SourceCodeFooter } from '@/components/branding/SourceCodeFooter'
 import { useAbsenceTypeLabel } from '@/components/salary/absence-type-label'
 import type { NamedPayInputReportRow, ReportablePayType } from '@/lib/salary/pay-input-reports'
+import type { OwnPayslip } from '@/lib/salary/payslips/own-payslips'
 import { signOutAndNavigate } from '@/lib/auth/session-client'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { INBOX_UPLOAD_ACCEPT } from '@/lib/documents/upload-types'
@@ -23,7 +24,8 @@ import { AwayScreen } from './away-screen'
 import { addDays, dayInWords, daysBetween, isoWeekNumber, isWorkday, mondayOf } from './days'
 import { EmployeePayInputSection, type PayInputReportsState } from './employee-pay-input-section'
 import { LeaveScreen } from './leave-screen'
-import { BackRow, BottomBar, PHONE_BAR_ROOM, PHONE_BUTTON, PHONE_LEAD, PHONE_PRESS, PHONE_TEXT, PhoneNotice, PhoneScreen, PhoneTitle, QuietRow } from './phone'
+import { PayslipsScreen } from './payslips-screen'
+import { BackRow, BottomBar, PHONE_BAR_ROOM, PHONE_BUTTON, PHONE_LEAD, PHONE_LIST_ROW, PHONE_TEXT, PhoneNotice, PhoneScreen, PhoneTitle, QuietRow } from './phone'
 import { ReceiptScreen } from './receipt-screen'
 import { claimMoneyWords, loadExpenseReports, paidByCompanyCard, readingNow, sendReceipt, shownAmount, withdrawReceipt, type ExpenseReport, type ReceiptRefusal } from './receipts'
 import { WeekScreen } from './week-screen'
@@ -52,6 +54,8 @@ type Screen =
   /** The week's worked time; `monday` opens another week than this one. */
   | { name: 'week'; monday?: string }
   | { name: 'pay' }
+  /** The payslips the employer has sent. */
+  | { name: 'payslips' }
 
 /** One line of "what you have sent in", whatever kind of report it is. */
 interface SentRow {
@@ -103,6 +107,7 @@ const SENT_SHOWN = 8
  * the start page. Sick or vab is said with one press for today, and the page
  * asks the next day whether the person is back; planned leave is two presses
  * in a month; the week's worked time opens filled in as it was last reported.
+ * The payslips the employer has sent are there to save, once there is one.
  * A member of an association who is not employed there sees the receipts and
  * nothing of the rest.
  * Reads and writes only through /api/account/employments, which answers for
@@ -133,6 +138,8 @@ export function EmployeeAbsenceClient() {
   const [busy, setBusy] = useState(false)
   const [worked, setWorked] = useState<WorkedReport[]>([])
   const [payInputs, setPayInputs] = useState<PayInputReportsState | null>(null)
+  /** Null when they could not be read: the screen then says so. */
+  const [payslips, setPayslips] = useState<OwnPayslip[] | null>([])
   const [receipts, setReceipts] = useState<ExpenseReport[]>([])
   const [showAll, setShowAll] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
@@ -182,7 +189,7 @@ export function EmployeeAbsenceClient() {
   const loadSent = useCallback(async (employment: Pick<Employment, 'id' | 'expenses' | 'kind'>) => {
     const seq = ++loadSeq.current
     const epoch = receiptsEpoch.current
-    // Absence, worked time and pay additions are an employee's: nothing to ask for a member.
+    // Absence, worked time, pay additions and payslips are an employee's: nothing to ask for a member.
     const employed = employment.kind !== 'member'
     const read = async <T,>(path: string): Promise<T | null> => {
       if (!employed) return null
@@ -194,10 +201,11 @@ export function EmployeeAbsenceClient() {
         return null
       }
     }
-    const [absenceBody, workedBody, payBody, receiptRows] = await Promise.all([
+    const [absenceBody, workedBody, payBody, payslipBody, receiptRows] = await Promise.all([
       read<{ data: AbsenceReport[] }>('absence-requests'),
       read<{ data: WorkedReport[] }>('worked-hours'),
       read<{ data: NamedPayInputReportRow[]; pay_types: ReportablePayType[] }>('pay-input-reports'),
+      read<{ data: OwnPayslip[] }>('payslips'),
       // No answer: the receipts already on the page stay as they are.
       employment.expenses ? loadExpenseReports(employment.id).catch(() => null) : Promise.resolve(null), // kept as they are
     ])
@@ -206,6 +214,7 @@ export function EmployeeAbsenceClient() {
     setAbsenceFailed(employed && absenceBody === null)
     setWorked(workedBody?.data ?? [])
     setPayInputs(payBody ? { reports: payBody.data, payTypes: payBody.pay_types, failed: false } : { reports: [], payTypes: [], failed: true })
+    setPayslips(payslipBody?.data ?? null)
     // The receipts as they were read, unless the page changed one meanwhile: the next read has those.
     if (receiptRows && epoch === receiptsEpoch.current) setReceipts(receiptRows)
   }, [])
@@ -226,6 +235,7 @@ export function EmployeeAbsenceClient() {
     setAbsence([])
     setWorked([])
     setPayInputs(null)
+    setPayslips([])
     setReceipts([])
     shownEmployment.current = selected?.id ?? null
     reload()
@@ -677,6 +687,11 @@ export function EmployeeAbsenceClient() {
                   {t('action_pay')}
                 </Button>
               )}
+              {(payslips === null || payslips.length > 0) && (
+                <Button size="lg" variant="outline" className={PHONE_BUTTON} onClick={() => go({ name: 'payslips' })}>
+                  {t('action_payslips')}
+                </Button>
+              )}
             </div>
           )}
           {!employed && !offersReceipts && <PhoneNotice>{t('expenses_closed', { company })}</PhoneNotice>}
@@ -691,7 +706,7 @@ export function EmployeeAbsenceClient() {
                   <button
                     type="button"
                     onClick={row.open}
-                    className={cn('flex min-h-16 w-full items-center gap-3 py-2.5 text-left', PHONE_PRESS)}
+                    className={PHONE_LIST_ROW}
                   >
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-base text-strong" data-ph-mask="">
@@ -852,6 +867,13 @@ export function EmployeeAbsenceClient() {
           <BackRow label={t('back_start')} onClick={() => home()} />
           <PhoneTitle title={t('action_pay')} />
           <EmployeePayInputSection key={selected.id} employmentId={selected.id} state={payInputs} reload={async () => reload()} />
+        </PhoneScreen>
+      )}
+
+      {screen.name === 'payslips' && (
+        <PhoneScreen key="payslips" focus={moved}>
+          <BackRow label={t('back_start')} onClick={() => home()} />
+          <PayslipsScreen employmentId={selected.id} company={company} payslips={payslips} onRetry={reload} />
         </PhoneScreen>
       )}
     </StandalonePage>

@@ -308,6 +308,7 @@ export function isGoogleConsentUrl(url: string): boolean {
   try {
     return new URL(url).origin === GOOGLE_CONSENT_ORIGIN
   } catch {
+    // not a URL: not Google's consent screen, so it is refused
     return false
   }
 }

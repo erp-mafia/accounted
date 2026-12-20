@@ -119,6 +119,23 @@ describe('requestArsredovisningSignatures', () => {
     expect(signing.createSigningRequest).toHaveBeenCalled()
   })
 
+  it('refuses a signer before an expired request is cancelled or the copy archived', async () => {
+    const { ctx: c, mock } = ctx()
+    mock.enqueueMany([{ data: VERSION }, { data: PERIOD }, { data: [SLOT_A, SLOT_B] }, { data: [{ id: 'request-0', expires_at: '2020-01-01T00:00:00.000Z' }] }])
+    const update = vi.fn(() => ({ eq: () => ({ in: () => ({ eq: async () => ({ error: null }) }) }) }))
+    const { createServiceClient } = await import('@/lib/supabase/server')
+    vi.mocked(createServiceClient).mockReturnValue({ from: () => ({ update }) } as never)
+    const refused = { ok: false, code: 'SIGNING_SIGNERS_INVALID', details: { reason: 'not_a_member' } }
+    signing.checkSigners.mockResolvedValue(refused)
+    signing.createSigningRequest.mockResolvedValue(refused)
+    const outcome = await requestArsredovisningSignatures(c, { ...input, signers: [{ signatureId: 'slot-a', userId: 'user-9' }] }, { dryRun: false })
+    expect(outcome).toEqual(refused)
+    expect(update).not.toHaveBeenCalled()
+    expect(pdf).not.toHaveBeenCalled()
+    expect(upload).not.toHaveBeenCalled()
+    expect(signing.createSigningRequest).not.toHaveBeenCalled()
+  })
+
   it('refuses a signer for a slot that is not pending on the version', async () => {
     const { ctx: c, mock } = ctx()
     mock.enqueueMany([{ data: VERSION }, { data: PERIOD }, { data: [SLOT_A] }, { data: [] }])

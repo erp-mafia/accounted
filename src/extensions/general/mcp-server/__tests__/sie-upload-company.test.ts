@@ -64,6 +64,8 @@ interface World {
   displayNames?: Record<string, string>
   /** Make every read of these tables fail. */
   failing?: string[]
+  /** Make only the list reads (.in()) of these tables fail. */
+  failingLists?: string[]
 }
 
 const has = (calls: ChainCall[], method: string) => calls.some((c) => c.method === method)
@@ -73,7 +75,9 @@ const argOf = (calls: ChainCall[], method: string, column: string) =>
 /** Answers by what each chain asked: one company by id, a list by .in(), the user's memberships. */
 function routedSupabase(world: World) {
   const failing = (table: string, answer: TableMockResolver): TableMockResolver => (calls) =>
-    world.failing?.includes(table) ? { data: null, error: { message: 'boom' } } : answer(calls)
+    world.failing?.includes(table) || (world.failingLists?.includes(table) && has(calls, 'in'))
+      ? { data: null, error: { message: 'boom' } }
+      : answer(calls)
   // No import history and nothing else stored: a single-row read finds
   // nothing, a list is empty.
   const nothing: TableMockResolver = (calls) => (has(calls, 'single') || has(calls, 'maybeSingle') ? { data: null } : { data: [] })
@@ -250,6 +254,19 @@ describe('gnubok_sie_preflight reports where the file would land', () => {
     )) as Row
     expect(failing.org_number_match).toMatchObject({ match: false })
     expect(failing.instructions).toContain('STOP')
+  })
+
+  it('names no company when the settings org numbers cannot be read, never one by its companies row alone', async () => {
+    const result = (await preflightTool.execute(
+      { filename: 'export.se', file_content: SIBLING_FILE },
+      CURRENT,
+      'user-1',
+      routedSupabase({ ...WORLD, failingLists: ['company_settings'] }) as never,
+    )) as Row
+    expect(result.org_number_match).toMatchObject({ match: false })
+    expect(result.org_number_match).not.toHaveProperty('file_org_number_companies')
+    expect(result.instructions).toContain('STOP')
+    expect(result.instructions).not.toContain(SIBLING)
   })
 
   it('does not find an upload_id from another company, and says the upload belongs to its company', async () => {

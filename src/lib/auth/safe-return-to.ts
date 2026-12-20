@@ -41,6 +41,7 @@ export function safeReturnTo(value: string | null | undefined, fallback: string)
     }
     return path
   } catch {
+    // Not a parseable path: the safe fallback, never the input.
     return fallback
   }
 }

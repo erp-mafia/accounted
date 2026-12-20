@@ -342,14 +342,15 @@ export async function removeDocument(
   options: { dryRun?: boolean } = {},
 ): Promise<OperationOutcome<{ id: string; file_name: string; deleted: true }>> {
   if (options.dryRun) {
-    // A failed read answers 404, as deleteDocument() does on the commit path.
+    // A failed read answers the error, as deleteDocument() does on the commit path.
     const { data, error } = await ctx.supabase
       .from('document_attachments')
       .select('id, file_name, journal_entry_id, journal_entry_line_id')
       .eq('id', documentId)
       .eq('company_id', ctx.companyId)
       .maybeSingle()
-    if (error || !data) return NOT_FOUND
+    if (error && error.code !== '22P02') return failed(error)
+    if (!data) return NOT_FOUND
     const row = data as { id: string; file_name: string; journal_entry_id: string | null; journal_entry_line_id: string | null }
     if (!canDeleteDocument(row)) {
       return { ok: false, code: 'DOC_DELETE_LINKED', details: { journal_entry_id: row.journal_entry_id, journal_entry_line_id: row.journal_entry_line_id } }

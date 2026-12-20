@@ -146,6 +146,44 @@ export async function downloadDocumentObject(
 }
 
 /**
+ * Whether storage answered that nothing is at this key: HTTP 404, the 400
+ * with statusCode "404" Supabase Storage answers for a missing object, or a
+ * 400 InvalidKey (no object can be stored under a key storage rejects).
+ * Anything else (a 5xx, 429, 401, 403, no answer at all) says nothing about
+ * the object. A missing bucket answers "not found" too, but that is
+ * configuration, never a lost document.
+ */
+export function isObjectNotFound(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false
+  const e = error as { message?: unknown; status?: unknown; statusCode?: unknown; code?: unknown; error?: unknown }
+  if (typeof e.status === 'number' && e.status >= 500) return false
+  const text = [e.message, e.code, e.error].filter((part): part is string => typeof part === 'string').join(' ')
+  if (/bucket/i.test(text)) return false
+  return e.status === 404 || e.statusCode === '404' || e.statusCode === 'InvalidKey' || /not[\s_-]?found|NoSuchKey|invalid ?key/i.test(text)
+}
+
+/**
+ * What a failed download answered, for a log line or a stored reason: the
+ * error's name, its HTTP status and storage's own code, then its message. The
+ * message alone can say nothing: a gateway timeout comes back as a
+ * StorageApiError whose message is the response's status text, which
+ * Cloudflare sends as "<none>" for its 52x answers. A StorageUnknownError
+ * keeps the status on its originalError. Never the key: it holds a file name.
+ */
+export function storageErrorDetail(error: unknown): string {
+  if (!error || typeof error !== 'object') return 'no data'
+  const e = error as { name?: unknown; message?: unknown; status?: unknown; statusCode?: unknown; originalError?: unknown }
+  const original = e.originalError && typeof e.originalError === 'object' ? (e.originalError as { status?: unknown }) : null
+  const status = typeof e.status === 'number' ? e.status : typeof original?.status === 'number' ? original.status : null
+  const head: string[] = []
+  if (typeof e.name === 'string' && e.name !== '' && e.name !== 'Error') head.push(e.name)
+  if (status !== null) head.push(String(status))
+  if (typeof e.statusCode === 'string' && e.statusCode !== '' && e.statusCode !== String(status)) head.push(`(${e.statusCode})`)
+  const message = typeof e.message === 'string' && e.message.trim() !== '' ? e.message.trim() : 'no message'
+  return head.length > 0 ? `${head.join(' ')}: ${message}` : message
+}
+
+/**
  * True when a row that names its file by bucket and key names one in the
  * company's own folder of the documents bucket: the only place such rows (the
  * reconciliation attachments) keep their files. The database holds a row

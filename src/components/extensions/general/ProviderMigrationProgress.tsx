@@ -81,7 +81,7 @@ export default function ProviderMigrationProgress({ jobId, onResult, onReconnect
         if (Date.now() - lastNudge > 30_000) {
           lastNudge = Date.now()
           void fetch(`${ROOT}/run`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ jobId }), signal: controller.signal }).catch(() => {})
+            body: JSON.stringify({ jobId }), signal: controller.signal }).catch(() => {}) // a nudge only: the cron runs the job, and the poll above reports it
         }
       } catch (failure) {
         if (controller.signal.aborted) return

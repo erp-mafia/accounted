@@ -5,9 +5,11 @@ import {
   downloadDocumentObject,
   isCompanyFolderDocumentKey,
   isDocumentKeyOfCompany,
+  isObjectNotFound,
   isPlainStorageKey,
   legacySourceOfDocumentKey,
   signDocumentObject,
+  storageErrorDetail,
 } from '../storage-key'
 
 const COMPANY = '11111111-1111-4111-8111-111111111111'
@@ -204,5 +206,45 @@ describe('signDocumentObject', () => {
     expect(data).toBeNull()
     expect(error).toMatchObject({ status: 403 })
     expect(createSignedUrl).not.toHaveBeenCalled()
+  })
+})
+
+// The shapes @supabase/storage-js gives a failed download.
+const storageApiError = (message: string, status: number, statusCode: string) => Object.assign(new Error(message), { name: 'StorageApiError', status, statusCode })
+
+describe('storageErrorDetail', () => {
+  it('names the status of a gateway timeout whose message is only "<none>" (Cloudflare 522, 2026-12-18)', () => {
+    expect(storageErrorDetail(storageApiError('<none>', 522, '522'))).toBe('StorageApiError 522: <none>')
+  })
+
+  it("names storage's own code when it differs from the HTTP status", () => {
+    expect(storageErrorDetail(storageApiError('Object not found', 400, '404'))).toBe('StorageApiError 400 (404): Object not found')
+  })
+
+  it('reads the status a StorageUnknownError keeps on its original error, and says when there is no message', () => {
+    const unknown = Object.assign(new Error(''), { name: 'StorageUnknownError', originalError: { status: 502 } })
+    expect(storageErrorDetail(unknown)).toBe('StorageUnknownError 502: no message')
+  })
+
+  it('keeps a plain message as it is, and says when there is no error at all', () => {
+    expect(storageErrorDetail({ message: 'download returned no data' })).toBe('download returned no data')
+    expect(storageErrorDetail({ message: 'storage key is not inside the document company', status: 403 })).toBe('403: storage key is not inside the document company')
+    expect(storageErrorDetail(null)).toBe('no data')
+  })
+})
+
+describe('isObjectNotFound', () => {
+  it('reads the 400 with statusCode "404" storage answers for a missing object, a 404 and InvalidKey as not found', () => {
+    expect(isObjectNotFound(storageApiError('Object not found', 400, '404'))).toBe(true)
+    expect(isObjectNotFound({ message: 'Not Found', status: 404 })).toBe(true)
+    expect(isObjectNotFound(storageApiError('Invalid key', 400, 'InvalidKey'))).toBe(true)
+  })
+
+  it('reads a gateway timeout, throttling, a refusal, a missing bucket or no answer as saying nothing about the object', () => {
+    expect(isObjectNotFound(storageApiError('<none>', 522, '522'))).toBe(false)
+    expect(isObjectNotFound(storageApiError('Too many requests', 429, '429'))).toBe(false)
+    expect(isObjectNotFound({ message: 'storage key is not inside the document company', status: 403 })).toBe(false)
+    expect(isObjectNotFound(storageApiError('Bucket not found', 400, '404'))).toBe(false)
+    expect(isObjectNotFound(null)).toBe(false)
   })
 })

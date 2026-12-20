@@ -9,13 +9,14 @@ import {
   listMissingUnderlagPage,
   type MissingUnderlagFilters,
 } from '@/lib/bookkeeping/missing-underlag'
+import { ISO_DATE_RE } from '@/lib/invariants/iso-date'
 
 // A real calendar date in YYYY-MM-DD form. Rejects shaped-but-invalid values
-// (e.g. 9999-99-99 or 2026-02-30) that a bare /^\d{4}-\d{2}-\d{2}$/ regex would
+// (e.g. 9999-99-99 or 2026-02-30) that the bare ISO_DATE_RE shape check would
 // let through and that would otherwise reach the query layer.
 const isoDate = z.string().refine(
   (v) => {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return false
+    if (!ISO_DATE_RE.test(v)) return false
     const [y, m, d] = v.split('-').map(Number)
     const date = new Date(Date.UTC(y, m - 1, d))
     return (

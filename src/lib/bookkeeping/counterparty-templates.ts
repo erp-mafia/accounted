@@ -1364,13 +1364,13 @@ function buildMultiLineMappingResult(
   }
 
   // 2. Compute non-VAT subtotal
-  const nonVatAmount = Math.round((absAmount - totalVat) * 100) / 100
+  const nonVatAmount = roundOre(absAmount - totalVat)
 
   // 3. Compute business/tax lines from ratios against nonVatAmount
   let nonVatAllocated = 0
   for (const entry of plan.entries) {
     if ((entry.type === 'business' || entry.type === 'tax') && entry.ratio !== undefined) {
-      const amount = Math.round(nonVatAmount * entry.ratio * plan.ratioScale * 100) / 100
+      const amount = roundOre(nonVatAmount * entry.ratio * plan.ratioScale)
       // On a two-sided pattern a line against the net side offsets the
       // others: the lines net to the payment (twoSidedNet).
       nonVatAllocated += plan.netSide && entry.side !== plan.netSide ? -amount : amount
@@ -1406,8 +1406,8 @@ function buildMultiLineMappingResult(
   }
 
   // 4. Check for rounding difference → 3740
-  const totalAllocated = Math.round((totalVat + nonVatAllocated) * 100) / 100
-  const roundingDiff = Math.round((absAmount - totalAllocated) * 100) / 100
+  const totalAllocated = roundOre(totalVat + nonVatAllocated)
+  const roundingDiff = roundOre(absAmount - totalAllocated)
   if (roundingDiff !== 0) {
     // A positive diff means the ratios under-allocated: 3740 fills the gap on
     // the business side. A negative diff means they over-allocated (three

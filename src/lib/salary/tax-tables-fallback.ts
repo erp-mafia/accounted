@@ -1,14 +1,15 @@
 /**
  * AUTO-GENERATED: do not edit by hand.
  *
- * Source: scripts/data/tax-tables/{2026,2027}/allmanna-tabeller-manad.txt (Skatteverket SKV 434)
+ * Source: scripts/data/tax-tables/{year}/allmanna-tabeller-manad.txt (Skatteverket SKV 434)
  * Generator: scripts/import-tax-tables.ts
  *
  * Emergency fallback for lib/salary/tax-tables.ts when the Skatteverket
  * open-data API is unreachable. Do not use as the primary source: the API
  * is authoritative.
  *
- * Rows: 15950 across years 2026, 2027 and tables 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42
+ * 2026: 7966 rows across tables 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42
+ * 2027: 7984 rows across tables 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42
  */
 
 /**

@@ -515,6 +515,53 @@ describe('cut-off snapshot and posting inspection', () => {
     })
   })
 
+  // A legacy cut-off is judged against what it booked. A 12 % invoice of
+  // 30,80 kr with 6,30 kr paid on period end still holds 3,30 × 24,50 ÷ 30,80
+  // = 2,625 kr of moms exactly: the legacy cut-off was built on the float
+  // quotient and booked 2,62, where multiplyDivideOre gives 2,63.
+  it('per-invoice mode prorates the same exact half öre on its decimals (2,63), not the legacy float (2,62)', async () => {
+    const tables = cashTables({
+      supplier_invoices: [],
+      invoice_payments: [{ id: 'ip-1', invoice_id: 'inv-1', amount: 6.3, payment_date: '2026-12-01' }],
+    })
+    tables.invoices![0] = {
+      ...tables.invoices![0],
+      subtotal: 27.5, vat_amount: 3.3, total: 30.8, vat_treatment: 'reduced_12',
+      paid_amount: 6.3, remaining_amount: 24.5,
+      items: [customerItem({ unit_price: 27.5, line_total: 27.5, vat_rate: 12, vat_amount: 3.3 })],
+    }
+    const perInvoice = await collectPerInvoice(tables, { mode: 'per_invoice' })
+    expect(perInvoice.receivables).toEqual([expect.objectContaining({ id: 'inv-1', outstanding: 24.5, vat: 2.63 })])
+  })
+
+  it('accepts a posted legacy cut-off of a part-paid invoice on an exact half öre', async () => {
+    const tables = cashTables({
+      supplier_invoices: [],
+      invoice_payments: [{ id: 'ip-1', invoice_id: 'inv-1', amount: 6.3, payment_date: '2026-12-01' }],
+    })
+    tables.invoices![0] = {
+      ...tables.invoices![0],
+      subtotal: 27.5, vat_amount: 3.3, total: 30.8, vat_treatment: 'reduced_12',
+      paid_amount: 6.3, remaining_amount: 24.5,
+      items: [customerItem({ unit_price: 27.5, line_total: 27.5, vat_rate: 12, vat_amount: 3.3 })],
+    }
+    const legacy = await collectPerInvoice(tables, { mode: 'legacy' })
+    expect(legacy.receivables).toEqual([expect.objectContaining({ id: 'inv-1', outstanding: 24.5, vat: 2.62 })])
+
+    const posted = buildCutoffLines(
+      [receivable({ outstanding: 24.5, vat: 2.62, vatTreatment: 'reduced_12' })], [], 'aktiebolag',
+    )
+    const status = await inspectKontantmetodCutoffPostings(
+      makeMarkerSupabase([
+        { id: 'ar', fiscal_period_id: 'fp-1', kind: 'receivable', lines: posted.receivableLines },
+        { id: 'ar-rev', fiscal_period_id: 'fp-2', kind: 'receivable_reversal', lines: reverseLines(posted.receivableLines) },
+      ]),
+      'co-1', 'fp-1', 'fp-2', '2026-12-31',
+      buildCutoffLines(legacy.receivables, legacy.payables, 'aktiebolag'),
+    )
+    expect(status).toMatchObject({ complete: true, missing: [], duplicates: [] })
+  })
+
   it('treats a single stale immutable marker as a conflict', async () => {
     const lines = buildCutoffLines([receivable()], [], 'aktiebolag')
     const stale = lines.receivableLines.map((line) =>

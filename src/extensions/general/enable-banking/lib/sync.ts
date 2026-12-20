@@ -20,6 +20,7 @@ import { resolveBankIngestRoute } from '@/lib/bank-sync/ingest-route'
 import { ingestTransactions as defaultIngest } from '@/lib/transactions/ingest'
 import { buildStableExternalIds, dropRepeatedBankRows, FALLBACK_DESCRIPTION } from '@/lib/transactions/external-id'
 import { aggregatorOf } from '@/lib/bank-sync/aggregator'
+import { balanceReadDue } from '@/lib/bank-sync/balance-due'
 import { isNordeaCardHold } from '@/lib/bank-sync/card-hold'
 import { bankBookingDay } from '@/lib/dates/iso'
 import { ConsentOverError, ProviderUnavailableError, RateLimitedError } from '@/lib/bank-feed/connect'
@@ -61,15 +62,6 @@ export interface SyncOptions {
   /** The bank (bank_connections.bank_name): Nordea's card holds are not booked (isNordeaCardHold). */
   bankName?: string | null
 }
-
-/**
- * How long a stored account balance stays fresh before a sync refreshes it.
- * PSD2 unattended consents allow only 4 balance calls per account per day
- * (observed: 429 "Consent daily limit 4 is exceeded"), while transaction
- * fetches are budgeted separately. 12h keeps at most 2 balance calls per day
- * regardless of how many manual "Synka nu" clicks or cron runs happen.
- */
-const BALANCE_MAX_AGE_MS = 12 * 60 * 60 * 1000
 
 export interface SyncResult {
   imported: number
@@ -154,6 +146,7 @@ function pageOfEachRow(rawPages: string[], rowCount: number): number[] | null {
       for (let i = 0; i < (Array.isArray(rows) ? rows.length : 0); i++) pages.push(index)
     })
   } catch {
+    // A page that is not JSON: null, so no row links to a wrong page (docstring).
     return null
   }
   return pages.length === rowCount ? pages : null
@@ -694,19 +687,12 @@ export async function syncAccountTransactions(
     })
   }
 
-  // Update account balance, but only when the stored one has gone stale:
-  // every skipped call preserves the account's scarce daily BALANCES quota
-  // (see BALANCE_MAX_AGE_MS). balance_updated_at is written ONLY on a
-  // successful refresh below, so a stale/missing/invalid timestamp always
-  // falls through to a refresh attempt (NaN and Infinity both fail the
-  // freshness comparison). A FUTURE timestamp (clock skew, bad data) yields a
-  // negative age; treat it as stale too, or refreshes would be suppressed
-  // until the wall clock catches up.
-  const balanceAgeMs = account.balance_updated_at
-    ? Date.now() - new Date(account.balance_updated_at).getTime()
-    : Number.POSITIVE_INFINITY
-  const balanceIsFresh = balanceAgeMs >= 0 && balanceAgeMs < BALANCE_MAX_AGE_MS
-  if (balanceIsFresh) {
+  // Update account balance, but only when a person asked or the stored one
+  // has gone stale: every skipped call preserves the account's scarce daily
+  // BALANCES quota, which a read with the PSU headers is not counted against
+  // (balanceReadDue). balance_updated_at is written ONLY on a successful
+  // refresh below.
+  if (!balanceReadDue({ balanceUpdatedAt: account.balance_updated_at, personPresent: psu !== undefined, now: Date.now() })) {
     archiveLog.info('Skipping balance refresh (stored balance is fresh)', {
       connectionId,
       accountUid: account.uid,
@@ -714,7 +700,11 @@ export async function syncAccountTransactions(
     })
   } else {
     try {
-      const balance = await getAccountBalance(account.uid, psu, account.currency)
+      // A bank that refuses the PSU headers is read again without them, as a
+      // background read: only when one is due, or "Synka nu" would spend the
+      // day's balance calls.
+      const backgroundReadDue = balanceReadDue({ balanceUpdatedAt: account.balance_updated_at, personPresent: false, now: Date.now() })
+      const balance = await getAccountBalance(account.uid, psu, account.currency, backgroundReadDue)
       // null = the ASPSP returned no balances at all, or none in the
       // account's currency (getAccountBalance). Keep the previous
       // stored value and timestamp; writing a fabricated 0 with a fresh

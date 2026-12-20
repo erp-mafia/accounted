@@ -26,7 +26,7 @@ import { createLogger } from '@/lib/logger'
 import { fitImageForModel, HEIC_MIME_TYPES } from '@/lib/documents/read/image'
 import { DUE_DATE_RULE } from '@/lib/documents/due-date-labels'
 import { replaceBlocks, replaceUpToLastCloser } from '@/lib/documents/html-markup'
-import { classifyExtractionError, type ExtractionFailure } from './extraction-failure'
+import { classifyExtractionError, isInputRefusal, type ExtractionFailure } from './extraction-failure'
 import {
   AMBIGUOUS_DATE_RULE,
   emailContextInstruction,
@@ -102,7 +102,8 @@ export interface ExtractionOutput {
   /**
    * Set when a call was made and failed: `provider_unavailable` when the AI
    * provider could not take it (an outage, a throttle, a dropped connection,
-   * the reading's deadline), `error` for anything else. Absent on success
+   * the reading's deadline), `input_refused` when the provider refused this
+   * file (isInputRefusal), `error` for anything else. Absent on success
    * and on a skip.
    */
   failure?: ExtractionFailure | null
@@ -996,9 +997,15 @@ export async function extractInvoiceFields(
     // stopped answering (the 2026-10-26 Bedrock calls that hung until the
     // function was killed), not a property of the document. The automatic
     // retry is capped, so the rare document that truly needs longer costs at
-    // most the capped number of extra readings.
+    // most the capped number of extra readings. A provider that refused this
+    // file (isInputRefusal) is named as such: the same file gets the same
+    // answer on every reading, and the document keeps the reason.
     const failure: ExtractionFailure =
-      rawText != null ? 'error' : classifyExtractionError(err, { deadlineReached: signal.aborted })
+      rawText != null
+        ? 'error'
+        : isInputRefusal(err)
+          ? 'input_refused'
+          : classifyExtractionError(err, { deadlineReached: signal.aborted })
     log.warn('AI extraction failed', {
       file_name_hash: fileNameHash,
       mimeType: input.mimeType,

@@ -1007,12 +1007,15 @@ function envelopeMessage(body: string): string | null {
  *
  * @param accountUid - The account UID (from session.accounts[].uid)
  * @param psu - The person who asked (./psu-headers.ts); omit for a background read.
+ * @param backgroundRetry - Whether a bank that refuses the PSU headers is read
+ *   again without them. That read counts against the account's daily balance
+ *   calls, so a caller whose stored balance is still fresh passes false.
  */
-export async function getAccountBalances(accountUid: string, psu?: PsuHeaders): Promise<Balance[]> {
+export async function getAccountBalances(accountUid: string, psu?: PsuHeaders, backgroundRetry = true): Promise<Balance[]> {
   const endpoint = `/accounts/${accountUid}/balances`
   let response = await authenticatedFetchWithRetry(endpoint, psu ? { headers: psu } : {})
 
-  if (!response.ok && psu) {
+  if (!response.ok && psu && backgroundRetry) {
     const body = await response.clone().text().catch(() => '')
     if (isPsuHeaderRefusal(body)) {
       console.warn('[enable-banking] getAccountBalances: bank refused the PSU headers, reading in the background', {
@@ -1092,8 +1095,9 @@ export async function getAccountBalance(
   accountUid: string,
   psu?: PsuHeaders,
   accountCurrency?: string,
+  backgroundRetry = true,
 ): Promise<{ amount: number; referenceDate: string | null; type: string; available: number | null } | null> {
-  const reported = await getAccountBalances(accountUid, psu)
+  const reported = await getAccountBalances(accountUid, psu, backgroundRetry)
   const wanted = usableCurrency(accountCurrency)
   const balances = wanted
     ? reported.filter(b => {

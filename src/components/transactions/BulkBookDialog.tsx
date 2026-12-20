@@ -41,6 +41,7 @@ import { voucherWarningsOfRefusal } from '@/lib/bookkeeping/voucher-warnings-ref
 import type { TransactionWithInvoice } from './transaction-types'
 import { parseAmountInput, formatAmountInput, roundOre } from '@/lib/money'
 import { lineBalance } from '@/lib/bookkeeping/line-balance'
+import { ACCOUNT_NUMBER_RE } from '@/lib/invariants/account-number'
 
 interface BulkBookDialogProps {
   open: boolean
@@ -346,7 +347,7 @@ export default function BulkBookDialog({
   // the server's Zod schema rejects a 1-3-digit entry with a 400 only
   // after submit.
   const tabReady = tab === 'template' ? selectedTemplate !== null : manualLines.length > 0
-  const allAccountsValid = previewLines.every((l) => /^\d{4}$/.test(l.account_number))
+  const allAccountsValid = previewLines.every((l) => ACCOUNT_NUMBER_RE.test(l.account_number))
   const canConfirm =
     !submitting &&
     !isMixedCurrency &&

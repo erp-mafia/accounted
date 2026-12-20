@@ -48,6 +48,7 @@ import { formatAgiPeriodCompact, formatAgiPeriodDashed } from '@/lib/deadlines/a
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import { eventBus } from '@/lib/events'
 import { isSalaryInBankPaymentError } from '@/lib/salary/payment/in-bank-payment'
+import { PAYSLIP_SENT_STATUSES } from '@/lib/salary/payslips/delivery-status'
 
 /**
  * AGI declaration states that mean Skatteverket has, is about to have, or may
@@ -416,7 +417,8 @@ export async function unapproveSalaryRun(
 
   if (runError && runError.code !== '22P02') {
     log.error('salary run unapprove: run read failed', dbError(runError, 'Salary run'))
-    return { ok: false, code: 'SALARY_RUN_UNAPPROVE_FAILED' }
+    // Nothing is written yet: at approval the proposal stays pending.
+    return { ok: false, code: 'SALARY_RUN_UNAPPROVE_FAILED', returnToPending: true }
   }
   if (!run) return { ok: false, code: 'SALARY_RUN_NOT_FOUND' }
   const runRow = run as {
@@ -470,7 +472,7 @@ export async function unapproveSalaryRun(
       .select('id', { count: 'exact', head: true })
       .eq('company_id', companyId)
       .eq('salary_run_id', salaryRunId)
-      .eq('status', 'sent')
+      .in('status', [...PAYSLIP_SENT_STATUSES])
     // An unread count is not zero: the approver would recall the approval
     // without the warning that employees already hold payslip links.
     if (payslipsSentError) {

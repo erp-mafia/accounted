@@ -110,6 +110,7 @@ export function bokioErrorCode(body: string | undefined): string | null {
   try {
     parsed = JSON.parse(body);
   } catch {
+    // Not JSON: no code. The caller still has the HTTP status.
     return null;
   }
   if (!isPlainObject(parsed)) return null;

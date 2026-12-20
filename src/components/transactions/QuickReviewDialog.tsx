@@ -796,7 +796,7 @@ export default function QuickReviewDialog({
             proposed_account: aiProposal.account,
             booked_account: businessAccount(proposal),
           }),
-        }).catch(() => {})
+        }).catch(() => {}) // telemetry only: the booking already landed
       }
 
       // Attach the underlag attached here to the verifikat the booking just

@@ -76,6 +76,16 @@ describe('readSupplierInvoiceLinesAsGross', () => {
     expect(read!.lines[0]).toMatchObject({ line_total: 200, unit_price: 100, vat_amount: 50 })
   })
 
+  it('scales the unit price on its decimals: 4,38 x 7,01 / 8,76 is 3,505, so 3,51', () => {
+    const read = readSupplierInvoiceLinesAsGross(
+      [{ line_total: 8.76, unit_price: 4.38, vat_rate: 0.25, vat_amount: 2.19 }],
+      [{ amount: 8.76, rate: 0.25, deductible: true }],
+      8.76,
+      1.75,
+    )
+    expect(read!.lines[0]).toMatchObject({ line_total: 7.01, unit_price: 3.51, vat_amount: 1.75 })
+  })
+
   it('handles the reduced rates line by line', () => {
     const read = readSupplierInvoiceLinesAsGross(
       [

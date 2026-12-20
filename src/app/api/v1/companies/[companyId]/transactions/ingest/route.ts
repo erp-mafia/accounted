@@ -30,9 +30,11 @@ import { ingestTransactions } from '@/lib/transactions/ingest'
 import { previewIngestDedup } from '@/lib/transactions/dedup-preview'
 import { isImportedTransaction } from '@/lib/transactions/origin'
 import type { IngestSkipReason, RawTransaction } from '@/types'
+import { ACCOUNT_NUMBER_RE } from '@/lib/invariants/account-number'
+import { isoDateSchema } from '@/lib/invariants/zod'
 
 const RawTx = z.object({
-  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'date must be ISO yyyy-MM-dd'),
+  date: isoDateSchema,
   description: z.string().min(1).max(500),
   amount: z.number().refine((n) => n !== 0, 'amount must be non-zero'),
   currency: z.string().min(1).max(8),
@@ -49,7 +51,7 @@ const IngestRequest = z
     skip_auto_categorization: z.boolean().optional(),
     settlement_account: z
       .string()
-      .regex(/^\d{4}$/, 'settlement_account must be a 4-digit account number')
+      .regex(ACCOUNT_NUMBER_RE, 'settlement_account must be a 4-digit account number')
       .optional(),
     raw_insert_only: z.boolean().optional(),
     stable_external_ids: z

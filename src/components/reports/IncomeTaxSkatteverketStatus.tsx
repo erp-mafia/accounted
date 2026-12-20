@@ -73,7 +73,9 @@ function YearAtSkatteverket({ periodId, refreshKey = 0, unsaved = false }: Props
 
   const send = async () => {
     setBusy('sending')
-    setSent(null)
+    // A refusal is being tried again. An underlag that was saved, or sent
+    // without an answer, is still there should the person cancel this one.
+    setSent((last) => (last?.outcome.kind === 'refused' ? null : last))
     setCheckFailed(null)
     const before = overview.upload.latest
     const outcome = await sendReturn(periodId, (questions) => confirm(questionsDialog(questions, overview.form)))

@@ -40,6 +40,7 @@ import { resolveCompanyEntityType } from '@/lib/company/entity-type'
 import { checkBookingPeriod } from '@/lib/bookkeeping/booking-period'
 import { creditBooksOriginalFirst } from '@/lib/bookkeeping/booking-mode'
 import { isCreditNoteDocument } from '@/lib/bookkeeping/credit-note-state'
+import { foreignInvoiceVatRate } from '@/lib/bookkeeping/invoice-line-vat-treatment'
 import { scheduleCollectionForwardDrain } from '@/lib/collections/forward-hook'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import type { Logger } from '@/lib/logger'
@@ -125,6 +126,8 @@ export type CreditableOriginal = Pick<Invoice, 'status' | 'total'> &
      * total)`). A read without them sees none.
      */
     credit_notes?: CreditNoteAgainstInvoice[] | null
+    /** The lines, when the read embeds them. A read without them sees none. */
+    items?: ReadonlyArray<{ vat_rate?: number | null; line_type?: string | null }> | null
   }
 
 /**
@@ -149,6 +152,12 @@ export function creditNoteRefusal(
   }
   if (original.status === 'credited') {
     return { code: 'INVOICE_CREDIT_ALREADY_CREDITED' }
+  }
+  // A line at a foreign VAT rate (an imported OSS row): its credit note
+  // cannot be booked (generatePerRateLines refuses it), so no draft is made.
+  const foreignRate = foreignInvoiceVatRate(original.items)
+  if (foreignRate !== null) {
+    return { code: 'INVOICE_BOOKING_FOREIGN_VAT_RATE', details: { vat_rate: foreignRate } }
   }
   // 'partially_paid' is not here, and that is a real gap, not a rule: an
   // ändringsfaktura per ML (2023:200) 17 kap 22-23 §§ references the
@@ -404,6 +413,7 @@ export type IssueCreditNoteDraftResult =
         | 'INVOICE_CREDIT_ALREADY_ISSUED'
         | 'INVOICE_MARK_SENT_STATUS_FAILED'
         | 'INVOICE_MARK_SENT_RACE'
+        | 'INVOICE_BOOKING_FOREIGN_VAT_RATE'
         | CreditIssueFailureCode
       details?: Record<string, unknown>
       /** INVOICE_BOOK_NO_FISCAL_PERIOD: the sentence that names the date and the year to create. */
@@ -463,6 +473,13 @@ export async function issueCreditNoteDraft(
     (!journalEntryRequired || !!creditNote.journal_entry_id)
   ) {
     return { ok: false, code: 'INVOICE_CREDIT_ALREADY_ISSUED' }
+  }
+
+  // A line at a foreign VAT rate cannot be booked (generatePerRateLines):
+  // refused before the draft is flipped to sent.
+  const foreignRate = foreignInvoiceVatRate(creditNote.items)
+  if (foreignRate !== null) {
+    return { ok: false, code: 'INVOICE_BOOKING_FOREIGN_VAT_RATE', details: { vat_rate: foreignRate } }
   }
 
   // Compare-and-set prevents two concurrent requests from posting two journal

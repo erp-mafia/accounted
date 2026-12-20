@@ -549,6 +549,32 @@ describe('focusDecision: the same file is booked on a verifikat already', () => 
   })
 })
 
+describe('focusDecision: a copy of an invoice already registered or booked', () => {
+  const copy = makeItem({
+    extracted_data: reading({ documentKind: 'supplier_invoice', invoice: { invoiceNumber: '1006', dueDate: '2026-10-23' } }),
+    same_invoice: { item_ids: ['registered'], handled_item_id: 'registered' },
+  })
+
+  it('is never asked to be paid: taking the copy out is the one answer, the editor one link away', () => {
+    const d = focusDecision(copy, { today: '2026-12-20' })
+    expect(d.question).toBe('same_invoice_handled')
+    expect(d.actions).toEqual(['not_underlag'])
+    expect(d.quietActions).toEqual([])
+    expect(d.editorEscape).toBe(true)
+    expect(removalPutsBack(copy, d)).toBe(true)
+  })
+
+  it('outranks a bank row that looks like its payment: that is the registered invoice\'s payment', () => {
+    const match = { transaction_id: 'tx-1', date: '2026-10-20', amount: -5000, currency: 'SEK', counterparty: 'Musiker', basis: 'rule_amount_date' as const, evidence_level: 'trolig' as const }
+    expect(focusDecision(copy, { bankMatch: match, today: '2026-12-20' }).question).toBe('same_invoice_handled')
+  })
+
+  it('asks as before when the other copy is still open too', () => {
+    const open = makeItem({ ...copy, same_invoice: { item_ids: ['other'], handled_item_id: null } })
+    expect(focusDecision(open, { today: '2026-12-20' }).question).toBe('invoice_paid')
+  })
+})
+
 // PH 101: a receipt dropped in Dokument was filed in the Inkorg before its reading, and only a failed reading
 // offered "Läs igen", so a company that can read documents had no way to read it short of uploading it again.
 describe('focusDecision: a document nobody read', () => {

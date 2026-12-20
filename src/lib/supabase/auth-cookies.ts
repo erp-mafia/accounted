@@ -68,6 +68,8 @@ export function supabaseAuthStorageKey(
     const ref = hostname.split('.')[0]
     return ref ? `sb-${ref}-auth-token` : null
   } catch {
+    // A Supabase URL that does not parse names no session cookie: the
+    // cookie upgrade then leaves every cookie as it is.
     return null
   }
 }
@@ -116,6 +118,8 @@ function base64UrlToUtf8(value: string): string | null {
     }
     return new TextDecoder().decode(bytes)
   } catch {
+    // Not base64url: no expiry is read. The value is unsigned and decides
+    // no access (authCookieExpiresAt below).
     return null
   }
 }
@@ -132,6 +136,7 @@ export function authCookieExpiresAt(value: string): number | null {
     const parsed = JSON.parse(json) as { expires_at?: unknown }
     return typeof parsed?.expires_at === 'number' ? parsed.expires_at : null
   } catch {
+    // Not JSON: no expiry is read, as the docstring says.
     return null
   }
 }

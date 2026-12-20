@@ -9,7 +9,7 @@ import { normalizeIban } from '@/lib/cash-accounts/service'
 import { isEntityType, legalFormProfile, usesPersonnummerAsOrgNumber } from '@/lib/company/entity-type'
 import { isValidBic, isValidIban } from '@/lib/payments/payment-details'
 import { resolveInvoicePaymentAccount } from '@/lib/cash-accounts/invoice-payment-accounts'
-import { computeLineAmounts, computeLineVat, hasLineDiscount } from '@/lib/bookkeeping/invoice-line-amounts'
+import { computeLineVat, hasLineDiscount, storedLineAmounts } from '@/lib/bookkeeping/invoice-line-amounts'
 import { getDisplayTotal } from '@/lib/bookkeeping/invoice-rounding'
 import { invoiceOcrReference } from '@/lib/invoices/ocr-reference'
 import { unitCodeOf } from '@/lib/invoices/unit-codes'
@@ -556,9 +556,9 @@ function prepareInvoice(input: PeppolInvoiceInput):
       ))
     }
     // Net of any line discount: line_total must equal (qty × price) − rabatt,
-    // the same exact öre arithmetic the write path stores
-    // (lib/bookkeeping/invoice-line-amounts.ts) and the BG-27 allowance below renders.
-    const expectedAmounts = computeLineAmounts(item.quantity, item.unit_price, item.discount_percent)
+    // by the öre arithmetic the row was stored with (storedLineAmounts in
+    // lib/bookkeeping/invoice-line-amounts.ts), which the BG-27 allowance below renders.
+    const expectedAmounts = storedLineAmounts(item.line_total, item.quantity, item.unit_price, item.discount_percent)
     if (!equalMoney(item.line_total, roundMoney(expectedAmounts.net))) {
       issues.push(validationIssue(
         'LINE_TOTAL_MISMATCH', `${lineField}.line_total`,
@@ -801,8 +801,8 @@ function renderInvoiceXml(input: PeppolInvoiceInput, prepared: PreparedInvoice):
   const invoiceLines = prepared.productItems.flatMap((item, index) => {
     // Line discount as a BG-27 allowance: LineExtensionAmount stays the net
     // line_total and the allowance documents base − amount = net exactly
-    // (the amounts come from the same öre arithmetic as the stored total).
-    const amounts = computeLineAmounts(item.quantity, item.unit_price, item.discount_percent)
+    // (the amounts come from the öre arithmetic the stored total was written with).
+    const amounts = storedLineAmounts(item.line_total, item.quantity, item.unit_price, item.discount_percent)
     const allowance = hasLineDiscount(item.discount_percent)
       ? [
           '    <cac:AllowanceCharge>',

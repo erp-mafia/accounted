@@ -113,6 +113,7 @@ async function insertPostedManualIb(params: {
 }
 
 const MARK_OB = `SELECT public.mark_entry_as_opening_balance($1, $2)`
+const UNMARK_OB = `SELECT public.unmark_entry_as_opening_balance($1, $2)`
 const ROTATE = `SELECT public.rotate_company_inbox($1)`
 
 describe('SECURITY DEFINER write RPCs: tenant-isolation guard', () => {
@@ -138,6 +139,15 @@ describe('SECURITY DEFINER write RPCs: tenant-isolation guard', () => {
     // found": the entry is not in companyB), proving the bypass is real.
     const bare = await callBare(MARK_OB, [b.companyId, entryA])
     expect(bare?.code).not.toBe('42501')
+  })
+
+  it('unmark_entry_as_opening_balance: blocks cross-company before any work', async () => {
+    const a = await seedCompany()
+    const b = await seedCompany()
+    const entryB = await insertPostedManualIb({ userId: b.userId, companyId: b.companyId, fiscalPeriodId: b.fiscalPeriodId })
+
+    const cross = await callAsUser(a.userId, UNMARK_OB, [b.companyId, entryB])
+    expect(cross?.code).toBe('42501')
   })
 
   it('rotate_company_inbox: blocks cross-company, passes own, bypasses for no-claims', async () => {

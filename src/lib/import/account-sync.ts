@@ -11,9 +11,11 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { getBASReference, type BASReferenceAccount } from '@/lib/bookkeeping/bas-reference'
 import { classifyAccount } from '@/lib/bookkeeping/account-classifier'
-import { computeSRUCode } from '@/lib/bookkeeping/bas-data/sru-mapping'
+import { computeSRUCode, isKeepableInk2rCode } from '@/lib/bookkeeping/bas-data/sru-mapping'
+import { filesIncomeReturn } from '@/lib/company/entity-type'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
-import type { AccountMapping } from './types'
+import type { EntityType } from '@/types'
+import type { AccountMapping, SIEAccount } from './types'
 import {
   defaultRateForVatTreatment,
   isAccountVatTreatment,
@@ -55,7 +57,9 @@ export const INSERT_CHUNK_SIZE = 100
 /**
  * Build a chart_of_accounts insert row with the richest metadata available:
  * BAS reference when the number is in BAS_REFERENCE (incl. description and
- * k2_excluded), otherwise derived from the account number.
+ * k2_excluded), otherwise derived from the account number. `fileSruCode` is
+ * the SIE file's code (buildSIEFileSruCodes), used only when the number
+ * gives no code of its own.
  */
 function buildInsertRow(
   accountNumber: string,
@@ -64,6 +68,7 @@ function buildInsertRow(
   companyId: string,
   userId: string,
   vatDefaults?: { treatment: AccountVatTreatment | null; rate: number | null },
+  fileSruCode?: string,
 ) {
   const sortOrder = /^\d+$/.test(accountNumber) ? parseInt(accountNumber, 10) : null
 
@@ -77,7 +82,7 @@ function buildInsertRow(
       account_group: basRef.account_group,
       account_type: basRef.account_type,
       normal_balance: basRef.normal_balance,
-      sru_code: basRef.sru_code ?? computeSRUCode(accountNumber),
+      sru_code: basRef.sru_code ?? computeSRUCode(accountNumber) ?? fileSruCode ?? null,
       k2_excluded: basRef.k2_excluded,
       plan_type: 'full_bas' as const,
       is_active: true,
@@ -101,7 +106,7 @@ function buildInsertRow(
     account_group: accountNumber.substring(0, 2),
     account_type: classified.account_type,
     normal_balance: classified.normal_balance,
-    sru_code: computeSRUCode(accountNumber),
+    sru_code: computeSRUCode(accountNumber) ?? fileSruCode ?? null,
     plan_type: 'full_bas' as const,
     is_active: true,
     is_system_account: false,
@@ -157,15 +162,66 @@ export function buildSIEAccountNames(mappings: AccountMapping[]): Map<string, st
   )
 }
 
-/** The job engine persists these bounded plans under its database lease. */
-export function buildSIEAccountRows(companyId: string, userId: string, mappings: AccountMapping[]) {
+/**
+ * The file's #SRU code of each account mapped to itself, for the accounts it
+ * can be kept on. Our own code wins wherever the number gives one (BAS); the
+ * file's code fills only an account outside BAS, such as 1400 Lager or 1601
+ * Avräkning moderbolag, which the INK2 otherwise refuses until somebody types
+ * the code the file already held. Kept only when:
+ *   - the company files INK2 (aktiebolag, ekonomisk förening): sru_code is the
+ *     INK2R field, and the file of another form holds the codes of its own
+ *     return (the NE-bilaga's, INK3R's), whose numbers overlap INK2R's;
+ *   - the file gives the account one code, not two (the format allows more
+ *     than one, and two leave the field unsettled);
+ *   - the code is an INK2R field on the account's side of the form, and not
+ *     one the product also finds by BAS range (isKeepableInk2rCode).
+ * Identity mappings only, as for the names and the VAT defaults: an account
+ * mapped onto another number keeps that number's code, since the file's code
+ * describes the source.
+ */
+export function buildSIEFileSruCodes(
+  accounts: readonly SIEAccount[],
+  mappings: readonly AccountMapping[],
+  entityType: EntityType,
+): Map<string, string> {
+  const codes = new Map<string, string>()
+  if (filesIncomeReturn(entityType) !== 'INK2') return codes
+  // A number the file defines twice (#KONTO) holds the codes of both.
+  const fileCodes = new Map<string, Set<string>>()
+  for (const account of accounts) {
+    const codes = fileCodes.get(account.number) ?? new Set<string>()
+    for (const code of account.sruCodes ?? []) codes.add(code)
+    fileCodes.set(account.number, codes)
+  }
+  for (const mapping of mappings) {
+    const number = mapping.targetAccount
+    if (!number || mapping.sourceAccount !== number) continue
+    const [code, ...others] = fileCodes.get(number) ?? []
+    if (!code || others.length > 0) continue
+    if (isKeepableInk2rCode(number, code)) codes.set(number, code)
+  }
+  return codes
+}
+
+/**
+ * The job engine persists these bounded plans under its database lease.
+ * `file` carries the SIE file's accounts and the company's legal form, so an
+ * account outside BAS keeps the file's SRU code (buildSIEFileSruCodes).
+ */
+export function buildSIEAccountRows(
+  companyId: string,
+  userId: string,
+  mappings: AccountMapping[],
+  file?: { accounts: readonly SIEAccount[]; entityType: EntityType },
+) {
   const defaults = buildSIEVatDefaults(mappings)
+  const fileSruCodes = file ? buildSIEFileSruCodes(file.accounts, mappings, file.entityType) : new Map<string, string>()
   const byNumber = new Map<string, AccountMapping>()
   for (const mapping of mappings) if (mapping.targetAccount) byNumber.set(mapping.targetAccount, mapping)
   return [...byNumber].map(([number, mapping]) => {
     const reference = getBASReference(number)
     return buildInsertRow(number, reference?.account_name || mapping.targetName || mapping.sourceName || `Konto ${number}`,
-      reference, companyId, userId, defaults.get(number))
+      reference, companyId, userId, defaults.get(number), fileSruCodes.get(number))
   })
 }
 

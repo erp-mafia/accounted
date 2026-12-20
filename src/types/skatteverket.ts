@@ -198,6 +198,12 @@ export type SkattekontoBookingErrorCode =
   | 'LEDGER_DIRECT_EXISTS'
   /** A balance the counter account depends on could not be read: retry. */
   | 'SKATTEKONTO_LEDGER_READ_FAILED'
+  /** The row could not be linked to its new verifikat; the draft was cancelled: retry. */
+  | 'CLAIM_FAILED'
+  /** The rot/rut begäran a set-off matched was deleted before it could be settled: book the row another way. */
+  | 'ROT_RUT_REQUEST_NOT_FOUND'
+  /** The rot/rut begäran a set-off matched was cancelled or rejected before it could be settled: book the row another way. */
+  | 'ROT_RUT_REQUEST_CANCELLED_OR_REJECTED'
 
 /**
  * Per-row outcome from POST /skattekonto/transaktioner/bokfor-batch.

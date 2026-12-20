@@ -5,7 +5,7 @@ import type { InkorgItem } from '@/lib/inkorg/items'
 import type { AppQuestion } from '@/lib/questions/app-answer'
 import { buildNextStepList, type NextStepList, type NextStepRow, type NextStepSources } from '@/lib/worklist/next-step-list'
 import type { PendingOperation } from '@/types'
-import { questionAbout, rowFace, type RowFaceSources } from '../row-face'
+import { questionAbout, rowFace, sharedAsk, type RowFaceSources } from '../row-face'
 
 const TODAY = '2026-12-16'
 
@@ -203,5 +203,21 @@ describe('a letter to handle', () => {
     const { list, faces } = build({ items: [letter] })
     const face = rowFace(rowOf(list, 'task:brev'), faces)
     expect(face).toMatchObject({ title: 'Skatteverket', counterpart: { name: 'Skatteverket', skatteverket: true }, ask: { kind: 'task' } })
+  })
+})
+
+describe('the ask a group says once', () => {
+  it('is the ask at least half of the rows share, two or more of them', () => {
+    expect(sharedAsk(['Vem betalade?', 'Vem betalade?', 'Vem betalade?', 'Koppla till A214'])).toBe('Vem betalade?')
+    expect(sharedAsk(['Vem betalade?', 'Vem betalade?', 'Koppla till A214', 'Bokför på 6110'])).toBe('Vem betalade?')
+    expect(sharedAsk(['Vem betalade?', null, 'Vem betalade?'])).toBe('Vem betalade?')
+  })
+
+  it('is none when each row asks its own, or a single row asks it', () => {
+    expect(sharedAsk(['Koppla till A214', 'Koppla till A215', 'Koppla till A216'])).toBeNull()
+    expect(sharedAsk(['Vem betalade?'])).toBeNull()
+    expect(sharedAsk(['Vem betalade?', 'Vem betalade?', 'A', 'B', 'C'])).toBeNull()
+    expect(sharedAsk([null, null])).toBeNull()
+    expect(sharedAsk([])).toBeNull()
   })
 })

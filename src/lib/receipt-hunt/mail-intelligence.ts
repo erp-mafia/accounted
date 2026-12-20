@@ -93,6 +93,7 @@ const jsonArray = <T extends z.ZodTypeAny>(item: T) =>
     try {
       return JSON.parse(value)
     } catch {
+      // Not JSON: hand the string on and let the schema refuse it.
       return value
     }
   }, z.array(item).default([]))

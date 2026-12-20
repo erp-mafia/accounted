@@ -126,6 +126,7 @@ export default function ChartOfAccountsManager() {
     try {
       return t(key)
     } catch {
+      // no label for this type: the raw type is shown
       return type
     }
   }

@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { roundOre } from '@/lib/money'
 import { PINNED_JURISDICTION, resolveAccountRole } from '@/lib/bookkeeping/account-roles'
 import { hasPreRegisterArInPeriod } from '@/lib/reports/invoice-register-coverage'
 import { generateARLedger } from './ar-ledger'
@@ -85,15 +86,15 @@ export async function generateARReconciliation(
     // degrades to "no explanation offered" (the helper returns false on
     // failure), which leaves the red badge standing unqualified rather than
     // excused.
-    hasPreRegisterArInPeriod(supabase, companyId, periodId).catch(() => false),
+    hasPreRegisterArInPeriod(supabase, companyId, periodId).catch(() => false), // no excuse offered: the difference stands
   ])
 
-  const difference = Math.round((ledger.total_outstanding - account1510Balance) * 100) / 100
+  const difference = roundOre(ledger.total_outstanding - account1510Balance)
 
   return {
     ar_ledger_total: ledger.total_outstanding,
     as_of_date: asOfDate,
-    account_1510_balance: Math.round(account1510Balance * 100) / 100,
+    account_1510_balance: roundOre(account1510Balance),
     difference,
     // BFL 5 kap requires the reconciliation to cover all affärshändelser. If
     // any row was excluded for a missing exchange rate, the calculation is

@@ -138,6 +138,7 @@ export function requestHost(request: Request): string {
     }
     return normalizeHost(candidate.host)
   } catch {
+    // A Host header that is not a host: the URL's host, as the docstring says.
     return normalizeHost(url.host)
   }
 }
@@ -366,7 +367,10 @@ export async function consumeOAuthFlowState(
   if (error || !data) return null
   try {
     return rowToFlow(data as FlowRow)
-  } catch {
+  } catch (err) {
+    // Fails closed: the state is consumed and the flow refused. Logged, as
+    // a consumed row that does not open is never a user's mistake.
+    log.warn('consumed oauth flow state did not open', { kind, error: err instanceof Error ? err.message : String(err) })
     return null
   }
 }

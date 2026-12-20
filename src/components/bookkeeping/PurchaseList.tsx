@@ -6,6 +6,7 @@ import { PageHeader } from '@/components/ui/page-header'
 import { HelpPopover } from '@/components/ui/help-popover'
 import { SegmentedControl } from '@/components/ui/segmented-control'
 import { ToolbarSearch, TOOLBAR_SEARCH_END_CLASS } from '@/components/ui/toolbar-search'
+import { pressRowLink } from '@/components/ui/row-press'
 import { Button } from '@/components/ui/button'
 import { AccountChip } from '@/components/ui/account-chip'
 import { EmptyState, LoadError } from '@/components/ui/empty-state'
@@ -210,14 +211,14 @@ export function PurchaseList() {
                 </tr>
               ) : (
                 rows.map((row) => (
-                  <tr key={row.id} className="group relative hover:bg-secondary/35">
+                  <tr key={row.id} className="group cursor-pointer hover:bg-secondary/35" onClick={pressRowLink}>
                     <td className={cn(TD_CLASS, 'date-figures whitespace-nowrap text-muted-foreground')}>{formatDate(row.date)}</td>
                     <td className={cn(TD_CLASS, 'hidden whitespace-nowrap font-mono text-sm tabular-nums text-muted-foreground sm:table-cell')}>
                       {formatVoucher({ voucher_series: row.voucherSeries, voucher_number: row.voucherNumber })}
                     </td>
                     <td className={cn(TD_CLASS, 'max-w-0')}>
-                      {/* The whole row opens the verifikat: the description carries the link, stretched over the row. */}
-                      <VoucherPeekLink entryId={row.id} className="block min-w-0 truncate text-strong after:absolute after:inset-0" data-ph-mask="">
+                      {/* The whole row opens the verifikat: a press anywhere on it presses the description's link (pressRowLink). */}
+                      <VoucherPeekLink entryId={row.id} className="block min-w-0 truncate text-strong" data-row-link="" data-ph-mask="">
                         {row.description || t('unnamed')}
                       </VoucherPeekLink>
                     </td>

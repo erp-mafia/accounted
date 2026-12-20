@@ -326,7 +326,7 @@ describe('gnubok_create_voucher: staging gates', () => {
         'user-1',
         supabase as never,
       ),
-    ).rejects.toThrow(/utanför/i)
+    ).rejects.toMatchObject({ code: 'ENTRY_DATE_OUTSIDE_FISCAL_PERIOD', message: expect.stringMatching(/outside/i) })
   })
 
   it('rejects an account that is neither in the chart nor in BAS 2026', async () => {
@@ -969,6 +969,8 @@ describe('gnubok_create_voucher: staging gates', () => {
     // existing-IB check: no pointer on the year, no posted IB entry in it
     enqueue({ data: { opening_balances_set: false, opening_balance_entry_id: null, opening_balance_entry: null }, error: null })
     enqueue({ data: [], error: null })
+    enqueue({ data: { period_start: '2026-01-01' }, error: null })
+    enqueue({ data: [], error: null }) // no account the year opens on is left out
     enqueue({
       data: [
         { account_number: '1930', account_name: 'Företagskonto', is_active: true },
@@ -1040,6 +1042,37 @@ describe('gnubok_create_voucher: staging gates', () => {
       message: expect.stringMatching(/redan en ingående balans \(verifikation A-1\)/),
     })
     // Nothing staged.
+    expect(findCall('pending_operations', 'insert')).toBeUndefined()
+  })
+
+  it('is_opening_balance: refuses to stage an event on the first day as the IB (#5524)', async () => {
+    const { supabase, enqueue, findCall } = createQueuedMockSupabase()
+    enqueue({
+      data: { id: 'fp-1', is_closed: false, period_start: '2026-01-01', period_end: '2026-12-31', name: '2026' },
+      error: null,
+    })
+    enqueue({ data: { opening_balances_set: false, opening_balance_entry_id: null, opening_balance_entry: null }, error: null })
+    enqueue({ data: [], error: null })
+    enqueue({ data: { period_start: '2026-01-01' }, error: null })
+    enqueue({ data: [{ account_number: '1510', balance: 250 }], error: null })
+
+    await expect(
+      createVoucher.execute(
+        {
+          entry_date: '2026-01-01',
+          description: 'Aktieägartillskott',
+          fiscal_period_id: 'fp-1',
+          is_opening_balance: true,
+          lines: [
+            { account_number: '1930', debit_amount: 40000, credit_amount: 0 },
+            { account_number: '2093', debit_amount: 0, credit_amount: 40000 },
+          ],
+        },
+        'company-1',
+        'user-1',
+        supabase as never,
+      ),
+    ).rejects.toMatchObject({ code: 'OB_LEAVES_ACCOUNTS_OUT', message: expect.stringMatching(/^The fiscal year opens on .* Accounts it leaves out: 1510\.$/) })
     expect(findCall('pending_operations', 'insert')).toBeUndefined()
   })
 

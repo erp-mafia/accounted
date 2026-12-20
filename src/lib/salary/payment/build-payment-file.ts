@@ -106,6 +106,7 @@ import {
 import { bookedNetPayAccount } from '@/lib/salary/posted-run-entries'
 
 import { SALARY_PAYMENT_FILE_FORMATS, type SalaryPaymentFileFormat } from './payment-format'
+import { roundOre } from '@/lib/money'
 
 export { SALARY_PAYMENT_FILE_FORMATS, type SalaryPaymentFileFormat }
 
@@ -690,7 +691,7 @@ export async function buildSalaryPaymentFile(
     }
   })
 
-  const totalAmount = Math.round(employees.reduce((sum, e) => sum + e.netSalary, 0) * 100) / 100
+  const totalAmount = roundOre(employees.reduce((sum, e) => sum + e.netSalary, 0))
   const periodLabel = `${runRow.period_year}-${String(runRow.period_month).padStart(2, '0')}`
   // The run's current version, or the next one for a confirmed new version.
   const currentVersion = Math.max(1, runRow.payment_file_version ?? 1)

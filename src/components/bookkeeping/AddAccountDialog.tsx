@@ -27,6 +27,7 @@ import {
   isVatTreatmentAllowedForAccountClass,
   type AccountVatTreatment,
 } from '@/lib/vat/account-vat-treatment'
+import { ACCOUNT_NUMBER_RE } from '@/lib/invariants/account-number'
 
 /**
  * The create path hands back the full row the API inserted. The reactivate
@@ -101,7 +102,7 @@ export function AddAccountDialog({
     setError('')
     setInactiveConflict(false)
 
-    if (!/^\d{4}$/.test(accountNumber)) {
+    if (!ACCOUNT_NUMBER_RE.test(accountNumber)) {
       setError('Kontonumret måste vara exakt 4 siffror')
       return
     }

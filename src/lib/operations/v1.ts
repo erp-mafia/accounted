@@ -146,6 +146,7 @@ export function v1OperationHandler(op: AnyOperation) {
           try {
             body = JSON.parse(text)
           } catch {
+            // The parser's message adds nothing a client can act on beyond this.
             return v1ErrorResponseFromCode('VALIDATION_ERROR', ctx.log, {
               requestId: ctx.requestId,
               details: { field: 'body', message: 'Body is not valid JSON.' },

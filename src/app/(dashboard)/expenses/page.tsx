@@ -225,6 +225,8 @@ export default function ExpenseClaimsPage() {
   const [inboxOptions, setInboxOptions] = useState<InboxOption[]>([])
   const [inboxLoaded, setInboxLoaded] = useState(false)
   const [payoutBatches, setPayoutBatches] = useState<PayoutBatch[]>([])
+  // A failed read of the booked payouts is not "none booked": the list says so, with a retry.
+  const [payoutsFailed, setPayoutsFailed] = useState(false)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState(false)
   const [statusFilter, setStatusFilter] = useState<'all' | 'registered' | 'paid'>('all')
@@ -358,9 +360,12 @@ export default function ExpenseClaimsPage() {
 
   const loadPayouts = useCallback(() => {
     fetch('/api/expense-claims/payouts')
-      .then((res) => (res.ok ? res.json() : null))
-      .then((json) => setPayoutBatches(json?.data ?? []))
-      .catch(() => {})
+      .then((res) => (res.ok ? res.json() : Promise.reject(new Error(`payouts read failed: ${res.status}`))))
+      .then((json) => {
+        setPayoutBatches(json?.data ?? [])
+        setPayoutsFailed(false)
+      })
+      .catch(() => setPayoutsFailed(true))
   }, [])
 
   useEffect(() => {
@@ -404,8 +409,7 @@ export default function ExpenseClaimsPage() {
   const selectedTotal = selectedClaims.reduce((sum, c) => sum + c.amount_sek, 0)
   const selectionValid =
     selectedClaims.length > 0 &&
-    new Set(selectedClaims.map(expenseClaimantKey)).size === 1 &&
-    new Set(selectedClaims.map((c) => c.liability_account)).size === 1
+    new Set(selectedClaims.map(expenseClaimantKey)).size === 1
   // An employee's claims can be paid through the bank, to the account on the
   // employee card; an owner has no card (lib/expenses/bank-payment.ts). A
   // claim that waits for its attest is not paid through the bank.
@@ -663,7 +667,7 @@ export default function ExpenseClaimsPage() {
           if (aiRequestKey.current !== key) return
           setAiSuggestedIds(json?.data?.template_ids ?? [])
         })
-        .catch(() => {})
+        .catch(() => {}) // a suggestion only: on a failure the picker offers its plain list
         .finally(() => {
           if (aiRequestKey.current === key) setAiPending(false)
         })
@@ -1527,9 +1531,18 @@ export default function ExpenseClaimsPage() {
 
       {/* Booked payouts: each row is one bank transfer (skuld -> likvidkonto),
           so the list doubles as the transfer checklist after booking. */}
+      {payoutsFailed && payoutBatches.length === 0 && (
+        <div className="space-y-2 pt-4">
+          <h2 className="text-sm font-medium text-muted-foreground">{t('payouts_heading')}</h2>
+          <AttnLine action={{ label: tCommon('retry'), onClick: loadPayouts }}>{tCommon('refresh_failed')}</AttnLine>
+        </div>
+      )}
       {payoutBatches.length > 0 && (
         <div className="space-y-2 pt-4">
           <h2 className="text-sm font-medium text-muted-foreground">{t('payouts_heading')}</h2>
+          {payoutsFailed && (
+            <AttnLine action={{ label: tCommon('retry'), onClick: loadPayouts }}>{tCommon('refresh_failed')}</AttnLine>
+          )}
           <div className="-mx-2 overflow-x-auto">
           <table className="w-full border-collapse text-[13px]">
             <thead>

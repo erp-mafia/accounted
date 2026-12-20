@@ -80,6 +80,9 @@ export function degreeAdjustedMonthlySalary(
   employmentDegree: number | null | undefined,
 ): number {
   const degree = employmentDegree ?? 100
+  // roundOre on the float share, not multiplyDivideOre: a correction run
+  // reprices the month it corrects with this and compares its net with what
+  // was paid, so it must give the figure the paid payslips were priced at.
   return roundOre((monthlySalary || 0) * (degree / 100))
 }
 

@@ -32,6 +32,7 @@ export const SE_AKTIEBOLAG: LegalFormProfile = {
     booksCurrentTax: true,
     corporateTaxDispositions: true,
     arsredovisning: true,
+    eflArsredovisning: false,
     frameworks: ['K2', 'K3'],
     ixbrl: true,
     k3Document: true,

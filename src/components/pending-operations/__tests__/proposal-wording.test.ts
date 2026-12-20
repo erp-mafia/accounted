@@ -24,7 +24,7 @@ describe('Rutin wording', () => {
   })
 
   it('the empty list says what will appear there', () => {
-    expect(sv.pending.empty_pending_description).toBe('Inget väntar på din granskning. Förslag som behöver ditt godkännande visas här.')
-    expect(en.pending.empty_pending_description).toBe('Nothing is waiting for your review. Proposals that need your approval appear here.')
+    expect(sv.pending.empty_pending_description).toBe('Förslag som behöver ditt godkännande visas här.')
+    expect(en.pending.empty_pending_description).toBe('Proposals that need your approval appear here.')
   })
 })

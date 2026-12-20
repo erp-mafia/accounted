@@ -154,6 +154,7 @@ export function parseStoredRangeChoice(raw: string | null): StoredRangeChoice | 
     try {
       parsed = JSON.parse(raw)
     } catch {
+      // Unparseable: null, as the docstring says.
       return null
     }
   }

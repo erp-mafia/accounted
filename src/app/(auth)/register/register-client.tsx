@@ -198,7 +198,7 @@ export function RegisterClient({ authSettings }: { authSettings: GoTrueAuthSetti
           setBankIdEmail(data.data.email)
         }
       })
-      .catch(() => {})
+      .catch(() => {}) // The prefill is a convenience: without it the person types the address the invite went to.
   }, [searchParams])
 
   const [bankIdUnavailable, setBankIdUnavailable] = useState(false)

@@ -34,7 +34,7 @@ export function SupplierInboxAddress() {
         const base = json?.data?.address
         if (!cancelled && typeof base === 'string') setAddress(tagInboxAddress(base, 'lev'))
       })
-      .catch(() => {})
+      .catch(() => {}) // no address read: the hint is left out
     return () => {
       cancelled = true
     }

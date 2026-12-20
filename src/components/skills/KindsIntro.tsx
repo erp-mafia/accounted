@@ -16,6 +16,7 @@ function readSeen(companyId: string): boolean {
   try {
     return localStorage.getItem(seenKey(companyId)) === 'true'
   } catch {
+    // storage blocked: the intro shows again, which is harmless
     return false
   }
 }

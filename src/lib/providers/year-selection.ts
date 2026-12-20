@@ -74,3 +74,18 @@ export function defaultFiscalYearSelection(
     .sort((a, b) => a - b)
   return missing.length > 0 ? missing.slice(0, max) : defaultWindow
 }
+
+/**
+ * What the picker was opened on: the connection, the years at the source and
+ * the ones already imported. Read again unchanged (the login had run out and
+ * the person signed in again), the person's own ticks stay; with any of them
+ * changed the picker starts from the default again.
+ */
+export function fiscalYearPickerKey(
+  connectionId: string,
+  sourceYears: readonly SelectableFiscalYear[],
+  importedYears: readonly number[] = [],
+): string {
+  const ascending = (years: readonly number[]) => [...years].sort((a, b) => a - b)
+  return JSON.stringify([connectionId, ascending(sourceYears.map((y) => y.year)), ascending(importedYears)])
+}

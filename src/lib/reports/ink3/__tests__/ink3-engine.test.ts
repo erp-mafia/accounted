@@ -3,6 +3,7 @@ import type { TrialBalanceRow } from '@/types'
 import type { ExistingFond } from '@/lib/bokslut/reserves/periodiseringsfond-service'
 import { computeInk3Underlag, type Ink3EngineInput } from '../ink3-engine'
 import { INK3_FIELD_TABLES } from '../field-table'
+import { verifikat } from '@/lib/reports/__tests__/closed-year-fixture'
 import type { Ink3Inputs } from '../types'
 
 /**
@@ -66,6 +67,7 @@ function run(overrides: Partial<Ink3EngineInput> = {}) {
     periodEnd: '2026-12-31',
     isClosed: true,
     hasLinkedClosingEntry: true,
+    equityVerifikat: null,
     ...overrides,
   })
 }
@@ -108,7 +110,7 @@ describe('INK3R from the books', () => {
   })
 
   it('warns when årets resultat on 2069 does not match the income statement', () => {
-    const r = run({ closedRows: tb({ ...CLOSED, '2069': -17_000, '2068': -21_000 }) })
+    const r = run({ closedRows: tb({ ...CLOSED, '2069': -17_000, '2440': -13_000 }) })
     expect(plain(r.warnings).join(' ')).toMatch(/\(18 000,00 kr\) .*konto 2069 \(17 000,00 kr\)\. Differensen är 1 000,00 kr/)
   })
 })
@@ -315,6 +317,35 @@ describe('INK3 checks', () => {
     expect(r.warnings.join(' ')).toMatch(/7700 \(Konto 7700\)/)
   })
 
+  it('names a class 9 account that holds what the balance sheet lacks, and stops on it', () => {
+    // A previous system's observation account, imported before class 9 went to 2999.
+    const observation = { '9999': 500, '2440': -12_500 }
+    const r = run({ closedRows: tb({ ...CLOSED, ...observation }), preClosingRows: tb({ ...PRE_CLOSING, ...observation }) })
+    expect(plain(r.blockers)).toContainEqual(
+      'Konto 9999 Konto 9999 (500,00 kr) i klass 9 kommer inte med i deklarationen, så balansräkningen går inte ihop. Klass 9 är för intern redovisning: boka om beloppet till det konto där det hör hemma.',
+    )
+  })
+
+  it.each([
+    ['skulder', { '8742': 12_000 }],
+    ['kassa och bank', { '8730': 50_500 }],
+  ])('names nothing for class 9 when the user has put the balance sheet right with their own figure on %s', (_row, fieldOverrides) => {
+    const observation = { '9999': 500, '2440': -12_500 }
+    const r = run({
+      inputs: { ...NO_INPUTS, fieldOverrides },
+      closedRows: tb({ ...CLOSED, ...observation }),
+      preClosingRows: tb({ ...PRE_CLOSING, ...observation }),
+    })
+    expect(r.totals.totalEquityLiabilities).toBe(r.totals.totalAssets)
+    expect([...r.warnings, ...r.blockers].join(' ')).not.toMatch(/klass 9|inte i balans/)
+  })
+
+  it('names nothing for class 9 accounts that net to zero', () => {
+    const internal = { '9010': 300, '9090': -300 }
+    const r = run({ closedRows: tb({ ...CLOSED, ...internal }), preClosingRows: tb({ ...PRE_CLOSING, ...internal }) })
+    expect(r.warnings.join(' ')).not.toMatch(/klass 9|inte i balans/)
+  })
+
   it('warns when a ruta that takes only non-negative amounts comes out negative', () => {
     const r = run({ preClosingRows: tb({ ...PRE_CLOSING, '8310': 500, '4010': 59_500 }) })
     expect(field(r, '8657').value).toBe(-500)
@@ -405,13 +436,57 @@ describe('INK3 checks', () => {
   })
 
   it.each([
-    ['part of the result', 10_000],
-    ['the result before tax', 18_000],
-    ['the result on the wrong side', -15_000],
-  ])('still warns when that verifikat moved %s', (_moved, amount) => {
-    const rows = tb({ ...PRE_CLOSING, '2069': -amount, '2510': -3_000, '8910': 3_000, '8999': amount })
-    const r = run({ closedRows: rows, preClosingRows: rows, hasLinkedClosingEntry: false })
-    expect(r.warnings.join(' ')).toMatch(/inte i balans/)
+    ['part of the result', 10_000, 'Årets resultat är 15 000,00 kr, men 10 000,00 kr har förts till eget kapital genom konto 8990-8999, så 5 000,00 kr finns kvar'],
+    ['the result before tax', 18_000, 'Årets resultat är 15 000,00 kr, men 18 000,00 kr har förts till eget kapital genom konto 8990-8999, så −3 000,00 kr finns kvar'],
+    ['the result on the wrong side', -15_000, 'Årets resultat är 15 000,00 kr, men −15 000,00 kr har förts till eget kapital genom konto 8990-8999, så 30 000,00 kr finns kvar'],
+  ])('stops, open or closed, when that verifikat moved %s, and says what it left', (_moved, amount, says) => {
+    const booked = { '2069': -amount, '2510': -3_000, '8910': 3_000, '8999': amount }
+    const rows = tb({ ...PRE_CLOSING, ...booked })
+    // Until the verifikat are read, the 8999 amount is not known to be a transfer.
+    expect(run({ closedRows: rows, preClosingRows: rows, hasLinkedClosingEntry: false }).needsEquityVerifikat).toBe(true)
+    for (const isClosed of [false, true]) {
+      const r = run({ closedRows: rows, preClosingRows: rows, hasLinkedClosingEntry: false, isClosed, equityVerifikat: [verifikat(booked)] })
+      expect(plain(r.blockers)).toContainEqual(expect.stringContaining(says))
+      expect(r.totals.totalEquityLiabilities).toBe(r.totals.totalAssets)
+      expect(plain(r.warnings).filter((w) => /finns kvar på resultatkontona|inte i balans/.test(w))).toHaveLength(1)
+    }
+  })
+
+  it('keeps the balance stop when 8999 holds the tax and no transfer', () => {
+    const booked = { '8999': 3_000, '2510': -3_000 }
+    const rows = tb({ ...PRE_CLOSING, ...booked })
+    const r = run({ closedRows: rows, preClosingRows: rows, hasLinkedClosingEntry: false, isClosed: false, equityVerifikat: [verifikat(booked)] })
+    expect(plain(r.blockers)).toContainEqual(expect.stringContaining('Differensen är 3 000,00 kr'))
+    expect(r.warnings.join(' ')).not.toMatch(/förts till eget kapital/)
+  })
+
+  it('warns when a verifikat took every income and cost to zero, so that the income statement is empty', () => {
+    // Closed against 2067: no result transfer by shape, so both views hold it.
+    const emptied = tb({ ...CLOSED, '2069': 0, '2067': -18_000, '3010': 0, '5010': 0 }).map((row) =>
+      row.account_number === '3010' ? { ...row, period_debit: 120_000, period_credit: 120_000 } : row,
+    )
+    const r = run({
+      closedRows: emptied,
+      preClosingRows: emptied,
+      hasLinkedClosingEntry: false,
+      equityVerifikat: [verifikat({ '3010': 120_000, '5010': -102_000, '2067': -18_000 })],
+    })
+    expect(r.totals).toMatchObject({ totalAssets: 50_000, totalEquityLiabilities: 50_000, bookkeepingResult: 0 })
+    expect(plain(r.warnings)).toContainEqual(expect.stringMatching(/^Resultatkonton med 120 000,00 kr bokfört under året står på noll, och de övriga har 0,00 kr kvar\. .*bara konto 2069\./))
+    expect(r.needsEquityVerifikat).toBe(true)
+
+    // The same accounts at zero after a credit note: nothing went to eget kapital.
+    const credited = run({ closedRows: emptied, preClosingRows: emptied, hasLinkedClosingEntry: false, equityVerifikat: [] })
+    expect(credited.warnings.join(' ')).not.toMatch(/står på noll/)
+
+    // 3990 alone was booked and taken back.
+    const oneAtZero = tb({ ...PRE_CLOSING, '3990': 0, '6110': 4_000 }).map((row) =>
+      row.account_number === '3990' ? { ...row, period_debit: 10_000, period_credit: 10_000 } : row,
+    )
+    expect(run({ preClosingRows: oneAtZero }).warnings.join(' ')).not.toMatch(/står på noll/)
+    // Nothing was booked on them: nothing was emptied.
+    const unused = tb({ '1930': 20_000, '2068': -20_000, '3010': 0, '8999': 0 })
+    expect(run({ closedRows: unused, preClosingRows: unused }).warnings.join(' ')).not.toMatch(/står på noll/)
   })
 })
 
@@ -469,9 +544,76 @@ describe('INK3 blockers', () => {
     ])
   })
 
+  // 5.12 Eget kapital is one row for all of 206x and 207x: the form is right
+  // whichever of them the result was booked to.
+  const NOT_2069 = 'men årets resultat är 18 000,00 kr. Bokslutet har fört hela resultatet till'
+  it.each<[string, Record<string, number>, Record<string, number>, string]>([
+    ['2067', { '2067': -18_000 }, { '2067': -18_000 }, `Konto 2069 står på 0,00 kr, ${NOT_2069} ett annat konto för eget kapital`],
+    ['2060', { '2060': -18_000 }, { '2060': -18_000 }, `Konto 2069 står på 0,00 kr, ${NOT_2069} ett annat konto för eget kapital`],
+    ["2068, with earlier years'", { '2068': -38_000 }, { '2068': -18_000 }, `Konto 2069 står på 0,00 kr, ${NOT_2069} ett annat konto för eget kapital`],
+    ['2069 and 2068', { '2069': -17_000, '2068': -21_000 }, { '2069': -17_000, '2068': -1_000 }, `Konto 2069 står på 17 000,00 kr, ${NOT_2069} eget kapital`],
+    ["2069, which still holds last year's", { '2069': -25_000, '1930': 57_000 }, { '2069': -18_000 }, `Konto 2069 står på 25 000,00 kr, ${NOT_2069} eget kapital`],
+  ])('does not stop a result that 8999 moved to %s, and says what 2069 holds', (_account, equity, moved, text) => {
+    const books = tb({ ...PRE_CLOSING, '8999': 18_000, ...equity })
+    const r = filledIn({}, {
+      closedRows: books,
+      preClosingRows: books,
+      hasLinkedClosingEntry: false,
+      equityVerifikat: [verifikat({ '8999': 18_000, ...moved })],
+    })
+    expect(r.totals.totalEquityLiabilities).toBe(r.totals.totalAssets)
+    expect(r.totals.bookkeepingResult).toBe(18_000)
+    expect(r.resultNotInEquity).toBe(0)
+    expect(r.blockers).toEqual([])
+    expect(mismatches(r.warnings)).toEqual([])
+    expect(plain(r.warnings)).toContainEqual(expect.stringContaining(`${text}, så det hindrar inte deklarationen.`))
+  })
+
+  it.each<[string, Record<string, number>, Record<string, number>[] | null]>([
+    ['went to a supplier debt', { '2440': -30_000 }, [{ '8999': 18_000, '2440': -18_000 }]],
+    ['went to an account the database cannot list', { '2067': -18_000 }, null],
+    ['went to 2069 less the tax, which 8910 lacks', { '2069': -15_000, '2510': -3_000 }, [{ '8999': 18_000, '2069': -15_000, '2510': -3_000 }]],
+    ['is on 2069, which then got the tax that 8910 lacks', { '2069': -15_000, '2510': -3_000 }, [{ '8999': 18_000, '2069': -18_000 }, { '2069': 3_000, '2510': -3_000 }]],
+    ['is on 2069 beside sales moved there in June, which 3010 lacks', { '2069': -23_000, '2440': -7_000 }, [{ '3010': 5_000, '2069': -5_000 }, { '8999': 18_000, '2069': -18_000 }]],
+  ])('stops a result that %s', (_how, balances, entries) => {
+    const books = tb({ ...PRE_CLOSING, '8999': 18_000, ...balances })
+    const r = filledIn({}, {
+      closedRows: books,
+      preClosingRows: books,
+      hasLinkedClosingEntry: false,
+      equityVerifikat: entries && entries.map((b) => verifikat(b)),
+    })
+    expect(r.totals).toMatchObject({ totalAssets: 50_000, totalEquityLiabilities: 50_000 })
+    expect(plain(r.blockers)).toEqual([expect.stringContaining('(18 000,00 kr) stämmer inte med det bokförda resultatet på konto 2069')])
+  })
+
+  it("stops an emptied year when 2069 also holds last year's result, though 8999 moved what is left", () => {
+    // 3010 emptied against 2067 and the tax debt, then a phone bill of 45 closed through 8999.
+    const rows = { '1930': 144_955, '2067': -100_000, '2510': -20_000, '2069': -25_000, '3010': 0, '6110': 45 }
+    const preClosingRows = tb(rows).map((row) =>
+      row.account_number === '3010' ? { ...row, period_debit: 120_000, period_credit: 120_000 } : row,
+    )
+    const r = filledIn({}, {
+      closedRows: tb({ ...rows, '2069': -24_955, '8999': -45 }),
+      preClosingRows,
+      hasLinkedClosingEntry: false,
+      equityVerifikat: [verifikat({ '3010': 120_000, '2067': -100_000, '2510': -20_000 }), verifikat({ '8999': -45, '2069': 45 })],
+    })
+    expect(r.totals.bookkeepingResult).toBe(-45)
+    expect(r.warnings.join(' ')).toMatch(/står på noll/)
+    expect(r.blockers).toEqual([expect.stringContaining('stämmer inte med det bokförda resultatet på konto 2069')])
+  })
+
+  it('asks for the verifikat only in a year whose 2069 differs or whose income statement may be emptied', () => {
+    expect(filledIn().needsEquityVerifikat).toBe(false)
+    expect(filledIn({}, { closedRows: tb(PRE_CLOSING), isClosed: false, hasLinkedClosingEntry: false }).needsEquityVerifikat).toBe(false)
+    expect(filledIn({}, { closedRows: tb({ ...CLOSED, '2069': -17_000, '2440': -13_000 }) }).needsEquityVerifikat).toBe(true)
+  })
+
   it('stops a 6.20 that is not the booked result, and says it once, with the result as it would be filed', () => {
-    const closedRows = tb({ ...CLOSED, '2069': -17_000, '2068': -21_000 })
-    const r = filledIn({}, { closedRows })
+    // 1 000 of the result was booked as a debt.
+    const closedRows = tb({ ...CLOSED, '2069': -17_000, '2440': -13_000 })
+    const r = filledIn({}, { closedRows, equityVerifikat: [verifikat({ '3010': 120_000, '5010': -103_000, '2069': -17_000 })] })
     expect(plain(r.blockers)).toEqual([
       'Årets resultat enligt resultaträkningen (18 000,00 kr) stämmer inte med det bokförda resultatet på konto 2069 (17 000,00 kr). Differensen är 1 000,00 kr, före avrundning till hela kronor.',
     ])
@@ -500,6 +642,56 @@ describe('INK3 blockers', () => {
     expect(r.blanketter).toEqual(['INK3SUF'])
     expect(r.blockers).toEqual([])
     expect(r.warnings.join(' ')).toMatch(/Balansräkningen är inte i balans/)
+  })
+})
+
+// "Den här bilagan ska du fylla i om föreningen ... bara har intäkter från
+// kapital eller intäkter från till exempel andel i ett handelsbolag" (Så fyller
+// du i INK3K). The underlag has INK3R and INK3S.
+describe('a förening that should file INK3K', () => {
+  // Medlemsavgifter, a sale, a gåva, other income and interest; a bank fee and other costs.
+  const BOOKS = { ...PRE_CLOSING, '3993': -8_500, '8310': -1_500, '6570': 400, '6110': 23_600 }
+  const EXEMPT = { '3010': 'exempt', '3990': 'exempt', '3993': 'exempt', '4010': 'exempt', '5010': 'exempt', '6110': 'exempt' } as const
+  interface Case {
+    treatments?: Ink3Inputs['accountTreatments']
+    fieldOverrides?: Ink3Inputs['fieldOverrides']
+    allmannyttig?: boolean
+    books?: Record<string, number>
+    sruCodes?: Map<string, string>
+  }
+  /** What it is told when the interest and the bank fee are taxable, and nothing else is unless the case says so. */
+  const ink3k = ({ treatments, fieldOverrides = {}, allmannyttig = false, books, sruCodes }: Case = {}) =>
+    run({
+      preClosingRows: tb({ ...BOOKS, ...books }),
+      accountSruCodes: sruCodes,
+      inputs: { allmannyttig, accountTreatments: { ...EXEMPT, '8310': 'taxable', '6570': 'taxable', ...treatments }, fieldOverrides },
+    }).warnings.filter((warning) => warning.includes('INK3K'))
+
+  it('is told so when capital is its only taxable income, whatever it deducts', () => {
+    expect(ink3k()).toEqual([
+      expect.stringMatching(/^Föreningens enda skattepliktiga intäkter är kapitalinkomster .*Har den ingen annan skattepliktig verksamhet ska den .*\(INK3K\)", men underlaget har INK3R och INK3S\. Lämna då deklarationen i Skatteverkets e-tjänst/),
+    ])
+  })
+
+  it.each<[string, Case]>([
+    ['a taxable sale', { treatments: { '3010': 'taxable' } }],
+    ['a taxable gåva', { treatments: { '3993': 'taxable' } }],
+    ['other taxable income', { treatments: { '3990': 'taxable' } }],
+    ['serviceavgifter, which are always taxed', { sruCodes: new Map([['3990', '8651']]) }],
+    ['a sale that is not classified yet', { treatments: { '3010': 'shared' } }],
+    ['an income entered in 7.5d', { fieldOverrides: { '8689': 5_000 } }],
+    ['a sold fastighet in 7.6', { fieldOverrides: { '8690': 5_000 } }],
+    ['one whose taxable gain is below the booked one, the minus of 7.6', { fieldOverrides: { '8789': 5_000 } }],
+    ['deductions on it taken back in 7.8', { fieldOverrides: { '8691': 50_000 } }],
+  ])('is not told so with %s', (_income, books) => {
+    expect(ink3k(books)).toEqual([])
+  })
+
+  it('is not told so without taxable income, or when it files INK3SUF alone', () => {
+    expect(ink3k({ treatments: { '8310': 'exempt' } })).toEqual([])
+    // Värdepapper sold at a loss of 2 000.
+    expect(ink3k({ treatments: { '8310': 'exempt', '8220': 'taxable' }, books: { '8220': 2_000, '6110': 21_600 } })).toEqual([])
+    expect(ink3k({ treatments: { '8310': 'exempt', '6570': 'exempt' }, allmannyttig: true, fieldOverrides: { '8822': true } })).toEqual([])
   })
 })
 

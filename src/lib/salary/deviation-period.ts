@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { addDaysIso } from '@/lib/dates/iso'
+import { ISO_DATE_RE } from '@/lib/invariants/iso-date'
 
 /**
  * Avvikelseperiod: the calendar window a salary run reads its deviations
@@ -45,7 +46,6 @@ export function isEmptyDeviationWindow(window: DateWindow): boolean {
 /** Longest explicit window accepted: two months. Anything longer is a typo. */
 export const DEVIATION_WINDOW_MAX_DAYS = 62
 
-const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/
 const ONE_DAY_MS = 24 * 60 * 60 * 1000
 
 export type SalaryDeviationPeriodErrorCode =

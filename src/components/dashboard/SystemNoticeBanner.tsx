@@ -25,6 +25,7 @@ function safeStorage(): Storage | null {
   try {
     return window.localStorage
   } catch {
+    // storage blocked: no storage, the banner still renders
     return null
   }
 }

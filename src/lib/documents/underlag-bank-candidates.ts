@@ -13,10 +13,17 @@
  * scores against its closest prominent amount, discounted, so a printed
  * figure never presents as the certainty a real total gives.
  *
+ * A date is not evidence on its own. A row the underlag says nothing else
+ * about (no amount to compare, no supplier name agreeing) scores under the
+ * "Möjlig match" tier however close its date, and a suggestion list leaves it
+ * out (offeredBankRows): with no invoice date the date is measured from
+ * today, so every recent row was close.
+ *
  * No server-only imports: the client components import it.
  */
 import {
   FALLBACK_CONFIDENCE_FACTOR,
+  NAME_AGREEMENT,
   amountVarianceForMatch,
   bestProminentAmountVariance,
   calculateMatchConfidence,
@@ -35,6 +42,32 @@ import type { InvoiceExtractionResult } from '@/types'
  */
 export const UNDERLAG_MATCH_DATE_TOLERANCE_DAYS = 120
 
+/** From this confidence a row reads "Stark match". */
+export const STRONG_MATCH_CONFIDENCE = 0.8
+/** From this confidence a row reads "Möjlig match"; under it, "Svag match". */
+export const POSSIBLE_MATCH_CONFIDENCE = 0.5
+
+/**
+ * The factor on the confidence of a row the underlag gives no evidence for:
+ * it keeps the matcher's order among such rows and every one of them under
+ * POSSIBLE_MATCH_CONFIDENCE.
+ */
+const WITHOUT_EVIDENCE_FACTOR = 0.49
+
+/**
+ * Feeds whose every row is the provider's own balance event, by
+ * transactions.import_source, with the provider's name. The Stripe feed (the
+ * extension's STRIPE_IMPORT_SOURCE; a test there keeps the two equal): a
+ * sale, Stripe's fee on it, a refund to a buyer, a payout to the bank,
+ * Stripe's own usage and tax fees. None pays another seller's invoice, so
+ * such a row is a candidate only for a document the provider issued (its fee
+ * invoice, a receipt). A payment feed ('payment_feed') is not one of them: a
+ * card or payments provider pays other sellers from its balance, and its row
+ * names what it settles (connect-contract paymentFeedTransactionSchema), so
+ * its rows are judged on their own text like a bank row.
+ */
+export const PROVIDER_OWN_FEEDS: ReadonlyMap<string, string> = new Map([['stripe', 'Stripe']])
+
 /** An unbooked bank row as /api/transactions?unmatched=true answers it. */
 export interface UnbookedBankRow {
   id: string
@@ -45,6 +78,8 @@ export interface UnbookedBankRow {
   currency: string | null
   amount_sek?: number | null
   exchange_rate?: number | null
+  /** The feed the row came from (transactions.import_source); see PROVIDER_OWN_FEEDS. */
+  import_source?: string | null
 }
 
 /** What an underlag says about the payment it expects. */
@@ -146,12 +181,21 @@ export interface RankedBankRow<T extends UnbookedBankRow = UnbookedBankRow> {
   amountSek: number | null
   confidence: number
   reasons: string[]
+  /**
+   * The underlag says more about the row than its date: an amount to compare
+   * it on (a total or a printed amount), or the supplier's name agreeing with
+   * the row's (on a provider's own feed, with the provider's). False for
+   * every row of a provider's own feed whose provider is not the supplier.
+   */
+  evidence: boolean
 }
 
 /**
- * Best match first. `today` anchors the date score when the underlag has no
- * date. A row going the other way (money in for a purchase, money out for a
- * credit note) is not a candidate at all.
+ * Rows with evidence first, then best match first. `today` anchors the date
+ * score when the underlag has no date; no date reason is given then, since
+ * nearness to today says nothing about the document. A row going the other
+ * way (money in for a purchase, money out for a credit note) is not a
+ * candidate at all.
  */
 export function rankBankRowsForUnderlag<T extends UnbookedBankRow>(
   rows: readonly T[],
@@ -177,16 +221,46 @@ export function rankBankRowsForUnderlag<T extends UnbookedBankRow>(
     if (fallback) amountVariance = fallback.variance
 
     const dateVariance = Math.abs((new Date(row.date).getTime() - anchor.getTime()) / (1000 * 60 * 60 * 24))
-    const merchant = row.merchant_name || row.description || ''
+    // On a provider's own feed the name that counts is the provider's, never
+    // the row's text: a fee row names the buyer of the sale it was taken on.
+    const provider = row.import_source ? PROVIDER_OWN_FEEDS.get(row.import_source) : undefined
+    const merchant = provider ?? (row.merchant_name || row.description || '')
     const similarity = facts.supplier ? calculateMerchantSimilarity(facts.supplier, merchant) : 0
+    const namesAgree = similarity >= NAME_AGREEMENT
+    const evidence = provider ? namesAgree : namesAgree || amountVariance != null
     const scored = calculateMatchConfidence(dateVariance, amountVariance, similarity, UNDERLAG_MATCH_DATE_TOLERANCE_DAYS)
+    let confidence = fallback ? roundOre(scored.confidence * FALLBACK_CONFIDENCE_FACTOR) : scored.confidence
+    if (!evidence) confidence = roundOre(confidence * WITHOUT_EVIDENCE_FACTOR)
+    // The reasons as the matcher gives them with the date left out, when the
+    // date was only today's stand-in.
+    const reasons = facts.invoiceDate
+      ? scored.matchReasons
+      : calculateMatchConfidence(
+          UNDERLAG_MATCH_DATE_TOLERANCE_DAYS,
+          amountVariance,
+          similarity,
+          UNDERLAG_MATCH_DATE_TOLERANCE_DAYS,
+        ).matchReasons
     return {
       row,
       currency,
       amountSek: currency === 'SEK' ? null : roundOre(rowSek),
-      confidence: fallback ? roundOre(scored.confidence * FALLBACK_CONFIDENCE_FACTOR) : scored.confidence,
-      reasons: scored.matchReasons,
+      confidence,
+      reasons,
+      evidence,
     }
   })
-  return ranked.sort((a, b) => b.confidence - a.confidence)
+  return ranked.sort((a, b) => Number(b.evidence) - Number(a.evidence) || b.confidence - a.confidence)
+}
+
+/**
+ * The rows a list offers for an underlag: every ranked row for a search the
+ * person typed (they asked for those words), only the rows with evidence
+ * without one, so a list of suggestions never fills up on dates alone.
+ */
+export function offeredBankRows<T extends UnbookedBankRow>(
+  ranked: readonly RankedBankRow<T>[],
+  searched: boolean,
+): RankedBankRow<T>[] {
+  return searched ? [...ranked] : ranked.filter((r) => r.evidence)
 }

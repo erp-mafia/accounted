@@ -3,6 +3,9 @@ import { CAPABILITY } from '@/lib/entitlements/keys'
 import { hasCapability } from '@/lib/entitlements/has-capability'
 import type { CompanySendingDomain } from '@/types'
 import { isReservedSenderDomain, isValidHostname } from '@/lib/email/domain-name'
+import { createLogger } from '@/lib/logger'
+
+const log = createLogger('email.invoice-sender')
 
 /**
  * Sender identity for invoice email, and for the signing mails a signer gets
@@ -78,7 +81,9 @@ export async function resolveInvoiceSender(
 
     const entitled = await hasCapability(supabase, companyId, CAPABILITY.custom_sender_domain)
     return entitled ? sender : undefined
-  } catch {
+  } catch (error) {
+    // The mail still goes, from the platform sender.
+    log.warn('own sender could not be resolved; using the platform sender', { companyId, error })
     return undefined
   }
 }

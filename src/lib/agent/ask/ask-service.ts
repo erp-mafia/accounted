@@ -6,6 +6,7 @@ import { buildLedgerTools } from './ledger-tools'
 import { buildAssistantSnapshot } from './snapshot'
 import { buildUiGrounding } from './ui-map'
 import { FISCAL_YEAR_RULE } from '@/lib/agent/fiscal-years'
+import { isEntityType, legalFormProfile } from '@/lib/company/entity-type'
 import { replyLanguageRule } from '@/lib/agent/reply-language'
 import type { Locale } from '@/i18n/config'
 
@@ -138,12 +139,11 @@ export async function companyProfileLine(supabase: SupabaseClient, companyId: st
     .maybeSingle()
   const row = data as { name?: string | null; entity_type?: string | null } | null
   if (!row?.name) return ''
-  const kind =
-    row.entity_type === 'enskild_firma'
-      ? 'enskild firma'
-      : row.entity_type === 'aktiebolag'
-        ? 'aktiebolag'
-        : (row.entity_type ?? '')
+  // The form's statutory name in lower case ("enskild firma", "ideell
+  // förening"); a value outside the registry is passed on as stored.
+  const kind = isEntityType(row.entity_type)
+    ? legalFormProfile(row.entity_type).label.toLowerCase()
+    : (row.entity_type ?? '')
   return `Företag: ${row.name}${kind ? ` (${kind})` : ''}.`
 }
 

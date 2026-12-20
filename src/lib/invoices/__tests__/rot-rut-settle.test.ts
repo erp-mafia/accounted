@@ -40,7 +40,13 @@ vi.mock('@/lib/invoices/rot-rut-payout-recognition', () => ({
   getPayoutRecognition: (...args: unknown[]) => mockGetPayoutRecognition(...args),
 }))
 
-import { attachRotRutPayoutVoucher, settleRotRutPayoutRequest, settleRotRutPayoutRequestSet } from '../rot-rut-settle'
+import {
+  attachRotRutPayoutVoucher,
+  releaseRotRutPayoutVoucher,
+  settleRotRutPayoutRequest,
+  settleRotRutPayoutRequestSet,
+  type PayoutRequestRow,
+} from '../rot-rut-settle'
 
 const { supabase: mockSupabase, enqueue, reset, findCall, findCalls } = createQueuedMockSupabase()
 const supabase = mockSupabase as unknown as SupabaseClient
@@ -806,5 +812,68 @@ describe('attachRotRutPayoutVoucher', () => {
       await attachRotRutPayoutVoucher(supabase, 'company-1', { requestId: REQUEST_ID, journalEntryId: 'je-skv', amount: 3000 }),
     ).toEqual({ ok: false, kind: 'code', code: 'ROT_RUT_REQUEST_NOT_FOUND' })
     expect(mockCreatePayoutEntry).not.toHaveBeenCalled()
+  })
+
+  it('tells a cancelled or rejected begäran from one another verifikat settled', async () => {
+    for (const status of ['cancelled', 'rejected']) {
+      enqueue({ data: makeRequestRow({ status }) })
+      expect(
+        await attachRotRutPayoutVoucher(supabase, 'company-1', { requestId: REQUEST_ID, journalEntryId: 'je-skv', amount: 3000 }),
+      ).toEqual({ ok: false, kind: 'code', code: 'ROT_RUT_REQUEST_CANCELLED_OR_REJECTED' })
+    }
+    // Settled by another verifikat: that stays the answer, whatever the status.
+    enqueue({ data: makeRequestRow({ status: 'cancelled', settlement_journal_entry_id: 'je-bank' }) })
+    expect(
+      await attachRotRutPayoutVoucher(supabase, 'company-1', { requestId: REQUEST_ID, journalEntryId: 'je-skv', amount: 3000 }),
+    ).toEqual({ ok: false, kind: 'code', code: 'ROT_RUT_SETTLE_INVALID_STATE' })
+    expect(findCall('rot_rut_payout_requests', 'update')).toBeUndefined()
+  })
+
+  it('a failed settle write names the begäran as it was read, so a caller can put it back', async () => {
+    const timeout = { code: '57014', message: 'canceling statement due to statement timeout' }
+    enqueue({ data: makeRequestRow() })
+    enqueue({ data: null, error: timeout }) // CAS write fails
+    expect(
+      await attachRotRutPayoutVoucher(supabase, 'company-1', { requestId: REQUEST_ID, journalEntryId: 'je-skv', amount: 3000 }),
+    ).toEqual({
+      ok: false,
+      kind: 'error',
+      error: timeout,
+      previous: expect.objectContaining({ id: REQUEST_ID, status: 'submitted', decided_total: null, decided_at: null }),
+    })
+
+    // A failed read wrote nothing: nothing to put back.
+    enqueue({ data: null, error: timeout })
+    const unread = await attachRotRutPayoutVoucher(supabase, 'company-1', { requestId: REQUEST_ID, journalEntryId: 'je-skv', amount: 3000 })
+    expect(unread).toEqual({ ok: false, kind: 'error', error: timeout })
+  })
+})
+
+describe('releaseRotRutPayoutVoucher', () => {
+  it('puts back what the settle wrote, only on a begäran this verifikat settled', async () => {
+    enqueue({ data: null, error: null })
+    const previous = makeRequestRow({ status: 'approved', decided_total: 2800, decided_at: '2026-10-01T00:00:00Z' }) as PayoutRequestRow
+
+    expect(await releaseRotRutPayoutVoucher(supabase, 'company-1', { previous, journalEntryId: 'je-skv' })).toEqual({ error: null })
+
+    expect(findCall('rot_rut_payout_requests', 'update')?.[0]).toEqual({
+      settlement_journal_entry_id: null,
+      status: 'approved',
+      decided_total: 2800,
+      decided_at: '2026-10-01T00:00:00Z',
+    })
+    expect(findCalls('rot_rut_payout_requests', 'eq')).toEqual(
+      expect.arrayContaining([
+        ['company_id', 'company-1'],
+        ['id', REQUEST_ID],
+        ['settlement_journal_entry_id', 'je-skv'],
+      ]),
+    )
+  })
+
+  it('answers a failed write', async () => {
+    enqueue({ data: null, error: { code: '08006', message: 'connection failure' } })
+    const outcome = await releaseRotRutPayoutVoucher(supabase, 'company-1', { previous: makeRequestRow() as PayoutRequestRow, journalEntryId: 'je-skv' })
+    expect(outcome.error).toMatchObject({ code: '08006' })
   })
 })

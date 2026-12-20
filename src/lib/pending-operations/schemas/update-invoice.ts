@@ -2,8 +2,7 @@ import { z } from 'zod'
 import { CreateInvoiceItemSchema, InvoiceQrModeSchema } from '@/lib/api/schemas'
 import { DimensionsBagSchema } from '@/lib/bookkeeping/dimension-resolver'
 import { InvoiceDeliveryAddressSchema } from '@/lib/invoices/delivery-address'
-
-const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Expected YYYY-MM-DD')
+import { isoDateSchema } from '@/lib/invariants/zod'
 
 /**
  * Staged update_invoice params: { invoice_id, changes }.
@@ -19,9 +18,9 @@ const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Expected YYYY-MM-DD')
 const InvoiceChangesSchema = z
   .object({
     notes: z.string().optional(),
-    invoice_date: isoDate.optional(),
-    due_date: isoDate.optional(),
-    delivery_date: isoDate.nullable().optional(),
+    invoice_date: isoDateSchema.optional(),
+    due_date: isoDateSchema.optional(),
+    delivery_date: isoDateSchema.nullable().optional(),
     your_reference: z.string().optional(),
     our_reference: z.string().optional(),
     // Fakturamärkning: buyer-required marking, separate from your_reference.

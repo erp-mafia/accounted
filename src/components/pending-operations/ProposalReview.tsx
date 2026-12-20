@@ -18,6 +18,7 @@ import { Input } from '@/components/ui/input'
 import { useViewerLock } from '@/components/ui/viewer-lock'
 import { AttnLine } from '@/components/ui/attn-line'
 import { EmptyState } from '@/components/ui/empty-state'
+import { HEM_HREF } from '@/lib/navigation/hem-address'
 import { LateReveal, Skeleton } from '@/components/ui/skeleton'
 import { PAGE_BOTTOM_BAR_PROPS } from '@/components/ui/fab-clearance'
 import { QUIET_LINK_CLASS } from '@/components/ui/dry-table'
@@ -1075,8 +1076,9 @@ export function ReviewWalk({
         icon={CheckIcon}
         title={remaining === 0 ? t('empty_pending_title') : t('review_done_title')}
         description={remaining === 0 ? undefined : t('review_done_body', { count: remaining })}
-        actionLabel={t('review_back')}
-        actionHref="/pending"
+        // Through the last one: on to Hem, which says what is next, not to the empty queue.
+        actionLabel={remaining === 0 ? tHem('back_home') : t('review_back')}
+        actionHref={remaining === 0 ? HEM_HREF : '/pending'}
       />
     )
   }

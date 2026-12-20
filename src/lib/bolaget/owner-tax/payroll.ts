@@ -30,7 +30,7 @@
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { daysBetweenIso } from '@/lib/dates/iso'
-import { roundOre } from '@/lib/money'
+import { multiplyDivideOre, roundOre } from '@/lib/money'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 
 /** Run statuses whose pay counts (lib/salary/ytd.ts YTD_COUNTED_STATUSES). */
@@ -183,7 +183,7 @@ export function evenlyPaidFrom(amount: number, year: number, from: string): numb
   if (from <= yearStart) return roundOre(amount)
   const yearEnd = `${year}-12-31`
   if (from > yearEnd) return 0
-  return roundOre((amount * (daysBetweenIso(from, yearEnd) + 1)) / (daysBetweenIso(yearStart, yearEnd) + 1))
+  return multiplyDivideOre(amount, daysBetweenIso(from, yearEnd) + 1, daysBetweenIso(yearStart, yearEnd) + 1)
 }
 
 /** Case- and space-insensitive name key for matching an employee to a register person. */

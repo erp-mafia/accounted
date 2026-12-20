@@ -92,14 +92,25 @@ describe('calculateBolagsskatt', () => {
     })
 
     expect(result.computation?.taxableResultClamped).toBe(597_960)
-    expect(result.amount).toBe(123_180)
+    // 597 960 × 0.206 = 123 179.76: the öre fall away (SFF 22 kap. 1 §).
+    expect(result.amount).toBe(123_179)
   })
 
   it('rounds taxable result down to a whole 10 SEK before applying tax', () => {
     const result = calculateBolagsskatt({ resultBeforeTax: 100_999.99 })
 
     expect(result.computation?.taxableResultClamped).toBe(100_990)
-    expect(result.amount).toBe(20_804)
+    // 100 990 × 0.206 = 20 803.94, öre dropped.
+    expect(result.amount).toBe(20_803)
+  })
+
+  it('drops the öre of the tax instead of rounding them (SFF 22 kap. 1 §)', () => {
+    const result = calculateBolagsskatt({ resultBeforeTax: 90_460 })
+
+    // 90 460 × 0.206 = 18 634.76: 18 634 kr, never 18 635 kr.
+    expect(result.amount).toBe(18_634)
+    expect(result.lines.find((l) => l.account_number === '8910')!.debit_amount).toBe(18_634)
+    expect(result.lines.find((l) => l.account_number === '2512')!.credit_amount).toBe(18_634)
   })
 
   it('rounds the corrected result to a whole 10 SEK after excluding skattekonto interest', () => {

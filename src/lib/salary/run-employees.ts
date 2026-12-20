@@ -15,7 +15,7 @@
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { roundOre } from '@/lib/money'
+import { multiplyOre, roundOre } from '@/lib/money'
 import { isMissingColumnError } from '@/lib/pending-operations/agent-reason'
 import { degreeAdjustedMonthlySalary } from '@/lib/salary/work-schedule'
 import { runDeviationWindow } from '@/lib/salary/deviation-period'
@@ -219,7 +219,7 @@ export async function addEmployeeToRun(
   const baseAmount =
     emp.salary_type === 'monthly'
       ? degreeAdjustedMonthlySalary(emp.monthly_salary, emp.employment_degree)
-      : roundOre((emp.hourly_rate || 0) * (args.hoursWorked || 0))
+      : multiplyOre(emp.hourly_rate || 0, args.hoursWorked || 0)
 
   const { error: lineError } = await whileRunOpen(supabase.from('salary_line_items').insert({
     salary_run_employee_id: (sre as { id: string }).id,
@@ -583,7 +583,7 @@ export async function setRunEmployeeSalary(
   // and reporting failure for an applied change is worse than a briefly stale
   // display row (matches the pre-refactor route behavior).
   if (hasMonthly) {
-    const baseAmount = roundOre(monthly * (data.employment_degree / 100))
+    const baseAmount = degreeAdjustedMonthlySalary(monthly, data.employment_degree)
     await whileRunOpen(
       supabase
         .from('salary_line_items')
@@ -593,7 +593,7 @@ export async function setRunEmployeeSalary(
         .eq('item_type', 'monthly_salary'),
     )
   } else {
-    const baseAmount = roundOre((hourlyRate || 0) * (hours || 0))
+    const baseAmount = multiplyOre(hourlyRate || 0, hours || 0)
     await whileRunOpen(
       supabase
         .from('salary_line_items')

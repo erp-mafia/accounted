@@ -26,6 +26,7 @@ import type { SIEPreparedEntry } from './sie-job-contract'
 import { ORE_ROUNDING_ACCOUNT, roundOre } from '@/lib/money'
 import { lineBalance } from '@/lib/bookkeeping/line-balance'
 import { isResultatkonto } from '@/lib/bookkeeping/bas-data/result-accounts'
+import { isResultClosingDay } from '@/lib/bookkeeping/result-closing-day'
 import { getMappingStats } from './account-mapper'
 import {
   calculateFileHash,
@@ -664,7 +665,7 @@ export function validateIBBalance(
 
   // First: check the raw file-level IB balance (all accounts, before mapping)
   const rawTotal = currentYearBalances.reduce((sum, b) => sum + b.amount, 0)
-  const fileImbalance = Math.round(Math.abs(rawTotal) * 100) / 100
+  const fileImbalance = roundOre(Math.abs(rawTotal))
 
   // Build mapped lines and track excluded account totals
   const lines: CreateJournalEntryLineInput[] = []
@@ -703,7 +704,7 @@ export function validateIBBalance(
     lines,
     roundingAdjustment: lineBalance(lines).difference,
     fileImbalance,
-    excludedAccountsTotal: Math.round(excludedTotal * 100) / 100,
+    excludedAccountsTotal: roundOre(excludedTotal),
   }
 }
 
@@ -1323,10 +1324,10 @@ type ClosingLineLike = { account_number: string; debit_amount: number; credit_am
 
 /**
  * Net (debit - credit) per target account of the file's resultatavslut among
- * the vouchers the import books: dated on the fiscal year's last day, every
- * line on a result account (BAS class 3-8) or on the form's årets resultat
- * account, at least one of each. The shape result_closing_entry_ids reads in
- * the books.
+ * the vouchers the import books: dated when a closing is (isResultClosingDay),
+ * every line on a result account (BAS class 3-8) or on the form's årets
+ * resultat account, at least one of each. The shape result_closing_entry_ids
+ * reads in the books.
  */
 export function resultClosingMovementsOf(
   entries: ReadonlyArray<{ date: string; lines: ReadonlyArray<ClosingLineLike> }>,
@@ -1336,7 +1337,7 @@ export function resultClosingMovementsOf(
   const net = new Map<string, number>()
   if (!fiscalYearEnd) return net
   for (const entry of entries) {
-    if (entry.date !== fiscalYearEnd) continue
+    if (!isResultClosingDay(entry.date, fiscalYearEnd)) continue
     const accounts = entry.lines.map((line) => line.account_number)
     const closingShaped = accounts.every((a) => a === resultAccount || isResultatkonto(a))
       && accounts.some((a) => a === resultAccount) && accounts.some(isResultatkonto)

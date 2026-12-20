@@ -602,6 +602,7 @@ async function orgNumberFromBody(request: Request): Promise<string | null> {
     const value = body && typeof body === 'object' ? body.org_number : null
     return typeof value === 'string' && value.trim() !== '' ? value : null
   } catch {
+    // Not JSON: no org number, which the routes answer as a missing one.
     return null
   }
 }
@@ -1411,7 +1412,7 @@ export const ticExtension: Extension = {
       handler: async (request: Request) => {
         // A malformed cookie must still be clearable rather than turning
         // Avbryt into a 500.
-        const flow = await readBankIdFlow(request).catch(() => null)
+        const flow = await readBankIdFlow(request).catch(() => null) // see above: cleared all the same
 
         if (flow && request.headers.get(BANKID_FLOW_ID_HEADER) !== flow.flowId) {
           // A newer tab replaced the shared cookie. This caller may settle its

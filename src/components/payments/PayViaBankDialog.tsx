@@ -108,6 +108,7 @@ async function lookupRegisteredNames(list: PaymentOrder[]): Promise<Map<string, 
         })
         return [o.id, result] as const
       } catch {
+        // no lookup: the order is shown without a registered name
         return null
       }
     }),
@@ -578,6 +579,7 @@ export default function PayViaBankDialog({ open, onOpenChange, invoiceIds, invoi
           <BankIdSigningFlow
             orders={orders.map((o) => ({ id: o.id, payee_name: o.payee_name, amount: Number(o.amount), currency: o.currency }))}
             signerKnown={signerKnownFor(availability, accountId)}
+            signerRemembered={availability.signer_remembered}
             ownerMustSign={ownerMustSignFor(availability, accountId)}
             bankName={account?.bank_name ?? null}
             closeButton={closeButton}

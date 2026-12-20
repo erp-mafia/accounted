@@ -137,6 +137,7 @@ import { clickKeepsLastRead, keepsLastRead } from '@/lib/lists/last-read'
 import { INVOICE_LIST_PATHS, INVOICE_RECORD_BASE, invoiceListLastRead } from '@/lib/invoices/invoice-list-last-read'
 import {
   Dialog,
+  DialogConsequence,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -187,6 +188,7 @@ import {
   type InvoiceMailboxView,
   type MailboxSendBlock,
 } from '@/lib/invoices/digital-mailbox-view'
+import { roundOre } from '@/lib/money'
 
 /** Minimized Peppol delivery projection from GET /api/invoices/[id]/peppol/deliveries. */
 interface PeppolDeliveryView {
@@ -516,6 +518,19 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
   // A send stopped at what the month includes: the service to open or ask for more of, and the mailbox the send was for (null: Peppol).
   const [usageCharge, setUsageCharge] = useState<{ kind: UsageKind; included: number; unitPriceOre: number; byraName: string | null; mailbox: DigitalMailboxProviderId | null } | null>(null)
   const [showPeppolSendDialog, setShowPeppolSendDialog] = useState(false)
+  // Why the last press in the Peppol dialog was refused. It stays in the footer
+  // until the next press, as in the email dialog: a send the Peppol rules stop
+  // leaves no delivery on the page to say it. A dialog opened again starts
+  // clean, and one closed meanwhile, or left with the page, gets the toast.
+  const [peppolRefusal, setPeppolRefusal] = useState<string | null>(null)
+  const peppolDialogOpenRef = useRef(false)
+  useEffect(() => {
+    peppolDialogOpenRef.current = showPeppolSendDialog
+    if (showPeppolSendDialog) setPeppolRefusal(null)
+    return () => {
+      peppolDialogOpenRef.current = false
+    }
+  }, [showPeppolSendDialog])
   // A file uploading into the Peppol dialog's Bilagor: the send waits (crm#1545).
   const [peppolAttachmentsBusy, setPeppolAttachmentsBusy] = useState(false)
   // Whether this deployment has a contracted Access Point switched on; the
@@ -680,6 +695,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
       }
       return payload.data?.deduction_personnummer_masked ?? null
     } catch {
+      // null renders "could not be read" (deduction_personnummer_unreadable), never the digits
       return null
     }
   }
@@ -706,7 +722,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
           if (!Array.isArray(payload.data)) return null
           return payload.data.map((doc) => ({ id: doc.id, file_name: doc.file_name }))
         })
-        .catch(() => null),
+        .catch(() => null), // null: no original is listed, unlike [] which says it is missing
     ])
     const entry = entryRes.data as {
       voucher_series: string | null
@@ -986,7 +1002,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
         if (seq !== bookPreviewSeqRef.current) return
         if (data?.next != null) setBookVoucherPreview(`${data.series}${data.next}`)
       })
-      .catch(() => {})
+      .catch(() => {}) // a preview only: the dialog books without showing the next number
   }
 
   async function handleBook() {
@@ -1690,6 +1706,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
   async function sendViaPeppol() {
     if (!invoice) return
     setIsSendingPeppol(true)
+    setPeppolRefusal(null)
 
     try {
       const response = await fetch(`/api/invoices/${invoice.id}/peppol/send`, { method: 'POST' })
@@ -1726,16 +1743,14 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
       await fetchInvoice()
       await loadPeppolDeliveries()
     } catch (error) {
-      toast({
-        title: t('peppol_send_failed_title'),
-        description: error instanceof Error
-          ? getUserErrorMessage(error, { locale: locale.startsWith('sv') ? 'sv' : 'en' })
-          : getUserErrorMessage(error, {
-              context: 'invoice',
-              locale: locale.startsWith('sv') ? 'sv' : 'en',
-            }),
-        variant: 'destructive',
-      })
+      const reason = error instanceof Error
+        ? getUserErrorMessage(error, { locale: locale.startsWith('sv') ? 'sv' : 'en' })
+        : getUserErrorMessage(error, {
+            context: 'invoice',
+            locale: locale.startsWith('sv') ? 'sv' : 'en',
+          })
+      if (peppolDialogOpenRef.current) setPeppolRefusal(reason)
+      else toast({ title: t('peppol_send_failed_title'), description: reason, variant: 'destructive' })
       // A failed send can still have issued the draft and recorded a failed
       // delivery: show where the invoice stands.
       await fetchInvoice()
@@ -3371,7 +3386,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
                     <span>{t('amount_to_pay')}</span>
                     <span className="font-display text-xl">
                       {formatCurrency(
-                        Math.round((amountToPay.toPay + Math.abs(invoice.deduction_reclaimed_total ?? 0)) * 100) / 100,
+                        roundOre(amountToPay.toPay + Math.abs(invoice.deduction_reclaimed_total ?? 0)),
                         invoice.currency,
                       )}
                     </span>
@@ -4075,6 +4090,13 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
             />
           )}
           <DialogFooter>
+            {peppolRefusal && (
+              <DialogConsequence role="alert" className="text-destructive [overflow-wrap:anywhere]">
+                <span className="font-medium">{t('peppol_send_failed_title')}.</span>{' '}
+                {/* A reason can name a file or quote the operator: masked, and it wraps inside a long word. */}
+                <span data-ph-mask="">{peppolRefusal}</span>
+              </DialogConsequence>
+            )}
             <Button
               variant="outline"
               onClick={() => setShowPeppolSendDialog(false)}

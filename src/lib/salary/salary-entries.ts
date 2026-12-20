@@ -20,7 +20,7 @@ import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { createLogger } from '@/lib/logger'
 import type { LinkBasisColumns } from '@/lib/links/link-basis'
 import { linkBasisColumns } from '@/lib/links/stamp'
-import { roundOre } from '@/lib/money'
+import { multiplyDivideOre, roundOre, sumOre } from '@/lib/money'
 import { categoryForTemplateGroup } from '@/lib/posting/categories'
 import { mappingVersion } from '@/lib/posting/mapping-version'
 import { postingPort } from '@/lib/posting/port'
@@ -866,7 +866,7 @@ function buildSalaryLines(
     // full gross amount, book the remainder to the default salary account so the
     // entry balances. Without this, an employee with overtime line items but no
     // base-salary line item would fail the check_journal_entry_balance() trigger.
-    const baseRemainder = Math.round((emp.gross_salary - lineItemTotal) * 100) / 100
+    const baseRemainder = roundOre(emp.gross_salary - lineItemTotal)
     if (baseRemainder !== 0) {
       addExpense(salaryAccount, dimensions, baseRemainder)
     }
@@ -917,7 +917,7 @@ function buildSalaryLines(
     lines.push({
       account_number: SALARY_ACCOUNTS.TAX_WITHHELD,
       debit_amount: 0,
-      credit_amount: Math.round(totalTax * 100) / 100,
+      credit_amount: roundOre(totalTax),
       line_description: `${desc}: Personalskatt`,
     })
   }
@@ -928,7 +928,7 @@ function buildSalaryLines(
     lines.push({
       account_number: bankAccount,
       debit_amount: 0,
-      credit_amount: Math.round(totalNet * 100) / 100,
+      credit_amount: roundOre(totalNet),
       line_description: `${desc}: Nettolön`,
     })
   }
@@ -1008,9 +1008,9 @@ function splitOverWageBags(
   split: Array<{ dimensions?: LineDimensions; weight: number }>,
 ): Array<{ dimensions?: LineDimensions; amount: number }> {
   if (split.length === 1) return [{ dimensions: split[0].dimensions, amount }]
-  const total = split.reduce((sum, w) => sum + w.weight, 0)
+  const total = sumOre(split.map((w) => w.weight))
   const heaviest = split.reduce((best, w, i) => (w.weight > split[best].weight ? i : best), 0)
-  const parts = split.map((w, i) => ({ dimensions: w.dimensions, amount: i === heaviest ? 0 : roundOre((amount * w.weight) / total) }))
+  const parts = split.map((w, i) => ({ dimensions: w.dimensions, amount: i === heaviest ? 0 : multiplyDivideOre(amount, w.weight, total) }))
   parts[heaviest].amount = roundOre(amount - parts.reduce((sum, p) => sum + p.amount, 0))
   return parts
 }
@@ -1276,8 +1276,8 @@ function buildVacationLines(
   totalVacation: number,
   totalVacationAvgifter: number
 ): CreateJournalEntryLineInput[] {
-  const roundedVacation = Math.round(totalVacation * 100) / 100
-  const roundedAvgifter = Math.round(totalVacationAvgifter * 100) / 100
+  const roundedVacation = roundOre(totalVacation)
+  const roundedAvgifter = roundOre(totalVacationAvgifter)
 
   const lines: CreateJournalEntryLineInput[] = []
 
@@ -1344,7 +1344,7 @@ function buildPensionLines(
   desc: string,
   totalSlp: number
 ): CreateJournalEntryLineInput[] {
-  const roundedSlp = Math.round(totalSlp * 100) / 100
+  const roundedSlp = roundOre(totalSlp)
 
   // Dimensions PR8: pension + SLP cost per bag, liabilities aggregated.
   // Credits equal the sum of the rounded debit buckets (balance by

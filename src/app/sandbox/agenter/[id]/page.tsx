@@ -16,6 +16,7 @@ async function packBody(segment: string): Promise<string | null> {
     const file = await readFile(path.join(process.cwd(), '.claude', 'skills', PACK_DIRS[tier], slug, 'SKILL.md'), 'utf8')
     return file.replace(/^---\n[\s\S]*?\n---\n/, '').trim()
   } catch {
+    // No readable SKILL.md for this pack: the sandbox page shows it without a body, as for an unknown id.
     return null
   }
 }

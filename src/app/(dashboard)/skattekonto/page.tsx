@@ -451,7 +451,7 @@ export default function SkattekontoPage() {
     navigator.clipboard
       .writeText(ocr)
       .then(() => toast({ title: 'OCR kopierat' }))
-      .catch(() => {})
+      .catch(() => {}) // clipboard refused (no permission): no toast, the OCR stays on screen to copy by hand
   }
 
   async function unignoreRow(id: string) {

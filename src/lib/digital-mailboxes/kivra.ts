@@ -297,6 +297,7 @@ function countryName(code: string | null): string {
   try {
     return new Intl.DisplayNames(['en'], { type: 'region' }).of(iso) ?? iso
   } catch {
+    // Not a region code Intl knows: the stored value as it stands.
     return code?.trim() || 'Sweden'
   }
 }

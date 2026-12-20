@@ -111,6 +111,7 @@ export default function OrderBookingDialog({
         rateUnknown: bookingBreakdown(order).length === 0,
       }
     } catch {
+      // no prefill: the person fills the lines; nothing is ever booked from a prefill
       return null
     }
   }, [order, storeSettings, paymentAccount, fxUnresolved, accountValid])

@@ -128,7 +128,7 @@ export function rcBasisTotalsByRate(
       const t = totals.get(account)
       if (t) sum += t.debit - t.credit
     }
-    return Math.round(sum * 100) / 100
+    return roundOre(sum)
   }
   const result = {
     r25: sumGroup(RC_BASIS_ACCOUNTS_BY_RATE.r25),

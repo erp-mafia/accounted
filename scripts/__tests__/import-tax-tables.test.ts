@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { parseLine } from '../import-tax-tables'
+import { emitModule, parseLine } from '../import-tax-tables'
 
 // Build a fixed-width SKV 434 record: prefix(5) income_from(7) income_to(7)
 // then six 5-char columns = 49 chars.
@@ -36,5 +36,21 @@ describe('parseLine', () => {
   it('skips non-table lines (headers, short lines)', () => {
     expect(parseLine('RUBRIK ALLMANNA TABELLER 2026')).toBeNull()
     expect(parseLine('')).toBeNull()
+  })
+})
+
+describe('emitModule', () => {
+  it('keeps a year that is already there when the next one is added', () => {
+    const table = (upTo: number) => [
+      { tableNumber: 29, rows: [[1, upTo, 1, 2, 3, 4, 5, 6, 0], [upTo + 1, 0, 32, 30, 32, 28, 33, 34, 1]] as const },
+    ]
+    const source = emitModule([
+      { year: 2026, tables: table(2000) as never },
+      { year: 2027, tables: table(2100) as never },
+    ])
+    expect(source).toContain('export const FALLBACK_TAX_TABLES_2026: FallbackTaxYear = {\n  29: [\n    [1, 2000, 1, 2, 3, 4, 5, 6, 0]')
+    expect(source).toContain('export const FALLBACK_TAX_TABLES_2027: FallbackTaxYear = {\n  29: [\n    [1, 2100, 1, 2, 3, 4, 5, 6, 0]')
+    expect(source).toContain('  2026: FALLBACK_TAX_TABLES_2026,\n  2027: FALLBACK_TAX_TABLES_2027,\n}')
+    expect(source).toContain('new Set([2026, 2027])')
   })
 })

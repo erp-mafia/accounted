@@ -4,6 +4,7 @@ import { redirect } from 'next/navigation'
 import { cookies, headers } from 'next/headers'
 import DashboardNav from '@/components/dashboard/DashboardNav'
 import DashboardLoading from './loading'
+import { passesNavGates } from '@/lib/navigation/nav-gates'
 import { navRollouts } from '@/lib/navigation/nav-rollouts'
 import { DashboardRouteShell } from '@/components/dashboard/DashboardRouteShell'
 import { OnboardingSignOut } from '@/components/onboarding/OnboardingSignOut'
@@ -479,6 +480,7 @@ export default async function DashboardLayout({
     try {
       return new URL(getBranding().appUrl).hostname
     } catch {
+      // an app URL that does not parse: the cockpit link is resolved without a canonical domain
       return ''
     }
   })()
@@ -752,6 +754,13 @@ export default async function DashboardLayout({
     bookingScreen: isBookingScreenEnabled(companyId),
     // Which page the inbox is, as the menu reads it: links to the inbox lead there (useInboxHref).
     inkorgV2: navGate.inkorgV2Enabled,
+    // The employees page, by the menu's own gate: the members page names the employee's login there.
+    showsEmployees: passesNavGates({ href: '/salary/employees', module: 'payroll' }, {
+      ...navGate,
+      capabilities: entitlements.capabilities,
+      hiddenNavHrefs: new Set(getBranding().hiddenNavHrefs),
+      role: memberRow.role,
+    }),
   }
 
   // Signpost gate (WL-01): a company is opened ONLY on its home domain. When

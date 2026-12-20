@@ -15,6 +15,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel,
 import { Checkbox } from '@/components/ui/checkbox'
 import { DataListEmpty, DataListLoading } from '@/components/ui/data-list'
 import { EmptyState, LoadError } from '@/components/ui/empty-state'
+import { HEM_HREF } from '@/lib/navigation/hem-address'
 import { PageHeader } from '@/components/ui/page-header'
 import { LateReveal, Skeleton } from '@/components/ui/skeleton'
 import { AttnLine } from '@/components/ui/attn-line'
@@ -474,6 +475,7 @@ function stagedDay(op: PendingOperation): string {
 
 export default function PendingOperationsPage() {
   const t = useTranslations('pending')
+  const tHem = useTranslations('hem')
   // A proposal's title in the viewer's language (lib/pending-operations/staged-title.ts).
   const proposalTitle = useProposalTitle()
   const tCollections = useTranslations('collections')
@@ -2107,12 +2109,14 @@ export default function PendingOperationsPage() {
           <LoadError title={t('load_failed_title')} onRetry={() => void fetchOperations()} />
         ) : filteredOperations.length === 0 ? (
           activeTab === 'pending' ? (
-            /* Concept empty state: the queue is the good news. */
+            /* The queue is the good news; what else waits is on Hem. */
             <EmptyState
               tone="done"
               icon={CheckIcon}
               title={t('empty_pending_title')}
               description={t('empty_pending_description')}
+              actionLabel={tHem('back_home')}
+              actionHref={HEM_HREF}
             />
           ) : (
             <DataListEmpty

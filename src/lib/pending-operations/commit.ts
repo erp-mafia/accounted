@@ -101,9 +101,12 @@ import {
 } from '@/lib/bookkeeping/ledger-business-events'
 import { bankLineStornoBusinessEvent, ownRowsStornoBusinessEvent } from '@/lib/bookkeeping/bank-line-business-events'
 import {
+  accountsOpeningBalanceLeavesOut,
   existingOpeningBalanceMessage,
   findExistingOpeningBalance,
+  leavesAccountsOutMessage,
   OPENING_BALANCE_EXISTS_CODE,
+  OPENING_BALANCE_LEAVES_ACCOUNTS_OUT_CODE,
   type ExistingOpeningBalance,
 } from '@/lib/import/opening-balance/existing'
 import { linkOpeningBalance, OpeningBalanceExistsError } from '@/lib/import/opening-balance/existing'
@@ -620,9 +623,15 @@ function customerMissingResult(): ExecutorResult {
  * is rethrown so the dispatcher's catch handles it.
  */
 function registeredOperationFailure(outcome: Extract<OperationOutcome<unknown>, { ok: false }>): ExecutorResult {
-  if (outcome.error) throw outcome.error
-  const entry = getErrorEntry(outcome.code)
   const partial = outcome.partialPostedIds && Object.keys(outcome.partialPostedIds).length > 0
+  if (outcome.error) {
+    // A read that failed before any write (returnToPending) keeps the
+    // proposal pending: thrown, the dispatcher would reject it. Its cause is
+    // logged instead.
+    if (!outcome.returnToPending || partial) throw outcome.error
+    log.error('operation read failed before any write; the proposal stays pending', toError(outcome.error), { code: outcome.code })
+  }
+  const entry = getErrorEntry(outcome.code)
   return {
     // Never an empty string: an empty error reads as success downstream.
     // Swedish first, like every other executor: the approver reads it.
@@ -997,6 +1006,9 @@ async function commitCategorizeTransaction(
     const attachParams = {
       transaction_id: txId,
       document_id: params.document_id,
+      // Staged with copy: a document another row or verifikat holds by now
+      // stays there, and this row is booked on a copy of it.
+      ...(params.copy != null ? { copy: params.copy } : {}),
       ...(params.mismatch_reason != null ? { mismatch_reason: params.mismatch_reason } : {}),
     }
     const attachInput = transactionsAttachDocument.input.safeParse(attachParams)
@@ -1036,6 +1048,7 @@ async function commitCategorizeTransaction(
       document_id: pin.data?.document_id ?? attachInput.data.document_id,
       previous_document_id: pin.data?.previous_document_id ?? null,
       moved_from_transaction_ids: pin.data?.moved_from_transaction_ids ?? [],
+      ...(pin.data?.copy_of_document_id ? { copy_of_document_id: pin.data.copy_of_document_id } : {}),
     }
   }
 
@@ -3069,8 +3082,9 @@ async function commitSendCreditNote(
   const original = await readCreditNoteEmailOriginal(supabase, companyId, creditNote)
   let company: CompanySettings | null = null
   if (original) {
-    const { data, error } = await supabase.from('company_settings').select('*').eq('company_id', companyId).single()
-    if (error || !data) return { error: 'Company settings missing', status: 500 }
+    const { data, error } = await supabase.from('company_settings').select('*').eq('company_id', companyId).maybeSingle()
+    if (error) return readFailureKeepsPending(error, companyId, 'company_settings')
+    if (!data) return { error: 'Company settings missing', status: 500 }
     company = data as CompanySettings
   }
   const refused = creditNoteEmailRefusal(creditNote, original, company?.accounting_method)
@@ -3256,9 +3270,10 @@ async function commitSendInvoice(
   if (!customer.email?.trim()) return { error: 'Customer has no email address', status: 400 }
 
   const { data: company, error: companyError } = await supabase
-    .from('company_settings').select('*').eq('company_id', companyId).single()
+    .from('company_settings').select('*').eq('company_id', companyId).maybeSingle()
 
-  if (companyError || !company) return { error: 'Company settings missing', status: 500 }
+  if (companyError) return readFailureKeepsPending(companyError, companyId, 'company_settings')
+  if (!company) return { error: 'Company settings missing', status: 500 }
 
   const paymentAccountRequired = invoiceRequiresPaymentAccount(invoice as Invoice)
   // Freeze the chosen bank account's payee at issue (no-op without a choice).
@@ -3741,9 +3756,10 @@ async function commitMarkInvoiceSent(
     .from('company_settings')
     .select('*')
     .eq('company_id', companyId)
-    .single()
+    .maybeSingle()
 
-  if (settingsError || !settings) return { error: 'Company settings missing', status: 500 }
+  if (settingsError) return readFailureKeepsPending(settingsError, companyId, 'company_settings')
+  if (!settings) return { error: 'Company settings missing', status: 500 }
 
   // The dashboard's issue step (issueAndBookInvoice): payee frozen, payment-
   // account and VAT-number guards, the number, status sent + the verifikat
@@ -4904,6 +4920,7 @@ function describeSupplierInvoiceInputViolation(
 function inboxConversionFailure(
   outcome: Extract<OperationOutcome<unknown>, { ok: false }>,
   inboxItemId: string,
+  companyId: string,
 ): ExecutorResult {
   // Idempotency: a re-fired commit (a retry, a double click on the approval, a
   // racy MCP call) must not make a second leverantörsfaktura for the same row.
@@ -4916,6 +4933,8 @@ function inboxConversionFailure(
   // Resolved before an ankomstnummer is drawn, so a temporary Riksbanken
   // refusal leaves the operation approvable.
   if (outcome.details?.temporary) return exchangeRateRetryLater()
+  // A read before any write failed (the supplier): the proposal stays pending.
+  if (outcome.returnToPending) return readFailureKeepsPending(outcome.error, companyId, 'inbox_convert')
   if (isBookkeepingError(outcome.error)) throw outcome.error
 
   const invalidColumn = describeSupplierInvoiceInputViolation(outcome.error as { code?: string; message?: string } | null)
@@ -4968,7 +4987,7 @@ async function commitCreateSupplierInvoiceFromInbox(
     staged.body,
     { approvedTotal: staged.approvedTotal, ...(opts.requireOpenItem ? { requireOpenItem: true } : {}) },
   )
-  if (!outcome.ok) return inboxConversionFailure(outcome, staged.inboxItemId)
+  if (!outcome.ok) return inboxConversionFailure(outcome, staged.inboxItemId, companyId)
   if (outcome.dryRun) return { data: outcome.preview }
   return {
     data: {
@@ -5162,6 +5181,8 @@ async function commitDeleteDraftInvoice(
           status: 409,
         }
       case 'INVOICE_DELETE_FAILED':
+        // The draft could not be read: nothing was written, so the proposal stays pending.
+        if (result.readFailed) return readFailureKeepsPending(result.cause, companyId, 'invoices')
         return {
           error: `Failed to remove draft invoice: ${result.cause.message}`,
           errorCode: 'INVOICE_DELETE_FAILED',
@@ -5509,6 +5530,23 @@ async function commitCreateVoucher(
       return {
         error: existingOpeningBalanceMessage(existingIb),
         errorCode: OPENING_BALANCE_EXISTS_CODE,
+        status: 409,
+      }
+    }
+
+    // Constraint 4: it is the year's whole IB (#5524). The year is pointed at
+    // it below and opens on its lines alone, so an event on the first day
+    // marked as the IB put every other account at zero.
+    let leftOut: string[]
+    try {
+      leftOut = await accountsOpeningBalanceLeavesOut(supabase, companyId, period.period_start, lines.map((l) => l.account_number))
+    } catch (err) {
+      return readFailureKeepsPending(err, companyId, 'opening_balance_accounts_left_out')
+    }
+    if (leftOut.length > 0) {
+      return {
+        error: leavesAccountsOutMessage(leftOut),
+        errorCode: OPENING_BALANCE_LEAVES_ACCOUNTS_OUT_CODE,
         status: 409,
       }
     }
@@ -6241,6 +6279,9 @@ async function commitGenerateAgi(
       },
     }
   } catch (err) {
+    // The run could not be read, before anything was written.
+    const { isAgiRunReadFailure } = await import('@/lib/salary/agi/generate-declaration')
+    if (isAgiRunReadFailure(err)) return readFailureKeepsPending(err, companyId, 'salary_runs')
     return {
       error: err instanceof Error ? err.message : 'Failed to generate AGI',
       status: 500,
@@ -6551,6 +6592,8 @@ async function commitBookSalaryRun(
       // date still ahead (crm#1216); the executor refuses it otherwise.
       confirmPaymentDateAhead: params.confirm_payment_date_ahead === true,
     })
+    // The run or its roster could not be read, before any status moved.
+    if (!result.ok && result.readFailed) return readFailureKeepsPending(result.dbError, companyId, 'salary_runs')
     if (!result.ok) {
       const entry = getErrorEntry(result.code)
       const detail =

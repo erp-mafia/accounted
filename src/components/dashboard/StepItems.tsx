@@ -6,6 +6,7 @@ import { useLocale, useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
 import { LateReveal, Skeleton } from '@/components/ui/skeleton'
 import { LIST_BLEED_CLASS, QUIET_LINK_CLASS, TD_CLASS, TH_CLASS } from '@/components/ui/dry-table'
+import { pressRowLink } from '@/components/ui/row-press'
 import { createClient } from '@/lib/supabase/client'
 import { useCompanyOptional } from '@/contexts/CompanyContext'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
@@ -32,6 +33,7 @@ import { bookingScreenHref } from '@/lib/bookkeeping/booking-screen'
 import { buildToBookRows, toBookListHref, toBookScreenSubject, TO_BOOK_RETURN_PARAM, type ToBookBankRow } from '@/lib/bookkeeping/to-book'
 import { readInboxItems, toBookDocuments } from '@/components/bookkeeping/to-book-documents'
 import { readInSlices } from '@/lib/supabase/read-in-slices'
+import { roundOre } from '@/lib/money'
 
 /**
  * What stands behind a count row, inside its Börja step: the first few items
@@ -572,7 +574,7 @@ export function summarize(items: readonly StepItem[], total: number): StepItemsS
   const currencies = new Set(items.map((item) => item.currency ?? 'SEK'))
   const sum =
     complete && currencies.size === 1 && items.every((item) => item.amount != null)
-      ? { value: Math.round(items.reduce((acc, item) => acc + (item.amount as number), 0) * 100) / 100, currency: [...currencies][0] }
+      ? { value: roundOre(items.reduce((acc, item) => acc + (item.amount as number), 0)), currency: [...currencies][0] }
       : null
   return { earliest, sum }
 }
@@ -765,7 +767,7 @@ export function StepItems({
         </thead>
         <tbody>
           {shown.map((item) => (
-            <tr key={item.id} className="group relative hover:bg-secondary/35">
+            <tr key={item.id} className="group cursor-pointer hover:bg-secondary/35" onClick={pressRowLink}>
               <td className={cn(TD_CLASS, 'max-w-0')} data-ph-mask="">
                 <span className="flex min-w-0 items-center gap-2">
                   {/* On a phone the door is its mark beside the name; from sm up it has a column with its name. */}
@@ -774,11 +776,12 @@ export function StepItems({
                       <DoorMark door={item.door} />
                     </span>
                   )}
-                  {/* The name is the link, stretched over the row: one tab stop, the whole row to press. */}
+                  {/* The name is the link: one tab stop, and a press anywhere on the row presses it (pressRowLink). */}
                   <Link
                     href={item.href}
+                    data-row-link=""
                     className={cn(
-                      'min-w-0 truncate text-strong after:absolute after:inset-0 focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-ring/70',
+                      'min-w-0 truncate rounded-sm text-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70',
                       // On a phone the name gives way before the sentence beside it does.
                       item.booked && 'max-sm:min-w-10 max-sm:shrink-[99]',
                     )}
@@ -811,11 +814,9 @@ export function StepItems({
               {withBooked && (
                 <td className={cn(TD_CLASS, 'w-px whitespace-nowrap pl-4 text-right')}>
                   {item.booked && (
-                    // Above the row's stretched link.
                     <Button
                       type="button"
                       variant="outline"
-                      className="relative z-10"
                       disabled={!canWrite || markingId !== null}
                       title={lockedTitle}
                       loading={markingId === item.id}

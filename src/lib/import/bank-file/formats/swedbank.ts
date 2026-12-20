@@ -21,7 +21,7 @@ import { prepareContent } from '../../shared/encoding'
 import { normalizeDate } from '../date-utils'
 import { parseCSVLine } from './nordea'
 import { accountIdentity, sharedAccountIdentity } from '../account-identity'
-import { inferDecimalMark, parseSwedishAmount } from '@/lib/money'
+import { inferDecimalMark, parseSwedishAmount, roundOre } from '@/lib/money'
 
 /**
  * Check if a header value matches any of the given patterns (case-insensitive)
@@ -215,8 +215,8 @@ export const swedbankFormat: BankFileFormat = {
         total_rows: lines.length - headerLineIdx - 1,
         parsed_rows: transactions.length,
         skipped_rows: skippedRows,
-        total_income: Math.round(transactions.filter((t) => t.amount > 0).reduce((s, t) => s + t.amount, 0) * 100) / 100,
-        total_expenses: Math.round(transactions.filter((t) => t.amount < 0).reduce((s, t) => s + t.amount, 0) * 100) / 100,
+        total_income: roundOre(transactions.filter((t) => t.amount > 0).reduce((s, t) => s + t.amount, 0)),
+        total_expenses: roundOre(transactions.filter((t) => t.amount < 0).reduce((s, t) => s + t.amount, 0)),
       },
     }
   },

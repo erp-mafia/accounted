@@ -67,7 +67,9 @@ export function createClient(): BrowserSupabaseClient {
   // Push a rotated token to open channels right away instead of at the
   // next heartbeat. setAuth() without an argument re-reads the callback.
   onBrowserAccessTokenChange((token) => {
-    if (token) void client.realtime.setAuth().catch(() => {})
+    // A failed push keeps the open channels on the old token until the next
+    // heartbeat, which asks the callback again.
+    if (token) void client.realtime.setAuth().catch(() => {}) // retried at the next heartbeat
   })
   return client
 }

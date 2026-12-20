@@ -89,7 +89,7 @@ export interface ProposePaymentLinesInput {
 }
 
 function toFormAmount(n: number): string {
-  const rounded = Math.round(n * 100) / 100
+  const rounded = roundOre(n)
   return rounded === 0 ? '' : rounded.toString()
 }
 
@@ -320,7 +320,7 @@ function proposeAccrualLines(
 
     if (gainSek !== 0) lines.push(toFormLine(fxDifferenceLine(gainSek)))
   } else {
-    const amount = Math.round(bookedSekAmount * 100) / 100
+    const amount = roundOre(bookedSekAmount)
     // The customer pays "Att betala": the total plus the öresavrundning. On a
     // SEK invoice whose issue verifikat booked that rounding, 1510 carries it
     // already (carried_sek), so the residual below is 0 and 3740 is not

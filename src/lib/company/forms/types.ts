@@ -133,6 +133,16 @@ export interface LegalFormProfile {
     corporateTaxDispositions: boolean
     /** Whether the product prepares an årsredovisning for the form. */
     arsredovisning: boolean
+    /**
+     * Whether the product writes the form's årsredovisning as an ekonomisk
+     * förening's under lagen (2018:672) om ekonomiska föreningar: adopted at
+     * the föreningsstämma (EFL 6 kap. 9 §), a proposed dividend weighed by
+     * EFL 12 kap. 4 §, the förvaltningsberättelse with the member disclosures
+     * of ÅRL 6 kap. 3 §, and "föreningen" where the document names the
+     * company. False: the aktiebolag wording (årsstämma, ABL 17 kap. 3 §,
+     * "bolaget").
+     */
+    eflArsredovisning: boolean
     /** Frameworks the product offers the form. */
     frameworks: ReadonlyArray<'K1' | 'K2' | 'K3'>
     /** Whether a Bolagsverket iXBRL taxonomy covers the form's årsredovisning (K2 AB only today). */

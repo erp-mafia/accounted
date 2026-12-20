@@ -65,9 +65,10 @@ export async function fetchPeppolRecordRows(
     .from('company_settings')
     .select('*')
     .eq('company_id', companyId)
-    .single()
+    .maybeSingle()
 
-  if (companyError || !company) return { ok: false, code: 'INVOICE_SEND_COMPANY_SETTINGS_MISSING' }
+  if (companyError) throw dbError(companyError, 'Failed to read the company settings for the Peppol document')
+  if (!company) return { ok: false, code: 'INVOICE_SEND_COMPANY_SETTINGS_MISSING' }
 
   return { ok: true, invoice: invoice as PeppolInvoiceRecord, company: company as CompanySettings }
 }

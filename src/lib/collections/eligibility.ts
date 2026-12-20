@@ -1,7 +1,7 @@
 import { isCreditNoteDocument } from '@/lib/bookkeeping/credit-note-state'
 import { isOwedInvoiceStatus } from '@/lib/bookkeeping/matchable-statuses'
 import type { CollectionsFeatures } from '@accounted/connect-contract'
-import { roundOre } from '@/lib/money'
+import { multiplyDivideOre, roundOre } from '@/lib/money'
 import { normalizeOrgNumber } from '@/lib/invariants/org-number'
 import { getAmountToPay } from '@/lib/bookkeeping/invoice-rounding'
 import { normalizeCountryCode } from '@/lib/vat/country-codes'
@@ -209,7 +209,7 @@ export function collectionClaim(
   companyOreRounding: boolean | null,
 ): Eligibility['claim'] {
   const amount = roundOre(getAmountToPay(invoice, { ore_rounding: companyOreRounding ?? true }).toPay)
-  const vatAmount = invoice.total > 0 ? roundOre((invoice.vat_amount * amount) / invoice.total) : 0
+  const vatAmount = invoice.total > 0 ? multiplyDivideOre(invoice.vat_amount, amount, invoice.total) : 0
   const remaining = roundOre(Math.max(0, Math.min(amount, amount - (invoice.paid_amount ?? 0))))
   return { amount, vatAmount: Math.max(0, Math.min(vatAmount, amount)), remaining }
 }

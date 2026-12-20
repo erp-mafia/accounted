@@ -1,4 +1,5 @@
 import { orgNumberKey } from '@/lib/invariants/org-number'
+import { isEntityType, usesPersonnummerAsOrgNumber } from '@/lib/company/entity-type'
 import type { AuthMethod, AuthMethodCredential } from './api-client'
 
 /**
@@ -63,7 +64,8 @@ export function buildPrefilledCredentials(
 ): Record<string, string> | undefined {
   const credential = method?.credentials?.find((c) => c.name === COMPANY_ID_CREDENTIAL)
   if (!credential) return undefined
-  if (company.entity_type === 'enskild_firma') return undefined
+  // A sole trader's number is the owner's personnummer, not a company id.
+  if (isEntityType(company.entity_type) && usesPersonnummerAsOrgNumber(company.entity_type)) return undefined
   const value = companyIdDigits(company)
   if (!value || !matchesTemplate(credential, value)) return undefined
   return { [COMPANY_ID_CREDENTIAL]: value }

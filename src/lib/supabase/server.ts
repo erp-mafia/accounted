@@ -93,6 +93,7 @@ async function currentRequestHeaders(): Promise<Pick<Headers, 'get'> | null> {
   try {
     return await headers()
   } catch {
+    // Outside a request scope, as the docstring says: no request headers.
     return null
   }
 }

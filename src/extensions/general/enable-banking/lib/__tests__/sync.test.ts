@@ -1131,7 +1131,7 @@ describe('syncAccountTransactions', () => {
       '2026-01-01', '2026-06-01', mockIngest
     )
 
-    expect(mockGetAccountBalance).toHaveBeenCalledWith('acc-uid-1', undefined, 'SEK')
+    expect(mockGetAccountBalance).toHaveBeenCalledWith('acc-uid-1', undefined, 'SEK', true)
     expect(account.balance).toBe(1234.56)
     expect(account.available_balance).toBe(1100.5)
     expect(account.balance_updated_at).not.toBe(staleAt)
@@ -1197,7 +1197,7 @@ describe('syncAccountTransactions', () => {
       '2026-01-01', '2026-06-01', mockIngest
     )
 
-    expect(mockGetAccountBalance).toHaveBeenCalledWith('acc-uid-1', undefined, 'SEK')
+    expect(mockGetAccountBalance).toHaveBeenCalledWith('acc-uid-1', undefined, 'SEK', true)
     expect(account.balance).toBe(1234.56)
     expect(account.balance_updated_at).not.toBe(futureAt)
   })
@@ -1272,7 +1272,28 @@ describe('syncAccountTransactions: the person asking', () => {
     expect(mockGetAllTransactionsWithRaw).toHaveBeenCalledWith(
       'acc-uid-1', '2026-07-01', '2026-10-01', undefined, { acceptedHistoryDays: undefined, psu: PSU }
     )
-    expect(mockGetAccountBalance).toHaveBeenCalledWith('acc-uid-1', PSU, 'SEK')
+    expect(mockGetAccountBalance).toHaveBeenCalledWith('acc-uid-1', PSU, 'SEK', true)
+  })
+
+  it('refreshes a fresh balance when a person asked, and not for a person the bank cannot be told of (crm#2774)', async () => {
+    mockGetAccountBalance.mockResolvedValue({ amount: 1234.56, referenceDate: null, type: 'interimAvailable', available: null })
+    const freshAt = new Date(Date.now() - 60 * 60 * 1000).toISOString()
+    const sync = async (signer: typeof SIGNER | { personalNumber: null; ipAddress: string; userAgent: null }) => {
+      const account = makeAccount({ balance: 500, balance_updated_at: freshAt })
+      await syncAccountTransactions(
+        {} as never, COMPANY_ID, USER_ID, CONNECTION_ID, account,
+        '2026-07-01', '2026-10-01', mockIngest, { signer }
+      )
+      return account
+    }
+
+    expect((await sync(SIGNER)).balance).toBe(1234.56)
+    // A bank that refuses the headers is not read again without them: no background read is due.
+    expect(mockGetAccountBalance.mock.calls).toEqual([['acc-uid-1', PSU, 'SEK', false]])
+
+    // Without the headers the read is a background one and counts against the four a day.
+    expect((await sync({ ...SIGNER, userAgent: null })).balance).toBe(500)
+    expect(mockGetAccountBalance).toHaveBeenCalledTimes(1)
   })
 
   it('reads in the background without a person (the cron, the agent)', async () => {

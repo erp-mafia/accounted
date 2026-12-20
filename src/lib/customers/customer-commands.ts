@@ -99,6 +99,8 @@ function readCiphertext(ciphertext: string): string | null {
   try {
     return revealStoredCustomerPersonalNumber(ciphertext)
   } catch {
+    // The caller decides what an unreadable one means: updateCustomer
+    // refuses when it must compare it (see the rerouted check).
     return null
   }
 }
@@ -316,6 +318,12 @@ export async function updateCustomer(
   const rerouted = orgNumberHoldsPersonalNumber(effectiveType, individualOrgNumber)
     ? normalizeReroutedPersonalNumber(individualOrgNumber!)
     : null
+  // A staged ciphertext that cannot be decrypted cannot be compared, and
+  // writing it would clear the org number's personnummer unseen: stop.
+  if (rerouted && ciphertext && submittedPlaintext === null) {
+    log.error('staged personnummer could not be decrypted; update refused', { customerId })
+    return { ok: false, code: 'CUSTOMER_UPDATE_FAILED' }
+  }
   if (
     rerouted
     && personalNumberValue

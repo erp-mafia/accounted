@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { roundOre } from '@/lib/money'
 import { generateVacationLiability, type VacationLiabilityRow } from '@/lib/reports/vacation-liability'
 import { generateTrialBalance } from '@/lib/reports/trial-balance'
 import { splitVacationLiabilityChange } from '@/lib/salary/account-mapping'
@@ -82,7 +83,7 @@ export async function assessVacationLiability(
   // mid-year accruals / reversals that have already touched 2920.
   const row2920 = tb.rows.find((r) => r.account_number === '2920')
   const currentLiability = row2920
-    ? Math.round((row2920.closing_credit - row2920.closing_debit) * 100) / 100
+    ? roundOre(row2920.closing_credit - row2920.closing_debit)
     : 0
 
   // Rule 3: a liability with nobody behind it in Accounted came from

@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { BULK_IGNORE_MAX_ROWS } from '@/lib/transactions/bulk-ignore'
+import { isoDateSchema } from '@/lib/invariants/zod'
 
 // Commit-boundary re-validation for the staged ignore_transaction operation
 // (gnubok_ignore_transaction, issue #1661). Ignoring writes no verifikat: it
@@ -29,7 +30,7 @@ export const IgnoreTransactionParamsSchema = z
     skattekonto_transaction_id: z.string().uuid().optional(),
     transaction_ids: z.array(z.string().uuid()).min(1).max(BULK_IGNORE_MAX_ROWS).optional(),
     cash_account_id: z.string().uuid().optional(),
-    before_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+    before_date: isoDateSchema.optional(),
     // true = ignore (default), false = restore a previously ignored row.
     ignored: z.boolean().default(true),
   })

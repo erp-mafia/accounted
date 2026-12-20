@@ -308,3 +308,9 @@ describe('spreadDeduction', () => {
     }
   })
 })
+
+describe('spreadDeduction on its decimals', () => {
+  it('gives each row its exact share: 1 007 x 100,74 / 4 029,60 is 25,175, so 25,18', () => {
+    expect(spreadDeduction(1007, [100.74, 3928.86])).toEqual([25.18, 981.82])
+  })
+})

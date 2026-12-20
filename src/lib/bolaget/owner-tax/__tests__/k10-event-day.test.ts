@@ -9,7 +9,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createTableMockSupabase } from '@/tests/helpers'
 import type { OperationContext } from '@/lib/operations/types'
 
-vi.mock('@/lib/bolaget/capital/dividends', () => ({ loadDividends: vi.fn(), loadDistributions: vi.fn(), listLedgerDividendPayouts: vi.fn() }))
+vi.mock('@/lib/bolaget/capital/dividends', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/bolaget/capital/dividends')>()),
+  loadDividends: vi.fn(),
+  loadDistributions: vi.fn(),
+  payoutsNotCountedAsReceived: vi.fn(),
+  equityPayoutsAwaitingRecipients: vi.fn().mockResolvedValue([]),
+}))
 vi.mock('@/lib/bolaget/capital/contributions', () => ({ loadContributions: vi.fn() }))
 vi.mock('@/lib/bolaget/capital/ku31', () => ({ loadKu31Settings: vi.fn() }))
 vi.mock('@/lib/bolaget/people', async (importOriginal) => ({ ...(await importOriginal<typeof import('@/lib/bolaget/people')>()), loadRegisterParties: vi.fn() }))
@@ -17,7 +23,7 @@ vi.mock('../payroll', async (importOriginal) => ({ ...(await importOriginal<type
 vi.mock('../ledger', async (importOriginal) => ({ ...(await importOriginal<typeof import('../ledger')>()), accountRangeMovement: vi.fn(), accountRangeBalance: vi.fn() }))
 vi.mock('@/lib/dates/iso', async (importOriginal) => ({ ...(await importOriginal<typeof import('@/lib/dates/iso')>()), todayIsoStockholm: () => '2026-12-04' }))
 
-const { loadDividends, loadDistributions, listLedgerDividendPayouts } = await import('@/lib/bolaget/capital/dividends')
+const { loadDividends, loadDistributions, payoutsNotCountedAsReceived } = await import('@/lib/bolaget/capital/dividends')
 const { loadContributions } = await import('@/lib/bolaget/capital/contributions')
 const { loadKu31Settings } = await import('@/lib/bolaget/capital/ku31')
 const { loadRegisterParties } = await import('@/lib/bolaget/people')
@@ -78,7 +84,7 @@ beforeEach(() => {
   withEvents(RE_ENTERED)
   vi.mocked(loadDividends).mockResolvedValue([])
   vi.mocked(loadDistributions).mockResolvedValue(new Map())
-  vi.mocked(listLedgerDividendPayouts).mockResolvedValue([])
+  vi.mocked(payoutsNotCountedAsReceived).mockResolvedValue([])
   vi.mocked(loadContributions).mockResolvedValue([])
   vi.mocked(loadKu31Settings).mockResolvedValue(null as never)
   vi.mocked(accountRangeMovement).mockResolvedValue(0)

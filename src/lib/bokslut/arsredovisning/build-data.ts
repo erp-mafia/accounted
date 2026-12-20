@@ -149,7 +149,14 @@ import type {
 } from './types'
 import type { Asset, TrialBalanceRow } from '@/types'
 
-import { isEntityType, preparesArsredovisning } from '@/lib/company/entity-type'
+import {
+  hasK3ArsredovisningDocument,
+  isEntityType,
+  keepsShareRegister,
+  preparesArsredovisning,
+  supportsAccountingFramework,
+  writesArsredovisningUnderEfl,
+} from '@/lib/company/entity-type'
 import {
   getFiscalPeriodFramework,
   previousYearFrameworkOf,
@@ -516,7 +523,7 @@ export async function buildArsredovisningReport(
       `Föregående räkenskapsår (${prevPeriodRow.name}) saknar bokföring i Accounted, så jämförelsesiffrorna visar 0 kr. ÅRL 3 kap. 5 § kräver föregående års belopp för varje post. Bokför eller SIE-importera året innan årsredovisningen lämnas in; ett klarmarkerat år öppnas igen under Inställningar > Bokföring > Räkenskapsår.`,
     )
   }
-  const isForening = entityType === 'ekonomisk_forening'
+  const isForening = writesArsredovisningUnderEfl(entityType)
   // A year with no closing entry yet still has its result on the result
   // accounts: it is previewed with Årets resultat from the income statement
   // as the books stand (mapping.currentYearDerived). Completeness
@@ -845,7 +852,9 @@ export async function buildArsredovisningReport(
     ...equity_specification.warnings,
     ...registerOverrideWarnings(narrative, registerTexts),
   ]
-  if (entityType !== 'aktiebolag' && entityType !== 'ekonomisk_forening' && entityType !== 'unknown') {
+  // A form K2 is not offered for (enskild firma, ideell förening, the K3-only
+  // bostadsrättsförening) is still built from the K2 template here.
+  if (isEntityType(entityType) && !supportsAccountingFramework(entityType, 'K2')) {
     warnings.push(
       'Den här årsredovisningen genereras med K2-mallen (BFNAR 2016:10) som standard. För K3- eller annan företagsform kan strukturen behöva justeras manuellt innan inlämning.',
     )
@@ -855,7 +864,7 @@ export async function buildArsredovisningReport(
       'K3-dokumentet för ekonomisk förening använder aktiebolagets uppställning för förändringar i eget kapital: granska insatsposterna manuellt innan inlämning.',
     )
   }
-  if (entityType === 'aktiebolag' && accountingFramework === 'k3') {
+  if (isEntityType(entityType) && hasK3ArsredovisningDocument(entityType) && accountingFramework === 'k3') {
     // Soliditet now reflects the K3 split (79,4 % equity portion of 21xx is
     // folded into eget kapital). 18e/f provides the K3 noter, kassaflöde
     // and separate equity-changes statement so the PDF is now substantively
@@ -1766,7 +1775,7 @@ async function buildK2Noter(
   // förening) is on K2 in this builder; an unknown or other form gets the
   // generic wording so the note never asserts a framework it is not on.
   const preparesAnnualReport = isEntityType(entityType) && preparesArsredovisning(entityType)
-  const isAbK2 = entityType === 'aktiebolag'
+  const isAbK2 = isEntityType(entityType) && keepsShareRegister(entityType)
   const principles = preparesAnnualReport
     ? 'Årsredovisningen är upprättad i enlighet med Årsredovisningslagen och Bokföringsnämndens allmänna råd BFNAR 2016:10 Årsredovisning i mindre företag (K2).'
     : 'Årsredovisningen är upprättad i enlighet med Årsredovisningslagen och Bokföringsnämndens allmänna råd.'
@@ -1917,7 +1926,7 @@ async function buildK2Noter(
   )
   if (medelantal > 0 || (isEntityType(entityType) && preparesArsredovisning(entityType))) {
     const medelantalNote = resolveMedelantalNote({
-      subject: entityType === 'ekonomisk_forening' ? 'Föreningen' : 'Bolaget',
+      subject: writesArsredovisningUnderEfl(entityType) ? 'Föreningen' : 'Bolaget',
       medelantal,
       hasOverride: hasMedelantalOverride(narrative?.medelantal_anstallda_override),
       tbFullRows,
@@ -2080,7 +2089,7 @@ async function buildK3Noter(
   const errors: string[] = []
   let shareCapital: ShareCapital | null = null
 
-  const isAb = entityType === 'aktiebolag'
+  const isAb = isEntityType(entityType) && keepsShareRegister(entityType)
   const maybeAb = isAb || entityType === 'unknown'
 
   // The reads feeding the notes below (asset register, aktiekapital
@@ -2266,7 +2275,7 @@ async function buildK3Noter(
   )
   if (medelantal > 0 || (isEntityType(entityType) && preparesArsredovisning(entityType))) {
     const medelantalNote = resolveMedelantalNote({
-      subject: entityType === 'ekonomisk_forening' ? 'Föreningen' : 'Bolaget',
+      subject: writesArsredovisningUnderEfl(entityType) ? 'Föreningen' : 'Bolaget',
       medelantal,
       hasOverride: hasMedelantalOverride(narrative?.medelantal_anstallda_override),
       tbFullRows,

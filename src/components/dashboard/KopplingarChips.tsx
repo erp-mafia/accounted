@@ -1,25 +1,17 @@
 'use client'
 
-import { useState, type ReactNode } from 'react'
+import { type ReactNode } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useTranslations } from 'next-intl'
-import { CpuChipIcon } from '@/components/icons'
-import { AiConnectorDialog } from '@/components/onboarding/AiConnectorDialog'
-import { OtherClientDialog } from '@/components/onboarding/OtherClientDialog'
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu'
+import { AgentConnectMenu } from './AgentConnectMenu'
 import { ENABLED_EXTENSION_IDS } from '@/lib/extensions/_generated/enabled-extensions'
 import { useBranding } from '@/lib/branding/brand-context'
 import { bankLogoUrl } from '@/lib/cash-accounts/bank-logos'
 import { POPULAR_BANKS } from '@/lib/cash-accounts/popular-banks'
 import { useCapability, useCompanyOptional } from '@/contexts/CompanyContext'
 import { CAPABILITY } from '@/lib/entitlements/keys'
-import { AI_CLIENTS, agentChipView, aiConnectAction, aiPrefilledChatLink, openAiConnector, type AiClient, type AiConnection } from '@/lib/onboarding/ai-clients'
+import { AI_CLIENTS, agentChipView, aiPrefilledChatLink, openAiConnector, type AiClient, type AiConnection } from '@/lib/onboarding/ai-clients'
 import { useOmbudAppointWithToasts } from '@/components/skatteverket/ombud-appoint'
 import { trackInstructions } from '@/components/skills/track'
 
@@ -46,6 +38,7 @@ export function KopplingarChips({
   aiConnection,
   firstTask = null,
   firstTaskOnly = false,
+  agentAsked = false,
   hasBank,
   hasSkatteverket,
   skvOmbudEnabled = false,
@@ -56,6 +49,8 @@ export function KopplingarChips({
   firstTask?: AiClient | null
   /** Only that chip: while the checklist is open it carries the connect offers. */
   firstTaskOnly?: boolean
+  /** Hem's next step already asks for the AI (HemNextStep): one ask, never two on a page. */
+  agentAsked?: boolean
   hasBank: boolean
   hasSkatteverket: boolean
   /**
@@ -71,14 +66,11 @@ export function KopplingarChips({
   skvOmbudWaiting?: boolean
 }) {
   const t = useTranslations('dashboard')
-  const tKeys = useTranslations('settings_api_keys')
   const { appName } = useBranding()
   const hasBankingExtension = ENABLED_EXTENSION_IDS.has('enable-banking')
   const skvExtension = ENABLED_EXTENSION_IDS.has('skatteverket')
   const skvCapability = useCapability(CAPABILITY.skatteverket)
   const isSandbox = useCompanyOptional()?.isSandbox ?? false
-  const [connectAction, setConnectAction] = useState<ReturnType<typeof aiConnectAction> | null>(null)
-  const [otherOpen, setOtherOpen] = useState(false)
   const router = useRouter()
   // Every finished check re-renders: granted hides the chip, a wait shows it.
   const ombud = useOmbudAppointWithToasts(() => router.refresh())
@@ -91,19 +83,13 @@ export function KopplingarChips({
   // connected through a client we cannot name still reads as connected. Off,
   // the chip shows the three connectable logos.
   const agentChip = agentChipView(aiConnection)
-  const showAgent = !firstTaskOnly && !agentChip.on
+  const showAgent = !firstTaskOnly && !agentAsked && !agentChip.on
   const agentLogos = AI_CLIENTS.filter((c) => agentChip.logos.includes(c.id))
   // Connecting the bank or Skatteverket is a write: not offered to a read-only member.
   const canWrite = useCompanyOptional()?.role !== 'viewer'
   const showBank = canWrite && !firstTaskOnly && !hasBank
   const showSkvChip = canWrite && !firstTaskOnly && showSkv && !hasSkatteverket
   const firstTaskAgent = AI_CLIENTS.find((c) => c.id === firstTask)
-
-  function connect(client: AiClient) {
-    const action = aiConnectAction(client, { origin: window.location.origin, appName })
-    if (action.copy) setConnectAction(action)
-    else openAiConnector(action.open)
-  }
 
   function askFirstQuestion(client: AiClient) {
     trackInstructions('instructions_start_clicked', { item: 'first_task', kind: 'workflow', client, surface: 'hem', target: 'web' })
@@ -115,8 +101,6 @@ export function KopplingarChips({
   return (
     // No padding of its own: Hem's section rhythm (32px) spaces it like every other block.
     <div>
-      <AiConnectorDialog action={connectAction} onClose={() => setConnectAction(null)} />
-      <OtherClientDialog open={otherOpen} onClose={() => setOtherOpen(false)} />
       <ul aria-label={t('kopplingar_title')} className="flex flex-wrap items-center gap-2">
         {showAgent && (
           <Chip
@@ -131,26 +115,11 @@ export function KopplingarChips({
             name={t('kopplingar_agent')}
             status={t('kopplingar_agent_off')}
             action={
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <button type="button" className={pillClass} aria-label={t('kopplingar_agent_aria')}>
-                    {t('kopplingar_agent_connect')}
-                  </button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="start">
-                  {AI_CLIENTS.map((c) => (
-                    <DropdownMenuItem key={c.id} onSelect={() => connect(c.id)}>
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img src={c.logo} alt="" className="mr-2 h-4 w-4" />
-                      {c.name}
-                    </DropdownMenuItem>
-                  ))}
-                  <DropdownMenuItem onSelect={() => setOtherOpen(true)}>
-                    <CpuChipIcon className="mr-2 h-4 w-4 text-muted-foreground" aria-hidden />
-                    {tKeys('target_other')}
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
+              <AgentConnectMenu>
+                <button type="button" className={pillClass} aria-label={t('kopplingar_agent_aria')}>
+                  {t('kopplingar_agent_connect')}
+                </button>
+              </AgentConnectMenu>
             }
           />
         )}

@@ -149,6 +149,8 @@ export function savedUnderlagState(
 ): SavedUnderlagState {
   if (!status) return 'waiting'
   const { current, checkedAt, filed, filedBefore } = status
+  // Seen as filed on the day named then: one seen since can name no day.
+  if (filedBefore && stateAfter(sent, filedBefore, null) === 'filed') return 'filed'
   const state = filed ? stateAfter(sent, filed, filedBefore) : 'waiting'
   if (state === 'waiting' && current?.status === SKV_STATUS_FINAL_TAX && onLaterDay(checkedAt, sent.sentAt)) return 'unknown'
   return state

@@ -6,6 +6,8 @@ import { countUnbookedBankTransactions } from '@/lib/transactions/unbooked'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { filterOpenDeadlines } from '@/lib/deadlines/open'
 import { resolveInboxAddress } from '@/lib/documents/inbox-address'
+import { dbError } from '@/lib/errors/db-error'
+import { codedRefusal } from '@/lib/errors/refusal'
 
 const log = createLogger('mcp-company-current')
 
@@ -199,9 +201,8 @@ export const companyCurrentResource: McpResource = {
       supabase.from('arkiv_usage_daily').select('activity, units').eq('company_id', companyId).gte('day', usageSince(USAGE_WINDOW_DAYS)),
     ])
 
-    if (companyRes.error || !companyRes.data) {
-      throw new Error(`Company not found: ${companyRes.error?.message ?? 'unknown'}`)
-    }
+    if (companyRes.error) throw dbError(companyRes.error, 'Company not found')
+    if (!companyRes.data) throw codedRefusal('NOT_FOUND', 'Company not found: unknown')
 
     // A null recency signal is a factual claim ("this never happened") that the
     // agent acts on, so a failed read must surface as an error rather than
@@ -224,7 +225,7 @@ export const companyCurrentResource: McpResource = {
     ]
     for (const read of factReads) {
       if (read.error && read.error.code !== 'PGRST116') {
-        throw new Error(`Failed to read ${read.label}: ${read.error.message}`)
+        throw dbError(read.error, `Failed to read ${read.label}`)
       }
     }
     // A count that could not be read is null, never a made-up zero, as the

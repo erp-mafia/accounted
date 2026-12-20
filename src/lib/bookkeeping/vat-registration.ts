@@ -1,6 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { VatTreatment } from '@/types'
-import { roundOre } from '@/lib/money'
+import { multiplyDivideOre, roundOre } from '@/lib/money'
 
 /**
  * Icke momsregistrerad verksamhet has no deduction right for input VAT
@@ -97,7 +97,7 @@ export function foldSellerVatIntoCost<T extends SellerVatLine>(
     const gross = roundOre(line.line_total + line.vat_amount)
     const unitPrice = line.line_total === 0
       ? line.unit_price
-      : roundOre(line.unit_price * (gross / line.line_total))
+      : multiplyDivideOre(line.unit_price, gross, line.line_total)
     return { ...line, line_total: gross, unit_price: unitPrice, vat_rate: 0, vat_amount: 0 }
   })
   const sellerVat = roundOre(lines.reduce((sum, line) => sum + line.vat_amount, 0))

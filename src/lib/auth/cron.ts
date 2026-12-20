@@ -133,6 +133,8 @@ function resolveCronOperation(request: Request, options: VerifyCronSecretOptions
   try {
     return new URL(request.url).pathname
   } catch {
+    // Only the label the cron report carries; the secret check itself does
+    // not depend on it.
     return 'unknown'
   }
 }

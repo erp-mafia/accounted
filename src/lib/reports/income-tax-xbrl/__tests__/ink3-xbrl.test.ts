@@ -166,6 +166,7 @@ describe('buildInk3Xbrl on an underlag the INK3 engine computes', () => {
       periodEnd: '2026-12-31',
       isClosed: true,
       hasLinkedClosingEntry: true,
+      equityVerifikat: null,
     })
   const asUnderlag = (result: ReturnType<typeof engine>) =>
     ({

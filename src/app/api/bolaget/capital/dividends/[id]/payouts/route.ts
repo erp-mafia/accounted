@@ -8,8 +8,8 @@ import { isUuid } from '@/lib/invariants/uuid'
 /**
  * GET /api/bolaget/capital/dividends/{id}/payouts: the payout verifikat
  * already in the ledger for a booked dividend (posted from the decision day
- * on, debiting 2898 with its amount, named by no dividend): what the payout
- * step offers to link before it books a new one.
+ * on, debiting 2898, named by no dividend, one or several paying its amount):
+ * what the payout step offers to link before it books a new one.
  */
 export const GET = withRouteContext<{ params: Promise<{ id: string }> }>(
   'bolaget.dividend_payout_candidates',

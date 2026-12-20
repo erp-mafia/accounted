@@ -11,8 +11,11 @@
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { companiesWithPoolingOff } from '@/lib/legal/data-choices-store'
+import { createLogger } from '@/lib/logger'
 import { DIRECTORY_SEED, type DirectoryEntry, type DirectoryKind } from './directory-seed'
 import type { Precleaned } from './preclean'
+
+const log = createLogger('parties.directory')
 
 export interface DirectoryMatch {
   key: string
@@ -195,7 +198,9 @@ export async function promoteIfShared(service: SupabaseClient, c: PromotionCandi
   let optedOut: Set<string>
   try {
     optedOut = await companiesWithPoolingOff(service, [...companies])
-  } catch {
+  } catch (error) {
+    // Fails closed: no promotion while the companies' choices are unread.
+    log.warn('pooling choices could not be read; alias not promoted', { error })
     return false
   }
   for (const id of optedOut) companies.delete(id)

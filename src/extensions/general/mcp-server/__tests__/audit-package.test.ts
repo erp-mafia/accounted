@@ -348,10 +348,10 @@ describe('gnubok_audit_package: an archive Storage refuses as too large', () => 
     expect(error.message_en).not.toMatch(/include_documents=false/)
   })
 
-  it('leaves any other upload failure uncoded', async () => {
+  it('answers any other upload failure as INTERNAL_ERROR, not the size refusal', async () => {
     const error = await refusal({ fiscal_period_id: 'p1' }, { message: 'Bucket not found', status: 404, statusCode: '404' })
-    expect(error.code).not.toBe('AUDIT_PACKAGE_TOO_LARGE')
-    expect(error.message_en).toBe('Failed to upload archive: Bucket not found')
+    expect(error.code).toBe('INTERNAL_ERROR')
+    expect(error.message_en).toBe('Failed to upload archive: 404: Bucket not found')
   })
 })
 

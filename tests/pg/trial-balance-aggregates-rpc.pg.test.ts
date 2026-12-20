@@ -13,7 +13,7 @@
  *     p_exclude_entry_id (the opening-balance entry);
  *   - 'include' keeps the year-end chain;
  *   - 'exclude-final' drops ONLY the result transfers into equity
- *     (result_closing_entry_ids, migration 20260924202408): the linked
+ *     (result_closing_entry_ids, migrations 20260924202408 and 20261219153000): the linked
  *     fiscal_periods.closing_entry_id plus a resultatavslut booked in the
  *     previous system or by hand, and only while posted (a reversed closing
  *     stays with its storno); keeps tax/appropriation year_end entries, and
@@ -898,6 +898,90 @@ describe('result_closing_entry_ids and exclude-final on a migrated year', () => 
     expect(tb.get('3001')).toEqual({ debit: 10000, credit: 20000 })
     expect(tb.get('2099')).toEqual({ debit: 6000, credit: 6000 })
     expect(await resultClosingIds(ctx.companyId, ctx.fiscalPeriodId)).toEqual([])
+  })
+
+  // Some source systems end every year on 28 February and date the closing
+  // then; the SIE import reads such a year as ending on the 29th.
+  it('recognises a resultatavslut dated 28 February in a year ending 29 February, on both views', async () => {
+    const userId = await insertAuthUser()
+    const companyId = await insertCompany({ createdBy: userId })
+    await insertCompanyMember({ companyId, userId, role: 'owner' })
+    const fiscalPeriodId = await insertFiscalPeriod({
+      userId, companyId, name: '2023/2024', periodStart: '2023-03-01', periodEnd: '2024-02-29',
+    })
+    const ctx = { userId, companyId, fiscalPeriodId }
+    await insertJournalEntry({
+      ...ctx, voucherNumber: 1, sourceType: 'import', entryDate: '2023-05-10',
+      lines: [
+        { account: '1930', debit: 1000, credit: 0 },
+        { account: '3001', debit: 0, credit: 1000 },
+      ],
+    })
+    // Real activity on the 28th and the leap day: no line on the equity account.
+    await insertJournalEntry({
+      ...ctx, voucherNumber: 2, sourceType: 'import', entryDate: '2024-02-28',
+      lines: [
+        { account: '5010', debit: 300, credit: 0 },
+        { account: '1930', debit: 0, credit: 300 },
+      ],
+    })
+    await insertJournalEntry({
+      ...ctx, voucherNumber: 3, sourceType: 'import', entryDate: '2024-02-29',
+      lines: [
+        { account: '5010', debit: 100, credit: 0 },
+        { account: '1930', debit: 0, credit: 100 },
+      ],
+    })
+    // Closing-shaped, but two days before the end: not the year's closing.
+    await insertJournalEntry({
+      ...ctx, voucherNumber: 4, sourceType: 'import', entryDate: '2024-02-27',
+      lines: [
+        { account: '3740', debit: 1, credit: 0 },
+        { account: '2099', debit: 0, credit: 1 },
+      ],
+    })
+    const closing = await insertJournalEntry({
+      ...ctx, voucherNumber: 5, sourceType: 'import', entryDate: '2024-02-28',
+      lines: [
+        { account: '3001', debit: 1000, credit: 0 },
+        { account: '5010', debit: 0, credit: 400 },
+        { account: '2099', debit: 0, credit: 600 },
+      ],
+    })
+
+    expect(await resultClosingIds(companyId, fiscalPeriodId)).toEqual([closing])
+    for (const mode of ['exclude-final', 'exclude-all-year-end'] as const) {
+      for (const raw of [false, true]) {
+        const tb = bucket(await callRpcOnPath(raw, companyId, fiscalPeriodId, mode), 'period')
+        expect(tb.get('3001'), `${mode} raw=${raw}`).toEqual({ debit: 0, credit: 1000 })
+        expect(tb.get('5010'), `${mode} raw=${raw}`).toEqual({ debit: 400, credit: 0 })
+      }
+    }
+  })
+
+  it('does not read the day before an ordinary year end, 28 February included, as a closing day', async () => {
+    const userId = await insertAuthUser()
+    const companyId = await insertCompany({ createdBy: userId })
+    await insertCompanyMember({ companyId, userId, role: 'owner' })
+    const fiscalPeriodId = await insertFiscalPeriod({
+      userId, companyId, name: '2022/2023', periodStart: '2022-03-01', periodEnd: '2023-02-28',
+    })
+    const line = { userId, companyId, fiscalPeriodId, sourceType: 'import' as const }
+    await insertJournalEntry({
+      ...line, voucherNumber: 1, entryDate: '2023-02-27',
+      lines: [
+        { account: '3001', debit: 500, credit: 0 },
+        { account: '2099', debit: 0, credit: 500 },
+      ],
+    })
+    const onTheLastDay = await insertJournalEntry({
+      ...line, voucherNumber: 2, entryDate: '2023-02-28',
+      lines: [
+        { account: '3001', debit: 0, credit: 200 },
+        { account: '2099', debit: 200, credit: 0 },
+      ],
+    })
+    expect(await resultClosingIds(companyId, fiscalPeriodId)).toEqual([onTheLastDay])
   })
 
   it('returns the linked closing entry of our own year-end run', async () => {

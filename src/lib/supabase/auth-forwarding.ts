@@ -57,6 +57,7 @@ export function isIpAddress(value: string): boolean {
   try {
     return new URL(`http://[${value}]/`).hostname.length > 2
   } catch {
+    // Not an IPv6 literal: no address, so no forwarded IP is sent.
     return false
   }
 }
@@ -84,6 +85,8 @@ function supabaseOrigin(): string | null {
   try {
     return new URL(url).origin
   } catch {
+    // No origin: forwarding stays off and the secret key is attached to
+    // nothing (fails closed).
     return null
   }
 }
@@ -100,6 +103,7 @@ function isAuthRequest(url: string, origin: string): boolean {
     const parsed = new URL(url)
     return parsed.origin === origin && parsed.pathname.startsWith(AUTH_PATH_PREFIX)
   } catch {
+    // Not a GoTrue request: passed through untouched, without the secret key.
     return false
   }
 }

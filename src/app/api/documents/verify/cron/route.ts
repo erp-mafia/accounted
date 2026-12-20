@@ -2,6 +2,7 @@ import { createServiceRoleClient } from '@/lib/supabase/service-client'
 import { NextResponse } from 'next/server'
 import { withServiceCronContext, type CronItemContext } from '@/lib/api/with-cron-context'
 import { downloadDocumentObject } from '@/lib/core/documents/document-service'
+import { isObjectNotFound } from '@/lib/core/documents/storage-key'
 import { errorResponse, errorResponseFromCode } from '@/lib/errors/get-structured-error'
 
 /**
@@ -66,23 +67,6 @@ function isTransientStorageError(error: unknown): boolean {
   if (typeof status !== 'number') return true
   if (typeof message === 'string' && /bucket/i.test(message)) return true
   return status >= 500 || status === 429 || status === 408 || status === 401
-}
-
-/**
- * Whether storage answered that nothing is at this key: HTTP 404, the 400
- * with statusCode "404" Supabase Storage answers for a missing object, or a
- * 400 InvalidKey (no object can be stored under a key storage rejects).
- * Anything else (a 5xx, 429, 401, 403, no answer at all) says nothing about
- * the object. A missing bucket answers "not found" too, but that is
- * configuration, never a lost document.
- */
-function isObjectNotFound(error: unknown): boolean {
-  if (!error || typeof error !== 'object') return false
-  const e = error as { message?: unknown; status?: unknown; statusCode?: unknown; code?: unknown; error?: unknown }
-  if (typeof e.status === 'number' && e.status >= 500) return false
-  const text = [e.message, e.code, e.error].filter((part): part is string => typeof part === 'string').join(' ')
-  if (/bucket/i.test(text)) return false
-  return e.status === 404 || e.statusCode === '404' || e.statusCode === 'InvalidKey' || /not[\s_-]?found|NoSuchKey|invalid ?key/i.test(text)
 }
 
 type ServiceClient = ReturnType<typeof createServiceRoleClient>

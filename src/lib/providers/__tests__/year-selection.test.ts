@@ -1,5 +1,7 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { defaultFiscalYearSelection, fiscalYearSelectionProblem, needsSeveralRuns, toggleFiscalYear } from '../year-selection'
+import { defaultFiscalYearSelection, fiscalYearPickerKey, fiscalYearSelectionProblem, needsSeveralRuns, toggleFiscalYear } from '../year-selection'
 
 // The onboarding shape that stalled: six years ticked (the run's limit) and
 // an older one clicked.
@@ -73,6 +75,46 @@ describe('defaultFiscalYearSelection (crm#1686)', () => {
 
   it('ignores imports in a source that fits in one run', () => {
     expect(defaultFiscalYearSelection(source(5), 6, [2023, 2024, 2025])).toEqual([2023, 2024, 2025])
+  })
+})
+
+/**
+ * The login at the provider ran out between ticking the years and fetching
+ * them. Signing in again reads the source once more, and the default went back
+ * over the person's ticks: the import then fetched years nobody had chosen.
+ */
+describe('fiscalYearPickerKey', () => {
+  const opened = fiscalYearPickerKey('k1', source(8), [2018])
+
+  it('is the same when the same source is read again, so the ticks stay', () => {
+    expect(fiscalYearPickerKey('k1', source(8), [2018])).toBe(opened)
+    expect(fiscalYearPickerKey('k1', source(8).reverse(), [2018])).toBe(opened)
+  })
+
+  it('changes with the connection, the years at the source and what is imported, so the default is set again', () => {
+    expect(fiscalYearPickerKey('k2', source(8), [2018])).not.toBe(opened)
+    expect(fiscalYearPickerKey('k1', source(9), [2018])).not.toBe(opened)
+    expect(fiscalYearPickerKey('k1', source(8), [2018, 2019])).not.toBe(opened)
+    expect(fiscalYearPickerKey('k1', source(8))).not.toBe(opened)
+  })
+
+  describe('on the Import page', () => {
+    const workspace = readFileSync(join(__dirname, '../../../components/extensions/general/ArcimMigrationWorkspace.tsx'), 'utf8')
+
+    it('guards the only place that sets the default', () => {
+      expect(workspace.match(/setSelectedYears\(/g)).toHaveLength(1)
+      expect(workspace).toMatch(/if \(yearPickerKeyRef\.current !== yearPickerKey\) \{\s*yearPickerKeyRef\.current = yearPickerKey\s*setSelectedYears\(/)
+      // Without the connection another provider would open on these ticks; without
+      // the imported years the picker would stay on years the books now hold.
+      expect(workspace).toContain('fiscalYearPickerKey(cId, data.sourceYears ?? [], data.importedFiscalYears)')
+    })
+
+    it('is forgotten when a run is finished, and nowhere else: the next run opens on the default', () => {
+      const done = workspace.slice(workspace.indexOf('const handleDone = useCallback('), workspace.indexOf('const openFinishedJob = '))
+      expect(done).toContain('yearPickerKeyRef.current = null')
+      // Compared, set and forgotten: a second reset would bring the bug back.
+      expect(workspace.match(/yearPickerKeyRef\.current/g)).toHaveLength(3)
+    })
   })
 })
 

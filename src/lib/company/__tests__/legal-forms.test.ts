@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { BAS_REFERENCE } from '@/lib/bookkeeping/bas-data'
 import { LEGAL_FORMS, PLANNED_LEGAL_FORMS } from '@/lib/company/forms'
 import type { LegalFormProfile } from '@/lib/company/forms'
+import type { EntityType } from '@/types'
 import {
   ENTITY_TYPES,
   ENTITY_TYPE_LABELS_SV,
@@ -11,10 +12,12 @@ import {
   companyLaw,
   creationFlagReader,
   filesIncomeReturn,
+  fiscalYearLockedToCalendar,
   hasK3ArsredovisningDocument,
   hasOwners,
   incomeReturnDependsOnIncome,
   isEntityTypeCreatable,
+  keepsShareRegister,
   legalFormGlossary,
   legalFormProfile,
   maintenanceFundAccount,
@@ -24,7 +27,11 @@ import {
   supportsAccountingFramework,
   supportsCorporateTaxDispositions,
   templateAccountForForm,
+  usesInk2,
+  usesPersonnummerAsOrgNumber,
+  writesArsredovisningUnderEfl,
 } from '@/lib/company/entity-type'
+import { skattekontoMayStayOutsideBooks } from '@/lib/company/skattekonto-in-books'
 
 const forms = [...ENTITY_TYPES]
 const basNumbers = new Set(BAS_REFERENCE.map((a) => a.account_number))
@@ -198,6 +205,53 @@ describe('legal forms: capability readers', () => {
     expect(templateAccountForForm('ideell_forening', '2018', undefined)).toBe('2890')
     expect(templateAccountForForm('ideell_forening', '6991', '6991')).toBe('6991')
     expect(templateAccountForForm('ideell_forening', undefined, undefined)).toBeUndefined()
+  })
+})
+
+describe('legal forms: the capabilities the former literal call sites read', () => {
+  // Each column replaced an `entity_type === '<form>'` at a call site. The
+  // expected row per form is what that literal answered, so a form's
+  // behaviour did not move when the site started reading the profile.
+  const expected: Record<EntityType, {
+    eflArsredovisning: boolean
+    filesNe: boolean
+    underAbl: boolean
+    calendarOnly: boolean
+    personnummer: boolean
+    shareRegister: boolean
+    k3Document: boolean
+    offersK2: boolean
+    ink2: boolean
+    sharesOwnersSkattekonto: boolean
+  }> = {
+    aktiebolag: { eflArsredovisning: false, filesNe: false, underAbl: true, calendarOnly: false, personnummer: false, shareRegister: true, k3Document: true, offersK2: true, ink2: true, sharesOwnersSkattekonto: false },
+    enskild_firma: { eflArsredovisning: false, filesNe: true, underAbl: false, calendarOnly: true, personnummer: true, shareRegister: false, k3Document: false, offersK2: false, ink2: false, sharesOwnersSkattekonto: true },
+    ideell_forening: { eflArsredovisning: false, filesNe: false, underAbl: false, calendarOnly: false, personnummer: false, shareRegister: false, k3Document: false, offersK2: false, ink2: false, sharesOwnersSkattekonto: false },
+    ekonomisk_forening: { eflArsredovisning: true, filesNe: false, underAbl: false, calendarOnly: false, personnummer: false, shareRegister: false, k3Document: false, offersK2: true, ink2: true, sharesOwnersSkattekonto: false },
+    // eflArsredovisning stays false: the skills do not settle whether its
+    // årsredovisning takes the EFL wording, so it keeps the one it had.
+    bostadsrattsforening: { eflArsredovisning: false, filesNe: false, underAbl: false, calendarOnly: false, personnummer: false, shareRegister: false, k3Document: false, offersK2: false, ink2: false, sharesOwnersSkattekonto: false },
+  }
+
+  it.each(forms)('%s answers each as the literal did', (form) => {
+    expect({
+      eflArsredovisning: writesArsredovisningUnderEfl(form),
+      filesNe: filesIncomeReturn(form) === 'NE',
+      underAbl: companyLaw(form) === 'ABL',
+      calendarOnly: fiscalYearLockedToCalendar(form),
+      personnummer: usesPersonnummerAsOrgNumber(form),
+      shareRegister: keepsShareRegister(form),
+      k3Document: hasK3ArsredovisningDocument(form),
+      offersK2: supportsAccountingFramework(form, 'K2'),
+      ink2: usesInk2(form),
+      sharesOwnersSkattekonto: skattekontoMayStayOutsideBooks(form),
+    }).toEqual(expected[form])
+  })
+
+  it('reads an unset or corrupt stored form as the aktiebolag wording of the årsredovisning', () => {
+    expect(writesArsredovisningUnderEfl('unknown')).toBe(false)
+    expect(writesArsredovisningUnderEfl(null)).toBe(false)
+    expect(writesArsredovisningUnderEfl(undefined)).toBe(false)
   })
 })
 

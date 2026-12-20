@@ -2,6 +2,7 @@ import type { SIEAppendPlan } from '@/lib/import/sie-append'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { getSIEJob } from '@/lib/import/sie-jobs'
 import { assessLegacySIEImport } from '@/lib/import/sie-legacy-recovery'
+import { dbError } from '@/lib/errors/db-error'
 
 export const SIE_IMPORT_STATUS_SCHEMA = {
   type: 'object',
@@ -103,7 +104,7 @@ export async function listRecentSIEImports(supabase: SupabaseClient, companyId: 
     .eq('company_id', companyId)
     .order('created_at', { ascending: false })
     .limit(limit)
-  if (error) throw new Error(`Kunde inte läsa SIE-importer: ${error.message}`)
+  if (error) throw dbError(error, 'Failed to read SIE imports')
   const rows = (data ?? []) as Array<{
     id: string; filename: string | null; status: string | null; job_state: string | null; created_at: string; replaced_at: string | null
     base_import_id?: string | null
@@ -156,7 +157,7 @@ async function openingBalanceReviewNow(supabase: SupabaseClient, companyId: stri
     .eq('id', raised.nextPeriodId)
     .eq('company_id', companyId)
     .maybeSingle()
-  if (error) throw new Error(`Kunde inte läsa räkenskapsåret: ${error.message}`)
+  if (error) throw dbError(error, 'Failed to read the fiscal year')
   const year = data as { name: string; opening_balance_entry_id: string | null; opening_balance_review_token: string | null } | null
   const token = year?.opening_balance_review_token ?? null
   const periodName = year?.name ?? (typeof raised.nextPeriodName === 'string' ? raised.nextPeriodName : null)

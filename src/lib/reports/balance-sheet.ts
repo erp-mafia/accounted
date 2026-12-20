@@ -107,14 +107,14 @@ export async function balanceSheetFromTrialBalance(
   }
 
   const totalAssets =
-    Math.round(assetSections.reduce((sum, s) => sum + s.subtotal, 0) * 100) / 100
+    roundOre(assetSections.reduce((sum, s) => sum + s.subtotal, 0))
   const totalEquityLiabilities =
-    Math.round(equityLiabilitySections.reduce((sum, s) => sum + s.subtotal, 0) * 100) / 100
+    roundOre(equityLiabilitySections.reduce((sum, s) => sum + s.subtotal, 0))
 
   // Name a broken balance instead of leaving a bare differens. An earlier
   // year's untransferred result no longer causes one: the derived opening
   // balance carries it (prior_opening_balance_lines).
-  const differens = Math.round((totalAssets - totalEquityLiabilities) * 100) / 100
+  const differens = roundOre(totalAssets - totalEquityLiabilities)
   const imbalanceDiagnosis: BalanceImbalanceDiagnosis | undefined = buildImbalanceDiagnosis(differens) ?? undefined
 
   return {
@@ -166,7 +166,7 @@ function buildBalanceSections(
       return {
         account_number: r.account_number,
         account_name: r.account_name,
-        amount: Math.round(amount * 100) / 100,
+        amount: roundOre(amount),
       }
     })
 
@@ -175,7 +175,7 @@ function buildBalanceSections(
     sections.push({
       title,
       rows: sectionRows.filter((r) => Math.abs(r.amount) > 0.005),
-      subtotal: Math.round(subtotal * 100) / 100,
+      subtotal: roundOre(subtotal),
     })
   }
 

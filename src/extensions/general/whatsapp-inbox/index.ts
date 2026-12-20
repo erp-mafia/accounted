@@ -1472,6 +1472,7 @@ export const whatsappInboxExtension: Extension = {
         try {
           parsedBody = DefaultCompanySchema.parse(await request.json())
         } catch {
+          // Not JSON or not the schema: a 400 before anything is read or written.
           return NextResponse.json({ error: 'Ogiltig förfrågan.' }, { status: 400 })
         }
 

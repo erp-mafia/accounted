@@ -34,6 +34,7 @@ export async function reviewerSessionHasMfa(supabase: Pick<SupabaseClient, 'auth
     if (error || !user) return false
     return user.app_metadata?.bankid_linked === true
   } catch {
+    // Fails closed, as the docstring says: no MFA, so the review queue refuses.
     return false
   }
 }

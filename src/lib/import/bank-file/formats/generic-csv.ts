@@ -9,7 +9,8 @@ import type { BankFileFormat, BankFileParseResult, ParsedBankTransaction, BankFi
 import { prepareContent } from '../../shared/encoding'
 import { parseCSVLine } from './nordea'
 import { normalizeDate } from '../date-utils'
-import { inferDecimalMark, parseSwedishAmount, type DecimalMark } from '@/lib/money'
+import { inferDecimalMark, parseSwedishAmount, type DecimalMark, roundOre } from '@/lib/money'
+import { ISO_DATE_RE } from '@/lib/invariants/iso-date'
 
 /**
  * Normalize Unicode minus variants (U+2212 "−", U+2013 "–", U+2014 "—", U+2010 "‐")
@@ -214,8 +215,8 @@ export function parseGenericCSV(
       total_rows: lines.length - startRow,
       parsed_rows: transactions.length,
       skipped_rows: skippedRows,
-      total_income: Math.round(transactions.filter((t) => t.amount > 0).reduce((s, t) => s + t.amount, 0) * 100) / 100,
-      total_expenses: Math.round(transactions.filter((t) => t.amount < 0).reduce((s, t) => s + t.amount, 0) * 100) / 100,
+      total_income: roundOre(transactions.filter((t) => t.amount > 0).reduce((s, t) => s + t.amount, 0)),
+      total_expenses: roundOre(transactions.filter((t) => t.amount < 0).reduce((s, t) => s + t.amount, 0)),
     },
   }
 }
@@ -242,7 +243,7 @@ export interface SuggestedColumnMapping {
 
 // A cell that looks like a date in one of the formats the importer accepts.
 const SUGGEST_DATE_PATTERNS = [
-  /^\d{4}-\d{2}-\d{2}$/,
+  ISO_DATE_RE,
   /^\d{2}[./]\d{2}[./]\d{4}$/,
   /^\d{4}\/\d{2}\/\d{2}$/,
   /^\d{8}$/,

@@ -7,26 +7,9 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { ledgerCoverage, type LedgerCoverageSource } from '@/lib/bookkeeping/ledger-coverage'
 
-/**
- * transactions.import_source of the cursor-based feed connectors whose rows
- * land in the bank inbox and are booked through categorize and bulk book:
- * Stripe (the extension's STRIPE_IMPORT_SOURCE; a test there keeps the two
- * equal), and a payment feed (PAYMENT_FEED_IMPORT_SOURCE in
- * lib/webshop-orders/payment-feeds/mapping.ts; a test there keeps the two
- * equal). A payment feed is the same kind of feed: a provider's balance, read
- * from a first day a person chooses, onto a cash account that holds that
- * balance and no other feed, so a day the books already hold on that account
- * is a day its rows would be booked twice. Shopify, WooCommerce and Zettle
- * orders are booked from the Orders page, not through these doors. A bank
- * row from a bank connection, a bank file or a manual entry is never a feed
- * row: its account (1930) carries every kind of payment, so a hand-entered
- * voucher on it says nothing about which days are booked.
- */
-export const FEED_CONNECTOR_IMPORT_SOURCES: readonly string[] = ['stripe', 'payment_feed']
-
-export function isFeedConnectorRow(row: { import_source?: string | null }): boolean {
-  return row.import_source != null && FEED_CONNECTOR_IMPORT_SOURCES.includes(row.import_source)
-}
+// The feed-connector sources and their row test live in ./feed-rows.ts (pure, for the client lists too).
+import { FEED_CONNECTOR_IMPORT_SOURCES, isFeedConnectorRow } from '@/lib/bookkeeping/feed-rows'
+export { FEED_CONNECTOR_IMPORT_SOURCES, isFeedConnectorRow }
 
 /**
  * The feed rows on one settlement account that the booking doors refuse:

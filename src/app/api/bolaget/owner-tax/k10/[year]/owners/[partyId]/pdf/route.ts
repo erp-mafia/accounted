@@ -13,7 +13,8 @@ import { parseIncomeYear } from '../../../../../year'
  * underlag of one delägare as a PDF (every line with its source). Masked
  * identity only: the owner files K10 with their own personnummer. None for
  * a company K10 does not apply to or shares that are not kvalificerade;
- * waits while a dividend payout of the year has no recipients or the owner
+ * waits while a dividend of the year is only decided, a dividend payout of
+ * the year has no recipients or the owner
  * has not said whether the shares are kvalificerade.
  */
 export const GET = withRouteContext<{ params: Promise<{ year: string; partyId: string }> }>('bolaget.k10_pdf', async (_request, ctx, { params }) => {
@@ -27,7 +28,7 @@ export const GET = withRouteContext<{ params: Promise<{ year: string; partyId: s
   const notApplicable = k10NotApplicableReason(view)
   if (notApplicable) return errorResponseFromCode('K10_NOT_APPLICABLE', ctx.log, { requestId: ctx.requestId, messageSv: notApplicable })
   const blocked = k10PdfBlockedReason(view)
-  if (blocked) return errorResponseFromCode('K10_DIVIDENDS_UNLINKED', ctx.log, { requestId: ctx.requestId, messageSv: blocked })
+  if (blocked) return errorResponseFromCode(blocked.code, ctx.log, { requestId: ctx.requestId, messageSv: blocked.messageSv })
   const owner = view.owners.find((o) => o.party_id === partyId)
   if (!owner) return errorResponseFromCode('K10_OWNER_NOT_FOUND', ctx.log, { requestId: ctx.requestId })
   const ownerBlocked = k10OwnerPdfBlockedReason(owner)

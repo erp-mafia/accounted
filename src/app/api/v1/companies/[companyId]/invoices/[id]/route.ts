@@ -51,6 +51,7 @@ import {
 } from '@/lib/invoices/payment-reference-fields'
 import { INVOICE_REMINDER_PITFALL, withInvoiceReminders } from '@/lib/invoices/reminder-fields'
 import type { Currency, InvoiceDocumentType } from '@/types'
+import { isoDateSchema } from '@/lib/invariants/zod'
 
 // Allowed PATCH fields for a draft invoice. Excludes customer_id / currency /
 // document_type (structural: change via delete + recreate), invoice_number
@@ -60,9 +61,9 @@ import type { Currency, InvoiceDocumentType } from '@/types'
 // the items are unchanged. Note this differs from the cookie route, where
 // items is required: a v1 metadata-only PATCH must keep working without it.
 const V1PatchDraftInvoiceSchema = z.object({
-  invoice_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Expected YYYY-MM-DD').optional(),
-  due_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Expected YYYY-MM-DD').optional(),
-  delivery_date: z.union([z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Expected YYYY-MM-DD'), z.null()]).optional(),
+  invoice_date: isoDateSchema.optional(),
+  due_date: isoDateSchema.optional(),
+  delivery_date: z.union([isoDateSchema, z.null()]).optional(),
   your_reference: z.union([z.string(), z.null()]).optional(),
   our_reference: z.union([z.string(), z.null()]).optional(),
   notes: z.union([z.string(), z.null()]).optional(),

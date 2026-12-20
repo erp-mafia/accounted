@@ -262,6 +262,7 @@ export default function BookDirectlyDialog({ open, onOpenChange, item, docUrl = 
   // row stays readable (rowById) after a search stops listing it.
   const {
     ranked: rankedCandidates,
+    notSuggested,
     rowById,
     loading: isLoadingTransactions,
     error: transactionsError,
@@ -493,13 +494,14 @@ export default function BookDirectlyDialog({ open, onOpenChange, item, docUrl = 
   // Pin the already-selected/matched transaction to the top so it's always
   // visible: otherwise a correct match that ranks past the rendered cap looks
   // unselected and the user re-picks it. The pinned row carries a "Matchad"
-  // badge when it's the one matched in the inbox.
+  // badge when it's the one matched in the inbox. A selected row the
+  // suggestions leave out (no evidence) is pinned from the loaded rows.
   const displayedTransactions = useMemo(() => {
     if (!selectedTransactionId) return filteredTransactions
-    const sel = filteredTransactions.find((t) => t.id === selectedTransactionId)
+    const sel = filteredTransactions.find((t) => t.id === selectedTransactionId) ?? rowById.get(selectedTransactionId)
     if (!sel) return filteredTransactions
     return [sel, ...filteredTransactions.filter((t) => t.id !== selectedTransactionId)]
-  }, [filteredTransactions, selectedTransactionId])
+  }, [filteredTransactions, selectedTransactionId, rowById])
 
   const totals = useMemo(() => {
     const { totalDebit, totalCredit, balanced, difference } = lineBalance(bookedLines)
@@ -921,7 +923,11 @@ export default function BookDirectlyDialog({ open, onOpenChange, item, docUrl = 
                       ) : transactionsError ? (
                         // The rows could not load: said in place of them, not as "none".
                         <LoadError className="px-2" title="Kunde inte hämta transaktioner" description={transactionsError} onRetry={retryTransactions} />
-                      ) : filteredTransactions.length === 0 ? (
+                      ) : displayedTransactions.length === 0 && notSuggested > 0 ? (
+                        <p className="px-2.5 py-2 text-[13px] text-muted-foreground">
+                          {tInbox('bank_rows_none_alike')}
+                        </p>
+                      ) : displayedTransactions.length === 0 ? (
                         <p className="px-2.5 py-2 text-[13px] text-muted-foreground">
                           Inga okategoriserade transaktioner.
                         </p>

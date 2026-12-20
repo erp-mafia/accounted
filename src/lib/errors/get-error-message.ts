@@ -596,6 +596,30 @@ export function isSwedishUserMessage(message: string): boolean {
   return swedishPatterns.some((p) => p.test(message)) || looksLikeUserFacingSwedish(message)
 }
 
+/** The first three of a refusal's reasons, and how many more there are. */
+function firstThreeReasons(reasons: string[], locale: ErrorLocale): string {
+  const remaining = reasons.length - 3
+  return reasons.slice(0, 3).join(' ') + (remaining > 0
+    ? ` (+${remaining} ${locale === 'en' ? 'more' : 'till'})` : '')
+}
+
+/**
+ * The reader's sentence of each issue that carries one in both languages (the
+ * Peppol rules an invoice breaks, peppolIssueDetails). Null when none does: any
+ * other issue has a field and a message, and is read with its field.
+ */
+function bilingualIssueReasons(details: unknown, locale: ErrorLocale): string | null {
+  const issues = (details as { issues?: unknown } | null | undefined)?.issues
+  if (!Array.isArray(issues)) return null
+  const reasons = issues.flatMap((issue: unknown) => {
+    const { message_sv: sv, message_en: en } = (issue ?? {}) as { message_sv?: unknown; message_en?: unknown }
+    if (typeof sv !== 'string' || typeof en !== 'string') return []
+    const sentence = (locale === 'en' ? en : sv).trim()
+    return sentence ? [sentence] : []
+  })
+  return reasons.length > 0 ? firstThreeReasons(reasons, locale) : null
+}
+
 /**
  * Extract a user-friendly message from a Zod validation error shape.
  * Returns null if the error is not a Zod error.
@@ -726,6 +750,8 @@ function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): strin
           )
         }
       } else {
+        const reasons = obj.code === 'VALIDATION_ERROR' ? bilingualIssueReasons(obj.details, locale) : null
+        if (reasons) return reasons
         if (locale === 'en' && typeof obj.message_en === 'string' && obj.message_en.trim()) {
           return obj.message_en
         }
@@ -772,6 +798,8 @@ function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): strin
       // The canonical envelope keeps Zod issues under error.details. Read
       // them before the generic VALIDATION_ERROR registry message in either locale.
       if (structured.code === 'VALIDATION_ERROR') {
+        const reasons = bilingualIssueReasons(structured.details, locale)
+        if (reasons) return reasons
         const details = structured.details as { issues?: unknown } | undefined
         if (Array.isArray(details?.issues)) {
           const messages = details.issues.flatMap((issue: unknown) => {
@@ -798,11 +826,7 @@ function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): strin
             const message = item.message.slice(0, 500)
             return [field ? `${field}: ${message}` : message]
           })
-          if (messages.length) {
-            const remaining = messages.length - 3
-            return messages.slice(0, 3).join(' ') + (remaining > 0
-              ? ` (+${remaining} ${locale === 'en' ? 'more' : 'till'})` : '')
-          }
+          if (messages.length) return firstThreeReasons(messages, locale)
         }
       }
 
@@ -1373,6 +1397,7 @@ export async function getResponseErrorMessage(
     const body = await response.json()
     return getErrorMessage(body, { context, statusCode: response.status, locale })
   } catch {
+    // The body is not JSON: the message comes from the status code alone.
     return getErrorMessage(null, { context, statusCode: response.status, locale })
   }
 }

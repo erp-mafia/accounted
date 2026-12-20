@@ -116,6 +116,17 @@ describe('GET /inbox/address', () => {
     const res = await addressRoute.handler(createMockRequest('/inbox/address'), buildCtx(supabase))
     expect(res.status).toBe(404)
   })
+
+  it('answers 200 without an address when the install has no inbound domain', async () => {
+    delete process.env.RESEND_INBOUND_DOMAIN
+    const { supabase, calls } = createQueuedMockSupabase()
+
+    const res = await addressRoute.handler(createMockRequest('/inbox/address'), buildCtx(supabase))
+    const { status, body } = await parseJsonResponse<{ data: Record<string, unknown> }>(res)
+    expect(status).toBe(200)
+    expect(body.data).toEqual({ address: null, configured: false })
+    expect(calls).toHaveLength(0)
+  })
 })
 
 describe('POST /inbox/rotate', () => {

@@ -25,6 +25,7 @@
  * Pure types and schemas, no server imports.
  */
 import { z } from 'zod'
+import { accountNumberSchema } from '@/lib/invariants/zod'
 
 /** The operations a grant can cover today. */
 export const GRANT_OPERATION_TYPES = ['categorize_transaction', 'create_supplier_invoice_from_inbox'] as const
@@ -53,8 +54,6 @@ export function parseGrantPolicyVersion(policy: string | null | undefined): { gr
   return match ? { grantId: match[1].toLowerCase(), grantVersion: Number(match[2]) } : null
 }
 
-const ACCOUNT = z.string().regex(/^\d{4}$/)
-
 /** Who may use a grant. */
 export const GrantCredentialSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('any') }).strict(),
@@ -72,8 +71,8 @@ export const GrantPatternSchema = z
       .refine((c) => c !== 'expense_representation', { message: 'representation is never granted' }),
     vat_treatment: z.string().regex(/^[a-z0-9_]{1,40}$/).nullable(),
     reverse_charge_kind: z.string().regex(/^[a-z_]{1,40}$/).nullable(),
-    account_number: ACCOUNT,
-    line_accounts: z.array(ACCOUNT).min(2).max(8),
+    account_number: accountNumberSchema,
+    line_accounts: z.array(accountNumberSchema).min(2).max(8),
   })
   .strict()
   .refine((p) => p.line_accounts.includes(p.account_number), { message: 'line_accounts must include account_number' })
@@ -98,7 +97,7 @@ export const SupplierInvoiceGrantPatternSchema = z
     // are the database's to decide: create_company_grant and
     // grant_item_account_allowed (migration 20261018100100) refuse the rest.
     item_lines: z.array(z.string().regex(GRANT_ITEM_LINE)).min(1).max(12),
-    line_accounts: z.array(ACCOUNT).min(2).max(16),
+    line_accounts: z.array(accountNumberSchema).min(2).max(16),
   })
   .strict()
   .refine((p) => (p.reverse_charge_kind !== null) === (p.vat_treatment === 'reverse_charge'), {

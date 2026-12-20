@@ -44,6 +44,7 @@ import LineDimensionFields from '@/components/dimensions/LineDimensionFields'
 import { dimensionDisplayName } from '@/components/dimensions/dimension-label'
 import { useDimensions } from '@/lib/reference-data/hooks'
 import type { RetagBlock, RetagBlockReason } from '@/lib/dimensions/retag-lock'
+import { ACCOUNT_NUMBER_RE } from '@/lib/invariants/account-number'
 
 /** Line DTO inside a voucher from GET /api/dimensions/tagging/lines. */
 interface TaggingLine {
@@ -83,7 +84,6 @@ interface ApplyResult {
   failed: { line_id: string; error: string }[]
 }
 
-const ACCOUNT_RE = /^\d{4}$/
 /** POST /api/dimensions/tagging/apply accepts at most 500 line_ids per call. */
 const APPLY_CHUNK = 500
 
@@ -177,7 +177,7 @@ export default function BulkTagWorkbench() {
       ['Konto från', accountFrom],
       ['Konto till', accountTo],
     ] as const) {
-      if (value && !ACCOUNT_RE.test(value)) {
+      if (value && !ACCOUNT_NUMBER_RE.test(value)) {
         toast({
           title: 'Ogiltigt kontonummer',
           description: `${label} måste vara exakt 4 siffror.`,

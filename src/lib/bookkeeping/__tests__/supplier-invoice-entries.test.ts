@@ -1181,6 +1181,38 @@ describe('createSupplierInvoicePaymentEntry', () => {
     assertBalanced(input)
   })
 
+  it('books an FX gain of an exact half öre at the stated payment, with no kursdifferens left to the öre', async () => {
+    const invoice = makeSupplierInvoice({ total: 1, currency: 'EUR' })
+
+    await createSupplierInvoicePaymentEntry(
+      null as never, 'company-1', 'user-1', invoice, 1, '2024-07-15', 0.005
+    , undefined, '1930')
+
+    // Paid 0.995 rounds to 1.00, the figure the mark-paid preview shows: the
+    // two legs then agree and no zero 3960 line is booked.
+    const input = mockedCreateEntry.mock.calls[0][3]
+    expect(input.lines).toHaveLength(2)
+    expect(findByAccount(input.lines, '2440')[0].debit_amount).toBe(1)
+    expect(findByAccount(input.lines, '1930')[0].credit_amount).toBe(1)
+    expect(findByAccount(input.lines, '3960')).toHaveLength(0)
+    assertBalanced(input)
+  })
+
+  it('balances an FX loss of an exact half öre: 7960 takes the residual of the rounded legs', async () => {
+    const invoice = makeSupplierInvoice({ total: 1, currency: 'EUR' })
+
+    await createSupplierInvoicePaymentEntry(
+      null as never, 'company-1', 'user-1', invoice, 1, '2024-07-15', -0.005
+    , undefined, '1930')
+
+    const input = mockedCreateEntry.mock.calls[0][3]
+    expect(findByAccount(input.lines, '2440')[0].debit_amount).toBe(1)
+    expect(findByAccount(input.lines, '7960')[0].debit_amount).toBe(0.01)
+    expect(input.lines).toHaveLength(3)
+    expect(findByAccount(input.lines, '1930')[0].credit_amount).toBe(1.01)
+    assertBalanced(input)
+  })
+
   it('exchangeRateDifference=0 creates standard 2-line entry', async () => {
     const invoice = makeSupplierInvoice()
 
