@@ -44,7 +44,9 @@ import {
 import { listResumeItems } from '@/lib/worklist/resume'
 import { listMissingUnderlagSample } from '@/lib/worklist/missing-underlag'
 import { countPreparedBankRows, readAgentPreparation } from '@/lib/worklist/agent-preparation'
+import { DECISION_INBOX_PATH, DECISION_INBOX_PLACE_PARAM } from '@/lib/worklist/decision-inbox-address'
 import { isBookingScreenEnabled } from '@/lib/env/booking-screen-switch'
+import { isDecisionInboxEnabled } from '@/lib/env/att-gora-list-switch'
 import { isHemNextStepEnabled } from '@/lib/env/hem-next-step-switch'
 import { loadAiClientsBoundTo } from '@/lib/onboarding/ai-clients.server'
 import { pickConnectedAiClient } from '@/lib/onboarding/ai-clients'
@@ -335,7 +337,9 @@ async function readNextStepFacts(companyId: string, userId: string, now: Date): 
     supabase.from('user_preferences').select('ui_state').eq('user_id', userId).maybeSingle(),
   ])
   const weeklyAnsweredAt = (preferences?.ui_state as UserUiState | null | undefined)?.weekly_run_answered?.[companyId] ?? null
-  return { client: pickConnectedAiClient(clients), preparation, weeklyAnsweredAt, now: now.toISOString() }
+  // Where the decision inbox is the company's one inbox, proposals are approved in its Godkänn group.
+  const approveHref = isDecisionInboxEnabled(companyId) ? `${DECISION_INBOX_PATH}?${DECISION_INBOX_PLACE_PARAM}=godkann` : '/pending'
+  return { client: pickConnectedAiClient(clients), preparation, approveHref, weeklyAnsweredAt, now: now.toISOString() }
 }
 
 export async function HemPanesSection({

@@ -146,8 +146,8 @@ function startLabel(rows: NeedRow[], t: T): string {
 export type LeadAction = { label: string } & ({ href: string } | { run: () => void; logo: string })
 
 /** The next step's button; null for a step that is an offer in the line (HemNextStep). */
-function stepLead(step: HemStep | null, t: T, prompt: string, onHandedOff: () => void): LeadAction | null {
-  if (step?.kind === 'approve') return { label: t('step_approve_action', { count: step.proposals }), href: '/pending' }
+function stepLead(step: HemStep | null, t: T, approveHref: string, prompt: string, onHandedOff: () => void): LeadAction | null {
+  if (step?.kind === 'approve') return { label: t('step_approve_action', { count: step.proposals }), href: approveHref }
   if (step?.kind === 'prepare') {
     const client = clientOf(step.client)
     return { label: t('step_prepare_action', { client: client.name }), logo: client.logo, run: () => {
@@ -219,9 +219,12 @@ export function HemCalm({
   connections,
   incomplete = false,
   step = null,
+  approveHref = '/pending',
 }: {
   /** The next step of the work where Hem names it (lib/worklist/hem-step.ts); null keeps Hem's own button. */
   step?: HemStep | null
+  /** Where the approve step leads (HemNextStepFacts.approveHref). */
+  approveHref?: string
   rows: NeedRow[]
   todayIso: string
   /** The company has not got going (nothing booked, nothing on its way): an empty list is then not "all done". */
@@ -265,7 +268,7 @@ export function HemCalm({
     !listedGroups.has(row.group) && first.findIndex((other) => other.group === row.group) === index ? row.group : undefined
   const handedOff = useRefreshOnReturn()
   const weekly = useWeeklyRun(handedOff)
-  const primary = stepLead(step, t, tDashboard('first_thing_book_prompt'), handedOff) ?? leadOf(rows, lead, t)
+  const primary = stepLead(step, t, approveHref, tDashboard('first_thing_book_prompt'), handedOff) ?? leadOf(rows, lead, t)
   // Kom igång leads the page until something is
   // urgent; then the three blocks (Först, Behöver dig, Rutin) come first and
   // it follows.

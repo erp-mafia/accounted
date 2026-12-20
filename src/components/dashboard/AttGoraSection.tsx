@@ -116,6 +116,8 @@ export interface HemNextStepFacts {
   /** The client a chat can be opened in for this company. */
   client: AiClient | null
   preparation: AgentPreparation
+  /** Where this company approves proposals: Inkorg's Godkänn, or Att godkänna. */
+  approveHref: string
   /** When this person last answered the offer of a weekly run (ISO). */
   weeklyAnsweredAt: string | null
   /** When the page was read (ISO). */
@@ -1189,6 +1191,7 @@ export default function AttGoraSection({
         <HemCalm
           rows={rows}
           step={step}
+          approveHref={nextStep?.approveHref}
           todayIso={todayIso}
           pendingCount={counts.pending_operations}
           // Under the headline the Kom igång steps follow at once while they
