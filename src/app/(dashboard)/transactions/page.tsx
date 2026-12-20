@@ -9,7 +9,7 @@ import { useTranslations, useLocale } from 'next-intl'
 import { Button } from '@/components/ui/button'
 import { FLOATING_BULK_BAR_CLASS } from '@/components/ui/floating-bulk-bar'
 import { PAGE_BOTTOM_BAR_PROPS } from '@/components/ui/fab-clearance'
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogVeil, useDashShellInert } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogVeil, useDashShellInert, DialogFooter } from '@/components/ui/dialog'
 import { useToast } from '@/components/ui/use-toast'
 import { ToastAction } from '@/components/ui/toast'
 import { DestructiveConfirmDialog, useDestructiveConfirm } from '@/components/ui/destructive-confirm-dialog'
@@ -5739,7 +5739,7 @@ export default function TransactionsPage() {
                 </div>
               ))}
             </div>
-            <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+            <DialogFooter>
               <Button variant="ghost" onClick={() => setCiMatchSuggestion(null)}>
                 Avbryt
               </Button>
@@ -5754,7 +5754,7 @@ export default function TransactionsPage() {
               >
                 Bokför på kundfordringar ändå
               </Button>
-            </div>
+            </DialogFooter>
           </div>
         </DialogContent>
       </Dialog>}

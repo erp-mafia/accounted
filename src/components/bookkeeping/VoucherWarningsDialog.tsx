@@ -2,7 +2,7 @@
 
 import { useState, type ReactNode } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { HelpPopover } from '@/components/ui/help-popover'
 import type { VoucherWarning } from '@/lib/bookkeeping/voucher-plausibility'
@@ -70,14 +70,14 @@ export default function VoucherWarningsDialog({
               )
             })}
           </ul>
-          <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+          <DialogFooter>
             <Button variant="ghost" onClick={onCancel} disabled={processing}>
               {cancelLabel ?? t('cancel')}
             </Button>
             <Button onClick={onConfirm} loading={processing}>
               {t('confirm')}
             </Button>
-          </div>
+          </DialogFooter>
         </div>
       </DialogContent>
     </Dialog>

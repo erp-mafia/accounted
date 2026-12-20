@@ -5,7 +5,7 @@ import { useTranslations } from 'next-intl'
 import { createClient } from '@/lib/supabase/client'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog'
 import { useCompany } from '@/contexts/CompanyContext'
 import { formatCurrency, formatDate } from '@/lib/utils'
 import {
@@ -196,11 +196,11 @@ export default function BankTransactionPicker({
           )}
         </div>
 
-        <div className="flex justify-end pt-2">
+        <DialogFooter>
           <Button variant="ghost" onClick={() => onOpenChange(false)}>
             Avbryt
           </Button>
-        </div>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   )

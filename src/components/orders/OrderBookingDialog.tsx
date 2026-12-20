@@ -9,6 +9,7 @@ import {
   DialogDescription,
   DialogHeader,
   DialogTitle,
+  DialogFooter,
 } from '@/components/ui/dialog'
 import { AttnLine } from '@/components/ui/attn-line'
 import { Button } from '@/components/ui/button'
@@ -205,11 +206,11 @@ export default function OrderBookingDialog({
                 {t('action_open_entry')}
               </Link>
             </p>
-            <div className="flex justify-end">
+            <DialogFooter>
               <Button variant="outline" onClick={() => handleOpenChange(false)}>
                 {t('close')}
               </Button>
-            </div>
+            </DialogFooter>
           </div>
         ) : fxUnresolved ? (
           <p className="text-sm text-muted-foreground">{t('fx_unresolved')}</p>

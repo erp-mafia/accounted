@@ -7,6 +7,7 @@ import {
   DialogContent,
   DialogHeader,
   DialogTitle,
+  DialogFooter,
 } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
@@ -368,7 +369,7 @@ export default function PaymentFileDialog({
               </label>
             )}
 
-            <div className="flex items-center justify-end gap-3">
+            <DialogFooter>
               <Button
                 variant="ghost"
                 onClick={() => onOpenChange(false)}
@@ -384,7 +385,7 @@ export default function PaymentFileDialog({
                   upload agreement is missing: the precondition, one click
                   away, the same on every file. */}
               <HelpPopover>{t(preview.format === 'bg_lb' ? 'lb_file_note' : 'pain001_agreement_warning')}</HelpPopover>
-            </div>
+            </DialogFooter>
           </div>
         )}
       </DialogContent>

@@ -21,6 +21,7 @@ import {
   DialogContent,
   DialogHeader,
   DialogTitle,
+  DialogFooter,
 } from '@/components/ui/dialog'
 import {
   Select,
@@ -974,14 +975,14 @@ export default function MileagePage() {
               </div>
             )}
 
-            <div className="flex justify-end gap-2 pt-2">
+            <DialogFooter>
               <Button variant="ghost" onClick={() => setFormOpen(false)}>
                 {t('cancel')}
               </Button>
               <Button onClick={submitForm} disabled={saving}>
                 {saving ? t('saving') : t('save_trip')}
               </Button>
-            </div>
+            </DialogFooter>
           </div>
         </DialogContent>
       </Dialog>
@@ -1042,14 +1043,14 @@ export default function MileagePage() {
               </div>
             )}
             <p className="text-sm text-muted-foreground">{t('book_explainer')}</p>
-            <div className="flex justify-end gap-2 pt-2">
+            <DialogFooter>
               <Button variant="ghost" onClick={() => setBookOpen(false)}>
                 {t('cancel')}
               </Button>
               <Button onClick={submitBook} disabled={booking}>
                 {booking ? t('booking') : t('confirm_book')}
               </Button>
-            </div>
+            </DialogFooter>
           </div>
         </DialogContent>
       </Dialog>
@@ -1157,7 +1158,7 @@ export default function MileagePage() {
                 <p className="text-sm text-muted-foreground">{t('push_explainer')}</p>
               </>
             )}
-            <div className="flex justify-end gap-2 pt-2">
+            <DialogFooter>
               <Button variant="ghost" onClick={() => setPushOpen(false)}>
                 {t('cancel')}
               </Button>
@@ -1170,7 +1171,7 @@ export default function MileagePage() {
                   {t('confirm_push')}
                 </Button>
               )}
-            </div>
+            </DialogFooter>
           </div>
         </DialogContent>
       </Dialog>

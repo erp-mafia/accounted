@@ -8,6 +8,7 @@ import {
   DialogContent,
   DialogHeader,
   DialogTitle,
+  DialogFooter,
 } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -570,7 +571,7 @@ export default function TemplateBookDialog({ open, onOpenChange, onCreated }: Pr
               disabled={submitting !== null}
             />
 
-            <div className="flex justify-end gap-2">
+            <DialogFooter>
               <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={submitting !== null}>
                 {t('tpl_cancel')}
               </Button>
@@ -590,7 +591,7 @@ export default function TemplateBookDialog({ open, onOpenChange, onCreated }: Pr
               >
                 {t('tpl_book')}
               </Button>
-            </div>
+            </DialogFooter>
           </div>
         )}
       </DialogContent>
