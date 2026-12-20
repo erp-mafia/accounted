@@ -533,7 +533,7 @@ describe('dimension bags (20260928200200)', () => {
   })
 })
 
-describe('vat_statement (20261220193000)', () => {
+describe('vat_statement (20261220195340)', () => {
   const SET = `UPDATE public.sales_orders SET vat_statement = $2::jsonb WHERE id = $1`
   const exported = { vat_treatment: 'export', delivery_country: 'US' }
 
