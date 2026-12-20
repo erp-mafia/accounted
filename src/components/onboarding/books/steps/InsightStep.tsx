@@ -16,7 +16,7 @@ import { Button } from '@/components/ui/button'
 export function InsightStep({ ctx }: { ctx: BooksCtx }) {
   const t = useTranslations('books')
   const tCommon = useTranslations('common')
-  const { dispatch, flags, findings, findingsFailed, loadingFindings, loadFindings } = ctx
+  const { dispatch, flags, findings, findingsFailed, loadingFindings, loadFindings, leaveTo } = ctx
   const next = flags.hasBanking ? t('to_bank') : flags.hasSkatteverket ? t('to_skv') : t('to_done')
   // A failed read is not "nothing imported": it says so, with the retry.
   const failed = !findings && findingsFailed
@@ -42,7 +42,7 @@ export function InsightStep({ ctx }: { ctx: BooksCtx }) {
           <p className="jny-qsub">{t('insight_sub')}</p>
         </div>
         {nextFirst ? nextButton : null}
-        <VerdictList verdicts={[]} loading />
+        <VerdictList verdicts={[]} loading onOpen={leaveTo} />
         {nextFirst ? null : nextButton}
       </div>
     )
