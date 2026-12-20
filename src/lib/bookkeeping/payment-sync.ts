@@ -343,7 +343,7 @@ export async function syncInvoiceStatusFromPaymentEntry(
     const { data: customerInvoice, error: customerInvoiceError } = await supabase
       .from('invoices')
       .select(
-        'paid_amount, total, due_date, deduction_total, deduction_reclaimed_total, credited_invoice_id, credit_notes:invoices!credited_invoice_id(status, creation_complete, total, deduction_total, paid_amount)',
+        'status, paid_amount, total, due_date, deduction_total, deduction_reclaimed_total, credited_invoice_id, credit_notes:invoices!credited_invoice_id(status, creation_complete, total, deduction_total, paid_amount)',
       )
       .eq('id', entry.source_id)
       .eq('company_id', companyId)
@@ -468,19 +468,36 @@ export async function syncInvoiceStatusFromPaymentEntry(
             ? 'overdue'
             : 'sent'
 
-      const { error: customerUpdateError } = await supabase
-        .from('invoices')
-        .update({
-          status: revertStatus,
-          ...(stillSettled ? {} : { paid_at: null }),
-          paid_amount: safePaidAmount,
-          remaining_amount: newRemaining,
-        })
-        .eq('id', entry.source_id)
-        .eq('company_id', companyId)
-        .in('status', ['paid', 'partially_paid'])
-      if (customerUpdateError) {
-        log.error('Failed to restore invoice for payment reversal: aborting status sync', customerUpdateError, {
+      // Credited in full since: nothing is left to pay whatever was paid on
+      // it, as in the supplier branch. Only the paid amount goes back, so the
+      // refund of the credit note (credit-note-refund-plan.ts) reads what the
+      // customer still has paid.
+      const credited = customerInvoice.status === 'credited'
+      const { data: restored, error: customerUpdateError } = credited
+        ? await supabase
+            .from('invoices')
+            .update({ paid_amount: safePaidAmount, paid_at: null })
+            .eq('id', entry.source_id)
+            .eq('company_id', companyId)
+            .eq('status', 'credited')
+            .select('id')
+        : await supabase
+            .from('invoices')
+            .update({
+              status: revertStatus,
+              ...(stillSettled ? {} : { paid_at: null }),
+              paid_amount: safePaidAmount,
+              remaining_amount: newRemaining,
+            })
+            .eq('id', entry.source_id)
+            .eq('company_id', companyId)
+            .in('status', ['paid', 'partially_paid'])
+      // Its credit was undone in between: what was read no longer holds, and
+      // the row delete and bank release below would leave it paid with
+      // nothing behind it.
+      const movedOn = credited && !customerUpdateError && restored?.length === 0
+      if (customerUpdateError || movedOn) {
+        log.error('Failed to restore invoice for payment reversal: aborting status sync', customerUpdateError ?? undefined, {
           companyId,
           journalEntryId: entryId,
           invoiceId: entry.source_id,
