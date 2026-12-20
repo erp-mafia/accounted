@@ -185,7 +185,6 @@ export const LOCAL_SUPABASE_CHAIN_ALLOWED = new Set([
   'src/extensions/general/mcp-server/__tests__/vat-review-widget.test.ts',
   'src/extensions/general/mcp-server/__tests__/viewer-role-gate.test.ts',
   'src/extensions/general/tic/__tests__/bankid-complete.test.ts',
-  'src/extensions/general/tic/__tests__/bankid-pending.test.ts',
   'src/extensions/general/tic/__tests__/bankid-unlink.test.ts',
   'src/lib/agent/chat/__tests__/run-turn-empty-max-tokens.test.ts',
   'src/lib/agent/chat/__tests__/run-turn-memory.test.ts',

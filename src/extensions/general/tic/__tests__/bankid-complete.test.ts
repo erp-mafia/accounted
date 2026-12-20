@@ -365,6 +365,7 @@ describe('POST /bankid/complete', () => {
       expect(sendBankIdSignupConfirmation).toHaveBeenCalledTimes(1)
       expect(sendBankIdSignupConfirmation).toHaveBeenCalledWith({
         supabase: client,
+        userId: 'new-user-uuid',
         email: 'fresh@example.com',
         host: 'app.gnubok.se',
       })
@@ -692,7 +693,7 @@ describe('POST /bankid/complete', () => {
       expect(raw).not.toContain('tokenHash')
       expect(admin.generateLink).not.toHaveBeenCalled()
       expect(sendBankIdSignupConfirmation).toHaveBeenCalledWith(
-        expect.objectContaining({ email: 'typed@example.com', host: 'app.gnubok.se' })
+        expect.objectContaining({ userId: 'pending-user', email: 'typed@example.com', host: 'app.gnubok.se' })
       )
       // The flag was already set, so nothing to heal; the row stays for the click.
       expect(admin.updateUserById).not.toHaveBeenCalled()
@@ -744,18 +745,16 @@ describe('POST /bankid/complete', () => {
       expect(message).not.toContain('Vi kunde inte skicka')
     })
 
-    it('login: heals a missing bankid_pending flag before re-sending (rows from the old flow)', async () => {
+    it('login: heals a missing bankid_pending flag before re-sending', async () => {
       vi.mocked(collectBankIdResult).mockResolvedValue(makeSession())
       const { admin } = mockServiceClient([
-        { data: { user_id: 'legacy-user', email_verified_at: null } },
+        { data: { user_id: 'pending-user', email_verified_at: null } },
       ])
       admin.getUserById.mockResolvedValue({
         data: {
           user: {
             ...pendingShell,
-            id: 'legacy-user',
-            email_confirmed_at: '2026-09-02T08:00:00Z',
-            app_metadata: { bankid_linked: true, has_password: false },
+            app_metadata: { has_password: false },
           },
         },
         error: null,
@@ -772,8 +771,8 @@ describe('POST /bankid/complete', () => {
 
       expect(status).toBe(403)
       // /auth/callback only promotes when the flag is present.
-      expect(admin.updateUserById).toHaveBeenCalledWith('legacy-user', {
-        app_metadata: { bankid_linked: true, has_password: false, bankid_pending: true },
+      expect(admin.updateUserById).toHaveBeenCalledWith('pending-user', {
+        app_metadata: { has_password: false, bankid_pending: true },
       })
       expect(sendBankIdSignupConfirmation).toHaveBeenCalledTimes(1)
     })
@@ -824,7 +823,10 @@ describe('POST /bankid/complete', () => {
       expect(admin.deleteUser).not.toHaveBeenCalled()
     })
 
-    it('login: a pending identity whose user set a password is treated as adopted', async () => {
+    it.each<[string, Record<string, unknown>]>([
+      ['whose user set a password', { app_metadata: { bankid_pending: true, has_password: true } }],
+      ['whose address is already confirmed', { email_confirmed_at: '2026-12-20T08:00:00Z' }],
+    ])('login: a pending identity %s is treated as adopted', async (_case, over) => {
       vi.mocked(collectBankIdResult).mockResolvedValue(makeSession())
       const { admin } = mockServiceClient([
         { data: { user_id: 'victim-user', email_verified_at: null } },
@@ -832,7 +834,7 @@ describe('POST /bankid/complete', () => {
       ])
       admin.getUserById.mockResolvedValue({
         data: {
-          user: { ...pendingShell, id: 'victim-user', app_metadata: { bankid_pending: true, has_password: true } },
+          user: { ...pendingShell, id: 'victim-user', ...over },
         },
         error: null,
       } as never)

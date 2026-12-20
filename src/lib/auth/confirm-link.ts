@@ -28,7 +28,7 @@ export const CONFIRM_LINK_MAX_AGE_SECONDS = 60 * 60
 
 /**
  * Where the confirm button posts: the callback, with the link's own query
- * (type, next, flow) so the callback and the middleware read the parameters
+ * (type, next, flow, proof) so the callback and the middleware read the parameters
  * the emailed link carried. Never the token itself.
  */
 export function confirmFormAction(query: URLSearchParams): string {
