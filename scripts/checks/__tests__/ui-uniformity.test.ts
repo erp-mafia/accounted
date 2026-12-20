@@ -239,6 +239,13 @@ describe('findInSource', () => {
     expect(rules(`const r = <input type="radio" className="sr-only" />`)).toEqual([])
   })
 
+  it('flags an icon drawn at 24px or more outside the named exceptions', () => {
+    expect(rules(`const i = <CheckCircleIcon className="mx-auto h-12 w-12 text-success" />`)).toEqual(['state-icon-size'])
+    expect(rules(`const i = <SpinnerIcon className="h-8 w-8 animate-spin" />`)).toEqual(['state-icon-size'])
+    expect(rules(`const i = <CheckCircleIcon className="h-5 w-5 text-success" />`)).toEqual([])
+    expect(rules(`const i = <CheckCircleIcon className="h-7 w-7 text-success" />`, 'components/bookkeeping/year-end/ResultStep.tsx')).toEqual([])
+  })
+
   it('reads class strings, not comments or import paths', () => {
     expect(rules(`// the old list used shadow-lg and duration-200\nimport x from './shadow-lg'`)).toEqual([])
   })

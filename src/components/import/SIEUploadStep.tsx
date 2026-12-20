@@ -93,7 +93,7 @@ export default function SIEUploadStep({ onFileSelect, onFilesSelect, isLoading, 
         <Card>
           <CardContent>
             <div className="flex flex-col items-center text-center space-y-6">
-              <SpinnerIcon className="h-10 w-10 text-primary animate-spin" />
+              <SpinnerIcon className="h-5 w-5 text-muted-foreground animate-spin" />
               <div className="space-y-1">
                 <p className="font-medium text-lg">{t(phase.message)}</p>
                 <p className="text-sm text-muted-foreground">
@@ -155,7 +155,7 @@ export default function SIEUploadStep({ onFileSelect, onFilesSelect, isLoading, 
 
             {selectedFiles.length > 0 ? (
               <div className="space-y-4">
-                <CheckCircleIcon className="mx-auto h-12 w-12 text-success" />
+                <CheckCircleIcon className="mx-auto h-5 w-5 text-success" />
                 <div>
                   <p className="font-medium">{selectedFile ? selectedFile.name : t('files_chosen', { count: selectedFiles.length })}</p>
                   {selectedFile && (
@@ -167,7 +167,7 @@ export default function SIEUploadStep({ onFileSelect, onFilesSelect, isLoading, 
               </div>
             ) : (
               <div className="space-y-4">
-                <ArrowUpTrayIcon className="mx-auto h-12 w-12 text-muted-foreground" />
+                <ArrowUpTrayIcon className="mx-auto h-5 w-5 text-muted-foreground" />
                 <div>
                   <p className="font-medium hidden sm:block">{t('drop_here')}</p>
                   <p className="font-medium sm:hidden">{t('tap_to_choose')}</p>

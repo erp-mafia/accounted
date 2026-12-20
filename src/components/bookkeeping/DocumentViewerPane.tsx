@@ -402,7 +402,7 @@ export default function DocumentViewerPane({
           />
         ) : (
           <div className="flex h-full w-full flex-col items-center justify-center gap-2 p-4 text-center text-sm text-muted-foreground">
-            <DocumentTextIcon className="h-6 w-6" />
+            <DocumentTextIcon className="h-5 w-5" />
             <span>{t('not_previewable')}</span>
             {openLink}
           </div>

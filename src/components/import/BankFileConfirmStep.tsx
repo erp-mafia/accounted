@@ -157,7 +157,7 @@ export default function BankFileConfirmStep({
     return (
       <div className="flex flex-col items-center justify-center py-24 space-y-6">
         <div className="relative">
-          <SpinnerIcon className="h-12 w-12 animate-spin text-primary" />
+          <SpinnerIcon className="h-5 w-5 animate-spin text-muted-foreground" />
         </div>
         <div className="text-center space-y-2">
           <p className="text-lg font-medium">Importerar transaktioner…</p>

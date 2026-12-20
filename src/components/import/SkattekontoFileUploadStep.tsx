@@ -68,7 +68,7 @@ export default function SkattekontoFileUploadStep({
 
             {isLoading ? (
               <div className="space-y-4">
-                <DocumentTextIcon className="mx-auto h-12 w-12 text-muted-foreground" />
+                <DocumentTextIcon className="mx-auto h-5 w-5 text-muted-foreground" />
                 <div className="flex items-center justify-center gap-2 text-muted-foreground">
                   <SpinnerIcon className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
                   {t('skattekonto_analyzing')}
@@ -76,7 +76,7 @@ export default function SkattekontoFileUploadStep({
               </div>
             ) : (
               <div className="space-y-4">
-                <ArrowUpTrayIcon className="mx-auto h-12 w-12 text-muted-foreground" />
+                <ArrowUpTrayIcon className="mx-auto h-5 w-5 text-muted-foreground" />
                 <div>
                   <p className="font-medium hidden sm:block">{t('skattekonto_drop_here')}</p>
                   <p className="font-medium sm:hidden">{t('skattekonto_tap_select')}</p>

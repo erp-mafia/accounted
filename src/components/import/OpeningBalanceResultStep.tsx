@@ -27,9 +27,9 @@ export default function OpeningBalanceResultStep({
       <CardHeader>
         <div className="flex items-center gap-3">
           {result.success ? (
-            <CheckCircleIcon className="h-6 w-6 text-success" />
+            <CheckCircleIcon className="h-5 w-5 text-success" />
           ) : (
-            <XCircleIcon className="h-6 w-6 text-destructive" />
+            <XCircleIcon className="h-5 w-5 text-destructive" />
           )}
           <CardTitle>
             {result.success

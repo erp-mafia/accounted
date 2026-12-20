@@ -193,7 +193,7 @@ export default function BankFileUploadStep({
 
             {isLoading ? (
               <div className="space-y-4">
-                <DocumentTextIcon className="mx-auto h-12 w-12 text-muted-foreground" />
+                <DocumentTextIcon className="mx-auto h-5 w-5 text-muted-foreground" />
                 <div className="flex items-center justify-center gap-2 text-muted-foreground">
                   <SpinnerIcon className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
                   Analyserar fil…
@@ -201,7 +201,7 @@ export default function BankFileUploadStep({
               </div>
             ) : selectedFile && detectedFormat ? (
               <div className="space-y-4">
-                <CheckCircleIcon className="mx-auto h-12 w-12 text-success" />
+                <CheckCircleIcon className="mx-auto h-5 w-5 text-success" />
                 <div>
                   <p className="font-medium">{selectedFile.name}</p>
                   <p className="text-sm text-muted-foreground">
@@ -222,7 +222,7 @@ export default function BankFileUploadStep({
               </div>
             ) : (
               <div className="space-y-4">
-                <ArrowUpTrayIcon className="mx-auto h-12 w-12 text-muted-foreground" />
+                <ArrowUpTrayIcon className="mx-auto h-5 w-5 text-muted-foreground" />
                 <div>
                   <p className="font-medium hidden sm:block">Dra och släpp bankfil här</p>
                   <p className="font-medium sm:hidden">Tryck för att välja bankfil</p>

@@ -42,6 +42,12 @@
  *                           border-border) instead of composing FIELD_CLASS:
  *                           heights drifted to 36px and the focus halo and
  *                           the invalid hairline went missing.
+ *   state-icon-size         an icon drawn at 24px or more: icons are 16px in
+ *                           rows and 20px in state blocks (EmptyState,
+ *                           LoadError, a drop zone, a running import), where
+ *                           the older screens drew 24 to 48px. The few
+ *                           deliberate larger marks are named in
+ *                           STATE_ICON_EXEMPT.
  *   native-checkbox         an <input type="checkbox"> outside components/ui:
  *                           the browser's box beside the Checkbox primitive
  *                           (a 16px ink box) on the next form.
@@ -130,6 +136,14 @@ const IGNORE_DIRS = new Set(['node_modules', '.next', '__tests__'])
 
 // The button primitive defines its own hover states.
 const HOVER_TINT_EXEMPT = new Set(['components/ui/button.tsx'])
+
+/** Larger marks on purpose: a photo placeholder, the public signing receipt, the year-end badge, the phone prompt in BankID. */
+const STATE_ICON_EXEMPT = new Set([
+  'app/anstalld/receipt-screen.tsx',
+  'components/signing/SigningPage.tsx',
+  'components/bookkeeping/year-end/ResultStep.tsx',
+  'components/auth/BankIdAuth.tsx',
+])
 
 const TEXT_SCALE = new Set(['11', '12', '13', '15', '20'])
 const DURATIONS = new Set(['0', '100', '150', '300'])
@@ -474,6 +488,18 @@ export function findInSource(file, text) {
       }
     }
 
+    if (
+      (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) &&
+      /^[A-Z]\w*Icon$/.test(tagName(node) ?? '') &&
+      !file.startsWith('components/ui/') &&
+      !STATE_ICON_EXEMPT.has(file)
+    ) {
+      const cls = node.attributes.properties.find((a) => ts.isJsxAttribute(a) && a.name.getText(sf) === 'className')?.initializer
+      if (cls && stringsIn(cls).some((v) => /(?:^|\s)h-(?:6|7|8|9|10|11|12|14|16)(?:\s|$)/.test(v))) {
+        push(node, 'state-icon-size', tagName(node))
+      }
+    }
+
     if ((ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) && ['select', 'input', 'textarea'].includes(tagName(node) ?? '')) {
       const attr = (name) => node.attributes.properties.find((a) => ts.isJsxAttribute(a) && a.name.getText(sf) === name)
       const type = attr('type')?.initializer?.getText(sf) ?? ''
@@ -642,6 +668,7 @@ export const UI_UNIFORMITY_HINTS = {
   'tracked-label': 'labels are 12px/500 without tracking, like TH_CLASS: drop tracking-wide*',
   'underline-offset': 'links underline at underline-offset-[3px], like QUIET_LINK_CLASS and the Button link variant',
   'hand-rolled-field': 'compose FIELD_CLASS (and FIELD_LINE_CLASS for one line) from components/ui/field-classes, or use Input / Textarea / Select',
+  'state-icon-size': 'an icon is 16px in a row (h-4 w-4) and 20px in a state block (h-5 w-5); a deliberate larger mark is added to STATE_ICON_EXEMPT',
   'native-checkbox': 'use <Checkbox> from components/ui/checkbox (checked may be \'indeterminate\'; onCheckedChange gives the value)',
   'radio-look': 'give a native radio h-4 w-4 shrink-0 accent-foreground, or sr-only when a card draws the choice',
   'button-icon-size': 'a button icon is h-4 w-4 (16px); only a chevron caret may be smaller',

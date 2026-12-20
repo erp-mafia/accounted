@@ -599,7 +599,7 @@ export default function BulkTagWorkbench() {
         <Card>
           <CardContent>
             <DataListEmpty
-              icon={<HashtagIcon className="h-6 w-6" />}
+              icon={<HashtagIcon className="h-5 w-5" />}
               title="Hämta verifikat att tagga"
               description="Välj filter ovan och klicka på Hämta verifikat för att bläddra bland bokförda verifikat."
             />
@@ -633,7 +633,7 @@ export default function BulkTagWorkbench() {
             </LateReveal>
           ) : vouchers && vouchers.length === 0 ? (
             <DataListEmpty
-              icon={<MagnifyingGlassIcon className="h-6 w-6" />}
+              icon={<MagnifyingGlassIcon className="h-5 w-5" />}
               title="Inga verifikat matchade filtren"
               description="Justera datum, kontointervall eller söktext och försök igen."
             />

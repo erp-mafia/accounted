@@ -1901,7 +1901,7 @@ export default function InvoiceInboxWorkspace(_props: WorkspaceComponentProps) {
             // missing without a place to put it is half an answer.
             <div className="h-full flex items-center justify-center p-8">
               <div className="text-center max-w-sm w-full">
-                <DocumentMagnifyingGlassIcon className="h-6 w-6 mx-auto mb-3 text-muted-foreground opacity-60" />
+                <DocumentMagnifyingGlassIcon className="h-5 w-5 mx-auto mb-3 text-muted-foreground opacity-60" />
                 <p className="text-sm">{t('purchase_no_document')}</p>
                 <p className="text-xs text-muted-foreground mt-1.5">
                   {selectedPurchase.portal
@@ -2564,7 +2564,7 @@ export function DocumentPreview({
   if (isProcessing) {
     return (
       <div className="h-full flex flex-col items-center justify-center gap-3 text-sm text-muted-foreground">
-        <SpinnerIcon className="h-6 w-6 animate-spin" />
+        <SpinnerIcon className="h-5 w-5 animate-spin text-muted-foreground" />
         <span>Tolkar dokument med AI…</span>
       </div>
     )

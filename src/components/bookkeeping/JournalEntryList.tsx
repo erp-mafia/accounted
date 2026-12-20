@@ -1701,7 +1701,7 @@ export default function JournalEntryList({
     return (
       <DataList className="stagger-enter">
         <DataListEmpty
-          icon={<BookOpenIcon className="h-6 w-6" />}
+          icon={<BookOpenIcon className="h-5 w-5" />}
           title={t('empty_title')}
           description={t('empty_description')}
         />
@@ -2121,7 +2121,7 @@ export default function JournalEntryList({
         >
           <FiscalYearEmpty
             offer={emptyYear}
-            icon={<BookOpenIcon className="h-6 w-6" />}
+            icon={<BookOpenIcon className="h-5 w-5" />}
             title={(year) => t('empty_year_title', { year })}
             description={t('empty_year_description')}
             onScopeChange={() => {
@@ -2140,7 +2140,7 @@ export default function JournalEntryList({
           aria-busy={loading || undefined}
         >
           <DataListEmpty
-            icon={<BookOpenIcon className="h-6 w-6" />}
+            icon={<BookOpenIcon className="h-5 w-5" />}
             title={listMode === 'drafts' ? t('empty_drafts_title') : t('empty_title')}
             description={listMode === 'drafts' ? t('empty_drafts_description') : t('empty_description')}
           />

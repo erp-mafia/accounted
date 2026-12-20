@@ -371,7 +371,7 @@ export default function DocumentUploadZone({
             style={{ top: surfaceRect.top, left: surfaceRect.left, width: surfaceRect.width, height: surfaceRect.height }}
           >
             <div className="flex flex-col items-center gap-2 text-center">
-              <ArrowUpTrayIcon className="h-8 w-8 text-primary" />
+              <ArrowUpTrayIcon className="h-5 w-5 text-primary" />
               <p className="text-sm font-medium text-foreground">{t('drop_surface_prompt')}</p>
               <p className="text-xs text-muted-foreground">{t('format_hint')}</p>
             </div>
@@ -426,7 +426,7 @@ export default function DocumentUploadZone({
           onClick={() => inputRef.current?.click()}
         >
           <div className="space-y-2">
-            <ArrowUpTrayIcon className="mx-auto h-8 w-8 text-muted-foreground" />
+            <ArrowUpTrayIcon className="mx-auto h-5 w-5 text-muted-foreground" />
             <div>
               <p className="text-sm font-medium">{t('prompt')}</p>
               <p className="text-xs text-muted-foreground">{t('format_hint')}</p>

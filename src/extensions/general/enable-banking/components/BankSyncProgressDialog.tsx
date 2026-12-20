@@ -175,7 +175,7 @@ export function BankSyncProgressDialog({
         {state.kind === 'syncing' && (
           <div className="space-y-3 py-2">
             <div className="flex flex-col items-center justify-center gap-2 py-6">
-              <SpinnerIcon className="h-8 w-8 animate-spin text-muted-foreground" />
+              <SpinnerIcon className="h-5 w-5 animate-spin text-muted-foreground" />
               <span className="text-xs text-muted-foreground tabular-nums" aria-live="polite">
                 {formatElapsed(elapsedSec)}
               </span>
@@ -264,7 +264,7 @@ function DoneBody({
   return (
     <div className="space-y-3 py-2">
       <div className="flex items-center gap-3 rounded-lg p-4 bg-control shadow-raised">
-        <CheckCircleIcon className="h-6 w-6 shrink-0 text-foreground" />
+        <CheckCircleIcon className="h-5 w-5 shrink-0 text-foreground" />
         <div className="text-sm">
           <p>
             <span className="tabular-nums font-medium">{summary.imported}</span> nya transaktioner

@@ -149,7 +149,7 @@ export function UnderlagDropSheet({
         className,
       )}
     >
-      <ArrowUpTrayIcon aria-hidden="true" className="h-6 w-6" />
+      <ArrowUpTrayIcon aria-hidden="true" className="h-5 w-5" />
       {busy ? (
         <span>{t('uploading')}</span>
       ) : drop.dragging ? (

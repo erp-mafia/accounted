@@ -2122,7 +2122,7 @@ export default function PendingOperationsPage() {
             />
           ) : (
             <DataListEmpty
-              icon={<ClipboardDocumentCheckIcon className="h-6 w-6" />}
+              icon={<ClipboardDocumentCheckIcon className="h-5 w-5" />}
               title={t('empty_history_title')}
               description={t('empty_finished_description')}
             />

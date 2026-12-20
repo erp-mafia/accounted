@@ -1073,7 +1073,7 @@ export default function SupplierInvoicesPage() {
           // sidebar's: the view never says nothing is left when something is,
           // and the way to those invoices is one click.
           <DataListEmpty
-            icon={<DocumentArrowUpIcon className="h-6 w-6" />}
+            icon={<DocumentArrowUpIcon className="h-5 w-5" />}
             title={t('empty_outstanding_other_years', { count: outstandingCount })}
             action={
               <Button variant="outline" size="toolbar" onClick={() => followPeriodId(null)}>
@@ -1087,7 +1087,7 @@ export default function SupplierInvoicesPage() {
         // the year and offer the current one instead of the first invoice.
         <FiscalYearEmpty
           offer={emptyYear}
-          icon={<DocumentArrowUpIcon className="h-6 w-6" />}
+          icon={<DocumentArrowUpIcon className="h-5 w-5" />}
           title={(year) => t('empty_year_title', { year })}
           description={t('empty_year_description')}
           onScopeChange={resetPaging}
@@ -1096,7 +1096,7 @@ export default function SupplierInvoicesPage() {
         // No search here: an empty register under Alla or the default view
         // offers the first invoice, another view says it has none.
         <DataListEmpty
-          icon={<DocumentArrowUpIcon className="h-6 w-6" />}
+          icon={<DocumentArrowUpIcon className="h-5 w-5" />}
           title={t('empty_title')}
           description={showsWholeRegister ? t('empty_description_all') : t('empty_description_category')}
           action={

@@ -653,7 +653,7 @@ export default function JournalEntryAttachments({
             // Beside the verifikat the viewer keeps its place; the kicker
             // line above says there is no underlag, so this box says nothing.
             <div aria-hidden="true" className="flex h-full items-center justify-center rounded-lg bg-control shadow-raised">
-              <DocumentTextIcon className="h-6 w-6 text-muted-foreground" />
+              <DocumentTextIcon className="h-5 w-5 text-muted-foreground" />
             </div>
           )}
         </div>
