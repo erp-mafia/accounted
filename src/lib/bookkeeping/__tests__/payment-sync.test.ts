@@ -534,6 +534,39 @@ describe('syncInvoiceStatusFromPaymentEntry', () => {
     expect(updatePayload('invoices')).toEqual({ paid_amount: -1000, paid_at: null })
   })
 
+  it.each([
+    ['the whole payment', [], 0],
+    ['one of two payments', [{ id: 'ip-0', amount: 500, journal_entry: { status: 'posted' } }], 500],
+  ])('a customer invoice credited in full since stays so, and only the paid amount goes back: %s', async (_label, others, left) => {
+    const { supabase, calls, updatePayload, wasDeleted } = createRecordingSupabase([
+      { data: [{ id: 'ip-1', amount: 1250 - left, transaction_id: null }] },
+      { data: [] },
+      { data: { status: 'credited', paid_amount: 1250, total: 1250, due_date: '2099-12-31', credit_notes: [{ status: 'sent', creation_complete: true, total: -1250 }] } },
+      { data: [...others, { id: 'ip-1', amount: 1250 - left, journal_entry: { status: 'reversed' } }] },
+      { data: [{ id: 'inv-7' }] },
+      { data: null },
+    ])
+
+    await syncInvoiceStatusFromPaymentEntry(supabase, 'co-1', entry({ source_type: 'invoice_paid', source_id: 'inv-7' }))
+
+    expect(updatePayload('invoices')).toEqual({ paid_amount: left, paid_at: null })
+    const update = calls.find((c) => c.table === 'invoices' && c.ops.some((o) => o.method === 'update'))
+    expect(update?.ops).toContainEqual({ method: 'eq', args: ['status', 'credited'] })
+    expect(wasDeleted('invoice_payments')).toBe(true)
+  })
+
+  it('drops nothing when the credit was undone while the payment was reversed', async () => {
+    const { supabase, wasDeleted } = createRecordingSupabase([
+      { data: [{ id: 'ip-1', amount: 1250, transaction_id: null }] },
+      { data: [] },
+      { data: { status: 'credited', paid_amount: 1250, total: 1250, due_date: '2099-12-31', credit_notes: [] } },
+      { data: [{ id: 'ip-1', amount: 1250, journal_entry: { status: 'reversed' } }] },
+      { data: [] },
+    ])
+    await syncInvoiceStatusFromPaymentEntry(supabase, 'co-1', entry({ source_type: 'invoice_paid', source_id: 'inv-7' }))
+    expect(wasDeleted('invoice_payments')).toBe(false)
+  })
+
   it('a storno of the payment after the partial credit was paid back reopens all of it', async () => {
     // 12 500 paid, 2 500 credited and paid back to the customer; the payment is stornoed.
     const { supabase, updatePayload } = createRecordingSupabase([
