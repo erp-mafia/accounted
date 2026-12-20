@@ -5,6 +5,7 @@ import type { InkorgItem } from '@/lib/inkorg/items'
 import {
   buildNextStepList,
   documentPlace,
+  foldMembers,
   exactTransactionIds,
   nextStepCount,
   NEXT_STEP_GROUPS,
@@ -42,6 +43,7 @@ function sources(overrides: Partial<NextStepSources> & {
     questions: overrides.questions ?? [],
     proposals: overrides.proposals ?? [],
     today: TODAY,
+    portalOf: overrides.portalOf,
   }
 }
 
@@ -110,6 +112,14 @@ describe("where a document goes: the Inkorg's question for it", () => {
     expect(documentPlace(makeItem({ extracted_data: reading({ documentKind: 'receipt' }), bank_match: match as InkorgItem['bank_match'] }), TODAY)).toBe('koppla')
     expect(documentPlace(makeItem({ extracted_data: reading({ documentKind: 'credit_note' }) }), TODAY)).toBe('bokfor')
     expect(documentPlace(makeItem({ status: 'error' }), TODAY)).toBe('bokfor')
+  })
+
+  it('never Betala for a copy of an invoice already registered or booked: Koppla, where it is taken out', () => {
+    const copy = makeItem({
+      extracted_data: reading({ documentKind: 'supplier_invoice', invoice: { dueDate: '2026-08-19' } }),
+      same_invoice: { item_ids: ['booked'], handled_item_id: 'booked' },
+    })
+    expect(documentPlace(copy, TODAY)).toBe('koppla')
   })
 
   it('lists an unpaid invoice by its due date, red once it has passed', () => {
@@ -320,5 +330,53 @@ describe('Hantera: a letter the inflow sorter made a task', () => {
     const plain = makeItem({ id: 'plain', extracted_data: reading({ documentKind: 'government_letter', supplier: { name: 'Skatteverket' } }) })
     const list = buildNextStepList(sources({ items: [plain] }))
     expect(list.groups.some((g) => g.group === 'hantera')).toBe(false)
+  })
+})
+
+describe('rows dealt with together are one row that unfolds', () => {
+  const stripe = (id: string, date: string, amount: number) =>
+    bank(id, { date, amount, description: `Stripe ${id}`, cash_account_id: 'ca-stripe', import_source: 'stripe' })
+
+  it("gathers a payment provider's balance events into one row under Bokför, the Hitta ones too", () => {
+    const list = buildNextStepList(
+      sources({
+        bankRows: [stripe('fee-1', '2026-12-12', -10.52), stripe('sale-1', '2026-12-14', 400), stripe('fee-2', '2026-12-15', -2.18), bank('rent')],
+        missingUnderlag: new Set(['fee-1', 'fee-2', 'rent']),
+      }),
+    )
+    const fold = list.groups.find((g) => g.group === 'bokfor')?.rows.find((r) => r.key === 'feed:ca-stripe')
+    expect(fold?.name).toBe('Stripe')
+    expect(fold?.date).toBe('2026-12-15')
+    expect(foldMembers(fold!).map((m) => m.key)).toEqual(['tx:fee-2', 'tx:sale-1', 'tx:fee-1'])
+    // Each member opens as the bank row it is, under the fold's group.
+    expect(foldMembers(fold!).every((m) => m.place === 'bokfor')).toBe(true)
+    // Nothing of the feed is asked a receipt for under Hitta; the rent is.
+    expect(list.groups.find((g) => g.group === 'hitta')?.rows.map((r) => r.key)).toEqual(['tx:rent'])
+    // One thing to do, after the group's own rows.
+    expect(nextStepCount(list)).toBe(2)
+  })
+
+  it('leaves a bank row that is no feed row as it is', () => {
+    const list = buildNextStepList(sources({ bankRows: [bank('card', { import_source: 'enable_banking' })] }))
+    expect(groupOf(list, 'tx:card')).toBe('bokfor')
+    expect(list.groups.flatMap((g) => g.rows).some((r) => r.subject.kind === 'fold')).toBe(false)
+  })
+
+  it("gathers the purchases whose invoices wait in one portal under Hitta, and leaves a single one as it is", () => {
+    const vercel = { vendor: 'Vercel', url: 'https://vercel.com/account/invoices' }
+    const list = buildNextStepList(
+      sources({
+        bankRows: [bank('v1', { date: '2026-11-03' }), bank('v2', { date: '2026-12-03' }), bank('g1'), bank('other')],
+        missingUnderlag: new Set(['v1', 'v2', 'g1', 'other']),
+        portalOf: new Map([['v1', vercel], ['v2', vercel], ['g1', { vendor: 'Google Workspace', url: 'https://admin.google.com' }]]),
+      }),
+    )
+    const hitta = list.groups.find((g) => g.group === 'hitta')?.rows ?? []
+    // A portal with one purchase is listed as it is; the fold comes after the group's own rows.
+    expect(hitta.map((r) => r.key).sort()).toEqual(['portal:vercel', 'tx:g1', 'tx:other'])
+    expect(hitta.at(-1)?.key).toBe('portal:vercel')
+    const fold = hitta.find((r) => r.key === 'portal:vercel')!
+    expect(fold.subject).toMatchObject({ kind: 'fold', fold: { kind: 'portal', vendor: 'Vercel', url: vercel.url } })
+    expect(foldMembers(fold).map((m) => [m.key, m.place])).toEqual([['tx:v2', 'hitta'], ['tx:v1', 'hitta']])
   })
 })

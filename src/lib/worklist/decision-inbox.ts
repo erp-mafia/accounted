@@ -16,7 +16,7 @@ import { inboxItemHref } from '@/lib/inkorg/flag'
 import { claimedTransactionIds } from '@/lib/pending-operations/claimed-rows'
 import { focusKeyAction, type FocusKeyInput } from '@/lib/inkorg/focus'
 import { INTAKE_SOURCE_IDS, type IntakeSourceId } from '@/lib/intake/sources'
-import type { NextStepGroup, NextStepList, NextStepPlace, NextStepRow } from './next-step-list'
+import { foldMembers, type NextStepGroup, type NextStepList, type NextStepPlace, type NextStepRow } from './next-step-list'
 
 /**
  * The stage a row opens on, with what the stage reads. Each is the decision the
@@ -61,6 +61,9 @@ export function stageOf(row: NextStepRow): DecisionStage | null {
       return { kind: 'proposal', operationId: subject.operationId }
     case 'to_book':
       return toBookPane(subject.row, row.place === 'hitta')
+    case 'fold':
+      // A fold is not opened: it unfolds in the list, and each of its rows opens as it does on its own.
+      return null
   }
 }
 
@@ -118,9 +121,27 @@ export function rowKeys(list: NextStepList, onTheWayOpen: boolean): string[] {
   return onTheWayOpen ? [...keys, ...list.onTheWay.map((row) => row.key)] : keys
 }
 
-/** Every row of the list by its key, På väg included. */
+/** Every row of the list by its key, På väg and the rows of every fold included. */
 export function rowsByKey(list: NextStepList): ReadonlyMap<string, NextStepRow> {
-  return new Map([...list.groups.flatMap((entry) => entry.rows), ...list.onTheWay].map((row) => [row.key, row]))
+  const rows = [...list.groups.flatMap((entry) => entry.rows), ...list.onTheWay]
+  return new Map([...rows, ...rows.flatMap(foldMembers)].map((row) => [row.key, row]))
+}
+
+/**
+ * The keys the list steps through and opens, in its order: each row that
+ * opens, and in place of a fold its rows while it is unfolded. A fold itself
+ * never opens.
+ */
+export function openableKeys(rows: readonly NextStepRow[], unfolded: ReadonlySet<string>): string[] {
+  return rows.flatMap((row) => (row.subject.kind === 'fold' ? (unfolded.has(row.key) ? foldMembers(row).map((m) => m.key) : []) : [row.key]))
+}
+
+/** The key of the fold a row was gathered into, or null when it stands on its own. */
+export function foldKeyOf(list: NextStepList, rowKey: string): string | null {
+  for (const row of list.groups.flatMap((entry) => entry.rows)) {
+    if (foldMembers(row).some((member) => member.key === rowKey)) return row.key
+  }
+  return null
 }
 
 export type InboxKeyAction = 'next' | 'previous'

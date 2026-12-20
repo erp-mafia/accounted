@@ -65,11 +65,33 @@ export function parseItemId(raw: string | readonly string[] | null | undefined):
   return value && /^[A-Za-z0-9-]{1,64}$/.test(value) ? value : null
 }
 
+/** The address parameter that names a fold to show unfolded (next-step-list.ts RowFold): a feed's or a portal's rows. */
+export const DECISION_INBOX_FOLD_PARAM = 'samlat'
+
+/** A fold's key from an address, or null for anything that is not one. */
+export function parseFoldKey(raw: string | readonly string[] | null | undefined): string | null {
+  const value = (typeof raw === 'string' ? raw : raw?.[0])?.trim()
+  return value && /^(feed|portal):[A-Za-z0-9-]{1,64}$/.test(value) ? value : null
+}
+
+/** A portal's part of a fold's key: its name in lower-case letters, digits and hyphens. */
+export function portalFoldId(vendor: string): string {
+  const id = vendor
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 48)
+  return id || 'portal'
+}
+
 /**
  * Where an address of Inkommande (/inkorg, lib/inkorg/flag.ts) leads where
  * the decision inbox is the company's one inbox: an item in focus
- * (?fokus=<id>) opens the row it stands in, Saknar underlag (?view=missing,
- * or one portal's) is Hitta, a door's view (?view=door:<id>) lists that
+ * (?fokus=<id>) opens the row it stands in, Saknar underlag (?view=missing)
+ * is Hitta, one portal's view (?view=portal:<name>) is Hitta with that
+ * portal's purchases unfolded, a door's view (?view=door:<id>) lists that
  * door's rows, and anything else the list.
  */
 export function decisionInboxHrefFromInkorg(query: Readonly<Record<string, string | string[] | undefined>>): string {
@@ -83,6 +105,8 @@ export function decisionInboxHrefFromInkorg(query: Readonly<Record<string, strin
   if (item) params.set(DECISION_INBOX_ITEM_PARAM, item)
   const view = first('view') ?? ''
   if (view === 'missing' || view.startsWith('portal:')) params.set(DECISION_INBOX_PLACE_PARAM, 'hitta')
+  const portal = view.startsWith('portal:') ? view.slice('portal:'.length).trim() : ''
+  if (portal) params.set(DECISION_INBOX_FOLD_PARAM, `portal:${portalFoldId(portal)}`)
   const door = view.startsWith('door:') ? parseSource(view.slice('door:'.length)) : null
   if (door) params.set(DECISION_INBOX_SOURCE_PARAM, door)
   const search = params.toString()

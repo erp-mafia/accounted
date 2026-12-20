@@ -7244,6 +7244,11 @@
     "ask_pay_by": "Betala senast {date}",
     "ask_pay_overdue": "Betala, förföll {date}",
     "ask_approve": "Godkänn förslaget",
+    "fold_feed": "{count, plural, one {# händelse} other {# händelser}}",
+    "fold_feed_since": "{count, plural, one {# händelse} other {# händelser}} sedan {date}",
+    "fold_feed_action": "Bokför samlat",
+    "fold_portal": "{count} köp med fakturan i portalen",
+    "fold_portal_action": "Öppna portalen",
     "ask_expected": "Underlaget är på väg"
   },
   "att_gora_list": {
@@ -24183,6 +24188,7 @@
     "q_supplier_invoice_done": "Registrerad som leverantörsfaktura",
     "q_already_booked_with": "Redan bokförd",
     "q_same_file_booked": "Samma fil är redan bokförd",
+    "q_same_invoice_handled": "Kopia av en faktura som redan är registrerad",
     "q_final_tax": "Besked om slutlig skatt",
     "q_skatteverket_letter": "Brev från Skatteverket",
     "ev_due": "Förfaller {date}",

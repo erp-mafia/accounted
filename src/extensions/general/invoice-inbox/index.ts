@@ -718,7 +718,10 @@ export const invoiceInboxExtension: Extension = {
         // A multi-page paper invoice photographed a page at a time is one
         // item per page: each open row names the others read as the same
         // supplier invoice, so it is registered once (lib/inkorg/same-invoice.ts).
-        const sameInvoice = sameInvoiceItems(items as unknown as SameInvoiceItem[])
+        // An invoice booked through its receipt counts as handled for its copies.
+        const sameInvoice = sameInvoiceItems(items as unknown as SameInvoiceItem[], {
+          bookedPurchase: (id) => pairings.get(id)?.role === 'booked_companion',
+        })
 
         const withLogos = items.map((i) => ({
           ...i,

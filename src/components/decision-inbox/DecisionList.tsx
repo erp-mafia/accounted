@@ -1,6 +1,6 @@
 'use client'
 
-import { useRef, type ReactNode } from 'react'
+import { Fragment, useRef, type ReactNode } from 'react'
 import Link from 'next/link'
 import { useLocale, useTranslations } from 'next-intl'
 import { Badge } from '@/components/ui/badge'
@@ -12,8 +12,10 @@ import { RowSelectCheckbox } from '@/components/ui/dry-table'
 import { ContextPicker } from '@/components/common/ContextPicker'
 import { useDoorName, type MailProvider } from '@/components/inkorg/door-icon'
 import {
+  ArrowTopRightOnSquareIcon,
   BanknotesIcon,
   BookOpenIcon,
+  ChevronDownIcon,
   ClipboardDocumentCheckIcon,
   ClockIcon,
   DocumentMagnifyingGlassIcon,
@@ -27,8 +29,8 @@ import { RowChevron } from '@/components/inkorg/row-parts'
 import { toBookAmountLabel, toBookIsMoneyIn } from '@/lib/bookkeeping/to-book'
 import { shortDate } from '@/lib/inkorg/dates'
 import { OVERDUE_CHIP } from '@/lib/status-display'
-import type { NextStepList, NextStepPlace } from '@/lib/worklist/next-step-list'
-import { nextPlace, placeCounts, placeRows, removableItemId } from '@/lib/worklist/decision-inbox'
+import type { NextStepList, NextStepPlace, NextStepRow, RowFold } from '@/lib/worklist/next-step-list'
+import { nextPlace, openableKeys, placeCounts, placeRows, removableItemId } from '@/lib/worklist/decision-inbox'
 import type { BulkSelection } from '@/lib/hooks/use-bulk-selection'
 import type { IntakeSourceId } from '@/lib/intake/sources'
 import { cn, formatCurrency, formatDate } from '@/lib/utils'
@@ -56,6 +58,9 @@ const GROUP_ICON: Record<NextStepPlace, AppIcon> = {
  */
 /** The source picker's first choice: every row, whatever way it came in. */
 const ALL_SOURCES = '__all__'
+
+/** No fold unfolded. */
+const NONE_UNFOLDED: ReadonlySet<string> = new Set()
 
 const ROW_LINE_CLASS = cn(
   'flex min-h-11 min-w-0 flex-1 items-center gap-3 px-2 py-2 text-left text-[13px]',
@@ -120,6 +125,12 @@ function useAskText(): (ask: RowAsk) => string {
         return tInkorg('row_reading')
       case 'expected':
         return t('ask_expected')
+      case 'fold_feed':
+        return ask.since
+          ? t('fold_feed_since', { count: ask.count, date: shortDate(ask.since, locale) })
+          : t('fold_feed', { count: ask.count })
+      case 'fold_portal':
+        return t('fold_portal', { count: ask.count })
     }
   }
 }
@@ -152,6 +163,8 @@ export function DecisionList({
   selectable,
   help,
   notices,
+  unfolded = NONE_UNFOLDED,
+  onToggleFold,
 }: {
   list: NextStepList
   /** The place whose rows are listed (shownPlace). */
@@ -182,6 +195,10 @@ export function DecisionList({
   help?: ReactNode
   /** The page's news, under its heading and over the list. */
   notices?: ReactNode
+  /** The folds shown unfolded, by key. */
+  unfolded?: ReadonlySet<string>
+  /** Unfold or fold one. */
+  onToggleFold?: (key: string) => void
 }) {
   const t = useTranslations('decision_inbox')
   const tGroups = useTranslations('att_gora_list')
@@ -204,16 +221,18 @@ export function DecisionList({
     const id = removableItemId(row)
     return id !== null && (selectable?.has(id) ?? false)
   })
-  const first = faces[0]?.row.key ?? null
+  // The first row that opens: a fold's first row when the list starts with folds.
+  const first = openableKeys(faces.map((entry) => entry.row), new Set(faces.map((entry) => entry.row.key)))[0] ?? null
 
-  const renderRow = ({ row, face, ask }: (typeof faces)[number]) => {
+  const renderRow = ({ row, face, ask }: (typeof faces)[number], inFold = false) => {
+    if (row.subject.kind === 'fold') return renderFold({ row, face, ask }, row.subject.fold)
     const title = face.title ?? (row.subject.kind === 'task' ? tGroups('hantera_row_unnamed') : tList('unnamed'))
     const Verb = GROUP_ICON[row.place]
     const itemId = removableItemId(row)
     const pickable = selection && itemId !== null && selectable?.has(itemId) ? itemId : null
     const picked = pickable !== null && (selection?.selectedIds.has(pickable) ?? false)
     return (
-      <li key={row.key} className={cn(ROW_FRAME_CLASS, picked && 'bg-secondary/35')}>
+      <li key={row.key} className={cn(ROW_FRAME_CLASS, picked && 'bg-secondary/35', inFold && 'pl-6')}>
         {/* The lists' selection checkbox, in a column of its own beside the row's button and never
             inside it, so a press on the box never opens the row. Every row of a tab that has one
             keeps the column, so the dates stay in line. */}
@@ -273,6 +292,64 @@ export function DecisionList({
           <RowChevron />
         </button>
       </li>
+    )
+  }
+
+  /**
+   * A fold: one row for the rows that are dealt with together (RowFold). Its
+   * press unfolds it, and its rows open as they do on their own; beside it
+   * the one way through them all: a feed's rows are booked together on
+   * Transaktioner (its account's rows, where several are booked as one
+   * samlingsverifikat), a portal's invoices are fetched on the portal.
+   */
+  const renderFold = ({ row, face, ask }: (typeof faces)[number], fold: RowFold) => {
+    const open = unfolded.has(row.key)
+    const title = face.title ?? tList('unnamed')
+    const action =
+      fold.kind === 'feed'
+        ? fold.cashAccountId
+          ? { href: `/transactions?source=acct:${fold.cashAccountId}`, label: t('fold_feed_action'), external: false }
+          : null
+        : { href: fold.url, label: t('fold_portal_action'), external: true }
+    const members = open ? fold.members.map((member: NextStepRow) => {
+      const memberFace = rowFace(member, faceSources)
+      return { row: member, face: memberFace, ask: memberFace.ask ? askText(memberFace.ask) : null }
+    }) : []
+    return (
+      <Fragment key={row.key}>
+        <li className={ROW_FRAME_CLASS}>
+          {selectColumn && <span className="hidden w-6 shrink-0 md:flex" />}
+          <button
+            type="button"
+            id={rowElementId(row.key)}
+            aria-expanded={open}
+            onClick={() => onToggleFold?.(row.key)}
+            className={ROW_LINE_CLASS}
+          >
+            <span className="date-figures hidden w-[5.5rem] shrink-0 whitespace-nowrap text-xs text-muted-foreground sm:block">
+              {row.date ? formatDate(row.date) : null}
+            </span>
+            <BrandMark name={face.counterpart?.name ?? title} variant="mark" size={22} logoUrl={face.counterpart?.logoUrl ?? null} />
+            <span data-ph-mask="" className="min-w-0 flex-1 truncate text-strong">
+              {title}
+              {ask && <span className="text-muted-foreground">{` · ${ask}`}</span>}
+            </span>
+            <ChevronDownIcon aria-hidden="true" className={cn('h-4 w-4 shrink-0 text-muted-foreground transition-transform duration-150', open && 'rotate-180')} />
+          </button>
+          {action &&
+            (action.external ? (
+              <a href={action.href} target="_blank" rel="noopener noreferrer" className={cn(QUIET_LINK_CLASS, 'inline-flex shrink-0 items-center gap-1 px-2 text-[13px]')}>
+                {action.label}
+                <ArrowTopRightOnSquareIcon aria-hidden="true" className="h-3.5 w-3.5" />
+              </a>
+            ) : (
+              <Link href={action.href} className={cn(QUIET_LINK_CLASS, 'shrink-0 px-2 text-[13px]')}>
+                {action.label}
+              </Link>
+            ))}
+        </li>
+        {members.map((entry) => renderRow(entry, true))}
+      </Fragment>
     )
   }
 
@@ -343,7 +420,7 @@ export function DecisionList({
           {shared && <span className="font-medium text-strong">{`${shared} `}</span>}
           {tGroups(`lead_${shown}`)}
         </p>
-        <ul className="stagger-enter border-t-hairline">{faces.map(renderRow)}</ul>
+        <ul className="stagger-enter border-t-hairline">{faces.map((entry) => renderRow(entry))}</ul>
         {shown === 'godkann' && proposalCount > proposalsRead && (
           <p className="px-2 py-3">
             <Link href="/pending" className={QUIET_LINK_CLASS}>

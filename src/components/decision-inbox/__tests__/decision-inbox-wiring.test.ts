@@ -32,8 +32,9 @@ describe("a row opens as Inkommande opens an item", () => {
     expect(FOCUS).toContain("import { InkorgFocus, type FocusMotion } from '@/components/inkorg/InkorgFocus'")
     expect(FOCUS).toContain("viewLabel={open ? groupLabel(open.place) : t('title')}")
     expect(FOCUS).toContain('keysHint={false}')
-    // The keys step through the shown place's rows: "3 av 20" counts the group, not the whole list.
-    expect(PAGE).toContain('const keys = useMemo(() => placeRows(shownList, shown).map((row) => row.key), [shownList, shown])')
+    // The keys step through the shown place's rows: "3 av 20" counts the group, not the whole list,
+    // and an unfolded fold's rows in its place (a fold itself never opens).
+    expect(PAGE).toContain('const keys = useMemo(() => openableKeys(placeRows(shownList, shown), unfolded), [shownList, shown, unfolded])')
     expect(PAGE).toContain(') : openRow && openKey ? (')
     expect(PAGE).toContain("const DecisionFocus = dynamic(() => import('./DecisionFocus'), { ssr: false })")
   })

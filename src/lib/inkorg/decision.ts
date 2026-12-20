@@ -56,6 +56,11 @@
  *     the verifikat, the purchase is booked. Taking the copy out of the Inkorg
  *     is the first answer and open_booked_entry the second; nothing is removed
  *     by itself, and the verifikat editor stays reachable under them.
+ *   - a copy of a supplier invoice already registered or booked (./same-invoice.ts
+ *     handled_item_id: the same supplier and invoice number, also when that
+ *     invoice is booked through its receipt): never asked to be paid or
+ *     registered again. Taking the copy out is the one answer; the editor stays
+ *     reachable for a reading that took another invoice's number.
  *   - a letter from Skatteverket about the skattekonto (./skatteverket-letter.ts:
  *     the besked om slutlig skatt, or a myndighetsbrev naming the skattekonto's
  *     bankgiro) is no purchase and asks nobody who paid it: what it asks for is
@@ -152,6 +157,7 @@ export type DecisionQuestion =
   | 'supplier_invoice_done'
   | 'already_booked_with'
   | 'same_file_booked'
+  | 'same_invoice_handled'
   | 'final_tax'
   | 'skatteverket_letter'
 
@@ -549,6 +555,14 @@ export function focusDecision(
       quietActions: [],
       editorEscape: true,
     }
+  }
+
+  // A copy (or another page) of a supplier invoice that is registered or
+  // booked already: the invoice is in the books, so this one is never paid,
+  // registered or matched to a payment again. A bank row that looks like its
+  // payment is that invoice's payment, not this copy's.
+  if (item.same_invoice?.handled_item_id) {
+    return { question: 'same_invoice_handled', evidence: null, actions: ['not_underlag'], quietActions: [], editorEscape: true }
   }
 
   // Waiting for the first decision.

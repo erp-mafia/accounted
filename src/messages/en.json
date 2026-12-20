@@ -7244,6 +7244,11 @@
     "ask_pay_by": "Pay by {date}",
     "ask_pay_overdue": "Pay, it was due {date}",
     "ask_approve": "Approve the proposal",
+    "fold_feed": "{count, plural, one {# event} other {# events}}",
+    "fold_feed_since": "{count, plural, one {# event} other {# events}} since {date}",
+    "fold_feed_action": "Book together",
+    "fold_portal": "{count} purchases with the invoice in the portal",
+    "fold_portal_action": "Open the portal",
     "ask_expected": "The document is on its way"
   },
   "att_gora_list": {
@@ -24183,6 +24188,7 @@
     "q_supplier_invoice_done": "Registered as a supplier invoice",
     "q_already_booked_with": "Already booked",
     "q_same_file_booked": "The same file is already booked",
+    "q_same_invoice_handled": "A copy of an invoice already registered",
     "q_final_tax": "Final tax decision",
     "q_skatteverket_letter": "Letter from Skatteverket",
     "ev_due": "Due {date}",

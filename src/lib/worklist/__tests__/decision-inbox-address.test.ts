@@ -3,16 +3,19 @@ import { INKORG_FOCUS_FIRST, INKORG_FOCUS_QUERY, INKORG_VIEW_QUERY } from '@/lib
 import { INTAKE_SOURCE_IDS } from '@/lib/intake/sources'
 import { NEXT_STEP_GROUPS } from '../next-step-list'
 import {
+  DECISION_INBOX_FOLD_PARAM,
   DECISION_INBOX_ITEM_PARAM,
   DECISION_INBOX_PATH,
   DECISION_INBOX_PLACE_PARAM,
   DECISION_INBOX_SOURCE_PARAM,
   decisionInboxHref,
   decisionInboxHrefFromInkorg,
+  parseFoldKey,
   parseItemId,
   parsePlace,
   parseSource,
   parseRowKey,
+  portalFoldId,
   proposalInInboxHref,
   proposalReviewHref,
   proposalRowKey,
@@ -39,9 +42,20 @@ describe('the inbox address', () => {
     expect(decisionInboxHrefFromInkorg({ fokus: 'forsta' })).toBe('/att-gora')
     expect(decisionInboxHrefFromInkorg({ fokus: '../x' })).toBe('/att-gora')
     expect(decisionInboxHrefFromInkorg({ view: 'missing' })).toBe('/att-gora?grupp=hitta')
-    expect(decisionInboxHrefFromInkorg({ view: 'portal:Telia' })).toBe('/att-gora?grupp=hitta')
+    // One portal's view: Hitta, with that portal's purchases unfolded.
+    expect(decisionInboxHrefFromInkorg({ view: 'portal:Telia' })).toBe('/att-gora?grupp=hitta&samlat=portal%3Atelia')
+    expect(decisionInboxHrefFromInkorg({ view: 'portal:Google Workspace' })).toBe('/att-gora?grupp=hitta&samlat=portal%3Agoogle-workspace')
     expect(decisionInboxHrefFromInkorg({ view: 'door:kivra', fokus: 'item-1' })).toBe('/att-gora?dokument=item-1&kalla=kivra')
     expect(decisionInboxHrefFromInkorg({ view: 'door:nope', tillbaka: '/att-bokfora', utm_source: 'mail' })).toBe('/att-gora')
+  })
+
+  it('names an unfolded fold as ?samlat=, a feed or a portal and nothing else', () => {
+    expect(DECISION_INBOX_FOLD_PARAM).toBe('samlat')
+    expect(parseFoldKey('feed:6f1c0a52-9b44-4c40-9a4e-2f6f1e0c9a11')).toBe('feed:6f1c0a52-9b44-4c40-9a4e-2f6f1e0c9a11')
+    expect(parseFoldKey(['portal:vercel', 'portal:telia'])).toBe('portal:vercel')
+    for (const raw of [null, '', 'tx:abc', 'portal:', 'portal:a b', 'feed:<x>']) expect(parseFoldKey(raw)).toBeNull()
+    expect(portalFoldId('Åhléns & Co. AB')).toBe('ahlens-co-ab')
+    expect(portalFoldId('***')).toBe('portal')
   })
 
   it('names the shown tab as ?grupp=, one of the list places and nothing else', () => {
