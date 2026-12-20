@@ -191,6 +191,28 @@ describe('commitPendingOperation: mark_invoice_paid state + invoice.paid', () =>
     expect(mockCreateCashEntry).not.toHaveBeenCalled()
   })
 
+  it('lands a refund whose verifikat is posted and not linked in failed_partial, with the verifikat', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'op-1' }, error: null }) // CAS claim
+    enqueue({ data: CREDIT_NOTE, error: null }) // invoice fetch
+    enqueue(PRIMARY) // cash_accounts primary
+    enqueue({ data: null, error: null }) // dispatcher pending_operations update
+    mockRefundCreditNote.mockResolvedValue({
+      ok: false,
+      code: 'VOUCHER_POSTED_NOT_LINKED',
+      details: { journal_entry_id: 'je-standing', voucher: 'A7', invoice_id: 'credit-1' },
+    })
+
+    const op = makePendingOp({ params: { invoice_id: 'credit-1', payment_date: '2026-03-30' } })
+    const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', op)
+
+    expect(result).toMatchObject({
+      operation_status: 'failed_partial',
+      http_status: 409,
+      data: { posted_ids: { journal_entry_id: 'je-standing' } },
+    })
+  })
+
   it('zeroes remaining_amount and emits invoice.paid on full payment (issue #825)', async () => {
     const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
     enqueue({ data: { id: 'op-1' }, error: null }) // CAS claim

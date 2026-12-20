@@ -53,6 +53,8 @@ import { paidAtFromDate } from '@/lib/invoices/paid-at'
 import { invoicePayableRefusal } from '@/lib/invoices/invoice-payable'
 import { settleInvoicePayment } from '@/lib/invoices/settle-invoice-payment'
 import { refundCreditNote, type RefundCreditNoteRow } from '@/lib/invoices/refund-credit-note'
+import { unlinkedPaymentRefusal } from '@/lib/invoices/unlinked-payment'
+import type { UnlinkedVerifikatRefusal } from '@/lib/invoices/unlinked-verifikat'
 import { requireAccountingMethod } from '@/lib/company/accounting-method'
 import { resolveCompanyEntityType } from '@/lib/company/entity-type'
 import {
@@ -117,6 +119,7 @@ registerEndpoint({
     'Cash basis (kontantmetoden) recognizes revenue HERE, not at :mark-sent. The dashboard tracks this via company_settings.accounting_method.',
     'Faktureringsmetoden with defer_invoice_booking (Registrera men bokför inte): an invoice sent without its verifikat is booked first by the :book step (Debit 1510 / Credit revenue + output VAT, dated on the invoice date), then the payment clears that 1510. sale_journal_entry_id in the response names it, and the dry run returns it as sale_entry. When the book step refuses (invoice date in a locked period PERIOD_LOCKED, no fiscal year INVOICE_BOOK_NO_FISCAL_PERIOD, a partially paid invoice INVOICE_BOOK_INVALID_STATUS), or the payment date is locked (PERIOD_LOCKED with details.payment_date), the payment is refused with that code, details.sale_first is true, and nothing is booked.',
     'Credit notes: the refund is recorded for an issued SEK credit note with its verifikat and no ROT/RUT, up to what the customer has tillgodo (409 CREDIT_NOTE_REFUND_UNSUPPORTED or CREDIT_NOTE_REFUND_NOTHING_OWED otherwise). Custom `lines` must debit 1510 only. When the credit note\'s verifikat booked its öresavrundning, the refund that settles it pays back what 1510 carries for it, so refunded_amount can differ from the total by the öre; custom `lines` that would leave öre on 1510 return 400 CREDIT_NOTE_REFUND_ORE_LEFT with details.owed, the figure to send. 409 CREDIT_NOTE_REFUND_LIKELY_BOOKED when a manual verifikat already debits 1510 with the amount; `force: true` (fresh Idempotency-Key) books it anyway.',
+    '409 VOUCHER_POSTED_NOT_LINKED: the books already hold a payment or refund verifikat for the document that it does not name (details.journal_entry_id, details.voucher). Nothing more is booked, under dry-run and with `force: true` too: link or reverse that verifikat first.',
     'Duplicate-payment guard: if an unlinked inbound bank transaction looks like this payment, returns 409 INVOICE_PAID_LIKELY_DUPLICATE with candidate transactions. Retry with `force: true` to bypass, but the retry MUST use a fresh Idempotency-Key (the original is body-hash bound; reusing it returns 400 IDEMPOTENCY_KEY_REUSE). The guard is also evaluated under dry-run, so a successful dry-run does not guarantee a successful commit.',
   ],
   example: {
@@ -552,6 +555,15 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
     }
 
     if (ctx.dryRun) {
+      // A payment already posted and not linked refuses the commit, so the preview too.
+      const booksSale = customLines ? !clearsReceivable(customLines) : accountingMethod === 'cash'
+      let standing: UnlinkedVerifikatRefusal | null
+      try {
+        standing = await unlinkedPaymentRefusal(ctx.supabase, ctx.companyId!, typed, booksSale)
+      } catch (err) {
+        return v1ErrorResponse(err, ctx.log, { requestId: ctx.requestId })
+      }
+      if (standing) return v1ErrorResponseFromCode(standing.code, ctx.log, { requestId: ctx.requestId, details: standing.details })
       // The commit books a deferring company's unbooked invoice first, through
       // the :book step (lib/invoices/sale-first.ts): its dry run is every check
       // that booking runs, so a preview shows both verifikat and cannot mask a

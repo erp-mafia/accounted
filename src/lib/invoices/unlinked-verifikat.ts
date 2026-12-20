@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
+import { isCreditNoteDocument } from '@/lib/bookkeeping/credit-note-state'
 import { dbError } from '@/lib/errors/db-error'
 import { PAYMENT_VOUCHER_SOURCE_TYPES } from '@/lib/invoices/payment-row-invariant'
 import { ID_READ_CHUNK } from '@/lib/reconciliation/limits'
@@ -23,7 +24,8 @@ export interface UnlinkedVerifikatRefusal {
  * 5 §), so the door refuses and a person links it or reverses it (storno).
  *
  * `booking` is what the door is about to post:
- *   - 'payment': a payment of an invoice whose sale is or will be on 1510;
+ *   - 'payment': a payment of an invoice whose sale is or will be on 1510, or
+ *     the refund of a credit note;
  *   - 'sale': the sale alone (Bokför, the issue step). Only a cash verifikat
  *     books the sale too: a standing invoice_created verifikat is linked, not
  *     refused (standingSaleOf), and a payment on 1510 needs its sale;
@@ -64,17 +66,27 @@ export async function unlinkedVerifikatRefusal(
       .in('invoice_id', part)
     if (rowsError) throw dbError(rowsError, 'payment rows of the invoice')
     const linked = new Set(((rows ?? []) as { journal_entry_id: string | null }[]).map((row) => row.journal_entry_id))
-    // The sale verifikat is named by the invoice itself.
-    if (entries.some((entry) => entry.source_type === 'invoice_created')) {
+    let unlinked = entries.filter((entry) => !linked.has(entry.id))
+    // The invoice itself names its sale verifikat, and a credit note the
+    // verifikat that booked the credit, which can be posted as an invoice_paid.
+    if (unlinked.length > 0) {
       const { data: invoices, error: invoicesError } = await supabase
         .from('invoices')
-        .select('journal_entry_id')
+        .select('journal_entry_id, credited_invoice_id, total')
         .eq('company_id', companyId)
         .in('id', part)
-      if (invoicesError) throw dbError(invoicesError, 'sale verifikat of the invoice')
-      for (const invoice of (invoices ?? []) as { journal_entry_id: string | null }[]) linked.add(invoice.journal_entry_id)
+      if (invoicesError) throw dbError(invoicesError, 'verifikat the invoice names')
+      const owners = new Map(
+        ((invoices ?? []) as { journal_entry_id: string | null; credited_invoice_id: string | null; total: number | null }[]).map(
+          (invoice) => [invoice.journal_entry_id, invoice],
+        ),
+      )
+      unlinked = unlinked.filter((entry) => {
+        const owner = owners.get(entry.id)
+        return !owner || !(entry.source_type === 'invoice_created' || isCreditNoteDocument(owner))
+      })
     }
-    const standing = entries.find((entry) => !linked.has(entry.id))
+    const standing = unlinked[0]
     if (standing) {
       return {
         code: 'VOUCHER_POSTED_NOT_LINKED',
