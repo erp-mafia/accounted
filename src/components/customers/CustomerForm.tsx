@@ -98,6 +98,7 @@ export default function CustomerForm({
     reachable: boolean
     peppolId: string
     orgNumber: string
+    fieldValue: string
     reasonCode?: string
     filled: boolean
   } | null>(null)
@@ -273,6 +274,7 @@ export default function CustomerForm({
   const customerType = watch('customer_type')
   const vatNumber = watch('vat_number')
   const orgNumber = watch('org_number')
+  const peppolId = watch('peppol_id')
   // A complete org number of a Swedish company is looked up in SCB's
   // register once, and the fields it knows are filled where nothing has
   // been typed (issue #2218). Never for a privatperson's personnummer, and
@@ -376,7 +378,8 @@ export default function CustomerForm({
 
       // A Peppol id the user typed while the lookup ran is kept, and the
       // result line then says so instead of "filled in".
-      const filled = result.data.reachable && (getValues('peppol_id') ?? '') === peppolIdAtClick
+      const currentPeppolId = getValues('peppol_id') ?? ''
+      const filled = result.data.reachable && currentPeppolId === peppolIdAtClick
       if (filled) {
         setValue('peppol_id', result.data.peppol_id, { shouldDirty: true, shouldValidate: true })
       }
@@ -384,6 +387,7 @@ export default function CustomerForm({
         reachable: result.data.reachable,
         peppolId: result.data.peppol_id,
         orgNumber: requestedOrgNumber,
+        fieldValue: filled ? result.data.peppol_id : currentPeppolId,
         reasonCode: result.data.reason_code,
         filled,
       })
@@ -937,7 +941,7 @@ export default function CustomerForm({
           </div>
           {errors.peppol_id ? (
             <p className="text-sm text-destructive">{errors.peppol_id.message}</p>
-          ) : peppolLookup && peppolLookup.orgNumber === orgNumber ? (
+          ) : peppolLookup && peppolLookup.orgNumber === orgNumber && peppolLookup.fieldValue === (peppolId ?? '') ? (
             <p className={peppolLookup.reachable ? 'text-xs text-success' : 'text-xs text-muted-foreground'}>
               {peppolLookup.reachable
                 ? peppolLookup.filled
