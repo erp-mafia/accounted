@@ -11,12 +11,15 @@ export type DismissSupplierSuggestionOutcome =
  * A person says the suggested supplier invoice is not what this bank row
  * paid. Records the pair and clears the suggestion
  * (potential_supplier_invoice_id, and the same invoice on a part of the row's
- * Bankgirot split). Whatever writes a suggestion, or books the row against the
- * invoice without a person, reads the pair back (readRejectedSupplierInvoices,
- * lib/reconciliation/rejected-pairs.ts), so the same invoice is not suggested
- * for the row again. One thing outweighs the answer: a payment order's own
- * end-to-end id on the debit, where the bank itself names the payment
- * (settleOrderWithDebit). Books nothing and links nothing: the row stays open,
+ * Bankgirot split). Whatever writes that suggestion, or books the row against
+ * the invoice without a person, reads the pair back
+ * (readRejectedSupplierInvoices, lib/reconciliation/rejected-pairs.ts), so the
+ * same invoice is not suggested for the row again. One thing outweighs the
+ * answer: a payment order's own end-to-end id on the debit, where the bank
+ * itself names the payment (settleOrderWithDebit). Not covered: a verifikat a
+ * person links to the invoice, or posts by marking it paid, still looks for
+ * its bank row by amount and date alone (autoReconcileTransactionForLinkedVoucher,
+ * linkOpenBankRowsToVoucher). Books nothing and links nothing: the row stays open,
  * the invoice stays unpaid, and the person can still match the two by hand.
  *
  * Clears only the suggestion the person saw: when the row points at another
