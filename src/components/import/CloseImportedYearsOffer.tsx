@@ -1,6 +1,6 @@
 'use client'
 
-import { useMemo, useState } from 'react'
+import { useMemo, useState, type MouseEvent } from 'react'
 import useSWR from 'swr'
 import Link from 'next/link'
 import { useTranslations } from 'next-intl'
@@ -49,12 +49,15 @@ export function CloseImportedYearsOffer({
   showUnderlagLink = false,
   minYears = 1,
   onClosed,
+  onOpenLink,
   className,
 }: {
   showUnderlagLink?: boolean
   /** Render only from this many open earlier years (the Bokslut page marks a single one itself). */
   minYears?: number
   onClosed?: () => void
+  /** Follows the offer's links where a plain link does not lead there: the onboarding's books act (BooksCtx.leaveTo). */
+  onOpenLink?: (href: string) => void
   className?: string
 }) {
   const t = useTranslations('import')
@@ -83,6 +86,10 @@ export function CloseImportedYearsOffer({
   if (targets.length === 0 || targets.length < minYears) return null
 
   const names = targets.map((p) => p.name).join(', ')
+  const followed = onOpenLink && ((event: MouseEvent<HTMLAnchorElement>) => {
+    event.preventDefault()
+    onOpenLink(event.currentTarget.getAttribute('href') ?? '/')
+  })
 
   async function run() {
     const ok = await confirm({
@@ -132,13 +139,14 @@ export function CloseImportedYearsOffer({
           {t('close_years_action')}
         </Button>
         {showUnderlagLink ? (
-          <a href="/import?mode=underlag" className="text-muted-foreground underline underline-offset-4 hover:text-foreground">
+          <a href="/import?mode=underlag" onClick={followed} className="text-muted-foreground underline underline-offset-4 hover:text-foreground">
             {t('close_years_underlag_link')}
           </a>
         ) : null}
         {settings?.vat_registered ? (
           <Link
             href="/reports/vat-declaration?mark_earlier_filed=1"
+            onClick={followed}
             className="text-muted-foreground underline underline-offset-4 hover:text-foreground"
           >
             {t('close_years_vat_link')}

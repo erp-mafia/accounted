@@ -235,7 +235,7 @@ export default function BooksJourney(props: BooksJourneyProps) {
 
   /* ── leaving the act ─────────────────────────────────────────────── */
   const leave = useCallback(
-    async (outcome: 'done' | 'skipped', href = '/', hardNavigation = false) => {
+    async (outcome: 'done' | 'skipped', href = '/', { hardNavigation = false, keepPlace = false } = {}) => {
       if (leaving) return
       setLeaving(true)
       leavingRef.current = true
@@ -253,7 +253,7 @@ export default function BooksJourney(props: BooksJourneyProps) {
         leavingRef.current = false
         return
       }
-      clearDraft()
+      if (!keepPlace) clearDraft()
       if (hardNavigation) {
         window.location.assign(href)
         return
@@ -322,7 +322,7 @@ export default function BooksJourney(props: BooksJourneyProps) {
     loadFindings,
     landedError: props.landedError,
     isLeaving: () => leavingRef.current,
-    leaveTo: (href) => void leave('skipped', href),
+    leaveTo: (href) => void leave('skipped', href, { keepPlace: true }),
   }
 
   // Keep navigation in view, including during work when leaving is disabled.
@@ -401,7 +401,7 @@ export default function BooksJourney(props: BooksJourneyProps) {
                 : undefined
         }
         confirmLabel={t('skip_all_confirm')}
-        onConfirm={() => leave('skipped', skip.href, skip.hardNavigation)}
+        onConfirm={() => leave('skipped', skip.href, { hardNavigation: skip.hardNavigation })}
       />
     </div>
   )

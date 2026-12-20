@@ -17,7 +17,7 @@ export function VerdictList({ verdicts, loading, base = 200, narrow, onOpen }: {
   base?: number
   narrow?: boolean
   /** Follows a verdict's link out of the act: its gate sends a plain link back (lib/onboarding/books-gate.ts). */
-  onOpen?: (href: string) => void
+  onOpen: (href: string) => void
 }) {
   const cls = `bks-verdicts${narrow ? ' is-narrow' : ''}`
   if (loading) {
@@ -38,7 +38,7 @@ export function VerdictList({ verdicts, loading, base = 200, narrow, onOpen }: {
   )
 }
 
-export function VerdictLine({ verdict, delay, onOpen }: { verdict: Verdict; delay: number; onOpen?: (href: string) => void }) {
+export function VerdictLine({ verdict, delay, onOpen }: { verdict: Verdict; delay: number; onOpen: (href: string) => void }) {
   const [on, setOn] = useState(false)
   useEffect(() => {
     const id = window.setTimeout(() => setOn(true), delay)
@@ -49,10 +49,10 @@ export function VerdictLine({ verdict, delay, onOpen }: { verdict: Verdict; dela
     <a
       href={href}
       className="bks-vlink"
-      onClick={onOpen && ((event) => {
+      onClick={(event) => {
         event.preventDefault()
         onOpen(href)
-      })}
+      }}
     >
       {verdict.text}
     </a>
