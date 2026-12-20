@@ -86,6 +86,8 @@ interface RefundedOrder {
   /** The order's live verifikat, and the accounts its lines book; null when it has none to read. */
   journalEntryId: string | null
   accounts: ReadonlySet<string> | null
+  /** Hidden by the store's Bokförs inte här: the sale is not in these books. */
+  notBookedHere: boolean
 }
 
 /**
@@ -103,7 +105,7 @@ async function refundedOrderOf(
 ): Promise<RefundedOrder | null> {
   const { data, error } = await supabase
     .from('webshop_orders')
-    .select('id, customer_country, customer_country_taxed, ships_nothing, journal_entry_id, manually_booked_journal_entry_id')
+    .select('id, customer_country, customer_country_taxed, ships_nothing, journal_entry_id, manually_booked_journal_entry_id, hidden_by_payment_method')
     .eq('id', parentOrderId)
     .eq('company_id', companyId)
     .maybeSingle()
@@ -111,7 +113,7 @@ async function refundedOrderOf(
   if (!data) return null
   const parent = data as Pick<
     WebshopOrder,
-    'id' | 'customer_country' | 'customer_country_taxed' | 'ships_nothing' | 'journal_entry_id' | 'manually_booked_journal_entry_id'
+    'id' | 'customer_country' | 'customer_country_taxed' | 'ships_nothing' | 'journal_entry_id' | 'manually_booked_journal_entry_id' | 'hidden_by_payment_method'
   >
   const entryId = parent.journal_entry_id ?? parent.manually_booked_journal_entry_id ?? null
   let accounts: Set<string> | null = null
@@ -135,6 +137,7 @@ async function refundedOrderOf(
       : null,
     journalEntryId: accounts ? entryId : null,
     accounts,
+    notBookedHere: parent.hidden_by_payment_method === true,
   }
 }
 
@@ -197,6 +200,12 @@ export async function deriveUnattendedOrderLines(
     } catch (err) {
       return { ok: false, code: null, error: err }
     }
+  }
+  // Paid back by another method than the order was paid with (cash for a card
+  // sale), so the refund itself is not hidden: a return of a sale these books
+  // do not hold.
+  if (refunded?.notBookedHere) {
+    return { ok: false, code: 'WEBSHOP_ORDER_NOT_BOOKED_HERE_METHOD' }
   }
   const asRouted = <T extends WebshopOrder>(row: T): T => (refunded?.routing ? { ...row, ...refunded.routing } : row)
   const routed = asRouted(order)

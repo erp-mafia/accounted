@@ -4,7 +4,7 @@ import { getPool, runAsServiceRole, withUserContext } from './setup'
 import { insertDraftJournalEntry, seedCompany } from './fixtures'
 
 /**
- * Covers 20261219211347_webshop_payment_method_not_booked: a payment method a
+ * Covers 20261220151700_webshop_payment_method_not_booked: a payment method a
  * store sets to Bokförs inte här (mode 'not_booked') hides its open and its
  * new rows, never a refund of an order booked here, and turning the setting
  * off shows the ones the rule hid. Unit tests mock Supabase and never meet the
@@ -103,6 +103,14 @@ async function setHidden(id: string, userId: string | null) {
         SET hidden_at = CASE WHEN $2::uuid IS NOT NULL THEN now() END, hidden_by = $2
       WHERE id = $1`,
     [id, userId],
+  )
+}
+
+/** What Markera som bokförd writes, with or without a verifikat named. */
+async function mark(id: string, entry: string | null) {
+  await getPool().query(
+    `UPDATE public.webshop_orders SET manually_booked_at = now(), manually_booked_journal_entry_id = $2 WHERE id = $1`,
+    [id, entry],
   )
 }
 
@@ -238,6 +246,14 @@ describe('a payment method set to Bokförs inte här', () => {
     const refund = (parent: string, db?: Queryable) =>
       insertRow(companyId, userId, { method: 'till_card', type: 'refund', parent }, db)
     const before = [await refund(booked), await refund(invoiced), await refund(open)]
+    // Marked as booked: on a verifikat here, or somewhere the mark does not name.
+    const [markedHere, markedElsewhere] = [
+      await insertRow(companyId, userId, { method: 'till_card' }),
+      await insertRow(companyId, userId, { method: 'till_card' }),
+    ]
+    await mark(markedHere, entry)
+    await mark(markedElsewhere, null)
+    const ofMarked = [await refund(markedHere), await refund(markedElsewhere)]
 
     await saveSettings(getPool(), companyId, userId, { till_card: NOT_BOOKED })
     expect(await standing(getPool(), booked)).toBe('shown')
@@ -246,6 +262,9 @@ describe('a payment method set to Bokförs inte här', () => {
     expect(await standing(getPool(), before[0])).toBe('shown')
     expect(await standing(getPool(), before[1])).toBe('shown')
     expect(await standing(getPool(), before[2])).toBe('rule')
+    expect(await standing(getPool(), ofMarked[0])).toBe('shown')
+    expect(await standing(getPool(), ofMarked[1])).toBe('rule')
+    expect(await standing(getPool(), await refund(markedHere))).toBe('shown')
 
     // The same for refunds the sync (the service role) stores from then on.
     const after = await runAsServiceRole(async (client) => [
@@ -262,12 +281,33 @@ describe('a payment method set to Bokförs inte här', () => {
     expect(await standing(getPool(), after[0])).toBe('person')
   })
 
+  it('never reads or writes across companies through a refund linked to another company\'s order', async () => {
+    const { userId, companyId, entry } = await seedBooks()
+    const other = await seedCompany()
+    const refundOf = (parent: string) =>
+      insertRow(other.companyId, other.userId, { method: 'till_card', type: 'refund', parent })
+    const booked = await insertRow(companyId, userId, { method: 'till_card', entry })
+    const open = await insertRow(companyId, userId, { method: 'till_card' })
+    const before = await refundOf(booked)
+
+    // The other company's setting does not read this company's order as booked.
+    await saveSettings(getPool(), other.companyId, other.userId, { till_card: NOT_BOOKED })
+    expect(await standing(getPool(), before)).toBe('rule')
+    expect(await standing(getPool(), await refundOf(booked))).toBe('rule')
+
+    // Nor does this company's booking show the other company's refund.
+    const waiting = await refundOf(open)
+    await getPool().query(`UPDATE public.webshop_orders SET journal_entry_id = $2 WHERE id = $1`, [open, entry])
+    expect(await standing(getPool(), waiting)).toBe('rule')
+  })
+
   it('shows a hidden refund once its order is booked or invoiced here', async () => {
     const { userId, companyId, entry, invoice } = await seedBooks()
     await saveSettings(getPool(), companyId, userId, { till_card: NOT_BOOKED })
     for (const [column, value] of [
       ['journal_entry_id', entry],
       ['invoice_id', invoice],
+      ['manually_booked_at = now(), manually_booked_journal_entry_id', entry],
     ]) {
       const order = await insertRow(companyId, userId, { method: 'till_card' })
       const refund = await insertRow(companyId, userId, { method: 'till_card', type: 'refund', parent: order })
@@ -275,7 +315,7 @@ describe('a payment method set to Bokförs inte här', () => {
       const ofAnother = await insertRow(companyId, userId, { method: 'till_card', type: 'refund' })
       expect(await standing(getPool(), refund)).toBe('rule')
 
-      // Visa igen on the order, then Bokför or Skapa faktura, as the member.
+      // Visa igen on the order, then Bokför, Skapa faktura or Markera som bokförd, as the member.
       await setHidden(order, null)
       await withUserContext(userId, async (client) => {
         await client.query(`UPDATE public.webshop_orders SET ${column} = $2 WHERE id = $1`, [order, value])

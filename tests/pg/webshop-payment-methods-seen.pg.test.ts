@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { getPool, withUserContext } from './setup'
 import { seedCompany } from './fixtures'
 
-/** webshop_store_payment_methods (20261219211347) for a store with these orders, as its member reads it. */
+/** webshop_store_payment_methods (20261220151700) for a store with these orders, as its member reads it. */
 async function paymentMethodsSeen(rows: Array<Record<string, string | null>>) {
   const { userId, companyId } = await seedCompany()
   for (const row of rows) {

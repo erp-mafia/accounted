@@ -19,7 +19,8 @@
 --   store changes follows its new method;
 -- - a refund whose order is booked or invoiced here is never hidden by the
 --   rule. The sale and its VAT stand in these books, so the refund belongs
---   here too, and hiding it would leave them overstated with nothing said;
+--   here too, and hiding it would leave them overstated with nothing said. An
+--   order marked as booked counts when the mark names a verifikat here;
 -- - Visa igen on one row lasts: the next sync leaves the method as it was, so
 --   the rule is not read again for it. Hidden once more (Ångra, Dölj) while
 --   the setting is on, the row is the rule's again.
@@ -29,7 +30,9 @@
 --
 -- The functions run as the caller: a member's change of the setting writes
 -- through the member UPDATE policy of webshop_orders, the sync as the service
--- role. No grant for the column: a column of an existing table.
+-- role, which has no RLS: every statement names the company itself, a refund's
+-- order too (parent_order_id alone does not say it is the same company's). No
+-- grant for the column: a column of an existing table.
 
 SELECT set_config('lock_timeout', '3s', true);
 
@@ -37,7 +40,7 @@ ALTER TABLE public.webshop_orders
   ADD COLUMN hidden_by_payment_method boolean NOT NULL DEFAULT false;
 
 COMMENT ON COLUMN public.webshop_orders.hidden_by_payment_method IS
-  'The row is hidden because its store sets the payment method to Bokförs inte här (mode not_booked), not because a person hid it: turning the setting off shows it again. Kept by the triggers of 20261219211347; false whenever hidden_at is null.';
+  'The row is hidden because its store sets the payment method to Bokförs inte här (mode not_booked), not because a person hid it: turning the setting off shows it again. Kept by the triggers of 20261220151700; false whenever hidden_at is null.';
 COMMENT ON COLUMN public.webshop_orders.hidden_at IS
   'When the row was hidden from the Orders page, by a person (Dölj) or by its store''s setting for the payment method (hidden_by_payment_method): it leaves the to-book set without being booked or marked; null = shown. Cleared by Visa igen.';
 
@@ -82,10 +85,11 @@ BEGIN
        AND s.store_scope = NEW.store_scope;
 
     IF v_not_booked AND NEW.parent_order_id IS NOT NULL THEN
-      SELECT p.journal_entry_id IS NOT NULL OR p.invoice_id IS NOT NULL
+      SELECT COALESCE(p.journal_entry_id, p.invoice_id, p.manually_booked_journal_entry_id) IS NOT NULL
         INTO v_order_booked
         FROM public.webshop_orders p
        WHERE p.id = NEW.parent_order_id
+         AND p.company_id = NEW.company_id
          FOR SHARE;
     END IF;
 
@@ -118,14 +122,15 @@ $$;
 REVOKE ALL ON FUNCTION public.webshop_order_follow_payment_method() FROM PUBLIC, anon;
 
 COMMENT ON FUNCTION public.webshop_order_follow_payment_method() IS
-  'Trigger on webshop_orders: a new row, or one whose payment method changed, is hidden when its store sets the method to Bokförs inte här, and shown when the rule hid it and no longer covers it. Never a refund whose order is booked or invoiced here (20261219211347).';
+  'Trigger on webshop_orders: a new row, or one whose payment method changed, is hidden when its store sets the method to Bokförs inte här, and shown when the rule hid it and no longer covers it. Never a refund whose order is booked or invoiced here (20261220151700).';
 
 CREATE TRIGGER webshop_order_follow_payment_method
   BEFORE INSERT OR UPDATE OF payment_method, parent_order_id, hidden_at ON public.webshop_orders
   FOR EACH ROW EXECUTE FUNCTION public.webshop_order_follow_payment_method();
 
--- An order a person shows again and books, or invoices, after its refund was
--- hidden: the refund is to be booked here from then on.
+-- An order a person shows again and books, invoices, or marks as booked on a
+-- verifikat here, after its refund was hidden: the refund is to be booked here
+-- from then on.
 CREATE FUNCTION public.webshop_order_booked_shows_refunds()
 RETURNS trigger
 LANGUAGE plpgsql
@@ -136,6 +141,7 @@ BEGIN
      SET hidden_at = NULL,
          hidden_by = NULL
    WHERE r.parent_order_id = NEW.id
+     AND r.company_id = NEW.company_id
      AND r.hidden_by_payment_method;
   RETURN NULL;
 END;
@@ -144,15 +150,14 @@ $$;
 REVOKE ALL ON FUNCTION public.webshop_order_booked_shows_refunds() FROM PUBLIC, anon;
 
 COMMENT ON FUNCTION public.webshop_order_booked_shows_refunds() IS
-  'Trigger on webshop_orders: an order booked or invoiced here shows the refunds that its store''s Bokförs inte här had hidden (20261219211347).';
+  'Trigger on webshop_orders: an order booked or invoiced here shows the refunds that its store''s Bokförs inte här had hidden (20261220151700).';
 
 CREATE TRIGGER webshop_order_booked_shows_refunds
-  AFTER UPDATE OF journal_entry_id, invoice_id ON public.webshop_orders
+  AFTER UPDATE OF journal_entry_id, invoice_id, manually_booked_journal_entry_id ON public.webshop_orders
   FOR EACH ROW
   WHEN (
-    OLD.journal_entry_id IS NULL
-    AND OLD.invoice_id IS NULL
-    AND (NEW.journal_entry_id IS NOT NULL OR NEW.invoice_id IS NOT NULL)
+    COALESCE(OLD.journal_entry_id, OLD.invoice_id, OLD.manually_booked_journal_entry_id) IS NULL
+    AND COALESCE(NEW.journal_entry_id, NEW.invoice_id, NEW.manually_booked_journal_entry_id) IS NOT NULL
   )
   EXECUTE FUNCTION public.webshop_order_booked_shows_refunds();
 
@@ -192,15 +197,16 @@ BEGIN
     -- the next statement reads it as booked.
     PERFORM 1
        FROM public.webshop_orders p
-      WHERE p.id IN (
-        SELECT o.parent_order_id
-          FROM public.webshop_orders o
-         WHERE o.company_id = NEW.company_id
-           AND o.platform = NEW.platform
-           AND o.store_scope = NEW.store_scope
-           AND o.payment_method = ANY (v_hide)
-           AND o.hidden_at IS NULL
-      )
+      WHERE p.company_id = NEW.company_id
+        AND p.id IN (
+          SELECT o.parent_order_id
+            FROM public.webshop_orders o
+           WHERE o.company_id = NEW.company_id
+             AND o.platform = NEW.platform
+             AND o.store_scope = NEW.store_scope
+             AND o.payment_method = ANY (v_hide)
+             AND o.hidden_at IS NULL
+        )
       ORDER BY p.id
         FOR SHARE;
 
@@ -220,7 +226,8 @@ BEGIN
          SELECT 1
            FROM public.webshop_orders p
           WHERE p.id = o.parent_order_id
-            AND (p.journal_entry_id IS NOT NULL OR p.invoice_id IS NOT NULL)
+            AND p.company_id = o.company_id
+            AND COALESCE(p.journal_entry_id, p.invoice_id, p.manually_booked_journal_entry_id) IS NOT NULL
        );
   END IF;
 
@@ -241,7 +248,7 @@ $$;
 REVOKE ALL ON FUNCTION public.webshop_store_settings_follow_payment_methods() FROM PUBLIC, anon;
 
 COMMENT ON FUNCTION public.webshop_store_settings_follow_payment_methods() IS
-  'Trigger on webshop_store_settings: a payment method set to Bokförs inte här hides its open orders and refunds, one set to anything else again shows those the rule hid. Never hides a refund whose order is booked or invoiced here (20261219211347).';
+  'Trigger on webshop_store_settings: a payment method set to Bokförs inte här hides its open orders and refunds, one set to anything else again shows those the rule hid. Never hides a refund whose order is booked or invoiced here (20261220151700).';
 
 CREATE TRIGGER webshop_store_settings_follow_payment_methods
   AFTER INSERT OR UPDATE OF payment_method_account_map ON public.webshop_store_settings
@@ -280,6 +287,6 @@ REVOKE ALL ON FUNCTION public.webshop_store_payment_methods(uuid, text, text) FR
 GRANT EXECUTE ON FUNCTION public.webshop_store_payment_methods(uuid, text, text) TO authenticated, service_role;
 
 COMMENT ON FUNCTION public.webshop_store_payment_methods(uuid, text, text) IS
-  'The payment methods one store''s orders carry, hidden orders included, the most used first, each with its newest title (20261219211347). Runs as the caller: another company''s orders answer nothing.';
+  'The payment methods one store''s orders carry, hidden orders included, the most used first, each with its newest title (20261220151700). Runs as the caller: another company''s orders answer nothing.';
 
 NOTIFY pgrst, 'reload schema';

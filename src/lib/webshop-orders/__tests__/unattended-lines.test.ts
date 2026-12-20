@@ -174,6 +174,14 @@ describe('deriveUnattendedOrderLines', () => {
       expect(outcome).toMatchObject({ ok: false, code: 'WEBSHOP_ORDER_NOT_BOOKED_HERE_METHOD' })
     })
 
+    it('refuses a refund by another method of an order the store does not book here', async () => {
+      const hidden = bookedOrder([], { journal_entry_id: null, hidden_at: '2026-12-01T10:00:00Z', hidden_by_payment_method: true })
+      const outcome = await deriveRefund(refundOf({ payment_method: 'cash' }), hidden, {
+        payment_method_account_map: { shopify_payments: { mode: 'not_booked' } },
+      })
+      expect(outcome).toMatchObject({ ok: false, code: 'WEBSHOP_ORDER_NOT_BOOKED_HERE_METHOD' })
+    })
+
     it('books a refund on the accounts its order was booked on, as before', async () => {
       expect(accountsOf(await deriveRefund(refundOf(), bookedOrder(['3106', '2670'])))).toEqual([
         ['1686', 0, 125],
