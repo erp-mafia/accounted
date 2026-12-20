@@ -56,7 +56,9 @@ import { HOLDING_KINDS, type RegisterParty } from '../types'
 import { paidByRoundedTransfers, splitDividend, type DistributionRow } from './dividend-math'
 import { checkFreeEquity, type FreeEquityCheck } from './free-equity'
 import { isForeignHolder, kupongskattMessageSv } from './foreign-holders'
-import { dividendDecisionLines, dividendPayoutLines, isAlreadyReversed, postCapitalEntry, reverseCapitalEntry } from './postings'
+import { postingPort } from '@/lib/posting/port'
+import { postedDespiteCommitError } from '@/lib/posting/commit-recovery'
+import { dividendDecisionLines, dividendPayoutLines, draftCapitalEntry, isAlreadyReversed, reverseCapitalEntry, type CapitalLine } from './postings'
 import { completeCapitalDeadlines, ku31DeadlineKey, settleKu31Deadline, syncKu31Deadline, upsertCapitalDeadline } from './deadlines'
 import { ku31IncomeYear, ledgerPaymentDay } from './filing-year'
 import { booksStartBefore, kuSignalLines, ledgerDividendAmount, openingDebtDay, type KuLedgerRow, type OtherYearDividend } from '@/lib/tax/ku-signal'
@@ -92,6 +94,7 @@ export interface DividendRow {
   paid_on: string | null
   note: string | null
   created_at: string
+  updated_at: string
 }
 
 export interface DistributionRecord {
@@ -118,7 +121,7 @@ export async function loadDividends(supabase: SupabaseClient, companyId: string)
   const rows = await fetchAllRows<Record<string, unknown>>(({ from, to }) =>
     supabase
       .from('dividends')
-      .select('id, company_id, decided_on, decided_by, decision_id, document_id, origin, share_class_ids, amount_per_share, total_amount, record_date, record_date_basis, payment_date, source_account, prudence_confirmed, equity_check, status, decision_entry_id, payout_entry_id, paid_on, note, created_at')
+      .select('id, company_id, decided_on, decided_by, decision_id, document_id, origin, share_class_ids, amount_per_share, total_amount, record_date, record_date_basis, payment_date, source_account, prudence_confirmed, equity_check, status, decision_entry_id, payout_entry_id, paid_on, note, created_at, updated_at')
       .eq('company_id', companyId)
       // Two decided the same day come in one order on every read: the payout matching walks this order.
       .order('decided_on', { ascending: false })
@@ -129,7 +132,7 @@ export async function loadDividends(supabase: SupabaseClient, companyId: string)
 }
 
 export async function loadDividend(supabase: SupabaseClient, companyId: string, id: string): Promise<DividendRow | null> {
-  const { data, error } = await supabase.from('dividends').select('id, company_id, decided_on, decided_by, decision_id, document_id, origin, share_class_ids, amount_per_share, total_amount, record_date, record_date_basis, payment_date, source_account, prudence_confirmed, equity_check, status, decision_entry_id, payout_entry_id, paid_on, note, created_at').eq('company_id', companyId).eq('id', id).maybeSingle()
+  const { data, error } = await supabase.from('dividends').select('id, company_id, decided_on, decided_by, decision_id, document_id, origin, share_class_ids, amount_per_share, total_amount, record_date, record_date_basis, payment_date, source_account, prudence_confirmed, equity_check, status, decision_entry_id, payout_entry_id, paid_on, note, created_at, updated_at').eq('company_id', companyId).eq('id', id).maybeSingle()
   if (error) throw new Error(`dividends read failed: ${error.message}`)
   return data ? normaliseDividend(data as Record<string, unknown>) : null
 }
@@ -375,9 +378,223 @@ function claimed(result: { data: unknown; error: { message: string } | null }): 
   return Array.isArray(result.data) && result.data.length > 0
 }
 
-/** A released claim (its posting failed, no verifikat id written) only logs when the release itself fails. */
-function released(ctx: OperationContext, dividendId: string, result: { error: { message: string } | null }): void {
-  if (result.error) ctx.log.error('[bolaget] dividend claim not released', new Error(result.error.message), { companyId: ctx.companyId, dividendId })
+// ── A step and its verifikat ─────────────────────────────────────────
+//
+// A step (the decision booked, the payout booked) is claimed on the row, its
+// verifikat is drafted and named there, and only then posted. So a step that
+// stopped halfway never hides a posted verifikat: one that names none, or a
+// draft, has posted nothing, whichever answer was lost on the way. It is taken
+// back only then: the claim and its draft's name go in one write, which
+// dividends_guard refuses unless that draft is cancelled for good.
+
+/** The step a booked (decision) or paid (payout) dividend claimed last. */
+type DividendStep = 'decision' | 'payout'
+
+/** Minutes after which nobody can still be working on a claimed step: above the longest a request may run. */
+const STEP_SETTLES_MINUTES = 15
+
+/** Moves a claimed step back, when it names the draft given (null: none yet). */
+function takeStepBack(ctx: OperationContext, dividendId: string, step: DividendStep, draftId: string | null) {
+  const dividends = ctx.supabase.from('dividends')
+  const claim =
+    step === 'decision'
+      ? dividends.update({ status: 'decided', decision_entry_id: null }).eq('company_id', ctx.companyId).eq('id', dividendId).eq('status', 'booked')
+      : dividends.update({ status: 'booked', paid_on: null, payout_entry_id: null }).eq('company_id', ctx.companyId).eq('id', dividendId).eq('status', 'paid')
+  const column = step === 'decision' ? 'decision_entry_id' : 'payout_entry_id'
+  return draftId === null ? claim.is(column, null) : claim.eq(column, draftId)
+}
+
+/** Cancels a draft; a verifikat posted meanwhile is left as it is. */
+function cancelDraft(ctx: OperationContext, draftId: string) {
+  return ctx.supabase.from('journal_entries').update({ status: 'cancelled' }).eq('company_id', ctx.companyId).eq('id', draftId).eq('status', 'draft')
+}
+
+/**
+ * Posts the verifikat of a step this call has claimed: drafted, named on the
+ * row while the claim still stands as it was made (`claimed`), then posted.
+ * Null when the claim is somebody else's by now, with nothing posted. When the
+ * engine refuses, the step is taken back and the refusal thrown. An error to
+ * the posting is no refusal when the verifikat stands: its answer was lost.
+ */
+async function postStep(
+  ctx: OperationContext,
+  dividendId: string,
+  claim: { step: 'decision'; total: number; source: DividendSourceAccount } | { step: 'payout'; paidOn: string },
+  entry: { entryDate: string; description: string; lines: CapitalLine[] },
+): Promise<{ id: string } | null> {
+  /** Takes the claim back; false only when it is sure that no row stood as asked. */
+  const undo = async (draftId: string | null, named: boolean): Promise<boolean> => {
+    const cancelled = draftId === null ? null : await cancelDraft(ctx, draftId)
+    const back = await takeStepBack(ctx, dividendId, claim.step, named ? draftId : null).select('id')
+    const error = cancelled?.error ?? back.error
+    if (error) ctx.log.error('[bolaget] dividend claim not released', new Error(error.message), { companyId: ctx.companyId, dividendId })
+    return back.error !== null || claimed(back)
+  }
+  let draft: { id: string }
+  try {
+    draft = await draftCapitalEntry({
+      supabase: ctx.supabase,
+      companyId: ctx.companyId,
+      userId: ctx.userId,
+      ...entry,
+      category: 'owner.transfer',
+      pendingOperationId: ctx.pendingOperationId ?? null,
+    })
+  } catch (error) {
+    await undo(null, false)
+    throw error
+  }
+  const dividends = ctx.supabase.from('dividends')
+  const named = await (claim.step === 'decision'
+    ? dividends
+        .update({ decision_entry_id: draft.id })
+        .eq('company_id', ctx.companyId)
+        .eq('id', dividendId)
+        .eq('status', 'booked')
+        .eq('total_amount', claim.total)
+        .eq('source_account', claim.source)
+        .is('decision_entry_id', null)
+        .select('id')
+    : dividends
+        .update({ payout_entry_id: draft.id })
+        .eq('company_id', ctx.companyId)
+        .eq('id', dividendId)
+        .eq('status', 'paid')
+        .eq('paid_on', claim.paidOn)
+        .is('payout_entry_id', null)
+        .select('id'))
+  if (named.error) {
+    // The name may be written all the same: taken back by the name first. Only when the row did not have it is the
+    // claim still one without a name; taken back already, a claim without a name is somebody else's.
+    if (!(await undo(draft.id, true))) await undo(null, false)
+    throw new Error(`dividends update failed: ${named.error.message}`)
+  }
+  if (!claimed(named)) {
+    const { error } = await cancelDraft(ctx, draft.id)
+    if (error) ctx.log.error('[bolaget] dividend draft not cancelled', new Error(error.message), { companyId: ctx.companyId, dividendId, entryId: draft.id })
+    return null
+  }
+  try {
+    return await postingPort.commitJournalEntry({ supabase: ctx.supabase, companyId: ctx.companyId, userId: ctx.userId, entryId: draft.id })
+  } catch (error) {
+    const posted = await postedDespiteCommitError(ctx.supabase, draft.id)
+    if (posted) {
+      ctx.log.warn('[bolaget] the posting answered an error but the verifikat stands', { companyId: ctx.companyId, dividendId, entryId: draft.id })
+      return posted
+    }
+    await undo(draft.id, true)
+    throw error
+  }
+}
+
+/** Whether a draft lies in a locked or closed year, where the database lets nobody cancel it (enforce_period_lock). */
+async function isDraftInLockedYear(ctx: OperationContext, draftId: string): Promise<boolean> {
+  const { data, error } = await ctx.supabase
+    .from('journal_entries')
+    .select('status, fiscal_periods!journal_entries_fiscal_period_id_fkey(is_closed, locked_at)')
+    .eq('company_id', ctx.companyId)
+    .eq('id', draftId)
+    .maybeSingle()
+  if (error) throw new Error(`journal_entries read failed: ${error.message}`)
+  const draft = data as { status: string; fiscal_periods: { is_closed: boolean | null; locked_at: string | null } | null } | null
+  return draft?.status === 'draft' && (draft.fiscal_periods?.is_closed === true || !!draft.fiscal_periods?.locked_at)
+}
+
+type UnpostedDividend = Pick<DividendRow, 'id' | 'origin' | 'status' | 'decision_entry_id' | 'payout_entry_id'>
+
+/**
+ * The steps that are claimed but have no posted verifikat, by dividend: never
+ * one recorded from the ledger, whose verifikat are the ledger's own. A
+ * verifikat that cannot be read is taken to stand.
+ */
+export async function unpostedSteps(supabase: SupabaseClient, companyId: string, dividends: readonly UnpostedDividend[]): Promise<Map<string, { step: DividendStep; draftId: string | null }>> {
+  const steps = dividends.flatMap((d) => {
+    if (d.origin !== 'register' || (d.status !== 'booked' && d.status !== 'paid')) return []
+    const step: DividendStep = d.status === 'booked' ? 'decision' : 'payout'
+    return [{ id: d.id, step, draftId: step === 'decision' ? d.decision_entry_id : d.payout_entry_id }]
+  })
+  const named = steps.flatMap((s) => (s.draftId === null ? [] : [s.draftId]))
+  const states = new Map<string, EntryState>()
+  for (const ids of chunk(named, ID_READ_CHUNK)) for (const [id, state] of await entryStates(supabase, companyId, ids)) states.set(id, state)
+  return new Map(
+    steps
+      .filter((s) => s.draftId === null || ['draft', 'cancelled'].includes(states.get(s.draftId)?.status ?? ''))
+      .map(({ id, step, draftId }) => [id, { step, draftId }]),
+  )
+}
+
+/**
+ * Posted verifikat that may be the decision of a dividend that names none: its
+ * text or, for one that was claimed, its amount on 2898, posted since the
+ * dividend was recorded and named by no dividend. Until the verifikat was named
+ * before it was posted, one could be left behind like that, also by a dividend
+ * set back to decided. The amount alone says nothing of one nobody has tried to
+ * book: it may be a decision booked by hand.
+ */
+async function unnamedDecisions(ctx: OperationContext, dividend: DividendRow): Promise<string[]> {
+  type Line = { journal_entry_id: string; credit_amount: number | string; journal_entries: Pick<EntryState, 'voucher_series' | 'voucher_number'> & { description: string | null; entry_date: string } }
+  const lines = await fetchEntryLines<Line>({
+    supabase: ctx.supabase,
+    entryColumns: 'id, voucher_series, voucher_number, entry_date, description',
+    lineColumns: 'journal_entry_id, credit_amount',
+    filterEntries: (q) => q.eq('company_id', ctx.companyId).eq('status', 'posted').not('source_type', 'in', `(${NO_PAYOUT_SOURCES.join(',')})`).gte('created_at', dividend.created_at),
+    filterLines: (q) => q.eq('account_number', DIVIDEND_LIABILITY_ACCOUNT).gt('credit_amount', 0),
+  })
+  const claimedBefore = dividend.status !== 'decided'
+  const like = lines.filter(
+    (l) => l.journal_entries.description === decisionText(dividend) || (claimedBefore && roundOre(Number(l.credit_amount)) === roundOre(dividend.total_amount)),
+  )
+  if (like.length === 0) return []
+  const named = await linkedEntryIds(ctx.supabase, ctx.companyId)
+  const own = like.filter((l) => !named.has(l.journal_entry_id))
+  return [...new Set(own.map((l) => `${formatVoucher(l.journal_entries)} (${l.journal_entries.entry_date})`))]
+}
+
+/** The refusal when the decision of a dividend seems to be in the ledger already, in verifikat it does not name. */
+const alreadyInLedger = (vouchers: string[]): Refusal => ({
+  ok: false,
+  code: 'DIVIDEND_VOUCHER_UNLINKED',
+  details: { vouchers },
+  messageSv: `Utdelningen verkar redan vara bokförd i ${vouchers.join(', ')}, men är inte kopplad dit. Den bokförs inte en gång till. Kontrollera om det är den här utdelningen. Återför i så fall det som bokförts under Verifikationer, så kan utdelningen bokföras igen eller avbrytas här.`,
+  messageEn: `The dividend seems to be booked already in ${vouchers.join(', ')}, but is not linked to it. It is not booked a second time. Check whether it is this dividend. If so, reverse it under Vouchers, and the dividend can be booked again or cancelled here.`,
+})
+
+const decisionText = (dividend: Pick<DividendRow, 'decided_on'>) => `Beslutad utdelning ${dividend.decided_on}`
+
+type Refusal = Extract<OperationOutcome<never>, { ok: false }>
+
+/**
+ * The dividend as it stands when a step that never got its verifikat is taken
+ * back, or a refusal: while the step may still be under way, when a verifikat
+ * that may be its own stands in the ledger, or when its draft lies in a year
+ * locked since, where it cannot be cancelled. A dry run answers the same and
+ * writes nothing.
+ */
+async function withoutUnpostedStep(ctx: OperationContext, dividend: DividendRow, dryRun: boolean): Promise<{ dividend: DividendRow } | { refusal: Refusal }> {
+  if (dividend.status === 'decided' && dividend.origin === 'register') {
+    const left = await unnamedDecisions(ctx, dividend)
+    return left.length > 0 ? { refusal: alreadyInLedger(left) } : { dividend }
+  }
+  const unposted = (await unpostedSteps(ctx.supabase, ctx.companyId, [dividend])).get(dividend.id)
+  if (!unposted) return { dividend }
+  const { step, draftId } = unposted
+  // A time that cannot be read is no proof that the step is over.
+  if (!(Date.now() - Date.parse(dividend.updated_at) >= STEP_SETTLES_MINUTES * 60_000)) return { refusal: { ok: false, code: 'DIVIDEND_STEP_IN_PROGRESS' } }
+  const vouchers = step === 'decision' ? await unnamedDecisions(ctx, dividend) : []
+  if (vouchers.length > 0) return { refusal: alreadyInLedger(vouchers) }
+  if (draftId !== null && (await isDraftInLockedYear(ctx, draftId))) return { refusal: { ok: false, code: 'DIVIDEND_STEP_PERIOD_LOCKED' } }
+  if (!dryRun) {
+    if (draftId !== null) {
+      const { error } = await cancelDraft(ctx, draftId)
+      if (error) throw new Error(`journal_entries update failed: ${error.message}`)
+    }
+    // Only the claim as it was read: one made since is somebody else's.
+    if (!claimed(await takeStepBack(ctx, dividend.id, step, draftId).eq('updated_at', dividend.updated_at).select('id'))) return { refusal: { ok: false, code: 'DIVIDEND_STATUS_INVALID' } }
+    ctx.log.warn('[bolaget] a dividend step without a verifikat was taken back', { companyId: ctx.companyId, dividendId: dividend.id, step, entryId: draftId })
+  }
+  return {
+    dividend: step === 'decision' ? { ...dividend, status: 'decided', decision_entry_id: null } : { ...dividend, status: 'booked', paid_on: null, payout_entry_id: null },
+  }
 }
 
 // ── Create ───────────────────────────────────────────────────────────
@@ -561,8 +778,12 @@ export interface DividendBooked {
 }
 
 export async function bookDividend(ctx: OperationContext, input: BookDividendInput, { dryRun }: { dryRun: boolean }): Promise<OperationOutcome<DividendBooked>> {
-  const dividend = await loadDividend(ctx.supabase, ctx.companyId, input.dividend_id)
-  if (!dividend) return { ok: false, code: 'DIVIDEND_NOT_FOUND' }
+  const loaded = await loadDividend(ctx.supabase, ctx.companyId, input.dividend_id)
+  if (!loaded) return { ok: false, code: 'DIVIDEND_NOT_FOUND' }
+  // A booking that stopped before its verifikat was posted starts over.
+  const standing = loaded.status === 'paid' ? { dividend: loaded } : await withoutUnpostedStep(ctx, loaded, dryRun)
+  if ('refusal' in standing) return standing.refusal
+  const { dividend } = standing
   if (dividend.status !== 'decided') return { ok: false, code: 'DIVIDEND_STATUS_INVALID', details: { status: dividend.status } }
 
   // A record from the ledger (recordLedgerDividend) saved by half: its verifikat are posted already, so booking it would post the decision twice.
@@ -639,42 +860,8 @@ export async function bookDividend(ctx: OperationContext, input: BookDividendInp
   })
   if (booking.error) throw new Error(`claim_dividend_booking failed: ${booking.error.message}`)
   if (booking.data !== true) return { ok: false, code: 'DIVIDEND_STATUS_INVALID' }
-  let entry: { id: string }
-  try {
-    entry = await postCapitalEntry({
-      supabase: ctx.supabase,
-      companyId: ctx.companyId,
-      userId: ctx.userId,
-      entryDate: dividend.decided_on,
-      description: `Beslutad utdelning ${dividend.decided_on}`,
-      lines,
-      category: 'owner.transfer',
-      pendingOperationId: ctx.pendingOperationId ?? null,
-    })
-  } catch (error) {
-    // Nothing was posted: release the claim, then let the engine's refusal (a locked period, a closed year) reach the caller.
-    released(
-      ctx,
-      dividend.id,
-      await ctx.supabase
-        .from('dividends')
-        .update({ status: 'decided' })
-        .eq('company_id', ctx.companyId)
-        .eq('id', dividend.id)
-        .eq('status', 'booked')
-        .is('decision_entry_id', null),
-    )
-    throw error
-  }
-  const { error } = await ctx.supabase
-    .from('dividends')
-    .update({ decision_entry_id: entry.id })
-    .eq('company_id', ctx.companyId)
-    .eq('id', dividend.id)
-  if (error) {
-    ctx.log.error('[bolaget] dividend booked but not marked', new Error(error.message), { companyId: ctx.companyId, dividendId: dividend.id })
-    return { ok: false, code: 'DIVIDEND_UPDATE_FAILED', partialPostedIds: { decision_entry_id: entry.id } }
-  }
+  const entry = await postStep(ctx, dividend.id, { step: 'decision', total, source }, { entryDate: dividend.decided_on, description: decisionText(dividend), lines })
+  if (!entry) return { ok: false, code: 'DIVIDEND_STATUS_INVALID' }
   // A KU31 counts a dividend once it is booked: one filed before did not have it.
   await syncKu31Deadline(ctx, ku31IncomeYear(dividend.payment_date), Infinity)
   return {
@@ -1084,8 +1271,13 @@ async function remindersOfPaidDividend(
 }
 
 export async function payDividend(ctx: OperationContext, input: PayDividendInput, { dryRun }: { dryRun: boolean }): Promise<OperationOutcome<DividendPaid>> {
-  const dividend = await loadDividend(ctx.supabase, ctx.companyId, input.dividend_id)
-  if (!dividend) return { ok: false, code: 'DIVIDEND_NOT_FOUND' }
+  const loaded = await loadDividend(ctx.supabase, ctx.companyId, input.dividend_id)
+  if (!loaded) return { ok: false, code: 'DIVIDEND_NOT_FOUND' }
+  // The debt the payout settles is not in the books while the decision has no verifikat.
+  if (loaded.status === 'booked' && (await unpostedSteps(ctx.supabase, ctx.companyId, [loaded])).has(loaded.id)) return { ok: false, code: 'DIVIDEND_NOT_BOOKED' }
+  const standing = await withoutUnpostedStep(ctx, loaded, dryRun)
+  if ('refusal' in standing) return standing.refusal
+  const { dividend } = standing
   if (dividend.status !== 'booked') return { ok: false, code: 'DIVIDEND_STATUS_INVALID', details: { status: dividend.status } }
   const datesInvalid = (paidOn: string): OperationOutcome<DividendPaid> | null => {
     if (paidOn > todayIsoStockholm()) return { ok: false, code: 'BOLAGET_DATES_INVALID', messageSv: 'Utbetalningsdagen kan inte ligga i framtiden.' }
@@ -1173,41 +1365,8 @@ export async function payDividend(ctx: OperationContext, input: PayDividendInput
     .eq('status', 'booked')
     .select('id')
   if (!claimed(payout)) return { ok: false, code: 'DIVIDEND_STATUS_INVALID' }
-  let entry: { id: string }
-  try {
-    entry = await postCapitalEntry({
-      supabase: ctx.supabase,
-      companyId: ctx.companyId,
-      userId: ctx.userId,
-      entryDate: paidOn,
-      description: `Utbetald utdelning (beslut ${dividend.decided_on})`,
-      lines,
-      category: 'owner.transfer',
-      pendingOperationId: ctx.pendingOperationId ?? null,
-    })
-  } catch (error) {
-    released(
-      ctx,
-      dividend.id,
-      await ctx.supabase
-        .from('dividends')
-        .update({ status: 'booked', paid_on: null })
-        .eq('company_id', ctx.companyId)
-        .eq('id', dividend.id)
-        .eq('status', 'paid')
-        .is('payout_entry_id', null),
-    )
-    throw error
-  }
-  const { error } = await ctx.supabase
-    .from('dividends')
-    .update({ payout_entry_id: entry.id })
-    .eq('company_id', ctx.companyId)
-    .eq('id', dividend.id)
-  if (error) {
-    ctx.log.error('[bolaget] dividend payout booked but not marked', new Error(error.message), { companyId: ctx.companyId, dividendId: dividend.id })
-    return { ok: false, code: 'DIVIDEND_UPDATE_FAILED', partialPostedIds: { payout_entry_id: entry.id } }
-  }
+  const entry = await postStep(ctx, dividend.id, { step: 'payout', paidOn }, { entryDate: paidOn, description: `Utbetald utdelning (beslut ${dividend.decided_on})`, lines })
+  if (!entry) return { ok: false, code: 'DIVIDEND_STATUS_INVALID' }
   await remindersOfPaidDividend(ctx, { payment_date: dividend.payment_date, since: Date.parse(dividend.created_at) }, paidOn)
   return { ok: true, data: { dividend_id: dividend.id, status: 'paid', payout_entry_id: entry.id, paid_on: paidOn, linked: false } }
 }
@@ -1277,8 +1436,25 @@ async function postedCorrectionsOf(supabase: SupabaseClient, companyId: string, 
  * since the rättelse would keep the dividend in the books.
  */
 export async function cancelDividend(ctx: OperationContext, input: CancelDividendInput, { dryRun }: { dryRun: boolean }): Promise<OperationOutcome<DividendCancelled>> {
-  const dividend = await loadDividend(ctx.supabase, ctx.companyId, input.dividend_id)
-  if (!dividend) return { ok: false, code: 'DIVIDEND_NOT_FOUND' }
+  const loaded = await loadDividend(ctx.supabase, ctx.companyId, input.dividend_id)
+  if (!loaded) return { ok: false, code: 'DIVIDEND_NOT_FOUND' }
+  if (loaded.status === 'paid' && (await unpostedSteps(ctx.supabase, ctx.companyId, [loaded])).has(loaded.id)) {
+    // Cancelled now, a payout that is in the ledger would stand with no dividend to belong to.
+    const payouts = await dividendPayoutCandidates(ctx.supabase, ctx.companyId, loaded)
+    if (payouts.length > 0) {
+      const vouchers = payouts.map((p) => `${p.voucher} (${p.entry_date})`).join(', ')
+      return {
+        ok: false,
+        code: 'DIVIDEND_PAYOUT_ALREADY_BOOKED',
+        details: { candidates: payouts.map((p) => ({ journal_entry_id: p.journal_entry_id, voucher: p.voucher, entry_date: p.entry_date, amount: p.amount })) },
+        messageSv: `Utbetalningen ser ut att vara bokförd i ${vouchers}, men är inte kopplad dit. Markera utdelningen som utbetald igen och koppla verifikatet innan du avbryter den.`,
+        messageEn: `The payout seems to be booked in ${vouchers}, but is not linked to it. Mark the dividend paid again and link the voucher before you cancel it.`,
+      }
+    }
+  }
+  const standing = await withoutUnpostedStep(ctx, loaded, dryRun)
+  if ('refusal' in standing) return standing.refusal
+  const { dividend } = standing
   if (dividend.status === 'cancelled') return { ok: false, code: 'DIVIDEND_STATUS_INVALID', details: { status: dividend.status } }
   const year = ku31IncomeYear(dividend.payment_date)
   const cancelled: DividendCancelled = { dividend_id: dividend.id, status: 'cancelled', decision_reversal_entry_id: null, payout_reversal_entry_id: null }
@@ -1311,10 +1487,7 @@ export async function cancelDividend(ctx: OperationContext, input: CancelDividen
     return { ok: true, data: cancelled, ...(warnings.length > 0 ? { warnings } : {}) }
   }
 
-  // A claim whose verifikat is not written yet is a booking in progress.
-  if (!dividend.decision_entry_id || (dividend.status === 'paid' && !dividend.payout_entry_id)) {
-    return { ok: false, code: 'DIVIDEND_STATUS_INVALID', details: { status: dividend.status }, messageSv: 'Utdelningen bokförs just nu. Försök igen om en stund.' }
-  }
+  if (!dividend.decision_entry_id) return { ok: false, code: dividend.status === 'booked' ? 'DIVIDEND_NOT_BOOKED' : 'DIVIDEND_STATUS_INVALID' }
   const targets: Array<{ role: 'payout' | 'decision'; entryId: string }> = [
     ...(dividend.status === 'paid' && dividend.payout_entry_id ? [{ role: 'payout' as const, entryId: dividend.payout_entry_id }] : []),
     { role: 'decision', entryId: dividend.decision_entry_id },

@@ -73,6 +73,7 @@ const CapitalEventsOut = z.object({
       decided_by: z.enum(DIVIDEND_DECIDED_BY),
       origin: z.enum(['register', 'ledger']),
       status: z.enum(['decided', 'booked', 'paid', 'cancelled']),
+      unposted_step: z.enum(['decision', 'payout']).nullable().describe('Set while status is ahead of the ledger: the booking (decision) or the payout was started but no verifikat is posted. Do the step again after 15 minutes, or cancel the dividend.'),
       amount_per_share: z.number().nullable(),
       total_amount: z.number(),
       record_date: z.string().describe('The day whose aktiebok decides who receives the dividend.'),
@@ -350,6 +351,9 @@ export const dividendsBook = defineOperation({
     pitfalls: [
       'DIVIDEND_EXCEEDS_FREE_EQUITY: lower the dividend; the stämma must decide again.',
       'DIVIDEND_STATUS_INVALID with origin ledger: the dividend is in the ledger already and its record was saved by half; cancel it and record who received it again.',
+      'DIVIDEND_STEP_PERIOD_LOCKED: an earlier call stopped halfway and the fiscal year was locked since; the user unlocks it first.',
+      'DIVIDEND_STEP_IN_PROGRESS: an earlier call claimed this step and posted nothing yet; wait 15 minutes and call again, which books it once.',
+      'DIVIDEND_VOUCHER_UNLINKED: a posted verifikat no dividend names seems to be this decision; reverse it first, or leave the dividend as it is.',
       'CAPITAL_EQUITY_UNCHECKED: no balance sheet before the decision is in the books; enter the earlier year or its opening balances first.',
       'DIVIDEND_FOREIGN_HOLDER: a recipient is resident abroad (a foreign address or a foreign id in the aktiebok); kupongskatt is not handled, so the dividend is not booked in Accounted.',
       'A locked or closed period refuses the posting; the decision day decides the period.',
@@ -364,7 +368,7 @@ export const dividendsBook = defineOperation({
     source_account: z.enum(DIVIDEND_SOURCE_ACCOUNTS),
     total_amount: z.number(),
   }),
-  errorCodes: [...GATE_CODES, 'DIVIDEND_NOT_FOUND', 'DIVIDEND_STATUS_INVALID', 'DIVIDEND_EXCEEDS_FREE_EQUITY', 'CAPITAL_EQUITY_UNCHECKED', 'DIVIDEND_ABOVE_BOARD_PROPOSAL', 'DIVIDEND_FOREIGN_HOLDER', 'DIVIDEND_NO_HOLDERS', 'CAPITAL_NO_OPEN_PERIOD'],
+  errorCodes: [...GATE_CODES, 'DIVIDEND_NOT_FOUND', 'DIVIDEND_STATUS_INVALID', 'DIVIDEND_STEP_IN_PROGRESS', 'DIVIDEND_STEP_PERIOD_LOCKED', 'DIVIDEND_VOUCHER_UNLINKED', 'DIVIDEND_EXCEEDS_FREE_EQUITY', 'CAPITAL_EQUITY_UNCHECKED', 'DIVIDEND_ABOVE_BOARD_PROPOSAL', 'DIVIDEND_FOREIGN_HOLDER', 'DIVIDEND_NO_HOLDERS', 'CAPITAL_NO_OPEN_PERIOD'],
   http: { method: 'POST', path: '/api/v1/companies/:companyId/dividends/:id/book', pathParams: { id: 'dividend_id' } },
   mcp: {
     name: 'gnubok_book_dividend',
@@ -404,7 +408,7 @@ export const dividendsPay = defineOperation({
     paid_on: z.string(),
     linked: z.boolean(),
   }),
-  errorCodes: [...GATE_CODES, 'DIVIDEND_NOT_FOUND', 'DIVIDEND_STATUS_INVALID', 'DIVIDEND_PAYOUT_ENTRY_INVALID', 'DIVIDEND_PAYOUT_ALREADY_BOOKED', 'DIVIDEND_ENTRY_TAKEN', 'DIVIDEND_FOREIGN_HOLDER', 'BOLAGET_DATES_INVALID', 'CAPITAL_NO_OPEN_PERIOD'],
+  errorCodes: [...GATE_CODES, 'DIVIDEND_NOT_FOUND', 'DIVIDEND_STATUS_INVALID', 'DIVIDEND_STEP_IN_PROGRESS', 'DIVIDEND_STEP_PERIOD_LOCKED', 'DIVIDEND_NOT_BOOKED', 'DIVIDEND_PAYOUT_ENTRY_INVALID', 'DIVIDEND_PAYOUT_ALREADY_BOOKED', 'DIVIDEND_ENTRY_TAKEN', 'DIVIDEND_FOREIGN_HOLDER', 'BOLAGET_DATES_INVALID', 'CAPITAL_NO_OPEN_PERIOD'],
   http: { method: 'POST', path: '/api/v1/companies/:companyId/dividends/:id/pay', pathParams: { id: 'dividend_id' } },
   mcp: {
     name: 'gnubok_pay_dividend',
@@ -448,7 +452,7 @@ export const dividendsCancel = defineOperation({
     decision_reversal_entry_id: z.string().nullable(),
     payout_reversal_entry_id: z.string().nullable(),
   }),
-  errorCodes: [...GATE_CODES, 'DIVIDEND_NOT_FOUND', 'DIVIDEND_STATUS_INVALID', 'DIVIDEND_CANCEL_CORRECTED', 'DIVIDEND_PAID_NOT_CANCELLABLE', 'DIVIDEND_PAYOUT_ENTRY_INVALID'],
+  errorCodes: [...GATE_CODES, 'DIVIDEND_NOT_FOUND', 'DIVIDEND_STATUS_INVALID', 'DIVIDEND_STEP_IN_PROGRESS', 'DIVIDEND_STEP_PERIOD_LOCKED', 'DIVIDEND_VOUCHER_UNLINKED', 'DIVIDEND_NOT_BOOKED', 'DIVIDEND_PAYOUT_ALREADY_BOOKED', 'DIVIDEND_CANCEL_CORRECTED', 'DIVIDEND_PAID_NOT_CANCELLABLE', 'DIVIDEND_PAYOUT_ENTRY_INVALID'],
   http: { method: 'POST', path: '/api/v1/companies/:companyId/dividends/:id/cancel', pathParams: { id: 'dividend_id' } },
   mcp: {
     name: 'gnubok_cancel_dividend',

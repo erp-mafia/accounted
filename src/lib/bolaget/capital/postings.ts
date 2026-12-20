@@ -149,10 +149,19 @@ export function capitalBusinessEvent(args: Pick<PostCapitalEntryArgs, 'entryDate
  * registry), never worked around.
  */
 export async function postCapitalEntry(args: PostCapitalEntryArgs): Promise<JournalEntry> {
+  return postingPort.postJournalEntry(await capitalPosting(args))
+}
+
+/** The same verifikat as a draft, without a number, for a caller that names it on its own row before it is posted. */
+export async function draftCapitalEntry(args: PostCapitalEntryArgs): Promise<JournalEntry> {
+  return postingPort.draftJournalEntry(await capitalPosting(args))
+}
+
+async function capitalPosting(args: PostCapitalEntryArgs) {
   if (!linesBalance(args.lines)) throw new Error('capital posting does not balance')
   const fiscalPeriodId = await findFiscalPeriod(args.supabase, args.companyId, args.entryDate)
   if (!fiscalPeriodId) throw new CapitalPostingPeriodError(args.entryDate)
-  return postingPort.postJournalEntry({
+  return {
     supabase: args.supabase,
     companyId: args.companyId,
     userId: args.userId,
@@ -161,10 +170,10 @@ export async function postCapitalEntry(args: PostCapitalEntryArgs): Promise<Jour
       fiscal_period_id: fiscalPeriodId,
       entry_date: args.entryDate,
       description: args.description,
-      source_type: 'manual',
+      source_type: 'manual' as const,
       lines: args.lines,
     },
-  })
+  }
 }
 
 /** A storno refused because the verifikat is reversed already (by a concurrent call or an earlier attempt). */

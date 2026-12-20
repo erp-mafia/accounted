@@ -313,6 +313,59 @@ describe('dividends: one verifikat is one dividend\'s (20261130161000)', () => {
   })
 })
 
+describe('dividends: a step whose verifikat was never posted goes back (20261220193000)', () => {
+  const undo = {
+    decision: `UPDATE public.dividends SET status = 'decided', decision_entry_id = NULL WHERE id = $1`,
+    payout: `UPDATE public.dividends SET status = 'booked', paid_on = NULL, payout_entry_id = NULL WHERE id = $1`,
+  }
+  const draftOf = (c: Company) => insertDraftJournalEntry({ userId: c.userId, companyId: c.companyId, fiscalPeriodId: c.fiscalPeriodId })
+  const cancel = (entry: string) => getPool().query(`UPDATE public.journal_entries SET status = 'cancelled' WHERE id = $1`, [entry])
+
+  async function claimed(c: Company, step: 'decision' | 'payout', entry: string) {
+    const id = await dividend(c)
+    await getPool().query(`UPDATE public.dividends SET status = 'booked', source_account = '2098' WHERE id = $1`, [id])
+    if (step === 'payout') await getPool().query(`UPDATE public.dividends SET status = 'paid', paid_on = '2026-05-15', payout_entry_id = $2 WHERE id = $1`, [id, entry])
+    else await getPool().query(`UPDATE public.dividends SET decision_entry_id = $2 WHERE id = $1`, [id, entry])
+    return id
+  }
+
+  it.each(['decision', 'payout'] as const)('a %s goes back once the draft it names is cancelled, with the name cleared in the same write', async (step) => {
+    const c = await seedCompany()
+    const entry = await draftOf(c)
+    const id = await claimed(c, step, entry)
+    await expect(getPool().query(undo[step], [id])).rejects.toThrow(/DIVIDEND_STATUS_INVALID/)
+    await cancel(entry)
+    const status = step === 'decision' ? 'decided' : 'booked'
+    await expect(getPool().query(`UPDATE public.dividends SET status = $2, note = 'kept' WHERE id = $1`, [id, status])).rejects.toThrow(/DIVIDEND_STATUS_INVALID/)
+    await withUserContext(c.userId, async (client) => {
+      expect((await client.query(undo[step], [id])).rowCount).toBe(1)
+    })
+  })
+
+  it.each(['decision', 'payout'] as const)('a %s never goes back from a posted verifikat', async (step) => {
+    const c = await seedCompany()
+    const entry = await insertPostedJournalEntry({ userId: c.userId, companyId: c.companyId, fiscalPeriodId: c.fiscalPeriodId, voucherNumber: 1 })
+    const id = await claimed(c, step, entry)
+    await expect(getPool().query(undo[step], [id])).rejects.toThrow(/DIVIDEND_STATUS_INVALID/)
+  })
+
+  it('changes nothing else on the way back of a payout, and takes no payout back to decided', async () => {
+    const c = await seedCompany()
+    const entry = await draftOf(c)
+    const id = await claimed(c, 'payout', entry)
+    await cancel(entry)
+    await expect(getPool().query(`UPDATE public.dividends SET status = 'booked', paid_on = NULL, payout_entry_id = NULL, total_amount = 1 WHERE id = $1`, [id])).rejects.toThrow(/DIVIDEND_FROZEN/)
+    await expect(getPool().query(`UPDATE public.dividends SET status = 'decided', paid_on = NULL, payout_entry_id = NULL WHERE id = $1`, [id])).rejects.toThrow(/DIVIDEND_STATUS_INVALID/)
+  })
+
+  it('runs as the caller with a fixed search path, and nobody may call it', async () => {
+    const { rows } = await getPool().query(
+      `SELECT prosecdef, proconfig, has_function_privilege('authenticated', oid, 'EXECUTE') AS callable FROM pg_proc WHERE oid = 'public.dividends_guard()'::regprocedure`,
+    )
+    expect(rows).toEqual([{ prosecdef: false, proconfig: ['search_path=public'], callable: false }])
+  })
+})
+
 describe('dividends: a booked or paid dividend is cancelled by storno (20261130161100)', () => {
   async function booked(c: Company, paid: boolean) {
     const decision = await insertPostedJournalEntry({ userId: c.userId, companyId: c.companyId, fiscalPeriodId: c.fiscalPeriodId, voucherNumber: 1 })
