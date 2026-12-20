@@ -458,6 +458,70 @@ describe('delete_last_voucher: ordinary supplier payment vouchers', () => {
     expect(invoice).toEqual({ ...UNPAID, status: 'registered', remaining_amount: 250 })
   })
 
+  // The storno of the same verifikat does this in payment-sync.ts.
+  it.each([
+    ['keeps what the other payment rows paid', 100, 60, { status: 'partially_paid', paid_amount: 60, remaining_amount: 40 }],
+    ['changes nothing when the other rows account for all that is paid', 60, 60, { status: 'partially_paid', paid_amount: 60, remaining_amount: 40 }],
+    ["keeps the rest of a supplier's credit on its own side of zero", -100, -60, { status: 'partially_paid', paid_amount: -60, remaining_amount: -40 }],
+  ])('a payment verifikat no payment row names: %s', async (_what, paid, rowed, expected) => {
+    const seed = await seedCompany()
+    const supplierId = await insertSupplier(seed)
+    const first = await insertPostedJournalEntry({ ...seed, voucherSeries: 'A', voucherNumber: 1, sourceType: 'supplier_invoice_paid' })
+    const second = await insertPostedJournalEntry({ ...seed, voucherSeries: 'A', voucherNumber: 2, sourceType: 'supplier_invoice_paid' })
+    const invoiceId = await insertSupplierInvoice(seed, supplierId, {
+      total: paid < 0 ? -100 : 100,
+      paidAmount: paid,
+      status: Math.abs(paid) === 100 ? 'paid' : 'partially_paid',
+      approved: true,
+      paymentEntryId: second,
+    })
+    await insertSupplierPayment(seed, invoiceId, first, rowed)
+
+    const state = await withUserContext(seed.userId, async (client) => {
+      await deleteVoucher(client, seed, second)
+      return {
+        invoice: await invoiceState(client, invoiceId),
+        payments: await count(client, `public.supplier_invoice_payments WHERE supplier_invoice_id = $1`, [invoiceId]),
+      }
+    })
+
+    expect(state.invoice).toMatchObject({ ...expected, payment_journal_entry_id: null })
+    expect(state.payments).toBe(1)
+  })
+
+  // Credited after it was paid: the credit note stands, so nothing is left to
+  // pay when the payment goes.
+  it.each(['credited', 'reversed'])('an invoice %s since stays so, with nothing left to pay', async (status) => {
+    const seed = await seedCompany()
+    const supplierId = await insertSupplier(seed)
+    const entryId = await insertPostedJournalEntry({ ...seed, voucherSeries: 'A', voucherNumber: 1, sourceType: 'supplier_invoice_paid' })
+    const invoiceId = await insertSupplierInvoice(seed, supplierId, { total: 100, paidAmount: 100, status, paymentEntryId: entryId })
+    await insertSupplierPayment(seed, invoiceId, entryId, 100)
+
+    const invoice = await withUserContext(seed.userId, async (client) => {
+      await deleteVoucher(client, seed, entryId)
+      return invoiceState(client, invoiceId)
+    })
+
+    expect(invoice).toEqual({ ...UNPAID, status, remaining_amount: 0 })
+  })
+
+  it('a credited invoice keeps what its other payment rows paid', async () => {
+    const seed = await seedCompany()
+    const supplierId = await insertSupplier(seed)
+    const first = await insertPostedJournalEntry({ ...seed, voucherSeries: 'A', voucherNumber: 1, sourceType: 'supplier_invoice_paid' })
+    const second = await insertPostedJournalEntry({ ...seed, voucherSeries: 'A', voucherNumber: 2, sourceType: 'supplier_invoice_paid' })
+    const invoiceId = await insertSupplierInvoice(seed, supplierId, { total: 100, paidAmount: 100, status: 'credited', paymentEntryId: second })
+    await insertSupplierPayment(seed, invoiceId, first, 60)
+
+    const invoice = await withUserContext(seed.userId, async (client) => {
+      await deleteVoucher(client, seed, second)
+      return invoiceState(client, invoiceId)
+    })
+
+    expect(invoice).toMatchObject({ status: 'credited', paid_amount: 60, remaining_amount: 0, payment_journal_entry_id: null })
+  })
+
   it('leaves an unrelated paid invoice alone', async () => {
     const seed = await seedCompany()
     const supplierId = await insertSupplier(seed)

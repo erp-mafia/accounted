@@ -34,7 +34,6 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { PaidExpenseClaimStornoError, RegisteredExpenseClaimStornoError } from '@/lib/bookkeeping/errors'
 import { syncInvoiceStatusFromPaymentEntry } from '@/lib/bookkeeping/payment-sync'
 import { createLogger } from '@/lib/logger'
-import { roundOre } from '@/lib/money'
 import { readPayslipLinesForClaims } from '@/lib/salary/expense-claim-payout-state'
 
 const log = createLogger('expenses/claim-verifikat-reversal')
@@ -91,7 +90,7 @@ export async function assertExpenseClaimVerifikatReversible(
  * them on a correction, which they follow (correction-payment-relink.ts). A
  * verifikat no supplier invoice names changes nothing, and neither does one
  * whose invoice is no longer paid. A credited invoice stays credited and
- * only loses the payment (dropPaymentOfCreditedInvoice). Never throws: the
+ * only loses the payment, as in every payment revert. Never throws: the
  * storno stands either way, so a failure is logged instead.
  */
 export async function reopenSupplierInvoicesPaidByClaimVerifikat(
@@ -129,7 +128,7 @@ export async function reopenSupplierInvoicesPaidByClaimVerifikat(
   // reopened, it would read as owed in full beside it.
   const named = await supabase
     .from('supplier_invoices')
-    .select('id, status')
+    .select('id')
     .eq('company_id', companyId)
     .in('id', [...namedIds])
     .in('status', ['paid', 'partially_paid', 'credited'])
@@ -140,17 +139,13 @@ export async function reopenSupplierInvoicesPaidByClaimVerifikat(
     })
     return
   }
-  for (const { id: invoiceId, status } of (named.data ?? []) as Array<{ id: string; status: string }>) {
-    if (status === 'credited') {
-      await dropPaymentOfCreditedInvoice(supabase, companyId, journalEntryId, invoiceId)
-    } else {
-      // The verifikat is the invoice's payment verifikat, read as one.
-      await syncInvoiceStatusFromPaymentEntry(supabase, companyId, {
-        id: journalEntryId,
-        source_type: 'supplier_invoice_paid',
-        source_id: invoiceId,
-      })
-    }
+  for (const { id: invoiceId } of (named.data ?? []) as Array<{ id: string }>) {
+    // The verifikat is the invoice's payment verifikat, read as one.
+    await syncInvoiceStatusFromPaymentEntry(supabase, companyId, {
+      id: journalEntryId,
+      source_type: 'supplier_invoice_paid',
+      source_id: invoiceId,
+    })
     const { error } = await supabase
       .from('supplier_invoices')
       .update({ paid_with_private_funds: false })
@@ -165,76 +160,5 @@ export async function reopenSupplierInvoicesPaidByClaimVerifikat(
         supplierInvoiceId: invoiceId,
       })
     }
-  }
-}
-
-/**
- * A credited invoice the reversed verifikat paid: it stays 'credited' with
- * nothing remaining, and only the payment that no longer stands leaves it
- * (its row, its share of paid_amount, the pointer). Left on the invoice, that
- * row would be counted by Ångra kreditering (restoredAfterUncredit), which
- * would put the invoice back to paid by the reversed verifikat.
- */
-async function dropPaymentOfCreditedInvoice(
-  supabase: SupabaseClient,
-  companyId: string,
-  journalEntryId: string,
-  invoiceId: string,
-): Promise<void> {
-  const [rows, invoice] = await Promise.all([
-    supabase
-      .from('supplier_invoice_payments')
-      .select('id, amount')
-      .eq('company_id', companyId)
-      .eq('supplier_invoice_id', invoiceId)
-      .eq('journal_entry_id', journalEntryId),
-    supabase
-      .from('supplier_invoices')
-      .select('paid_amount')
-      .eq('company_id', companyId)
-      .eq('id', invoiceId)
-      .single(),
-  ])
-  const readError = rows.error ?? invoice.error
-  if (readError || !invoice.data) {
-    log.error('credited supplier invoice paid by a reversed utlägg verifikat could not be read', readError as unknown as Error, {
-      companyId,
-      journalEntryId,
-      supplierInvoiceId: invoiceId,
-    })
-    return
-  }
-  const paymentRows = (rows.data ?? []) as Array<{ id: string; amount: number }>
-  const paidAmount = Number((invoice.data as { paid_amount: number | null }).paid_amount ?? 0)
-  // Without a row the verifikat paid it in full, as the payment revert reads it.
-  const reversedAmount = paymentRows.length > 0
-    ? roundOre(paymentRows.reduce((sum, row) => sum + Number(row.amount), 0))
-    : paidAmount
-  const { error: updateError } = await supabase
-    .from('supplier_invoices')
-    .update({ paid_amount: Math.max(0, roundOre(paidAmount - reversedAmount)), paid_at: null, payment_journal_entry_id: null })
-    .eq('company_id', companyId)
-    .eq('id', invoiceId)
-    .eq('status', 'credited')
-  if (updateError) {
-    log.error('credited supplier invoice could not drop the reversed payment', updateError as unknown as Error, {
-      companyId,
-      journalEntryId,
-      supplierInvoiceId: invoiceId,
-    })
-    return
-  }
-  if (paymentRows.length === 0) return
-  const { error: deleteError } = await supabase
-    .from('supplier_invoice_payments')
-    .delete()
-    .eq('company_id', companyId)
-    .in('id', paymentRows.map((row) => row.id))
-  if (deleteError) {
-    log.error('payment row of a reversed utlägg verifikat could not be removed', deleteError as unknown as Error, {
-      companyId,
-      journalEntryId,
-      supplierInvoiceId: invoiceId,
-    })
   }
 }
