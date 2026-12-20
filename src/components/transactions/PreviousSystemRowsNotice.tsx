@@ -52,6 +52,16 @@ interface PreviousSystemRowsNoticeOptions {
   onShowIgnored: () => void
   /** Rows were linked to an imported verifikat or got a proposal instead: the page reads its rows again. */
   onMatched?: () => void
+  /**
+   * The rows the line counts and their cut-off, each time they are read, and
+   * null when there are none: a list that gathers them into one row of its
+   * own (Inkorg) reads them here instead of asking again.
+   */
+  onRows?: (rows: { cutoff: string; transactionIds: string[] } | null) => void
+  /** Set to the action that opens the confirm, for a row of the page's own that offers it. */
+  openConfirmRef?: { current: (() => void) | null }
+  /** The page shows the rows as a row of its own: only the confirm is rendered, not the line. */
+  lineHidden?: boolean
 }
 
 /**
@@ -81,6 +91,9 @@ export function usePreviousSystemRowsNotice({
   cashAccountId = null,
   accountNames = {},
   refreshKey = 0,
+  onRows,
+  openConfirmRef,
+  lineHidden = false,
 }: PreviousSystemRowsNoticeOptions): React.ReactNode | null {
   const t = useTranslations('previous_system_rows')
   const tCommon = useTranslations('common')
@@ -100,11 +113,17 @@ export function usePreviousSystemRowsNotice({
   // not let the older count land after the newer one.
   const generationRef = useRef(0)
   const inFlight = useRef(false)
+  // The latest callback, so a new function each render never reads the rows again.
+  const onRowsRef = useRef(onRows)
+  useEffect(() => {
+    onRowsRef.current = onRows
+  })
 
   const load = useCallback(async () => {
     const generation = ++generationRef.current
     if (!companyId || !canWrite || openRowCount === 0) {
       setSummary(null)
+      onRowsRef.current?.(null)
       return
     }
     try {
@@ -115,6 +134,7 @@ export function usePreviousSystemRowsNotice({
         data?: {
           cutoff: string | null; count: number; first_date: string | null; last_date: string | null
           accounts?: Array<{ cash_account_id: string | null; count: number }>
+          transaction_ids?: string[]
         }
       }
       if (generation !== generationRef.current) return
@@ -124,6 +144,7 @@ export function usePreviousSystemRowsNotice({
           ? { companyId, cashAccountId, cutoff: data.cutoff, count: data.count, first_date: data.first_date, last_date: data.last_date, accounts: data.accounts ?? [] }
           : null
       setSummary(next)
+      onRowsRef.current?.(next && data?.cutoff ? { cutoff: data.cutoff, transactionIds: data.transaction_ids ?? [] } : null)
       if (!next) {
         // Nothing left to confirm: a dialog a refused mark left open closes
         // with the line, so it never comes back by itself with that refusal.
@@ -196,6 +217,17 @@ export function usePreviousSystemRowsNotice({
     }
   }, [summary, locale, t, load, onMarked, onMatched, onShowIgnored, toast])
 
+  // The page's own row opens the confirm the line's action opens.
+  useEffect(() => {
+    if (!openConfirmRef) return
+    openConfirmRef.current = summary
+      ? () => {
+          setFailure(null)
+          setConfirming(true)
+        }
+      : null
+  }, [openConfirmRef, summary])
+
   if (!summary || summary.companyId !== companyId || summary.cashAccountId !== cashAccountId) return null
 
   // Without a chosen account the line says which account(s) the rows are on.
@@ -218,6 +250,7 @@ export function usePreviousSystemRowsNotice({
 
   return (
     <>
+      {!lineHidden && (
       <AttnLine
         action={{
           label: t('action', { count: summary.count }),
@@ -231,6 +264,7 @@ export function usePreviousSystemRowsNotice({
           ? t('line_on_accounts', { count: summary.count, date: dateLabel, accounts: where })
           : t('line', { count: summary.count, date: dateLabel })}
       </AttnLine>
+      )}
       <Dialog
         open={confirming}
         onOpenChange={(open) => {

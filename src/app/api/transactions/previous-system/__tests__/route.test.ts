@@ -135,7 +135,7 @@ describe('GET /api/transactions/previous-system', () => {
 
     const { status, body } = await parseJsonResponse<{ data: unknown }>(await get())
     expect(status).toBe(200)
-    expect(body.data).toEqual({ cutoff: null, count: 0, first_date: null, last_date: null, accounts: [] })
+    expect(body.data).toEqual({ cutoff: null, count: 0, transaction_ids: [], first_date: null, last_date: null, accounts: [] })
     expect(db.tables()).not.toContain('open_bank_rows')
   })
 
@@ -149,7 +149,7 @@ describe('GET /api/transactions/previous-system', () => {
 
     const { status, body } = await parseJsonResponse<{ data: unknown }>(await get())
     expect(status).toBe(200)
-    expect(body.data).toEqual({ cutoff: CUTOFF, count: 2, first_date: '2026-05-04', last_date: CUTOFF, accounts: [{ cash_account_id: null, count: 2 }] })
+    expect(body.data).toEqual({ cutoff: CUTOFF, count: 2, transaction_ids: ['a1', 'a2'], first_date: '2026-05-04', last_date: CUTOFF, accounts: [{ cash_account_id: null, count: 2 }] })
   })
 
   it('counts only the chosen bank account, and every account for an id that is not a uuid', async () => {
@@ -163,7 +163,7 @@ describe('GET /api/transactions/previous-system', () => {
 
     const scoped = await parseJsonResponse<{ data: unknown }>(await get(`?cash_account_id=${first}`))
     expect(scoped.status).toBe(200)
-    expect(scoped.body.data).toEqual({ cutoff: CUTOFF, count: 1, first_date: '2026-05-04', last_date: '2026-05-04', accounts: [{ cash_account_id: first, count: 1 }] })
+    expect(scoped.body.data).toEqual({ cutoff: CUTOFF, count: 1, transaction_ids: ['f1'], first_date: '2026-05-04', last_date: '2026-05-04', accounts: [{ cash_account_id: first, count: 1 }] })
 
     const fallback = await parseJsonResponse<{ data: { count: number } }>(await get('?cash_account_id=not-a-uuid'))
     expect(fallback.status).toBe(200)

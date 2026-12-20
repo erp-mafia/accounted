@@ -65,13 +65,13 @@ export function parseItemId(raw: string | readonly string[] | null | undefined):
   return value && /^[A-Za-z0-9-]{1,64}$/.test(value) ? value : null
 }
 
-/** The address parameter that names a fold to show unfolded (next-step-list.ts RowFold): a feed's or a portal's rows. */
+/** The address parameter that names a fold to show unfolded (next-step-list.ts RowFold): a feed's, a portal's or the previous system's rows. */
 export const DECISION_INBOX_FOLD_PARAM = 'samlat'
 
 /** A fold's key from an address, or null for anything that is not one. */
 export function parseFoldKey(raw: string | readonly string[] | null | undefined): string | null {
   const value = (typeof raw === 'string' ? raw : raw?.[0])?.trim()
-  return value && /^(feed|portal):[A-Za-z0-9-]{1,64}$/.test(value) ? value : null
+  return value && /^(feed|portal|prev):[A-Za-z0-9-]{1,64}$/.test(value) ? value : null
 }
 
 /** A portal's part of a fold's key: its name in lower-case letters, digits and hyphens. */
