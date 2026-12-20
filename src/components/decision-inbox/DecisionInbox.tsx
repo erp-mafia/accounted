@@ -34,8 +34,10 @@ import { todayIsoStockholm } from '@/lib/dates/iso'
 import type { ReadyMatch } from '@/lib/transactions/ready-matches'
 import {
   decisionCount,
+  foldKeyOf,
   fromSource,
   inboxKeyAction,
+  openableKeys,
   placeCounts,
   placeRows,
   removableItemId,
@@ -47,6 +49,7 @@ import {
   type DecisionStage,
 } from '@/lib/worklist/decision-inbox'
 import {
+  DECISION_INBOX_FOLD_PARAM,
   DECISION_INBOX_NEXT_PARAM,
   DECISION_INBOX_ITEM_PARAM,
   DECISION_INBOX_PATH,
@@ -54,6 +57,7 @@ import {
   DECISION_INBOX_ROW_PARAM,
   DECISION_INBOX_SOURCE_PARAM,
   decisionInboxHref,
+  parseFoldKey,
   parseItemId,
   parsePlace,
   parseRowKey,
@@ -170,6 +174,18 @@ function DecisionInboxInner({ documentsOnDesk, questionsEnabled, startable, owne
   const [wantedSource, setWantedSource] = useState<IntakeSourceId | null>(() => parseSource(searchParams.get(DECISION_INBOX_SOURCE_PARAM)))
   // A filing approved here that is filed only once it is signed: the dialog outlives its row.
   const [signingPrompt, setSigningPrompt] = useState<SigningPrompt | null>(null)
+  // The folds shown unfolded (a feed's rows, a portal's purchases); the address may name one (an Inkommande portal link).
+  const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(() => {
+    const asked = parseFoldKey(searchParams.get(DECISION_INBOX_FOLD_PARAM))
+    return new Set(asked ? [asked] : [])
+  })
+  const toggleFold = useCallback((key: string) => {
+    setUnfolded((previous) => {
+      const next = new Set(previous)
+      if (!next.delete(key)) next.add(key)
+      return next
+    })
+  }, [])
 
   // An opened document's answers: Inkommande's own (one click held for Ångra, the voucher guard, Jag betalar i banken).
   const listRef = useRef(read.list)
@@ -225,7 +241,12 @@ function DecisionInboxInner({ documentsOnDesk, questionsEnabled, startable, owne
   const openListed = openRow === null || rowsByKey(shownList).has(openRow.key)
   // An open row shows its own place: the keys step through its group, and back lands on its tab.
   const shown = shownPlace(shownList, openRow?.place ?? wantedPlace)
-  const keys = useMemo(() => placeRows(shownList, shown).map((row) => row.key), [shownList, shown])
+  const keys = useMemo(() => openableKeys(placeRows(shownList, shown), unfolded), [shownList, shown, unfolded])
+  // A row opened out of a fold keeps its fold unfolded, so the keys step through its neighbours and back lands beside it.
+  const openFold = openKey ? foldKeyOf(list, openKey) : null
+  useEffect(() => {
+    if (openFold && !unfolded.has(openFold)) setUnfolded((previous) => new Set([...previous, openFold]))
+  }, [openFold, unfolded])
   useEffect(() => {
     if (openRow && openRow.place !== wantedPlace) setWantedPlace(openRow.place)
     // A row opened from an address that the chosen way in does not list: every row is listed again.
@@ -264,6 +285,7 @@ function DecisionInboxInner({ documentsOnDesk, questionsEnabled, startable, owne
     else url.searchParams.delete(DECISION_INBOX_SOURCE_PARAM)
     url.searchParams.delete(DECISION_INBOX_NEXT_PARAM)
     url.searchParams.delete(DECISION_INBOX_ITEM_PARAM)
+    url.searchParams.delete(DECISION_INBOX_FOLD_PARAM)
     if (url.href !== window.location.href) window.history.replaceState(null, '', url)
   }, [openKey, wantedPlace, wantedSource])
 
@@ -481,6 +503,8 @@ function DecisionInboxInner({ documentsOnDesk, questionsEnabled, startable, owne
           mailProvider={mailProvider}
           selection={canWrite ? selection : undefined}
           selectable={removableSet}
+          unfolded={unfolded}
+          onToggleFold={toggleFold}
         />
         <RemoveSeveralBar selection={selection} selectableCount={removableIds.length} putBackIds={putBackIds} onRemoved={() => handled('document')} />
         {/* The way back for what was removed by mistake, for whoever may remove. */}

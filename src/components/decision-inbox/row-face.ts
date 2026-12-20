@@ -41,6 +41,10 @@ export type RowAsk =
   | { kind: 'task' }
   | { kind: 'reading' }
   | { kind: 'expected' }
+  /** A feed's rows, booked together: how many, since the oldest of them. */
+  | { kind: 'fold_feed'; count: number; since: string | null }
+  /** Purchases whose invoices wait in one portal: how many. */
+  | { kind: 'fold_portal'; count: number }
 
 export interface RowFace {
   /** The row's name; null when it has none (the list names it as Att bokföra does). */
@@ -135,6 +139,13 @@ export function rowFace(row: NextStepRow, sources: RowFaceSources): RowFace {
       ...plain,
       ask: booked ? { kind: 'link_paid', voucher: booked.voucher } : row.date ? { kind: 'pay', dueDate: row.date, overdue: row.overdue } : null,
     }
+  }
+
+  if (subject.kind === 'fold') {
+    const { fold } = subject
+    if (fold.kind === 'portal') return { ...plain, ask: { kind: 'fold_portal', count: fold.members.length } }
+    const since = fold.members.reduce<string | null>((oldest, m) => (m.date && (!oldest || m.date < oldest) ? m.date : oldest), null)
+    return { ...plain, ask: { kind: 'fold_feed', count: fold.members.length, since } }
   }
 
   if (subject.kind === 'reading') {

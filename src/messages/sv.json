@@ -7244,6 +7244,11 @@
     "ask_pay_by": "Betala senast {date}",
     "ask_pay_overdue": "Betala, förföll {date}",
     "ask_approve": "Godkänn förslaget",
+    "fold_feed": "{count, plural, one {# händelse} other {# händelser}} att bokföra samlat",
+    "fold_feed_since": "{count, plural, one {# händelse} other {# händelser}} sedan {date}, bokförs samlat",
+    "fold_feed_action": "Bokför samlat",
+    "fold_portal": "{count} köp med fakturan i portalen",
+    "fold_portal_action": "Öppna portalen",
     "ask_expected": "Underlaget är på väg"
   },
   "att_gora_list": {

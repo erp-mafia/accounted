@@ -3,11 +3,13 @@ import type { ToBookRow } from '@/lib/bookkeeping/to-book'
 import type { FocusKeyInput } from '@/lib/inkorg/focus'
 import {
   decisionCount,
+  foldKeyOf,
   fromSource,
   groupCount,
   inboxKeyAction,
   listPlaces,
   nextPlace,
+  openableKeys,
   ownWorkHref,
   placeCounts,
   placeRows,
@@ -328,5 +330,37 @@ describe('the ways in, and taking documents out several at once', () => {
     expect(removableItemId(bankWithDoc)).toBeNull()
     expect(removableItemId(row('q:1', 'svara', { kind: 'question', questionId: '1' }))).toBeNull()
     expect(removableItemId(row('reading:i-3', 'pa_vag', { kind: 'reading', inboxItemId: 'i-3' }))).toBeNull()
+  })
+})
+
+describe('folds in the list', () => {
+  const member = (id: string): NextStepRow => ({
+    key: `tx:${id}`,
+    place: 'bokfor',
+    subject: { kind: 'to_book', row: { key: `tx:${id}`, kind: 'bank', transactionId: id, skattekontoId: null, inboxItemId: null, date: '2026-12-10', name: id, amount: -1, currency: 'SEK', cashAccountId: 'ca-stripe', underlag: 'missing', foundKind: null, suggestion: null } },
+    date: '2026-12-10',
+    name: id,
+    figure: { kind: 'bank', amount: -1, currency: 'SEK' },
+    overdue: false,
+    exact: false,
+    takenIn: [],
+  })
+  const fold: NextStepRow = {
+    ...member('x'),
+    key: 'feed:ca-stripe',
+    subject: { kind: 'fold', fold: { kind: 'feed', cashAccountId: 'ca-stripe', source: 'stripe', members: [member('a'), member('b')] } },
+  }
+  const list: NextStepList = { groups: [{ group: 'bokfor', rows: [member('rent'), fold] }], onTheWay: [] }
+
+  it('opens never a fold, and its rows in its place while it is unfolded', () => {
+    expect(stageOf(fold)).toBeNull()
+    expect(openableKeys(list.groups[0].rows, new Set())).toEqual(['tx:rent'])
+    expect(openableKeys(list.groups[0].rows, new Set(['feed:ca-stripe']))).toEqual(['tx:rent', 'tx:a', 'tx:b'])
+  })
+
+  it("finds a fold's rows by key, and the fold a row was gathered into", () => {
+    expect(rowsByKey(list).get('tx:b')?.name).toBe('b')
+    expect(foldKeyOf(list, 'tx:a')).toBe('feed:ca-stripe')
+    expect(foldKeyOf(list, 'tx:rent')).toBeNull()
   })
 })

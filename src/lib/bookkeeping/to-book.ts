@@ -44,6 +44,8 @@ export interface ToBookBankRow {
   potential_journal_entry_id?: string | null
   /** The matcher's confidence in its verifikat proposal (0..1); numeric, so it may arrive as text. */
   potential_match_confidence?: number | string | null
+  /** The feed the row came in through (transactions.import_source): 'stripe' for a Stripe balance event. */
+  import_source?: string | null
 }
 
 /** Where the next page of open bank rows starts, as the route answers it. */
