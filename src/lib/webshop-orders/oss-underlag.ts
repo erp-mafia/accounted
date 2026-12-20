@@ -872,11 +872,13 @@ export function classifyOssBookings(input: OssClassifyInput): OssClassification 
     if (!destinationOf(order)) continue
     const linked = linkedEntryId(order)
     const vatBuckets = bookingBreakdown(order).filter((bucket) => bucket.tax !== 0)
+    // The order's own total too: the split can be missing, or have lost its VAT.
+    const carriesVat = vatBuckets.length > 0 || amount(order.total_tax) !== 0
     // A verifikat reversed in a later quarter still books the order here.
     const released = !!linked && !!input.releasedEntryIds?.has(linked) && !booked.has(order.id)
     if (!linked || released) {
       const handledElsewhere = !!order.manually_booked_at || !!order.invoice_id || !!order.legacy_transaction_id
-      if (order.is_paid && !handledElsewhere && vatBuckets.length > 0) {
+      if (order.is_paid && !handledElsewhere && carriesVat) {
         ;(order.hidden_at ? hidden : unbooked).push(order.order_number)
       }
     } else if (!byId.has(linked) && vatBuckets.some((bucket) => !isSwedishRate(bucket.rate))) {
