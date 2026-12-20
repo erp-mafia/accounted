@@ -54,6 +54,12 @@ describe('headlineOf: one of five templates, counts only', () => {
     expect(headlineOf(0, 0, false)).toEqual({ kind: 'not_started', urgent: 0, rest: 0, total: 0 })
   })
 
+  it('an empty list with proposals waiting is never all clear', () => {
+    expect(headlineOf(0, 0, true, 12).kind).toBe('proposals')
+    expect(headlineOf(0, 0, false, 1).kind).toBe('not_started')
+    expect(headlineOf(0, 3, true, 12)).toEqual({ kind: 'waiting', urgent: 0, rest: 3, total: 3 })
+  })
+
   it('rows that wait decide the headline whether or not the company has got going', () => {
     expect(headlineOf(0, 3, false)).toEqual({ kind: 'waiting', urgent: 0, rest: 3, total: 3 })
     expect(headlineOf(2, 3, false)).toEqual({ kind: 'urgent', urgent: 2, rest: 1, total: 3 })

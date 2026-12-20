@@ -22,7 +22,7 @@ import {
   hasSkatteverketOmbudReadAccess,
   isSkatteverketOmbudEnabled,
 } from '@/lib/skatteverket/ombud-access'
-import AttGoraSection from '@/components/dashboard/AttGoraSection'
+import AttGoraSection, { type HemNextStepFacts } from '@/components/dashboard/AttGoraSection'
 import { HemAgentQuestions } from '@/components/dashboard/HemAgentQuestions'
 import ResumePane from '@/components/dashboard/ResumePane'
 import { HemNotices } from '@/components/dashboard/HemNotices'
@@ -43,6 +43,13 @@ import {
 } from '@/lib/worklist'
 import { listResumeItems } from '@/lib/worklist/resume'
 import { listMissingUnderlagSample } from '@/lib/worklist/missing-underlag'
+import { countPreparedBankRows, readAgentPreparation } from '@/lib/worklist/agent-preparation'
+import { DECISION_INBOX_PATH, DECISION_INBOX_PLACE_PARAM } from '@/lib/worklist/decision-inbox-address'
+import { isBookingScreenEnabled } from '@/lib/env/booking-screen-switch'
+import { isDecisionInboxEnabled } from '@/lib/env/att-gora-list-switch'
+import { isHemNextStepEnabled } from '@/lib/env/hem-next-step-switch'
+import { loadAiClientsBoundTo } from '@/lib/onboarding/ai-clients.server'
+import { pickConnectedAiClient } from '@/lib/onboarding/ai-clients'
 import { listOpenSuggestions } from '@/lib/suggestions/list'
 import { countOpenQuestions } from '@/lib/questions/app-answer'
 import { loadGrantReview } from '@/lib/grants/review'
@@ -315,6 +322,26 @@ export async function HemChecklistSection({
   )
 }
 
+/**
+ * What Hem's next step is picked from, where it is switched on
+ * (lib/env/hem-next-step-switch.ts); nothing is read for any other company.
+ * Only a client whose connection starts in this company is named: the run's
+ * prompt names none (lib/onboarding/ai-clients.ts aiClientsBoundTo).
+ */
+async function readNextStepFacts(companyId: string, userId: string, now: Date): Promise<HemNextStepFacts | null> {
+  if (!isHemNextStepEnabled(companyId)) return null
+  const { supabase } = await getDashboardAuthContext()
+  const [clients, preparation, { data: preferences }] = await Promise.all([
+    loadAiClientsBoundTo(createServiceClient(), userId, companyId),
+    readAgentPreparation(supabase, companyId, now),
+    supabase.from('user_preferences').select('ui_state').eq('user_id', userId).maybeSingle(),
+  ])
+  const weeklyAnsweredAt = (preferences?.ui_state as UserUiState | null | undefined)?.weekly_run_answered?.[companyId] ?? null
+  // Where the decision inbox is the company's one inbox, proposals are approved in its Godkänn group.
+  const approveHref = isDecisionInboxEnabled(companyId) ? `${DECISION_INBOX_PATH}?${DECISION_INBOX_PLACE_PARAM}=godkann` : '/pending'
+  return { client: pickConnectedAiClient(clients), preparation, approveHref, weeklyAnsweredAt, now: now.toISOString() }
+}
+
 export async function HemPanesSection({
   companyId,
   userId,
@@ -413,6 +440,8 @@ export async function HemPanesSection({
     firstTaskClient,
     hasSkatteverketConnected,
     asksAboutQuestions,
+    nextStep,
+    preparedBankRows,
   ] =
     await Promise.all([
       // Pending-work counts come from lib/worklist: the same source as the
@@ -470,6 +499,11 @@ export async function HemPanesSection({
       readHemFirstTaskClient(userId),
       readSkatteverketConnected(companyId, userId),
       view === 'hem' ? asksAboutAgentQuestions(companyId, userId) : false,
+      view === 'hem' ? readNextStepFacts(companyId, userId, now) : null,
+      // Counted as the row itself counts: every open row on Att bokföra, else the untriaged ones.
+      isHemNextStepEnabled(companyId)
+        ? countPreparedBankRows(supabase, companyId, { untriagedOnly: !isBookingScreenEnabled(companyId) })
+        : 0,
     ])
 
   // "Empty ledger" only matters while the setup checklist is still open; once
@@ -557,6 +591,8 @@ export async function HemPanesSection({
   return (
     <AttGoraSection
       view={view}
+      nextStep={nextStep}
+      preparedBankRows={preparedBankRows}
       initialStep={initialStep}
       todayIso={todayIsoStockholm(now)}
       afterHeadline={afterHeadline}
