@@ -5832,7 +5832,7 @@ export interface Employee {
   /**
    * Idrottsersättning from an ideell förening: no skatteavdrag and no
    * arbetsgivaravgifter (lib/salary/sports-compensation.ts, migration
-   * 20261220171137). Absent before the migration.
+   * 20261220180537). Absent before the migration.
    */
   sports_compensation?: boolean
   employment_type: EmploymentType

@@ -24339,7 +24339,7 @@ export const tools: McpTool[] = [
         .eq('id', employeeId)
         .eq('company_id', companyId)
         .maybeSingle()
-      // Before sports_compensation's migration (20261220171137, 42703): the
+      // Before sports_compensation's migration (20261220180537, 42703): the
       // employee without it, read as not ticked.
       if ((read.error as { code?: string } | null)?.code === '42703') {
         read = await supabase

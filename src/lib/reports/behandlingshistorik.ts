@@ -638,7 +638,7 @@ const BOOKING_TEMPLATE_FIELDS: Record<string, string> = {
 
 /**
  * An employee's pay basis: the columns audit_employee_pay_basis (migration
- * 20261220171137) writes to audit_log, in its order. A unit test holds this
+ * 20261220180537) writes to audit_log, in its order. A unit test holds this
  * list and the trigger's together.
  */
 export const EMPLOYEE_PAY_FIELDS: Record<string, string> = {
