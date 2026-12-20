@@ -11,6 +11,9 @@ export const test = base.extend<{ browserHealth: void }>({
     page.on('pageerror', error => failures.push(error.message))
     page.on('response', response => {
       const pathname = new URL(response.url()).pathname
+      // Only a response deliberately injected by a test carries this header.
+      if (response.status() === 503 && pathname.endsWith('/references')
+        && response.headers()['x-accounted-e2e-fault'] === 'reference-read') return
       if ((pathname.startsWith('/api/') || pathname.startsWith('/rest/v1/')) && response.status() >= 500) {
         responseChecks.push((async () => {
           if (response.status() === 503 && disabledIntegrationReads.has(pathname)) {

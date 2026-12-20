@@ -175,7 +175,7 @@ test.describe('server-seeded voucher details', () => {
       retries++
       await firstReadRequested
       if (retries === 1) {
-        await route.fulfill({ status: 503, json: { error: 'REFERENCE_READ_FAILED' } })
+        await route.fulfill({ status: 503, headers: { 'X-Accounted-E2E-Fault': 'reference-read' }, json: { error: 'REFERENCE_READ_FAILED' } })
         return
       }
       await route.fulfill({ json: { data: { references: [{ type: 'supplier_invoice', id: invoice.id, number: 'E2E-RECOVERED', document_id: documentId }] } } })
