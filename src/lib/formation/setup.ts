@@ -138,8 +138,10 @@ async function shareCapitalVoucher(ctx: OperationContext, service: SupabaseClien
     const named = (await getFormation(service, formation.user_id, formation.id))?.setup_state?.voucher
     const draftId = typeof named === 'string' ? named : null
     const entry = draftId ? (await entryStates(ctx.supabase, ctx.companyId, [draftId])).get(draftId) : undefined
-    // Reversed by hand after it was posted: booked all the same, never again here.
-    if (draftId && (entry?.status === 'posted' || entry?.status === 'reversed')) return draftId
+    // Reversed or deleted by hand: booked all the same as far as setup goes, never again here. A deleted one may
+    // have been posted (delete_last_voucher), and nothing tells the two apart, so setup does not book it again;
+    // the share capital is then booked by hand, as before this change.
+    if (draftId && (!entry || entry.status === 'posted' || entry.status === 'reversed')) return draftId
     if (draftId && entry?.status === 'draft') return (await postNamedDraft(ctx, draftId, { table: 'company_formations', rowId: formation.id })).id
     // Named none, or one never posted that is cancelled for good.
     if (draftId && entry?.status !== 'cancelled') throw codedRefusal('FORMATION_SETUP_FAILED', `The share capital voucher ${draftId} is ${entry?.status ?? 'missing'}.`)

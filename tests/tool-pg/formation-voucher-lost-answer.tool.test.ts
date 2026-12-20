@@ -22,7 +22,7 @@ import { whenInitialized } from '@/lib/initialized'
 import { seedCompany } from '@/tests/pg/fixtures'
 import { getPool } from '@/tests/pg/setup'
 import { createToolPgClient } from './client'
-import { clientDyingAfter, clientHeldAt, clientLosing } from './lost-answer'
+import { clientDyingAfter, clientHeldAt, clientLosing, withTriggersOff } from './lost-answer'
 
 beforeAll(async () => {
   await whenInitialized()
@@ -141,6 +141,16 @@ describe('the share capital voucher of a formation', () => {
     expect(await vouchers(formation)).toEqual({ posted: 1, cancelled: 1 })
     const { rows } = await getPool().query<{ status: string }>(`SELECT status FROM public.journal_entries WHERE id = $1`, [(await formationRow(formation)).setup_state.voucher])
     expect(rows[0]!.status).toBe('posted')
+  })
+
+  it('is not booked again by setup when the voucher it names was deleted by hand', async () => {
+    const formation = await registeredFormation()
+    await setUp(formation, clientDyingAfter(namingTheDraft())).catch(() => undefined)
+    // As delete_last_voucher deletes one, a draft or the last posted voucher: nothing tells the two apart afterwards.
+    await withTriggersOff(`DELETE FROM public.journal_entries WHERE company_id = $1 AND description = $2`, [formation.companyId, TEXT])
+    await setUp(formation)
+    expect(await vouchers(formation)).toEqual({})
+    expect((await formationRow(formation)).status).toBe('set_up')
   })
 
   it('is never booked beside a posted one that the setup state does not name', async () => {
