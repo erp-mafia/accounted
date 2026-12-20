@@ -199,7 +199,18 @@ describe('POST /api/invoices/[id]/send', () => {
   const legacyIssue = {
     status: 'sent',
     payment_cash_account_id: null,
-    payment_details: expect.objectContaining({ bankgiro: '123-4567' }),
+    payment_details: {
+      bank_name: null,
+      clearing_number: null,
+      account_number: null,
+      bankgiro: '123-4567',
+      plusgiro: null,
+      swish: null,
+      iban: null,
+      bic: null,
+      bank_code: null,
+      foreign_account_number: null,
+    },
   }
   const restoreDraft = { status: 'draft', payment_cash_account_id: null, payment_details: null }
 
