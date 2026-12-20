@@ -57,6 +57,8 @@ function sql(input, role = 'postgres') {
   return command(['exec', '-i', `${prefix}-db`, 'psql', '-U', role, '-d', 'postgres', '-v', 'ON_ERROR_STOP=1', '-q'], input)
 }
 
+export class ServiceStartupTimeout extends Error {}
+
 /** Poll an isolated service until healthy, enforcing a bounded startup deadline. */
 async function ready(url, headers = {}) {
   const deadline = Date.now() + 120_000
@@ -67,7 +69,7 @@ async function ready(url, headers = {}) {
     } catch { /* A fresh service may not yet accept connections. */ }
     await new Promise(resolve => setTimeout(resolve, 500))
   }
-  throw new Error(`Isolated service did not become ready at ${new URL(url).pathname}`)
+  throw new ServiceStartupTimeout(`Isolated service did not become ready at ${new URL(url).pathname}`)
 }
 
 /** Sign a local Supabase role token using the generated fixture secret. */
