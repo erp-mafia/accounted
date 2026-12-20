@@ -916,6 +916,29 @@ describe('syncInvoiceStatusFromPaymentEntry for a verifikat no payment row names
     expect(tablesUpdated('supplier_invoices')).toEqual([])
   })
 
+  it.each(['credited', 'reversed'])('a supplier invoice %s after it was paid stays so: only the paid amount goes back', async (status) => {
+    const { supabase, updatePayload, wasDeleted } = createRecordingSupabase([
+      { data: [{ id: 'sip-1', amount: 1250, transaction_id: null }] },
+      { data: [] },
+      { data: { paid_amount: 1250, total: 1250, due_date: '2099-12-31', status } },
+      { data: null },
+    ])
+    await syncInvoiceStatusFromPaymentEntry(supabase, 'co-1', supplier)
+    expect(updatePayload('supplier_invoices')).toEqual({ paid_amount: 0, paid_at: null, payment_journal_entry_id: null })
+    expect(wasDeleted('supplier_invoice_payments')).toBe(true)
+  })
+
+  it('drops nothing when the credit was undone while the payment was reversed', async () => {
+    const { supabase, wasDeleted } = createRecordingSupabase([
+      { data: [{ id: 'sip-1', amount: 1250, transaction_id: null }] },
+      { data: [] },
+      { data: { paid_amount: 1250, total: 1250, due_date: '2099-12-31', status: 'credited' } },
+      { data: [] },
+    ])
+    await syncInvoiceStatusFromPaymentEntry(supabase, 'co-1', supplier)
+    expect(wasDeleted('supplier_invoice_payments')).toBe(false)
+  })
+
   it('reverts only what no payment row accounts for', async () => {
     const { supabase, updatePayload } = createRecordingSupabase([
       { data: [] },

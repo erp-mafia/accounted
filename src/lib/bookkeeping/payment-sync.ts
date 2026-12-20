@@ -299,21 +299,30 @@ export async function syncInvoiceStatusFromPaymentEntry(
             todayIsoStockholm(),
           )
 
-      const { error: supplierUpdateError } = await supabase
+      // Credited since, or its registration undone: nothing is left to pay
+      // whatever was paid on it. Only the paid amount goes back; undoing the
+      // credit (restoredAfterUncredit) reads the payment rows for the rest.
+      // delete_last_voucher does the same.
+      const closed = ['credited', 'reversed'].includes(supplierInvoice.status)
+      const restore = supabase
         .from('supplier_invoices')
         .update({
-          status: newStatus,
+          ...(closed ? {} : { status: newStatus, remaining_amount: newRemaining }),
           paid_amount: newPaidAmount,
-          remaining_amount: newRemaining,
           paid_at: null,
           payment_journal_entry_id: null,
         })
         .eq('id', entry.source_id)
         .eq('company_id', companyId)
+      const { data: restored, error: supplierUpdateError } = await (closed
+        ? restore.eq('status', supplierInvoice.status).select('id')
+        : restore)
+      // Its credit was undone in between: what was read no longer holds.
+      const movedOn = closed && !supplierUpdateError && restored?.length === 0
       // The row delete and bank release below are the rest of this restore:
       // without the restore they leave the invoice paid with nothing behind it.
-      if (supplierUpdateError) {
-        log.error('Failed to restore supplier invoice for payment reversal: aborting status sync', supplierUpdateError, {
+      if (supplierUpdateError || movedOn) {
+        log.error('Failed to restore supplier invoice for payment reversal: aborting status sync', supplierUpdateError ?? undefined, {
           companyId,
           journalEntryId: entryId,
           supplierInvoiceId: entry.source_id,
