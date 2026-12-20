@@ -379,7 +379,7 @@ export function PaymentFilePanel({
 
           {showInstructions && (
             <div className="text-xs">
-              <div className="divide-y divide-border">
+              <div className="divide-y-hairline">
                 {shownBanks.map((bank) => (
                   <p key={bank} className="py-2">
                     <span className="text-foreground">

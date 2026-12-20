@@ -244,7 +244,7 @@ export default function RuleDetail({ id }: { id: string }) {
             <span className="text-muted-foreground">{t('read_lead')}</span> {read}
           </p>
 
-          <h2 className="mb-2 mt-6 text-xs font-semibold text-muted-foreground">
+          <h2 className="mb-2 mt-6 text-xs font-medium text-muted-foreground">
             {t('matches_title')}
           </h2>
           <table className="w-full border-collapse text-[13px]">
@@ -374,7 +374,7 @@ function TrackRecordValue({ record }: { record: RuleTrackRecord }) {
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <div className="mb-5">
-      <h2 className="mb-2 text-xs font-semibold text-muted-foreground">{title}</h2>
+      <h2 className="mb-2 text-xs font-medium text-muted-foreground">{title}</h2>
       <dl className="grid grid-cols-[110px_1fr] gap-x-3 gap-y-1.5">{children}</dl>
     </div>
   )

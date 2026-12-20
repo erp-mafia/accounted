@@ -1734,7 +1734,7 @@ export default function VatDeclarationView({ pageTitle }: { pageTitle?: string }
                       />
                     </TableBody>
                     <tfoot>
-                      <tr className="border-t font-medium">
+                      <tr className="border-t-total font-medium">
                         <td className="py-2">Summa utgående moms</td>
                         <td className="py-2 text-right tabular-nums">
                           {formatAmount(
@@ -1866,7 +1866,7 @@ export default function VatDeclarationView({ pageTitle }: { pageTitle?: string }
                       )}
                     </TableBody>
                     <tfoot>
-                      <tr className="border-t font-medium">
+                      <tr className="border-t-total font-medium">
                         <td className="py-2">Summa ingående moms</td>
                         <td className="py-2 text-right tabular-nums">{formatAmount(data.rutor.ruta48)} kr</td>
                       </tr>
@@ -2131,7 +2131,7 @@ function VatRutaRow({
 
   return (
     <>
-      <tr className="border-b">
+      <tr className="border-b-hairline">
         <td className="py-2">
           {canDrill && (
             <span className="inline-block align-middle mr-1">

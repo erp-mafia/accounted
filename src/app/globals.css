@@ -667,6 +667,15 @@
   border-right-width: 0.5px;
   border-right-color: hsl(var(--line));
 }
+/* The same hairline between a list's children, for a list whose rows do not
+   draw their own (the hairline version of divide-y divide-border). */
+@utility divide-y-hairline {
+  :where(& > :not(:last-child)) {
+    border-bottom-style: solid;
+    border-bottom-width: 0.5px;
+    border-bottom-color: hsl(var(--line));
+  }
+}
 @utility border-t-total {
   border-top-style: solid;
   border-top-width: 0.5px;

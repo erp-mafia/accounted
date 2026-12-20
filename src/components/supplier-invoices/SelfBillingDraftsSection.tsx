@@ -107,7 +107,7 @@ export function SelfBillingDraftsSection({ onIssued }: { onIssued: () => void })
         </h2>
         <p className="text-[13px] text-muted-foreground">{t('self_billing_drafts_help')}</p>
       </div>
-      <ul className="divide-y divide-border rounded-lg border border-border">
+      <ul className="divide-y-hairline rounded-lg border border-border">
         {drafts.map((draft) => {
           const busy = busyId === draft.id || draft.issuing
           return (

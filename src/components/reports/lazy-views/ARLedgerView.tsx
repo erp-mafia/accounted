@@ -132,7 +132,7 @@ function ARCustomerInvoiceRows({
           ? `/bookkeeping/${entry.journal_entry_id}`
           : `/invoices/${inv.invoice_id}`
         return (
-          <tr key={inv.invoice_id} className="bg-muted/30 border-b last:border-0">
+          <tr key={inv.invoice_id} className="bg-muted/30 border-b-hairline last:border-0">
             <td></td>
             <td className="py-1 text-xs date-figures" colSpan={2}>
               <Link href={targetHref} className="font-mono hover:underline underline-offset-4">
@@ -264,7 +264,7 @@ export default function ARLedgerView({ periodId }: { periodId: string }) {
           <CardContent>
             <div className="overflow-x-auto -mx-2 px-2"><table className="w-full text-sm tabular-nums min-w-[500px]">
               <thead className="[&_th]:font-medium [&_th]:text-xs [&_th]:tracking-wider [&_th]:text-muted-foreground">
-                <tr className="border-b text-left">
+                <tr className="border-b-hairline text-left">
                   <th className="py-2 w-8"></th>
                   <th className="py-2">Kund</th>
                   <th className="py-2 text-right">Ej förfallet</th>
@@ -272,7 +272,7 @@ export default function ARLedgerView({ periodId }: { periodId: string }) {
                   <th className="py-2 text-right">31-60 dagar</th>
                   <th className="py-2 text-right">61-90 dagar</th>
                   <th className="py-2 text-right">90+ dagar</th>
-                  <th className="py-2 text-right font-semibold">Totalt</th>
+                  <th className="py-2 text-right font-medium">Totalt</th>
                 </tr>
               </thead>
               <tbody>
@@ -281,7 +281,7 @@ export default function ARLedgerView({ periodId }: { periodId: string }) {
                   return (
                     <React.Fragment key={entry.customer_id}>
                       <tr
-                        className="border-b cursor-pointer hover:bg-secondary/35"
+                        className="border-b-hairline cursor-pointer hover:bg-secondary/35"
                         onClick={() => toggleCustomer(entry.customer_id)}
                       >
                         <td className="py-2">
@@ -297,7 +297,7 @@ export default function ARLedgerView({ periodId }: { periodId: string }) {
                         <td className="py-2 text-right">{agingCell(entry.days_31_60)}</td>
                         <td className="py-2 text-right">{agingCell(entry.days_61_90)}</td>
                         <td className="py-2 text-right text-destructive">{agingCell(entry.days_90_plus)}</td>
-                        <td className="py-2 text-right font-semibold">{formatAmount(entry.total_outstanding)}</td>
+                        <td className="py-2 text-right font-medium">{formatAmount(entry.total_outstanding)}</td>
                       </tr>
                       {isExpanded && (
                         <ARCustomerInvoiceRows
@@ -310,7 +310,7 @@ export default function ARLedgerView({ periodId }: { periodId: string }) {
                 })}
               </tbody>
               <tfoot>
-                <tr className="font-semibold border-t-2">
+                <tr className="font-medium border-t-total text-strong">
                   <td className="py-2"></td>
                   <td className="py-2">Summa</td>
                   <td className="py-2 text-right">{formatAmount(ledger.entries.reduce((s, e) => s + e.current, 0))}</td>
@@ -342,7 +342,7 @@ export default function ARLedgerView({ periodId }: { periodId: string }) {
                 <span>Kundfordringar (<AccountNumber number={RECEIVABLES_ACCOUNT} /> + <AccountNumber number={ROT_RUT_RECEIVABLE_ACCOUNT} />) saldo</span>
                 <span className="tabular-nums">{formatAmount(reconciliation.account_1510_balance)} kr</span>
               </div>
-              <div className="flex justify-between pt-2 border-t font-semibold">
+              <div className="flex justify-between pt-2 border-t-total font-medium text-strong">
                 <span>Differens</span>
                 <span className={`tabular-nums ${reconciliation.is_reconciled ? 'text-success' : 'text-destructive'}`}>
                   {formatAmount(reconciliation.difference)} kr

@@ -269,7 +269,7 @@ export default function AccountCombobox({ value, accounts, onChange, onCommit, o
 
   const listPanelContent = groupedAccounts.map((group) => (
     <div key={group.className}>
-      <div className={cn('sticky top-0 px-2 py-1.5 text-xs font-semibold text-muted-foreground border-b border-input', POPOVER_STICKY_FILL_CLASS)}>
+      <div className={cn('sticky top-0 px-2 py-1.5 text-xs font-medium text-muted-foreground border-b-hairline', POPOVER_STICKY_FILL_CLASS)}>
         {group.className}
       </div>
       {group.accounts.map((item) => {

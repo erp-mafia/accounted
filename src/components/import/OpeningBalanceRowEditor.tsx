@@ -12,7 +12,7 @@ import { Input } from '@/components/ui/input'
 import { AnchoredDropdownPanel } from '@/components/bookkeeping/AnchoredDropdownPanel'
 import { useAnchoredDropdown } from '@/components/bookkeeping/use-anchored-dropdown'
 import { ExclamationTriangleIcon, PlusIcon, ScaleIcon, TrashIcon } from '@/components/icons'
-import { cn, formatAmount } from '@/lib/utils'
+import { cn, formatAmount, formatCurrency } from '@/lib/utils'
 import { getBasLoaded } from '@/lib/bookkeeping/bas-lazy'
 import { useBasReference } from '@/lib/bookkeeping/use-bas-reference'
 import type { BASReferenceAccount } from '@/lib/bookkeeping/bas-reference'
@@ -352,7 +352,7 @@ export default function OpeningBalanceRowEditor({
       <div className="overflow-x-auto">
         <table className="w-full text-sm">
           <thead className="[&_th]:font-medium [&_th]:text-xs [&_th]:tracking-wider [&_th]:text-muted-foreground">
-            <tr className="border-b">
+            <tr className="border-b-hairline">
               <th className="px-3 py-2 text-left w-28">Konto</th>
               <th className="px-3 py-2 text-left">Kontonamn</th>
               <th className="px-3 py-2 text-right w-32">Debet</th>
@@ -365,7 +365,7 @@ export default function OpeningBalanceRowEditor({
               <tr
                 key={row.id}
                 className={cn(
-                  'border-b last:border-0',
+                  'border-b-hairline last:border-0',
                   row.validation_errors.length > 0 && 'bg-destructive/5',
                 )}
               >
@@ -417,21 +417,15 @@ export default function OpeningBalanceRowEditor({
             ))}
           </tbody>
           <tfoot>
-            <tr className="border-t-2 font-medium">
+            <tr className="border-t-total font-medium">
               <td className="px-3 py-2" colSpan={2}>
                 Summa
               </td>
               <td className="px-3 py-2 text-right tabular-nums">
-                {totals.debit.toLocaleString('sv-SE', {
-                  minimumFractionDigits: 2,
-                  maximumFractionDigits: 2,
-                })}
+                {formatAmount(totals.debit)}
               </td>
               <td className="px-3 py-2 text-right tabular-nums">
-                {totals.credit.toLocaleString('sv-SE', {
-                  minimumFractionDigits: 2,
-                  maximumFractionDigits: 2,
-                })}
+                {formatAmount(totals.credit)}
               </td>
               <td />
             </tr>
@@ -441,11 +435,7 @@ export default function OpeningBalanceRowEditor({
                   Differens
                 </td>
                 <td className="px-3 py-1 text-right tabular-nums text-sm" colSpan={2}>
-                  {totals.diff.toLocaleString('sv-SE', {
-                    minimumFractionDigits: 2,
-                    maximumFractionDigits: 2,
-                  })}{' '}
-                  SEK
+                  {formatCurrency(totals.diff)}
                 </td>
                 <td />
               </tr>
@@ -474,7 +464,7 @@ export default function OpeningBalanceRowEditor({
         <ImportNotices
           notices={[
             makeNotice('ob_editor_unbalanced', 'action', {
-              diff: `${totals.diff.toLocaleString('sv-SE', { minimumFractionDigits: 2 })} SEK`,
+              diff: formatCurrency(totals.diff),
             }),
           ]}
         />

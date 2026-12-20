@@ -246,7 +246,7 @@ export function BehandlingshistorikView({
             <div className="overflow-x-auto">
               <table className="w-full text-sm min-w-[760px]">
                 <thead className="[&_th]:font-medium [&_th]:text-xs [&_th]:text-muted-foreground">
-                  <tr className="border-b text-left">
+                  <tr className="border-b-hairline text-left">
                     <th className="px-4 py-2 w-40">{t('bh_col_time')}</th>
                     <th className="px-4 py-2">{t('bh_col_event')}</th>
                     <th className="px-4 py-2 w-56">{t('bh_col_actor')}</th>
@@ -255,7 +255,7 @@ export function BehandlingshistorikView({
                 </thead>
                 <tbody>
                   {filtered.rows.map(({ event: e, kind: rowKind }) => (
-                    <tr key={e.id} className="border-b last:border-0 align-top">
+                    <tr key={e.id} className="border-b-hairline last:border-0 align-top">
                       <td className="px-4 py-2 tabular-nums whitespace-nowrap text-muted-foreground">
                         {formatDateTime(e.occurred_at)}
                       </td>

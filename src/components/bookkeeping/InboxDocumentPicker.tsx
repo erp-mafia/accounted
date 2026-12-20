@@ -450,7 +450,7 @@ export default function InboxDocumentPicker({ open, onClose, journalEntryId, jou
             </div>
           )}
 
-          <div className="max-h-[55vh] overflow-y-auto -mx-6 px-6 divide-y">
+          <div className="max-h-[55vh] overflow-y-auto -mx-6 px-6 divide-y-hairline">
             {listLoading ? (
               <LateReveal className="space-y-3 py-3">
                 {Array.from({ length: 5 }).map((_, i) => (

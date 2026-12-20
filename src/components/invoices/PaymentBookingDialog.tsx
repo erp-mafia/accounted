@@ -548,7 +548,7 @@ export default function PaymentBookingDialog({
             />
 
             {/* Balance indicator */}
-            <div className="flex items-center justify-between border-t pt-3">
+            <div className="flex items-center justify-between border-t-hairline pt-3">
               <div className="flex items-center gap-2">
                 {isBalanced ? (
                   <span className="text-xs text-muted-foreground">

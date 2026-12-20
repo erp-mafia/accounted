@@ -211,7 +211,7 @@ export function HandoverBatchDialog({ operationId, open, onOpenChange, onCommitt
             {result.outcome.skipped.length > 0 && (
               <div>
                 <p className="text-xs font-medium text-muted-foreground">{tp('batch_skip_heading')}</p>
-                <ul className="mt-2 divide-y divide-border border-y border-border" data-ph-mask="">
+                <ul className="mt-2 divide-y-hairline border-y border-border" data-ph-mask="">
                   {skipLines(result.outcome, result.items).map((line) => (
                     <li key={line.invoice_id} className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)] gap-x-4 py-2 text-[13px]">
                       <span className="min-w-0 truncate">
@@ -247,7 +247,7 @@ export function HandoverBatchDialog({ operationId, open, onOpenChange, onCommitt
                         {group.kind !== 'approve_step' && <th className={TH}>{tp('batch_col_fee')}</th>}
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-border">
+                    <tbody className="divide-y-hairline">
                       {group.items.map((item) => {
                         const key = batchItemKey(item)
                         const isTicked = !unticked.includes(key)
@@ -283,7 +283,7 @@ export function HandoverBatchDialog({ operationId, open, onOpenChange, onCommitt
             {view.excluded.length > 0 && (
               <section>
                 <p className="text-xs font-medium text-muted-foreground">{tp('batch_excluded_heading')}</p>
-                <ul className="mt-1.5 divide-y divide-border border-y border-border" data-ph-mask="">
+                <ul className="mt-1.5 divide-y-hairline border-y border-border" data-ph-mask="">
                   {sortExcluded(view.excluded).map((row) => {
                     const line = excludedLine(row)
                     return (

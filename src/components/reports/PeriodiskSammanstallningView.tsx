@@ -305,7 +305,7 @@ export function PeriodiskSammanstallningView() {
 
               {/* Reconciliation */}
               {data.reconciliation.matches !== null && (data.totals.rowCount > 0 || !data.reconciliation.matches) && (
-                <div className="text-sm text-muted-foreground border-t pt-3">
+                <div className="text-sm text-muted-foreground border-t-hairline pt-3">
                   {data.reconciliation.matches ? (
                     <span className="text-foreground inline-flex items-start gap-2">
                       <CheckCircleIcon className="h-4 w-4 mt-1 shrink-0 text-success" />
@@ -332,7 +332,7 @@ export function PeriodiskSammanstallningView() {
 
               {/* Deadline banner */}
               {data.totals.rowCount > 0 && (
-                <div className="text-sm border-t pt-3">
+                <div className="text-sm border-t-hairline pt-3">
                   <strong>Inlämnas digitalt senast den {deadlineLabel(data.period.end)}</strong>
                   {' '}via e-tjänsten hos Skatteverket. Förseningsavgift: 1 250 kr.
                 </div>
@@ -351,7 +351,7 @@ export function PeriodiskSammanstallningView() {
               </CardHeader>
               <CardContent className="space-y-2 text-sm">
                 {errors.map((w, i) => <WarningItem key={`${w.code}-${w.journalEntryId ?? w.invoiceId ?? w.customerId ?? ''}-${i}`} warning={w} onBuyerSaved={() => setRetryKey((k) => k + 1)} />)}
-                <div className="text-xs text-muted-foreground pt-2 border-t">
+                <div className="text-xs text-muted-foreground pt-2 border-t-hairline">
                   CSV-nedladdning är blockerad tills alla fel åtgärdats.
                 </div>
               </CardContent>

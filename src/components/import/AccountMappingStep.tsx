@@ -1008,7 +1008,7 @@ export function TargetAccountOptions({
       {created.map(createdItem)}
       {Object.entries(accountsByClass).map(([className, accounts]) => (
         <div key={className}>
-          <div className="px-2 py-1.5 text-xs font-semibold text-muted-foreground bg-muted">
+          <div className="px-2 py-1.5 text-xs font-medium text-muted-foreground bg-muted">
             {className}
           </div>
           {accounts.map(accountItem)}

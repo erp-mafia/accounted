@@ -639,7 +639,7 @@ function FieldTable({
       </TableBody>
       {total && (
         <tfoot>
-          <tr className="border-t font-medium">
+          <tr className="border-t-total font-medium">
             <td className="py-2" colSpan={3}>
               {total.label}
             </td>

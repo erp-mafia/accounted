@@ -218,7 +218,7 @@ export function SendToCollectionDialog({ invoiceId, invoiceNumber, currency, ope
                   </div>
                 )}
 
-                <ul className="divide-y divide-border border-y border-border text-[13px]" data-ph-mask="">
+                <ul className="divide-y-hairline border-y border-border text-[13px]" data-ph-mask="">
                   <CheckLine ok={readiness.customer.missingAddress.length === 0}>
                     {readiness.customer.missingAddress.length === 0
                       ? tp('send_check_address_ok')

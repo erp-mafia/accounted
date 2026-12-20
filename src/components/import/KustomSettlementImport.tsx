@@ -160,7 +160,7 @@ export default function KustomSettlementImport({
                     <dd className="tabular-nums">{formatCurrency(amount, payout.currency)}</dd>
                   </div>
                 ))}
-                <div className="flex justify-between gap-4 border-t pt-1 font-medium">
+                <div className="flex justify-between gap-4 border-t-total pt-1 font-medium">
                   <dt>{t('kustom_payout_settlement')}</dt>
                   <dd className="tabular-nums">{formatCurrency(payout.settlement, payout.currency)}</dd>
                 </div>

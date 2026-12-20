@@ -173,7 +173,7 @@ export default function StrikeUnderlagDialog({ open, onClose, document, journalE
               autoComplete="off"
             />
           </div>
-          <div className="max-h-[35vh] overflow-y-auto divide-y" role="listbox" aria-label={t('strike_target_label')}>
+          <div className="max-h-[35vh] overflow-y-auto divide-y-hairline" role="listbox" aria-label={t('strike_target_label')}>
             {loading ? (
               <LateReveal className="space-y-2 py-2">
                 <Skeleton className="h-10 w-full" />

@@ -60,12 +60,12 @@ export default function CorrectionPreview({ originalLines, correctedLines }: Pro
               <th className="px-3 py-2 text-right">Original</th>
               <th className="px-3 py-2 text-right">Storno</th>
               <th className="px-3 py-2 text-right">Rättelse</th>
-              <th className="px-3 py-2 text-right border-l">Förändring</th>
+              <th className="px-3 py-2 text-right border-l-hairline">Förändring</th>
             </tr>
           </thead>
           <tbody>
             {rows.map((row) => (
-              <tr key={row.account_number} className="border-t">
+              <tr key={row.account_number} className="border-t-hairline">
                 <td className="px-3 py-1.5">
                   <AccountNumber number={row.account_number} showName size="sm" />
                 </td>
@@ -79,7 +79,7 @@ export default function CorrectionPreview({ originalLines, correctedLines }: Pro
                   {!hasAnyCorrection ? '-' : isRemoved(row) ? 'tas bort' : formatSignedAmount(row.correction)}
                 </td>
                 <td
-                  className={`px-3 py-1.5 text-right tabular-nums border-l font-medium ${signClass(row.delta)}`}
+                  className={`px-3 py-1.5 text-right tabular-nums border-l-hairline font-medium ${signClass(row.delta)}`}
                 >
                   {hasAnyCorrection ? formatSignedAmount(row.delta) : '-'}
                 </td>

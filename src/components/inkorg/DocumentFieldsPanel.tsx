@@ -136,7 +136,7 @@ export function DocumentFieldsPanel({ itemId, reading, locked = false, defaultOp
 
   const body = (
     <>
-      <dl className="mt-2 divide-y divide-border">
+      <dl className="mt-2 divide-y-hairline">
         {rows.map((row) => {
           const label = t(fieldLabelKey(row.name))
           const shown = formatFieldValue(row.name, row.field?.value ?? null, currency)

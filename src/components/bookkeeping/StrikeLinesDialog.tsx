@@ -277,7 +277,7 @@ export default function StrikeLinesDialog({ entry, open, onOpenChange, onCorrect
         {/* Original lines with strike checkboxes */}
         <div className="space-y-1">
           <p className="text-sm font-medium">Markera rader som ska strykas</p>
-          <div className="divide-y">
+          <div className="divide-y-hairline">
             {originalLines.map((line) => {
               const struck = strikeIds.has(line.id)
               // The RPC strikes an FX line only when every added line names
@@ -362,7 +362,7 @@ export default function StrikeLinesDialog({ entry, open, onOpenChange, onCorrect
         </div>
 
         {/* Effective balance after the rättelse */}
-        <div className="flex justify-end gap-6 text-sm pt-2 border-t">
+        <div className="flex justify-end gap-6 text-sm pt-2 border-t-hairline">
           <div>
             <span className="text-muted-foreground mr-2">Debet efter rättelse:</span>
             <span className={!isBalanced ? 'text-destructive font-medium' : 'font-medium'}>

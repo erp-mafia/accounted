@@ -160,10 +160,10 @@ function Stat({
     <div className="rounded-lg p-4 text-center bg-control shadow-raised">
       <p
         className={
-          accent === 'success' ? 'text-2xl font-semibold tabular-nums text-success' :
-          accent === 'warning' ? 'text-2xl font-semibold tabular-nums text-warning' :
-          accent === 'destructive' ? 'text-2xl font-semibold tabular-nums text-destructive' :
-          'text-2xl font-semibold tabular-nums'
+          accent === 'success' ? 'font-display text-2xl tabular-nums text-success' :
+          accent === 'warning' ? 'font-display text-2xl tabular-nums text-warning' :
+          accent === 'destructive' ? 'font-display text-2xl tabular-nums text-destructive' :
+          'font-display text-2xl tabular-nums'
         }
       >
         {value}

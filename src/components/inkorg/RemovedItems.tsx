@@ -102,7 +102,7 @@ function RemovedItemsList({ onRestored }: { onRestored: () => void | Promise<voi
 
   if (!loaded) {
     return (
-      <LateReveal className="divide-y divide-border border-y border-border">
+      <LateReveal className="divide-y-hairline border-y border-border">
         {[0, 1, 2].map((row) => (
           <div key={row} className="flex items-center gap-3 py-2.5">
             <div className="min-w-0 flex-1 space-y-1.5">
@@ -123,7 +123,7 @@ function RemovedItemsList({ onRestored }: { onRestored: () => void | Promise<voi
   }
 
   return (
-    <ul className="divide-y divide-border border-y border-border">
+    <ul className="divide-y-hairline border-y border-border">
       {loaded.items.map((item) => {
         const vendor = item.vendor_name ? readableName(item.vendor_name) : null
         const name = vendor ?? item.file_name ?? item.email_subject ?? t('removed_untitled')

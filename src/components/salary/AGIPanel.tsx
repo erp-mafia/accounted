@@ -1175,7 +1175,7 @@ export function AGIPanel(props: AGIPanelProps) {
         )}
 
         {/* Status summary: one line per step, hairlines between. */}
-        <div className="divide-y divide-border text-sm">
+        <div className="divide-y-hairline text-sm">
           <StatusRow
             ok={!!agiGeneratedAt}
             okText={agiGeneratedAt ? t('file_generated', { date: formatDateTime(agiGeneratedAt) }) : ''}
@@ -1295,7 +1295,7 @@ export function AGIPanel(props: AGIPanelProps) {
             severity carried by the text tone (terracotta for STOPP, ochre
             for ärende/warning), no box. */}
         {kontroller.length > 0 && (
-          <div className="divide-y divide-border text-xs">
+          <div className="divide-y-hairline text-xs">
             {kontroller.map((k, i) => (
               <div
                 key={i}

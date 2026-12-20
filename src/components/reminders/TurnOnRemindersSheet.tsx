@@ -442,7 +442,7 @@ function PickList({
 }) {
   const t = useTranslations('reminders_setup')
   return (
-    <ul className="divide-y divide-border border-y border-border">
+    <ul className="divide-y-hairline border-y border-border">
       {invoices.map((invoice) => (
         <li key={invoice.invoice_id}>
           <label className="flex cursor-pointer items-start gap-3 px-2 py-2 text-[13px] transition-colors hover:bg-secondary/35">

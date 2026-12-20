@@ -202,7 +202,7 @@ export function INK2DeclarationView({
               ))}
             </TableBody>
             <tfoot>
-              <tr className="border-t font-medium">
+              <tr className="border-t-total font-medium">
                 <td className="py-2">Summa tillgångar</td>
                 <td className="py-2 text-right tabular-nums">
                   {formatWholeKronor(data.totals.totalAssets)}
@@ -239,7 +239,7 @@ export function INK2DeclarationView({
               ))}
             </TableBody>
             <tfoot>
-              <tr className="border-t font-medium">
+              <tr className="border-t-total font-medium">
                 <td className="py-2">Summa eget kapital och skulder</td>
                 <td className="py-2 text-right tabular-nums">
                   {formatWholeKronor(data.totals.totalEquityLiabilities)}
@@ -276,7 +276,7 @@ export function INK2DeclarationView({
               ))}
             </TableBody>
             <tfoot>
-              <tr className="border-t font-medium">
+              <tr className="border-t-total font-medium">
                 <td className="py-2">Rörelseresultat</td>
                 <td
                   className={`py-2 text-right tabular-nums ${
@@ -286,7 +286,7 @@ export function INK2DeclarationView({
                   {formatWholeKronor(data.totals.operatingResult)}
                 </td>
               </tr>
-              <tr className="border-t font-medium">
+              <tr className="border-t-total font-medium">
                 <td className="py-2">Årets resultat</td>
                 <td
                   className={`py-2 text-right tabular-nums ${
@@ -394,7 +394,7 @@ export function INK2DeclarationView({
               {/* 1.1 is the 4.15 överskott; 1.2 the 4.16 underskott plus 4.14c,
                   so a year with a koncernbidragsspärr can have both. */}
               {ink2ResultRows(data.ink2).map((row) => (
-                <tr key={row.field} className="border-t font-medium">
+                <tr key={row.field} className="border-t-total font-medium">
                   <td className="py-2">{row.label}</td>
                   <td className={`py-2 text-right tabular-nums ${row.field === '7104' ? 'text-success' : 'text-destructive'}`}>
                     {formatWholeKronor(row.amount)}

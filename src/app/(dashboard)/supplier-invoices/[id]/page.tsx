@@ -1488,7 +1488,7 @@ export default function SupplierInvoiceDetailPage() {
             </div>
 
             {/* Narrow screens: one flat row per line, no numeric columns to cram. */}
-            <div className="divide-y divide-border text-sm md:hidden">
+            <div className="divide-y-hairline text-sm md:hidden">
               {items.map((item) => (
                 <div key={item.id} className="flex items-start justify-between gap-4 py-3">
                   <div className="min-w-0">
@@ -1663,7 +1663,7 @@ export default function SupplierInvoiceDetailPage() {
             </DefRow>
             {payments.length > 0 && (
               <DefRow label={t('payment_history_title')} className="items-baseline">
-                <ul className="divide-y divide-border">
+                <ul className="divide-y-hairline">
                   {payments.map((p) => (
                     <li key={p.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 py-2 first:pt-0 last:pb-0">
                       <span className="tabular-nums text-muted-foreground">{formatDate(p.payment_date)}</span>

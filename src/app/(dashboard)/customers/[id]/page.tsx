@@ -536,7 +536,7 @@ export default function CustomerDetailPage({
         }
       >
         {customer.invoices?.length > 0 ? (
-          <div className="divide-y divide-border">
+          <div className="divide-y-hairline">
             {customer.invoices.map((invoice) => {
               // The same status line as the invoice list (lib/invoices/status-display.ts):
               // overdue follows the due date, a credit note and an unsent number say so.

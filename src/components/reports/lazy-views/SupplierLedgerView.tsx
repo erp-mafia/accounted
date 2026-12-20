@@ -123,7 +123,7 @@ export default function SupplierLedgerView({ periodId }: { periodId: string }) {
           <CardContent>
             <div className="overflow-x-auto -mx-2 px-2"><table className="w-full text-sm tabular-nums min-w-[500px]">
               <thead className="[&_th]:font-medium [&_th]:text-xs [&_th]:tracking-wider [&_th]:text-muted-foreground">
-                <tr className="border-b text-left">
+                <tr className="border-b-hairline text-left">
                   <th className="py-2 w-8"></th>
                   <th className="py-2">Leverantör</th>
                   <th className="py-2 text-right">Ej förfallet</th>
@@ -131,7 +131,7 @@ export default function SupplierLedgerView({ periodId }: { periodId: string }) {
                   <th className="py-2 text-right">31-60 dagar</th>
                   <th className="py-2 text-right">61-90 dagar</th>
                   <th className="py-2 text-right">90+ dagar</th>
-                  <th className="py-2 text-right font-semibold">Totalt</th>
+                  <th className="py-2 text-right font-medium">Totalt</th>
                 </tr>
               </thead>
               <tbody>
@@ -140,7 +140,7 @@ export default function SupplierLedgerView({ periodId }: { periodId: string }) {
                 ))}
               </tbody>
               <tfoot>
-                <tr className="font-semibold border-t-2">
+                <tr className="font-medium border-t-total text-strong">
                   <td className="py-2"></td>
                   <td className="py-2">Summa</td>
                   <td className="py-2 text-right">{formatAmount(ledger.entries.reduce((s, e) => s + e.current, 0))}</td>
@@ -172,7 +172,7 @@ export default function SupplierLedgerView({ periodId }: { periodId: string }) {
                 <span><AccountNumber number="2440" /> saldo (huvudbok)</span>
                 <span className="tabular-nums">{formatAmount(reconciliation.account_2440_balance)} kr</span>
               </div>
-              <div className="flex justify-between pt-2 border-t font-semibold">
+              <div className="flex justify-between pt-2 border-t-total font-medium text-strong">
                 <span>Differens</span>
                 <span className={`tabular-nums ${reconciliation.is_reconciled ? 'text-success' : 'text-destructive'}`}>
                   {formatAmount(reconciliation.difference)} kr
@@ -231,7 +231,7 @@ function SupplierLedgerRow({
   const { toggle, panel } = useReportRowExpansion(fetcher, `sup-${entry.supplier_id}`)
   return (
     <>
-      <tr className="border-b last:border-0 hover:bg-secondary/35 transition-colors">
+      <tr className="border-b-hairline last:border-0 hover:bg-secondary/35 transition-colors">
         <td className="py-2">{toggle}</td>
         <td className="py-2">{entry.supplier_name}</td>
         <td className="py-2 text-right tabular-nums">{agingCell(entry.current)}</td>
@@ -239,7 +239,7 @@ function SupplierLedgerRow({
         <td className="py-2 text-right tabular-nums">{agingCell(entry.days_31_60)}</td>
         <td className="py-2 text-right tabular-nums">{agingCell(entry.days_61_90)}</td>
         <td className="py-2 text-right tabular-nums text-destructive">{agingCell(entry.days_90_plus)}</td>
-        <td className="py-2 text-right tabular-nums font-semibold">{formatAmount(entry.total_outstanding)}</td>
+        <td className="py-2 text-right tabular-nums font-medium">{formatAmount(entry.total_outstanding)}</td>
       </tr>
       {panel(8)}
     </>

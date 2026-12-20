@@ -53,7 +53,7 @@ export function BudgetGrid({ months, rows, editable, onCellChange }: Props) {
           {model.groups.map((group) => (
             <React.Fragment key={group.account_class}>
               <tr className="bg-muted/30">
-                <td colSpan={colCount} className="px-4 py-2 text-xs font-semibold text-muted-foreground">
+                <td colSpan={colCount} className="px-4 py-2 text-xs font-medium text-muted-foreground">
                   {RESULT_CLASS_LABELS[group.account_class]}
                 </td>
               </tr>

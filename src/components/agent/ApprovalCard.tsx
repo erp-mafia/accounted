@@ -387,7 +387,7 @@ export default function ApprovalCard({
         // red when approving cannot be taken back, the neutral foreground for
         // everything else. animate-fade-in gives the card a soft entrance
         // when it first lands inline in the conversation.
-        'rounded-lg border bg-card px-4 py-3 space-y-3 border-t-2 animate-fade-in',
+        'rounded-lg border bg-card px-4 py-3 space-y-3 border-t-total animate-fade-in',
         final ? 'border-destructive/50 border-t-destructive' : 'border-border border-t-foreground/30',
       )}
     >

@@ -244,7 +244,7 @@ export default function CompanySwitcher({ variant = 'field', trailing }: Company
             <>
               {hasMultiple && (
                 <div className="px-2 py-1.5">
-                  <p className="text-xs font-semibold text-muted-foreground px-1.5">
+                  <p className="text-xs font-medium text-muted-foreground px-1.5">
                     {t('company_label')}
                   </p>
                 </div>
@@ -339,7 +339,7 @@ export default function CompanySwitcher({ variant = 'field', trailing }: Company
               domain (a new login there, as the signpost says). */}
           {foreignCompanies.length > 0 && (
             <div className="border-t-hairline mt-1 pt-1 px-1">
-              <p className="px-2.5 pt-1 pb-0.5 text-xs font-semibold text-muted-foreground">
+              <p className="px-2.5 pt-1 pb-0.5 text-xs font-medium text-muted-foreground">
                 {t('managed_elsewhere')}
               </p>
               {foreignCompanies.map((entry) => (
@@ -365,7 +365,7 @@ export default function CompanySwitcher({ variant = 'field', trailing }: Company
               BankID picker's. The rest wait under "Lägg till företag". */}
           {!isSandbox && offeredCompanies.length > 0 && (
             <div className="border-t-hairline mt-1 pt-1 px-1">
-              <p className="px-2.5 pt-1 pb-0.5 text-xs font-semibold text-muted-foreground">
+              <p className="px-2.5 pt-1 pb-0.5 text-xs font-medium text-muted-foreground">
                 {t('your_other_companies')}
               </p>
               {offeredCompanies.slice(0, OFFERED_COMPANIES_SHOWN).map((role) => {

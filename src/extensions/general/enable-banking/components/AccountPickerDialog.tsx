@@ -1134,7 +1134,7 @@ export function AccountPickerDialog({
           </div>
         )}
 
-        <div className="max-h-[50vh] overflow-y-auto divide-y divide-border">
+        <div className="max-h-[50vh] overflow-y-auto divide-y-hairline">
           {sortedAccounts.map(renderAccountRow)}
           {/* Two distinct empty states: every account in the consent belongs
               to another company (the text below says so and points at the
@@ -1205,7 +1205,7 @@ export function AccountPickerDialog({
               </span>
             </button>
             {claimedOpen && (
-              <div className="max-h-[30vh] overflow-y-auto divide-y divide-border">
+              <div className="max-h-[30vh] overflow-y-auto divide-y-hairline">
                 {sortedClaimed.map(renderAccountRow)}
               </div>
             )}

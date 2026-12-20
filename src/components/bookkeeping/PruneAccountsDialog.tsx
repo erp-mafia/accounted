@@ -231,7 +231,7 @@ export function PruneAccountsDialog({ open, onOpenChange, onPruned }: PruneAccou
             <p className="text-xs text-muted-foreground">{t(hintKey)}</p>
           </div>
         </div>
-        <div className="w-full divide-y divide-border">
+        <div className="w-full divide-y-hairline">
           {group.map((c) => (
             <label
               key={c.account_number}

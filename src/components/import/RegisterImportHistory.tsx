@@ -256,7 +256,7 @@ export default function RegisterImportHistory() {
             <DialogTitle>{t('register_history_kept_title')}</DialogTitle>
             <DialogDescription>{t('register_history_kept_description')}</DialogDescription>
           </DialogHeader>
-          <ul className="max-h-80 divide-y divide-border overflow-y-auto text-[13px]">
+          <ul className="max-h-80 divide-y-hairline overflow-y-auto text-[13px]">
             {(keptView ?? []).map((row) => (
               <li key={row.id} className="flex items-baseline justify-between gap-4 py-2">
                 <span className="truncate">{row.name}</span>

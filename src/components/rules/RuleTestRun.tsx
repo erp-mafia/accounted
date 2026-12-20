@@ -89,7 +89,7 @@ export function RuleTestRunDifferences({ state }: { state: RuleTestRunState }) {
   const { result } = state
   return (
     <section className="mt-6 text-[13px]">
-      <h2 className="mb-2 text-xs font-semibold text-muted-foreground">{t('dry_run_differences_title')}</h2>
+      <h2 className="mb-2 text-xs font-medium text-muted-foreground">{t('dry_run_differences_title')}</h2>
       <table className="w-full border-collapse">
         <thead>
           <tr>

@@ -101,7 +101,7 @@ export function MergeDialog({
           <DialogDescription>{t('merge_body')}</DialogDescription>
         </DialogHeader>
         <div className="space-y-4">
-          <ul className="divide-y divide-border">
+          <ul className="divide-y-hairline">
             {[subject, ...candidates].map((c) => {
               const isSubject = c.id === subject.id
               const included = isSubject || picked.has(c.id)

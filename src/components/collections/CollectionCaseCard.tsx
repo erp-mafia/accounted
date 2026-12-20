@@ -375,7 +375,7 @@ export function CollectionCaseCard({
             {view.events.length === 0 ? (
               <p className="py-2 text-[13px] text-muted-foreground">{tp('card_no_events')}</p>
             ) : (
-              <ul className="divide-y divide-border text-[13px]" data-ph-mask="">
+              <ul className="divide-y-hairline text-[13px]" data-ph-mask="">
                 {timeline.shown.map((event) => (
                   <li key={event.id} className="flex flex-wrap items-baseline gap-x-4 gap-y-1 py-2">
                     <span className="tabular-nums text-muted-foreground">

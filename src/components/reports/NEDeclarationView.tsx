@@ -183,7 +183,7 @@ export function NEDeclarationView({ periodId }: { periodId: string }) {
               ))}
             </TableBody>
             <tfoot>
-              <tr className="border-t font-medium">
+              <tr className="border-t-total font-medium">
                 <td className="py-2">Summa intäkter</td>
                 <td className="py-2 text-right tabular-nums">
                   {formatWholeKronor(
@@ -227,7 +227,7 @@ export function NEDeclarationView({ periodId }: { periodId: string }) {
               ))}
             </TableBody>
             <tfoot>
-              <tr className="border-t font-medium">
+              <tr className="border-t-total font-medium">
                 <td className="py-2">Summa kostnader</td>
                 <td className="py-2 text-right tabular-nums">
                   {formatWholeKronor(

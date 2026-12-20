@@ -58,7 +58,7 @@ export function DeclarationRutaRow({
   return (
     <>
       <tr
-        className={`border-b ${hasAccounts ? 'cursor-pointer hover:bg-secondary/35 transition-colors' : ''}`}
+        className={`border-b-hairline ${hasAccounts ? 'cursor-pointer hover:bg-secondary/35 transition-colors' : ''}`}
         onClick={() => hasAccounts && setExpanded((v) => !v)}
       >
         <td className="py-2">

@@ -71,7 +71,7 @@ export default function BalansrapportView({ periodId, dateRange, drilldown }: { 
           <div className="overflow-x-auto print:overflow-visible">
             <table className="w-full text-sm print:text-[11px] print:[&_td]:px-1.5 print:[&_th]:px-1.5">
               <thead>
-                <tr className="border-b text-xs text-muted-foreground">
+                <tr className="border-b-hairline text-xs text-muted-foreground">
                   <th className="text-left font-medium px-4 py-2 w-20">Konto</th>
                   <th className="text-left font-medium px-4 py-2">Kontonamn</th>
                   <th className="text-right font-medium px-4 py-2 w-32 tabular-nums" title={t('balansrapport_col_year_ib_hint')}>
@@ -88,7 +88,7 @@ export default function BalansrapportView({ periodId, dateRange, drilldown }: { 
                 {data.groups.map((group) => (
                   <React.Fragment key={group.class}>
                     <tr className="bg-muted/30">
-                      <td colSpan={COLUMNS} className="px-4 py-2 text-xs font-semibold text-muted-foreground">
+                      <td colSpan={COLUMNS} className="px-4 py-2 text-xs font-medium text-muted-foreground">
                         {group.class_label}
                       </td>
                     </tr>
@@ -106,7 +106,7 @@ export default function BalansrapportView({ periodId, dateRange, drilldown }: { 
                       ib={group.subtotal_ib}
                       change={group.subtotal_change}
                       ub={group.subtotal_ub}
-                      className="border-b font-semibold"
+                      className="border-b-hairline font-semibold"
                     />
                   </React.Fragment>
                 ))}
@@ -138,7 +138,7 @@ export default function BalansrapportView({ periodId, dateRange, drilldown }: { 
                 : t('balansrapport_result_differs', { amount: formatAmount(Math.abs(data.result_check.difference)) })}
             </div>
           )}
-          <div className="flex justify-between items-center pt-2 border-t">
+          <div className="flex justify-between items-center pt-2 border-t-hairline">
             <span className="text-sm font-medium">Balanscheck</span>
             {data.is_balanced ? (
               <span className="text-sm text-muted-foreground">Balanserar</span>
@@ -154,7 +154,7 @@ export default function BalansrapportView({ periodId, dateRange, drilldown }: { 
             )}
           </div>
           {!data.is_balanced && data.imbalance_diagnosis && (
-            <p className="text-sm text-muted-foreground pt-2 border-t">
+            <p className="text-sm text-muted-foreground pt-2 border-t-hairline">
               {data.imbalance_diagnosis.message}
             </p>
           )}
@@ -209,7 +209,7 @@ function BalansrapportSectionRows({
       {section.rows.map((row) => (
         <tr
           key={row.account_number}
-          className="border-b cursor-pointer hover:bg-secondary/35 transition-colors"
+          className="border-b-hairline cursor-pointer hover:bg-secondary/35 transition-colors"
           onClick={accountDrilldownClick(drilldown, row.account_number)}
         >
           <td className="px-4 py-1.5">
@@ -228,7 +228,7 @@ function BalansrapportSectionRows({
         ib={section.subtotal_ib}
         change={section.subtotal_change}
         ub={section.subtotal_ub}
-        className={cn('font-medium', depth === 0 && 'border-b')}
+        className={cn('font-medium', depth === 0 && 'border-b-hairline')}
       />
     </>
   )

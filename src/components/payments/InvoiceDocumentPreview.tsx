@@ -208,7 +208,7 @@ export function PaymentBesideDocument({
     <div className="grid grid-cols-1 gap-5 sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
       <InvoiceDocumentThumbnail facts={payment.facts} className="h-[42vh] sm:h-[380px]" />
       <div className="min-w-0 space-y-2">
-        <dl className="divide-y divide-border border-b-hairline text-[13px]">
+        <dl className="divide-y-hairline border-b-hairline text-[13px]">
           <DetailRow label={t('label_supplier')}>
             <span className="block">{payment.supplier}</span>
             {payment.invoiceLabel && <span className="block text-xs text-muted-foreground">{payment.invoiceLabel}</span>}
@@ -275,7 +275,7 @@ export function InvoiceDocumentSheet({ payment, onClose }: { payment: PaymentAga
               ) : (
                 <InvoiceDocumentThumbnail facts={payment.facts} className="h-[120px]" />
               )}
-              <dl className="divide-y divide-border border-b-hairline text-[13px]">
+              <dl className="divide-y-hairline border-b-hairline text-[13px]">
                 <DetailRow label={t('label_payee')}>{payment.payee}</DetailRow>
                 <DetailRow label={t('label_reference')}>{paidReferenceLabel(payment.reference)}</DetailRow>
                 <DetailRow label={t('label_amount')}>{formatCurrency(payment.amount, payment.currency)}</DetailRow>

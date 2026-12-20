@@ -162,7 +162,7 @@ function SectionRows({
       <tr className="bg-muted/30 max-sm:block">
         <td
           colSpan={3}
-          className="px-4 py-2 text-xs font-semibold text-muted-foreground max-sm:block max-sm:px-2"
+          className="px-4 py-2 text-xs font-medium text-muted-foreground max-sm:block max-sm:px-2"
         >
           {label}
         </td>

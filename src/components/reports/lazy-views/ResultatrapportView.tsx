@@ -50,7 +50,7 @@ function SumRow({ label, current, prior, budget, hasBudget, hasPrior }: {
   hasPrior: boolean
 }) {
   return (
-    <tr className="border-b font-medium">
+    <tr className="border-b-hairline font-medium">
       <td colSpan={2} className="px-4 py-1.5 text-right text-muted-foreground">
         {label}
       </td>
@@ -99,7 +99,7 @@ export default function ResultatrapportView({ periodId, dateRange, dimensionFilt
     <tr
       key={row.account_number}
       // No drill-down on a report over several dimension values (FocusedReport).
-      className={cn('border-b last:border-0', drilldown && 'cursor-pointer hover:bg-secondary/35 transition-colors')}
+      className={cn('border-b-hairline last:border-0', drilldown && 'cursor-pointer hover:bg-secondary/35 transition-colors')}
       onClick={drilldown ? accountDrilldownClick(drilldown, row.account_number) : undefined}
     >
       <td className="px-4 py-1.5">
@@ -153,7 +153,7 @@ export default function ResultatrapportView({ periodId, dateRange, dimensionFilt
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
-                <tr className="border-b text-xs text-muted-foreground">
+                <tr className="border-b-hairline text-xs text-muted-foreground">
                   <th className="text-left font-medium px-4 py-2 w-20">Konto</th>
                   <th className="text-left font-medium px-4 py-2">Kontonamn</th>
                   <th
@@ -186,7 +186,7 @@ export default function ResultatrapportView({ periodId, dateRange, dimensionFilt
                 {data.groups.map((group) => (
                   <React.Fragment key={group.class}>
                     <tr className="bg-muted/30">
-                      <td colSpan={colCount} className="px-4 py-2 text-xs font-semibold text-muted-foreground">
+                      <td colSpan={colCount} className="px-4 py-2 text-xs font-medium text-muted-foreground">
                         {group.class_label}
                       </td>
                     </tr>
@@ -196,7 +196,7 @@ export default function ResultatrapportView({ periodId, dateRange, dimensionFilt
                       <>
                         {group.subgroups.filter((sub) => sub.above_result_after_financial).map(renderSubgroup)}
                         {data.result_after_financial && (
-                          <tr className="border-b font-semibold">
+                          <tr className="border-b-hairline font-semibold">
                             <td colSpan={2} className="px-4 py-2">{data.result_after_financial.label}</td>
                             <td className="px-4 py-2 text-right tabular-nums">{formatAmount(data.result_after_financial.current)}</td>
                             {hasBudget && <BudgetCells figures={data.result_after_financial.budget} />}

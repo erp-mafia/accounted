@@ -432,7 +432,7 @@ export default function SupplierDetailPage() {
                column is too narrow for a seven-column table, and arrival
                number and invoice date live on the invoice itself.
                Chips mark exceptions: paid and to pay render as muted text. */
-            <div className="divide-y divide-border">
+            <div className="divide-y-hairline">
               {invoices.map((inv) => {
                 // Paid or not, in the words of the supplier invoice list and
                 // the invoice itself (lib/supplier-invoices/payment-state.ts).

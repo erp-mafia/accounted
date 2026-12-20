@@ -223,7 +223,7 @@ function CategorizePreview({ data }: { data: Record<string, unknown> }) {
         </Fact>
       </FactList>
       {vatLines.length > 0 && (
-        <div className={cn(!template && 'border-t pt-2')}>
+        <div className={cn(!template && 'border-t-hairline pt-2')}>
           <p className="text-xs text-muted-foreground mb-1">Momsrader</p>
           <StagedLinesTable lines={vatLines} />
         </div>
@@ -346,7 +346,7 @@ function InvoicePreview({ data, selfBilled = false }: { data: Record<string, unk
       <VatWarningLines data={data} />
       <FactRows groups={[head]} />
       {items.length > 0 && (
-        <div className={cn(!template && 'border-t pt-2')}>
+        <div className={cn(!template && 'border-t-hairline pt-2')}>
           <InvoiceLineRows items={items} currency={(data.currency as string) || 'SEK'} />
         </div>
       )}
@@ -355,7 +355,7 @@ function InvoicePreview({ data, selfBilled = false }: { data: Record<string, unk
           {t(data.posts_on_approval ? 'preview_self_billed_posts' : 'preview_self_billed_cash')}
         </p>
       )}
-      <div className={cn(!template && 'border-t pt-2')}>
+      <div className={cn(!template && 'border-t-hairline pt-2')}>
         <FactRows groups={[totals]} totalsFrom={0} />
       </div>
     </div>
@@ -394,7 +394,7 @@ function RegisterBookedInvoicePreview({ data }: { data: Record<string, unknown> 
           <Fact label={t('preview_field.voucher_description')}>{data.voucher_description}</Fact>
         )}
       </FactList>
-      <FactList className={cn(!template && 'border-t pt-2')}>
+      <FactList className={cn(!template && 'border-t-hairline pt-2')}>
         <Fact label={t('preview_field.vat_amount')} numeric alignEnd>{money(data.vat_amount, currency)}</Fact>
         <Fact label={t('preview_field.total')} numeric alignEnd>{money(data.total, currency)}</Fact>
         {/* A foreign invoice: the rate read from its verifikat, and the kronor that verifikat books. */}
@@ -444,12 +444,12 @@ function RegisterBookedSupplierInvoicePreview({ data }: { data: Record<string, u
         )}
       </FactList>
       {isKonteringLines(data.voucher_lines) && (
-        <div className={cn('space-y-1', !template && 'border-t pt-2')}>
+        <div className={cn('space-y-1', !template && 'border-t-hairline pt-2')}>
           <p className="text-xs text-muted-foreground">{voucherLinesCaption}</p>
           <PreviewKonteringTable lines={data.voucher_lines} label={voucherLinesCaption} />
         </div>
       )}
-      <FactList className={cn(!template && 'border-t pt-2')}>
+      <FactList className={cn(!template && 'border-t-hairline pt-2')}>
         <Fact label={t('preview_field.subtotal')} numeric alignEnd>{money(data.subtotal, currency)}</Fact>
         <Fact label={t('preview_field.vat_amount')} numeric alignEnd>{money(data.vat_amount, currency)}</Fact>
         <Fact label={t('preview_field.total')} numeric alignEnd>{money(data.total, currency)}</Fact>
@@ -687,7 +687,7 @@ function UpdateInvoicePreview({ data }: { data: Record<string, unknown> }) {
           quantity fix that also moves revenue off the article's account
           (3041 to 3001) or changes the VAT rate is visible before approval. */}
       {currentItems && (
-        <div className={cn('space-y-1', !template && 'border-t pt-2')}>
+        <div className={cn('space-y-1', !template && 'border-t-hairline pt-2')}>
           <div className="text-xs text-muted-foreground">
             {currentItems.length > 0 ? 'Nuvarande rader (ersätts)' : 'Nuvarande rader: inga'}
           </div>
@@ -695,13 +695,13 @@ function UpdateInvoicePreview({ data }: { data: Record<string, unknown> }) {
         </div>
       )}
       {newItems && (
-        <div className={cn('space-y-1', !template && 'border-t pt-2')}>
+        <div className={cn('space-y-1', !template && 'border-t-hairline pt-2')}>
           <div className="text-xs text-muted-foreground">Nya rader</div>
           <InvoiceLineRows items={newItems} currency={currency} />
         </div>
       )}
       {newItems && typeof data.total === 'number' && (
-        <FactList className={cn(!template && 'border-t pt-2')}>
+        <FactList className={cn(!template && 'border-t-hairline pt-2')}>
           <Fact label="Netto" numeric alignEnd>{money(data.subtotal, currency)}</Fact>
           <Fact label="Moms" numeric alignEnd>{money(data.vat_amount, currency)}</Fact>
           <Fact label="Totalt" numeric alignEnd strong>{money(data.total, currency)}</Fact>
@@ -1161,7 +1161,7 @@ function GenericPreview({ data, detail = false }: { data: Record<string, unknown
               {t('preview_entries_heading', { count: list.length })}
             </p>
             {shown.map((entry, i) => (
-              <div key={i} className={cn(i > 0 && !template && 'border-t pt-3')}>
+              <div key={i} className={cn(i > 0 && !template && 'border-t-hairline pt-3')}>
                 <VoucherPreview data={entry} showSeries={statesSeries(entry)} />
               </div>
             ))}

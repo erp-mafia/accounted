@@ -225,7 +225,7 @@ export function InboxArrivalProvenance({
       : null
 
   return (
-    <div className="border-b px-4 py-3 text-xs space-y-1">
+    <div className="border-b-hairline px-4 py-3 text-xs space-y-1">
       <p className="break-words">{t(display.line.key, display.line.values)}</p>
       {display.subject && (
         <p className="truncate text-muted-foreground" title={display.subject}>

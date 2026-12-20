@@ -197,7 +197,7 @@ export default function OpeningBalanceColumnMappingStep({
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
                 <thead className="[&_th]:font-medium [&_th]:text-xs [&_th]:tracking-wider [&_th]:text-muted-foreground">
-                  <tr className="border-b">
+                  <tr className="border-b-hairline">
                     {headers.map((h, i) => (
                       /* data-ph-mask: CSV headers are user data */
                       <th key={i} data-ph-mask="" className="px-3 py-2 text-left whitespace-nowrap">
@@ -208,7 +208,7 @@ export default function OpeningBalanceColumnMappingStep({
                 </thead>
                 <tbody>
                   {previewRows.slice(0, 5).map((row, ri) => (
-                    <tr key={ri} className="border-b last:border-0">
+                    <tr key={ri} className="border-b-hairline last:border-0">
                       {row.map((cell, ci) => (
                         <td key={ci} className="px-3 py-1.5 whitespace-nowrap tabular-nums">
                           {cell}

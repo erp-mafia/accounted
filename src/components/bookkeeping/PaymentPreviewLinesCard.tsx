@@ -230,7 +230,7 @@ export function PaymentPreviewLinesCard({
                   type="button"
                   onClick={() => editor.updateLine(i, { side: 'credit' })}
                   className={cn(
-                    'flex-1 px-2 text-xs font-medium border-l transition-colors',
+                    'flex-1 px-2 text-xs font-medium border-l-hairline transition-colors',
                     line.side === 'credit'
                       ? 'bg-secondary text-foreground'
                       : 'text-muted-foreground hover:bg-secondary/60',

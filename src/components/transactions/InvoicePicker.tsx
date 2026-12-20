@@ -564,7 +564,7 @@ export default function InvoicePicker(props: InvoicePickerProps) {
         )}
       </div>
       {invoicePicked.length > 0 && (
-        <div className="flex items-center justify-between gap-3 border-t pt-3">
+        <div className="flex items-center justify-between gap-3 border-t-hairline pt-3">
           <div className="min-w-0 text-xs">
             <p className="tabular-nums text-muted-foreground">
               {t('invoices_picked_sum', {

@@ -260,7 +260,7 @@ export function CompanyMigrationResetDialog({
 
             <div>
               <h3 className="mb-2 text-sm font-medium">{t('reset_retained_heading')}</h3>
-              <dl className="divide-y divide-border border-y border-border">
+              <dl className="divide-y-hairline border-y border-border">
                 {COMPANY_MIGRATION_RESET_COUNT_KEYS.map((key) => (
                   <div key={key} className="flex items-center justify-between py-2 text-sm">
                     <dt className="text-muted-foreground">{countLabel(key)}</dt>

@@ -1092,7 +1092,7 @@ export function ProviderStep({
       {activeConsents.length > 0 && (
         <section className="space-y-3">
           <SectionKicker>Aktiva anslutningar</SectionKicker>
-          <div className="stagger-enter divide-y divide-border" data-no-stagger>
+          <div className="stagger-enter divide-y-hairline" data-no-stagger>
             {activeConsents.map((consent) => {
               const providerInfo = ARCIM_PROVIDERS.find(p => p.id === consent.provider)
               const completedImports = connectionStatus?.sieImports.filter(i => i.status === 'completed') ?? []
@@ -1271,7 +1271,7 @@ export function ProviderStep({
 
       {/* Provider selection: quiet list rows on the page, hairline-divided. */}
       {isLoadingStatus ? (
-        <LateReveal className="divide-y divide-border">
+        <LateReveal className="divide-y-hairline">
           {[0, 1, 2, 3].map((i) => (
             <div key={i} className="flex items-center gap-4 py-3">
               <Skeleton className="h-8 w-8 shrink-0 rounded-sm" />
@@ -1280,7 +1280,7 @@ export function ProviderStep({
           ))}
         </LateReveal>
       ) : (
-        <div className="stagger-enter divide-y divide-border" data-no-stagger>
+        <div className="stagger-enter divide-y-hairline" data-no-stagger>
           {offeredProviders(connectionStatus).map((provider) => {
             const comingSoon = COMING_SOON_PROVIDERS.has(provider.id)
             const alreadyConnected = activeConsents.some(c => c.provider === provider.id)
@@ -1807,7 +1807,7 @@ export function PreviewStep({
               ? t('ext_arcim_year_select_oldest_first', { max: maxSelectable ?? 0 })
               : t('ext_arcim_year_select_lede')}
           </p>
-          <div className="stagger-enter divide-y divide-border" data-no-stagger>
+          <div className="stagger-enter divide-y-hairline" data-no-stagger>
             {sourceYears.map((fy) => {
               const id = `arcim-year-${fy.year}-${fy.fromDate ?? ''}`
               return (
@@ -2071,7 +2071,7 @@ export function OptionsStep({
 
       {/* Clean hairline rows with the toggle on the right: no bordered box
           per row, no nested boxes. */}
-      <div className="stagger-enter divide-y divide-border" data-no-stagger>
+      <div className="stagger-enter divide-y-hairline" data-no-stagger>
         <OptionRow
           label="Företagsinformation"
           description="Namn, organisationsnummer, adress"
@@ -3040,7 +3040,7 @@ export function DocumentImportFollowUp({
           ) : undefined}
         >
           {(failed > 0 || lockedCount > 0 || unmatched > 0) && (
-            <ul className="divide-y divide-border border-y border-border">
+            <ul className="divide-y-hairline border-y border-border">
               {failed > 0 && (
                 <DocumentOutcomeRow
                   count={failed}
@@ -3662,7 +3662,7 @@ export function ResultStep({
       {sieResults.length > 0 && (
         <section className="space-y-3">
           <SectionKicker>Bokföringsdata (SIE)</SectionKicker>
-          <div className="stagger-enter divide-y divide-border" data-no-stagger>
+          <div className="stagger-enter divide-y-hairline" data-no-stagger>
             {sieResults.map((r, i) => (
               <FiscalYearLine key={i} result={r} index={i} />
             ))}
@@ -3682,7 +3682,7 @@ export function ResultStep({
       {sieResults.length > 0 && omittedYears.length > 0 && (
         <section className="space-y-3">
           <SectionKicker>{t('ext_arcim_omitted_years_kicker')}</SectionKicker>
-          <div className="stagger-enter divide-y divide-border" data-no-stagger>
+          <div className="stagger-enter divide-y-hairline" data-no-stagger>
             {omittedYears.map((fy) => (
               <p key={`${fy.year}-${fy.fromDate ?? ''}`} className="py-3 text-sm tabular-nums">
                 {fiscalYearSpanLabel(fy)}
@@ -3746,7 +3746,7 @@ export function ResultStep({
       {!nothingNew && (
         <section className="space-y-3">
           <SectionKicker>Nästa steg</SectionKicker>
-          <ol className="stagger-enter divide-y divide-border" data-no-stagger>
+          <ol className="stagger-enter divide-y-hairline" data-no-stagger>
             {NEXT_STEPS.map((step, i) => (
               <li key={step.title} className="flex items-baseline gap-4 py-3">
                 <span className="text-[13px] text-muted-foreground tabular-nums">{i + 1}</span>

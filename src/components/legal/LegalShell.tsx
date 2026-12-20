@@ -62,7 +62,7 @@ export function LegalTable({ head, rows }: { head: string[]; rows: ReactNode[][]
     <div className="overflow-x-auto mt-4">
       <table className="min-w-full text-sm">
         <thead>
-          <tr className="border-b">
+          <tr className="border-b-hairline">
             {head.map((h) => (
               <th key={h} className="text-left py-2 pr-4 font-semibold align-top">
                 {h}
@@ -72,7 +72,7 @@ export function LegalTable({ head, rows }: { head: string[]; rows: ReactNode[][]
         </thead>
         <tbody>
           {rows.map((cells, i) => (
-            <tr key={i} className="border-b">
+            <tr key={i} className="border-b-hairline">
               {cells.map((cell, j) => (
                 <td key={j} className={`py-2 pr-4 align-top ${j === 0 ? 'font-medium' : ''}`}>
                   {cell}

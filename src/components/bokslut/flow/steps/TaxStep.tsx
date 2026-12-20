@@ -30,7 +30,7 @@ function CalcLine({
     <div
       className={cn(
         'grid grid-cols-[24px_1fr_auto] items-baseline gap-2 border-b-hairline px-3 py-2.5 text-sm',
-        total && 'border-t-total font-semibold text-strong',
+        total && 'border-t-total font-medium text-strong',
       )}
     >
       <span className="text-center text-muted-foreground">{op}</span>

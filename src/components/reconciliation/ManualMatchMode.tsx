@@ -349,7 +349,7 @@ export function ManualMatchMode({ account, window, onChanged }: ManualMatchModeP
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         {/* Left: outside rows, multi-select. */}
         <section aria-label={t(isSkv ? 'bucket_unmatched_external_skv' : 'bucket_unmatched_external_bank')}>
-          <h2 className="mb-2 text-xs font-semibold text-muted-foreground">
+          <h2 className="mb-2 text-xs font-medium text-muted-foreground">
             {t(isSkv ? 'bucket_unmatched_external_skv' : 'bucket_unmatched_external_bank')}
             <span className="ml-1.5 font-normal tabular-nums text-muted-foreground">{external.length}</span>
           </h2>
@@ -410,7 +410,7 @@ export function ManualMatchMode({ account, window, onChanged }: ManualMatchModeP
         {/* Right: verifikat without an outside row. Single-select for N:1,
             multi-select while exactly one bank row is picked (1:N). */}
         <section aria-label={t(isSkv ? 'bucket_unmatched_ledger_skv' : 'bucket_unmatched_ledger_bank')}>
-          <h2 className="mb-2 text-xs font-semibold text-muted-foreground">
+          <h2 className="mb-2 text-xs font-medium text-muted-foreground">
             {t(isSkv ? 'bucket_unmatched_ledger_skv' : 'bucket_unmatched_ledger_bank')}
             <span className="ml-1.5 font-normal tabular-nums text-muted-foreground">{ledger.length}</span>
           </h2>

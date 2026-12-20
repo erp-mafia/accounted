@@ -216,7 +216,7 @@ export function SkattekontoLinkProposalsDialog({
           </LateReveal>
         ) : !empty ? (
           <div className="space-y-3 text-[13px]">
-            <ul className="divide-y divide-border">
+            <ul className="divide-y-hairline">
               {summary.pairs.slice(0, SHOWN_VOUCHERS).map((p) => (
                 <li
                   key={`${p.journal_entry_id}:${p.external_ids[0]}`}

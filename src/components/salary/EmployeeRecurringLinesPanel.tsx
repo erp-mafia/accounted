@@ -221,7 +221,7 @@ export function EmployeeRecurringLinesPanel({
       ) : lines.filter((l) => l.is_active).length === 0 ? (
         <p className="text-sm text-muted-foreground">{t('recurring_empty')}</p>
       ) : (
-        <ul className="divide-y divide-border text-sm">
+        <ul className="divide-y-hairline text-sm">
           {/* Deactivated lines are hidden: "Ta bort" soft-deactivates a line
               that has already been derived into a run, and showing it again
               would read as the delete having failed. */}

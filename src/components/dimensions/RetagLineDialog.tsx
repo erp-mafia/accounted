@@ -16,6 +16,7 @@ import { useToast } from '@/components/ui/use-toast'
 import LineDimensionFields from '@/components/dimensions/LineDimensionFields'
 import { AccountNumber } from '@/components/ui/account-number'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
+import { formatCurrency } from '@/lib/utils'
 
 export interface RetagLine {
   id: string
@@ -116,7 +117,7 @@ export default function RetagLineDialog({ open, onOpenChange, line, onRetagged }
           <div className="mt-1 flex items-center justify-between text-muted-foreground">
             <span className="truncate">{line.line_description || '-'}</span>
             <span className="tabular-nums shrink-0 ml-3">
-              {amount.toLocaleString('sv-SE', { minimumFractionDigits: 2 })} kr {side}
+              {formatCurrency(amount)} {side}
             </span>
           </div>
         </div>

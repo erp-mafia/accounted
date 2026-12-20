@@ -165,7 +165,7 @@ export function ReconciliationMatchPreview({
         const hiddenRows = Math.max(0, pair.row_count - rows.length)
         const remainder = pair.remainder_amount
         return (
-          <div key={i} className={cn('space-y-2', i > 0 && 'border-t pt-3')}>
+          <div key={i} className={cn('space-y-2', i > 0 && 'border-t-hairline pt-3')}>
             {/* data-ph-mask: event texts and amounts are user data */}
             <table className="w-full border-collapse text-xs" aria-label={t('recon_preview_rows_label')} data-ph-mask="">
               <thead>
@@ -265,7 +265,7 @@ export function ReconciliationMatchPreview({
         )
       })}
       {settlements.map((settlement, i) => (
-        <div key={`settled-${i}`} className={cn('space-y-2', (i > 0 || shownPairs.length > 0) && 'border-t pt-3')}>
+        <div key={`settled-${i}`} className={cn('space-y-2', (i > 0 || shownPairs.length > 0) && 'border-t-hairline pt-3')}>
           <p className="text-xs text-muted-foreground">
             {settlement.account_number
               ? t('recon_preview_settled_heading_account', { account: settlement.account_number })

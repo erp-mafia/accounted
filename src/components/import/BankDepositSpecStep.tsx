@@ -124,7 +124,7 @@ export default function BankDepositSpecStep({ file, onNewImport }: BankDepositSp
 
         {unmatched.length > 0 && (
           <div className="space-y-1">
-            <ul className="divide-y divide-border text-[13px]">
+            <ul className="divide-y-hairline text-[13px]">
               {unmatched.map((o, index) => (
                 <li key={`${o.date}-${o.amount}-${index}`} className="flex items-center justify-between gap-3 px-3 py-1.5">
                   <span className="tabular-nums">{formatDate(o.date)}</span>

@@ -546,7 +546,7 @@ export default function ImportReviewStep({
 
           {/* No-underlag exemption: keeps a multi-year migration from flooding
               "Att hantera: saknade underlag" with thousands of items. */}
-          <div className="flex items-start justify-between border-t pt-6">
+          <div className="flex items-start justify-between border-t-hairline pt-6">
             <div className="space-y-0.5 pr-4">
               <Label htmlFor="mark-no-doc-required" className="font-medium flex items-center gap-2">
                 {tStep('no_doc_required')}

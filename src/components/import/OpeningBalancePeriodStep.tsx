@@ -13,6 +13,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Label } from '@/components/ui/label'
 import { CheckCircleIcon, ExclamationCircleIcon } from '@/components/icons'
 import { LateReveal, Skeleton } from '@/components/ui/skeleton'
+import { formatCurrency } from '@/lib/utils'
 
 interface EditableRow {
   id: string
@@ -129,27 +130,24 @@ export default function OpeningBalancePeriodStep({
             <span className="tabular-nums text-right">{rows.length}</span>
             <span className="text-muted-foreground">Total debet:</span>
             <span className="tabular-nums text-right">
-              {totalDebit.toLocaleString('sv-SE', { minimumFractionDigits: 2 })} SEK
+              {formatCurrency(totalDebit)}
             </span>
             <span className="text-muted-foreground">Total kredit:</span>
             <span className="tabular-nums text-right">
-              {totalCredit.toLocaleString('sv-SE', { minimumFractionDigits: 2 })} SEK
+              {formatCurrency(totalCredit)}
             </span>
           </div>
           {isBalanced ? (
-            <div className="flex items-center gap-2 pt-1 border-t text-sm">
+            <div className="flex items-center gap-2 pt-1 border-t-hairline text-sm">
               <CheckCircleIcon className="h-4 w-4 text-success" />
               <span className="text-success font-medium">Balanserar</span>
             </div>
           ) : (
-            <div className="flex items-center gap-2 pt-1 border-t text-sm">
+            <div className="flex items-center gap-2 pt-1 border-t-hairline text-sm">
               <ExclamationCircleIcon className="h-4 w-4 text-destructive shrink-0" />
               <span className="text-destructive font-medium">
                 Balanserar inte (differens{' '}
-                <span className="tabular-nums">
-                  {balanceDiff.toLocaleString('sv-SE', { minimumFractionDigits: 2 })}
-                </span>{' '}
-                SEK)
+                <span className="tabular-nums">{formatCurrency(balanceDiff)}</span>)
               </span>
             </div>
           )}

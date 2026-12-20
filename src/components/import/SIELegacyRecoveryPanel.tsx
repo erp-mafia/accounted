@@ -82,7 +82,7 @@ export default function SIELegacyRecoveryPanel({ importId, filename, onClose, on
                 <section className="space-y-3" aria-label={t('periodEntries')}>
                   <h3 className="text-sm tabular-nums">{formatDate(period.period_start)} / {formatDate(period.period_end)}</h3>
                   <p className="text-sm text-muted-foreground">{t('periodScope')}</p>
-                  <dl className="divide-y divide-border text-sm">
+                  <dl className="divide-y-hairline text-sm">
                     {([
                       ['allEntries', assessment.entries.all],
                       ['postedEntries', assessment.entries.posted],
@@ -105,7 +105,7 @@ export default function SIELegacyRecoveryPanel({ importId, filename, onClose, on
                   )}
                 </section>
               )}
-              <dl className="divide-y divide-border text-sm">
+              <dl className="divide-y-hairline text-sm">
                 <div className="space-y-1 py-3">
                   <dt className="font-medium">{t('companyLock')}</dt>
                   <dd className="text-muted-foreground">{!assessment.companyLock.known ? t('unknown') :

@@ -119,7 +119,7 @@ export default function JournalRegisterView({ periodId }: { periodId: string }) 
         <CardContent>
           <div className="overflow-x-auto -mx-2 px-2"><table className="w-full text-sm tabular-nums min-w-[500px]">
             <thead className="[&_th]:font-medium [&_th]:text-xs [&_th]:tracking-wider [&_th]:text-muted-foreground">
-              <tr className="border-b text-left">
+              <tr className="border-b-hairline text-left">
                 <th className="py-2 w-8"></th>
                 <th className="py-2 w-16">Ver.nr</th>
                 <th className="py-2 w-24">Datum</th>
@@ -137,7 +137,7 @@ export default function JournalRegisterView({ periodId }: { periodId: string }) 
                 return (
                   <React.Fragment key={index}>
                     <tr
-                      className={`border-b cursor-pointer hover:bg-secondary/35 ${isReversed ? 'line-through opacity-60' : ''}`}
+                      className={`border-b-hairline cursor-pointer hover:bg-secondary/35 ${isReversed ? 'line-through opacity-60' : ''}`}
                       onClick={() => toggleEntry(index)}
                     >
                       <td className="py-2">
@@ -162,7 +162,7 @@ export default function JournalRegisterView({ periodId }: { periodId: string }) 
                       <td className="py-2 text-right tabular-nums">{formatAmount(entry.total_credit)}</td>
                     </tr>
                     {isExpanded && entry.lines.map((line, lineIndex) => (
-                      <tr key={`${index}-${lineIndex}`} className="bg-muted/30 border-b last:border-0">
+                      <tr key={`${index}-${lineIndex}`} className="bg-muted/30 border-b-hairline last:border-0">
                         <td></td>
                         <td></td>
                         <td className="py-1"><AccountNumber number={line.account_number} name={line.account_name} size="sm" /></td>
@@ -181,7 +181,7 @@ export default function JournalRegisterView({ periodId }: { periodId: string }) 
               })}
             </tbody>
             <tfoot>
-              <tr className="font-semibold border-t-2">
+              <tr className="font-medium border-t-total text-strong">
                 <td colSpan={5} className="py-2">Summa</td>
                 <td className="py-2 text-right">{formatAmount(totals.total_debit)}</td>
                 <td className="py-2 text-right">{formatAmount(totals.total_credit)}</td>

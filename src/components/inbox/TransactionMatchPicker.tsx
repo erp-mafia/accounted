@@ -216,7 +216,7 @@ export default function TransactionMatchPicker({
           {!loading && <span className="tabular-nums">{filtered.length} st</span>}
         </div>
 
-        <div className="max-h-[55vh] overflow-y-auto -mx-6 px-6 divide-y">
+        <div className="max-h-[55vh] overflow-y-auto -mx-6 px-6 divide-y-hairline">
           {loading ? (
             <LateReveal className="space-y-3 py-3">
               {Array.from({ length: 5 }).map((_, i) => (

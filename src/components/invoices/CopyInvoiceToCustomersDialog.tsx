@@ -213,7 +213,7 @@ export function CopyInvoiceToCustomersDialog({
           <p className="py-2 text-[13px] text-muted-foreground">{t('no_customers')}</p>
         ) : (
           <>
-            <div className="flex min-h-9 items-center gap-3 border-b border-border text-[13px]">
+            <div className="flex min-h-9 items-center gap-3 border-b-hairline text-[13px]">
               <Checkbox
                 id="copy-to-customers-all"
                 checked={allShownPicked}

@@ -1504,7 +1504,7 @@ export default function InvoiceInboxWorkspace(_props: WorkspaceComponentProps) {
         surface drew two frames 24px apart with mismatched radii. */}
     <div className="xl:h-full flex flex-col xl:overflow-hidden">
       {/* Top bar */}
-      <header className="flex items-center justify-between gap-4 border-b px-4 py-2.5 flex-wrap">
+      <header className="flex items-center justify-between gap-4 border-b-hairline px-4 py-2.5 flex-wrap">
         <div className="flex items-center gap-2 min-w-0">
           <InboxIcon className="h-4 w-4 text-muted-foreground shrink-0" />
           <h1 className="text-sm shrink-0">{tNav('v3_incoming')}</h1>
@@ -1622,7 +1622,7 @@ export default function InvoiceInboxWorkspace(_props: WorkspaceComponentProps) {
           search when asked, and the number receipts arrive from. Nothing
           here is configuration; that still lives in Inställningar. */}
       {sourcesOpen && (
-        <div className="border-b bg-muted/20 text-xs">
+        <div className="border-b-hairline bg-muted/20 text-xs">
           {inboxAddress && (
             <div className="flex items-center gap-3 px-4 py-2 border-b-hairline">
               <EnvelopeIcon className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
@@ -1728,9 +1728,9 @@ export default function InvoiceInboxWorkspace(_props: WorkspaceComponentProps) {
           sit side-by-side as three panes. */}
       <div className="xl:flex-1 grid grid-cols-1 xl:grid-cols-[280px_minmax(0,1fr)_340px] xl:min-h-0 xl:overflow-hidden">
         {/* List: flows naturally below xl; bounded with internal scroll at xl+ */}
-        <aside className="border-b xl:border-b-0 xl:border-r bg-muted/20 pt-3 xl:overflow-y-auto xl:block">
+        <aside className="border-b-hairline xl:border-b-0 xl:border-r-hairline bg-muted/20 pt-3 xl:overflow-y-auto xl:block">
           {items.length > 0 && (
-            <div className="px-3 pb-3 space-y-2 border-b">
+            <div className="px-3 pb-3 space-y-2 border-b-hairline">
               <div className="relative">
                 <MagnifyingGlassIcon className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
                 <Input
@@ -1743,7 +1743,7 @@ export default function InvoiceInboxWorkspace(_props: WorkspaceComponentProps) {
             </div>
           )}
           {selectedIds.size > 0 && (
-            <div className="sticky top-0 z-10 flex flex-col gap-3 border-b bg-background/95 backdrop-blur px-4 py-3">
+            <div className="sticky top-0 z-10 flex flex-col gap-3 border-b-hairline bg-background/95 backdrop-blur px-4 py-3">
               {/* Count */}
               <span className="text-xs text-muted-foreground tabular-nums">
                 <span className="font-medium text-foreground">{selectedIds.size}</span>{' '}
@@ -2009,7 +2009,7 @@ export default function InvoiceInboxWorkspace(_props: WorkspaceComponentProps) {
             to just the list column. */}
         <aside
           className={cn(
-            'border-t xl:border-t-0 xl:border-l xl:overflow-y-auto pt-4 xl:block pb-4',
+            'border-t-hairline xl:border-t-0 xl:border-l-hairline xl:overflow-y-auto pt-4 xl:block pb-4',
             !hasAnyItem && 'hidden xl:block'
           )}
         >
@@ -2424,7 +2424,7 @@ function InboxRow({
   return (
     <li
       className={cn(
-        'group flex items-stretch border-b transition-colors',
+        'group flex items-stretch border-b-hairline transition-colors',
         selected ? 'bg-background border-l-2 border-l-primary' : 'hover:bg-background',
         isErrored && !selected && 'bg-destructive/[0.03]'
       )}
@@ -2714,7 +2714,7 @@ function PurchaseRow({
         type="button"
         onClick={onClick}
         className={cn(
-          'w-full text-left px-3 py-2 border-b transition-colors',
+          'w-full text-left px-3 py-2 border-b-hairline transition-colors',
           selected ? 'bg-secondary' : 'hover:bg-secondary/60',
         )}
       >
@@ -3152,7 +3152,7 @@ function FieldsRail({
   return (
     <div className="flex flex-col h-full">
       {arkivQuestion && (
-        <div className="border-b px-4 pb-1 pt-2">
+        <div className="border-b-hairline px-4 pb-1 pt-2">
           <div className="text-xs font-medium text-muted-foreground">{tArkivRail('question_rail_title')}</div>
           <QuestionCard key={arkivQuestion.id} question={arkivQuestion} compact onMore={onArkivMore} onAnswered={onArkivAnswered} />
         </div>
@@ -3167,7 +3167,7 @@ function FieldsRail({
         mailProvider={item.channel_context?.mail_provider ?? null}
         fallback={
           item.source === 'email' && (item.email_from || item.email_subject) ? (
-            <div className="border-b px-4 py-3 text-xs space-y-1">
+            <div className="border-b-hairline px-4 py-3 text-xs space-y-1">
               {item.email_from && (
                 <div className="flex gap-2">
                   <span className="text-muted-foreground w-14 shrink-0">Från</span>
@@ -3193,7 +3193,7 @@ function FieldsRail({
 
       {/* WhatsApp chat context (see waCtx derivation above). */}
       {showWaBlock && (
-        <div className="border-b px-4 py-3 text-xs space-y-1">
+        <div className="border-b-hairline px-4 py-3 text-xs space-y-1">
           <h3 className="text-xs text-muted-foreground mb-2">
             {t('wa_block_title')}
           </h3>
@@ -3235,7 +3235,7 @@ function FieldsRail({
         data?.pages ||
         (data?.totals?.total == null &&
           (data?.prominentAmounts ?? []).some((a) => Number.isFinite(a.amount) && a.amount !== 0))) && (
-        <div className="border-b px-4 py-3 text-xs space-y-1">
+        <div className="border-b-hairline px-4 py-3 text-xs space-y-1">
           {/* Same resolution as the list row (sender's +lev / +ver hint first,
               then the AI), so the pane never contradicts the badge. */}
           {resolvedKind && (
@@ -3295,7 +3295,7 @@ function FieldsRail({
       )}
 
       {item.error_message && (
-        <div className="bg-destructive/8 border-b px-4 py-3 text-xs space-y-2">
+        <div className="bg-destructive/8 border-b-hairline px-4 py-3 text-xs space-y-2">
           <div className="flex items-start gap-2">
             <ExclamationTriangleIcon className="h-3.5 w-3.5 text-destructive shrink-0 mt-0.5" />
             <div>
@@ -3324,7 +3324,7 @@ function FieldsRail({
           plain-text mail with no attachment. Rendered as selectable text so
           the code can be copied out. */}
       {item.source === 'email' && !item.document_id && (
-        <div className="border-b px-4 py-3">
+        <div className="border-b-hairline px-4 py-3">
           <h3 className="text-xs text-muted-foreground mb-2">
             {t('email_body_label')}
           </h3>
@@ -3340,7 +3340,7 @@ function FieldsRail({
 
       {/* Hint only: creation happens on the leverantörsfaktura form via "Skapa & välj" */}
       {showNoMatchHint && (
-        <div className="border-b bg-muted/30 px-4 py-2 text-xs text-muted-foreground">
+        <div className="border-b-hairline bg-muted/30 px-4 py-2 text-xs text-muted-foreground">
           <span className="text-foreground font-medium">{extractedSupplierName}</span>
           {' finns inte upplagd än. Den skapas när du gör leverantörsfakturan.'}
         </div>
@@ -3351,7 +3351,7 @@ function FieldsRail({
           Deliberately reason-agnostic: skip covers sandbox, BYO-extraction
           and unsliceable PDFs, not just page count anymore. */}
       {item.extraction_skipped && !isResolved && (
-        <div className="border-b bg-muted/30 px-4 py-2 text-xs text-muted-foreground">
+        <div className="border-b-hairline bg-muted/30 px-4 py-2 text-xs text-muted-foreground">
           {t('skipped_hint')}
         </div>
       )}
@@ -3364,7 +3364,7 @@ function FieldsRail({
         hasAi &&
         (docMime === 'image/heic' || docMime === 'image/heif') &&
         !hasAnyExtractedField(data) && (
-          <div className="border-b bg-muted/30 px-4 py-2 text-xs text-muted-foreground">
+          <div className="border-b-hairline bg-muted/30 px-4 py-2 text-xs text-muted-foreground">
             {t('heic_hint')}
           </div>
         )}
@@ -3382,7 +3382,7 @@ function FieldsRail({
         !hasAnyExtractedField(data) &&
         docMime !== 'image/heic' &&
         docMime !== 'image/heif' && (
-          <div className="border-b px-4 py-2">
+          <div className="border-b-hairline px-4 py-2">
             <Button
               variant="outline"
               className="w-full"
@@ -3494,7 +3494,7 @@ function FieldsRail({
       {/* Actions: hidden while AI extraction is in flight (optimistic
           placeholder AND staged 'processing' rows alike). */}
       {!inFlight && (
-      <div className="border-t px-4 py-3 space-y-2">
+      <div className="border-t-hairline px-4 py-3 space-y-2">
         {isProcessed && item.created_supplier_invoice_id ? (
           <Link href={`/supplier-invoices/${item.created_supplier_invoice_id}`} className="block">
             <Button variant="default" className="w-full">
@@ -4067,7 +4067,7 @@ export function EditableFieldsList({
         </button>
       )}
       {vatRows.length > 0 && (
-        <div className={cn('pt-2 border-t mt-3', variant === 'expanded' && 'sm:col-span-2 mt-1')}>
+        <div className={cn('pt-2 border-t-hairline mt-3', variant === 'expanded' && 'sm:col-span-2 mt-1')}>
           <p className="text-xs text-muted-foreground mb-1.5">
             Momsfördelning
           </p>

@@ -242,7 +242,7 @@ export function SupplierInvoiceReviewContent({
       <div className="hidden sm:block">
         <table className="w-full text-sm">
           <thead className="[&_th]:font-medium [&_th]:text-xs [&_th]:tracking-wider [&_th]:text-muted-foreground">
-            <tr className="border-b text-left">
+            <tr className="border-b-hairline text-left">
               <th className="py-2 w-20">{t('col_account')}</th>
               <th className="py-2">{t('col_description')}</th>
               <th className="py-2 w-28 text-right">{t('col_amount')}</th>
@@ -258,7 +258,7 @@ export function SupplierInvoiceReviewContent({
               // ordinary deductible VAT, never to RC self-assessment.
               const { vatRate: displayRate, vatAmount } = itemTotals[index]
               return (
-                <tr key={index} className="border-b last:border-0">
+                <tr key={index} className="border-b-hairline last:border-0">
                   <td className="py-2">
                     <AccountNumber number={item.account_number} size="sm" />
                   </td>
@@ -306,7 +306,7 @@ export function SupplierInvoiceReviewContent({
                 </div>
               )}
               <div className="flex items-center justify-between text-muted-foreground">
-                <span>{formatAmount(item.amount)} kr</span>
+                <span>{formatCurrency(item.amount, currency)}</span>
                 <span className="text-xs">{t('review_vat_inline', { rate: Math.round(displayRate * 100), amount: formatAmount(vatAmount) })}</span>
               </div>
             </div>
@@ -331,9 +331,9 @@ export function SupplierInvoiceReviewContent({
           </div>
         )}
         <Separator />
-        <div className="flex justify-between font-bold text-xl sm:text-2xl">
-          <span>{t('total_payable_label')}</span>
-          <span className="tabular-nums">{formatCurrency(figures.toPay, currency)}</span>
+        <div className="flex items-baseline justify-between">
+          <span className="text-[15px] font-medium text-strong">{t('total_payable_label')}</span>
+          <span className="font-display text-xl tabular-nums">{formatCurrency(figures.toPay, currency)}</span>
         </div>
         {currency !== 'SEK' && exchangeRate && (
           <div className="flex justify-between text-muted-foreground">
@@ -351,7 +351,7 @@ export function SupplierInvoiceReviewContent({
       {/* Verifikation preview */}
       {showsVoucher ? (
         <div className="rounded-lg p-3 sm:p-4 space-y-2 bg-control shadow-raised">
-          <p className="text-sm font-semibold text-muted-foreground">
+          <p className="text-sm font-medium text-muted-foreground">
             {t('review_voucher_preview_title')}
             {showingSek && (
               <span className="ml-1.5 font-normal text-xs">{t('review_voucher_in_sek_suffix')}</span>
@@ -377,7 +377,7 @@ export function SupplierInvoiceReviewContent({
 
       {/* Payment reference */}
       {paymentReference && (
-        <div className="border-t pt-3 text-sm text-muted-foreground">
+        <div className="border-t-hairline pt-3 text-sm text-muted-foreground">
           <p>{t('review_payment_reference_inline', { reference: paymentReference })}</p>
         </div>
       )}

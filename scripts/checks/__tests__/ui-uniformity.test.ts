@@ -165,6 +165,22 @@ describe('findInSource', () => {
     expect(rules(`const ok = await confirm({ title: 'x' })`)).toEqual([])
   })
 
+  it('flags a divider drawn at 1px, not the hairlines or a line with its own colour', () => {
+    expect(rules(`const r = <tr className="border-b font-medium" />`)).toEqual(['full-divider'])
+    expect(rules(`const f = <div className="sticky bottom-0 border-t border-border" />`)).toEqual(['full-divider'])
+    expect(rules(`const a = <aside className="xl:border-r" />`)).toEqual(['full-divider'])
+    expect(rules(`const t = <tr className="border-t-2 font-medium" />`)).toEqual(['full-divider'])
+    expect(rules(`const l = <ul className="divide-y divide-border" />`)).toEqual(['full-divider'])
+    expect(rules(`const ok = <tr className="border-b-hairline last:border-0" />`)).toEqual([])
+    expect(rules(`const ok = <tr className="border-t-total font-medium" />`)).toEqual([])
+    expect(rules(`const ok = <ul className="divide-y-hairline" />`)).toEqual([])
+    expect(rules(`const ok = <ul className="divide-y divide-destructive/20" />`)).toEqual([])
+    expect(rules(`const ok = <div className="border-t border-destructive pt-2" />`)).toEqual([])
+    expect(rules(`const ok = <span className="border-l border-primary-foreground/20" />`)).toEqual([])
+    expect(rules(`const ok = <div className="border-t border-dashed border-border" />`)).toEqual([])
+    expect(rules(`const ok = <div className="rounded-lg border border-border" />`)).toEqual([])
+  })
+
   it('reads class strings, not comments or import paths', () => {
     expect(rules(`// the old list used shadow-lg and duration-200\nimport x from './shadow-lg'`)).toEqual([])
   })

@@ -238,7 +238,7 @@ export function InvoiceUnderlagSection({
       ) : rows.length + pending.length === 0 ? (
         <p className="text-sm text-muted-foreground">{t('empty')}</p>
       ) : (
-        <ul className="stagger-enter divide-y divide-border text-sm">
+        <ul className="stagger-enter divide-y-hairline text-sm">
           {rows.map((row) => (
             <li key={row.document_id} className="flex min-w-0 items-center gap-3 py-2">
               <DocumentTextIcon className="h-4 w-4 shrink-0 text-muted-foreground" />

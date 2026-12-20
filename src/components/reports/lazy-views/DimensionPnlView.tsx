@@ -139,7 +139,7 @@ export default function DimensionPnlView({ periodId, dateRange, budgetId = null 
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
-                <tr className="border-b text-xs text-muted-foreground">
+                <tr className="border-b-hairline text-xs text-muted-foreground">
                   <th className="text-left font-medium px-4 py-2 w-20">Konto</th>
                   <th className="text-left font-medium px-4 py-2">Kontonamn</th>
                   {data.columns.map((c, i) => (
@@ -157,12 +157,12 @@ export default function DimensionPnlView({ periodId, dateRange, budgetId = null 
                 {data.groups.map((group) => (
                   <React.Fragment key={group.class}>
                     <tr className="bg-muted/30">
-                      <td colSpan={colCount} className="px-4 py-2 text-xs font-semibold text-muted-foreground">
+                      <td colSpan={colCount} className="px-4 py-2 text-xs font-medium text-muted-foreground">
                         {group.class_label}
                       </td>
                     </tr>
                     {group.rows.map((row) => (
-                      <tr key={row.account_number} className="border-b last:border-0">
+                      <tr key={row.account_number} className="border-b-hairline last:border-0">
                         <td className="px-4 py-1.5">
                           <AccountNumber number={row.account_number} name={row.account_name} />
                         </td>
@@ -175,7 +175,7 @@ export default function DimensionPnlView({ periodId, dateRange, budgetId = null 
                         <td className="px-4 py-1.5 text-right tabular-nums font-medium">{formatAmount(row.total)}</td>
                       </tr>
                     ))}
-                    <tr className="border-b font-medium">
+                    <tr className="border-b-hairline font-medium">
                       <td colSpan={2} className="px-4 py-1.5 text-right text-muted-foreground">
                         Summa
                       </td>

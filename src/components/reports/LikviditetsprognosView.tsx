@@ -498,7 +498,7 @@ export function LikviditetsprognosReport({
         <section className="space-y-3">
           <h2 className="text-sm font-medium text-muted-foreground">{t('past_title')}</h2>
           <div className="text-xs text-muted-foreground">{t('past_hint')}</div>
-          <ul className="divide-y divide-border border-y border-border text-[13px]">
+          <ul className="divide-y-hairline border-y border-border text-[13px]">
             {pastRows.map((row) => (
               <li key={row.cash_forecast_row_id} className="flex items-center gap-3 py-2">
                 <span className="w-20 shrink-0 tabular-nums text-muted-foreground">{formatDate(row.expected_date)}</span>

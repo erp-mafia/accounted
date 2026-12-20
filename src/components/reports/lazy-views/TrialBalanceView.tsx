@@ -125,7 +125,7 @@ export default function TrialBalanceView({
             {viewMode === 'simplified' ? (
               <table className="w-full text-sm tabular-nums min-w-[500px]">
                 <thead className="[&_th]:font-medium [&_th]:text-xs [&_th]:tracking-wider [&_th]:text-muted-foreground">
-                  <tr className="border-b text-left">
+                  <tr className="border-b-hairline text-left">
                     <th className="py-2 w-8"></th>
                     <th className="py-2 w-20">Konto</th>
                     <th className="py-2">Namn</th>
@@ -151,7 +151,7 @@ export default function TrialBalanceView({
             ) : (
               <table className="w-full text-sm tabular-nums min-w-[600px]">
                 <thead className="[&_th]:font-medium [&_th]:text-xs [&_th]:tracking-wider [&_th]:text-muted-foreground">
-                  <tr className="border-b text-left">
+                  <tr className="border-b-hairline text-left">
                     <th className="py-2 w-8"></th>
                     <th className="py-2 w-20">Konto</th>
                     <th className="py-2">Namn</th>
@@ -173,7 +173,7 @@ export default function TrialBalanceView({
                   ))}
                 </tbody>
                 <tfoot>
-                  <tr className="font-semibold border-t-2">
+                  <tr className="font-medium border-t-total text-strong">
                     <td className="py-2"></td>
                     <td colSpan={2} className="py-2">Summa</td>
                     <td className="py-2 text-right">
@@ -245,7 +245,7 @@ function TrialBalanceSimplifiedRow({
 
   return (
     <>
-      <tr className="border-b last:border-0 hover:bg-secondary/35 transition-colors">
+      <tr className="border-b-hairline last:border-0 hover:bg-secondary/35 transition-colors">
         <td className="py-2" onClick={(e) => e.stopPropagation()}>
           {toggle}
         </td>
@@ -296,7 +296,7 @@ function TrialBalanceDetailedRow({
 
   return (
     <>
-      <tr className="border-b last:border-0 hover:bg-secondary/35 transition-colors">
+      <tr className="border-b-hairline last:border-0 hover:bg-secondary/35 transition-colors">
         <td className="py-2" onClick={(e) => e.stopPropagation()}>
           {toggle}
         </td>

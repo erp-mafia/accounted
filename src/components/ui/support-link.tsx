@@ -609,7 +609,7 @@ export function SupportLink({
     list.length > 0 && (
       <section>
         <p className={SECTION_LABEL_CLASS}>{label}</p>
-        <ul className="overflow-hidden divide-y divide-border">{list.map(ticketRow)}</ul>
+        <ul className="overflow-hidden divide-y-hairline">{list.map(ticketRow)}</ul>
       </section>
     )
 

@@ -742,7 +742,7 @@ export function SigningPage({ basePath, initial, variant, nextStep = null }: Sig
         </main>
       </div>
       <div className="mx-auto w-full max-w-3xl px-4 md:px-6">
-        <aside className="flex flex-col gap-6 rounded-lg p-6 lg:fixed lg:bottom-0 lg:right-0 lg:top-16 lg:w-80 lg:gap-8 lg:overflow-y-auto lg:rounded-none lg:border-0 lg:border-l lg:px-6 lg:py-8 bg-control shadow-raised">
+        <aside className="flex flex-col gap-6 rounded-lg p-6 lg:fixed lg:bottom-0 lg:right-0 lg:top-16 lg:w-80 lg:gap-8 lg:overflow-y-auto lg:rounded-none lg:border-l-hairline lg:px-6 lg:py-8 bg-control shadow-raised">
           {details}
         </aside>
       </div>

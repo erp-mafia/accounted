@@ -49,7 +49,7 @@ function RequiredMark() {
 
 // Small caps section label; sections are separated by a hairline divider
 // instead of being boxed in their own cards (compact, Linear-style layout).
-const SECTION_HEADER = 'text-xs font-semibold text-muted-foreground'
+const SECTION_HEADER = 'text-xs font-medium text-muted-foreground'
 
 /** Compact label + control stack shared by every field in the dialog. */
 function Field({
@@ -353,7 +353,7 @@ function NewEmployeeForm({ onCreated, onCancel }: { onCreated: () => void; onCan
   return (
     <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
       <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
-        <div className="divide-y divide-border">
+        <div className="divide-y-hairline">
         {/* Personuppgifter */}
         <section className="space-y-3 py-4 first:pt-0">
           <h3 className={SECTION_HEADER}>Personuppgifter</h3>

@@ -377,7 +377,7 @@ export default function JournalEntryAttachments({
   if (loading) {
     return (
       // The button row and one document row: what most verifikat resolve into.
-      <LateReveal className={embedded ? (panel ? PANEL_BOX_CLASS : undefined) : 'border-t pt-3 mt-3'} aria-label={t('loading')}>
+      <LateReveal className={embedded ? (panel ? PANEL_BOX_CLASS : undefined) : 'border-t-hairline pt-3 mt-3'} aria-label={t('loading')}>
         <div className={cn('mb-2 flex items-center gap-2', embedded ? 'justify-end' : 'justify-between')}>
           {!embedded && <Skeleton className="h-4 w-20" />}
           <div className="flex items-center gap-2">
@@ -398,7 +398,7 @@ export default function JournalEntryAttachments({
   const inViewer = panel ? panelDocument(documents, pickedDoc) : null
 
   return (
-    <div className={embedded ? (panel ? PANEL_BOX_CLASS : undefined) : 'border-t pt-3 mt-3'}>
+    <div className={embedded ? (panel ? PANEL_BOX_CLASS : undefined) : 'border-t-hairline pt-3 mt-3'}>
       <input
         ref={replaceFileInputRef}
         type="file"

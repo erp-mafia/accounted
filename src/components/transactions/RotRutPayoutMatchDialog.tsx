@@ -199,7 +199,7 @@ export default function RotRutPayoutMatchDialog({
                     )}
                   </div>
                   {request.invoices.length > 0 && (
-                    <div className="pt-2 border-t space-y-1">
+                    <div className="pt-2 border-t-hairline space-y-1">
                       <p className="text-xs font-medium text-muted-foreground">{t('invoices_title')}</p>
                       <ul className="text-sm space-y-0.5">
                         {request.invoices.map((inv, i) => (
@@ -216,7 +216,7 @@ export default function RotRutPayoutMatchDialog({
                 </div>
               ))}
               {isSet && (
-                <div className="flex justify-between border-t pt-2 text-sm font-medium">
+                <div className="flex justify-between border-t-total pt-2 text-sm font-medium">
                   <span>{t('requests_total_label')}</span>
                   <span className="tabular-nums">{formatCurrency(expected, 'SEK')}</span>
                 </div>

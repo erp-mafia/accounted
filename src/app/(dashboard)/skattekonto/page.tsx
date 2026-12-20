@@ -1341,7 +1341,7 @@ function SkattekontoTable({
               <tr className="bg-muted/30">
                 <td
                   colSpan={5}
-                  className="px-4 py-2 text-xs font-semibold text-muted-foreground"
+                  className="px-4 py-2 text-xs font-medium text-muted-foreground"
                 >
                   {section.label}
                   {inBooks && section.key === 'booked' && section.rows.some((r) => isOpenSkattekontoRow(r, openingDate)) && (

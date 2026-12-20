@@ -319,7 +319,7 @@ export default function VoucherGapNotice({
       </div>
 
       {showExplained && explained.length > 0 && (
-        <div className="divide-y divide-border border-b-hairline text-[13px] leading-5">
+        <div className="divide-y-hairline border-b-hairline text-[13px] leading-5">
           {explained.map((gap) => {
             const key = gapKey(gap)
             const range = formatVoucherGapRange(gap, joiner)
@@ -354,7 +354,7 @@ export default function VoucherGapNotice({
       )}
 
       {showCancelled && cancelled.length > 0 && (
-        <div className="divide-y divide-border border-b-hairline text-[13px] leading-5">
+        <div className="divide-y-hairline border-b-hairline text-[13px] leading-5">
           {cancelled.map((entry) => (
             <div
               key={entry.id}

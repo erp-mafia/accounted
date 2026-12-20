@@ -240,7 +240,7 @@ export function KPISettingsDialog({ preferences, onSave, saving }: KPISettingsDi
           </div>
         </div>
 
-        <div className="flex items-center justify-between pt-2 border-t mt-2">
+        <div className="flex items-center justify-between pt-2 border-t-hairline mt-2">
           <button
             type="button"
             onClick={handleReset}

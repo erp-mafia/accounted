@@ -221,7 +221,7 @@ export function FiscalYearResetDialog({
 
             {!retainedHistory && <div>
               <h3 className="mb-2 text-sm font-medium">{t('fy_reset_summary_heading')}</h3>
-              <dl className="divide-y divide-border border-y border-border">
+              <dl className="divide-y-hairline border-y border-border">
                 <div className="flex items-center justify-between py-2 text-sm">
                   <dt className="text-muted-foreground">{t('fy_reset_summary_year')}</dt>
                   <dd className="font-medium">

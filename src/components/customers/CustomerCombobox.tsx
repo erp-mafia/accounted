@@ -321,7 +321,7 @@ export default function CustomerCombobox<T extends SearchableCustomer>({
         )
       })}
       {capped && (
-        <div className={cn('sticky bottom-0 border-t border-input px-3 py-2 text-xs text-muted-foreground', POPOVER_STICKY_FILL_CLASS)}>
+        <div className={cn('sticky bottom-0 border-t-hairline px-3 py-2 text-xs text-muted-foreground', POPOVER_STICKY_FILL_CLASS)}>
           {t('capped', { shown: items.length, total: result.total })}
         </div>
       )}

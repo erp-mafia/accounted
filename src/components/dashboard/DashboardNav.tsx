@@ -802,7 +802,7 @@ export default function DashboardNav({ navGate, isSandbox = false, extensionNavI
               {favoriteItems.length > 0 && (
                 <nav aria-label={tNav('v3_favorites')} className="mb-1.5">
                   <div className="flex items-center gap-3 mb-1.5 px-3">
-                    <span className="text-xs font-semibold text-muted-foreground">{tNav('v3_favorites')}</span>
+                    <span className="text-xs font-medium text-muted-foreground">{tNav('v3_favorites')}</span>
                     <div className="flex-1 h-px bg-border/30" />
                   </div>
                   <div className="space-y-0.5">
@@ -887,7 +887,7 @@ export default function DashboardNav({ navGate, isSandbox = false, extensionNavI
               {visibleExtensionNavItems.length > 0 && (
                 <>
                   <div className="flex items-center gap-3 my-1.5 px-3">
-                    <span className="text-xs font-semibold text-muted-foreground">{tNav('group_extensions')}</span>
+                    <span className="text-xs font-medium text-muted-foreground">{tNav('group_extensions')}</span>
                     <div className="flex-1 h-px bg-border/30" />
                   </div>
                   <div className="space-y-0.5">
@@ -908,7 +908,7 @@ export default function DashboardNav({ navGate, isSandbox = false, extensionNavI
 
               {/* Mitt konto divider */}
               <div className="flex items-center gap-3 my-1.5 px-3">
-                <span className="text-xs font-semibold text-muted-foreground">{tNav('mitt_konto')}</span>
+                <span className="text-xs font-medium text-muted-foreground">{tNav('mitt_konto')}</span>
                 <div className="flex-1 h-px bg-border/30" />
               </div>
 

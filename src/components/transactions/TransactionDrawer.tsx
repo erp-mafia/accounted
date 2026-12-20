@@ -213,7 +213,7 @@ export function TransactionDrawer({
       <div className={cn('min-h-0 flex-1 overflow-y-auto', AGENT_FAB_CLEARANCE_CLASS)}>
         {!booked && (
           <div className="border-b-hairline px-5 py-3">
-            <p className="mb-1.5 text-xs font-semibold text-muted-foreground">{t('drawer_category')}</p>
+            <p className="mb-1.5 text-xs font-medium text-muted-foreground">{t('drawer_category')}</p>
             <button
               type="button"
               className={cn(
@@ -235,7 +235,7 @@ export function TransactionDrawer({
         )}
 
         <div className="border-b-hairline px-5 py-3">
-          <p className="mb-1.5 text-xs font-semibold text-muted-foreground">{t('drawer_actions')}</p>
+          <p className="mb-1.5 text-xs font-medium text-muted-foreground">{t('drawer_actions')}</p>
           <div className="flex flex-col items-start gap-1.5">
             <Button onClick={(e) => onPrimary(e.currentTarget)} disabled={processing}>
               {primaryLabel}
@@ -270,7 +270,7 @@ export function TransactionDrawer({
         </div>
 
         <div className="border-b-hairline px-5 py-3">
-          <p className="mb-1.5 flex items-center justify-between text-xs font-semibold text-muted-foreground">
+          <p className="mb-1.5 flex items-center justify-between text-xs font-medium text-muted-foreground">
             <span>{t('underlag_heading')}</span>
             {underlag?.source && (
               <span className="font-normal normal-case tracking-normal">{t(`underlag_source_${underlag.source}`)}</span>
@@ -348,7 +348,7 @@ export function TransactionDrawer({
             something missing. */}
         {(accountLabel || originalName || transaction.original_description || giroCounterparty || counterpartyIban || methodLabel || booked || skvCounterpartDate || isPreMigration || extra || orgNumber || billingCountry || cardCountry || transaction.stripe_managed_payments || instructed || balanceAfter || (transaction.currency !== 'SEK' && transaction.amount_sek != null)) && (
         <div className="px-5 py-3">
-          <p className="mb-1.5 text-xs font-semibold text-muted-foreground">{t('drawer_details')}</p>
+          <p className="mb-1.5 text-xs font-medium text-muted-foreground">{t('drawer_details')}</p>
           <dl className="grid grid-cols-[110px_1fr] gap-x-3 gap-y-1.5 text-xs">
             {fact(
               t('drawer_account'),

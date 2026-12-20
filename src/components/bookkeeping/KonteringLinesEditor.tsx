@@ -307,7 +307,7 @@ export function KonteringLinesEditor({
           // beside the editor (components/bookkeeping/BookingFigures.tsx).
           data-kontering-account={line.account_number || undefined}
           className={cn(
-            'grid grid-cols-[minmax(0,1fr)_auto] gap-2 border-b pb-3 last:border-0 sm:items-start sm:border-0 sm:pb-0',
+            'grid grid-cols-[minmax(0,1fr)_auto] gap-2 border-b-hairline pb-3 last:border-0 sm:items-start sm:border-0 sm:pb-0',
             columns,
           )}
         >

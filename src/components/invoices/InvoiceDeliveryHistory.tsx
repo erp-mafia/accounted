@@ -124,7 +124,7 @@ export function InvoiceDeliveryHistory({
       {entries.length === 0 ? (
         <p className="text-sm text-muted-foreground">{t(EMPTY_STATE_KEYS[emptyState ?? 'predates_history'])}</p>
       ) : (
-        <div className="divide-y divide-border">
+        <div className="divide-y-hairline">
           {entries.map((entry) => {
             if (entry.kind === 'mailbox') {
               // A mailbox send: provider, time and outcome on one line. A

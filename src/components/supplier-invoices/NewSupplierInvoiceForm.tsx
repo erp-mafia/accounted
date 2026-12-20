@@ -2230,7 +2230,7 @@ export default function NewSupplierInvoiceForm({
       )}
 
       <form onSubmit={handleSubmit(onSubmit)}>
-        <div className="divide-y divide-border">
+        <div className="divide-y-hairline">
           {/* ── Underlag (first: dokument-först) ─────────────────── */}
           <section className="pb-6">
             <SectionLabel>{t('section_underlag')}</SectionLabel>

@@ -47,7 +47,7 @@ function AmountLine({
     <div
       className={cn(
         'grid grid-cols-[minmax(0,1fr)_auto] items-center gap-4 border-b-hairline px-3 py-2.5 text-sm',
-        total && 'border-t-total font-semibold text-strong',
+        total && 'border-t-total font-medium text-strong',
         className,
       )}
     >

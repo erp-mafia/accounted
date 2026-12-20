@@ -300,7 +300,7 @@ export function BankSelector({
               {popularBanks.length > 0 && (
                 <section>
                   <SectionLabel>Populära banker</SectionLabel>
-                  <div className="divide-y divide-border border-t-hairline">
+                  <div className="divide-y-hairline border-t-hairline">
                     {popularBanks.map((bank) => (
                       <BankRow key={bank.name} bank={bank} isConnecting={isConnecting} connectingBankName={connectingBankName} onConnect={onConnect} />
                     ))}
@@ -310,7 +310,7 @@ export function BankSelector({
               {otherBanks.length > 0 && (
                 <section>
                   {popularBanks.length > 0 && <SectionLabel>Alla banker</SectionLabel>}
-                  <div className="divide-y divide-border border-t-hairline">
+                  <div className="divide-y-hairline border-t-hairline">
                     {otherBanks.map((bank) => (
                       <BankRow key={bank.name} bank={bank} isConnecting={isConnecting} connectingBankName={connectingBankName} onConnect={onConnect} />
                     ))}

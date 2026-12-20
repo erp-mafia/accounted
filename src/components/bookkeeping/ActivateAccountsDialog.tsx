@@ -114,7 +114,7 @@ export function ActivateAccountsDialog({
           )}
 
           {!loading && knownRows.length > 0 && (
-            <ul className="divide-y divide-border">
+            <ul className="divide-y-hairline">
               {knownRows.map((r) => (
                 <li key={r.account_number} className="flex items-baseline gap-3 px-3 py-2">
                   <span className="font-mono text-foreground w-14 shrink-0">{r.account_number}</span>

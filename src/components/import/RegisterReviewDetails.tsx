@@ -150,7 +150,7 @@ export function RegisterRowDetails<R>({
 }) {
   if (colSpan === undefined) return null
   return (
-    <tr className="border-b last:border-0">
+    <tr className="border-b-hairline last:border-0">
       <td colSpan={colSpan} className="p-0">
         <RowFoldout>
           {errors.length > 0 && (

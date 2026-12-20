@@ -81,7 +81,7 @@ const F_SKATT_LABELS: Record<string, string> = {
 
 // Section headers inside the edit dialog (same idiom as NewEmployeeDialog:
 // borderless sections split by hairline dividers, no per-section cards).
-const SECTION_HEADER = 'text-xs font-semibold text-muted-foreground'
+const SECTION_HEADER = 'text-xs font-medium text-muted-foreground'
 
 function RequiredMark() {
   return <span className="text-destructive ml-0.5">*</span>
@@ -834,7 +834,7 @@ export default function EmployeeDetailPage({ params }: { params: Promise<{ id: s
           </DialogHeader>
           <form {...editFormProps} onSubmit={handleSave} className="flex min-h-0 flex-1 flex-col">
             <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
-              <div className="divide-y divide-border">
+              <div className="divide-y-hairline">
                 {/* Person & kontakt - name, contact, and address */}
                 <section className="space-y-4 py-4 first:pt-0">
                   <h3 className={SECTION_HEADER}>{t('form_personal_info')}</h3>

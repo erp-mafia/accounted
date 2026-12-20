@@ -189,7 +189,7 @@ export default function SplitOpeningBalanceDialog({ fiscalPeriodId, open, onOpen
                     return (
                       <Fragment key={account.account_number}>
                         <TableRow className="bg-muted/30">
-                          <TableCell colSpan={3} className="py-2 text-xs font-semibold text-muted-foreground">
+                          <TableCell colSpan={3} className="py-2 text-xs font-medium text-muted-foreground">
                             <span className="tabular-nums">{account.account_number}</span>
                             {account.account_name ? ` ${account.account_name}` : ''}
                             <span className="ml-2 font-normal tabular-nums">{formatRowAmount(account.total)}</span>

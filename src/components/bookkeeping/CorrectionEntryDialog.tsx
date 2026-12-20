@@ -470,7 +470,7 @@ export default function CorrectionEntryDialog({ entry, open, onOpenChange, onCor
           />
 
           {/* Balance summary */}
-          <div className="flex justify-end gap-6 text-sm pt-2 border-t">
+          <div className="flex justify-end gap-6 text-sm pt-2 border-t-hairline">
             <div>
               <span className="text-muted-foreground mr-2">Debet:</span>
               <span className={!isBalanced ? 'text-destructive font-medium' : 'font-medium'}>

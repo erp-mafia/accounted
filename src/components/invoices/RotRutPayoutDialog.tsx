@@ -616,7 +616,7 @@ export default function RotRutPayoutDialog({
                   }
                 />
               ) : (
-                <div className="max-h-64 divide-y overflow-y-auto">
+                <div className="max-h-64 divide-y-hairline overflow-y-auto">
                   {visibleCandidates.map((candidate) => {
                     const checkboxId = `rot-rut-${candidate.invoice_id}`
                     const checked = selectedIds.has(candidate.invoice_id)
@@ -808,7 +808,7 @@ export default function RotRutPayoutDialog({
               </details>
             )}
 
-            <section className="space-y-3 border-t pt-5" aria-labelledby="rot-rut-history-title">
+            <section className="space-y-3 border-t-hairline pt-5" aria-labelledby="rot-rut-history-title">
               <div>
                 <h2 id="rot-rut-history-title" className="text-sm">
                   {t('rot_rut_history_title')}

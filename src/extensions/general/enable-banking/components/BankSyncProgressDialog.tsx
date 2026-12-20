@@ -180,7 +180,7 @@ export function BankSyncProgressDialog({
                 {formatElapsed(elapsedSec)}
               </span>
             </div>
-            <ul className="divide-y divide-border text-sm">
+            <ul className="divide-y-hairline text-sm">
               {enabledAccounts.map((a) => (
                 <li key={a.uid} className="flex items-center justify-between gap-3 px-3 py-2">
                   <span className="truncate">{a.name || a.iban || a.uid}</span>

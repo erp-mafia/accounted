@@ -3324,7 +3324,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
                 </table>
 
                 {/* Mobile: one flat row per line, no numeric columns to cram. */}
-                <div className="divide-y divide-border text-sm sm:hidden">
+                <div className="divide-y-hairline text-sm sm:hidden">
                   {invoice.items.map((item) =>
                     isTextLikeLine(item) ? (
                       <p key={item.id} className="whitespace-pre-line py-3 text-muted-foreground">{item.description || ' '}</p>
@@ -3776,7 +3776,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
                 ) : paymentGap.kind === 'unreadable' ? (
                   <span className="text-muted-foreground">{t('payment_status_unavailable')}</span>
                 ) : (
-                  <ul className="divide-y divide-border">
+                  <ul className="divide-y-hairline">
                     {paymentHistory.map((p) => {
                       const voucherLabel =
                         p.voucher_series && p.voucher_number != null
@@ -3900,7 +3900,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
               }
             >
               {reminders.length > 0 ? (
-                <ul className="divide-y divide-border text-sm">
+                <ul className="divide-y-hairline text-sm">
                   {reminders.map((reminder) => (
                     <li key={reminder.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 py-2">
                       <span className="tabular-nums text-muted-foreground">{formatDate(reminder.sent_at)}</span>

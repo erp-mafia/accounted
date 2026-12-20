@@ -178,7 +178,7 @@ export function EmployeeBenefitsPanel({ employeeId, canWrite }: { employeeId: st
       ) : benefits.length === 0 ? (
         <p className="text-sm text-muted-foreground">{t('benefits_empty')}</p>
       ) : (
-        <ul className="divide-y divide-border text-sm">
+        <ul className="divide-y-hairline text-sm">
           {benefits.map((b) => {
             const typeLabel = t(`benefits_type_${b.benefit_type}`)
             // The description defaults to the Swedish type label when left

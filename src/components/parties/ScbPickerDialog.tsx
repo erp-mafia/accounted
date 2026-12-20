@@ -128,7 +128,7 @@ export function ScbPickerDialog({
           ) : current?.failed ? (
             <p className="text-sm text-muted-foreground">{t('registry_unavailable_title')}</p>
           ) : candidates.length > 0 ? (
-            <ul className="max-h-80 divide-y divide-border overflow-y-auto" role="listbox" aria-label={t('picker_title')}>
+            <ul className="max-h-80 divide-y-hairline overflow-y-auto" role="listbox" aria-label={t('picker_title')}>
               {candidates.map((c) => {
                 const isSelected = selected === c.orgNumber
                 return (

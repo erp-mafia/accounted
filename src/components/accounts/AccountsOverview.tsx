@@ -230,7 +230,7 @@ export default function AccountsOverview({ autorun = false }: { autorun?: boolea
                 {manual.length > 0 && (
                   <Fragment>
                     <tr className="bg-muted/30">
-                      <td colSpan={COLUMNS} className="px-0 py-2 text-xs font-semibold text-muted-foreground">
+                      <td colSpan={COLUMNS} className="px-0 py-2 text-xs font-medium text-muted-foreground">
                         <span className="flex items-center gap-3">
                           <span>
                             {tRec('rail_group_manual')}
