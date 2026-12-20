@@ -109,7 +109,7 @@ export function ConnectionStatusPanel({ data, connection, onChanged }: Props) {
         <SettingsGroup label={t('step_terms')} help={termsChanged ? tp('terms_changed') : undefined}>
           {termsUrl ? (
             <SettingsRow label={tp('terms_read')}>
-              <a href={termsUrl} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">
+              <a href={termsUrl} target="_blank" rel="noopener noreferrer" className="underline underline-offset-[3px]">
                 {terms.version}
               </a>
             </SettingsRow>

@@ -386,7 +386,7 @@ function DayStatus({ day, t }: { day: PosDayJson; t: ReturnType<typeof useTransl
       <Link
         href={`/bookkeeping/${day.journal_entry_id}`}
         onClick={(e) => e.stopPropagation()}
-        className="text-xs text-muted-foreground underline decoration-foreground/25 underline-offset-4 hover:text-foreground"
+        className="text-xs text-muted-foreground underline decoration-foreground/25 underline-offset-[3px] hover:text-foreground"
       >
         {t('status_booked')}
       </Link>

@@ -374,7 +374,7 @@ export function IntakeAddressRow({
                 type="button"
                 onClick={() => void onStopPrevious(previous)}
                 aria-label={t('address_previous_stop_aria', { address: previous })}
-                className="text-muted-foreground underline decoration-foreground/25 underline-offset-2 hover:text-foreground"
+                className="text-muted-foreground underline decoration-foreground/25 underline-offset-[3px] hover:text-foreground"
               >
                 {t('address_previous_stop')}
               </button>
@@ -1353,7 +1353,7 @@ function BilloCreateForm({ onCancel, onCreated }: { onCancel: () => void; onCrea
           href="https://billo.life/terms"
           target="_blank"
           rel="noopener noreferrer"
-          className="underline underline-offset-2 hover:text-foreground"
+          className="underline underline-offset-[3px] hover:text-foreground"
         >
           {t('billo_terms')}
         </a>

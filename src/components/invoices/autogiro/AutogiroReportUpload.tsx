@@ -386,7 +386,7 @@ function ResultNotes({ result, t }: { result: ReportResponse; t: AutogiroT }) {
         <div className="flex flex-wrap items-center gap-3">
           <p>{t('answer_file_saved')}</p>
           <Button type="button" variant="ghost" onClick={() => saveAnswerFile(result.answer_file!)}>
-            <ArrowDownTrayIcon className="h-3.5 w-3.5" aria-hidden="true" />
+            <ArrowDownTrayIcon className="h-4 w-4" aria-hidden="true" />
             {t('answer_file_again')}
           </Button>
         </div>

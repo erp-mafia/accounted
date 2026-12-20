@@ -67,7 +67,7 @@ export default async function ByraHomePage() {
       <p className="text-base text-muted-foreground">
         <Link
           href="/clients"
-          className="font-medium text-strong underline decoration-foreground/25 underline-offset-4 transition-colors duration-150 hover:decoration-foreground/60"
+          className="font-medium text-strong underline decoration-foreground/25 underline-offset-[3px] transition-colors duration-150 hover:decoration-foreground/60"
         >
           {t('home_summary_attention', { count: needsAction, total: clients.length })}
         </Link>

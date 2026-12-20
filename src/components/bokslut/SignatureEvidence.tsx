@@ -43,7 +43,7 @@ type EvidenceDocument = Pick<ArkivDocumentRow, 'document_id' | 'title' | 'docume
 export type HandSigningMethod = 'paper_original' | 'advanced_e_signature'
 
 const TEXT_LINK_CLASS =
-  'text-foreground underline underline-offset-4 decoration-foreground/25 hover:decoration-foreground'
+  'text-foreground underline underline-offset-[3px] decoration-foreground/25 hover:decoration-foreground'
 
 export interface SignatureEvidence {
   /** The evidence reference: document:<id> for an archive document, or one of the person's own. */

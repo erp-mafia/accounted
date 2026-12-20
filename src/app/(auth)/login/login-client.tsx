@@ -696,7 +696,7 @@ export function LoginClient({
                     <button
                       type="button"
                       onClick={openResetForm}
-                      className="font-medium underline underline-offset-2"
+                      className="font-medium underline underline-offset-[3px]"
                     >
                       {tAuth('request_new_reset_link')}
                     </button>
@@ -724,7 +724,7 @@ export function LoginClient({
                 <p className="mt-1">
                   <Link
                     href={registerHref}
-                    className="text-muted-foreground underline underline-offset-2 hover:text-foreground transition-colors"
+                    className="text-muted-foreground underline underline-offset-[3px] hover:text-foreground transition-colors"
                   >
                     {tAuth('bankid_no_account_create')}
                   </Link>
@@ -806,7 +806,7 @@ export function LoginClient({
                             <button
                               type="button"
                               onClick={openResetForm}
-                              className="font-medium underline underline-offset-2"
+                              className="font-medium underline underline-offset-[3px]"
                             >
                               {tAuth('login_error_reset_link')}
                             </button>

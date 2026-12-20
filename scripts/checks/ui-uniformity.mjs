@@ -33,6 +33,13 @@
  *                           -widest) on a 12px label, also through
  *                           [&_th]:: the uppercase is gone (small-caps-label),
  *                           and TH_CLASS sets labels without tracking.
+ *   underline-offset        a link underlined at another offset than the 3px
+ *                           the link primitives use (Button link, AttnLine,
+ *                           QUIET_LINK_CLASS). A dotted hint underline is a
+ *                           different mark and passes.
+ *   button-icon-size        an icon in a <Button> set at 12 or 14px: button
+ *                           icons are 16px (h-4 w-4) at every button size;
+ *                           a chevron caret may be smaller.
  *   button-spinner          a SpinnerIcon rendered inside a <Button>. Pass
  *                           loading={...}; the button owns the spinner.
  *   off-token-duration      a duration other than 100 (the press), 150 (state
@@ -98,6 +105,8 @@
  *   em-dash-in-text         a message with an em dash; the house punctuation
  *                           is a colon, comma or semicolon (a range keeps its
  *                           en dash: "1–28").
+ *   mail-spelling           "mail", "mailet" in Swedish text: the app writes
+ *                           "mejl", "mejlet" (the address field is "E-post").
  *   percent-spacing         a percent written the other language's way:
  *                           Swedish "25 %" (with a space), English "25%".
  */
@@ -362,6 +371,9 @@ function isUiText(node) {
   return !!n && (ts.isJsxAttribute(n) || ts.isJsxExpression(n))
 }
 
+// An icon set at 12 or 14px.
+const SMALL_ICON_RE = /(?<![\w:-])(?:h-3(?:\.5)? w-3(?:\.5)?|w-3(?:\.5)? h-3(?:\.5)?|size-3(?:\.5)?)(?![\w.-])/
+
 // A button whose whole label is the dismiss: "Avbryt", a message key named
 // cancel or *_cancel (t('cancel'), t('form_cancel')), or one of two such
 // keys (`cancelLabel ?? t('cancel')`, `done ? t('close') : t('cancel')`).
@@ -430,6 +442,10 @@ export function findInSource(file, text) {
         }
         if (isSmallCapsLabel(tokens)) push(node, 'small-caps-label', 'uppercase')
         if (isTrackedLabel(tokens)) push(node, 'tracked-label', 'tracking-wide*')
+        if (!tokens.includes('decoration-dotted')) {
+          const offset = tokens.find((t) => /^underline-offset-(?!\[3px\]$)/.test(splitVariants(t).utility))
+          if (offset) push(node, 'underline-offset', offset)
+        }
         const divider = fullDivider(tokens)
         if (divider) push(node, 'full-divider', divider)
       }
@@ -444,6 +460,16 @@ export function findInSource(file, text) {
       const variant = node.openingElement.attributes.properties.find((a) => ts.isJsxAttribute(a) && a.name.getText(sf) === 'variant')
       if (variant?.initializer && variant.initializer.getText(sf).replace(/["'{}]/g, '') === 'outline') {
         push(node, 'cancel-not-ghost', 'variant="outline"')
+      }
+    }
+
+    if (ts.isJsxElement(node) && tagName(node.openingElement) === 'Button') {
+      for (const c of node.children) {
+        if (!ts.isJsxSelfClosingElement(c)) continue
+        const tag = c.tagName.getText(sf)
+        if (!/Icon$/.test(tag) || /^Chevron/.test(tag) || tag === 'SpinnerIcon') continue
+        const cls = c.attributes.properties.find((a) => ts.isJsxAttribute(a) && a.name.getText(sf) === 'className')
+        if (cls?.initializer && stringsIn(cls.initializer).some((v) => SMALL_ICON_RE.test(v))) push(c, 'button-icon-size', tag)
       }
     }
 
@@ -554,6 +580,7 @@ export function findInMessages(file, text) {
     const where = `${file}:${i + 1}`
     if (value.includes('...') && !CODE_DOTS_RE.test(value)) findings.push({ file, where, rule: 'three-dot-ellipsis', detail: value })
     if (value.includes('—')) findings.push({ file, where, rule: 'em-dash-in-text', detail: value })
+    if (file.endsWith('sv.json') && /\b[Mm]ail(?:et|en|a|ar|ade|at|as)?\b/.test(value)) findings.push({ file, where, rule: 'mail-spelling', detail: value })
     if ((file.endsWith('sv.json') ? /[\d}]%/ : /[\d}] %/).test(value)) findings.push({ file, where, rule: 'percent-spacing', detail: value })
   })
   return findings
@@ -581,6 +608,8 @@ export const UI_UNIFORMITY_HINTS = {
   'pill-button': 'buttons are 6px rectangles: drop rounded-full, the radius lives in components/ui/button.tsx',
   'small-caps-label': 'labels are 12px/500 in sentence case: drop uppercase (and its tracking), use text-xs font-medium',
   'tracked-label': 'labels are 12px/500 without tracking, like TH_CLASS: drop tracking-wide*',
+  'underline-offset': 'links underline at underline-offset-[3px], like QUIET_LINK_CLASS and the Button link variant',
+  'button-icon-size': 'a button icon is h-4 w-4 (16px); only a chevron caret may be smaller',
   'button-spinner': 'pass loading={busy} to <Button>; it renders and spaces the spinner itself',
   'off-token-duration': 'use duration-100 for the press, duration-150 for state changes, duration-300 for layout changes',
   'literal-easing': 'use ease-out, ease-emphasized or ease-drawer',
@@ -597,6 +626,7 @@ export const UI_UNIFORMITY_HINTS = {
   'raw-date-format': 'use the lib/utils helpers: formatDate (2026-05-11), formatDateLong (11 maj 2026), formatDateTime (2026-05-11 14:30), formatTime (14:30), formatMonth (december 2026)',
   'three-dot-ellipsis': 'write the ellipsis as one character: "Sparar…", not "Sparar..."',
   'dash-placeholder': "an empty value is '-', as in every list and DefEmpty",
+  'mail-spelling': 'Swedish writes "mejl" / "mejlet"; the address field is "E-post"',
   'percent-spacing': 'Swedish writes a space before the percent sign ("25 %"), English does not ("25%")',
   'em-dash-in-text': 'use a colon, comma or semicolon instead of an em dash; a range keeps its en dash (1–28)',
   'long-date-without-locale': "take formatDateLong from useFormat() (lib/hooks/use-format), or pass the locale: formatDateLong(date, locale)",

@@ -883,7 +883,7 @@ export function AccountPickerDialog({
                   </p>
                   <button
                     type="button"
-                    className="shrink-0 text-xs text-foreground underline underline-offset-2"
+                    className="shrink-0 text-xs text-foreground underline underline-offset-[3px]"
                     onClick={() => {
                       // Explicit choice: the async gap-fill probe must not
                       // override it if it resolves after this click.
@@ -910,7 +910,7 @@ export function AccountPickerDialog({
                     Vill du ändå hoppa över det som redan är bokfört kan du{' '}
                     <button
                       type="button"
-                      className="text-foreground underline underline-offset-2"
+                      className="text-foreground underline underline-offset-[3px]"
                       onClick={() => {
                         lookbackTouched.current = true
                         setLookbackMode('custom')
@@ -942,7 +942,7 @@ export function AccountPickerDialog({
                 </p>
                 <button
                   type="button"
-                  className="shrink-0 text-xs text-foreground underline underline-offset-2"
+                  className="shrink-0 text-xs text-foreground underline underline-offset-[3px]"
                   onClick={() => {
                     lookbackTouched.current = true
                     setLookbackMode('custom')
@@ -1076,7 +1076,7 @@ export function AccountPickerDialog({
                 via{' '}
                 <Link
                   href="/import?mode=sie"
-                  className="text-foreground underline underline-offset-2"
+                  className="text-foreground underline underline-offset-[3px]"
                 >
                   SIE eller kontoutdrag (CSV)
                 </Link>
@@ -1095,7 +1095,7 @@ export function AccountPickerDialog({
               type="button"
               onClick={selectAll}
               disabled={allSelected || isSaving}
-              className="underline-offset-2 hover:underline disabled:opacity-50 disabled:no-underline"
+              className="underline-offset-[3px] hover:underline disabled:opacity-50 disabled:no-underline"
             >
               Markera alla
             </button>
@@ -1104,7 +1104,7 @@ export function AccountPickerDialog({
               type="button"
               onClick={selectNone}
               disabled={noneSelected || isSaving}
-              className="underline-offset-2 hover:underline disabled:opacity-50 disabled:no-underline"
+              className="underline-offset-[3px] hover:underline disabled:opacity-50 disabled:no-underline"
             >
               Avmarkera alla
             </button>

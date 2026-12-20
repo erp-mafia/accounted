@@ -51,7 +51,7 @@ const BENEFIT_LABELS: Record<BenefitType, string> = {
 // values, the hairline underline darkening on hover (same idiom as the
 // invoice detail rows).
 const ROW_ACTION_CLASS =
-  'text-xs text-muted-foreground underline decoration-foreground/25 underline-offset-4 transition-colors duration-150 hover:text-foreground hover:decoration-foreground disabled:opacity-50'
+  'text-xs text-muted-foreground underline decoration-foreground/25 underline-offset-[3px] transition-colors duration-150 hover:text-foreground hover:decoration-foreground disabled:opacity-50'
 
 export function EmployeeBenefitsPanel({ employeeId, canWrite }: { employeeId: string; canWrite: boolean }) {
   const t = useTranslations('salary_employee')

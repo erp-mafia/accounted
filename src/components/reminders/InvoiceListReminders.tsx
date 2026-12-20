@@ -108,7 +108,7 @@ export function RemindersOfferRow({ count, onOpen, onDismiss }: { count: number;
           <button
             type="button"
             onClick={onDismiss}
-            className="text-muted-foreground underline underline-offset-2 hover:text-foreground print:hidden"
+            className="text-muted-foreground underline underline-offset-[3px] hover:text-foreground print:hidden"
           >
             {t('offer_dismiss')}
           </button>

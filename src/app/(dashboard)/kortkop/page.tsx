@@ -370,7 +370,7 @@ function ItemStatus({ item, t }: { item: SpendItemJson; t: ReturnType<typeof use
       <Link
         href={`/bookkeeping/${item.journal_entry_id}`}
         onClick={(e) => e.stopPropagation()}
-        className="text-xs text-muted-foreground underline decoration-border underline-offset-4 hover:text-foreground"
+        className="text-xs text-muted-foreground underline decoration-border underline-offset-[3px] hover:text-foreground"
       >
         {t('status_booked')}
       </Link>

@@ -388,7 +388,7 @@ export function EditAccountDialog({ open, onOpenChange, account, onSaved }: Edit
                         variant="ghost"
                         onClick={() => setAddRuleOpen(true)}
                       >
-                        <PlusIcon className="h-3.5 w-3.5" />
+                        <PlusIcon className="h-4 w-4" />
                         Lägg till regel
                       </Button>
                     </div>
@@ -521,7 +521,7 @@ export function EditAccountDialog({ open, onOpenChange, account, onSaved }: Edit
                         variant="ghost"
                         onClick={() => setAddRuleOpen(true)}
                       >
-                        <PlusIcon className="h-3.5 w-3.5" />
+                        <PlusIcon className="h-4 w-4" />
                         Lägg till regel
                       </Button>
                     )

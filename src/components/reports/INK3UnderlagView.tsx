@@ -338,7 +338,7 @@ export function INK3UnderlagView({
               href={FORENING_GUIDE_URL}
               target="_blank"
               rel="noopener noreferrer"
-              className="underline underline-offset-2 text-foreground"
+              className="underline underline-offset-[3px] text-foreground"
             >
               {t('how_to_file')}
             </a>

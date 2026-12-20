@@ -395,7 +395,7 @@ export function SalaryCalendar({
             className="text-xs"
             title={t('fill_weekdays_title')}
           >
-            <CalendarIcon className="h-3.5 w-3.5" />
+            <CalendarIcon className="h-4 w-4" />
             {t('fill_weekdays')}
           </Button>
         )}
@@ -531,7 +531,7 @@ export function SalaryCalendar({
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <Button variant="ghost" onClick={clearSelection} disabled={deleting}>
-              <XMarkIcon className="h-3.5 w-3.5" />
+              <XMarkIcon className="h-4 w-4" />
               {t('clear_selection')}
             </Button>
             <Button

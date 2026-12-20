@@ -1006,7 +1006,7 @@ function SkatteverketPanelInner({
               onClick={handleConnect}
               disabled={!canWrite}
               title={lockedTitle}
-              className="underline underline-offset-2 hover:opacity-80"
+              className="underline underline-offset-[3px] hover:opacity-80"
             >
               Förnya med BankID
             </button>

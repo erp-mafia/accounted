@@ -635,7 +635,7 @@ export function BankIdAuth({ mode, onComplete, hero = false, startLabel }: BankI
             <Button
               onClick={startSession}
               variant="ghost"
-              className="mt-1 h-auto px-0 text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground"
+              className="mt-1 h-auto px-0 text-xs text-muted-foreground underline underline-offset-[3px] hover:text-foreground"
             >
               Försök med BankID igen
             </Button>
@@ -683,7 +683,7 @@ export function BankIdAuth({ mode, onComplete, hero = false, startLabel }: BankI
               variant="ghost"
               className="gap-1.5 text-muted-foreground"
             >
-              <ComputerDesktopIcon className="h-3.5 w-3.5" />
+              <ComputerDesktopIcon className="h-4 w-4" />
               BankID på den här enheten
             </Button>
           )}

@@ -1067,7 +1067,7 @@ export function AccountOverview({ account, otherBankAccounts = [], window, onCha
                             <button
                               type="button"
                               onClick={toggle}
-                              className="normal-case tracking-normal text-xs font-normal text-muted-foreground underline decoration-foreground/25 underline-offset-4 hover:text-foreground"
+                              className="normal-case tracking-normal text-xs font-normal text-muted-foreground underline decoration-foreground/25 underline-offset-[3px] hover:text-foreground"
                             >
                               {folded ? t('show_all', { count: rows.length }) : t('hide')}
                             </button>
@@ -1080,7 +1080,7 @@ export function AccountOverview({ account, otherBankAccounts = [], window, onCha
                               type="button"
                               onClick={() => onMatchManually()}
                               disabled={locked}
-                              className="normal-case tracking-normal text-xs font-normal text-muted-foreground underline decoration-foreground/25 underline-offset-4 hover:text-foreground"
+                              className="normal-case tracking-normal text-xs font-normal text-muted-foreground underline decoration-foreground/25 underline-offset-[3px] hover:text-foreground"
                             >
                               {t('action_settle_ledger')}
                             </button>

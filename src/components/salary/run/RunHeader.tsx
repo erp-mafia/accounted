@@ -261,7 +261,7 @@ export function RunHeader({
       <Link
         key="corrects"
         href={`/salary/runs/${run.corrects_run_id}`}
-        className="underline underline-offset-2 hover:text-foreground"
+        className="underline underline-offset-[3px] hover:text-foreground"
       >
         {t('corrects_link', { period: periodLabel })}
       </Link>,
@@ -272,7 +272,7 @@ export function RunHeader({
       <Link
         key="corrected-by"
         href={`/salary/runs/${run.corrected_by_run_id}`}
-        className="underline underline-offset-2 hover:text-foreground"
+        className="underline underline-offset-[3px] hover:text-foreground"
       >
         {t('corrected_by_link')}
       </Link>,

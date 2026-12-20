@@ -215,7 +215,7 @@ export default function SIEImportHistory() {
                 <td className={TD_CLASS}>{row.repair_outcome === 'stopped' ? t('sie_job.repairStopped') : row.removed_at ? t('sie_job.removed') : row.job_state ? t(`sie_job.states.${row.job_state}`) : statusCell(row.status)}</td>
                 <td className={cn(TD_CLASS, 'text-right')}>
                   {row.job_state && !['completed','undone','failed'].includes(row.job_state) && (
-                    <Link className="text-primary underline underline-offset-4" href={`/import?mode=sie&job=${row.id}`}>{t('sie_job.open')}</Link>
+                    <Link className="text-primary underline underline-offset-[3px]" href={`/import?mode=sie&job=${row.id}`}>{t('sie_job.open')}</Link>
                   )}
                   {row.job_state === 'completed' && row.job_kind !== 'duplicate_repair' && (
                     <Button

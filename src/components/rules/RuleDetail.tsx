@@ -275,7 +275,7 @@ export default function RuleDetail({ id }: { id: string }) {
                     </td>
                     <td className={cn(TD_CLASS, '!pr-0 whitespace-nowrap')}>
                       {m.journal_entry_id ? (
-                        <Link href={`/bookkeeping/${m.journal_entry_id}`} className="underline underline-offset-2">
+                        <Link href={`/bookkeeping/${m.journal_entry_id}`} className="underline underline-offset-[3px]">
                           {t('open_entry')}
                         </Link>
                       ) : (
@@ -337,8 +337,8 @@ export default function RuleDetail({ id }: { id: string }) {
             />
           </Section>
           <Section title={t('sect_linked')}>
-            <Kv k={t('linked_transactions')} v={<Link href="/transactions" className="underline underline-offset-2">{t('open_transactions')}</Link>} />
-            <Kv k={t('linked_counterparty')} v={<Link href="/parties" className="underline underline-offset-2">{counterpartyTitle(rule.counterparty_name)}</Link>} />
+            <Kv k={t('linked_transactions')} v={<Link href="/transactions" className="underline underline-offset-[3px]">{t('open_transactions')}</Link>} />
+            <Kv k={t('linked_counterparty')} v={<Link href="/parties" className="underline underline-offset-[3px]">{counterpartyTitle(rule.counterparty_name)}</Link>} />
             <Kv k={t('linked_agents')} v={<span className="text-muted-foreground">{t('agents_same_rule')}</span>} />
           </Section>
         </aside>

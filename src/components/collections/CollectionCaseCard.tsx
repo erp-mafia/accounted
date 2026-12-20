@@ -217,12 +217,12 @@ export function CollectionCaseCard({
             <span className="tabular-nums">{tp('card_last_synced', { time: formatDateTime(view.lastSyncedAt) })}</span>
           )}
           {view.isOpen && (
-            <button type="button" onClick={() => void refresh()} disabled={refreshing} className="underline underline-offset-2">
+            <button type="button" onClick={() => void refresh()} disabled={refreshing} className="underline underline-offset-[3px]">
               {tp('card_refresh')}
             </button>
           )}
           {availability.portalUrl && view.submissionStatus === 'registered' && (
-            <a href={availability.portalUrl} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">
+            <a href={availability.portalUrl} target="_blank" rel="noopener noreferrer" className="underline underline-offset-[3px]">
               {tp('card_open_provider')}
             </a>
           )}
@@ -309,7 +309,7 @@ export function CollectionCaseCard({
               </p>
               {canWrite && (
                 <div className="flex flex-wrap items-center gap-3 pt-1.5">
-                  <Link href={`/transactions?highlight=${encodeURIComponent(payment.transactionId)}`} className="underline underline-offset-2">
+                  <Link href={`/transactions?highlight=${encodeURIComponent(payment.transactionId)}`} className="underline underline-offset-[3px]">
                     {tp('possible_payment_book')}
                   </Link>
                   <Button variant="ghost" disabled={busy} onClick={() => void dismissPossiblePayment(payment.id)}>
@@ -364,7 +364,7 @@ export function CollectionCaseCard({
               {(timeline.hidden > 0 || showAllEvents) && view.events.length > 1 && (
                 <button
                   type="button"
-                  className="text-xs underline underline-offset-2"
+                  className="text-xs underline underline-offset-[3px]"
                   aria-expanded={showAllEvents}
                   onClick={() => setShowAllEvents((v) => !v)}
                 >

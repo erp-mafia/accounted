@@ -330,7 +330,7 @@ export default function RecurringInvoicesPage() {
                       {canWrite ? (
                         <button
                           type="button"
-                          className="hover:underline underline-offset-4"
+                          className="hover:underline underline-offset-[3px]"
                           onClick={(e) => {
                             e.stopPropagation()
                             openEdit(s.id)

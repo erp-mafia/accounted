@@ -496,7 +496,7 @@ export default function CorrectionEntryDialog({ entry, open, onOpenChange, onCor
               {t('negates_original_inline', { voucher: formatVoucher(entry) })}{' '}
               <button
                 type="button"
-                className="underline underline-offset-4"
+                className="underline underline-offset-[3px]"
                 onClick={() => setLines(originalToCorrectionLines(originalLines))}
               >
                 {t('negates_original_reset')}

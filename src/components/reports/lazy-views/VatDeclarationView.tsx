@@ -189,7 +189,7 @@ function VatFilingHelp({ markPrompt }: { markPrompt: string }) {
             href={SKATTEVERKET_MOMS_URL}
             target="_blank"
             rel="noopener noreferrer"
-            className="underline underline-offset-2 hover:opacity-80"
+            className="underline underline-offset-[3px] hover:opacity-80"
           >
             Öppna skatteverket.se
           </a>
@@ -217,7 +217,7 @@ function VoucherLinks({ entries, locale }: { entries: VatSettlementExistingEntry
       {parts.map((part, i) => {
         const entry = part.type === 'element' ? entries[Number(part.value)] : undefined
         return entry ? (
-          <Link key={i} href={`/bookkeeping/${entry.id}`} className="underline underline-offset-2 hover:text-foreground">
+          <Link key={i} href={`/bookkeeping/${entry.id}`} className="underline underline-offset-[3px] hover:text-foreground">
             {formatVoucher(entry)} ({formatDate(entry.entry_date)})
           </Link>
         ) : (
@@ -476,7 +476,7 @@ function VatBookingCard({
               Det finns redan ett{' '}
               <Link
                 href={`/bookkeeping/${draft.id}`}
-                className="underline underline-offset-2 hover:text-foreground"
+                className="underline underline-offset-[3px] hover:text-foreground"
               >
                 utkast för momsen i perioden
               </Link>
@@ -1412,7 +1412,7 @@ export default function VatDeclarationView({ pageTitle }: { pageTitle?: string }
             />
             <p className="text-xs text-muted-foreground">
               Du kan alltid ändra den i{' '}
-              <Link href="/settings/tax" className="underline underline-offset-2 hover:text-foreground">
+              <Link href="/settings/tax" className="underline underline-offset-[3px] hover:text-foreground">
                 skatteinställningarna
               </Link>
               .

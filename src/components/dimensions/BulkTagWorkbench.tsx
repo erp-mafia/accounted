@@ -850,7 +850,7 @@ export default function BulkTagWorkbench() {
                 anchorIndexRef.current = null
               }}
             >
-              <XMarkIcon className="h-3 w-3" />
+              <XMarkIcon className="h-4 w-4" />
               Avmarkera
             </Button>
             <div className="ml-auto flex items-center gap-2">

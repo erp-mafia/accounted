@@ -198,7 +198,7 @@ export function PurchaseList() {
                     {t('no_hits')}{' '}
                     <button
                       type="button"
-                      className="text-foreground underline underline-offset-4"
+                      className="text-foreground underline underline-offset-[3px]"
                       onClick={() => {
                         setQuery('')
                         setNeedle('')

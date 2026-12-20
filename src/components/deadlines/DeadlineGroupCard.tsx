@@ -99,7 +99,7 @@ export function DeadlineGroupCard({ deadlines, onEdit, onRequestToggle }: Deadli
                     onEdit(deadline)
                   }}
                 >
-                  <PencilIcon className="h-3.5 w-3.5" aria-hidden="true" />
+                  <PencilIcon className="h-4 w-4" aria-hidden="true" />
                 </Button>
               )}
             </div>

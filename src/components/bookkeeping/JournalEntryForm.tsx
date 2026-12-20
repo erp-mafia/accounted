@@ -2187,7 +2187,7 @@ export default function JournalEntryForm({
                 onClick={() => chooseDate(preFyClampTarget.period_start)}
                 className="shrink-0"
               >
-                <CalendarIcon className="h-3.5 w-3.5" />
+                <CalendarIcon className="h-4 w-4" />
                 {t('pre_fy_book_on_first_day', { date: preFyClampTarget.period_start })}
               </Button>
             ) : (
@@ -2196,7 +2196,7 @@ export default function JournalEntryForm({
                 onClick={() => setShowCreatePeriod(true)}
                 className="shrink-0"
               >
-                <CalendarIcon className="h-3.5 w-3.5" />
+                <CalendarIcon className="h-4 w-4" />
                 {t('create_period')}
               </Button>
             )}
@@ -2322,7 +2322,7 @@ export default function JournalEntryForm({
                     aria-expanded={dimPopoverRow === index}
                     title={t('row_dimensions_aria')}
                   >
-                    <HashtagIcon className="h-3.5 w-3.5" />
+                    <HashtagIcon className="h-4 w-4" />
                   </Button>
                   {dimPopoverRow === index && (
                     <div
@@ -2378,7 +2378,7 @@ export default function JournalEntryForm({
             />
             {derivedTemplateLines.length >= 2 && (
               <Button variant="outline" onClick={() => setShowSaveTemplate(true)}>
-                <BookmarkIcon className="h-3 w-3" />
+                <BookmarkIcon className="h-4 w-4" />
                 {t('save_as_template')}
               </Button>
             )}

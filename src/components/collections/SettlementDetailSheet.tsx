@@ -171,7 +171,7 @@ export function SettlementDetailSheet({ settlementId, words, canWrite, onClose, 
                     <span className="text-xs text-muted-foreground">{t(SETTLEMENT_STATUS_KEYS[detail.status])}</span>
                   )}
                   {detail.journalEntryId && (
-                    <Link href={`/bookkeeping/${detail.journalEntryId}`} className="underline underline-offset-4">
+                    <Link href={`/bookkeeping/${detail.journalEntryId}`} className="underline underline-offset-[3px]">
                       {t('voucher_link', { number: detail.voucher ?? '' })}
                     </Link>
                   )}
@@ -182,7 +182,7 @@ export function SettlementDetailSheet({ settlementId, words, canWrite, onClose, 
                     {detail.duplicateOf?.voucher ? (
                       <>
                         {tw('duplicate_body', { voucher: detail.duplicateOf.voucher })}{' '}
-                        <Link href={`/bookkeeping/${detail.duplicateOf.journalEntryId}`} className="underline underline-offset-4">
+                        <Link href={`/bookkeeping/${detail.duplicateOf.journalEntryId}`} className="underline underline-offset-[3px]">
                           {t('voucher_link', { number: detail.duplicateOf.voucher ?? '' })}
                         </Link>
                       </>
@@ -348,7 +348,7 @@ export function SettlementDetailSheet({ settlementId, words, canWrite, onClose, 
             {voucherRows && (
               <button
                 type="button"
-                className="text-xs underline underline-offset-2"
+                className="text-xs underline underline-offset-[3px]"
                 aria-expanded={showVoucher}
                 onClick={() => setShowVoucher((v) => !v)}
               >

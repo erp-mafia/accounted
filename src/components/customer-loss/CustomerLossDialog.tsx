@@ -225,7 +225,7 @@ export function CustomerLossDialog({ invoiceId, invoiceNumber, view, providerNam
             <div className="space-y-1.5">
               <button
                 type="button"
-                className="text-xs underline underline-offset-2"
+                className="text-xs underline underline-offset-[3px]"
                 aria-expanded={showVoucher}
                 onClick={() => setShowVoucher((v) => !v)}
               >

@@ -247,7 +247,7 @@ export default function AccrualPeriodControl({
             onClick={onRemove}
             aria-label={t('remove_aria')}
           >
-            <XMarkIcon className="h-3.5 w-3.5 text-muted-foreground" />
+            <XMarkIcon className="h-4 w-4 text-muted-foreground" />
           </Button>
         </div>
       </div>

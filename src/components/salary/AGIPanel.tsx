@@ -1071,7 +1071,7 @@ export function AGIPanel(props: AGIPanelProps) {
               type="button"
               onClick={handleDisconnect}
               disabled={actionLoading === 'disconnect' || connecting}
-              className="inline-flex items-center gap-1 underline decoration-foreground/25 underline-offset-4 transition-colors duration-150 hover:text-destructive disabled:cursor-not-allowed disabled:opacity-50"
+              className="inline-flex items-center gap-1 underline decoration-foreground/25 underline-offset-[3px] transition-colors duration-150 hover:text-destructive disabled:cursor-not-allowed disabled:opacity-50"
               title={t('disconnect_title')}
             >
               {actionLoading === 'disconnect' && <SpinnerIcon className="h-3 w-3 animate-spin" />}
@@ -1148,7 +1148,7 @@ export function AGIPanel(props: AGIPanelProps) {
         {missingAgdScope && !readOnly && attn !== 'scope' && (
           <p className="text-xs text-muted-foreground">
             {t('missing_scope_title')}. {t('missing_scope_description')}{' '}
-            <a href="/settings/skatteverket" className="underline underline-offset-2 hover:text-foreground">
+            <a href="/settings/skatteverket" className="underline underline-offset-[3px] hover:text-foreground">
               {t('open_settings')}
             </a>
           </p>
@@ -1161,13 +1161,13 @@ export function AGIPanel(props: AGIPanelProps) {
           <p className="text-xs text-muted-foreground">
             <span className="text-foreground">{t('kvittens_scope_title')}.</span>{' '}
             {t('kvittens_scope_description')}{' '}
-            <a href="/settings/skatteverket" className="underline underline-offset-2 hover:text-foreground">
+            <a href="/settings/skatteverket" className="underline underline-offset-[3px] hover:text-foreground">
               {t('open_settings')}
             </a>{' '}
             <button
               type="button"
               onClick={dismissKvittensNotice}
-              className="underline underline-offset-2 hover:text-foreground"
+              className="underline underline-offset-[3px] hover:text-foreground"
             >
               {t('kvittens_scope_dismiss')}
             </button>
@@ -1225,7 +1225,7 @@ export function AGIPanel(props: AGIPanelProps) {
               href={submission.signeringslank}
               target="_blank"
               rel="noreferrer"
-              className="mt-2 inline-flex items-center gap-1 font-medium underline underline-offset-2 hover:opacity-80"
+              className="mt-2 inline-flex items-center gap-1 font-medium underline underline-offset-[3px] hover:opacity-80"
             >
               {t('open_signing_link')} <ArrowTopRightOnSquareIcon className="h-3.5 w-3.5" />
             </a>
@@ -1271,7 +1271,7 @@ export function AGIPanel(props: AGIPanelProps) {
               href={submission.signeringslank}
               target="_blank"
               rel="noreferrer"
-              className="mt-2 inline-flex items-center gap-1 font-medium text-destructive underline underline-offset-2 hover:opacity-80"
+              className="mt-2 inline-flex items-center gap-1 font-medium text-destructive underline underline-offset-[3px] hover:opacity-80"
             >
               {t('open_error_report')} <ArrowTopRightOnSquareIcon className="h-3.5 w-3.5" />
             </a>
@@ -1332,7 +1332,7 @@ export function AGIPanel(props: AGIPanelProps) {
               {sessionExpired && !readOnly && (
                 <div className="mt-2">
                   <Button variant="outline" onClick={handleConnect} disabled={connecting}>
-                    <LinkIcon className="h-3.5 w-3.5" />
+                    <LinkIcon className="h-4 w-4" />
                     {reconnectLabel}
                   </Button>
                 </div>

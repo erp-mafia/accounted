@@ -919,7 +919,7 @@ export default function ChartOfAccountsManager() {
                                     disabled={!canWrite}
                                     title={lockedTitle}
                                   >
-                                    <PencilIcon className="h-3.5 w-3.5" />
+                                    <PencilIcon className="h-4 w-4" />
                                   </Button>
                                   {!account.is_system_account && (
                                     <Button

@@ -423,7 +423,7 @@ export function PeriodiskSammanstallningView() {
                             ? rowCustomers(row).map((customer, j) => (
                                 <span key={customer.id}>
                                   {j > 0 && ', '}
-                                  <Link href={`/customers/${customer.id}`} className="underline-offset-4 hover:underline">{customer.name ?? '-'}</Link>
+                                  <Link href={`/customers/${customer.id}`} className="underline-offset-[3px] hover:underline">{customer.name ?? '-'}</Link>
                                 </span>
                               ))
                             : <span className="text-muted-foreground">-</span>
@@ -455,7 +455,7 @@ export function PeriodiskSammanstallningView() {
                 href="https://www.skatteverket.se/foretag/skatterochavdrag/moms/periodisksammanstallning.html"
                 target="_blank"
                 rel="noopener noreferrer"
-                className="text-sm text-muted-foreground hover:text-foreground inline-flex items-center gap-1 underline underline-offset-4"
+                className="text-sm text-muted-foreground hover:text-foreground inline-flex items-center gap-1 underline underline-offset-[3px]"
               >
                 Läs mer hos Skatteverket
                 <ArrowTopRightOnSquareIcon className="h-3 w-3" />
@@ -479,17 +479,17 @@ function WarningItem({ warning, onBuyerSaved }: { warning: PsWarning; onBuyerSav
         {(warning.customerId || warning.invoiceId || warning.journalEntryId) && (
           <div className="text-xs text-muted-foreground mt-1 flex gap-3">
             {warning.customerId && (
-              <Link href={`/customers/${warning.customerId}`} className="underline-offset-4 hover:underline">
+              <Link href={`/customers/${warning.customerId}`} className="underline-offset-[3px] hover:underline">
                 Öppna kund
               </Link>
             )}
             {warning.invoiceId && (
-              <Link href={`/invoices/${warning.invoiceId}`} className="underline-offset-4 hover:underline">
+              <Link href={`/invoices/${warning.invoiceId}`} className="underline-offset-[3px] hover:underline">
                 Öppna faktura
               </Link>
             )}
             {warning.journalEntryId && (
-              <Link href={`/bookkeeping/${warning.journalEntryId}`} className="underline-offset-4 hover:underline">
+              <Link href={`/bookkeeping/${warning.journalEntryId}`} className="underline-offset-[3px] hover:underline">
                 {t('ps_open_voucher', { voucher: warning.voucher ?? '' })}
               </Link>
             )}

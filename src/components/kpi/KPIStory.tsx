@@ -386,7 +386,7 @@ export function KPIPanes({
         href={source.href}
         title={t('figure_link_title', { report: reportName })}
         aria-label={t('figure_link_aria', { figure: pane.title, amount: pane.value, report: reportName })}
-        className="block w-fit rounded-sm decoration-foreground/30 underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="block w-fit rounded-sm decoration-foreground/30 underline-offset-[3px] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
         {value}
       </Link>

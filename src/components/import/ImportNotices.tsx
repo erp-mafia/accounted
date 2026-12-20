@@ -68,7 +68,7 @@ export function ImportNotices({ notices, className }: ImportNoticesProps) {
               type="button"
               onClick={() => setOpen((v) => !v)}
               aria-expanded={open}
-              className="text-xs leading-5 text-muted-foreground underline decoration-foreground/25 underline-offset-4 transition-colors hover:text-foreground"
+              className="text-xs leading-5 text-muted-foreground underline decoration-foreground/25 underline-offset-[3px] transition-colors hover:text-foreground"
             >
               {open ? t('hide_folded') : t('show_folded', { count: folded.length })}
             </button>

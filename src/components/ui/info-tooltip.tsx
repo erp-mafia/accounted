@@ -172,7 +172,7 @@ function HelpLink({ href, children, className, external = true }: HelpLinkProps)
     <a
       href={href}
       className={cn(
-        'inline-flex items-center gap-1 text-primary hover:text-primary/80 underline-offset-4 hover:underline transition-colors text-sm',
+        'inline-flex items-center gap-1 text-primary hover:text-primary/80 underline-offset-[3px] hover:underline transition-colors text-sm',
         className
       )}
       {...(external && { target: '_blank', rel: 'noopener noreferrer' })}

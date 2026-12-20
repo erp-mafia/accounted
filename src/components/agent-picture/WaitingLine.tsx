@@ -7,7 +7,7 @@ import type { PictureWaiting } from '@/lib/agent-context/agent-picture'
 import { waitingLine, waitsOnReader } from '@/lib/agent-context/agent-picture-view'
 import { PROPOSALS_HREF, QUESTIONS_HREF } from './agent-panel-parts'
 
-const LINK_CLASS = 'font-medium text-strong underline-offset-2 hover:underline'
+const LINK_CLASS = 'font-medium text-strong underline-offset-[3px] hover:underline'
 
 /**
  * The line under the company's name on its card: how many questions wait

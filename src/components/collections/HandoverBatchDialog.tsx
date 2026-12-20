@@ -200,7 +200,7 @@ export function HandoverBatchDialog({ operationId, open, onOpenChange, onCommitt
         {loadFailed && (
           <p className="text-[13px] text-muted-foreground">
             {tp('batch_load_failed')}{' '}
-            <button type="button" onClick={retry} className="text-foreground underline underline-offset-2">
+            <button type="button" onClick={retry} className="text-foreground underline underline-offset-[3px]">
               {tp('card_retry')}
             </button>
           </p>

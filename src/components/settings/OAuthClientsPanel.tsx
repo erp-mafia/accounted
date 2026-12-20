@@ -135,7 +135,7 @@ export function OAuthClientsPanel({ className }: { className?: string } = {}) {
             <HelpPopover className="shrink-0">{t('description')}</HelpPopover>
           </p>
           <Button onClick={() => setShowCreateDialog(true)} disabled={!canWrite} title={lockedTitle}>
-            <PlusIcon className="h-3.5 w-3.5" />
+            <PlusIcon className="h-4 w-4" />
             {t('register_uri')}
           </Button>
         </div>
@@ -180,7 +180,7 @@ export function OAuthClientsPanel({ className }: { className?: string } = {}) {
                 onClick={() => handleRevoke(c.id, c.client_name)}
                 aria-label={t('revoke_aria', { name: c.client_name })}
               >
-                <TrashIcon className="h-3.5 w-3.5" />
+                <TrashIcon className="h-4 w-4" />
               </Button>
             </div>
           ))

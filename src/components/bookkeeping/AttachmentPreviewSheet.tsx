@@ -282,7 +282,7 @@ export default function AttachmentPreviewSheet({
                         title={t('remove')}
                         aria-label={t('remove')}
                       >
-                        <TrashIcon className="h-3.5 w-3.5" />
+                        <TrashIcon className="h-4 w-4" />
                       </Button>
                       {doc.download_url && (
                         <a

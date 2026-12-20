@@ -1567,7 +1567,7 @@ export default function ExpenseClaimsPage() {
                     {b.journal_entry_id && (
                       <Link
                         href={`/bookkeeping/${b.journal_entry_id}`}
-                        className="text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+                        className="text-muted-foreground underline-offset-[3px] hover:text-foreground hover:underline"
                       >
                         {t('payout_view_entry')}
                       </Link>
@@ -1615,7 +1615,7 @@ export default function ExpenseClaimsPage() {
           {receiptDoc && (
             <div className="flex shrink-0 justify-end">
               <Button type="button" variant="ghost" onClick={() => setShowReceipt((v) => !v)}>
-                <DocumentTextIcon className="h-3.5 w-3.5" />
+                <DocumentTextIcon className="h-4 w-4" />
                 {showReceipt ? t('hide_receipt') : t('show_receipt')}
               </Button>
             </div>
@@ -1700,7 +1700,7 @@ export default function ExpenseClaimsPage() {
                         <button
                           type="button"
                           onClick={() => setShowInboxPicker(true)}
-                          className="underline underline-offset-2 transition-colors duration-150 hover:text-foreground"
+                          className="underline underline-offset-[3px] transition-colors duration-150 hover:text-foreground"
                         >
                           {t('dropzone_pick_from_inbox')}
                         </button>
@@ -2154,7 +2154,7 @@ export default function ExpenseClaimsPage() {
                             aria-label={t('remove_row')}
                             onClick={() => removeRow(row.key)}
                           >
-                            <XMarkIcon className="h-3.5 w-3.5" />
+                            <XMarkIcon className="h-4 w-4" />
                           </Button>
                         </td>
                       </tr>
@@ -2193,7 +2193,7 @@ export default function ExpenseClaimsPage() {
                     <td className={`${TD_CLASS} font-medium`}>
                       {showRowEditor && (
                         <Button type="button" variant="ghost" className="-ml-2" onClick={addRow}>
-                          <PlusIcon className="h-3.5 w-3.5" />
+                          <PlusIcon className="h-4 w-4" />
                           {t('add_row')}
                         </Button>
                       )}

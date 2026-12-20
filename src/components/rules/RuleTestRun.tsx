@@ -121,7 +121,7 @@ export function RuleTestRunDifferences({ state }: { state: RuleTestRunState }) {
                 </span>
               </td>
               <td className={cn(VTD_CLASS, '!pr-0 whitespace-nowrap')}>
-                <Link href={`/bookkeeping/${d.journal_entry_id}`} className="underline underline-offset-2">
+                <Link href={`/bookkeeping/${d.journal_entry_id}`} className="underline underline-offset-[3px]">
                   {d.voucher ?? t('open_entry')}
                 </Link>
               </td>

@@ -668,7 +668,7 @@ export function RegisterClient({ authSettings }: { authSettings: GoTrueAuthSetti
                       onClick={() => {
                         if (formError.signIn?.email) handOffLoginEmail(formError.signIn.email)
                       }}
-                      className="font-medium underline underline-offset-2"
+                      className="font-medium underline underline-offset-[3px]"
                     >
                       {t('sign_in')}
                     </Link>

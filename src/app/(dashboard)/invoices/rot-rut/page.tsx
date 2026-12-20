@@ -684,7 +684,7 @@ export default function RotRutOverviewPage() {
                             buttons (touch keeps them visible). */}
                         {request.file_document_id && (
                           <Button type="button" variant="ghost" className={HOVER_REVEAL_CLASS} disabled={isBusy} onClick={() => void downloadArchivedFile(request)}>
-                            <ArrowDownTrayIcon className="h-3.5 w-3.5" />
+                            <ArrowDownTrayIcon className="h-4 w-4" />
                             {t('download')}
                           </Button>
                         )}

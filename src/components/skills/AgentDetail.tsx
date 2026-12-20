@@ -410,7 +410,7 @@ export function Field({ label, note, copy, children }: {
 /** "Redigera" on an own item: opens Skriv själv filled in with what was saved. */
 export function EditOwnButton({ disabled, onClick }: { disabled: boolean; onClick: () => void }) {
   const t = useTranslations('skills_registry')
-  return <Button variant="outline" className="gap-2" disabled={disabled} onClick={onClick}><PencilIcon className="h-3.5 w-3.5" aria-hidden />{t('edit')}</Button>
+  return <Button variant="outline" className="gap-2" disabled={disabled} onClick={onClick}><PencilIcon className="h-4 w-4" aria-hidden />{t('edit')}</Button>
 }
 
 /** A panel sub-view: back to the agent, a title, its content. `backLabel` names the way out where "Klar" would read as saved. */

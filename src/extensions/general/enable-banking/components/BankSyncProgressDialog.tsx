@@ -294,7 +294,7 @@ function DoneBody({
           <ExclamationTriangleIcon className="mt-0.5 h-4 w-4 shrink-0" />
           <span>
             {noticeText}{' '}
-            <Link href="/import?mode=bank" className="text-foreground underline underline-offset-2">
+            <Link href="/import?mode=bank" className="text-foreground underline underline-offset-[3px]">
               Till bankfilsimporten
             </Link>
           </span>
@@ -306,7 +306,7 @@ function DoneBody({
           <ExclamationTriangleIcon className="mt-0.5 h-4 w-4 shrink-0" />
           <span>
             Banken returnerade kortare historik än begärt. För äldre data, använd{' '}
-            <Link href="/import?mode=sie" className="text-foreground underline underline-offset-2">
+            <Link href="/import?mode=sie" className="text-foreground underline underline-offset-[3px]">
               SIE- eller bankfil-import
             </Link>
             .

@@ -326,7 +326,7 @@ export default function CorrectOpeningBalanceDialog({
                 Korrigera i stället ingående balansen för{' '}
                 <Link
                   href={`/bookkeeping/${guidancePeriod.opening_balance_entry_id}`}
-                  className="underline underline-offset-2"
+                  className="underline underline-offset-[3px]"
                 >
                   {guidancePeriod.name || guidancePeriod.period_start.slice(0, 4)}
                 </Link>

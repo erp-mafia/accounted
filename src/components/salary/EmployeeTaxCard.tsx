@@ -332,7 +332,7 @@ export default function EmployeeTaxCard({
                   <button
                     type="button"
                     onClick={() => setTableManual((v) => !v)}
-                    className="text-xs text-primary hover:underline underline-offset-4"
+                    className="text-xs text-primary hover:underline underline-offset-[3px]"
                   >
                     {tableManual ? t('tax_table_use_municipality') : t('tax_table_enter_manually')}
                   </button>

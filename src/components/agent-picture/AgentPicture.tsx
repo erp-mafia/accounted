@@ -664,7 +664,7 @@ function PictureFigure({
               </div>
             )}
             {more > 0 && (
-              <Link href={CONNECT_AGENT_HREF} className="px-3.5 text-xs font-medium text-foreground/80 underline-offset-2 hover:underline">
+              <Link href={CONNECT_AGENT_HREF} className="px-3.5 text-xs font-medium text-foreground/80 underline-offset-[3px] hover:underline">
                 {t('picture.agents_more', { count: more })}
               </Link>
             )}

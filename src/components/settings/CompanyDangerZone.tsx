@@ -119,7 +119,7 @@ export function CompanyDangerZone({ deleteDoor, onDeleteDoorChange }: CompanyDan
             <button
               type="button"
               onClick={() => setShowResetDialog(true)}
-              className="text-sm font-medium text-destructive underline underline-offset-2 transition-colors duration-150 hover:text-destructive/80"
+              className="text-sm font-medium text-destructive underline underline-offset-[3px] transition-colors duration-150 hover:text-destructive/80"
             >
               {t('reset_row_action')}
             </button>
@@ -138,7 +138,7 @@ export function CompanyDangerZone({ deleteDoor, onDeleteDoorChange }: CompanyDan
             <button
               type="button"
               onClick={() => onDeleteDoorChange('danger_zone')}
-              className="text-sm font-medium text-destructive underline underline-offset-2 transition-colors duration-150 hover:text-destructive/80"
+              className="text-sm font-medium text-destructive underline underline-offset-[3px] transition-colors duration-150 hover:text-destructive/80"
             >
               {t('danger_delete_row_action')}
             </button>

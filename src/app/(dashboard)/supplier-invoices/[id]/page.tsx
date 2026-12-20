@@ -1374,7 +1374,7 @@ export default function SupplierInvoiceDetailPage() {
               type="button"
               onClick={() => setIsDueDateDialogOpen(true)}
               aria-label={t('due_date_dialog_title')}
-              className="ml-1.5 text-muted-foreground underline-offset-2 hover:underline"
+              className="ml-1.5 text-muted-foreground underline-offset-[3px] hover:underline"
             >
               {t('due_date_edit')}
             </button>
@@ -1396,7 +1396,7 @@ export default function SupplierInvoiceDetailPage() {
               <button
                 type="button"
                 onClick={() => setIsOcrDialogOpen(true)}
-                className={cn('text-foreground underline-offset-2 hover:underline', invoice.payment_reference && 'ml-1.5 text-muted-foreground')}
+                className={cn('text-foreground underline-offset-[3px] hover:underline', invoice.payment_reference && 'ml-1.5 text-muted-foreground')}
               >
                 {invoice.payment_reference ? t('ocr_edit') : t('ocr_add')}
               </button>
@@ -1540,7 +1540,7 @@ export default function SupplierInvoiceDetailPage() {
                   <button
                     type="button"
                     onClick={() => setIsNoteDialogOpen(true)}
-                    className="text-xs text-muted-foreground underline-offset-2 hover:underline"
+                    className="text-xs text-muted-foreground underline-offset-[3px] hover:underline"
                   >
                     {t('notes_edit')}
                   </button>
@@ -1553,7 +1553,7 @@ export default function SupplierInvoiceDetailPage() {
                 <button
                   type="button"
                   onClick={() => setIsNoteDialogOpen(true)}
-                  className="py-2 text-sm text-foreground underline-offset-2 hover:underline"
+                  className="py-2 text-sm text-foreground underline-offset-[3px] hover:underline"
                 >
                   {t('notes_add')}
                 </button>
@@ -1573,7 +1573,7 @@ export default function SupplierInvoiceDetailPage() {
             )}
             {lifecycle?.batch && (
               <DefRow label={t('payment_file_label')}>
-                <Link href="/supplier-invoices/payment-files" className="hover:underline underline-offset-4">
+                <Link href="/supplier-invoices/payment-files" className="hover:underline underline-offset-[3px]">
                   {t('payment_file_created', { date: formatDate(lifecycle.batch.created_at) })}
                 </Link>
               </DefRow>
@@ -1584,7 +1584,7 @@ export default function SupplierInvoiceDetailPage() {
                 approved and signed. */}
             {lifecycle?.payment_order && (
               <DefRow label={t('bank_payment_label')}>
-                <Link href="/payments" className="hover:underline underline-offset-4">
+                <Link href="/payments" className="hover:underline underline-offset-[3px]">
                   {t('bank_payment_created', {
                     date: formatDate(lifecycle.payment_order.created_at),
                     payDate: formatDate(lifecycle.payment_order.requested_execution_date),

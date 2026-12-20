@@ -646,7 +646,7 @@ function SieFallbackLine({ message, label = 'Ladda upp SIE-fil' }: { message: st
       {message}{' '}
       <Link
         href="/import?mode=sie"
-        className="underline decoration-foreground/25 underline-offset-4 transition-colors duration-150 hover:text-foreground"
+        className="underline decoration-foreground/25 underline-offset-[3px] transition-colors duration-150 hover:text-foreground"
       >
         {label}
       </Link>
@@ -911,7 +911,7 @@ export function UnderlagNotFetchedLine({ provider, vouchers }: { provider: strin
         {t('ext_arcim_documents_not_fetched_files', { provider })}{' '}
         <Link
           href={UNDERLAG_UPLOAD_HREF}
-          className="underline decoration-foreground/25 underline-offset-4 transition-colors duration-150 hover:text-foreground"
+          className="underline decoration-foreground/25 underline-offset-[3px] transition-colors duration-150 hover:text-foreground"
         >
           {t('ext_arcim_documents_upload_link')}
         </Link>
@@ -1076,7 +1076,7 @@ export function ProviderStep({
           <div className="flex w-full shrink-0 flex-wrap items-center gap-2 sm:w-auto">
             {unfinishedCanRetry && (
               <Button onClick={() => onSelect(unfinishedInfo.id)}>
-                <ArrowUturnLeftIcon className="h-3.5 w-3.5" />
+                <ArrowUturnLeftIcon className="h-4 w-4" />
                 {t('ext_arcim_unfinished_connect_retry')}
               </Button>
             )}
@@ -1206,14 +1206,14 @@ export function ProviderStep({
                         <Button
                           onClick={() => (onReconnectDocuments ?? onFetchDocuments)(consent.id, consent.provider)}
                         >
-                          <ArrowPathIcon className="h-3.5 w-3.5" />
+                          <ArrowPathIcon className="h-4 w-4" />
                           {t('ext_arcim_documents_reconnect_provider', { provider: providerInfo?.name ?? consent.provider })}
                         </Button>
                       ) : (
                         <Button
                           onClick={() => onFetchDocuments(consent.id, consent.provider)}
                         >
-                          <PaperClipIcon className="h-3.5 w-3.5" />
+                          <PaperClipIcon className="h-4 w-4" />
                           {t('ext_arcim_documents_fetch_action')}
                         </Button>
                       )
@@ -1221,14 +1221,14 @@ export function ProviderStep({
                     {continuesImport(consent.provider) ? (
                       <Button onClick={() => onResync(consent.provider, consent.id)}>
                         {connectionAction(consent.provider)}
-                        <ArrowRightIcon className="h-3.5 w-3.5" />
+                        <ArrowRightIcon className="h-4 w-4" />
                       </Button>
                     ) : (
                       <Button
                         variant="outline"
                         onClick={() => onResync(consent.provider, consent.id)}
                       >
-                        <ArrowUturnLeftIcon className="h-3.5 w-3.5" />
+                        <ArrowUturnLeftIcon className="h-4 w-4" />
                         {connectionAction(consent.provider)}
                       </Button>
                     )}
@@ -1238,7 +1238,7 @@ export function ProviderStep({
                         disabled
                         aria-describedby={`underlag-after-ledger-${consent.id}`}
                       >
-                        <PaperClipIcon className="h-3.5 w-3.5" />
+                        <PaperClipIcon className="h-4 w-4" />
                         {t('ext_arcim_documents_fetch_action')}
                       </Button>
                     )}
@@ -1246,7 +1246,7 @@ export function ProviderStep({
                         instead of the bare icon below. */}
                     {keyIdle && (
                       <Button variant="outline" onClick={() => onDisconnect(consent.id)}>
-                        <TrashIcon className="h-3.5 w-3.5" />
+                        <TrashIcon className="h-4 w-4" />
                         {t('ext_arcim_key_remove')}
                       </Button>
                     )}
@@ -2494,7 +2494,7 @@ function FiscalYearLine({ result, index }: { result: ImportResult; index: number
               type="button"
               onClick={() => setShowRemarks((v) => !v)}
               aria-expanded={showRemarks}
-              className="text-muted-foreground underline-offset-2 hover:underline"
+              className="text-muted-foreground underline-offset-[3px] hover:underline"
             >
               {remarks.length === 1 ? '1 anmärkning' : `${remarks.length} anmärkningar`}
             </button>
@@ -2641,7 +2641,7 @@ function FailedUnderlagList({
               {sample.journalEntryId ? (
                 <Link
                   href={`/bookkeeping/${sample.journalEntryId}`}
-                  className="underline decoration-foreground/25 underline-offset-4 transition-colors duration-150 hover:text-foreground"
+                  className="underline decoration-foreground/25 underline-offset-[3px] transition-colors duration-150 hover:text-foreground"
                 >
                   {text}
                 </Link>
@@ -2795,7 +2795,7 @@ export function DocumentImportFollowUp({
   const openYearsLink = (
     <Link
       href="/settings/fiscal-years"
-      className="underline decoration-foreground/25 underline-offset-4 transition-colors duration-150 hover:text-foreground"
+      className="underline decoration-foreground/25 underline-offset-[3px] transition-colors duration-150 hover:text-foreground"
     >
       {t('ext_arcim_documents_locked_open_years')}
     </Link>
@@ -2825,7 +2825,7 @@ export function DocumentImportFollowUp({
           icon={InformationCircleIcon}
           action={entry.scope === reconnectScope ? (
             <Button variant="outline" onClick={onReconnect}>
-              <ArrowPathIcon className="h-3.5 w-3.5" />
+              <ArrowPathIcon className="h-4 w-4" />
               {state.provider === 'fortnox'
                 ? t('ext_arcim_documents_reconnect_action')
                 : t('ext_arcim_documents_reconnect_provider', { provider })}
@@ -2862,7 +2862,7 @@ export function DocumentImportFollowUp({
       {t('ext_arcim_documents_upload_instead')}{' '}
       <Link
         href={UNDERLAG_UPLOAD_HREF}
-        className="underline decoration-foreground/25 underline-offset-4 transition-colors duration-150 hover:text-foreground"
+        className="underline decoration-foreground/25 underline-offset-[3px] transition-colors duration-150 hover:text-foreground"
       >
         {t('ext_arcim_documents_upload_link')}
       </Link>
@@ -3050,7 +3050,7 @@ export function DocumentImportFollowUp({
                   detail={<FailedUnderlagList samples={failedSamples ?? []} failed={failed} provider={provider} />}
                 >
                   <Button variant="outline" onClick={onImport}>
-                    <ArrowUturnLeftIcon className="h-3.5 w-3.5" />
+                    <ArrowUturnLeftIcon className="h-4 w-4" />
                     {t('ext_arcim_documents_retry_import')}
                   </Button>
                 </DocumentOutcomeRow>
@@ -3065,7 +3065,7 @@ export function DocumentImportFollowUp({
                     <Link href="/settings/fiscal-years">{t('ext_arcim_documents_locked_open_years')}</Link>
                   </Button>
                   <Button variant="outline" onClick={onDiscover}>
-                    <ArrowUturnLeftIcon className="h-3.5 w-3.5" />
+                    <ArrowUturnLeftIcon className="h-4 w-4" />
                     {t('ext_arcim_documents_retry_discovery')}
                   </Button>
                 </DocumentOutcomeRow>

@@ -30,7 +30,7 @@ export function Ink2FilingHelp({ sendsReturn = false }: { sendsReturn?: boolean 
                 href="https://www1.skatteverket.se/fv/fv_web/start.do"
                 target="_blank"
                 rel="noopener noreferrer"
-                className="underline underline-offset-2 text-foreground"
+                className="underline underline-offset-[3px] text-foreground"
               >
                 {chunks}
               </a>

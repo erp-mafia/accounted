@@ -348,7 +348,7 @@ export default function PayViaBankDialog({ open, onOpenChange, invoiceIds, invoi
                       />
                       <button
                         type="button"
-                        className="text-muted-foreground underline underline-offset-2"
+                        className="text-muted-foreground underline underline-offset-[3px]"
                         onClick={() => {
                           setExecutionDate('')
                           setEditingDate(false)
@@ -362,7 +362,7 @@ export default function PayViaBankDialog({ open, onOpenChange, invoiceIds, invoi
                       <span className="text-muted-foreground">
                         {executionDate ? t('date_chosen', { date: formatDate(executionDate) }) : t('date_default')}
                       </span>
-                      <button type="button" className="underline underline-offset-2" onClick={() => setEditingDate(true)}>
+                      <button type="button" className="underline underline-offset-[3px]" onClick={() => setEditingDate(true)}>
                         {t('change_date')}
                       </button>
                     </>
@@ -491,7 +491,7 @@ export default function PayViaBankDialog({ open, onOpenChange, invoiceIds, invoi
                         {s.reason === 'already_in_payment' && (
                           <>
                             {' '}
-                            <Link href="/payments" className="underline underline-offset-2">
+                            <Link href="/payments" className="underline underline-offset-[3px]">
                               {t('open_payments_page')}
                             </Link>
                           </>

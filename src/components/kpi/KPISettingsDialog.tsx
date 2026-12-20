@@ -110,7 +110,7 @@ export function KPISettingsDialog({ preferences, onSave, saving }: KPISettingsDi
       <DialogTrigger asChild>
         {/* Same height as the year picker beside it (review 2026-09-07). */}
         <Button size="toolbar" variant="outline" className="gap-1.5">
-          <AdjustmentsHorizontalIcon className="h-3.5 w-3.5" />
+          <AdjustmentsHorizontalIcon className="h-4 w-4" />
           {t('customize')}
         </Button>
       </DialogTrigger>

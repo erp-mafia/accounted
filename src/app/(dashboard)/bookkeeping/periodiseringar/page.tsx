@@ -448,7 +448,7 @@ export default function AccrualSchedulesPage() {
                                           {installment.journal_entry_id ? (
                                             <Link
                                               href={`/bookkeeping/${installment.journal_entry_id}`}
-                                              className="text-xs underline-offset-2 hover:underline"
+                                              className="text-xs underline-offset-[3px] hover:underline"
                                             >
                                               {t('open_voucher')}
                                             </Link>

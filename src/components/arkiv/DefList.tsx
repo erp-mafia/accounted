@@ -37,7 +37,7 @@ export function DefRow({ label, children, source, muted, labelWidth = 150 }: { l
 
 /** "Hyresavtal, s. 4": the page a value was read from, opening the file there. */
 export function SourceLink({ href, label }: { href: string | null; label: string }) {
-  const className = 'whitespace-nowrap text-xs text-muted-foreground underline decoration-foreground/25 underline-offset-2 hover:text-foreground'
+  const className = 'whitespace-nowrap text-xs text-muted-foreground underline decoration-foreground/25 underline-offset-[3px] hover:text-foreground'
   if (!href) return <span className={className.replace(' underline', '')}>{label}</span>
   return (
     <a href={href} target="_blank" rel="noreferrer" className={className}>

@@ -161,7 +161,7 @@ export function GrantPostings({ review, onChanged }: { review: GrantReview; onCh
                 {p.journal_entry_id && p.voucher && (
                   <>
                     {' · '}
-                    <Link href={`/bookkeeping/${p.journal_entry_id}`} className="underline-offset-2 hover:underline">
+                    <Link href={`/bookkeeping/${p.journal_entry_id}`} className="underline-offset-[3px] hover:underline">
                       {p.voucher}
                     </Link>
                   </>

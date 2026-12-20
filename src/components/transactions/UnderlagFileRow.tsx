@@ -33,7 +33,7 @@ export default function UnderlagFileRow({
         disabled={disabled}
         onClick={onRemove}
       >
-        <XMarkIcon className="h-3 w-3" />
+        <XMarkIcon className="h-4 w-4" />
       </Button>
     </div>
   )

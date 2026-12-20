@@ -196,7 +196,7 @@ export function UploadDrop({ onLanded, className }: { onLanded?: (view: Pipeline
                   <span className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
                     <span>{t('upload_already_sent', { date: formatDateLong(r.already.receivedAt, locale) })}</span>
                     {r.already.place.href ? (
-                      <Link href={r.already.place.href} className="text-[13px] text-foreground underline decoration-foreground/25 underline-offset-4">
+                      <Link href={r.already.place.href} className="text-[13px] text-foreground underline decoration-foreground/25 underline-offset-[3px]">
                         → {tPlace(`place_${r.already.place.kind}`, { voucher: r.already.place.voucher ?? '' })}
                       </Link>
                     ) : (
@@ -204,7 +204,7 @@ export function UploadDrop({ onLanded, className }: { onLanded?: (view: Pipeline
                     )}
                   </span>
                 ) : r.done && r.view?.landed ? (
-                  <Link href={r.view.landed.href} className="underline decoration-foreground/25 underline-offset-4 hover:text-foreground">
+                  <Link href={r.view.landed.href} className="underline decoration-foreground/25 underline-offset-[3px] hover:text-foreground">
                     → {line}
                   </Link>
                 ) : (

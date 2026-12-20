@@ -48,7 +48,7 @@ export function BankCheckResult({
       {state.blocking.length > 0 && (
         <p>
           {tp('bank_check_candidates', { count: state.blocking.length })}{' '}
-          <Link href="/transactions" className="underline underline-offset-2">
+          <Link href="/transactions" className="underline underline-offset-[3px]">
             {tp('bank_check_candidates_link')}
           </Link>
         </p>
@@ -65,7 +65,7 @@ export function BankCheckResult({
                 {!c.dismissed && (
                   <button
                     type="button"
-                    className="underline underline-offset-2"
+                    className="underline underline-offset-[3px]"
                     onClick={() => onToggleDismissed(c.transactionId)}
                   >
                     {isDismissed ? tp('bank_check_undo') : tp('bank_check_dismiss')}
@@ -90,7 +90,7 @@ export function BankCheckResult({
                 : tp('bank_check_stale_never', { account: state.staleAccount?.name ?? '' })}
           </p>
           {state.outcome === 'no_bank' ? (
-            <Link href="/settings/banking" className="inline-block underline underline-offset-2">
+            <Link href="/settings/banking" className="inline-block underline underline-offset-[3px]">
               {tp('bank_check_connect')}
             </Link>
           ) : (
@@ -111,7 +111,7 @@ function SyncBankNow({ label, onSynced }: { label: string; onSynced: () => void 
   const { hasBankSync, isBusy, syncAll } = useBankSync()
   if (!hasBankSync) {
     return (
-      <Link href="/settings/banking" className="inline-block underline underline-offset-2">
+      <Link href="/settings/banking" className="inline-block underline underline-offset-[3px]">
         {label}
       </Link>
     )

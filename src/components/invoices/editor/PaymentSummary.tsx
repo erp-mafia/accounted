@@ -71,7 +71,7 @@ export function PaymentSummary({
                   type="button"
                   disabled={busy}
                   onClick={() => onChooseAccount(option.id)}
-                  className="text-left text-foreground underline underline-offset-2 hover:text-muted-foreground disabled:opacity-50"
+                  className="text-left text-foreground underline underline-offset-[3px] hover:text-muted-foreground disabled:opacity-50"
                   data-ph-mask=""
                 >
                   {t(canEditCompany ? 'foreign_use_account' : 'foreign_use_account_here', {
@@ -83,7 +83,7 @@ export function PaymentSummary({
               ))}
             </div>
           ) : canEditCompany ? (
-            <Link href="/settings/invoicing" className="text-foreground underline underline-offset-2 hover:text-muted-foreground">
+            <Link href="/settings/invoicing" className="text-foreground underline underline-offset-[3px] hover:text-muted-foreground">
               {t('foreign_open_settings')}
             </Link>
           ) : (
@@ -106,7 +106,7 @@ export function PaymentSummary({
             <button
               type="button"
               onClick={onAddDetails}
-              className="text-foreground underline underline-offset-2 hover:text-muted-foreground"
+              className="text-foreground underline underline-offset-[3px] hover:text-muted-foreground"
             >
               {t('add_details')}
             </button>
@@ -165,14 +165,14 @@ export function PaymentSummary({
                 <>
                   {' '}
                   {reasonAction.href ? (
-                    <Link href={reasonAction.href} className="underline underline-offset-2 hover:text-foreground">
+                    <Link href={reasonAction.href} className="underline underline-offset-[3px] hover:text-foreground">
                       {reasonAction.label}
                     </Link>
                   ) : (
                     <button
                       type="button"
                       onClick={reasonAction.onClick}
-                      className="underline underline-offset-2 hover:text-foreground"
+                      className="underline underline-offset-[3px] hover:text-foreground"
                     >
                       {reasonAction.label}
                     </button>

@@ -7,7 +7,7 @@ export function generateMetadata(): Metadata {
   return { title: 'Personuppgiftsbiträdesavtal - Accounted' }
 }
 
-const link = 'text-primary underline underline-offset-4'
+const link = 'text-primary underline underline-offset-[3px]'
 
 export default function DPAPage() {
   return (

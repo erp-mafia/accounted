@@ -313,7 +313,7 @@ function CrossMatrix({
                         type="button"
                         onClick={() => onOpen({ row, column, amount })}
                         aria-label={t('dimension_cross_cell_open', { row: valueLabel(row), column: valueLabel(column) })}
-                        className="rounded-sm underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+                        className="rounded-sm underline-offset-[3px] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
                       >
                         {formatAmount(amount)}
                       </button>
@@ -423,7 +423,7 @@ function CellLines({
                     <TableRow key={line.line_id}>
                       <TableCell className="date-figures pl-5 pr-2 whitespace-nowrap">{formatDate(line.entry_date)}</TableCell>
                       <TableCell className="px-2 tabular-nums whitespace-nowrap">
-                        <Link href={`/bookkeeping/${line.journal_entry_id}`} className="underline-offset-4 hover:underline">
+                        <Link href={`/bookkeeping/${line.journal_entry_id}`} className="underline-offset-[3px] hover:underline">
                           {formatVoucher(line)}
                         </Link>
                       </TableCell>

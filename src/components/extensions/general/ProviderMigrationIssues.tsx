@@ -139,7 +139,7 @@ function IssueLine({ issue }: { issue: ProviderMigrationIssue }) {
       <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
         {href
           ? <Link href={href} target="_blank" rel="noopener" title={t('ext_arcim_review_open_record')}
-              className="underline decoration-foreground/25 underline-offset-2 hover:decoration-foreground">{name}</Link>
+              className="underline decoration-foreground/25 underline-offset-[3px] hover:decoration-foreground">{name}</Link>
           : <span>{name}</span>}
         {facts && <span className="tabular-nums text-muted-foreground">{facts}</span>}
       </div>

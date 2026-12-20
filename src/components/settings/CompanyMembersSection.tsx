@@ -501,7 +501,7 @@ export function CompanyMembersSection() {
   const employeeLoginNote = showsEmployees && (
     <p className="text-xs leading-5 text-muted-foreground">
       {t('members_employee_login_note')}{' '}
-      <Link href="/salary/employees" className="underline underline-offset-2 hover:text-foreground">
+      <Link href="/salary/employees" className="underline underline-offset-[3px] hover:text-foreground">
         {t('members_employee_login_cta')}
       </Link>
     </p>
@@ -630,7 +630,7 @@ export function CompanyMembersSection() {
                 <button
                   type="button"
                   onClick={() => void handleCopyInviteLink(shareInvite.url)}
-                  className="underline underline-offset-2 hover:text-foreground"
+                  className="underline underline-offset-[3px] hover:text-foreground"
                 >
                   {t('members_invite_link_copy_action')}
                 </button>
@@ -656,7 +656,7 @@ export function CompanyMembersSection() {
             {t('members_invite_upgrade')}{' '}
             <Link
               href="/settings/billing"
-              className="underline underline-offset-2 hover:text-foreground"
+              className="underline underline-offset-[3px] hover:text-foreground"
             >
               {t('members_invite_upgrade_cta')}
             </Link>

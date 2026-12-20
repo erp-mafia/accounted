@@ -50,7 +50,7 @@ interface SupportAskProps {
 }
 
 const ANSWER_PROSE =
-  'prose prose-sm max-w-none break-words text-foreground [&>*:first-child]:mt-0 [&>*:last-child]:mb-0 prose-p:my-2 prose-p:leading-5 prose-headings:font-sans prose-headings:font-medium prose-h2:text-sm prose-h3:text-sm prose-strong:font-semibold prose-strong:text-foreground prose-ul:my-2 prose-ol:my-2 prose-li:my-0.5 prose-a:text-foreground prose-a:underline prose-a:underline-offset-2 prose-code:rounded-sm prose-code:bg-secondary prose-code:px-1 prose-code:py-0.5 prose-code:text-xs prose-code:before:content-none prose-code:after:content-none'
+  'prose prose-sm max-w-none break-words text-foreground [&>*:first-child]:mt-0 [&>*:last-child]:mb-0 prose-p:my-2 prose-p:leading-5 prose-headings:font-sans prose-headings:font-medium prose-h2:text-sm prose-h3:text-sm prose-strong:font-semibold prose-strong:text-foreground prose-ul:my-2 prose-ol:my-2 prose-li:my-0.5 prose-a:text-foreground prose-a:underline prose-a:underline-offset-[3px] prose-code:rounded-sm prose-code:bg-secondary prose-code:px-1 prose-code:py-0.5 prose-code:text-xs prose-code:before:content-none prose-code:after:content-none'
 
 /** What the assistant is doing while no answer text is on screen yet. */
 type Activity = 'thinking' | 'app' | 'books'
@@ -284,7 +284,7 @@ export function SupportAsk({
                         variant={turn.handoff ? 'outline' : 'ghost'}
                         onClick={() => handOff(Boolean(turn.handoff))}
                       >
-                        <EnvelopeIcon className="h-3.5 w-3.5" />
+                        <EnvelopeIcon className="h-4 w-4" />
                         {t('ask_send_to_support')}
                       </Button>
                       <Button type="button" variant="ghost" className="ml-auto" onClick={startOver}>

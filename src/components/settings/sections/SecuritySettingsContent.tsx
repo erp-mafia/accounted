@@ -57,7 +57,7 @@ export function SecuritySettingsContent() {
         <SettingsRow label={tCommon('logout')} help={tCommon('logout_description')}>
           <SettingsRowEnd>
             <Button variant="outline" onClick={handleLogout}>
-              <ArrowRightStartOnRectangleIcon className="h-3.5 w-3.5" />
+              <ArrowRightStartOnRectangleIcon className="h-4 w-4" />
               {tCommon('logout')}
             </Button>
           </SettingsRowEnd>

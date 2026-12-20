@@ -130,7 +130,7 @@ export function VacationYearSettings({
         <SettingsRow label={t('vacation_rule_label')} help={t('vacation_info')}>
           <Link
             href="/salary/employees"
-            className="text-sm text-muted-foreground underline underline-offset-2 transition-colors duration-150 hover:text-foreground"
+            className="text-sm text-muted-foreground underline underline-offset-[3px] transition-colors duration-150 hover:text-foreground"
           >
             {t('vacation_info_link')}
           </Link>

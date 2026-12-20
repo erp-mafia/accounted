@@ -332,7 +332,7 @@ function OmbudStep({ state, reload }: { state: SystemConnectionState; reload: ()
             href={state.grant_url}
             target="_blank"
             rel="noopener noreferrer"
-            className="underline decoration-border underline-offset-4 transition-colors duration-150 hover:text-foreground"
+            className="underline decoration-border underline-offset-[3px] transition-colors duration-150 hover:text-foreground"
           >
             {t('system_open_ombud')}
           </a>

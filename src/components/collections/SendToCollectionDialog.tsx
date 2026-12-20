@@ -168,7 +168,7 @@ export function SendToCollectionDialog({ invoiceId, invoiceNumber, currency, ope
         {availability.start === 'activate' && (
           <p className="text-[13px] text-muted-foreground">
             {tp('activate_intro')}{' '}
-            <Link href="/settings/collections" className="text-foreground underline underline-offset-2">
+            <Link href="/settings/collections" className="text-foreground underline underline-offset-[3px]">
               {tp('activate_cta')}
             </Link>
           </p>
@@ -186,7 +186,7 @@ export function SendToCollectionDialog({ invoiceId, invoiceNumber, currency, ope
             {loadFailed && (
               <p className="text-[13px] text-muted-foreground">
                 {tp('load_failed')}{' '}
-                <button type="button" onClick={() => void load()} className="text-foreground underline underline-offset-2">
+                <button type="button" onClick={() => void load()} className="text-foreground underline underline-offset-[3px]">
                   {tp('card_retry')}
                 </button>
               </p>
@@ -206,7 +206,7 @@ export function SendToCollectionDialog({ invoiceId, invoiceNumber, currency, ope
                             {block.code.startsWith('debtor_') && readiness.customer.id && (
                               <>
                                 {' '}
-                                <Link href={`/customers/${readiness.customer.id}`} className="underline underline-offset-2">
+                                <Link href={`/customers/${readiness.customer.id}`} className="underline underline-offset-[3px]">
                                   {tp('debtor_fix_link')}
                                 </Link>
                               </>
@@ -234,7 +234,7 @@ export function SendToCollectionDialog({ invoiceId, invoiceNumber, currency, ope
                       {readiness.customer.identity !== 'ok' && readiness.customer.id && (
                         <>
                           {' '}
-                          <Link href={`/customers/${readiness.customer.id}`} className="underline underline-offset-2">
+                          <Link href={`/customers/${readiness.customer.id}`} className="underline underline-offset-[3px]">
                             {tp('send_identity_add')}
                           </Link>
                         </>

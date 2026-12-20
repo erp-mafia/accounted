@@ -95,7 +95,7 @@ export function InstallAppSection() {
       {installPrompt ? (
         <SettingsRowEnd>
           <Button variant="outline" onClick={handleInstall}>
-            <ComputerDesktopIcon className="h-3.5 w-3.5" />
+            <ComputerDesktopIcon className="h-4 w-4" />
             {t('install_app_button')}
           </Button>
         </SettingsRowEnd>

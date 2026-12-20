@@ -242,7 +242,7 @@ export default function BankFileUploadStep({
                 <p className="font-medium">{t('skattekonto_detected_title')}</p>
                 <p className="mt-1 text-muted-foreground">
                   {t('skattekonto_detected_body')}{' '}
-                  <Link href="/import?mode=skattekonto" className="underline underline-offset-2">
+                  <Link href="/import?mode=skattekonto" className="underline underline-offset-[3px]">
                     {t('skattekonto_detected_link')}
                   </Link>
                 </p>

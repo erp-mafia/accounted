@@ -372,7 +372,7 @@ export function InvoiceSenderDomainSettings({ companyName }: { companyName: stri
                               onClick={() => void handleCopy(r.value)}
                               aria-label={t('copy_record_aria', { type: r.type })}
                             >
-                              <Square2StackIcon className="h-3.5 w-3.5" />
+                              <Square2StackIcon className="h-4 w-4" />
                             </Button>
                           </td>
                         </tr>

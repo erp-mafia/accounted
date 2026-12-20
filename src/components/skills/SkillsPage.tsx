@@ -158,7 +158,7 @@ function Registry({ companyId, hrefBase, knowledgeOnly }: { companyId: string; h
           <Button onClick={() => { setCheckedOnce(true); pollerRef.current?.check() }}>{t('check_again')}</Button>
         </div>
         {checkedOnce && <p role="status">{t('still_waiting', { client: pendingName })}</p>}
-        <button type="button" className="text-xs text-muted-foreground underline underline-offset-4" onClick={() => setPending(null)}>{t('cancel')}</button>
+        <button type="button" className="text-xs text-muted-foreground underline underline-offset-[3px]" onClick={() => setPending(null)}>{t('cancel')}</button>
       </div>
     </section>
   ) : null

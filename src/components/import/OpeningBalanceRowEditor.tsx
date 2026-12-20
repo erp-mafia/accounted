@@ -410,7 +410,7 @@ export default function OpeningBalanceRowEditor({
                     onClick={() => deleteRow(row.id)}
                     aria-label={tCommon('delete')}
                   >
-                    <TrashIcon className="h-3.5 w-3.5 text-muted-foreground" />
+                    <TrashIcon className="h-4 w-4 text-muted-foreground" />
                   </Button>
                 </td>
               </tr>
@@ -447,12 +447,12 @@ export default function OpeningBalanceRowEditor({
       {/* Actions row */}
       <div className="flex items-center gap-2">
         <Button variant="outline" onClick={addRow}>
-          <PlusIcon className="h-3.5 w-3.5" />
+          <PlusIcon className="h-4 w-4" />
           Lägg till rad
         </Button>
         {!totals.isBalanced && Math.abs(totals.diff) <= 1 && Math.abs(totals.diff) >= 0.01 && (
           <Button variant="outline" onClick={handleAutoBalance}>
-            <ScaleIcon className="h-3.5 w-3.5" />
+            <ScaleIcon className="h-4 w-4" />
             Avrunda ({totals.diff > 0 ? '+' : ''}
             {formatAmount(totals.diff)} till 2099)
           </Button>

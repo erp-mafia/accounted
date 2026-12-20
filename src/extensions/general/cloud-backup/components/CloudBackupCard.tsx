@@ -618,7 +618,7 @@ function LastSyncSummary({
         href={href}
         target="_blank"
         rel="noopener noreferrer"
-        className="inline-flex items-center gap-1 font-medium underline-offset-4 hover:underline tabular-nums"
+        className="inline-flex items-center gap-1 font-medium underline-offset-[3px] hover:underline tabular-nums"
       >
         {formatDateTime(lastSync.at)}
         <ArrowTopRightOnSquareIcon className="h-3 w-3 text-muted-foreground" />

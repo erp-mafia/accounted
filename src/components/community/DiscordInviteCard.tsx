@@ -80,7 +80,7 @@ export function DiscordInviteCard() {
             onClick={() => finish('discord_invite_dismissed')}
             className="absolute right-1 top-1 text-muted-foreground"
           >
-            <XMarkIcon className="h-3.5 w-3.5" />
+            <XMarkIcon className="h-4 w-4" />
           </Button>
           <p id="discord-invite-title" className="pr-6 text-[13px] font-medium text-foreground">
             {t('title')}

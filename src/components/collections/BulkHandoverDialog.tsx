@@ -158,7 +158,7 @@ export function BulkHandoverDialog({ open, onOpenChange, invoices, displayName, 
                   {row.state === 'held' && (
                     <p className="text-xs text-attn">
                       {holdText(row.reason, tp)}{' '}
-                      <Link href={`/invoices/${invoice.id}`} className="text-foreground underline underline-offset-2">
+                      <Link href={`/invoices/${invoice.id}`} className="text-foreground underline underline-offset-[3px]">
                         {tp('bulk_open_invoice')}
                       </Link>
                     </p>

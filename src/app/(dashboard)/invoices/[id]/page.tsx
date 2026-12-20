@@ -254,7 +254,7 @@ const itemHasAccrual = (item: InvoiceItem): boolean =>
 // In-row text actions inside DefRow values: always underlined so they read as
 // actions next to plain values, the hairline underline darkening on hover.
 const ROW_ACTION_CLASS =
-  'underline decoration-foreground/25 underline-offset-4 transition-colors duration-150 hover:decoration-foreground disabled:opacity-50'
+  'underline decoration-foreground/25 underline-offset-[3px] transition-colors duration-150 hover:decoration-foreground disabled:opacity-50'
 
 /**
  * The file the customer received, in the page as the file itself (V7: an
@@ -263,7 +263,7 @@ const ROW_ACTION_CLASS =
  */
 function InvoiceSentDocument({ url, label, openLabel }: { url: string; label: string; openLabel: string }) {
   const openLink = (
-    <a href={url} target="_blank" rel="noopener noreferrer" className="text-[13px] text-muted-foreground underline underline-offset-4 hover:text-foreground">
+    <a href={url} target="_blank" rel="noopener noreferrer" className="text-[13px] text-muted-foreground underline underline-offset-[3px] hover:text-foreground">
       {openLabel}
     </a>
   )
@@ -3179,7 +3179,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
               <button
                 type="button"
                 onClick={peppolOtherWay.onClick}
-                className="text-muted-foreground underline underline-offset-2 hover:text-foreground"
+                className="text-muted-foreground underline underline-offset-[3px] hover:text-foreground"
               >
                 {peppolOtherWay.label}
               </button>
@@ -3212,7 +3212,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
               {' '}
               <Link
                 href={`/customers/${customer.id}`}
-                className="text-muted-foreground underline underline-offset-2 hover:text-foreground print:hidden"
+                className="text-muted-foreground underline underline-offset-[3px] hover:text-foreground print:hidden"
               >
                 {t('email_failed_customer_action')}
               </Link>

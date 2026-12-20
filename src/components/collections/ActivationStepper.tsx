@@ -222,7 +222,7 @@ export function ActivationStepper({ data, onChanged }: ActivationStepperProps) {
             <SettingsRow label={tp('terms_read')}>
               <span className="inline-flex items-center gap-2">
                 <BrandMark name={profile.displayName} variant="mark" size={22} logoUrl={data.availability.markUrl} />
-                <a href={profile.termsUrl} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">
+                <a href={profile.termsUrl} target="_blank" rel="noopener noreferrer" className="underline underline-offset-[3px]">
                   {profile.termsVersion ? `${profile.displayName}, ${profile.termsVersion}` : profile.displayName}
                 </a>
               </span>
@@ -240,7 +240,7 @@ export function ActivationStepper({ data, onChanged }: ActivationStepperProps) {
           ) : null}
           {profile.dpaUrl ? (
             <SettingsRow label={tp('dpa_read')}>
-              <a href={profile.dpaUrl} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">
+              <a href={profile.dpaUrl} target="_blank" rel="noopener noreferrer" className="underline underline-offset-[3px]">
                 {profile.dpaVersion ?? profile.displayName}
               </a>
             </SettingsRow>

@@ -102,7 +102,7 @@ export function QuietRow({ children, onClick, disabled }: { children: ReactNode;
       type="button"
       onClick={onClick}
       disabled={disabled}
-      className="flex min-h-12 w-full items-center rounded-md text-left text-base text-foreground underline decoration-foreground/25 underline-offset-4 transition-colors duration-150 hover:decoration-foreground/60 active:bg-secondary/60 disabled:opacity-50"
+      className="flex min-h-12 w-full items-center rounded-md text-left text-base text-foreground underline decoration-foreground/25 underline-offset-[3px] transition-colors duration-150 hover:decoration-foreground/60 active:bg-secondary/60 disabled:opacity-50"
     >
       {children}
     </button>

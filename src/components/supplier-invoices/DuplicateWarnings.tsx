@@ -20,7 +20,7 @@ function RegisteredInvoiceLink({ invoice }: { invoice: RegisteredSupplierInvoice
       href={`/supplier-invoices/${invoice.id}`}
       target="_blank"
       rel="noopener noreferrer"
-      className="underline underline-offset-2"
+      className="underline underline-offset-[3px]"
     >
       {t('duplicate_warning_link')}
     </Link>

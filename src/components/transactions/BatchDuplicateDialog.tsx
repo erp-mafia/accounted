@@ -89,7 +89,7 @@ export default function BatchDuplicateDialog({
                           verifikatet": the evidence has to be one click away,
                           in a new tab so the open batch dialog survives it. */}
                       <a
-                        className="underline underline-offset-2 hover:text-foreground"
+                        className="underline underline-offset-[3px] hover:text-foreground"
                         href={`/bookkeeping/${row.candidate.journal_entry_id}`}
                         target="_blank"
                         rel="noopener noreferrer"

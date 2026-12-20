@@ -346,7 +346,7 @@ export function TemplateForm({
                   aria-label={tCommon('delete')}
                   className="shrink-0"
                 >
-                  <TrashIcon className="h-3.5 w-3.5" />
+                  <TrashIcon className="h-4 w-4" />
                 </Button>
               </div>
               <div className="flex items-center gap-2">
@@ -424,7 +424,7 @@ export function TemplateForm({
             </div>
           )})}
           <Button type="button" variant="outline" onClick={addLine}>
-            <PlusIcon className="h-3 w-3" />
+            <PlusIcon className="h-4 w-4" />
             {t('add_line')}
           </Button>
         </div>

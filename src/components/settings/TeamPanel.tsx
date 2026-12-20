@@ -472,7 +472,7 @@ export function TeamPanel() {
                 aria-label={t('remove_aria', { email: member.email })}
                 onClick={() => setRemoveTarget(member)}
               >
-                <TrashIcon className="h-3.5 w-3.5" />
+                <TrashIcon className="h-4 w-4" />
               </Button>
             )}
           </div>
@@ -547,7 +547,7 @@ export function TeamPanel() {
               <button
                 type="button"
                 onClick={() => void handleCopyInviteLink(shareInvite.url)}
-                className="underline underline-offset-2 hover:text-foreground"
+                className="underline underline-offset-[3px] hover:text-foreground"
               >
                 {t('invite_link_copy_action')}
               </button>

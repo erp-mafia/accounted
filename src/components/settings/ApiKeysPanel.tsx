@@ -272,7 +272,7 @@ export function ApiKeysPanel({
             disabled={!canWrite || keyCount >= MAX_KEYS}
             title={lockedTitle}
           >
-            <PlusIcon className="h-3.5 w-3.5" />
+            <PlusIcon className="h-4 w-4" />
             {t('create_key')}
           </Button>
         </SettingsRowEnd>

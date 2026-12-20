@@ -254,7 +254,7 @@ export function StartCard({
             ON_IMAGE_FOCUS,
           )}
         >
-          <XMarkIcon className="h-3.5 w-3.5" />
+          <XMarkIcon className="h-4 w-4" />
         </Button>
       )}
 

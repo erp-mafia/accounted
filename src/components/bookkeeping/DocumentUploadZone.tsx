@@ -406,7 +406,7 @@ export default function DocumentUploadZone({
           onDrop={handleDrop}
         >
           <Button variant="outline" onClick={() => inputRef.current?.click()} disabled={disabled}>
-            <ArrowUpTrayIcon className="h-3.5 w-3.5" aria-hidden="true" />
+            <ArrowUpTrayIcon className="h-4 w-4" aria-hidden="true" />
             {t('upload_button')}
           </Button>
           {actions}
@@ -485,7 +485,7 @@ export default function DocumentUploadZone({
                 // locks it while it links what the list held when it began.
                 disabled={disabled || file.status === 'uploading'}
               >
-                <XMarkIcon className="h-3 w-3" />
+                <XMarkIcon className="h-4 w-4" />
               </Button>
             </div>
           ))}

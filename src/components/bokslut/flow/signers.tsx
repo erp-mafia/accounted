@@ -225,7 +225,7 @@ export function AddSignerForm({
       </div>
       <div className="flex items-center gap-2">
         <Button type="submit" size="toolbar" loading={busy} disabled={!name.trim()}>
-          <PlusIcon className="h-3.5 w-3.5" aria-hidden="true" />
+          <PlusIcon className="h-4 w-4" aria-hidden="true" />
           {t('add')}
         </Button>
         <Button type="button" variant="ghost" size="toolbar" onClick={onCancel}>

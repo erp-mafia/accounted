@@ -145,7 +145,7 @@ export function ActivateAccountsDialog({
                       variant="outline"
                       onClick={() => onCreateUnknown(r.account_number)}
                     >
-                      <PlusIcon className="h-3 w-3" />
+                      <PlusIcon className="h-4 w-4" />
                       Skapa <span data-ph-mask="">{r.account_number}</span>
                     </Button>
                   ))}

@@ -380,7 +380,7 @@ export function AgentMemoryView({ plain = false, memory }: { plain?: boolean; me
         )}
         {canWrite && (
           <Button className="ml-auto" onClick={() => setShowAdd((v) => !v)} disabled={adding}>
-            <PlusIcon className="h-3.5 w-3.5" aria-hidden />
+            <PlusIcon className="h-4 w-4" aria-hidden />
             {t('memory_add')}
           </Button>
         )}

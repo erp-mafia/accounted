@@ -263,7 +263,7 @@ export function CalendarFeedSettings() {
           </Button>
           <SettingsRowEnd>
             <Button variant="outline" onClick={openWebcal}>
-              <CalendarIcon className="h-3.5 w-3.5" />
+              <CalendarIcon className="h-4 w-4" />
               {t('add_to_apple_calendar')}
             </Button>
           </SettingsRowEnd>

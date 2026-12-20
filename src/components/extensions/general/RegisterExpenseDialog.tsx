@@ -403,7 +403,7 @@ export default function RegisterExpenseDialog({ open, onOpenChange, item, payer,
                   href={`/api/documents/${item.document_id}/inline?original=1`}
                   target="_blank"
                   rel="noreferrer"
-                  className="underline underline-offset-2"
+                  className="underline underline-offset-[3px]"
                 >
                   {tReport('requests_open_receipt')}
                 </a>

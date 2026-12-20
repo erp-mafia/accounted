@@ -94,7 +94,7 @@ export function CompanyMigrationArchiveRow({ companyId }: { companyId: string })
             <button
               type="button"
               onClick={() => setOpen(true)}
-              className="text-sm font-medium text-foreground underline underline-offset-2 transition-colors duration-150 hover:text-foreground/70"
+              className="text-sm font-medium text-foreground underline underline-offset-[3px] transition-colors duration-150 hover:text-foreground/70"
             >
               {t('reset_archive_row_action')}
             </button>

@@ -70,7 +70,7 @@ export default function NoticeLines({ notices, actionOverrides = {} }: NoticeLin
                     <button
                       type="button"
                       onClick={() => setExpanded(true)}
-                      className="text-muted-foreground underline underline-offset-2 hover:text-foreground"
+                      className="text-muted-foreground underline underline-offset-[3px] hover:text-foreground"
                     >
                       {t('more_count', { count: moreCount })}
                     </button>
@@ -79,7 +79,7 @@ export default function NoticeLines({ notices, actionOverrides = {} }: NoticeLin
                 <button
                   type="button"
                   onClick={() => dismiss(notice)}
-                  className="text-muted-foreground underline underline-offset-2 hover:text-foreground"
+                  className="text-muted-foreground underline underline-offset-[3px] hover:text-foreground"
                 >
                   {t('dismiss')}
                 </button>

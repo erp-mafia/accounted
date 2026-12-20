@@ -922,7 +922,7 @@ export default function BankingSettingsPanel() {
           <ArrowUpTrayIcon className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" />
           <p className="text-xs leading-relaxed text-muted-foreground">
             Har du problem med bankanslutningen? Du kan{' '}
-            <Link href="/import?mode=bank" className="underline underline-offset-2 hover:text-foreground">
+            <Link href="/import?mode=bank" className="underline underline-offset-[3px] hover:text-foreground">
               importera transaktioner manuellt via bankfil
             </Link>
             .
@@ -1036,7 +1036,7 @@ export default function BankingSettingsPanel() {
           {openPayments.status === 'available'
             ? t('eb_closed_to_new', { button: t('op_connect_button'), group: t('op_group') })
             : t('eb_closed_to_new_file')}{' '}
-          <Link href={BANK_FILE_IMPORT_PATH} className="underline underline-offset-2 hover:text-foreground">
+          <Link href={BANK_FILE_IMPORT_PATH} className="underline underline-offset-[3px] hover:text-foreground">
             {t('eb_closed_to_new_import')}
           </Link>
         </p>

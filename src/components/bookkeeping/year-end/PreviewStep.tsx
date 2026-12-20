@@ -79,7 +79,7 @@ export function PreviewStep({ preview, isLoading, error, onRetry, onBack, onCont
           Året visar vinst och skatten på det som är bokfört blir mer än 0 kr, men ingen
           bolagsskatt (konto 8910) är bokförd. Bokför bolagsskatten, eller de dispositioner som
           sänker den, i dispositionssteget. Varningen hindrar inte att du verkställer.{' '}
-          <button type="button" onClick={onBack} className="underline underline-offset-2 hover:opacity-80">
+          <button type="button" onClick={onBack} className="underline underline-offset-[3px] hover:opacity-80">
             Till dispositionssteget
           </button>
         </p>

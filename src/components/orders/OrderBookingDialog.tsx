@@ -201,7 +201,7 @@ export default function OrderBookingDialog({
               {t('underlag_attach_by_hand')}{' '}
               <Link
                 href={`/bookkeeping/${underlagMissingEntryId}`}
-                className="underline decoration-foreground/25 underline-offset-4 hover:text-foreground"
+                className="underline decoration-foreground/25 underline-offset-[3px] hover:text-foreground"
               >
                 {t('action_open_entry')}
               </Link>
@@ -255,7 +255,7 @@ export default function OrderBookingDialog({
                 href={`/api/webshop-orders/${order.id}/underlag`}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="underline decoration-foreground/25 underline-offset-4 hover:text-foreground"
+                className="underline decoration-foreground/25 underline-offset-[3px] hover:text-foreground"
               >
                 {t('underlag_preview')}
               </a>

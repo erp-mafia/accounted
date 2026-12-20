@@ -221,7 +221,7 @@ export function BookingTemplatesPanel() {
               onClick={() => importRef.current?.click()}
               className="text-muted-foreground hover:text-foreground"
             >
-              <ArrowUpTrayIcon className="h-3.5 w-3.5" />
+              <ArrowUpTrayIcon className="h-4 w-4" />
               {t('import')}
             </Button>
             <input
@@ -234,7 +234,7 @@ export function BookingTemplatesPanel() {
             <Dialog open={showCreate} onOpenChange={setShowCreate}>
               <DialogTrigger asChild>
                 <Button>
-                  <PlusIcon className="h-3.5 w-3.5" />
+                  <PlusIcon className="h-4 w-4" />
                   {t('new_template')}
                 </Button>
               </DialogTrigger>
@@ -495,7 +495,7 @@ function TemplateSection({
                     title={t('customize')}
                     className="shrink-0 text-muted-foreground hover:text-foreground"
                   >
-                    <Square2StackIcon className="h-3.5 w-3.5" />
+                    <Square2StackIcon className="h-4 w-4" />
                   </Button>
                 )}
                 {canHide && onHide && (
@@ -520,7 +520,7 @@ function TemplateSection({
                     title={t('edit')}
                     className="shrink-0 text-muted-foreground hover:text-foreground"
                   >
-                    <PencilIcon className="h-3.5 w-3.5" />
+                    <PencilIcon className="h-4 w-4" />
                   </Button>
                 )}
                 {canDelete && (

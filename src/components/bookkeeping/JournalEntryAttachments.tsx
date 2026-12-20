@@ -423,7 +423,7 @@ export default function JournalEntryAttachments({
             disabled={!canWrite}
             title={lockedTitle}
           >
-            <InboxIcon className="h-3 w-3" />
+            <InboxIcon className="h-4 w-4" />
             {t('choose_from_inbox')}
           </Button>
           <Button
@@ -432,7 +432,7 @@ export default function JournalEntryAttachments({
             disabled={!canWrite}
             title={lockedTitle}
           >
-            <PlusIcon className="h-3 w-3" />
+            <PlusIcon className="h-4 w-4" />
             {t('add')}
           </Button>
         </div>
@@ -580,7 +580,7 @@ export default function JournalEntryAttachments({
                         title={lockedTitle ?? t('remove')}
                         aria-label={t('remove')}
                       >
-                        <TrashIcon className="h-3 w-3" />
+                        <TrashIcon className="h-4 w-4" />
                       </Button>
                     </>
                   )}
@@ -593,7 +593,7 @@ export default function JournalEntryAttachments({
                     title={t('download')}
                     aria-label={t('download')}
                   >
-                    <ArrowDownTrayIcon className="h-3 w-3" />
+                    <ArrowDownTrayIcon className="h-4 w-4" />
                   </Button>
                 </div>
 

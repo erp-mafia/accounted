@@ -44,7 +44,7 @@ export function ReceiptHuntStatus({
     content = (
       <>
         {t('hunt_blocked')}{' '}
-        <Link href="/settings/billing" className="underline underline-offset-2 hover:text-foreground">
+        <Link href="/settings/billing" className="underline underline-offset-[3px] hover:text-foreground">
           {t('hunt_upgrade')}
         </Link>
       </>

@@ -608,7 +608,7 @@ export function InvoicePaymentAccountsSettings({
           key={g.number}
           type="button"
           onClick={() => updateField(type, value)}
-          className="text-xs text-muted-foreground underline underline-offset-2 transition-colors duration-150 hover:text-foreground"
+          className="text-xs text-muted-foreground underline underline-offset-[3px] transition-colors duration-150 hover:text-foreground"
         >
           {g.name ? t('giro_registered_pick_named', { value, name: g.name }) : t('giro_registered_pick', { value })}
         </button>
@@ -661,7 +661,7 @@ export function InvoicePaymentAccountsSettings({
             <button
               type="button"
               onClick={() => updateField('bankgiro', formatBankgiroNumber(snapshotBankgiro))}
-              className="text-xs text-muted-foreground underline underline-offset-2 transition-colors duration-150 hover:text-foreground"
+              className="text-xs text-muted-foreground underline underline-offset-[3px] transition-colors duration-150 hover:text-foreground"
             >
               {t('bankgiro_prefill', { value: formatBankgiroNumber(snapshotBankgiro) })}
             </button>
@@ -722,7 +722,7 @@ export function InvoicePaymentAccountsSettings({
             <button
               type="button"
               onClick={() => updateField('iban', bankIban)}
-              className="text-xs text-muted-foreground underline underline-offset-2 transition-colors duration-150 hover:text-foreground"
+              className="text-xs text-muted-foreground underline underline-offset-[3px] transition-colors duration-150 hover:text-foreground"
             >
               {t('iban_prefill', { value: formatIbanGroups(bankIban) })}
             </button>
@@ -811,7 +811,7 @@ export function InvoicePaymentAccountsSettings({
                     <button
                       type="button"
                       onClick={() => (isEditing ? cancelEdit() : startEdit(account))}
-                      className="text-xs text-muted-foreground underline underline-offset-2 transition-colors duration-150 hover:text-foreground"
+                      className="text-xs text-muted-foreground underline underline-offset-[3px] transition-colors duration-150 hover:text-foreground"
                     >
                       {isEditing ? t('cancel') : t('edit')}
                     </button>
@@ -826,7 +826,7 @@ export function InvoicePaymentAccountsSettings({
                           <button
                             type="button"
                             onClick={() => startAdd({ newAccount: true })}
-                            className="underline underline-offset-2 transition-colors duration-150 hover:text-foreground"
+                            className="underline underline-offset-[3px] transition-colors duration-150 hover:text-foreground"
                           >
                             {t('add_other_account')}
                           </button>
@@ -847,7 +847,7 @@ export function InvoicePaymentAccountsSettings({
                           type="button"
                           onClick={() => setVisibleOnInvoices(account, !account.invoice_payee)}
                           disabled={isSaving}
-                          className="text-xs text-muted-foreground underline underline-offset-2 transition-colors duration-150 hover:text-foreground disabled:opacity-50"
+                          className="text-xs text-muted-foreground underline underline-offset-[3px] transition-colors duration-150 hover:text-foreground disabled:opacity-50"
                         >
                           {account.invoice_payee ? t('hide_on_invoices') : t('show_on_invoices')}
                         </button>

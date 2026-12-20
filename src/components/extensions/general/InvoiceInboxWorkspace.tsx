@@ -1761,7 +1761,7 @@ export default function InvoiceInboxWorkspace(_props: WorkspaceComponentProps) {
                     : undefined
                 }
               >
-                <CheckIcon className="h-3.5 w-3.5" />
+                <CheckIcon className="h-4 w-4" />
                 Bokför valda
               </Button>
               {/* Secondary actions: outlined, so they read as buttons */}
@@ -1779,7 +1779,7 @@ export default function InvoiceInboxWorkspace(_props: WorkspaceComponentProps) {
                     }
                     disabled={isBulkDeleting}
                   >
-                    <SparklesIcon className="h-3.5 w-3.5" />
+                    <SparklesIcon className="h-4 w-4" />
                     Fråga assistenten
                   </Button>
                 )}
@@ -2668,7 +2668,7 @@ function EmptyPreview({
           </Button>
         )}
         <Button variant="outline" onClick={onUploadClick}>
-          <ArrowUpTrayIcon className="h-3.5 w-3.5" />
+          <ArrowUpTrayIcon className="h-4 w-4" />
           Ladda upp en fil
         </Button>
       </EmptyState>
@@ -3498,7 +3498,7 @@ function FieldsRail({
         {isProcessed && item.created_supplier_invoice_id ? (
           <Link href={`/supplier-invoices/${item.created_supplier_invoice_id}`} className="block">
             <Button variant="default" className="w-full">
-              <ArrowRightIcon className="h-3.5 w-3.5" />
+              <ArrowRightIcon className="h-4 w-4" />
               Öppna leverantörsfaktura
             </Button>
           </Link>
@@ -3506,7 +3506,7 @@ function FieldsRail({
           <>
             <Link href={`/bookkeeping/${bookedEntryId}`} className="block">
               <Button variant="default" className="w-full">
-                <ArrowRightIcon className="h-3.5 w-3.5" />
+                <ArrowRightIcon className="h-4 w-4" />
                 Öppna verifikation
               </Button>
             </Link>

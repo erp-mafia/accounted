@@ -183,7 +183,7 @@ export function AreaSidebar({
             onClick={() => star.onToggle(item.href)}
             className={FAVORITE_STAR_CLASS}
           >
-            <StarIcon className="h-3.5 w-3.5" fill={isFavorite ? 'currentColor' : undefined} />
+            <StarIcon className="h-4 w-4" fill={isFavorite ? 'currentColor' : undefined} />
           </Button>
         )}
       </li>

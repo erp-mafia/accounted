@@ -211,6 +211,20 @@ describe('findInSource', () => {
     expect(rules(`const i = <Input className="tracking-widest" />`)).toEqual([])
   })
 
+  it('flags a 12 or 14px icon in a button, not a 16px one or a chevron caret', () => {
+    expect(rules(`const b = <Button><PlusIcon className="h-3.5 w-3.5" />{t('add')}</Button>`)).toEqual(['button-icon-size'])
+    expect(rules(`const b = <Button size="icon"><XMarkIcon className="h-3 w-3" /></Button>`)).toEqual(['button-icon-size'])
+    expect(rules(`const b = <Button><PlusIcon className="h-4 w-4" />{t('add')}</Button>`)).toEqual([])
+    expect(rules(`const b = <Button>{t('more')}<ChevronDownIcon className="h-3.5 w-3.5" /></Button>`)).toEqual([])
+  })
+
+  it('flags a link underlined at another offset than 3px', () => {
+    expect(rules(`const a = <a className="underline underline-offset-2" />`)).toEqual(['underline-offset'])
+    expect(rules(`const a = <a className="hover:underline hover:underline-offset-4" />`)).toEqual(['underline-offset'])
+    expect(rules(`const a = <a className="underline underline-offset-[3px]" />`)).toEqual([])
+    expect(rules(`const a = <abbr className="decoration-dotted underline underline-offset-4" />`)).toEqual([])
+  })
+
   it('reads class strings, not comments or import paths', () => {
     expect(rules(`// the old list used shadow-lg and duration-200\nimport x from './shadow-lg'`)).toEqual([])
   })
@@ -255,6 +269,10 @@ describe('findInMessages', () => {
   it('flags a percent written the other language\'s way', () => {
     expect(found('{\n  "a": "Moms {rate}%",\n  "b": "25 % moms"\n}')).toEqual(['messages/sv.json:2 percent-spacing'])
     expect(findInMessages('messages/en.json', '{\n  "a": "VAT {rate} %",\n  "b": "25% VAT"\n}').map((f: { where: string; rule: string }) => `${f.where} ${f.rule}`)).toEqual(['messages/en.json:2 percent-spacing'])
+  })
+
+  it('flags the English mail spelling in Swedish text, not Gmail', () => {
+    expect(found('{\n  "a": "Koden från mailet",\n  "b": "Koppla Gmail",\n  "c": "Koden från mejlet"\n}')).toEqual(['messages/sv.json:2 mail-spelling'])
   })
 
   it('leaves an API key placeholder alone', () => {

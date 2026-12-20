@@ -314,7 +314,7 @@ export function DispositionsStep({
               förhandsgranska bokslutet.{' '}
               <Link
                 href="/reports/ink3-declaration"
-                className="text-foreground underline underline-offset-2"
+                className="text-foreground underline underline-offset-[3px]"
               >
                 Öppna INK3-underlaget
               </Link>

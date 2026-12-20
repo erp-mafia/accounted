@@ -52,7 +52,7 @@ interface EmployeeRecurringLine {
 
 // In-row text action: same idiom as EmployeeBenefitsPanel.
 const ROW_ACTION_CLASS =
-  'text-xs text-muted-foreground underline decoration-foreground/25 underline-offset-4 transition-colors duration-150 hover:text-foreground hover:decoration-foreground disabled:opacity-50'
+  'text-xs text-muted-foreground underline decoration-foreground/25 underline-offset-[3px] transition-colors duration-150 hover:text-foreground hover:decoration-foreground disabled:opacity-50'
 
 export function EmployeeRecurringLinesPanel({
   employeeId,

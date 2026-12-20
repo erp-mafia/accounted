@@ -473,7 +473,7 @@ function LedgerLinesTable({ account, lines, controls, found, loading = false }: 
             <td className="py-1.5 font-mono text-xs">
               <Link
                 href={`/bookkeeping/${line.journal_entry_id}`}
-                className="text-foreground underline underline-offset-4 decoration-foreground/25 hover:decoration-foreground transition-colors"
+                className="text-foreground underline underline-offset-[3px] decoration-foreground/25 hover:decoration-foreground transition-colors"
               >
                 {formatVoucher(line)}
               </Link>

@@ -123,7 +123,7 @@ export function BankPickStep({ state, dispatch, banks, banksFailed, sparbanker =
 
       {guideUrl && (
         <p className="px-1 text-xs">
-          <a href={guideUrl} target="_blank" rel="noopener noreferrer" className="text-muted-foreground underline underline-offset-2 transition-colors duration-150 hover:text-foreground">
+          <a href={guideUrl} target="_blank" rel="noopener noreferrer" className="text-muted-foreground underline underline-offset-[3px] transition-colors duration-150 hover:text-foreground">
             {t('guide_link', { bank: bankName })}
           </a>
         </p>

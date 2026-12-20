@@ -326,7 +326,7 @@ export function PaymentFilePanel({
               {format === 'bg_lb' && (
                 <p className="text-xs text-muted-foreground">
                   {t('sunset_warning')}{' '}
-                  <Link href="/settings/salary" className="underline underline-offset-2 hover:text-foreground">
+                  <Link href="/settings/salary" className="underline underline-offset-[3px] hover:text-foreground">
                     {t('sunset_link')}
                   </Link>
                 </p>
@@ -370,7 +370,7 @@ export function PaymentFilePanel({
               <button
                 type="button"
                 onClick={() => setNewVersionOpen(true)}
-                className="text-xs text-muted-foreground underline-offset-4 transition-colors duration-150 hover:text-foreground hover:underline"
+                className="text-xs text-muted-foreground underline-offset-[3px] transition-colors duration-150 hover:text-foreground hover:underline"
               >
                 {t('new_version_action')}
               </button>
@@ -394,7 +394,7 @@ export function PaymentFilePanel({
                 <button
                   type="button"
                   onClick={() => setOtherBanks(true)}
-                  className="pt-2 text-muted-foreground underline-offset-4 transition-colors duration-150 hover:text-foreground hover:underline"
+                  className="pt-2 text-muted-foreground underline-offset-[3px] transition-colors duration-150 hover:text-foreground hover:underline"
                 >
                   {t('instructions_other_banks')}
                 </button>

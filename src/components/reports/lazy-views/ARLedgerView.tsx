@@ -135,7 +135,7 @@ function ARCustomerInvoiceRows({
           <tr key={inv.invoice_id} className="bg-muted/30 border-b-hairline last:border-0">
             <td></td>
             <td className="py-1 text-xs date-figures" colSpan={2}>
-              <Link href={targetHref} className="font-mono hover:underline underline-offset-4">
+              <Link href={targetHref} className="font-mono hover:underline underline-offset-[3px]">
                 {inv.invoice_number || '(utkast)'}
               </Link>
               {entry && (

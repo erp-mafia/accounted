@@ -59,7 +59,7 @@ function VoucherTable({ vouchers }: { vouchers: OssUnaccountedVoucher[] }) {
         {vouchers.map((voucher) => (
           <TableRow key={voucher.journal_entry_id}>
             <TableCell className="tabular-nums">
-              <Link href={`/bookkeeping/${voucher.journal_entry_id}`} className="underline-offset-4 hover:underline">
+              <Link href={`/bookkeeping/${voucher.journal_entry_id}`} className="underline-offset-[3px] hover:underline">
                 {formatVoucher(voucher)}
               </Link>
             </TableCell>

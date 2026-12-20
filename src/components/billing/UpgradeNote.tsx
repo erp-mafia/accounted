@@ -46,7 +46,7 @@ export function UpgradeNote({
   return frame(
     <>
       {children ?? 'Den här funktionen kräver ett abonnemang.'}{' '}
-      <Link href="/settings/billing" className="underline underline-offset-2 text-foreground">
+      <Link href="/settings/billing" className="underline underline-offset-[3px] text-foreground">
         {linkLabel}
       </Link>
     </>,

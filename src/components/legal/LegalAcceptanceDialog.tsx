@@ -102,7 +102,7 @@ export function LegalAcceptanceDialog({ documents, initialAnalytics, company, ca
                 href={LEGAL_DOCUMENTS[key].path}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-2 underline underline-offset-4"
+                className="inline-flex items-center gap-2 underline underline-offset-[3px]"
               >
                 {t(`doc_${key}`)}
                 <ArrowTopRightOnSquareIcon className="h-3.5 w-3.5" aria-hidden="true" />
@@ -136,7 +136,7 @@ export function LegalAcceptanceDialog({ documents, initialAnalytics, company, ca
         {company ? (
           <p className="text-xs text-muted-foreground">
             {t('export_note')}{' '}
-            <Link href="/export#full-archive" className="underline underline-offset-4">
+            <Link href="/export#full-archive" className="underline underline-offset-[3px]">
               {t('export_link')}
             </Link>
           </p>

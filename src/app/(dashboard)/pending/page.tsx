@@ -1654,7 +1654,7 @@ export default function PendingOperationsPage() {
       message: failureText(failure),
       action:
         fixHref && copy ? (
-          <Link href={fixHref} className="underline underline-offset-2">
+          <Link href={fixHref} className="underline underline-offset-[3px]">
             {t(copy.link)}
           </Link>
         ) : undefined,
@@ -1981,7 +1981,7 @@ export default function PendingOperationsPage() {
             aria-pressed={sortOrder === 'asc'}
             title={sortOrder === 'asc' ? t('sort_oldest_first') : t('sort_newest_first')}
           >
-            <ArrowsUpDownIcon className="h-3.5 w-3.5" aria-hidden="true" />
+            <ArrowsUpDownIcon className="h-4 w-4" aria-hidden="true" />
             {sortOrder === 'asc' ? t('sort_oldest_first') : t('sort_newest_first')}
           </Button>
         )}
@@ -2381,7 +2381,7 @@ export default function PendingOperationsPage() {
                           {rowLine.text}
                         </span>
                         {rowLine.fixHref && (
-                          <a href={rowLine.fixHref} className="shrink-0 underline underline-offset-2" onClick={(e) => e.stopPropagation()}>
+                          <a href={rowLine.fixHref} className="shrink-0 underline underline-offset-[3px]" onClick={(e) => e.stopPropagation()}>
                             {rowLine.fixLabel}
                           </a>
                         )}

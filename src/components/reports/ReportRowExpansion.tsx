@@ -194,7 +194,7 @@ function ExpansionContent({
                 {line.journal_entry_id ? (
                   <Link
                     href={`/bookkeeping/${line.journal_entry_id}`}
-                    className="font-mono text-foreground hover:underline underline-offset-4"
+                    className="font-mono text-foreground hover:underline underline-offset-[3px]"
                   >
                     {formatVoucher(line)}
                   </Link>

@@ -205,7 +205,7 @@ export default function ProposalStage({ operationId, ctx }: { operationId: strin
             {refused ? (
               <p className="break-words text-[13px] text-attn" data-ph-mask="">
                 {refused}{' '}
-                <Link href={proposalReviewHref(op.id)} className="underline underline-offset-2">
+                <Link href={proposalReviewHref(op.id)} className="underline underline-offset-[3px]">
                   {tInbox('open_in_review')}
                 </Link>
               </p>

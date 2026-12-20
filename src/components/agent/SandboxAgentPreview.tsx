@@ -92,7 +92,7 @@ export default function SandboxAgentPreview({
         </div>
         <p className="mt-2 text-xs text-muted-foreground">
           Sandlådedata raderas efter 24 timmar.{' '}
-          <Link href="/register" className="underline underline-offset-2 hover:text-foreground">
+          <Link href="/register" className="underline underline-offset-[3px] hover:text-foreground">
             Skapa konto
           </Link>
           .

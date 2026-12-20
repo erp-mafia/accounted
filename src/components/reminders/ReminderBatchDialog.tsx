@@ -91,7 +91,7 @@ function InvoiceWithReason({ invoiceId, number, customer, reason }: { invoiceId:
       <span className="min-w-0 truncate">
         <Link
           href={`/invoices/${encodeURIComponent(invoiceId)}`}
-          className="tabular-nums underline decoration-foreground/25 underline-offset-4 transition-colors duration-150 hover:decoration-foreground"
+          className="tabular-nums underline decoration-foreground/25 underline-offset-[3px] transition-colors duration-150 hover:decoration-foreground"
         >
           {number}
         </Link>

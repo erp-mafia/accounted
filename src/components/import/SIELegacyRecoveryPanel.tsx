@@ -100,7 +100,7 @@ export default function SIELegacyRecoveryPanel({ importId, filename, onClose, on
                   {period.import_hold && (
                     <p className="text-sm">
                       {t('importHold')}{' '}
-                      <Link href={`/import?mode=sie&job=${period.import_hold}`} className="underline underline-offset-4">{t('openJob')}</Link>
+                      <Link href={`/import?mode=sie&job=${period.import_hold}`} className="underline underline-offset-[3px]">{t('openJob')}</Link>
                     </p>
                   )}
                 </section>
@@ -119,7 +119,7 @@ export default function SIELegacyRecoveryPanel({ importId, filename, onClose, on
               {legacySIENextStep(assessment) === 'reset_year' ? (
                 <p className="text-sm leading-6 text-muted-foreground">
                   {t('nextStepResetYear')}{' '}
-                  <Link href="/settings/fiscal-years" className="underline underline-offset-4">{t('openFiscalYears')}</Link>
+                  <Link href="/settings/fiscal-years" className="underline underline-offset-[3px]">{t('openFiscalYears')}</Link>
                 </p>
               ) : (
                 <p className="text-sm leading-6 text-muted-foreground">{t('nextStep')}</p>

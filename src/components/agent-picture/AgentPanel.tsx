@@ -29,8 +29,8 @@ export interface AgentPanelCalls {
 export type AgentPanelWork = { state: 'loading' } | { state: 'ok'; data: AgentCardWork } | { state: 'failed'; description: string; onRetry: () => void }
 
 const ROW_CLASS = 'border-b-hairline py-2.5 last:border-b-0'
-const ROW_LINK_CLASS = 'break-words text-[13px] text-strong underline-offset-2 hover:underline'
-const SMALL_LINK_CLASS = 'text-xs font-medium text-strong underline-offset-2 hover:underline'
+const ROW_LINK_CLASS = 'break-words text-[13px] text-strong underline-offset-[3px] hover:underline'
+const SMALL_LINK_CLASS = 'text-xs font-medium text-strong underline-offset-[3px] hover:underline'
 const COUNT_LINE_CLASS = 'pt-2 text-xs tabular-nums text-muted-foreground'
 
 /**

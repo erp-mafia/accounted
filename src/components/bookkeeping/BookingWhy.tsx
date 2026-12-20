@@ -125,7 +125,7 @@ export default function BookingWhy({
                 {/* data-ph-mask: values carry names, labels and accounts. */}
                 <div data-ph-mask="">
                   {row.href ? (
-                    <Link href={row.href} className="underline underline-offset-2">
+                    <Link href={row.href} className="underline underline-offset-[3px]">
                       {row.value}
                     </Link>
                   ) : (

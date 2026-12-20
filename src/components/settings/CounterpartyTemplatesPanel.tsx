@@ -316,7 +316,7 @@ export function CounterpartyTemplatesPanel() {
                       disabled={!canWrite || deletingId === tt.id}
                       title={lockedTitle}
                     >
-                      <PencilIcon className="h-3 w-3" />
+                      <PencilIcon className="h-4 w-4" />
                       {t('rename_button')}
                     </Button>
                     <Button

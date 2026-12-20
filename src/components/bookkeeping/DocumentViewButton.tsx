@@ -90,7 +90,7 @@ export function DocumentViewButton({ documentId, label = 'Visa dokument', classN
     >
       {/* It opens a new tab, which is what this glyph says; the eye it
           replaced reads as a show/hide toggle (crm#1003). */}
-      <ArrowTopRightOnSquareIcon className="h-3.5 w-3.5" aria-hidden />
+      <ArrowTopRightOnSquareIcon className="h-4 w-4" aria-hidden />
       {label}
     </Button>
   )

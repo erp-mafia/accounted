@@ -218,7 +218,7 @@ export default function SettlementsPage() {
                         <tr key={payment.id} className={cn('hover:bg-secondary/35', markedPaymentId === payment.id && 'bg-secondary/35')}>
                           <td className={cn(TD_CLASS, 'date-figures')}>{formatDate(payment.paidAt)}</td>
                           <td className={TD_CLASS}>
-                            <Link href={`/invoices/${payment.invoiceId}`} className="underline-offset-4 hover:underline">
+                            <Link href={`/invoices/${payment.invoiceId}`} className="underline-offset-[3px] hover:underline">
                               {payment.invoiceNumber ?? '-'}
                             </Link>
                           </td>
@@ -234,7 +234,7 @@ export default function SettlementsPage() {
                           </td>
                           <td className={cn(TD_CLASS, 'tabular-nums')}>
                             {payment.journalEntryId && payment.voucher ? (
-                              <Link href={`/bookkeeping/${payment.journalEntryId}`} className="underline-offset-4 hover:underline">
+                              <Link href={`/bookkeeping/${payment.journalEntryId}`} className="underline-offset-[3px] hover:underline">
                                 {payment.voucher}
                               </Link>
                             ) : null}
@@ -295,7 +295,7 @@ export default function SettlementsPage() {
                           <td className={TD_CLASS}>
                             <button
                               type="button"
-                              className="underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                              className="underline-offset-[3px] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                               onClick={(event) => {
                                 event.stopPropagation()
                                 openSettlement(settlement.id)
@@ -313,7 +313,7 @@ export default function SettlementsPage() {
                               {settlement.journalEntryId && settlement.voucher ? (
                                 <Link
                                   href={`/bookkeeping/${settlement.journalEntryId}`}
-                                  className="underline-offset-4 hover:underline"
+                                  className="underline-offset-[3px] hover:underline"
                                   onClick={(event) => event.stopPropagation()}
                                 >
                                   {settlement.voucher}

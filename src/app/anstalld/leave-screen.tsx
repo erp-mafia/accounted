@@ -190,7 +190,7 @@ export function LeaveScreen({
                 'h-11 rounded-md text-base tabular-nums transition-colors duration-150',
                 isEnd ? 'bg-primary text-primary-foreground' : inRange ? 'bg-secondary text-foreground' : 'hover:bg-secondary/60 active:bg-secondary/60',
                 !inRange && (isWeekend(day) || outside) && 'text-muted-foreground',
-                !inRange && day === today && 'font-semibold underline underline-offset-4',
+                !inRange && day === today && 'font-semibold underline underline-offset-[3px]',
                 outside && 'opacity-40',
               )}
             >

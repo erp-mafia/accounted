@@ -171,7 +171,7 @@ export function AssetAccountFields({
           <button
             type="button"
             onClick={() => onChange(resetTo)}
-            className="text-xs text-muted-foreground underline-offset-4 transition-colors duration-150 hover:text-foreground hover:underline"
+            className="text-xs text-muted-foreground underline-offset-[3px] transition-colors duration-150 hover:text-foreground hover:underline"
           >
             {resetLabel}
           </button>

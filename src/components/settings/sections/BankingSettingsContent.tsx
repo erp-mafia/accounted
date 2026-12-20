@@ -142,14 +142,14 @@ export function BankingSettingsContent() {
                   href="https://tilisy.enablebanking.com/guides/SE/Handelsbanken/"
                   target="_blank"
                   rel="noreferrer"
-                  className="underline underline-offset-2 hover:text-foreground"
+                  className="underline underline-offset-[3px] hover:text-foreground"
                 >
                   {t('hb_business_poa_link')}
                 </a>
               </p>
             )}
             <p className="text-muted-foreground">
-              {t('import_fallback_text')}<Link href="/import?mode=bank" className="underline underline-offset-2 hover:text-foreground">{t('import_fallback_link')}</Link>{t('import_fallback_suffix')}
+              {t('import_fallback_text')}<Link href="/import?mode=bank" className="underline underline-offset-[3px] hover:text-foreground">{t('import_fallback_link')}</Link>{t('import_fallback_suffix')}
             </p>
           </div>
           <button

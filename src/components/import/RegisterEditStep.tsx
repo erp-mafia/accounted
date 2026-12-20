@@ -229,7 +229,7 @@ export default function RegisterEditStep({
                           aria-label={t('delete_row')}
                           onClick={() => deleteRow(row.id)}
                         >
-                          <TrashIcon className="h-3.5 w-3.5 text-muted-foreground" />
+                          <TrashIcon className="h-4 w-4 text-muted-foreground" />
                         </Button>
                       </div>
                     </td>

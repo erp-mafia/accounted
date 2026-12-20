@@ -234,7 +234,7 @@ export default function PosDayDialog({ dayId, open, onOpenChange, onBooked }: Pr
             {booked ? (
               <p className="text-[13px]">
                 {t('booked_outcome')}{' '}
-                <Link href={`/bookkeeping/${day.journal_entry_id}`} className="underline decoration-foreground/25 underline-offset-4 hover:text-foreground">
+                <Link href={`/bookkeeping/${day.journal_entry_id}`} className="underline decoration-foreground/25 underline-offset-[3px] hover:text-foreground">
                   {t('open_voucher')}
                 </Link>
               </p>

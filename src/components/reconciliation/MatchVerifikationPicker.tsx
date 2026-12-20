@@ -160,7 +160,7 @@ export function MatchVerifikationPicker({
           disabled={disabled}
           aria-label="Avmarkera verifikation"
         >
-          <XMarkIcon className="h-3.5 w-3.5" />
+          <XMarkIcon className="h-4 w-4" />
         </Button>
       </div>
     )

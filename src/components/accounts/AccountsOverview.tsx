@@ -219,7 +219,7 @@ export default function AccountsOverview({ autorun = false }: { autorun?: boolea
                   <tr>
                     <td colSpan={COLUMNS} className={cn(TD_CLASS, '!pl-0 py-8 text-muted-foreground')}>
                       {t('empty')}{' '}
-                      <Link href="/settings/banking" className="underline underline-offset-2">
+                      <Link href="/settings/banking" className="underline underline-offset-[3px]">
                         {t('connect_bank')}
                       </Link>
                     </td>
@@ -242,7 +242,7 @@ export default function AccountsOverview({ autorun = false }: { autorun?: boolea
                             type="button"
                             onClick={() => setManualOpen((v) => !v)}
                             aria-expanded={manualOpen}
-                            className="normal-case tracking-normal text-xs font-normal text-muted-foreground underline decoration-foreground/25 underline-offset-2 hover:text-foreground"
+                            className="normal-case tracking-normal text-xs font-normal text-muted-foreground underline decoration-foreground/25 underline-offset-[3px] hover:text-foreground"
                           >
                             {manualOpen ? tRec('v2_hide_manual') : tRec('v2_show_manual', { count: manual.length })}
                           </button>

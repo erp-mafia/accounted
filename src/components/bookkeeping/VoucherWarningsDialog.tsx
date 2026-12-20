@@ -61,7 +61,7 @@ export default function VoucherWarningsDialog({
                       href={`/bookkeeping/${voucherId}`}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="text-xs text-muted-foreground underline underline-offset-2"
+                      className="text-xs text-muted-foreground underline underline-offset-[3px]"
                     >
                       {t('view_voucher')}
                     </a>

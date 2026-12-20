@@ -940,7 +940,7 @@ function OrderStatus({
       return order.manually_booked_journal_entry_id ? (
         <Link
           href={`/bookkeeping/${order.manually_booked_journal_entry_id}`}
-          className="text-xs text-muted-foreground underline decoration-foreground/25 underline-offset-4 hover:text-foreground"
+          className="text-xs text-muted-foreground underline decoration-foreground/25 underline-offset-[3px] hover:text-foreground"
         >
           {t('status_marked_booked')}
         </Link>
@@ -968,7 +968,7 @@ function OrderStatus({
       return (
         <Link
           href={`/invoices/${order.invoice_id}`}
-          className="text-xs text-muted-foreground underline decoration-foreground/25 underline-offset-4 hover:text-foreground"
+          className="text-xs text-muted-foreground underline decoration-foreground/25 underline-offset-[3px] hover:text-foreground"
         >
           {t('status_invoiced')}
         </Link>
