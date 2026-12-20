@@ -27,6 +27,7 @@ import {
 import { BrandMark, GlyphMark } from '@/components/parties/BrandMark'
 import { RowChevron } from '@/components/inkorg/row-parts'
 import { toBookAmountLabel, toBookIsMoneyIn } from '@/lib/bookkeeping/to-book'
+import { bookPerDayHref } from '@/lib/transactions/book-per-day'
 import { shortDate } from '@/lib/inkorg/dates'
 import { OVERDUE_CHIP } from '@/lib/status-display'
 import type { NextStepList, NextStepPlace, NextStepRow, RowFold } from '@/lib/worklist/next-step-list'
@@ -322,7 +323,7 @@ export function DecisionList({
     const action =
       fold.kind === 'feed'
         ? fold.cashAccountId
-          ? { href: `/transactions?source=acct:${fold.cashAccountId}`, label: t('fold_feed_action'), external: false }
+          ? { href: bookPerDayHref(fold.cashAccountId), label: t('fold_feed_action'), external: false }
           : null
         : fold.kind === 'portal'
           ? { href: fold.url, label: t('fold_portal_action'), external: true }

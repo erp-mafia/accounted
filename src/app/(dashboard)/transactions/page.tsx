@@ -188,6 +188,7 @@ interface SuggestCategoriesAnswer {
 }
 import { isImportedTransaction } from '@/lib/transactions/origin'
 import { HISTORY_FILTER_PARAM, historyFilterFromParam } from '@/lib/transactions/history-filter'
+import { BOOK_PER_DAY_PARAM, bulkBookable, isBookPerDayVisit, nextBookingDay } from '@/lib/transactions/book-per-day'
 import { computeJeUnderlagStatus, type JeUnderlagStatus } from '@/lib/transactions/underlag-status'
 import { countUnderlagForJournalEntries } from '@/lib/core/documents/underlag-counts'
 import { withLivePointer } from '@/lib/transactions/is-booked'
@@ -3460,13 +3461,25 @@ export default function TransactionsPage() {
     () => transactions.filter((t) => selectedIds.has(t.id)),
     [transactions, selectedIds],
   )
-  const bulkBookEligible = useMemo(() => {
-    if (selectedTransactions.length < 2) return false
-    const first = selectedTransactions[0]!
-    return selectedTransactions.every(
-      (t) => t.date === first.date && (t.amount > 0) === (first.amount > 0),
-    )
-  }, [selectedTransactions])
+  const bulkBookEligible = useMemo(() => bulkBookable(selectedTransactions), [selectedTransactions])
+
+  // Opened from the decision inbox to book this account's rows per day
+  // (lib/transactions/book-per-day.ts): the line over the list says how they
+  // are booked, and its button selects the next day Bokför i klump takes, so
+  // booking is one press away; once that day is booked it offers the next.
+  // Only while the page shows that account's unbooked rows.
+  const bookPerDay =
+    mode === 'inbox' &&
+    effectiveSourceFilter === urlSource &&
+    isBookPerDayVisit(urlSource, searchParams.get(BOOK_PER_DAY_PARAM)) &&
+    selectableInboxIds.length > 0
+  const nextDay = useMemo(
+    () =>
+      bookPerDay
+        ? nextBookingDay(inboxItems.flatMap((item) => (item.source === 'bank' && !exitingIds.has(item.data.id) ? [item.data] : [])))
+        : null,
+    [bookPerDay, exitingIds, inboxItems],
+  )
 
   async function handleBulkBookSuccess() {
     // Animate every selected tx out of the inbox, then refetch and clear
@@ -4844,6 +4857,27 @@ export default function TransactionsPage() {
       ) : (skvLedgerProposals ?? 0) > 0 && skattekontoInSource(effectiveSourceFilter) ? (
         <AttnLine action={{ label: t('skv_ledger_attn_cta'), onClick: () => setSkvLinkAllOpen(true) }}>
           {t('skv_ledger_attn_body', { count: skvLedgerProposals ?? 0, skattekonto: skvAccount })}
+        </AttnLine>
+      ) : bookPerDay && !previousSystemNotice ? (
+        // How the account's rows are booked, for a visit made to book them
+        // per day. After the lines about a failed read or the account's
+        // mapping; the previous system's line for this account wins, since
+        // those rows are booked there already.
+        <AttnLine
+          tone="info"
+          action={
+            nextDay && canWrite
+              ? {
+                  label: t(nextDay.direction === 'in' ? 'book_per_day_select_in' : 'book_per_day_select_out', {
+                    date: formatDate(nextDay.date),
+                    count: nextDay.ids.length,
+                  }),
+                  onClick: () => bankSelection.selectOnly(nextDay.ids),
+                }
+              : undefined
+          }
+        >
+          {t(nextDay ? 'book_per_day_line' : 'book_per_day_none')}
         </AttnLine>
       ) : suggestionItems.length > 0 && mode !== 'review' ? (
         // Migrated-history review nudge. Max one attn line per page
