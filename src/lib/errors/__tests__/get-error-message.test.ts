@@ -1269,3 +1269,18 @@ describe('AGI_INCOMPLETE_DATA names only what is missing (details.missing_fields
     expect(structured.message_en).toBe(PHONE_EN)
   })
 })
+
+describe('a refusal the browser found itself: a code with no sentence', () => {
+  it('answers with the registry sentence in both languages', () => {
+    const entry = getErrorEntry('INVOICE_VAT_TREATMENT_BUYER_VAT_NUMBER_REQUIRED')!
+    const refusal = { error: { code: 'INVOICE_VAT_TREATMENT_BUYER_VAT_NUMBER_REQUIRED' } }
+    expect(getErrorMessage(refusal, { context: 'invoice' })).toBe(entry.message_sv)
+    expect(getErrorMessage(refusal, { context: 'invoice', locale: 'en' })).toBe(entry.message_en)
+  })
+
+  it('a code nobody registered keeps the context fallback', () => {
+    expect(getErrorMessage({ error: { code: 'NOT_A_CODE' } }, { context: 'invoice' })).toBe(
+      'Kunde inte hantera fakturan. Försök igen.',
+    )
+  })
+})

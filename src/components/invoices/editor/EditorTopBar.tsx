@@ -166,7 +166,16 @@ export function EditorTopBar({
                   <ChevronDownIcon className="h-4 w-4" />
                 </Button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="min-w-[260px]">
+              <DropdownMenuContent
+                align="end"
+                className="min-w-[260px]"
+                // A blocked action moves focus to the field it waits for: the
+                // closing menu must not take it back.
+                onCloseAutoFocus={(event) => {
+                  const active = document.activeElement
+                  if (active && active !== document.body && !(event.target as HTMLElement).contains(active)) event.preventDefault()
+                }}
+              >
                 {menu.channels.map((entry) => (
                   <MenuEntry key={entry.key} entry={entry} />
                 ))}

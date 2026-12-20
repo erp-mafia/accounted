@@ -1171,7 +1171,8 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
         },
   })
 
-  useUnsavedChanges(isDirty)
+  // The goods' destination is kept beside the form, so its answer counts too.
+  useUnsavedChanges(isDirty || goodsDestination !== null)
 
   // Set date defaults on client only to avoid hydration mismatch. Skipped when
   // editing: the draft's own dates are already loaded into the form.
@@ -2305,6 +2306,13 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
             (isEditMode && carriedVatApplies && carriesOwnVat(carriedVatSource?.vat_statement)),
         })
 
+  // An edit that leaves the stored statement as it is leaves it out, so a
+  // correction saved from elsewhere meanwhile stands (the PATCH keeps it).
+  const vatStatementToSave =
+    isEditMode && carriedVat.kind === 'stated' && carriedVat.pair === carriedVatSource?.vat_statement
+      ? undefined
+      : vatStatement
+
   const vatRules = outsideScopeRules?.ok
     ? outsideScopeRules.rules
     : domesticReverseChargeRules?.ok
@@ -2954,8 +2962,21 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
     // Nothing is saved, a draft neither, before the goods' destination is
     // answered: the customer's card alone would book them as services.
     if (goodsDestinationOpen) {
-      // After a caret menu that chose the action has given its focus back.
-      window.setTimeout(() => focusStep({ kind: 'goods_destination' }), 60)
+      setPane('form')
+      setPaymentPanelOpen(false)
+      // After the menu that chose the action has closed.
+      window.setTimeout(() => focusStep({ kind: 'goods_destination' }), 0)
+      return
+    }
+    // A statement the server refuses for this customer: say why before the
+    // confirm, which would show the customer's own VAT.
+    if (carriedVatRules?.ok === false) {
+      const saving = intent.kind === 'save_draft' || intent.kind === 'save_changes'
+      toast({
+        title: saving ? t('save_draft_failed_title') : tShell('toast_cannot_send_title'),
+        description: getErrorMessage({ error: { code: carriedVatRules.code } }, { locale, context: 'invoice' }),
+        variant: 'destructive',
+      })
       return
     }
     switch (intent.kind) {
@@ -3056,7 +3077,7 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
       return
     }
     setPendingData(data)
-    setPendingVatStatement(vatStatement)
+    setPendingVatStatement(vatStatementToSave)
     // Re-fetch the preview right before the confirm so the displayed number
     // reflects any concurrent invoice creations. Skip for delivery notes and
     // for a draft that already holds its number. Bounded: this blocks the
@@ -3077,6 +3098,21 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
       }
     }
     continueToConfirm(intent, data.document_type)
+  }
+
+  // The bank-details form leaves the editor open. A send that waited for it
+  // goes on only for the customer and VAT it was pressed with; otherwise the
+  // person presses send again, so the confirm never shows another invoice.
+  function resumeQueuedIntent(done: { bank?: boolean; logo?: boolean }) {
+    if (!queuedIntent || !pendingData) return
+    const sameVat =
+      pendingVatStatement?.vat_treatment === vatStatementToSave?.vat_treatment &&
+      pendingVatStatement?.delivery_country === vatStatementToSave?.delivery_country
+    if (goodsDestinationOpen || pendingData.customer_id !== watchCustomerId || !sameVat) {
+      setQueuedIntent(null)
+      return
+    }
+    continueToConfirm(queuedIntent, pendingData.document_type, done)
   }
 
   // The gates in front of the confirm, in order: payment details that print
@@ -3146,9 +3182,7 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
       } else {
         setValue('payment_cash_account_id', cashAccountId, { shouldDirty: true })
       }
-      if (queuedIntent && pendingData) {
-        continueToConfirm(queuedIntent, pendingData.document_type, { bank: true })
-      }
+      resumeQueuedIntent({ bank: true })
     } catch (err) {
       toast({ title: tPay('foreign_choose_failed'), description: getErrorMessage(err, { locale }), variant: 'destructive' })
     } finally {
@@ -3160,9 +3194,7 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
     setAddingPayee(false)
     await refetchCompanySettings()
     setPreviewRefreshKey((key) => key + 1)
-    if (queuedIntent && pendingData) {
-      continueToConfirm(queuedIntent, pendingData.document_type, { bank: true })
-    }
+    resumeQueuedIntent({ bank: true })
   }
 
   // A company setting changed in the payment panel: patch the cached row so
@@ -3183,9 +3215,7 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
     setShowLogoPrompt(false)
     setLogoPromptDone(true)
     setPreviewRefreshKey((key) => key + 1)
-    if (queuedIntent && pendingData) {
-      continueToConfirm(queuedIntent, pendingData.document_type, { bank: true, logo: true })
-    }
+    resumeQueuedIntent({ bank: true, logo: true })
   }
 
   // "Skapa utan att skicka": the numbered document, nothing sent (what
@@ -3524,7 +3554,7 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
       saveAsDraft: true,
       oreRounding,
       defaultDims,
-      vatStatement,
+      vatStatement: vatStatementToSave,
     })
 
     try {
@@ -3567,7 +3597,7 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
     const payload = buildInvoiceWritePayload(withQuoteValidity(data), {
       oreRounding,
       defaultDims,
-      vatStatement,
+      vatStatement: vatStatementToSave,
     })
 
     try {

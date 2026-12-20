@@ -1146,6 +1146,13 @@ function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): strin
         }
         return structured.message
       }
+      // A refusal the browser found itself is a code with no sentence: the
+      // registry has one, as the English path above already answers.
+      if (typeof structured.code === 'string') {
+        if (awaitingRegistryText(structured.code)) return fallbackMessage(options)
+        const entry = getErrorEntry(structured.code)
+        if (entry?.message_sv) return entry.message_sv
+      }
     }
 
     // Accumulated per-item validation list from routes that collect several
