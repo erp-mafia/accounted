@@ -159,11 +159,13 @@ export interface ReconcileOptions {
   invoiceIds?: string[]
   /**
    * For a plan that is settled later (the provider migration's settle phase):
-   * a pair a person has dismissed stays in `links`, so it still claims its
-   * verifikat against invoices planned in other batches. Whoever settles the
-   * plan asks readRejectedInvoicesOfVouchers itself. Only with dryRun.
+   * `links` holds every invoice's claim, also one that rivals another invoice
+   * of this run or that a person has dismissed, so it still counts against
+   * invoices planned in other batches. Whoever settles the plan refuses a
+   * verifikat with more than one claim, and asks readRejectedInvoicesOfVouchers
+   * itself. Only with dryRun.
    */
-  keepDismissed?: boolean
+  keepClaims?: boolean
   onProgress?: (done: number, total: number) => void
 }
 
@@ -398,6 +400,9 @@ export async function reconcileSupplierInvoiceVouchers(
   // 4. Cross-invoice uniqueness: if one voucher is the top auto-pick for more
   //    than one invoice (e.g. two identical 5 000 kr invoices both grabbing the
   //    same 5 000 kr voucher), auto-link NONE of them: demote all to review.
+  //    A plan that keeps its claims leaves this to the settle phase, which sees
+  //    the claims of every batch.
+  const keepClaims = dryRun && opts.keepClaims === true
   const claimsByVoucher = new Map<string, Plan[]>()
   for (const plan of autoCandidatePlans) {
     const key = plan.top!.journal_entry_id
@@ -408,8 +413,8 @@ export async function reconcileSupplierInvoiceVouchers(
 
   const safePlans: Plan[] = []
   for (const claimants of claimsByVoucher.values()) {
-    if (claimants.length === 1) {
-      safePlans.push(claimants[0])
+    if (claimants.length === 1 || keepClaims) {
+      safePlans.push(...claimants)
     } else {
       for (const c of claimants) {
         result.ambiguous++
@@ -435,7 +440,7 @@ export async function reconcileSupplierInvoiceVouchers(
   // that verifikat here. Asked after the uniqueness rules, so a dismissal only
   // ever takes a link away and settles no tie. A failed read stops the run
   // before the first link.
-  const dismissed = dryRun && opts.keepDismissed
+  const dismissed = keepClaims
     ? null
     : await readRejectedInvoicesOfVouchers(
         supabase,
@@ -486,7 +491,8 @@ export async function reconcileSupplierInvoiceVouchers(
         match_reason: top.match_reason,
         link_basis: linkBasis,
       })
-      consumedVouchers.add(top.journal_entry_id)
+      // A kept claim is one of several, so it consumes nothing.
+      if (!keepClaims) consumedVouchers.add(top.journal_entry_id)
       done++
       opts.onProgress?.(done, safePlans.length)
       continue
