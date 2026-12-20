@@ -91,15 +91,17 @@ describe('readStartStep', () => {
     })
   })
 
-  it('counts no feed row, and no row of another company', async () => {
+  it('counts no feed row and no row of another company, and a row without an import source as a bank row', async () => {
     const { supabase } = seed([
       tx('stripe-old', '2025-11-01', { import_source: 'stripe' }),
       tx('feed-old', '2025-11-02', { import_source: 'payment_feed' }),
+      tx('stripe-new', '2026-12-19', { import_source: 'stripe' }),
       tx('other', '2025-10-01', { company_id: OTHER }),
+      tx('typed-in', '2026-03-03', { import_source: null }),
       ...history(),
     ])
     expect(await readStartStep(supabase, COMPANY, { userId: USER, today: TODAY })).toEqual({
-      show: true, count: 3, first_date: '2026-01-05', last_date: '2026-12-18',
+      show: true, count: 4, first_date: '2026-01-05', last_date: '2026-12-18',
     })
   })
 

@@ -22,10 +22,9 @@
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { dbError } from '@/lib/errors/db-error'
-import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { fetchFirstOwnEntryDate } from '@/lib/bookkeeping/own-entries'
 import { whereMigrationImportInPlace } from '@/lib/bookkeeping/sie-import-in-place'
-import { isFeedConnectorRow } from '@/lib/bookkeeping/feed-rows'
+import { isFeedConnectorRow, withoutFeedConnectorRows } from '@/lib/bookkeeping/feed-rows'
 import { findUnlinkedOpenRows, ignoreUnlinkedOpenRows } from '@/lib/transactions/unlinked-open-rows'
 import { lastDayBeforeStart, startStepShows, type StartStep } from '@/lib/transactions/books-start-date'
 import type { UserUiState } from '@/types'
@@ -67,19 +66,25 @@ export async function readStartStep(
   ])
   if (answered || here.own || here.previousSystem) return HIDDEN
 
-  const open = (await fetchAllRows<{ id: string; date: string; import_source: string | null }>(({ from, to }) =>
-    supabase
-      .from('open_bank_rows')
-      .select('id, date, import_source')
-      .eq('company_id', companyId)
-      .order('date', { ascending: true })
-      .order('id', { ascending: true })
-      .range(from, to),
-  )).filter((row) => !isFeedConnectorRow(row))
-  const firstOpenDate = open[0]?.date ?? null
-  const show = startStepShows({ answered, ownVerifikat: here.own, previousSystemBooks: here.previousSystem, firstOpenDate }, options.today)
-  if (!show) return HIDDEN
-  return { show, count: open.length, first_date: firstOpenDate, last_date: open[open.length - 1].date }
+  // Bounded reads: the oldest row decides; only then the count and the newest.
+  const openRows = () => withoutFeedConnectorRows(supabase.from('open_bank_rows').select('date').eq('company_id', companyId))
+  const { data: oldest, error: oldestError } = await openRows().order('date', { ascending: true }).limit(1).maybeSingle()
+  if (oldestError) throw dbError(oldestError, 'oldest open bank row read failed')
+  const firstOpenDate = (oldest as { date?: string } | null)?.date ?? null
+  if (!startStepShows({ answered, ownVerifikat: here.own, previousSystemBooks: here.previousSystem, firstOpenDate }, options.today)) return HIDDEN
+
+  const [{ count, error: countError }, { data: newest, error: newestError }] = await Promise.all([
+    withoutFeedConnectorRows(supabase.from('open_bank_rows').select('id', { count: 'exact', head: true }).eq('company_id', companyId)),
+    openRows().order('date', { ascending: false }).limit(1).maybeSingle(),
+  ])
+  if (countError) throw dbError(countError, 'open bank row count failed')
+  if (newestError) throw dbError(newestError, 'newest open bank row read failed')
+  return {
+    show: true,
+    count: count ?? 0,
+    first_date: firstOpenDate,
+    last_date: (newest as { date?: string } | null)?.date ?? firstOpenDate,
+  }
 }
 
 export type BooksStartOutcome =
