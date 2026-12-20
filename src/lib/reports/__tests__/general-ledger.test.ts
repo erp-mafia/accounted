@@ -1,6 +1,8 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { accountHistorySameSnapshot } from '@/lib/bookkeeping/account-history'
+import { pagesShareSnapshot } from '../report-data'
 
 // The period's unlinked IB verifikat has its own tests
 // (opening-balance/unlinked.test.ts, opening-balances.test.ts); here the
@@ -1069,11 +1071,14 @@ describe('generateGeneralLedgerArrangedPage', () => {
   const BALANCES = [22500, 14500, 14454.5, 6454.5]
 
   /** Every read of the account answers `pages` in turn (one RPC page each). */
-  function accountMocks(pages: Array<{ before_debit?: number; before_credit?: number; lines: unknown[] }>) {
+  function accountMocks(
+    pages: Array<{ before_debit?: number; before_credit?: number; lines: unknown[] }>,
+    openingDebit = 10000,
+  ) {
     mockResults = {
       fiscal_periods: pages.map(() => ({ data: PERIOD, error: null })),
       'rpc:compute_prior_opening_balances': pages.map(() => ({
-        data: [{ account_number: '1930', debit: 10000, credit: 0 }],
+        data: [{ account_number: '1930', debit: openingDebit, credit: 0 }],
         error: null,
       })),
       'rpc:get_general_ledger_account_page': pages.map((page) => ({
@@ -1168,6 +1173,34 @@ describe('generateGeneralLedgerArrangedPage', () => {
       matched: { debit: 12500, credit: 16045.5 },
     })
     expect(first.lines[0].balance).not.toBe(second.lines[0].balance)
+  })
+
+  it.each([
+    { scenario: 'accepts row 501 when the ledger is unchanged', openingDebit: 10000, canAppend: true },
+    { scenario: 'rejects row 501 when the opening balance changed', openingDebit: 10125, canAppend: false },
+  ])('account history $scenario', async ({ openingDebit, canAppend }) => {
+    const rows = Array.from({ length: 501 }, (_, i) => ledgerRow(i + 1, '2026-01-10', i + 1, 'Posting', 1, 0))
+    const sort = { column: 'date', ascending: false } as const
+
+    accountMocks([{ lines: rows }])
+    const first = await generateGeneralLedgerArrangedPage(supabase, 'company-1', 'period-1', '1930', { sort })
+    expect(first).toMatchObject({ line_count: 501, closing_balance: 10501, next_offset: 500 })
+    expect(first.lines).toHaveLength(500)
+    expect(first.lines[0]).toMatchObject({ voucher_number: 501, balance: 10501 })
+    expect(first.lines.at(-1)).toMatchObject({ voucher_number: 2, balance: 10002 })
+
+    accountMocks([{ lines: rows }], openingDebit)
+    const second = await generateGeneralLedgerArrangedPage(supabase, 'company-1', 'period-1', '1930', {
+      sort,
+      offset: first.next_offset ?? undefined,
+    })
+    expect(second).toMatchObject({
+      lines: [{ voucher_number: 1, balance: openingDebit + 1 }],
+      line_count: 501,
+      closing_balance: openingDebit + 501,
+      next_offset: null,
+    })
+    expect(pagesShareSnapshot([first, second], accountHistorySameSnapshot)).toBe(canAppend)
   })
 
   it('reads a long account to its end, continuing the balance over the reads', async () => {
