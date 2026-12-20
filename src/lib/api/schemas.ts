@@ -5747,7 +5747,9 @@ const EmployeeSchemaBase = z.object({
   monthly_salary: z.number().nonnegative().optional(),
   hourly_rate: z.number().nonnegative().optional(),
   tax_table_number: z.number().int().min(29).max(42).optional(),
-  tax_column: z.number().int().min(1).max(6).default(1),
+  // No default here: v1 and MCP choose it from the age when it is left out
+  // (lib/salary/resolve-tax-column.ts); elsewhere the database says 1.
+  tax_column: z.number().int().min(1).max(6).optional(),
   tax_municipality: z.string().max(100).optional(),
   is_sidoinkomst: z.boolean().default(false),
   f_skatt_status: FSkattStatusSchema.default('a_skatt'),
