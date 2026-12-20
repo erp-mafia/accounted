@@ -256,7 +256,7 @@ describe('an empty list in a company that has booked nothing here', () => {
 
   const emptyStateProps = async (rows: { journal_entries: Row[]; transactions?: Row[]; bank_connections?: Row[] }, setupOpen: boolean) => {
     request.supabase = createRowsMockSupabase(withImportedEntries({
-      sie_imports: [{ id: 'imp-1', company_id: 'company-1' }],
+      sie_imports: rows.journal_entries.includes(IMPORTED[0]) ? [{ id: 'imp-1', company_id: 'company-1', status: 'completed' }] : [],
       transactions: [],
       bank_connections: [],
       ...rows,
@@ -285,13 +285,21 @@ describe('an empty list in a company that has booked nothing here', () => {
     }
   })
 
-  it('leaves a company whose bank rows can arrive its ordinary empty list once Kom igång is closed', async () => {
+  it('leaves imported books whose bank rows can arrive the ordinary empty list, with Kom igång closed or open', async () => {
     const done = { emptyLedger: false, noBankFeed: false }
-    expect(await emptyStateProps({ journal_entries: IMPORTED, transactions: [BANK_ROW] }, false)).toEqual(done)
-    expect(await emptyStateProps({
-      journal_entries: IMPORTED,
-      bank_connections: [{ id: 'b-1', company_id: 'company-1', status: 'active' }],
-    }, false)).toEqual(done)
+    for (const setupOpen of [false, true]) {
+      expect(await emptyStateProps({ journal_entries: IMPORTED, transactions: [BANK_ROW] }, setupOpen)).toEqual(done)
+      expect(await emptyStateProps({
+        journal_entries: IMPORTED,
+        bank_connections: [{ id: 'b-1', company_id: 'company-1', status: 'active' }],
+      }, setupOpen)).toEqual(done)
+    }
+  })
+
+  it('still points a company with no books at all to the open Kom igång, with a bank or without', async () => {
+    const notStarted = { emptyLedger: true, noBankFeed: false }
+    expect(await emptyStateProps({ journal_entries: [] }, true)).toEqual(notStarted)
+    expect(await emptyStateProps({ journal_entries: [], transactions: [BANK_ROW] }, true)).toEqual(notStarted)
   })
 
   it('never reads a failed ledger read as nothing booked', async () => {

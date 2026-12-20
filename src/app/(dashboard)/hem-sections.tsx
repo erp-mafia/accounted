@@ -511,15 +511,22 @@ export async function HemPanesSection({
         : 0,
     ])
 
-  // "Empty ledger" (nothing booked here) only matters while the setup
-  // checklist is still open; once it is completed or dismissed noBankFeed
-  // below decides.
-  const emptyLedger = bookedDuringSetup === false
-
   const bankConnections = bankConnectionsRes.data
   // Same degrade-on-error rule as emptyLedger: a failed fetch must NOT tell a
   // connected company that no bank is connected, so errors read as connected.
   const hasActiveBankConnection = !!bankConnectionsRes.error || (bankConnections ?? []).length > 0
+
+  // "Empty ledger" (nothing booked here) only matters while the setup
+  // checklist is still open; once it is completed or dismissed noBankFeed
+  // below decides. Imported books with bank rows on their way are under way:
+  // an empty list there means every row is dealt with. Both reads are the
+  // checklist's own (request-cached), and a failed one keeps the ordinary copy.
+  let emptyLedger = false
+  if (bookedDuringSetup === false) {
+    const [imports, transactions] = await Promise.all([countCompletedSieImports(companyId), countTransactions(companyId)])
+    const bankFeed = hasBankFeed({ activeBankConnections: hasActiveBankConnection ? 1 : 0, transactionCount: transactions.count || 0 })
+    emptyLedger = !imports.error && !transactions.error && !((imports.count || 0) > 0 && bankFeed)
+  }
 
   // Once the getting-started steps are closed, an empty list in a company that
   // has booked nothing here and has no bank row on its way is not "all done":

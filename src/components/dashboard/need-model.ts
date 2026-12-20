@@ -107,8 +107,9 @@ export type HeadlineKind = 'clear' | 'waiting' | 'urgent' | 'urgent_only' | 'not
  * got going (`started` false: nothing booked and nothing on its way) is
  * not_started, never clear: nothing waiting is no achievement there. An
  * empty list with `proposals` waiting in Att godkänna is proposals ("N
- * förslag väntar"), never clear: they are no rows on Hem, but they wait for
- * the person.
+ * förslag väntar"), never clear and never not_started: they are no rows on
+ * Hem, but they wait for the person, and approving them is what gets a
+ * company going.
  */
 export function headlineOf(
   urgent: number,
@@ -120,7 +121,7 @@ export function headlineOf(
   const hot = Math.min(all, Math.max(0, Math.floor(urgent)))
   const rest = all - hot
   const kind: HeadlineKind =
-    all === 0 ? (!started ? 'not_started' : proposals > 0 ? 'proposals' : 'clear') : hot === 0 ? 'waiting' : rest === 0 ? 'urgent_only' : 'urgent'
+    all === 0 ? (proposals > 0 ? 'proposals' : !started ? 'not_started' : 'clear') : hot === 0 ? 'waiting' : rest === 0 ? 'urgent_only' : 'urgent'
   return { kind, urgent: hot, rest, total: all }
 }
 

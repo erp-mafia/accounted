@@ -57,7 +57,7 @@ export function DoneStep({ ctx, onLeave, leaving }: {
   const { company } = useCompany()
   const { appName } = useBranding()
   const { formatDateLong } = useFormat()
-  const { findings, findingsFailed, state } = ctx
+  const { findings, findingsFailed, loadingFindings, state } = ctx
   const bookingScreen = useBookingScreenEnabled()
   // null until the toggle is clicked: the list then follows what it holds (foundTasksStartOpen).
   const [toggled, setToggled] = useState<boolean | null>(null)
@@ -88,8 +88,9 @@ export function DoneStep({ ctx, onLeave, leaving }: {
   }, [connectionKey, refetch])
 
   const b = findings?.books
-  // Nothing is claimed before the findings are read, or when the last read failed.
-  const verdict = findings && !findingsFailed
+  // Nothing is claimed while the findings are read (what is held may be from
+  // before the bank was connected), or when the last read failed.
+  const verdict = findings && !loadingFindings && !findingsFailed
     ? booksVerdict({
         bookedHere: findings.books.bookedHere,
         hasBankFeed: hasBankFeed({ activeBankConnections: findings.bank.connected ? 1 : 0, transactionCount: findings.bank.transactions }),

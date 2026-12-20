@@ -172,7 +172,7 @@ export async function loadBooksFindings(
       .order('account_number', { ascending: true })
       .limit(1000),
     loadAiConnection(supabase, userId),
-    hasOwnEntry(supabase, companyId),
+    hasOwnEntry(supabase, companyId).then((bookedHere) => ({ bookedHere })),
   ])
   // A failed read stays an error: it must never surface as a zero balance.
   for (const result of results.slice(0, 12)) {
@@ -183,7 +183,7 @@ export async function loadBooksFindings(
     { count: uncategorizedCount }, { data: bankRows }, { count: txCount },
     { data: skvRows }, { data: deadlineRows }, { data: lastEntryRows },
     { data: summaryData }, { data: underlagData }, { data: revenueAccountRows }, aiConnectionRead,
-    bookedHere,
+    { bookedHere },
   ] = results
 
   const periods = ((periodRows ?? []) as {
