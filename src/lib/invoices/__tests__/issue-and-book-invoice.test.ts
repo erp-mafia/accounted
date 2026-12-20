@@ -1134,11 +1134,11 @@ describe('an invoice date without an open fiscal period', () => {
   })
 
   const pinned: PrintedDefaultPayee = { cashAccountId: 'acct-default', payee: { bankgiro: '123-4567' } as InvoicePaymentAccount }
-  const issuePinned = () => markInvoiceSentAndBook({
+  const issuePinned = (invoice = makeDraft()) => markInvoiceSentAndBook({
     supabase: mockSupabase as never,
     companyId: 'company-1',
     userId: 'user-1',
-    invoice: makeDraft() as never,
+    invoice: invoice as never,
     settings,
     log,
     printedDefaultPayee: pinned,
@@ -1149,7 +1149,10 @@ describe('an invoice date without an open fiscal period', () => {
     mockCreateInvoiceJournalEntry.mockResolvedValue({ id: 'je-1' })
     enqueue({ data: null, error: null }) // journal link
 
-    await issuePinned()
+    const invoice = makeDraft()
+    await issuePinned(invoice)
+
+    expect(invoice).toMatchObject({ payment_cash_account_id: pinned.cashAccountId, payment_details: pinned.payee })
 
     expect(findCalls('invoices', 'update')[0]).toEqual([
       { status: 'sent', payment_cash_account_id: 'acct-default', payment_details: { bankgiro: '123-4567' } },
@@ -1168,9 +1171,15 @@ describe('an invoice date without an open fiscal period', () => {
   it('unpins the printed default when the issue is undone back to a draft', async () => {
     enqueue({ data: [{ id: 'inv-1' }], error: null }) // CAS flip
     mockCreateInvoiceJournalEntry.mockRejectedValue(new Error('Period locked'))
+    enqueue({ data: [], error: null }) // no standing sale
     enqueue({ data: [{ id: 'inv-1' }], error: null }) // restore to draft
 
+    service.reset()
+    service.enqueue({ data: [], error: null }) // verify there is no posted journal entry
+
     await issuePinned()
+
+    expect(service.findCalls('invoices', 'update')).toEqual([])
 
     expect(findCalls('invoices', 'update')[1]).toEqual([
       { status: 'draft', payment_cash_account_id: null, payment_details: null },

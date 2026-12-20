@@ -193,6 +193,9 @@ export const POST = withRouteContext(
       })
     }
 
+    // Read the default first so a removed default cannot fall back to older company settings.
+    const printedDefaultPayee = isCreditNote ? null : await readPrintedDefaultPayee(supabase, companyId!, invoice as Invoice)
+
     const { data: company, error: companyError } = await supabase
       .from('company_settings')
       .select('*')
@@ -381,7 +384,6 @@ export const POST = withRouteContext(
     // once here, render with exactly it, and issue with it pinned, so the
     // email and the stored invoice name the same account (or the issue is
     // refused when the default changed in between).
-    const printedDefaultPayee = isCreditNote ? null : await readPrintedDefaultPayee(supabase, companyId!, invoice as Invoice)
     const renderableInvoice = {
       ...(invoice as Invoice),
       status: 'sent' as const,

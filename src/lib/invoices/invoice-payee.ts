@@ -119,11 +119,21 @@ export async function snapshotInvoicePayee(
   const payee = cashAccountPayee(account)
   const current = invoice.payment_details ?? null
   if (opts.persist !== false && JSON.stringify(current) !== JSON.stringify(payee)) {
-    const { error } = await supabase
+    const { data, error } = await supabase
       .from('invoices')
       .update({ payment_details: payee })
       .eq('id', invoice.id)
       .eq('company_id', companyId)
+      .eq('payment_cash_account_id', cashAccountId)
+      .eq('status', 'draft')
+      .select('id')
+    if (!error && !data?.length) {
+      return {
+        ok: false,
+        code: 'INVOICE_SEND_PAYMENT_ACCOUNT_INVALID',
+        details: { cash_account_id: cashAccountId, currency: invoice.currency },
+      }
+    }
     if (error) {
       // Issue must not continue: the document would print a payee the row
       // does not carry, and a later re-render would disagree with it.

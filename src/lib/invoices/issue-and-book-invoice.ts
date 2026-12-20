@@ -351,20 +351,23 @@ export async function markInvoiceSentAndBook(
   // Compare-and-set prevents two concurrent requests from posting two journal
   // entries for the same draft.
   const printed = opts.printedDefaultPayee ?? null
-  // One literal payload per case, so the schema guard can check every column.
-  const { data: updatedRows, error: updateError } = await (printed
-    ? supabase
-        .from('invoices')
-        .update({ status: 'sent', payment_cash_account_id: printed.cashAccountId, payment_details: printed.payee })
-        .eq('id', id)
-        .eq('company_id', companyId)
-        .eq('status', 'draft')
-        .select('id')
-    : supabase.from('invoices').update({ status: 'sent' }).eq('id', id).eq('company_id', companyId).eq('status', 'draft').select('id'))
+  // Compare the account selection that was used to prepare the issue.
+  const expectedAccount = (invoice as Invoice).payment_cash_account_id ?? null
+  const draft = (printed
+    ? supabase.from('invoices').update({
+        status: 'sent', payment_cash_account_id: printed.cashAccountId, payment_details: printed.payee,
+      })
+    : supabase.from('invoices').update({ status: 'sent' }))
+    .eq('id', id)
+    .eq('company_id', companyId)
+    .eq('status', 'draft')
+  const { data: updatedRows, error: updateError } = await (expectedAccount
+    ? draft.eq('payment_cash_account_id', expectedAccount)
+    : draft.is('payment_cash_account_id', null)).select('id')
 
   if (updateError) {
     // The trigger's refusal, or the pinned account deleted under it (FK).
-    if (printed && (updateError.message?.includes('INVOICE_PAYEE_CHANGED') || updateError.code === '23503')) {
+    if (updateError.message?.includes('INVOICE_PAYEE_CHANGED') || (printed && updateError.code === '23503')) {
       log.warn('issue refused: the default payee changed after the render', { invoiceId: id })
       return { ok: false, errorCode: 'INVOICE_PAYEE_CHANGED' }
     }
@@ -373,6 +376,10 @@ export async function markInvoiceSentAndBook(
   }
   if (!updatedRows || updatedRows.length === 0) {
     return { ok: false, errorCode: 'INVOICE_MARK_SENT_RACE' }
+  }
+
+  if (printed) {
+    Object.assign(invoice, { payment_cash_account_id: printed.cashAccountId, payment_details: printed.payee })
   }
 
   // A kontantfaktura is paid at issue: its one verifikat is the payment's
