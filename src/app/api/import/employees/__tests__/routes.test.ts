@@ -217,6 +217,33 @@ describe('POST /api/import/employees/parse', () => {
   })
 })
 
+describe('a file that names no tax column', () => {
+  // Skatteverket's published test personnummer, born 1950 and 1932.
+  const NEW_SENIOR = '195001182046'
+  const KNOWN_SENIOR = '193204029064'
+
+  it('saves column 3 on a new senior and leaves the column of one the company has', async () => {
+    mockLoadIndex.mockResolvedValue(index([{ pnr: KNOWN_SENIOR, id: OTHER_ID, name: 'Cecilia Ek' }]))
+    const parsed = await parseJsonResponse<{ data: { rows: AnnotatedEmployeeRow[]; notices: { code: string }[] } }>(
+      await parse(csvFile([
+        'Förnamn;Efternamn;Personnummer;Anställningsdatum;Månadslön;Skattetabell;Kommun',
+        `Anna;Andersson;${NEW_SENIOR};2024-03-01;35000;33;Uppsala`,
+        `Cecilia;Ek;${KNOWN_SENIOR};2024-03-01;35000;33;Uppsala`,
+      ])),
+    )
+    expect(parsed.body.data.notices.map((n) => n.code)).toEqual(['employees_tax_column_senior'])
+
+    const rows = parsed.body.data.rows.map(({ row_index, name, employee, stated, opening_balances }) => ({
+      row_index, name, employee, stated, opening_balances,
+    }))
+    const { status } = await parseJsonResponse(await execute({ rows, update_duplicates: true }))
+    expect(status).toBe(200)
+    expect(mockCreate.mock.calls[0][1].input.tax_column).toBe(3)
+    expect(mockUpdate).toHaveBeenCalledTimes(1)
+    expect(mockUpdate.mock.calls[0][1].patch).not.toHaveProperty('tax_column')
+  })
+})
+
 describe('POST /api/import/employees/execute', () => {
   it('returns 401 for unauthenticated requests', async () => {
     mockSupabase.auth.getUser.mockResolvedValue({ data: { user: null } })
