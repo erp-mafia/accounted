@@ -1224,6 +1224,7 @@ async function sendInvoiceFromSchedule(
     // open fiscal year covers (its sentence names the date and what to do).
     if (
       issued.errorCode === 'INVOICE_MARK_SENT_BOOK_FAILED' ||
+      issued.errorCode === 'VOUCHER_POSTED_NOT_LINKED' ||
       issued.errorCode === 'INVOICE_BOOK_NO_FISCAL_PERIOD' ||
       issued.errorCode === 'PERIOD_LOCKED'
     ) {

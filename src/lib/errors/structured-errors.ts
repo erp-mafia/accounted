@@ -3362,9 +3362,9 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
   INVOICE_MARK_SENT_BOOKING_UNREAD: {
     httpStatus: 409,
     message_sv:
-      'Fakturan har fått status skickad, men det gick inte att läsa om den hann bokföras. Öppna fakturan och välj Bokför. Kontrollera också att kunden har fått den.',
+      'Fakturan har fått status skickad, men det gick inte att läsa om den hann bokföras. Öppna fakturan och välj Bokför, eller registrera betalningen om fakturan bokförs när den betalas. Kontrollera också att kunden har fått den.',
     message_en:
-      'The invoice was set to sent, but whether it was posted could not be read. Open the invoice and choose Book. Also check that the customer has received it.',
+      'The invoice was set to sent, but whether it was posted could not be read. Open the invoice and choose Book, or record the payment if the invoice is booked when it is paid. Also check that the customer has received it.',
   },
   // crm#1281: issuing a kontantfaktura (paid at issue) is refused for a
   // document that is not a plain faktura, or one with periodiserade lines or

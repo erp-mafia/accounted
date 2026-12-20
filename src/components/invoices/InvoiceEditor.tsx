@@ -3179,9 +3179,13 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
           // No clear answer from the mail provider: the customer may have it
           // already, so the toast never offers to send it from there.
           const unclear = isUnconfirmedSend(result.error)
+          // Booked already, or issued with its books unread: the refusal says
+          // what to do, and sending it from there is not it.
+          const code = (result.error as { error?: { code?: unknown } } | null)?.error?.code
+          const booksFirst = code === 'VOUCHER_POSTED_NOT_LINKED' || code === 'INVOICE_MARK_SENT_BOOKING_UNREAD'
           toast({
             title: tShell(unclear ? 'toast_send_unclear_title' : 'toast_saved_not_sent_title'),
-            description: unclear ? description : tShell('toast_saved_not_sent', { error: description }),
+            description: unclear || booksFirst ? description : tShell('toast_saved_not_sent', { error: description }),
             variant: 'destructive',
           })
           setConfirmIntent(null)

@@ -4,6 +4,9 @@ import type { BulkSendCompanyFacts } from '@/lib/invoices/bulk-send-plan'
 import type { Logger } from '@/lib/logger'
 import type { Customer, Invoice } from '@/types'
 
+// Nothing stands unlinked in these tests: unlinked-verifikat.test.ts covers the check itself.
+vi.mock('@/lib/invoices/unlinked-verifikat', () => ({ unlinkedVerifikatRefusal: vi.fn(async () => null) }))
+
 const mockLoadFacts = vi.fn()
 vi.mock('@/lib/invoices/bulk-send-facts', () => ({
   loadBulkSendCompanyFacts: (...args: unknown[]) => mockLoadFacts(...args),
@@ -225,7 +228,7 @@ describe('sendRecurringInvoiceByWay: e-faktura', () => {
     mockSendViaPeppol.mockResolvedValue({ ok: false, code: 'INVOICE_MARK_SENT_BOOKING_UNREAD' })
     await expect(sendRecurringInvoiceByWay(ctx, 'inv-1', 'peppol')).resolves.toEqual({
       kind: 'failed',
-      warning: expect.stringContaining('Öppna fakturan och välj Bokför.'),
+      warning: expect.stringContaining('Öppna fakturan och välj Bokför, eller registrera betalningen'),
     })
   })
 

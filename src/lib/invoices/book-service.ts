@@ -158,7 +158,11 @@ export async function bookInvoice(
   // status nor a locked month stands in its way, and a preview has nothing to
   // post (a settlement then clears what it put on 1510, sale-first.ts).
   const standing = await standingSaleOf(supabase, companyId, invoice, log)
-  if (!standing.ok) return { ok: false, code: 'INVOICE_BOOK_FAILED' }
+  if (!standing.ok) {
+    return standing.refusal
+      ? { ok: false, code: standing.refusal.code, details: { ...standing.refusal.details } }
+      : { ok: false, code: 'INVOICE_BOOK_FAILED' }
+  }
   if (standing.entry && options.dryRun) return { ok: false, code: 'INVOICE_BOOK_ALREADY_BOOKED' }
   if (!standing.entry && !INVOICE_BOOKABLE_STATUSES.includes(invoice.status)) {
     return { ok: false, code: 'INVOICE_BOOK_INVALID_STATUS', details: { currentStatus: invoice.status } }

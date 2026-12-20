@@ -9,6 +9,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createTableMockSupabase } from '@/tests/helpers'
 import { eventBus } from '@/lib/events/bus'
 
+// Nothing stands unlinked in these tests: unlinked-verifikat.test.ts covers the check itself.
+vi.mock('@/lib/invoices/unlinked-verifikat', () => ({ unlinkedVerifikatRefusal: vi.fn(async () => null) }))
+
 vi.mock('@/lib/bookkeeping/engine', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/bookkeeping/engine')>()),
   findFiscalPeriod: vi.fn(),
@@ -47,6 +50,7 @@ vi.mock('@/lib/vat/voucher-filed-period-warning', () => ({ filedPeriodVoucherWar
 const { cancelOrphanedEntry, createJournalEntry, findFiscalPeriod, reverseEntry } = await import('@/lib/bookkeeping/engine')
 const { logMatchEvent } = await import('@/lib/invoices/match-log')
 const { resolveSettlementAccount } = await import('@/lib/bookkeeping/settlement-account')
+const { unlinkedVerifikatRefusal } = await import('@/lib/invoices/unlinked-verifikat')
 const { bookCustomerBankMatch } = await import('../book-customer-bank-match')
 
 const COMPANY = 'company-1'
@@ -267,6 +271,23 @@ describe('bookCustomerBankMatch: the row\'s own underlag', () => {
   })
 })
 
+describe('bookCustomerBankMatch: a verifikat posted for the payment that the invoice does not name', () => {
+  it('refuses with the verifikat and books nothing', async () => {
+    const refusal = { code: 'VOUCHER_POSTED_NOT_LINKED' as const, details: { journal_entry_id: 'je-cash', voucher: 'A7', invoice_id: INVOICE_ID } }
+    vi.mocked(unlinkedVerifikatRefusal).mockResolvedValueOnce(refusal)
+    const { supabase, calls } = world()
+    expect(await book(supabase)).toEqual({ ok: false, ...refusal })
+    expect(updatesOf(calls, 'transactions')).toEqual([])
+    expect(createJournalEntry).not.toHaveBeenCalled()
+  })
+
+  it('refuses when the books cannot be read', async () => {
+    vi.mocked(unlinkedVerifikatRefusal).mockRejectedValueOnce(new Error('statement timeout'))
+    expect(await book(world().supabase)).toMatchObject({ ok: false, code: 'BANK_ROW_READ_FAILED' })
+    expect(createJournalEntry).not.toHaveBeenCalled()
+  })
+})
+
 describe('bookCustomerBankMatch: what every door now gets', () => {
   const candidate = {
     journal_entry_id: 'je-manual',
@@ -479,3 +500,4 @@ describe('bookCustomerBankMatch: a failed read', () => {
     expect(await book(noInvoice.supabase)).toMatchObject({ ok: false, code: 'MATCH_INVOICE_NOT_FOUND' })
   })
 })
+

@@ -9,6 +9,7 @@ import {
 import { cancelOrphanedPaymentEntry } from '@/lib/bookkeeping/cancel-orphaned-entry'
 import { deliveredInvoiceDocument } from '@/lib/core/documents/delivered-invoice-document'
 import { linkToJournalEntry } from '@/lib/core/documents/document-service'
+import { unlinkedVerifikatRefusal, type UnlinkedVerifikatRefusal } from '@/lib/invoices/unlinked-verifikat'
 import type { Logger } from '@/lib/logger'
 import type { Customer, EntityType, Invoice, InvoiceItem } from '@/types'
 import { linkBasisColumns } from '@/lib/links/stamp'
@@ -81,7 +82,11 @@ export async function bookInvoiceDeferred(opts: {
   let standing = opts.standing ?? null
   if (opts.standing === undefined) {
     const found = await standingSaleOf(supabase, companyId, invoice, log)
-    if (!found.ok) return { ok: false, kind: 'code', errorCode: 'INVOICE_BOOK_FAILED' }
+    if (!found.ok) {
+      return found.refusal
+        ? { ok: false, kind: 'code', errorCode: found.refusal.code, details: { ...found.refusal.details } }
+        : { ok: false, kind: 'code', errorCode: 'INVOICE_BOOK_FAILED' }
+    }
     standing = found.entry
   }
 
@@ -231,17 +236,21 @@ export async function bookInvoiceDeferred(opts: {
  * booking was lost, or the link was not written, when it was issued
  * (issue-and-book-invoice.ts) or, a received självfaktura, registered
  * (self-billed-sale.ts). It is linked, and a second one is never posted. Not
- * ok when the books could not be read.
+ * ok when the books could not be read, and, with the refusal to answer, when a
+ * payment already booked the sale in one verifikat (a kontantfaktura) that the
+ * invoice does not name.
  */
 export async function standingSaleOf(
   supabase: SupabaseClient,
   companyId: string,
   invoice: Pick<Invoice, 'id'>,
   log: Logger,
-): Promise<{ ok: true; entry: { id: string } | null } | { ok: false }> {
+): Promise<{ ok: true; entry: { id: string } | null } | { ok: false; refusal?: UnlinkedVerifikatRefusal }> {
   try {
     const booked = await bookedEntryOf(supabase, companyId, 'invoice_created', invoice.id)
-    return { ok: true, entry: booked?.status === 'posted' ? { id: booked.id } : null }
+    if (booked?.status === 'posted') return { ok: true, entry: { id: booked.id } }
+    const refusal = await unlinkedVerifikatRefusal(supabase, companyId, [invoice.id], 'sale')
+    return refusal ? { ok: false, refusal } : { ok: true, entry: null }
   } catch (err) {
     log.error('invoice booking stopped: a verifikat already posted could not be ruled out', err as Error, { invoiceId: invoice.id })
     return { ok: false }

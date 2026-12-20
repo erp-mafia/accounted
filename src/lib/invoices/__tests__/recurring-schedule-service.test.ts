@@ -1,5 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
+// Nothing stands unlinked in these tests: unlinked-verifikat.test.ts covers the check itself.
+vi.mock('@/lib/invoices/unlinked-verifikat', () => ({ unlinkedVerifikatRefusal: vi.fn(async () => null) }))
+
 // Every plan emails; the month's free emails have their own tests (lib/usage).
 const freeEmailLimitRefusal = vi.hoisted(() => vi.fn(async (): Promise<unknown> => null))
 // The restore of an unbooked draft asks the books on the service role first:
@@ -749,7 +752,8 @@ describe('executeRecurringSchedule auto-send', () => {
   ])('%s stops the send: no email, the invoice back to draft, the reason on the schedule', async (_label, refusal, reasonFragments) => {
     enqueueUntilSendPath()
     enqueue({ data: [{ id: 'inv-1' }], error: null }) // status flip draft -> sent
-    enqueue({ data: null, error: null }) // rollback to draft
+    enqueue({ data: null, error: null }) // no verifikat stands
+    enqueue({ data: [{ id: 'inv-1' }], error: null }) // rollback to draft
     mockCreateJE.mockRejectedValue(refusal())
     const sentEvents: unknown[] = []
     eventBus.on('invoice.sent', async (payload) => {

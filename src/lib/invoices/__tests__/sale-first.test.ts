@@ -420,8 +420,28 @@ describe('planSalesBeforeBatchSettlement', () => {
     const settlementDate = vi.fn(async () => '2026-10-10')
     const plan = await planSalesBeforeBatchSettlement(ctxFor(supabase), ['inv-a', 'inv-b'], { settlementDate })
     expect(plan).toEqual({ ok: true, plans: [] })
-    expect(tablesRead()).toEqual(['company_settings'])
+    expect(tablesRead()).toEqual(['company_settings', 'journal_entries'])
     expect(settlementDate).not.toHaveBeenCalled()
+    expect(bookInvoice).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['kontantmetoden', { accounting_method: 'cash' }],
+    ['faktureringsmetoden', DEFERRING],
+  ])('refuses the batch under %s when a verifikat is posted for one invoice and not linked', async (_label, settings) => {
+    const { supabase } = fakeSupabase({
+      company_settings: [{ data: settings, error: null }],
+      journal_entries: [
+        { data: [{ id: 'je-cash', source_id: 'inv-b', source_type: 'invoice_cash_payment', voucher_series: 'A', voucher_number: 7 }], error: null },
+      ],
+      invoice_payments: [{ data: [], error: null }],
+    })
+    const plan = await planSalesBeforeBatchSettlement(ctxFor(supabase), ['inv-a', 'inv-b'], { settlementDate: vi.fn(async () => null) })
+    expect(plan).toEqual({
+      ok: false,
+      code: 'VOUCHER_POSTED_NOT_LINKED',
+      details: { journal_entry_id: 'je-cash', voucher: 'A7', invoice_id: 'inv-b' },
+    })
     expect(bookInvoice).not.toHaveBeenCalled()
   })
 
