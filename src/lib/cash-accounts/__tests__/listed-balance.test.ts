@@ -1,3 +1,4 @@
+import { oldestBalanceRead } from '../balance-read-at'
 import { describe, expect, it } from 'vitest'
 import { compareBooked } from '@/components/common/BookedBalanceMark'
 import { balanceLines, listedOrCachedBalance, listedOrCachedSnapshot, skattekontoShownBalance } from '../listed-balance'
@@ -81,4 +82,13 @@ describe('balance read time follows its amount', () => {
   it('uses the cached pair before a refresh arrives', () => {
     expect(listedOrCachedSnapshot(undefined, cached)).toEqual({ balance: 100, balanceAt: cached.balance_updated_at })
   })
+})
+
+it('dates an aggregate using the same refreshed or cached balances that it sums', () => {
+  const snapshots = [
+    listedOrCachedSnapshot({ balance: 150, booked: 100, balanceAt: '2026-12-20T10:00:00Z' }, { balance: 100, balance_updated_at: '2026-12-18T10:00:00Z' }),
+    listedOrCachedSnapshot(undefined, { balance: 50, balance_updated_at: '2026-12-19T10:00:00Z' }),
+  ]
+  expect(snapshots.reduce((sum, item) => sum + (item.balance ?? 0), 0)).toBe(200)
+  expect(oldestBalanceRead(snapshots.map(item => ({ balance_updated_at: item.balanceAt })))).toBe('2026-12-19T10:00:00Z')
 })
