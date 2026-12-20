@@ -32,6 +32,8 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
+      # Portal PDF parsing and synthetic PDF fixtures use the existing root dependencies.
+      - run: npm ci --ignore-scripts
       - run: npm ci --prefix services/northmill-browser --ignore-scripts
       - name: Install matching Chromium and OS libraries
         working-directory: services/northmill-browser

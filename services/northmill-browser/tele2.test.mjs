@@ -7,14 +7,12 @@ const invoiceText = ({ number = '9100000001', date = '2026-11-05', due = '2026-1
   `Tele2 Fixture AB\nOrg.nr 559900-0001\nPlusgiro 1234567-8\nFaktura\nFakturanummer ${number}\nFakturadatum ${date}\nFörfallodatum ${due}\nOCR-nummer 91000000014\nKundnummer 5000001\nSumma exkl. moms 999,20\nVarav moms 25 % ${vat}\nAtt betala ${total} kr`
 
 async function invoicePdf(text) {
-  const { chromium } = await import('playwright')
-  const browser = await chromium.launch({ headless: true })
-  try {
-    const page = await browser.newPage()
-    await page.setContent('<pre></pre>')
-    await page.locator('pre').evaluate((element, value) => { element.textContent = value }, text)
-    return await page.pdf({ format: 'A4' })
-  } finally { await browser.close() }
+  const { PDFDocument, StandardFonts } = await import('pdf-lib')
+  const doc = await PDFDocument.create()
+  const font = await doc.embedFont(StandardFonts.Helvetica)
+  const page = doc.addPage([595, 842])
+  text.split('\n').forEach((line, i) => page.drawText(line, { x: 50, y: 790 - i * 18, size: 11, font }))
+  return Buffer.from(await doc.save())
 }
 
 test('only Tele2 https origins are allowed', () => {

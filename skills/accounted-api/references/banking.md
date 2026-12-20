@@ -548,6 +548,7 @@ Request body:
     bank_code?: string | null | "",
     foreign_account_number?: string | null | ""
   },
+  external_reference?: string,
   kind?: "bank" | "card",
   card_issuer?: "eurocard" | "seb_kort" | "amex" | "handelsbanken" | "first_card" | "danske" | "swedbank" | "qred" | "mynt" | "pleo" | "other",
   card_last4?: string[],
