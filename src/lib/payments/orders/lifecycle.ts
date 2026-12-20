@@ -660,7 +660,12 @@ export async function cancelPaymentOrder(
     }
     return {
       ok: false,
-      code: 'PAYMENT_CANCEL_NOT_CONFIRMED',
+      // A bank that does not find the payment has not said that it will not
+      // pay it: it has answered "not found", to the cancel and to the read,
+      // about payments of a signing whose BankID had finished, and RCVD about
+      // another payment of the same signing. So the order stays, and keeps
+      // what it pays from being paid again.
+      code: providerCode === PAYMENT_NOT_FOUND && !state ? 'PAYMENT_CANCEL_NOT_FOUND_AT_BANK' : 'PAYMENT_CANCEL_NOT_CONFIRMED',
       details: { payment_order_id: order.id, provider_status: state?.providerStatus ?? null, provider_code: providerCode },
     }
   }
