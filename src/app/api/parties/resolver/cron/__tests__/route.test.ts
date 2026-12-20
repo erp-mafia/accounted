@@ -14,6 +14,11 @@ const range = vi.fn()
 vi.mock('@/lib/supabase/server', () => ({
   createServiceClient: () => ({ from: () => ({ select: () => ({ gte: () => ({ order: () => ({ range }) }) }) }) }),
 }))
+// Asks the real question of a real database in tests/tool-pg/archived-company-sweeps.tool.test.ts.
+vi.mock('@/lib/company/live-company', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/company/live-company')>()),
+  liveCompanyIds: async (_supabase: unknown, ids: readonly string[]) => new Set(ids.filter((id) => id !== 'co-archived')),
+}))
 
 import { GET } from '../route'
 import { verifyCronSecret } from '@/lib/auth/cron'
@@ -48,6 +53,13 @@ describe('GET /api/parties/resolver/cron', () => {
     expect(resolveCompanyCounterparts).toHaveBeenCalledTimes(2)
     // Strings left unread by a failed model batch are counted, not hidden.
     expect(body).toMatchObject({ total: 2, written: 4, strings: 6, modelLines: 4, modelFailed: 2 })
+  })
+
+  it('does not ask the model for an archived company with recent transactions', async () => {
+    range.mockResolvedValueOnce({ data: [{ company_id: 'co-archived' }, { company_id: 'a' }], error: null })
+    resolveCompanyCounterparts.mockRejectedValue(new Error('not the point here'))
+    await GET(createMockRequest('http://localhost/api/parties/resolver/cron'))
+    expect(resolveCompanyCounterparts.mock.calls.map((c) => c[1])).toEqual(['a'])
   })
 
   it('pages past the 1000-row cap, so a company first seen on the second page still runs', async () => {

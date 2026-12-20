@@ -5,6 +5,11 @@ vi.mock('@/lib/entitlements/has-capability', () => ({
   hasCapability: (...a: unknown[]) => capability.has(...a),
   getCompanyIdsWithCapability: (...a: unknown[]) => capability.batch(...a),
 }))
+// Asks the real question of a real database in tests/tool-pg/archived-company-sweeps.tool.test.ts.
+vi.mock('@/lib/company/live-company', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/company/live-company')>()),
+  liveCompanyIds: async (_supabase: unknown, ids: readonly string[]) => new Set(ids.filter((id) => id !== 'co-archived')),
+}))
 
 import { createTableMockSupabase } from '@/tests/helpers'
 import type { SupabaseClient } from '@supabase/supabase-js'
@@ -278,6 +283,11 @@ describe('admittedCompanyIds and switchStatesForCompanies', () => {
     // With OPENPAYMENTS_READING_TRIALS=true the trial counts, like the door, so a trial on Enable Banking is invited too.
     await admittedCompanyIds(supabase, ['a'], { OPENPAYMENTS_READING_COMPANY_IDS: '*', OPENPAYMENTS_READING_TRIALS: 'true' })
     expect(capability.batch.mock.calls[1][3]).toEqual({})
+  })
+
+  it('does not admit an archived company the list names: nobody is left to switch its bank', async () => {
+    const supabase = createTableMockSupabase().supabase as unknown as SupabaseClient
+    expect(await admittedCompanyIds(supabase, ['a', 'co-archived'], { OPENPAYMENTS_READING_COMPANY_IDS: 'a,co-archived' })).toEqual(new Set(['a']))
   })
 
   it('admits nobody without a connector', async () => {

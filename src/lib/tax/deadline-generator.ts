@@ -6,6 +6,7 @@ import { SupabaseClient } from '@supabase/supabase-js'
 import { createLogger } from '@/lib/logger'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { filesIncomeReturn, isEntityType } from '@/lib/company/entity-type'
+import { ofLiveCompanies } from '@/lib/company/live-company'
 import { fetchIncomeReturnAnswers, readIncomeReturnAnswer } from '@/lib/company/income-return-answer'
 import { fetchVatByraanstand, readVatByraanstand } from '@/lib/company/vat-byraanstand'
 import type { TaxDeadlineType, DeadlineStatus } from '@/types'
@@ -1305,12 +1306,12 @@ export function findSettingsWithStaleUpcomingDeadlines(
 }
 
 // Paginate: PostgREST silently caps a plain .select() at 1000 rows, which
-// would leave companies beyond the cap without deadlines.
+// would leave companies beyond the cap without deadlines. Live companies only:
+// an archived one took a share of the run's budget for rows nobody sees, and
+// misses them if it is taken back, so the repair fills them in then.
 async function fetchAllDeadlineSettings(supabase: SupabaseClient): Promise<DeadlineSettingsRow[]> {
   return fetchAllRows<DeadlineSettingsRow>(({ from, to }) =>
-    supabase
-      .from('company_settings')
-      .select(DEADLINE_SETTINGS_SELECT)
+    ofLiveCompanies(supabase.from('company_settings').select(`${DEADLINE_SETTINGS_SELECT}, companies!inner(archived_at)`))
       .order('company_id', { ascending: true })
       .range(from, to),
   )

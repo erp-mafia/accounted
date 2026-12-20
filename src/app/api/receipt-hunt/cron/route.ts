@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { withCronContext } from '@/lib/api/with-cron-context'
+import { liveCompanyIds } from '@/lib/company/live-company'
 import { companyFeatureRollout } from '@/lib/company-features/rollout'
 import { createServiceClient } from '@/lib/supabase/server'
 import { huntCompany } from '@/lib/receipt-hunt/hunt'
@@ -20,12 +21,13 @@ import { huntCompany } from '@/lib/receipt-hunt/hunt'
  * the companies an enabled `receipt_hunt` row in company_features names
  * (lib/company-features). Unset means the hunt runs for nobody, so a deploy
  * cannot silently start staging proposals in every company at once; the list
- * has no "every company" value.
+ * has no "every company" value. An archived company on the list is left out
+ * (lib/company/live-company.ts).
  */
 export const GET = withCronContext('cron.receipt_hunt', async (_request, ctx) => {
   const rollout = companyFeatureRollout('receipt_hunt')
-  const companyIds = rollout === 'all' ? [] : rollout
-  if (companyIds.length === 0) {
+  const listed = rollout === 'all' ? [] : rollout
+  if (listed.length === 0) {
     ctx.log.info('receipt hunt skipped: no companies allowlisted')
     return NextResponse.json({
       success: true,
@@ -36,6 +38,8 @@ export const GET = withCronContext('cron.receipt_hunt', async (_request, ctx) =>
   }
 
   const supabase = createServiceClient()
+  const live = await liveCompanyIds(supabase, listed)
+  const companyIds = listed.filter((id) => live.has(id))
   const runId = crypto.randomUUID()
 
   ctx.log.info('receipt hunt starting', { companyCount: companyIds.length, runId })

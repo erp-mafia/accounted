@@ -5,6 +5,7 @@ import {
   REAUTH_REQUIRED_MESSAGE,
 } from '@/extensions/general/enable-banking/lib/api-client'
 import { sendConsentExpiryNotification } from '@/extensions/general/enable-banking/lib/consent-expiry-notification'
+import { ofLiveCompanies } from '@/lib/company/live-company'
 import { ENABLE_BANKING_AGGREGATOR } from '@/lib/bank-sync/aggregator'
 import { enableBankingSunset } from '@/lib/bank-feed/switch-campaign'
 
@@ -45,9 +46,13 @@ export const GET = withServiceCronContext('cron.bank_session_probe', async (_req
   const baseUrl = process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000'
   const probeResults: { connectionId: string; bankName: string }[] = []
 
-  const { data: candidates, error: candidatesError } = await supabase
-    .from('bank_connections')
-    .select('id, company_id, user_id, bank_name, session_id, status, last_synced_at, last_expiry_notification_at')
+  // Not an archived company's: nobody can renew it, and as it never syncs it
+  // would stand first in the batch every day.
+  const { data: candidates, error: candidatesError } = await ofLiveCompanies(
+    supabase
+      .from('bank_connections')
+      .select('id, company_id, user_id, bank_name, session_id, status, last_synced_at, last_expiry_notification_at, companies!inner(archived_at)'),
+  )
     // Enable Banking sessions only: an Open Payments consent id means nothing to it.
     .eq('aggregator', ENABLE_BANKING_AGGREGATOR)
     .in('status', ['active', 'pending_selection'])

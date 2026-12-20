@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { withCronContext } from '@/lib/api/with-cron-context'
 import { createServiceClient } from '@/lib/supabase/server'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
+import { ofLiveCompanies } from '@/lib/company/live-company'
 import { cancelAbandonedAccrualDrafts, postDueInstallments } from '@/lib/bookkeeping/accruals/service'
 import { firstOfMonth } from '@/lib/bookkeeping/accruals/compute'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
@@ -34,6 +35,11 @@ export const maxDuration = 300
  * half an hour) are cancelled, in every company whether or not it has a
  * month due today (cancelAbandonedAccrualDrafts). A failure there is logged
  * and the posting goes on.
+ *
+ * Nothing is posted in the books of an archived (deleted) company
+ * (lib/company/live-company.ts): its months stay pending, and are posted if
+ * it is taken back. The abandoned drafts are cancelled there too: that only
+ * clears what an earlier run left.
  */
 const RUN_BUDGET_MS = 240_000
 
@@ -54,9 +60,7 @@ export const GET = withCronContext('cron.accrual_postings', async (_request, ctx
   let rows: Array<{ company_id: string }>
   try {
     rows = await fetchAllRows<{ company_id: string }>(({ from, to }) =>
-      supabase
-        .from('accrual_schedule_installments')
-        .select('company_id')
+      ofLiveCompanies(supabase.from('accrual_schedule_installments').select('company_id, companies!inner(archived_at)'))
         .eq('status', 'pending')
         .lte('period_month', firstOfMonth(todayIso))
         .order('id', { ascending: true })

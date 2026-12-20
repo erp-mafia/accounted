@@ -4,6 +4,7 @@ import { withinMigrationDeadline } from './migration-job-worker'
 import { ISO_DATE_RE } from '@/lib/invariants'
 import { randomUUID } from 'node:crypto'
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { ofLiveCompanies } from '@/lib/company/live-company'
 import { resolveConsent, type ResolvedConsent } from '@/lib/providers/resolve-consent'
 import { fetchSupplierInvoicesDirect, hydrateSupplierInvoices } from '@/lib/providers/provider-data-fetcher'
 import type { SupplierInvoiceDto } from '@/lib/providers/dto'
@@ -287,11 +288,11 @@ const CLAIM_FAILED_RETRY_MS = 60 * 60_000
  */
 const CLAIM_REFUSED = 'claim_bokio_supplier_completion: P0001'
 
-/** Only explicitly enrolled companies run. Deployment never enrolls a company. */
+/** Only explicitly enrolled companies run, and no archived one. Deployment never enrolls a company. */
 export async function runBokioSupplierCompletion(supabase: SupabaseClient, deadline: number) {
   const log = createLogger('bokio-supplier-completion')
   const startedAt = new Date().toISOString()
-  const { data, error } = await withinMigrationDeadline(supabase.from('bokio_supplier_completion_work').select('company_id,consent_id')
+  const { data, error } = await withinMigrationDeadline(ofLiveCompanies(supabase.from('bokio_supplier_completion_work').select('company_id,consent_id,companies!inner(archived_at)'))
     .not('consent_id', 'is', null).lte('next_attempt_at', startedAt).order('next_attempt_at').limit(10), deadline)
   // The code travels with the error: the route logged this as "deferred",
   // with nothing to tell a missing grant from an outage.
