@@ -67,6 +67,10 @@ export interface LegalFormProfile {
     /** Where the revisorspåteckning comes from, as the PDF cites it (ABL 9 kap. 28 §, 8 kap. 32 § lagen om ekonomiska föreningar); null when no statute requires one. */
     revisorspateckningLagrum: string | null
   }
+  payroll: {
+    /** An employee may be paid idrottsersättning free from skatteavdrag and avgifter below half a prisbasbelopp a year (ideell förening: SAL 2 kap. 19 §, SFL 10 kap. 4 § 4). */
+    sportsCompensation: boolean
+  }
   /** Swedish words that differ by law. Everything else in copy stays form-neutral. */
   glossary: { entity: string; owner: string; meeting: string }
 }

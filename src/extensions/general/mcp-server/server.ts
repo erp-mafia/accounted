@@ -212,6 +212,7 @@ import {
   type RefundCreditNoteRow,
 } from '@/lib/invoices/refund-credit-note'
 import { invoicePayableRefusal } from '@/lib/invoices/invoice-payable'
+import { unlinkedPaymentRefusal } from '@/lib/invoices/unlinked-payment'
 import { resolveInvoicePaymentAccount, resolveInvoiceSettlementAccount } from '@/lib/invoices/invoice-payee'
 import { isCashLedger } from '@/lib/bookkeeping/bank-leg'
 import { paidAtIssueAccountRefusal } from '@/lib/invoices/paid-at-issue-accounts'
@@ -668,6 +669,7 @@ import { findEmployeesByNumber } from '@/lib/salary/employee-number'
 import { effectiveRow, effectiveRunTotals, type EffectiveFiguresInput } from '@/lib/salary/effective-figures'
 import {
   negativeNetPayees,
+  sportsAvgiftSentences,
   validateRunForApproval,
   type ApprovalRosterRow,
 } from '@/lib/salary/approve-run'
@@ -731,6 +733,7 @@ import { normalizeSalesOrderLines } from '@/lib/sales-orders/lines'
 import { hasOpenInvoices } from '@/lib/sales-orders/write'
 import { pickLines } from '@/lib/sales-orders/create-invoice-from-order'
 import type { ServiceFailure } from '@/lib/sales-orders/result'
+import { requireSalesOrderVat } from '@/lib/sales-orders/vat-statement'
 import {
   findMatchingVouchersForInvoice,
   validateVoucherForInvoiceLink,
@@ -13118,6 +13121,8 @@ export const tools: McpTool[] = [
       if (!order.customer_id) {
         throw codedRefusal('SALES_ORDER_CUSTOMER_MISSING', `Cannot invoice sales order ${label}: SALES_ORDER_CUSTOMER_MISSING. Set a customer first.`)
       }
+      const vat = requireSalesOrderVat(order, { id: order.customer_id })
+      if (!vat.ok) throwSalesOrderFailure(vat, `Cannot invoice sales order ${label}`)
 
       // The same picker the service runs at commit, against the CURRENT
       // invoiced quantities: nothing left to bill, or a pick above
@@ -13721,6 +13726,21 @@ export const tools: McpTool[] = [
         saleFirstReceivableSek: salePlan.required ? salePlan.receivableSek : undefined,
         settlementAccount: namedAccount,
       })
+
+      // A payment already posted and not linked: the approval would refuse it.
+      const standing = await unlinkedPaymentRefusal(
+        supabase,
+        companyId,
+        invoice as Invoice,
+        paymentPreview.source_type === 'invoice_cash_payment',
+      )
+      if (standing) {
+        throw codedRefusal(
+          standing.code,
+          `gnubok_mark_invoice_as_paid: ${standing.code}. ${getErrorEntry(standing.code)?.message_en} Voucher: ${standing.details.voucher}.`,
+          { description: 'Read the voucher; link it to the invoice, or reverse it with gnubok_reverse_journal_entry. Do not book the payment again.', tool: 'gnubok_reverse_journal_entry' },
+        )
+      }
 
       return stage({
         supabase,
@@ -23615,7 +23635,7 @@ export const tools: McpTool[] = [
       const { data: roster, error: rosterError } = await supabase
         .from('salary_run_employees')
         .select(
-          'id, employee_id, calculation_breakdown, gross_salary, tax_withheld, tax_withheld_override, net_salary, avgifter_amount, avgifter_amount_override, vacation_accrual, vacation_accrual_avgifter, employee:employees(first_name, last_name, clearing_number, bank_account_number, email, f_skatt_status)',
+          'id, employee_id, calculation_breakdown, gross_salary, tax_withheld, tax_withheld_override, net_salary, avgifter_amount, avgifter_amount_override, avgifter_category, vacation_accrual, vacation_accrual_avgifter, employee:employees(first_name, last_name, clearing_number, bank_account_number, email, f_skatt_status)',
         )
         .eq('salary_run_id', id)
         .eq('company_id', companyId)
@@ -23643,6 +23663,16 @@ export const tools: McpTool[] = [
                   'On a draft run, lower or remove the nettolöneavdrag line (gnubok_update_payslip_line, gnubok_delete_payslip_line); an approved run goes back with gnubok_unapprove_salary_run and gnubok_revert_salary_run first. Then run gnubok_calculate_salary_run and stage gnubok_book_salary_run again.',
               },
         )
+      }
+      // Not a missing calculation either: a recalculation keeps the adjustment.
+      const sportsAvgift = verdict.uncalculated.length === 0 ? sportsAvgiftSentences(rosterRows) : []
+      if (sportsAvgift.length > 0 && (run.status === 'draft' || run.status === 'review')) {
+        throw codedRefusal('VALIDATION_ERROR', `Salary run ${id} cannot be booked yet. ${sportsAvgift.join(' ')}`, {
+          description:
+            (run.status === 'draft' ? 'An adjustment is cleared in review: ask the user to press "Till granskning" on the run in the app first. ' : '') +
+            'Clear the adjustment with gnubok_set_payslip_adjustment (avgifter_amount_override: null), then stage gnubok_book_salary_run again. If avgifter are due, untick sports_compensation on the employee and calculate again instead.',
+          tool: 'gnubok_set_payslip_adjustment',
+        })
       }
       if (verdict.blocking.length > 0) {
         const what =
@@ -24323,18 +24353,18 @@ export const tools: McpTool[] = [
       let read = await supabase
         .from('employees')
         .select(
-          'id, first_name, last_name, personnummer, employee_number, employment_type, personnel_category, employment_start, employment_end, employment_degree, hours_per_week, workdays_per_week, salary_type, monthly_salary, hourly_rate, tax_table_number, tax_column, tax_municipality, is_sidoinkomst, f_skatt_status, f_skatt_verified_at, jamkning_percentage, jamkning_valid_from, jamkning_valid_to, extra_tax_amount, extra_tax_percentage, clearing_number, bank_account_number, vacation_rule, vacation_days_per_year, vacation_days_saved, semestertillagg_rate, vacation_pay_rate, vaxa_stod_eligible, vaxa_stod_start, vaxa_stod_end, email, phone, address_line1, postal_code, city, default_dimensions, is_active, fora_fok_id, fora_fok_start_date, workplace_street, workplace_city, workplace_several, arbetsstallenummer, regional_support',
+          'id, first_name, last_name, personnummer, employee_number, employment_type, personnel_category, employment_start, employment_end, employment_degree, hours_per_week, workdays_per_week, salary_type, monthly_salary, hourly_rate, tax_table_number, tax_column, tax_municipality, is_sidoinkomst, f_skatt_status, f_skatt_verified_at, jamkning_percentage, jamkning_valid_from, jamkning_valid_to, extra_tax_amount, extra_tax_percentage, clearing_number, bank_account_number, vacation_rule, vacation_days_per_year, vacation_days_saved, semestertillagg_rate, vacation_pay_rate, vaxa_stod_eligible, vaxa_stod_start, vaxa_stod_end, email, phone, address_line1, postal_code, city, default_dimensions, is_active, fora_fok_id, fora_fok_start_date, workplace_street, workplace_city, workplace_several, arbetsstallenummer, regional_support, sports_compensation',
         )
         .eq('id', employeeId)
         .eq('company_id', companyId)
         .maybeSingle()
-      // Before regional_support's migration (20261213114634, 42703): the
+      // Before sports_compensation's migration (20261220180537, 42703): the
       // employee without it, read as not ticked.
       if ((read.error as { code?: string } | null)?.code === '42703') {
         read = await supabase
           .from('employees')
           .select(
-            'id, first_name, last_name, personnummer, employee_number, employment_type, personnel_category, employment_start, employment_end, employment_degree, hours_per_week, workdays_per_week, salary_type, monthly_salary, hourly_rate, tax_table_number, tax_column, tax_municipality, is_sidoinkomst, f_skatt_status, f_skatt_verified_at, jamkning_percentage, jamkning_valid_from, jamkning_valid_to, extra_tax_amount, extra_tax_percentage, clearing_number, bank_account_number, vacation_rule, vacation_days_per_year, vacation_days_saved, semestertillagg_rate, vacation_pay_rate, vaxa_stod_eligible, vaxa_stod_start, vaxa_stod_end, email, phone, address_line1, postal_code, city, default_dimensions, is_active, fora_fok_id, fora_fok_start_date, workplace_street, workplace_city, workplace_several, arbetsstallenummer',
+            'id, first_name, last_name, personnummer, employee_number, employment_type, personnel_category, employment_start, employment_end, employment_degree, hours_per_week, workdays_per_week, salary_type, monthly_salary, hourly_rate, tax_table_number, tax_column, tax_municipality, is_sidoinkomst, f_skatt_status, f_skatt_verified_at, jamkning_percentage, jamkning_valid_from, jamkning_valid_to, extra_tax_amount, extra_tax_percentage, clearing_number, bank_account_number, vacation_rule, vacation_days_per_year, vacation_days_saved, semestertillagg_rate, vacation_pay_rate, vaxa_stod_eligible, vaxa_stod_start, vaxa_stod_end, email, phone, address_line1, postal_code, city, default_dimensions, is_active, fora_fok_id, fora_fok_start_date, workplace_street, workplace_city, workplace_several, arbetsstallenummer, regional_support',
           )
           .eq('id', employeeId)
           .eq('company_id', companyId)
@@ -24379,6 +24409,8 @@ export const tools: McpTool[] = [
           tax_column: e.tax_column,
           tax_municipality: e.tax_municipality,
           is_sidoinkomst: e.is_sidoinkomst,
+          // Idrottsersättning: no tax, no avgifter (lib/salary/sports-compensation.ts).
+          sports_compensation: (e as { sports_compensation?: boolean }).sports_compensation ?? false,
           f_skatt_status: e.f_skatt_status,
           f_skatt_verified_at: e.f_skatt_verified_at,
           jamkning_percentage: e.jamkning_percentage,
@@ -25115,7 +25147,7 @@ export const tools: McpTool[] = [
       properties: {
         first_name: { type: 'string' },
         last_name: { type: 'string' },
-        personnummer: { type: 'string', description: 'YYYYMMDDNNNN, encrypted at staging' },
+        personnummer: { type: 'string', description: 'YYYYMMDDNNNN' },
         employee_number: { type: 'string' },
         employment_type: { type: 'string', enum: ['employee', 'company_owner', 'board_member'] },
         personnel_category: { type: 'string', enum: ['arbetare', 'tjansteman'], description: 'arbetare 70xx, tjansteman 72xx (default)' },
@@ -25129,8 +25161,8 @@ export const tools: McpTool[] = [
         salary_type: { type: 'string', enum: ['monthly', 'hourly'] },
         monthly_salary: { type: 'number', description: 'Required unless salary_type is hourly, which needs hourly_rate' },
         hourly_rate: { type: 'number' },
-        tax_table_number: { type: 'number', description: '29-42; required for A-skatt non-sidoinkomst' },
-        tax_column: { type: 'number' },
+        tax_table_number: { type: 'number', description: '29-42; A-skatt, not sidoinkomst or idrott' },
+        tax_column: { type: 'number', description: 'Default by age: 1 or 3' },
         tax_municipality: { type: 'string', description: 'Folkbokföringskommun; required when tax_table_number is set' },
         is_sidoinkomst: { type: 'boolean' },
         f_skatt_status: { type: 'string', enum: ['a_skatt', 'f_skatt', 'fa_skatt', 'not_verified'] },
@@ -25149,6 +25181,7 @@ export const tools: McpTool[] = [
         vaxa_stod_start: { type: 'string' },
         vaxa_stod_end: { type: 'string' },
         regional_support: { type: 'boolean', description: 'Works only at a fast driftställe in a stödområde' },
+        sports_compensation: { type: 'boolean', description: 'Idrottsersättning, ideell förening: no tax or avgifter' },
         jamkning_percentage: { type: 'number', description: 'Requires both dates' },
         jamkning_valid_from: { type: 'string' },
         jamkning_valid_to: { type: 'string' },
@@ -25193,7 +25226,9 @@ export const tools: McpTool[] = [
       if (!sealed.ok) {
         throw fieldValidationError('Invalid employee', [{ field: 'personnummer', en: 'is not a valid personnummer', sv: sealed.message }])
       }
-      const params: Record<string, unknown> = { ...fields, ...sealed.identity }
+      const { resolveTaxColumn } = await import('@/lib/salary/resolve-tax-column')
+      const taxColumn = resolveTaxColumn(fields, personnummer)
+      const params: Record<string, unknown> = { ...fields, tax_column: taxColumn.tax_column, ...sealed.identity }
 
       // The executor's own rules in dry run (EF owner #782, bank details,
       // jämkning), so staging fails early with the code the approval would.
@@ -25219,7 +25254,9 @@ export const tools: McpTool[] = [
           monthly_salary: body.monthly_salary ?? null,
           hourly_rate: body.hourly_rate ?? null,
           tax_table_number: body.tax_table_number ?? null,
+          tax_column: taxColumn.tax_column,
           ...(body.regional_support ? { regional_support: true } : {}),
+          ...(body.sports_compensation ? { sports_compensation: true } : {}),
           bank_details_provided: !!(body.clearing_number && body.bank_account_number),
         },
         actor,
@@ -25227,6 +25264,7 @@ export const tools: McpTool[] = [
           description: 'After approval, attach the employee to a salary run.',
           tool: 'gnubok_create_salary_run',
         },
+        ...(taxColumn.warning ? { complianceNote: taxColumn.warning.message_sv } : {}),
       })
     },
   },
@@ -25252,7 +25290,7 @@ export const tools: McpTool[] = [
         employment_end: { type: ['string', 'null'] },
         employment_degree: { type: 'number' },
         hours_per_week: { type: 'number' },
-        workdays_per_week: { type: 'number', description: 'Below 5 gives fewer vacation days off' },
+        workdays_per_week: { type: 'number' },
         salary_type: { type: 'string', enum: ['monthly', 'hourly'] },
         monthly_salary: { type: ['number', 'null'] },
         hourly_rate: { type: ['number', 'null'] },
@@ -25264,7 +25302,7 @@ export const tools: McpTool[] = [
         clearing_number: { type: ['string', 'null'] },
         bank_account_number: { type: ['string', 'null'] },
         vacation_rule: { type: 'string', enum: ['procentregeln', 'sammaloneregeln', 'semesterersattning', 'none'] },
-        vacation_days_per_year: { type: 'number', description: 'Min 25 unless rule none; keep 25 on a short week' },
+        vacation_days_per_year: { type: 'number', description: 'Min 25 unless rule none' },
         semestertillagg_rate: { type: 'number' },
         vacation_pay_rate: { type: ['number', 'null'] },
         email: { type: ['string', 'null'] },
@@ -25275,11 +25313,12 @@ export const tools: McpTool[] = [
         is_active: { type: 'boolean', description: 'false deactivates (row kept)' },
         // The refusal (EMPLOYEE_SAMMALONEREGELN_DEGREE_CHANGED) explains it.
         sammaloneregeln_kollektivavtal_confirmed: { type: 'boolean' },
-        vaxa_stod_eligible: { type: 'boolean', description: 'Never lowers avgifter: apply to Skatteverket for refund' },
+        vaxa_stod_eligible: { type: 'boolean', description: 'Never lowers avgifter' },
         vaxa_stod_start: { type: ['string', 'null'] },
         vaxa_stod_end: { type: ['string', 'null'] },
         regional_support: { type: 'boolean' },
-        jamkning_percentage: { type: ['number', 'null'], description: 'Requires both dates' },
+        sports_compensation: { type: 'boolean' },
+        jamkning_percentage: { type: ['number', 'null'] },
         jamkning_valid_from: { type: ['string', 'null'] },
         jamkning_valid_to: { type: ['string', 'null'] },
         extra_tax_amount: { type: ['integer', 'null'] },

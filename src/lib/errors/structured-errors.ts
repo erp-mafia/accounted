@@ -3315,8 +3315,8 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
   // "Ångra kreditering" (lib/invoices/uncredit-invoice.ts).
   INVOICE_UNCREDIT_DELIVERED: {
     httpStatus: 409,
-    message_sv: 'Kreditfakturan har skickats till kunden och kan inte ångras. Skapa en ny faktura som kopia av originalet i stället.',
-    message_en: 'The credit note reached the customer, so the credit cannot be undone. Create a new invoice as a copy of the original instead.',
+    message_sv: 'Kreditfakturan har skickats, eller kan ha skickats, till kunden och kan inte ångras. Skapa en ny faktura som kopia av originalet i stället.',
+    message_en: 'The credit note reached the customer, or may have, so the credit cannot be undone. Create a new invoice as a copy of the original instead.',
   },
   INVOICE_UNCREDIT_ATTESTATION_REQUIRED: {
     httpStatus: 400,
@@ -3368,9 +3368,9 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
   INVOICE_MARK_SENT_BOOKING_UNREAD: {
     httpStatus: 409,
     message_sv:
-      'Fakturan har fått status skickad, men det gick inte att läsa om den hann bokföras. Öppna fakturan och välj Bokför. Kontrollera också att kunden har fått den.',
+      'Fakturan har fått status skickad, men det gick inte att läsa om den hann bokföras. Öppna fakturan och välj Bokför, eller registrera betalningen om fakturan bokförs när den betalas. Kontrollera också att kunden har fått den.',
     message_en:
-      'The invoice was set to sent, but whether it was posted could not be read. Open the invoice and choose Book. Also check that the customer has received it.',
+      'The invoice was set to sent, but whether it was posted could not be read. Open the invoice and choose Book, or record the payment if the invoice is booked when it is paid. Also check that the customer has received it.',
   },
   // crm#1281: issuing a kontantfaktura (paid at issue) is refused for a
   // document that is not a plain faktura, or one with periodiserade lines or
@@ -3798,6 +3798,19 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
       'Fakturan är utfärdad men e-postmeddelandet kunde inte skickas. Ladda ned fakturan och skicka den till kunden.',
     message_en:
       'The invoice is issued (marked sent, and booked where the company books at issue) but the email could not be sent. Download the invoice and deliver it to the customer.',
+    retryable: false,
+  },
+  // The mail provider gave no clear answer (a timeout, a lost reply): the
+  // invoice, credit note or copy may have arrived. A draft sent this way stays
+  // issued. Only a refusal answers INVOICE_SEND_PROVIDER_FAILED or
+  // INVOICE_SEND_ISSUED_NOT_DELIVERED.
+  INVOICE_SEND_UNCONFIRMED: {
+    httpStatus: 502,
+    message_sv:
+      'E-postleverantören gav inget säkert svar, så mejlet kan ha kommit fram. Fråga kunden innan du skickar igen. Har det inte kommit: ladda ned PDF:en och skicka den till kunden.',
+    message_en:
+      'The email provider gave no clear answer, so the email may have arrived. Ask the customer before you send again. If it did not arrive, download the PDF and send it to the customer.',
+    // Not retryable: the mail may have gone out, and a retry would send it twice.
     retryable: false,
   },
   INVOICE_SEND_SNAPSHOT_FAILED: {
@@ -4446,6 +4459,16 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
     httpStatus: 409,
     message_sv: 'Kundens momsuppgifter (kundtyp eller VAT-nummer) har ändrats sedan kundordern prissattes. Öppna och spara kundordern igen så att momssatserna kontrolleras, innan du fakturerar eller skickar en orderbekräftelse.',
     message_en: 'The customer VAT facts (customer type or VAT number validation) changed after the sales order was priced. Open and save the order again so the VAT rates are re-checked, before you invoice it or send an order confirmation.',
+  },
+  SALES_ORDER_GOODS_DESTINATION_REQUIRED: {
+    httpStatus: 409,
+    message_sv: 'Kundordern gäller varor som lämnar Sverige och har fått en annan kund. Öppna kundordern, välj vart varorna levereras och spara, innan du fakturerar eller skickar en orderbekräftelse.',
+    message_en: 'The sales order is for goods leaving Sweden and now has another customer. Open the order, choose where the goods are delivered and save, before you invoice it or send an order confirmation.',
+  },
+  SALES_ORDER_VAT_BOUND_TO_CUSTOMER: {
+    httpStatus: 409,
+    message_sv: 'Kundorderns moms gäller bara kunden den skapades för, till exempel omvänd betalningsskyldighet för byggtjänster. Behåll den kunden, eller skapa en offert till den andra kunden och gör en kundorder av den.',
+    message_en: 'The VAT on this sales order only holds for the customer it was created for, such as reverse charge for construction services. Keep that customer, or create a quote for the other one and turn it into an order.',
   },
   INVOICE_UPDATE_DROPS_ORDER_LINK: {
     httpStatus: 409,
@@ -16304,6 +16327,17 @@ const PAYMENT_ORDERS: Record<string, StructuredErrorEntry> = {
         'The order is unchanged and still counts as a payment in progress. "Not found" (details.provider_code PAYMENT_NOT_FOUND) is no confirmation of a cancel: a bank has answered it about payments of a finished BankID signing. Never prepare a replacement on this answer. Call the cancel again later, with a new Idempotency-Key (the same key answers this refusal again without asking the bank); a person checks upcoming and completed payments in the online bank meanwhile.',
     },
   },
+  // resolvePaymentOrder (lib/payments/orders/lifecycle.ts): the same answer to
+  // a person who says that the payment is not at the bank.
+  PAYMENT_RELEASE_NEEDS_BANK_CHECK: {
+    httpStatus: 409,
+    message_sv: 'Banken har inte bekräftat att betalningen är stoppad. Har den signerats kan den redan vara betald eller betalas senare. Därför ligger den kvar här. Gör ingen ny betalning. Kontrollera i internetbanken, tidigast två veckor efter betalningsdagen och bankens senaste svar, att den inte finns bland kommande, genomförda eller osignerade betalningar.',
+    message_en: 'The bank has not confirmed that the payment is stopped. If it was signed, it may already be paid or be paid later. So it stays here. Do not make a new payment. Check in the online bank, at the earliest two weeks after the payment day and the last answer from the bank, that it is not among the upcoming, completed or unsigned payments.',
+    remediation: {
+      description:
+        'The order is unchanged and still counts as a payment in progress. The person may let it go from details.releasable_from (more than two weeks after the payment day, the last answer from the bank and the last BankID start), with checked_online_bank true, when the payment is in none of those lists in the online bank. A supplier invoice that the online bank shows as paid is settled with resolution paid instead.',
+    },
+  },
   PAYMENT_ORDER_AT_BANK: {
     httpStatus: 409,
     message_sv: 'Banken har betalningen. Makulera den i stället, så att banken bekräftar makuleringen.',
@@ -17056,6 +17090,28 @@ const BOLAGET_CAPITAL: Record<string, StructuredErrorEntry> = {
     message_en: 'The dividend has the wrong status for this step: a decision is booked once, paid after it is booked and cancelled once.',
     thrown_message_sv: true,
   },
+  // A step claimed moments ago: its verifikat may still be on its way (lib/bolaget/capital/dividends.ts).
+  DIVIDEND_STEP_IN_PROGRESS: {
+    httpStatus: 409,
+    message_sv: 'Utdelningen håller på att bokföras, eller så avbröts bokföringen nyss. Vänta en kvart och försök igen om den fortfarande inte är klar.',
+    message_en: 'The dividend is being booked, or the booking was interrupted just now. Wait 15 minutes and try again if it is still not finished.',
+  },
+  DIVIDEND_NOT_BOOKED: {
+    httpStatus: 409,
+    message_sv: 'Bokföringen av utdelningen blev inte klar, så den har inget verifikat. Bokför utdelningen igen först.',
+    message_en: 'The booking of the dividend did not finish, so it has no voucher. Book the dividend again first.',
+  },
+  DIVIDEND_STEP_PERIOD_LOCKED: {
+    httpStatus: 409,
+    message_sv: 'Bokföringen av utdelningen blev inte klar, och räkenskapsåret har låsts sedan dess. Lås upp räkenskapsåret under Inställningar › Bokföring › Räkenskapsår, så kan utdelningen bokföras igen eller avbrytas.',
+    message_en: 'The booking of the dividend did not finish, and the fiscal year has been locked since. Unlock the fiscal year under Settings › Bookkeeping › Fiscal years, and the dividend can be booked again or cancelled.',
+  },
+  DIVIDEND_VOUCHER_UNLINKED: {
+    httpStatus: 409,
+    message_sv: 'Utdelningen verkar redan vara bokförd i ett verifikat som den inte är kopplad till. Kontrollera om det är den här utdelningen. Återför i så fall verifikatet under Verifikationer, så kan utdelningen bokföras igen eller avbrytas.',
+    message_en: 'The dividend seems to be booked already in a voucher it is not linked to. Check whether it is this dividend. If so, reverse the voucher under Vouchers, and the dividend can be booked again or cancelled.',
+    thrown_message_sv: true,
+  },
   DIVIDEND_ABOVE_BOARD_PROPOSAL: {
     httpStatus: 409,
     message_sv: 'Årsstämman beslutade en större utdelning än styrelsens förslag i årsredovisningen. Stämman får besluta om mer än styrelsen föreslagit eller godkänt bara om bolagsordningen kräver det eller en minoritet begärt det (18 kap. 1 och 11 §§ ABL).',
@@ -17103,7 +17159,7 @@ const BOLAGET_CAPITAL: Record<string, StructuredErrorEntry> = {
   DIVIDEND_PAYOUT_ALREADY_BOOKED: {
     httpStatus: 409,
     message_sv: 'Utbetalningen av utdelningen finns redan bokförd från banken. Koppla det verifikatet i stället för att bokföra en ny utbetalning.',
-    message_en: 'The dividend payout is already booked from the bank. Link that voucher instead of booking a new payout.',
+    message_en: 'The dividend payout seems to be booked already from the bank. Check the voucher and link it instead of booking a new payout.',
     thrown_message_sv: true,
   },
   DIVIDEND_ENTRY_TAKEN: {

@@ -5,8 +5,10 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useTranslations } from 'next-intl'
 import { AgentConnectMenu } from './AgentConnectMenu'
+import { SendClientLink, useOffersClientLink } from '@/components/client-link/SendClientLink'
 import { ENABLED_EXTENSION_IDS } from '@/lib/extensions/_generated/enabled-extensions'
 import { useBranding } from '@/lib/branding/brand-context'
+import { unfinishedBank, unfinishedBankHref, type CompanyBankState } from '@/lib/bank-sync/company-bank-state'
 import { bankLogoUrl } from '@/lib/cash-accounts/bank-logos'
 import { POPULAR_BANKS } from '@/lib/cash-accounts/popular-banks'
 import { useCapability, useCompanyOptional } from '@/contexts/CompanyContext'
@@ -14,6 +16,7 @@ import { CAPABILITY } from '@/lib/entitlements/keys'
 import { AI_CLIENTS, agentChipView, aiPrefilledChatLink, openAiConnector, type AiClient, type AiConnection } from '@/lib/onboarding/ai-clients'
 import { useOmbudAppointWithToasts } from '@/components/skatteverket/ombud-appoint'
 import { trackInstructions } from '@/components/skills/track'
+import { cn } from '@/lib/utils'
 
 /**
  * Kopplingar: the three things Att göra can be wired to (an AI agent, the
@@ -40,6 +43,7 @@ export function KopplingarChips({
   firstTaskOnly = false,
   agentAsked = false,
   hasBank,
+  bankState = null,
   hasSkatteverket,
   skvOmbudEnabled = false,
   skvOmbudWaiting = false,
@@ -52,6 +56,8 @@ export function KopplingarChips({
   /** Hem's next step already asks for the AI (HemNextStep): one ask, never two on a page. */
   agentAsked?: boolean
   hasBank: boolean
+  /** How far the bank connection has come: a started one says where it stopped and goes on there. */
+  bankState?: CompanyBankState | null
   hasSkatteverket: boolean
   /**
    * Accounted can be the company's ombud (system auth on): the pill appoints
@@ -66,6 +72,8 @@ export function KopplingarChips({
   skvOmbudWaiting?: boolean
 }) {
   const t = useTranslations('dashboard')
+  const tBankState = useTranslations('bank_state')
+  const tClients = useTranslations('clients')
   const { appName } = useBranding()
   const hasBankingExtension = ENABLED_EXTENSION_IDS.has('enable-banking')
   const skvExtension = ENABLED_EXTENSION_IDS.has('skatteverket')
@@ -88,6 +96,10 @@ export function KopplingarChips({
   // Connecting the bank or Skatteverket is a write: not offered to a read-only member.
   const canWrite = useCompanyOptional()?.role !== 'viewer'
   const showBank = canWrite && !firstTaskOnly && !hasBank
+  const unfinished = unfinishedBank(bankState)
+  // In a byrå's client the bank is the client's to sign for, so the link stands beside connecting it here.
+  const linkOffered = useOffersClientLink(bankState) && hasBankingExtension
+  const connectBankHref = hasBankingExtension ? '/import?mode=psd2' : '/import?mode=bank'
   const showSkvChip = canWrite && !firstTaskOnly && showSkv && !hasSkatteverket
   const firstTaskAgent = AI_CLIENTS.find((c) => c.id === firstTask)
 
@@ -147,7 +159,7 @@ export function KopplingarChips({
             icon={
               // The three banks companies here connect most. Side by side, not
               // stacked like the agents' round marks: an overlap cuts SEB's name.
-              <span className="flex items-center gap-1" aria-hidden="true">
+              <span className={cn('flex items-center gap-1', unfinished && linkOffered && 'max-sm:hidden')} aria-hidden="true">
                 {POPULAR_BANKS.slice(0, 3).map((bank) => (
                   // eslint-disable-next-line @next/next/no-img-element
                   <img key={bank.bic} src={bankLogoUrl(bank.name) ?? undefined} alt="" className="h-4 w-4 rounded-sm bg-white object-contain" />
@@ -155,15 +167,28 @@ export function KopplingarChips({
               </span>
             }
             name={t('kopplingar_bank_short')}
-            status={t('kopplingar_bank_off')}
+            status={unfinished ? tBankState(`status_${unfinished.kind}`) : t('kopplingar_bank_off')}
             action={
-              <Link
-                href={hasBankingExtension ? '/import?mode=psd2' : '/import?mode=bank'}
-                className={pillClass}
-                aria-label={t('kopplingar_bank_aria')}
-              >
-                {t('kopplingar_connect')}
-              </Link>
+              <span className="flex items-center whitespace-nowrap">
+                {unfinished ? (
+                  <Link href={unfinishedBankHref(unfinished, connectBankHref)} className={pillClass}>
+                    {tBankState(`action_${unfinished.kind}`)}
+                  </Link>
+                ) : (
+                  <Link href={connectBankHref} className={pillClass} aria-label={t('kopplingar_bank_aria')}>
+                    {t('kopplingar_connect')}
+                  </Link>
+                )}
+                {linkOffered && (
+                  <SendClientLink
+                    trigger={(open) => (
+                      <button type="button" onClick={open} className={pillClass} aria-label={tClients('connect_send_to_client')}>
+                        {tClients('connect_send')}
+                      </button>
+                    )}
+                  />
+                )}
+              </span>
             }
           />
         )}

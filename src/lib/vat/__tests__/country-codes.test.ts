@@ -4,8 +4,10 @@ import {
   checkCountryConsistency,
   countryPermitsReverseCharge,
   defaultCountryForParty,
+  getAllCountryOptions,
   getCountryName,
   getCountryOptions,
+  isAssignedCountryCode,
   isEuTradeVatPrefix,
   normalizeCountryCode,
   vatNumberCountryPrefix,
@@ -74,6 +76,19 @@ describe('getCountryName / getCountryOptions', () => {
     const rest = sv.slice(1).map((o) => o.name)
     expect(rest).toEqual([...rest].sort(new Intl.Collator('sv').compare))
     expect(getCountryOptions('en')[0].code).toBe('SE')
+  })
+
+  it('names every assigned country where the answer decides the VAT, Sweden first', () => {
+    for (const locale of ['sv', 'en'] as const) {
+      const all = getAllCountryOptions(locale)
+      const names = new Map(all.map((o) => [o.code, o.name]))
+      expect(all[0].code).toBe('SE')
+      expect(names.size).toBe(all.length)
+      expect(all.every((o) => isAssignedCountryCode(o.code) && o.name && o.name !== o.code)).toBe(true)
+      for (const option of COUNTRY_OPTIONS) expect(names.get(option.code)).toBe(getCountryName(option.code, locale))
+      expect(names.get('KE')).toBe('Kenya')
+      expect(names.get('XI')).toBe(locale === 'sv' ? 'Nordirland' : 'Northern Ireland')
+    }
   })
 
   it('offers all 27 EU members', () => {

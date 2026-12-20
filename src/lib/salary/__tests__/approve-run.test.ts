@@ -71,6 +71,16 @@ describe('validateRunForApproval', () => {
     expect(verdict.blocking).toEqual(['Anna Svensson: Beräkning saknas, kör beräkning först'])
   })
 
+  it('blocks an avgift adjusted on a payslip calculated as idrottsersättning, and only there', () => {
+    const sports = { avgifter_category: 'sports_compensation', avgifter_amount_override: 500 }
+    const [problem] = validateRunForApproval([row(sports)]).blocking
+    expect(problem).toContain('Anna Svensson: Lönebeskedet är beräknat som idrottsersättning')
+    expect(problem).toContain('Rensa justeringen')
+    expect(validateRunForApproval([row({ ...sports, avgifter_amount_override: 0 })]).blocking).toEqual([])
+    expect(validateRunForApproval([row({ ...sports, avgifter_amount_override: null })]).blocking).toEqual([])
+    expect(validateRunForApproval([row({ ...sports, avgifter_category: 'standard' })]).blocking).toEqual([])
+  })
+
   it('names a row whose employee is gone by its employee id, and still blocks it', () => {
     const verdict = validateRunForApproval([row({ calculation_breakdown: null, employee: null })])
     expect(verdict.uncalculated).toEqual(['e1'])

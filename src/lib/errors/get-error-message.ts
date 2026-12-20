@@ -865,6 +865,16 @@ function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): strin
       const booked = typeof structured.code === 'string' ? bankRowAlreadyBookedMessages(structured.code, structured.details) : null
       if (booked) return locale === 'en' ? booked.message_en : booked.message_sv
 
+      // A verifikat that stands unlinked: the sentence says to open it, so it
+      // names which, unless the route already did.
+      if (structured.code === 'VOUCHER_POSTED_NOT_LINKED') {
+        const voucher = (structured.details as { voucher?: unknown } | undefined)?.voucher
+        const sentence = locale === 'en' ? structured.message_en : structured.message
+        if (typeof voucher === 'string' && typeof sentence === 'string' && !sentence.includes(voucher)) {
+          return locale === 'en' ? `${sentence} The voucher is ${voucher}.` : `${sentence} Verifikationen är ${voucher}.`
+        }
+      }
+
       // A refused re-date names each blocker (a verifikat, a lock date, a
       // filed declaration) in Swedish domain copy, and the blockers are what
       // the user can act on: an English UI gets the English lead with them,
@@ -916,6 +926,7 @@ function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): strin
           structured.code === 'PEPPOL_FISCAL_PERIOD_MISSING' ||
           structured.code === 'PAYMENT_ORDERS_PLUSGIRO_ACCOUNT_REQUIRED' ||
           structured.code === 'PAYMENT_DATE_TOO_FAR_AHEAD' ||
+          structured.code === 'PAYMENT_RELEASE_NEEDS_BANK_CHECK' ||
           structured.code === 'ATTEST_PROJECT_NO_PRE_ATTESTER' ||
           structured.code === 'MATCH_SI_PAYMENT_FAILED_AFTER_STORNO' ||
           structured.code === 'MATCH_SI_ROW_TAKEN_AFTER_STORNO' ||
@@ -1145,6 +1156,13 @@ function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): strin
           if (entry?.message_sv && !entry.thrown_message_sv) return entry.message_sv
         }
         return structured.message
+      }
+      // A refusal the browser found itself is a code with no sentence: the
+      // registry has one, as the English path above already answers.
+      if (typeof structured.code === 'string') {
+        if (awaitingRegistryText(structured.code)) return fallbackMessage(options)
+        const entry = getErrorEntry(structured.code)
+        if (entry?.message_sv) return entry.message_sv
       }
     }
 

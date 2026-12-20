@@ -20,4 +20,10 @@ export interface BooksCtx {
    * server, the rest are not started (lib/onboarding-books/skip).
    */
   isLeaving: () => boolean
+  /**
+   * Leave the act for another page, with the setup still open. A plain link
+   * there is sent back by the first-session gate, which only the exit clears.
+   * The browser's Back returns to the step it was followed from.
+   */
+  leaveTo: (href: string) => void
 }

@@ -4,13 +4,19 @@ import { parseJsonResponse } from '@/tests/helpers'
 const verifyOtpMock = vi.hoisted(() => vi.fn())
 vi.mock('@/lib/supabase/server', () => ({
   createClient: vi.fn(async () => ({ auth: { verifyOtp: verifyOtpMock } })),
+  createServiceClient: vi.fn(),
 }))
+
+// The rules have their own tests (lib/auth/__tests__/pending-bankid.test.ts).
+const settleMock = vi.hoisted(() => vi.fn())
+vi.mock('@/lib/auth/pending-bankid', () => ({ settlePendingBankIdLink: settleMock }))
 
 const rateLimitMock = vi.hoisted(() => vi.fn())
 vi.mock('@/lib/auth/rate-limit-http', () => ({
   checkRateLimit: (...args: unknown[]) => rateLimitMock(...args),
 }))
 
+import { createServiceClient } from '@/lib/supabase/server'
 import { POST } from '../route'
 
 function makeRequest(body: unknown): Request {
@@ -55,6 +61,16 @@ describe('POST /api/auth/otp', () => {
     expect(rateLimitMock).toHaveBeenCalledTimes(2)
   })
 
+  it.each([
+    { type: 'recovery', email: 'kund@example.com', token: '12345678' },
+    { type: 'recovery', token_hash: 'hashed-token' },
+    { type: 'magiclink', token_hash: 'hashed-token' },
+  ])('settles a pending BankID link as a sign-in of another kind: %o', async (body) => {
+    expect((await POST(makeRequest(body))).status).toBe(200)
+
+    expect(settleMock).toHaveBeenCalledExactlyOnceWith(createServiceClient, { id: 'user-1', factors: [] }, null)
+  })
+
   it("passes GoTrue's refusal through (burned or expired link)", async () => {
     verifyOtpMock.mockResolvedValue({
       data: { user: null, session: null },
@@ -64,6 +80,7 @@ describe('POST /api/auth/otp', () => {
     const { body } = await parseJsonResponse<{ error: { code: string } }>(res)
     expect(res.status).toBe(403)
     expect(body.error.code).toBe('otp_expired')
+    expect(settleMock).not.toHaveBeenCalled()
   })
 
   it('reports an owed MFA step-up for a recovery session of an MFA user', async () => {

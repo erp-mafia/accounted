@@ -28,6 +28,7 @@ import type { CapitalView } from '@/lib/bolaget/capital/view'
 import type { Ku31Status } from '@/lib/bolaget/capital/ku31'
 import type { LedgerPayout, LedgerPayoutAwaiting } from '@/lib/bolaget/capital/dividends'
 import { todayIsoStockholm } from '@/lib/dates/iso'
+import { paidByRoundedTransfers } from '@/lib/bolaget/capital/dividend-math'
 import { incomeYearToFile, ku31YearAlreadyDue, ledgerPaymentDay } from '@/lib/bolaget/capital/filing-year'
 import { filingGapList, filingGaps, KU31_GAP_KEYS } from './filing-gaps'
 import { KuWithdrawals } from './KuWithdrawals'
@@ -147,7 +148,12 @@ export function CapitalEvents() {
   const [busy, setBusy] = useState(false)
 
   const [ku31Year, setKu31Year] = useState<number>(() => incomeYearToFile(todayIsoStockholm()))
-  const [ku31, setKu31] = useState<Ku31Status | null>(null)
+  const [ku31Read, setKu31] = useState<Ku31Status | null>(null)
+  // Only the chosen year's: until it is read, the figures and the form of the year before it would be saved and downloaded as its own.
+  const ku31 = ku31Read?.income_year === ku31Year ? ku31Read : null
+  const [ku31Reads, setKu31Reads] = useState(0)
+  /** Reads the chosen year's KU31 again, whichever year was chosen when the caller was made. */
+  const loadKu31 = useCallback(() => setKu31Reads((reads) => reads + 1), [])
   const [ku31Form, setKu31Form] = useState<FormState>({ famansforetag: '', contact_name: '', contact_phone: '', contact_email: '' })
 
   const [dividendForm, setDividendForm] = useState<FormState | null>(null)
@@ -186,31 +192,37 @@ export function CapitalEvents() {
     }
   }, [])
 
-  const loadKu31 = useCallback(async () => {
-    const res = await fetch(`/api/bolaget/capital/ku31/${ku31Year}`).catch(() => null) // unreachable: ku31Failed
-    const body = res ? await res.json().catch(() => ({})) : {}
-    // A year that could not be read must not show another year's figures.
-    setKu31Failed(!res?.ok)
-    if (!res?.ok) return
-    const status = body.data as Ku31Status
-    setKu31(status)
-    setKu31Form({
-      famansforetag: status.famansforetag === null ? '' : String(status.famansforetag),
-      contact_name: status.contact.name ?? '',
-      contact_phone: status.contact.phone ?? '',
-      contact_email: status.contact.email ?? '',
-    })
-  }, [ku31Year])
-
   useEffect(() => {
     void load()
   }, [load])
   useEffect(() => {
-    void loadKu31()
-  }, [loadKu31])
+    // A slow answer is dropped once another year, or the same one again, is asked for.
+    let current = true
+    void (async () => {
+      const res = await fetch(`/api/bolaget/capital/ku31/${ku31Year}`).catch(() => null) // unreachable: ku31Failed
+      const body = res ? await res.json().catch(() => ({})) : {}
+      if (!current) return
+      // A year that could not be read must not show another year's figures.
+      setKu31Failed(!res?.ok)
+      if (!res?.ok) return
+      const status = body.data as Ku31Status
+      setKu31(status)
+      setKu31Form({
+        famansforetag: status.famansforetag === null ? '' : String(status.famansforetag),
+        contact_name: status.contact.name ?? '',
+        contact_phone: status.contact.phone ?? '',
+        contact_email: status.contact.email ?? '',
+      })
+    })()
+    return () => {
+      current = false
+    }
+  }, [ku31Year, ku31Reads])
 
   const years = useMemo(() => {
-    const set = new Set([...(data?.dividend_years ?? []), ku31Year])
+    // This year and the last too: a dividend of December paid in January is entered on this year's payout and belongs to the last.
+    const thisYear = Number(todayIsoStockholm().slice(0, 4))
+    const set = new Set([...(data?.dividend_years ?? []), ku31Year, thisYear, thisYear - 1])
     return [...set].sort((a, b) => b - a)
   }, [data, ku31Year])
 
@@ -234,7 +246,7 @@ export function CapitalEvents() {
     toast({ title, ...(note ? { description: note } : {}) })
     setPreview(null)
     void load()
-    void loadKu31()
+    loadKu31()
   }
 
   // ── Dividends ──────────────────────────────────────────────────────
@@ -268,6 +280,12 @@ export function CapitalEvents() {
   }
 
   const linking = action?.kind === 'pay' && Boolean(action.form.payout) && action.form.payout !== NEW_PAYOUT
+
+  /** What the step says of the payouts it offers: the ones that pay the dividend, or a guess from rounded amounts. */
+  function payExistingText(payouts: LedgerPayout[], total: number): string {
+    if (!paidByRoundedTransfers(payouts, total)) return t('pay_existing')
+    return payouts.length > 1 ? t('pay_existing_rounded_several') : t('pay_existing_rounded')
+  }
 
   async function submitAction(dryRun: boolean) {
     if (!action) return
@@ -326,8 +344,9 @@ export function CapitalEvents() {
       })
       const body = await res.json().catch(() => ({}))
       if (!res.ok) return fail(t('ku31_save_failed'), body)
-      setKu31(body.data as Ku31Status)
       toast({ title: t('ku31_saved') })
+      // Read again and not taken from the answer: another year can be chosen by now, or a read from before the save under way.
+      loadKu31()
     } finally {
       setBusy(false)
     }
@@ -689,14 +708,16 @@ export function CapitalEvents() {
                   <td className={cn(TD_CLASS, 'text-right tabular-nums')}>{formatRowAmount(d.total_amount)}</td>
                   <td className={cn(TD_CLASS, 'date-figures')}>{formatDate(d.payment_date)}</td>
                   <td className={TD_CLASS}>
-                    {d.status === 'paid' || d.status === 'cancelled' ? (
+                    {d.unposted_step !== null ? (
+                      <Badge variant="outline">{t(`status_unposted_${d.unposted_step}`)}</Badge>
+                    ) : d.status === 'paid' || d.status === 'cancelled' ? (
                       <span className="text-xs text-muted-foreground">{statusLabel(d.status)}</span>
                     ) : (
                       <Badge variant="outline">{statusLabel(d.status)}</Badge>
                     )}
                   </td>
                   <td className={ROW_ACTIONS_TD}>
-                    {canWrite && d.status === 'decided' && (
+                    {canWrite && (d.status === 'decided' || d.unposted_step === 'decision') && (
                       <span className="flex justify-end">
                         {/* One recorded from the ledger and saved by half is booked already: it is cancelled and recorded again. */}
                         {d.origin === 'ledger' ? null : (
@@ -704,14 +725,15 @@ export function CapitalEvents() {
                             {t('book_action')}
                           </Button>
                         )}
-                        <Button variant="row" onClick={() => void cancelDividend(d.dividend_id)}>
+                        {/* One whose booking is unfinished may have been booked since the page was read: previewed like a booked one. */}
+                        <Button variant="row" onClick={() => void (d.status === 'decided' ? cancelDividend(d.dividend_id) : openCancel(d))}>
                           {t('cancel_action')}
                         </Button>
                       </span>
                     )}
-                    {canWrite && (d.status === 'booked' || d.status === 'paid') && (
+                    {canWrite && (d.status === 'booked' || d.status === 'paid') && d.unposted_step !== 'decision' && (
                       <span className="flex justify-end">
-                        {d.status === 'booked' && (
+                        {(d.status === 'booked' || d.unposted_step === 'payout') && (
                           <Button variant="row" onClick={() => void openPay(d)}>
                             {t('pay_action')}
                           </Button>
@@ -742,7 +764,7 @@ export function CapitalEvents() {
           />
         </div>
         {ku31Failed ? (
-          <LoadError onRetry={() => void loadKu31()} />
+          <LoadError onRetry={loadKu31} />
         ) : ku31 && (
           <div className="space-y-4">
             {/* Nothing to report and nothing filed to take back (the KU31_NO_RECIPIENTS rule): no deadline, gaps or file, one line.
@@ -823,7 +845,7 @@ export function CapitalEvents() {
               </table>
 </div>
             )}
-            <KuWithdrawals withdrawals={ku31.withdrawals ?? []} canAdmin={Boolean(data?.can_download_ku31)} onChanged={() => void loadKu31()} />
+            <KuWithdrawals withdrawals={ku31.withdrawals ?? []} canAdmin={Boolean(data?.can_download_ku31)} onChanged={loadKu31} />
             {(ku31.blockers.length > 0 || (ku31.warnings ?? []).length > 0) && !ku31NothingToFile(ku31) && (
               <AttnLine
                 action={
@@ -1099,7 +1121,7 @@ export function CapitalEvents() {
                 <div className="grid gap-4 sm:grid-cols-2">
                   {(action.payouts ?? []).length > 0 && (
                     <div className="space-y-1 sm:col-span-2">
-                      <p className="text-[13px] text-muted-foreground">{t('pay_existing')}</p>
+                      <p className="text-[13px] text-muted-foreground">{payExistingText(action.payouts ?? [], action.dividend.total_amount)}</p>
                       <Label htmlFor="cap-pay-payout">{t('field_payout_entry')}</Label>
                       <SettingsSelect
                         id="cap-pay-payout"
@@ -1153,7 +1175,7 @@ export function CapitalEvents() {
                   ))}
                 </ul>
               ) : (
-                <p>{t('cancel_ledger_record')}</p>
+                <p>{t(cancelling.dividend.origin === 'ledger' ? 'cancel_ledger_record' : 'cancel_nothing_booked')}</p>
               )}
               <p className="text-muted-foreground">{t('cancel_leaves_ku31')}</p>
             </div>

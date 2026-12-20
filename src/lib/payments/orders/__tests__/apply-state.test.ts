@@ -52,6 +52,18 @@ describe('applyProviderState', () => {
     expect(db.findCalls('payment_orders', 'update')[0]![0]).toMatchObject({ status: 'rejected', provider_error_code: 'PSU_RIGHTS_MISSING' })
   })
 
+  it('keeps the reason of a payment the bank refused in a signing and closed as cancelled, and clears the signing\'s from the others', async () => {
+    const db = createTableMockSupabase({ payment_orders: { data: [{ id: 'o1' }] }, payment_order_events: { data: null } })
+
+    await applyProviderState(db.supabase as never, order('o1', { status: 'submitted' }), { providerStatus: 'CANC', status: 'cancelled', messages: ['FORMAT_ERROR'], refusalCode: 'FORMAT_ERROR' }, null, log as never)
+    await applyProviderState(db.supabase as never, order('o2', { status: 'submitted' }), { providerStatus: 'CANC', status: 'cancelled', messages: [] }, null, log as never)
+
+    expect(db.findCalls('payment_orders', 'update').map(([p]) => p)).toEqual([
+      expect.objectContaining({ status: 'cancelled', provider_error_code: 'FORMAT_ERROR' }),
+      expect.objectContaining({ status: 'cancelled', provider_error_code: null }),
+    ])
+  })
+
   it('clears a held reason once the bank takes the payment', async () => {
     const db = createTableMockSupabase({ payment_orders: { data: [{ id: 'o1' }] }, payment_order_events: { data: null } })
 

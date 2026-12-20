@@ -30,6 +30,9 @@
  *     payment file has no line for it, so the run cannot be booked or paid:
  *     before this rule the booking failed on an unbalanced verifikat after
  *     the approval. Never overridable (negativeNetPayees).
+ *   - blocking: an avgift adjusted above 0 on a payslip calculated as
+ *     idrottsersättning. A recalculation keeps the adjustment, so one saved
+ *     before the employee was ticked would be booked and then stop the AGI.
  *   - bank details: an employee with a payout (effectiveNetPayout > 0) whose
  *     clearing and account number name no payable account. A zero payout
  *     (nollkörning, or a net fully used by a nettolöneavdrag) produces no
@@ -49,13 +52,14 @@ import { employeeBankDetailsRemark } from '@/lib/payments/bank-account'
 import { runCalculationState, type RunCalculationSource } from '@/lib/salary/calculation-state'
 import { refreshRunYtd } from '@/lib/salary/ytd'
 import { snapshotRunVacationBalances } from '@/lib/salary/payslips/vacation-balance-snapshot'
+import { SPORTS_COMPENSATION_AVGIFT_ERROR, SPORTS_COMPENSATION_CATEGORY } from '@/lib/salary/sports-compensation'
 import { roundOre } from '@/lib/money'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { formatAmount } from '@/lib/utils'
 
 /** The roster columns validateRunForApproval reads, and the id and updated_at the move holds to. */
 export const APPROVAL_ROSTER_SELECT =
-  'id, updated_at, employee_id, calculation_breakdown, net_salary, tax_withheld, tax_withheld_override, employee:employees(first_name, last_name, clearing_number, bank_account_number, email, f_skatt_status)'
+  'id, updated_at, employee_id, calculation_breakdown, net_salary, tax_withheld, tax_withheld_override, avgifter_category, avgifter_amount_override, employee:employees(first_name, last_name, clearing_number, bank_account_number, email, f_skatt_status)'
 
 export interface ApprovalEmployee {
   first_name: string
@@ -69,6 +73,8 @@ export interface ApprovalEmployee {
 export interface ApprovalRosterRow extends EffectiveNetInput {
   employee_id: string
   calculation_breakdown?: unknown
+  avgifter_category?: string | null
+  avgifter_amount_override?: number | null
   employee: ApprovalEmployee | null
 }
 
@@ -134,6 +140,17 @@ export function negativeNetSentence(payee: NegativeNetPayee): string {
 }
 
 /**
+ * One sentence per payslip calculated as idrottsersättning with an avgift
+ * adjusted above 0. Apart from the missing calculations, so the booking doors
+ * can say what it is instead of asking for a calculation that keeps it.
+ */
+export function sportsAvgiftSentences(roster: readonly ApprovalRosterRow[]): string[] {
+  return roster
+    .filter((row) => row.avgifter_category === SPORTS_COMPENSATION_CATEGORY && Number(row.avgifter_amount_override ?? 0) > 0)
+    .map((row) => `${employeeName(row)}: ${SPORTS_COMPENSATION_AVGIFT_ERROR}`)
+}
+
+/**
  * Every problem with approving this roster, collected across all employees
  * so the caller fixes them in one pass. `run`, when given and still a draft,
  * adds the review step's run-level rule: a run never calculated is refused
@@ -172,6 +189,7 @@ export function validateRunForApproval(
     }
   }
   for (const payee of negativeNetPayees(roster)) verdict.blocking.push(negativeNetSentence(payee))
+  verdict.blocking.push(...sportsAvgiftSentences(roster))
   return verdict
 }
 

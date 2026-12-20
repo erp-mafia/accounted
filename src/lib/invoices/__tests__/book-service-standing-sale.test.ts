@@ -44,6 +44,16 @@ describe('bookInvoice: a self-billed sale whose verifikat stands', () => {
     expect(await bookInvoice(ctx, 'inv-1', { dryRun: true })).toEqual({ ok: false, code: 'INVOICE_BOOK_ALREADY_BOOKED' })
   })
 
+  it('refuses a faktura whose sale a payment verifikat already books, and posts nothing', async () => {
+    db.setTable('invoices', [{ data: { ...row, status: 'sent', is_self_billed: false } }, { data: [] }])
+    db.setTable('journal_entries', [{ data: null }, { data: [{ id: 'je-cash', source_id: 'inv-1', voucher_series: 'A', voucher_number: 7 }] }])
+    db.setTable('invoice_payments', { data: [] })
+    const refusal = { ok: false, code: 'VOUCHER_POSTED_NOT_LINKED', details: { journal_entry_id: 'je-cash', voucher: 'A7', invoice_id: 'inv-1' } }
+    expect(await bookInvoice(ctx, 'inv-1')).toEqual(refusal)
+    expect(createEntry).not.toHaveBeenCalled()
+    expect(db.payloads('invoices', 'update')).toEqual([])
+  })
+
   it('is refused as before when none stands', async () => {
     db.setTable('journal_entries', { data: null })
     expect(await bookInvoice(ctx, 'inv-1')).toMatchObject({ ok: false, code: 'INVOICE_BOOK_INVALID_STATUS' })

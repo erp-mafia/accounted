@@ -5,7 +5,7 @@ import {
   maskPersonnummer,
   validatePersonnummer,
 } from '@/lib/salary/personnummer-format'
-import { deriveTaxColumn } from '@/lib/salary/tax-column'
+import { salaryTaxColumn, taxColumnAgeLimit } from '@/lib/salary/tax-column'
 import { stockholmYearMonth, todayIsoStockholm } from '@/lib/dates/iso'
 import { makeNotice, type ImportNotice } from '@/lib/import/notices'
 import { normalizeDate } from '../bank-file/date-utils'
@@ -147,6 +147,8 @@ export async function parseEmployeesFile(
   const warnings: string[] = []
   const notices: ImportNotice[] = []
   let kommunUnmapped = 0
+  let seniorColumns = 0
+  let unknownAgeColumns = 0
   let cutoverRows = 0
 
   for (let i = 0; i < dataRows.length; i++) {
@@ -258,7 +260,8 @@ export async function parseEmployeesFile(
     if (salary_type === 'hourly' && hourly !== null) stated.push('hourly_rate')
 
     // Tax: the table from the file, or from the kommun when the route has
-    // the map. The column from the file, else derived from age (1 under 66).
+    // the map. The column from the file, else the one for salary at the
+    // person's age: every row here is an employee with a monthly or hourly pay.
     const tableRaw = cell(columns.tax_table_col)
     const municipality = cell(columns.municipality_col) ?? undefined
     let tax_table_number: number | undefined
@@ -281,8 +284,16 @@ export async function parseEmployeesFile(
     }
     if (municipality) stated.push('tax_municipality')
     const columnRaw = cell(columns.tax_column_col)
-    let tax_column = (personnummer.length === 12 ? deriveTaxColumn(personnummer, year) : null) ?? 1
-    if (columnRaw) {
+    let tax_column = 1
+    if (!columnRaw) {
+      // A personnummer that could not be read has already given the row its error.
+      if (personnummer.length === 12) {
+        const derived = salaryTaxColumn(personnummer, year)
+        if (derived === null) unknownAgeColumns++
+        else tax_column = derived
+        if (derived === 3) seniorColumns++
+      }
+    } else {
       const column = parseDecimalInput(columnRaw)
       if (column === null) {
         errors.push(`Skattekolumn "${columnRaw}" i kolumnen "${header(columns.tax_column_col)}" är inte ett tal`)
@@ -452,6 +463,15 @@ export async function parseEmployeesFile(
   if (kommunUnmapped > 0) {
     warnings.push(`${kommunUnmapped} rader har en kommun som inte kunde matchas mot en skattetabell.`)
     notices.push(makeNotice('employees_kommun_unmapped', 'notice', { count: kommunUnmapped }))
+  }
+  if (seniorColumns > 0) {
+    const age = taxColumnAgeLimit(year)
+    warnings.push(`${seniorColumns} rader saknar skattekolumn för en person som hade fyllt ${age} år vid årets ingång och får kolumn 3 (lön). Gäller det pension är det kolumn 2.`)
+    notices.push(makeNotice('employees_tax_column_senior', 'action', { count: seniorColumns, age }))
+  }
+  if (unknownAgeColumns > 0) {
+    warnings.push(`${unknownAgeColumns} rader saknar skattekolumn och har ett personnummer utan möjligt födelseår. De får kolumn 1.`)
+    notices.push(makeNotice('employees_tax_column_unknown_age', 'action', { count: unknownAgeColumns }))
   }
   if (paxml && paxml.ended > 0) {
     warnings.push(`${paxml.ended} anställda i filen har slutat och importeras inte.`)

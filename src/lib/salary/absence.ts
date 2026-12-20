@@ -32,7 +32,8 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { applyListPage } from '@/lib/api/v1/pagination'
-import { invalidateRunCalculation, invalidateRunCalculationAgain } from './invalidate-calculation'
+import { invalidateRegisterReaders, invalidateRunCalculationAgain } from './invalidate-calculation'
+import { clearsOpenRuns, runNoLongerOpen } from './open-run'
 import { checkRegisterRangeDelete, planRegisterUpsert } from './register-locks'
 import { namingReportClaim, type ReportClaim } from './report-claim'
 import { defaultDayHours } from './work-schedule'
@@ -248,6 +249,8 @@ export async function upsertAbsenceDay(
     }
     /** The later run (a draft) that takes the day if a paid or declared run already read its date. */
     carriedToRunId?: string | null
+    /** Set by the function itself (open-run.ts runNoLongerOpen): a draft that reads the days moved on, and the lock is asked once more. */
+    askedAgain?: boolean
   },
 ): Promise<AbsenceResult<AbsenceDayRow>> {
   const emp = await assertEmployee(supabase, args.companyId, args.employeeId)
@@ -265,38 +268,38 @@ export async function upsertAbsenceDay(
   if (!planned.ok) return planned
   const { plan } = planned
 
-  const invalidated =
-    (await invalidateRunCalculation(supabase, args.companyId, {
-      employeeId: args.employeeId,
-      absenceDays: { from: args.day.absence_date, to: args.day.absence_date },
-    })) ??
-    (await invalidateRunCalculation(supabase, args.companyId, {
-      employeeId: args.employeeId,
-      salaryRunIds: plan.carriedReaderRunIds,
-    }))
-  if (invalidated) return invalidated
+  const cleared = await invalidateRegisterReaders(supabase, args.companyId, {
+    employeeId: args.employeeId,
+    absenceDays: { from: args.day.absence_date, to: args.day.absence_date },
+    salaryRunIds: plan.carriedReaderRunIds,
+  })
+  if (!cleared.ok) return cleared
 
   // Atomic upsert on the natural-key unique index: a rejected write (24h
   // cap, constraint) leaves any existing row untouched.
-  const { data, error } = await supabase
-    .from('salary_absence_days')
-    .upsert(
-      {
-        company_id: args.companyId,
-        employee_id: args.employeeId,
-        absence_date: args.day.absence_date,
-        absence_type: args.day.absence_type,
-        hours: args.day.hours ?? defaultDayHours(emp.data.hours_per_week, emp.data.workdays_per_week),
-        notes: args.day.notes ?? null,
-        salary_run_employee_id: args.day.salary_run_employee_id ?? null,
-        carried_to_run_id: plan.carriedTo.get(args.day.absence_date) ?? null,
-      },
-      { onConflict: 'employee_id,absence_date,absence_type' },
-    )
-    .select('id, absence_date, absence_type, hours, notes, salary_run_employee_id, carried_to_run_id, created_at, updated_at')
-    .single()
+  const { data, error } = await clearsOpenRuns(
+    supabase
+      .from('salary_absence_days')
+      .upsert(
+        {
+          company_id: args.companyId,
+          employee_id: args.employeeId,
+          absence_date: args.day.absence_date,
+          absence_type: args.day.absence_type,
+          hours: args.day.hours ?? defaultDayHours(emp.data.hours_per_week, emp.data.workdays_per_week),
+          notes: args.day.notes ?? null,
+          salary_run_employee_id: args.day.salary_run_employee_id ?? null,
+          carried_to_run_id: plan.carriedTo.get(args.day.absence_date) ?? null,
+        },
+        { onConflict: 'employee_id,absence_date,absence_type' },
+      )
+      .select('id, absence_date, absence_type, hours, notes, salary_run_employee_id, carried_to_run_id, created_at, updated_at')
+      .single(),
+    { spared: cleared.spared, drafts: plan.draftReaderRunIds },
+  )
 
   if (error) {
+    if (runNoLongerOpen(error) && !args.askedAgain) return upsertAbsenceDay(supabase, { ...args, askedAgain: true })
     const mapped = mapInsertError(error)
     return { ok: false, ...mapped }
   }
@@ -340,6 +343,8 @@ export async function upsertAbsenceRange(
      * is no longer the report's, however late the write arrives.
      */
     reportClaim?: ReportClaim
+    /** Set by the function itself (open-run.ts runNoLongerOpen): a draft that reads the days moved on, and the lock is asked once more. */
+    askedAgain?: boolean
   },
 ): Promise<
   AbsenceResult<{
@@ -411,29 +416,29 @@ export async function upsertAbsenceRange(
   const tooLate = { ok: false as const, code: 'ABSENCE_WRITE_TOO_LATE' }
   if (args.stillOnTime && !args.stillOnTime()) return tooLate
 
-  const invalidated =
-    (await invalidateRunCalculation(supabase, args.companyId, {
-      employeeId: args.employeeId,
-      absenceDays: { from: args.from, to: args.to },
-    })) ??
-    (await invalidateRunCalculation(supabase, args.companyId, {
-      employeeId: args.employeeId,
-      salaryRunIds: plan.carriedReaderRunIds,
-    }))
-  if (invalidated) return invalidated
+  const cleared = await invalidateRegisterReaders(supabase, args.companyId, {
+    employeeId: args.employeeId,
+    absenceDays: { from: args.from, to: args.to },
+    salaryRunIds: plan.carriedReaderRunIds,
+  })
+  if (!cleared.ok) return cleared
 
   if (args.stillOnTime && !args.stillOnTime()) return tooLate
   // Bulk atomic upsert on the natural-key unique index (employee, date,
   // type). One statement: a retry converges on the same end state, and a
   // rejected write (e.g. the 24h cap on one day) rolls back the whole range
   // without dropping the previously stored rows.
-  const write = supabase
-    .from('salary_absence_days')
-    .upsert(rows, { onConflict: 'employee_id,absence_date,absence_type' })
-    .select('id, absence_date, absence_type, hours, notes, salary_run_employee_id, carried_to_run_id, created_at, updated_at')
+  const write = clearsOpenRuns(
+    supabase
+      .from('salary_absence_days')
+      .upsert(rows, { onConflict: 'employee_id,absence_date,absence_type' })
+      .select('id, absence_date, absence_type, hours, notes, salary_run_employee_id, carried_to_run_id, created_at, updated_at'),
+    { spared: cleared.spared, drafts: plan.draftReaderRunIds },
+  )
   const { data, error } = await namingReportClaim(write, ABSENCE_CLAIM_HEADER, args.reportClaim)
 
   if (error) {
+    if (runNoLongerOpen(error) && !args.askedAgain) return upsertAbsenceRange(supabase, { ...args, askedAgain: true })
     const mapped = mapInsertError(error)
     return { ok: false, ...mapped }
   }
@@ -458,6 +463,8 @@ export async function deleteAbsenceRange(
     absenceType?: string
     /** Validate only; do not delete. */
     dryRun?: boolean
+    /** Set by the function itself (open-run.ts runNoLongerOpen): a draft that reads the days moved on, and the lock is asked once more. */
+    askedAgain?: boolean
   },
 ): Promise<AbsenceResult<{ deleted_count: number }>> {
   const emp = await assertEmployee(supabase, args.companyId, args.employeeId)
@@ -492,16 +499,12 @@ export async function deleteAbsenceRange(
     return { ok: true, data: { deleted_count: count ?? 0 } }
   }
 
-  const invalidated =
-    (await invalidateRunCalculation(supabase, args.companyId, {
-      employeeId: args.employeeId,
-      absenceDays: { from: args.from, to: args.to },
-    })) ??
-    (await invalidateRunCalculation(supabase, args.companyId, {
-      employeeId: args.employeeId,
-      salaryRunIds: checked.carriedReaderRunIds,
-    }))
-  if (invalidated) return invalidated
+  const cleared = await invalidateRegisterReaders(supabase, args.companyId, {
+    employeeId: args.employeeId,
+    absenceDays: { from: args.from, to: args.to },
+    salaryRunIds: checked.carriedReaderRunIds,
+  })
+  if (!cleared.ok) return cleared
 
   let query = supabase
     .from('salary_absence_days')
@@ -515,8 +518,9 @@ export async function deleteAbsenceRange(
     query = query.eq('absence_type', args.absenceType)
   }
 
-  const { count, error } = await query
+  const { count, error } = await clearsOpenRuns(query, { spared: cleared.spared, drafts: checked.draftReaderRunIds })
   if (error) {
+    if (runNoLongerOpen(error) && !args.askedAgain) return deleteAbsenceRange(supabase, { ...args, askedAgain: true })
     return { ok: false, code: 'INTERNAL_ERROR', details: { message: error.message } }
   }
   await invalidateRunCalculationAgain(

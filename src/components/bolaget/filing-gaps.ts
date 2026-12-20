@@ -11,12 +11,15 @@ export interface FilingIssue {
   code: string
   message_sv: string
   party_id?: string
+  /** The verifikat it is about and their amount, when the item names them. */
+  vouchers?: string
+  amount?: number
 }
 
 export interface FilingGap {
   /** The message key in the page's namespace; null for a code without one. */
   key: string | null
-  values: { year: number; count: number }
+  values: { year: number; count: number; vouchers?: string; amount?: number }
   /** The server's sentence without its full stop, for a code without a key. */
   text: string
 }
@@ -33,6 +36,7 @@ export const KU31_GAP_KEYS: Readonly<Record<string, string>> = {
   KU31_PAYER_ORG_NUMBER: 'blocker_payer_org_number',
   KU31_REPAYMENT_NOT_INCLUDED: 'warning_repayment_not_included',
   KU31_EQUITY_PAYOUT: 'warning_equity_payout',
+  KU31_UNPAID_DIVIDEND: 'warning_unpaid_dividend',
 }
 
 /** KU20 blocker and warning codes (lib/bolaget/owner-tax/ku20.ts) and their list items in bolaget_owner_tax. */
@@ -91,7 +95,7 @@ export function filingGaps(
       seen.values.count += 1
       continue
     }
-    const gap: FilingGap = { key, values: { year, count: counts[issue.code] && counts[issue.code] > 0 ? counts[issue.code] : 1 }, text }
+    const gap: FilingGap = { key, values: { year, count: counts[issue.code] && counts[issue.code] > 0 ? counts[issue.code] : 1, ...(issue.vouchers ? { vouchers: issue.vouchers, amount: issue.amount } : {}) }, text }
     byCode.set(issue.code, gap)
     gaps.push(gap)
   }

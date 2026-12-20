@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { ofLiveCompanies } from '@/lib/company/live-company'
 import { enqueueDocumentJob } from '@/lib/documents/jobs/queue'
 import { createLogger } from '@/lib/logger'
 import { NO_PAGES_RESULT } from './classify'
@@ -29,7 +30,8 @@ export interface StaleRequeueSummary {
  * queued every run. The job runs no earlier than its run_after, and a read
  * stores its pages before it stamps pages_read_at, so a read stamped before
  * run_after had stored all it found when the job looked; one stamped later
- * may have stored pages after it looked, and is queued again.
+ * may have stored pages after it looked, and is queued again. An archived
+ * company's verdicts stay as they are (lib/company/live-company.ts).
  */
 export async function requeueStaleVerdicts(supabase: SupabaseClient, limit: number): Promise<StaleRequeueSummary> {
   const summary: StaleRequeueSummary = { candidates: 0, queued: 0, skipped: 0 }
@@ -39,9 +41,11 @@ export async function requeueStaleVerdicts(supabase: SupabaseClient, limit: numb
   type Verdict = { document_id: string; company_id: string; doc_type: string; rules_version: string | null; created_at: string }
   const rows: Verdict[] = []
   for (const change of CLASSIFY_RULES.changed) {
-    const { data, error } = await supabase
-      .from('document_classifications')
-      .select('document_id, company_id, doc_type, rules_version, created_at')
+    const { data, error } = await ofLiveCompanies(
+      supabase
+        .from('document_classifications')
+        .select('document_id, company_id, doc_type, rules_version, created_at, companies!inner(archived_at)'),
+    )
       .eq('is_current', true)
       .eq('decided_by', 'model')
       .in('doc_type', [...change.types])

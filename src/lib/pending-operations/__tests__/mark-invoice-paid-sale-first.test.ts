@@ -131,6 +131,24 @@ describe('commitPendingOperation: mark_invoice_paid with the sale booked first',
     expect(result).toMatchObject({ status: 'rejected', auto_rejected: true, code: 'INVOICE_BOOK_CONFLICT', http_status: 409 })
   })
 
+  it('lands in failed_partial with the verifikat that is posted for the invoice and not linked', async () => {
+    vi.mocked(settleInvoicePayment).mockResolvedValue({
+      ok: false,
+      code: 'VOUCHER_POSTED_NOT_LINKED',
+      details: { journal_entry_id: 'je-standing', voucher: 'A7', invoice_id: 'inv-1' },
+    })
+    const { supabase, enqueue } = queueUpToSettle()
+    enqueue({ data: null, error: null }) // dispatcher pending_operations update
+
+    const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', makePendingOp({}))
+
+    expect(result).toMatchObject({
+      operation_status: 'failed_partial',
+      http_status: 409,
+      data: { posted_ids: { journal_entry_id: 'je-standing' } },
+    })
+  })
+
   it('throws a typed bookkeeping error from the sale to the dispatcher', async () => {
     const typed = new FiscalPeriodNotFoundError()
     vi.mocked(settleInvoicePayment).mockResolvedValue({

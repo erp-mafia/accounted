@@ -42,6 +42,15 @@ describe('proposeDraftSendLines', () => {
     ])
   })
 
+  it('books goods sold abroad on the goods accounts, as the send does', () => {
+    const abroad = { items: [{ line_type: 'product' as const, quantity: 2, unit_price: 5000, vat_rate: 0 }] }
+    const revenue = (overrides: Partial<DraftVoucherInput>) =>
+      amounts(proposeDraftSendLines(input({ ...abroad, ...overrides })))[1]
+    expect(revenue({ vatTreatment: 'export', deliveryCountry: 'NO' })).toEqual(['3105', '', '10000'])
+    expect(revenue({ vatTreatment: 'reverse_charge', deliveryCountry: 'DE' })).toEqual(['3108', '', '10000'])
+    expect(revenue({ vatTreatment: 'export' })).toEqual(['3305', '', '10000'])
+  })
+
   it('splits revenue and VAT per rate', () => {
     const lines = proposeDraftSendLines(
       input({

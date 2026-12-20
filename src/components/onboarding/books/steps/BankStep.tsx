@@ -9,6 +9,8 @@ import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { useAccounts, useCashAccounts, useFiscalPeriods } from '@/lib/reference-data/hooks'
 import { invalidateReferenceData } from '@/lib/reference-data/invalidate'
 import { notifyBankSyncUpdated } from '@/lib/transactions/bank-sync-signal'
+import { unfinishedBank } from '@/lib/bank-sync/company-bank-state'
+import { isOpenPaymentsRow } from '@/lib/bank-feed/connection-links'
 import { classifyInitialSyncError } from '@/lib/bank-sync/initial-sync-error'
 import { bankMatchesQuery, searchAliasHint } from '@/lib/bank-sync/bank-search'
 import type { CashAccount } from '@/types'
@@ -25,6 +27,7 @@ import { VerdictList, Wait, type Verdict } from '../ui/Verdicts'
 import type { BooksCtx } from '../context'
 import { Button } from '@/components/ui/button'
 import { BankConnectDialog } from '@/components/bank-feed/BankConnectDialog'
+import { BankStateLine } from '@/components/bank-feed/BankStateLine'
 import { useBankConnectFlow } from '@/components/bank-feed/use-bank-connect-flow'
 import { useBankConnectResume } from '@/components/bank-feed/use-bank-connect-resume'
 import { useOpenPaymentsAvailability } from '@/components/bank-feed/use-open-payments-availability'
@@ -62,8 +65,9 @@ interface SyncSummary {
 export function BankStep({ ctx }: { ctx: BooksCtx }) {
   const t = useTranslations('books')
   const tBank = useTranslations('bank_connect')
+  const tBankState = useTranslations('bank_state')
   const { locale, formatDateLong } = useFormat()
-  const { state, dispatch, flags, findings, loadingFindings, loadFindings, landedError } = ctx
+  const { state, dispatch, flags, findings, loadingFindings, loadFindings, landedError, leaveTo } = ctx
   const phase = state.bankPhase
   const isMig = state.path === 'migration' || (findings?.books.entries ?? 0) > 0
   const { cashAccounts, refresh: refreshCashAccounts } = useCashAccounts()
@@ -414,6 +418,18 @@ export function BankStep({ ctx }: { ctx: BooksCtx }) {
     return out
   }, [findings, t])
 
+  /* ── a connection that stopped part way ──────────────────────────── */
+  const unfinished = phase === 'pick' ? unfinishedBank(findings?.bank.state) : null
+  // One that waits for its accounts or its signature goes on where it is.
+  const waiting = unfinished?.kind === 'choose_accounts' || unfinished?.kind === 'signing' ? unfinished : null
+  const goOn = !waiting
+    ? null
+    : !isOpenPaymentsRow(waiting.connection)
+      ? () => dispatch({ type: 'BANK_AUTHED', name: waiting.bankName ?? '', connectionId: waiting.connection.id })
+      : openPayments.status === 'available'
+        ? () => bankFlow.open('resume', { connectionId: waiting.connection.id })
+        : null
+
   /* ── render ──────────────────────────────────────────────────────── */
   const title = phase === 'connected' || alreadyConnected
     ? t('bank_title_done')
@@ -442,11 +458,21 @@ export function BankStep({ ctx }: { ctx: BooksCtx }) {
         <h1 className="jny-qtitle"><InkText text={title} /></h1>
         {phase === 'authed' ? <p className="jny-qsub">{t('bank_sub_authed')}</p> : null}
         {/* What connecting gives, before the choice: the way out below says what it costs. */}
-        {phase === 'pick' && !alreadyConnected && (flags.hasBanking || openPayments.status === 'available') ? <p className="jny-qsub">{t('bank_sub')}</p> : null}
+        {unfinished ? (
+          <p className="jny-qsub"><BankStateLine state={unfinished} onImportFile={() => leaveTo('/import?mode=bank')} /></p>
+        ) : phase === 'pick' && !alreadyConnected && (flags.hasBanking || openPayments.status === 'available') ? (
+          <p className="jny-qsub">{t('bank_sub')}</p>
+        ) : null}
         {attn ? <p className="jny-attn" style={{ margin: '0 0 16px' }}>{attn}</p> : null}
       </div>
 
-      {alreadyConnected ? <VerdictList verdicts={bankVerdicts} /> : null}
+      {alreadyConnected ? <VerdictList verdicts={bankVerdicts} onOpen={leaveTo} /> : null}
+
+      {waiting && goOn ? (
+        <div className="jny-qactions is-stack">
+          <Button size="lg" onClick={goOn}>{tBankState(`action_${waiting.kind}`)}</Button>
+        </div>
+      ) : null}
 
       {phase === 'pick' && !alreadyConnected ? (
         !findings ? (
@@ -476,7 +502,7 @@ export function BankStep({ ctx }: { ctx: BooksCtx }) {
           </div>
         ) : openPayments.status === 'available' ? (
           <div className="jny-qactions is-stack">
-            <Button size="lg" onClick={() => bankFlow.open('new')}>
+            <Button size="lg" variant={goOn ? 'outline' : 'default'} onClick={() => bankFlow.open('new')}>
               {t('bank_open_flow')}
             </Button>
             <p className="jny-qsub" style={{ textAlign: 'center' }}>{t('bank_open_flow_hint')}</p>
@@ -671,7 +697,13 @@ export function BankStep({ ctx }: { ctx: BooksCtx }) {
       </div>
       ) : null}
 
-      <BankConnectDialog flow={bankFlow} onConnected={() => void loadFindings()} />
+      {/* Read again however it closes: connected, or stopped part way, which the step then says. */}
+      <BankConnectDialog
+        flow={bankFlow}
+        onConnected={() => void loadFindings()}
+        onClosed={() => void loadFindings()}
+        onImportFile={() => leaveTo('/import?mode=bank')}
+      />
 
       {/* One column: the primary alone, Hoppa över quietly under it. Tillbaka lives at the top of the act. */}
       <div className="jny-qactions is-stack">

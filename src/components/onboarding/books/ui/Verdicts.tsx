@@ -11,7 +11,14 @@ export interface Verdict {
 }
 
 /** The verdict lines: each draws its check (or dot) 260 ms after the previous. */
-export function VerdictList({ verdicts, loading, base = 200, narrow }: { verdicts: Verdict[]; loading?: boolean; base?: number; narrow?: boolean }) {
+export function VerdictList({ verdicts, loading, base = 200, narrow, onOpen }: {
+  verdicts: Verdict[]
+  loading?: boolean
+  base?: number
+  narrow?: boolean
+  /** Follows a verdict's link out of the act: its gate sends a plain link back (lib/onboarding/books-gate.ts). */
+  onOpen: (href: string) => void
+}) {
   const cls = `bks-verdicts${narrow ? ' is-narrow' : ''}`
   if (loading) {
     return (
@@ -25,20 +32,30 @@ export function VerdictList({ verdicts, loading, base = 200, narrow }: { verdict
   return (
     <ul className={cls}>
       {verdicts.map((v, i) => (
-        <VerdictLine key={v.text} verdict={v} delay={base + i * 260} />
+        <VerdictLine key={v.text} verdict={v} delay={base + i * 260} onOpen={onOpen} />
       ))}
     </ul>
   )
 }
 
-export function VerdictLine({ verdict, delay }: { verdict: Verdict; delay: number }) {
+export function VerdictLine({ verdict, delay, onOpen }: { verdict: Verdict; delay: number; onOpen: (href: string) => void }) {
   const [on, setOn] = useState(false)
   useEffect(() => {
     const id = window.setTimeout(() => setOn(true), delay)
     return () => window.clearTimeout(id)
   }, [delay])
-  const body = verdict.href ? (
-    <a href={verdict.href} className="bks-vlink">{verdict.text}</a>
+  const href = verdict.href
+  const body = href ? (
+    <a
+      href={href}
+      className="bks-vlink"
+      onClick={(event) => {
+        event.preventDefault()
+        onOpen(href)
+      }}
+    >
+      {verdict.text}
+    </a>
   ) : (
     <span>{verdict.text}</span>
   )

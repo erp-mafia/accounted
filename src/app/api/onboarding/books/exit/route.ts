@@ -53,7 +53,10 @@ export const POST = withRouteContext(
       }
       if (!existing) return errorResponseFromCode('NOT_FOUND', log, { requestId })
       const patch: Partial<CompanySettings> = {}
-      if (body.path && !existing.initial_setup_path) patch.initial_setup_path = body.path
+      // The act's last answer wins while the setup is open: one given earlier in the act is already stored.
+      if (body.path && body.path !== existing.initial_setup_path && (!existing.initial_setup_path || !existing.initial_setup_completed_at)) {
+        patch.initial_setup_path = body.path
+      }
       if (body.outcome === 'done' && !existing.initial_setup_completed_at) {
         patch.initial_setup_completed_at = new Date().toISOString()
       }

@@ -2,6 +2,7 @@ import { after } from 'next/server'
 import { cache, type ReactNode } from 'react'
 import Link from 'next/link'
 import { getTranslations } from 'next-intl/server'
+import { companyBankState, type BankStateRow, type CompanyBankState } from '@/lib/bank-sync/company-bank-state'
 import { hasOwnEntry } from '@/lib/bookkeeping/own-entries'
 import { filterOpenDeadlines } from '@/lib/deadlines/open'
 import { formatDate } from '@/lib/utils'
@@ -12,7 +13,7 @@ import {
   countCompletedSieImports,
   countInboxItems,
   countTransactions,
-  readActiveBankConnections,
+  readBankConnections,
   readHemAiConnection,
   readHemFirstTaskClient,
   readSkatteverketConnected,
@@ -44,13 +45,10 @@ import {
 } from '@/lib/worklist'
 import { listResumeItems } from '@/lib/worklist/resume'
 import { listMissingUnderlagSample } from '@/lib/worklist/missing-underlag'
-import { countPreparedBankRows, readAgentPreparation } from '@/lib/worklist/agent-preparation'
-import { DECISION_INBOX_PATH, DECISION_INBOX_PLACE_PARAM } from '@/lib/worklist/decision-inbox-address'
+import { countPreparedBankRows } from '@/lib/worklist/agent-preparation'
+import { readNextStepFacts as readSharedNextStepFacts } from '@/lib/worklist/next-step-facts'
 import { isBookingScreenEnabled } from '@/lib/env/booking-screen-switch'
-import { isDecisionInboxEnabled } from '@/lib/env/att-gora-list-switch'
 import { isHemNextStepEnabled } from '@/lib/env/hem-next-step-switch'
-import { loadAiClientsBoundTo } from '@/lib/onboarding/ai-clients.server'
-import { pickConnectedAiClient } from '@/lib/onboarding/ai-clients'
 import { listOpenSuggestions } from '@/lib/suggestions/list'
 import { countOpenQuestions } from '@/lib/questions/app-answer'
 import { loadGrantReview } from '@/lib/grants/review'
@@ -84,6 +82,17 @@ type BankConnectionRow = {
   consent_expires: string | null
   bank_name: string
   last_sie_sweep: unknown
+}
+
+/**
+ * The company's bank from Hem's one read of its connections: the active ones,
+ * and how far the rest have come. A failed read is no state (null): the
+ * sections then say what they say without one.
+ */
+function bankOf(read: { data: unknown; error: unknown }, now: Date): { active: BankConnectionRow[]; state: CompanyBankState | null } {
+  if (read.error) return { active: [], state: null }
+  const rows = (read.data ?? []) as (BankStateRow & BankConnectionRow)[]
+  return { active: rows.filter((row) => row.status === 'active'), state: companyBankState(rows, now.getTime()) }
 }
 
 type SieSweepSummaryLite = {
@@ -184,7 +193,7 @@ export async function HemChecklistSection({
     { count: customerCount },
     { count: invoiceCount },
     { count: transactionCount },
-    { data: bankConnections },
+    bankConnectionsRes,
     { count: sieImportCount },
     { count: skatteverketTokenCount },
     { count: inboxItemCount },
@@ -201,7 +210,7 @@ export async function HemChecklistSection({
     supabase.from('customers').select('*', { count: 'exact', head: true }).eq('company_id', companyId),
     supabase.from('invoices').select('*', { count: 'exact', head: true }).eq('company_id', companyId),
     countTransactions(companyId),
-    readActiveBankConnections(companyId),
+    readBankConnections(companyId),
     countCompletedSieImports(companyId),
     // Skatteverket connections are per (user, company): filtering on user_id
     // alone made a connection on ANY of the user's companies hide the connect
@@ -265,7 +274,7 @@ export async function HemChecklistSection({
     readHemAiConnection(userId),
   ])
 
-  const connections = (bankConnections ?? []) as BankConnectionRow[]
+  const { active: connections, state: bankState } = bankOf(bankConnectionsRes, now)
   const onboardingProgress: OnboardingProgress = {
     hasCustomers: (customerCount || 0) > 0,
     hasInvoices: (invoiceCount || 0) > 0,
@@ -297,6 +306,7 @@ export async function HemChecklistSection({
       initialState={initialSetup}
       hasBookkeepingImported={onboardingProgress.hasSIEImport}
       hasBankConnected={onboardingProgress.hasBankConnected}
+      bankState={bankState}
       hasSkatteverketConnected={onboardingProgress.hasSkatteverketConnected}
       skvOmbudEnabled={skvOmbudEnabled}
       skvOmbudWaiting={skvOmbudAppointment.state === 'waiting'}
@@ -323,24 +333,10 @@ export async function HemChecklistSection({
   )
 }
 
-/**
- * What Hem's next step is picked from, where it is switched on
- * (lib/env/hem-next-step-switch.ts); nothing is read for any other company.
- * Only a client whose connection starts in this company is named: the run's
- * prompt names none (lib/onboarding/ai-clients.ts aiClientsBoundTo).
- */
+/** What Hem's next step is picked from (lib/worklist/next-step-facts.ts), read as the Inkorg reads it. */
 async function readNextStepFacts(companyId: string, userId: string, now: Date): Promise<HemNextStepFacts | null> {
-  if (!isHemNextStepEnabled(companyId)) return null
   const { supabase } = await getDashboardAuthContext()
-  const [clients, preparation, { data: preferences }] = await Promise.all([
-    loadAiClientsBoundTo(createServiceClient(), userId, companyId),
-    readAgentPreparation(supabase, companyId, now),
-    supabase.from('user_preferences').select('ui_state').eq('user_id', userId).maybeSingle(),
-  ])
-  const weeklyAnsweredAt = (preferences?.ui_state as UserUiState | null | undefined)?.weekly_run_answered?.[companyId] ?? null
-  // Where the decision inbox is the company's one inbox, proposals are approved in its Godkänn group.
-  const approveHref = isDecisionInboxEnabled(companyId) ? `${DECISION_INBOX_PATH}?${DECISION_INBOX_PLACE_PARAM}=godkann` : '/pending'
-  return { client: pickConnectedAiClient(clients), preparation, approveHref, weeklyAnsweredAt, now: now.toISOString() }
+  return readSharedNextStepFacts(supabase, companyId, userId, now)
 }
 
 export async function HemPanesSection({
@@ -475,7 +471,7 @@ export async function HemPanesSection({
       grantReviewPromise,
       // In-progress work for the Fortsätt pane: pure draft-state derivation.
       listResumeItems(supabase, companyId, now),
-      supabase.from('bank_connections').select('id, status, consent_expires, bank_name, last_sie_sweep').eq('company_id', companyId).eq('status', 'active'),
+      readBankConnections(companyId),
       // A verifikat booked here distinguishes "not got going" from "all
       // caught up" in the Att göra empty state, read only while the setup
       // checklist is open.
@@ -511,10 +507,10 @@ export async function HemPanesSection({
         : 0,
     ])
 
-  const bankConnections = bankConnectionsRes.data
+  const { active: bankConnections, state: bankState } = bankOf(bankConnectionsRes, now)
   // Same degrade-on-error rule as emptyLedger: a failed fetch must NOT tell a
   // connected company that no bank is connected, so errors read as connected.
-  const hasActiveBankConnection = !!bankConnectionsRes.error || (bankConnections ?? []).length > 0
+  const hasActiveBankConnection = !!bankConnectionsRes.error || bankConnections.length > 0
 
   // "Empty ledger" (nothing booked here) only matters while the setup
   // checklist is still open; once it is completed or dismissed noBankFeed
@@ -547,10 +543,7 @@ export async function HemPanesSection({
   // Same day-math as the bank_connection_expiring notice predicate
   // (lib/notices/categories.ts): the Bevaka row and the notice can never
   // disagree on the threshold.
-  const expiringBankConnections = expiringBankConnectionsFrom(
-    (bankConnections ?? []) as BankConnectionRow[],
-    now,
-  )
+  const expiringBankConnections = expiringBankConnectionsFrom(bankConnections, now)
 
   // The Skatteverket chip only shows for a company that is not connected, and
   // says "väntar på Skatteverket" while the register has not listed its grant.
@@ -629,6 +622,7 @@ export async function HemPanesSection({
       emptyLedger={emptyLedger}
       noBankFeed={noBankFeed}
       hasActiveBankConnection={hasActiveBankConnection}
+      bankState={bankState}
       hasSkatteverketConnection={hasSkatteverketConnected}
       skvOmbudEnabled={skvOmbudEnabled}
       skvOmbudWaiting={skvOmbudWaiting}

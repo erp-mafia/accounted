@@ -105,6 +105,8 @@ import { describeLateDates, isHandDeductionLine, lateDayReaderRunIds, lateDaysSu
 import type { MoneyLineItemType } from './account-mapping'
 import { RECURRING_TEXT_SORT_ORDER, isTextRow } from './text-rows'
 import { computePremiumLines, premiumPayBasis } from './shift-premium-engine'
+import { getCompanyEntityType } from '@/lib/company/context'
+import { paysSportsCompensation } from '@/lib/company/entity-type'
 import { multiplyOre, roundOre } from '@/lib/money'
 import { isMissingColumnError } from '@/lib/pending-operations/agent-reason'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
@@ -115,6 +117,15 @@ import { heldToSave, heldToSaveOf, onlyOpenRuns, saveTakenOver } from './open-ru
 import { isBaseSalaryDisplayLine, payslipLineFlags, pricedPayType, pricedRateAndDegree, type PayslipLineFlags } from './line-item-roles'
 import { loadCompanyPayTypes, pricePayInput, type PayInputPayType } from './pay-inputs'
 import { computePriorYtd, loadOpeningBalances } from './ytd'
+import { needsTaxTable } from './tax-table-rule'
+import {
+  SPORTS_COMPENSATION_CATEGORY,
+  SPORTS_COMPENSATION_CORRECT_EARLIER,
+  SPORTS_COMPENSATION_FORM_ERROR,
+  reachesSportsCompensationLimit,
+  sportsCompensationLimit,
+} from './sports-compensation'
+import { sportsCompensationYearPay, type SportsCompensationYear } from './sports-compensation-year'
 import { dailyDivisor, degreeAdjustedMonthlySalary, scheduledHoursPerDay } from './work-schedule'
 import { paidDaysPerDayOff, roundPaidDays } from './vacation-net-days'
 import { resolveVacationPayRate } from './vacation-pay-rate'
@@ -181,6 +192,13 @@ const CALENDAR_VACATION_HINT_EN =
 
 /** Roster row updates in flight at once (step 9e). */
 const ROSTER_WRITE_CONCURRENCY = 10
+
+/** What the run being corrected says about idrottsersättning, per payslip. */
+interface CorrectedSportsRow {
+  employee_id: string
+  avgifter_category: string | null
+  avgifter_basis_override: number | null
+}
 
 /** The input rows the loop reads, carrying employee_id so one read serves the roster. */
 interface WorkedDayRow {
@@ -420,7 +438,7 @@ export async function runSalaryCalculation(
   //     refuses the run rather than silently calculating on defaults.
   const { data: companySettings, error: settingsError } = await supabase
     .from('company_settings')
-    .select('salary_net_rounding, salary_calculation_policy, salary_vacation_year_basis, salary_regional_support, salary_vacation_liability_method')
+    .select('entity_type, salary_net_rounding, salary_calculation_policy, salary_vacation_year_basis, salary_regional_support, salary_vacation_liability_method')
     .eq('company_id', companyId)
     .maybeSingle()
   if (settingsError) {
@@ -486,11 +504,12 @@ export async function runSalaryCalculation(
   const supportSnapshot = regionalSupportSnapshot(regionalSupport, supportAreaEmployeeIds)
   // A correction answers with today's ticks for the month it corrects.
   let supportChangedSinceCorrected: string[] = []
+  const correctedSports = new Map<string, { wasSports: boolean; hadAvgifter: boolean }>()
   const correctedRunId = (run as { corrects_run_id?: string | null }).corrects_run_id
   if (correctedRunId) {
     const { data: corrected, error: correctedError } = await supabase
       .from('salary_runs')
-      .select('calculation_params, rows:salary_run_employees(employee_id)')
+      .select('calculation_params, rows:salary_run_employees(employee_id, avgifter_category, avgifter_basis_override)')
       .eq('id', correctedRunId)
       .eq('company_id', companyId)
       .maybeSingle()
@@ -500,6 +519,11 @@ export async function runSalaryCalculation(
       supportChangedSinceCorrected = runEmployees
         .filter((sre) => sre.employee && changed.has(sre.employee_id as string))
         .map((sre) => `${sre.employee.first_name} ${sre.employee.last_name}`)
+      const rows = (corrected as { rows?: CorrectedSportsRow[] | null }).rows ?? []
+      for (const row of rows) {
+        const wasSports = row.avgifter_category === SPORTS_COMPENSATION_CATEGORY
+        correctedSports.set(row.employee_id, { wasSports, hadAvgifter: !wasSports && row.avgifter_basis_override !== 0 })
+      }
     }
   }
 
@@ -507,6 +531,11 @@ export async function runSalaryCalculation(
   //    engine needs. We accumulate ALL errors so the caller sees a complete
   //    list rather than fixing one and discovering the next on the retry.
   const validationErrors: string[] = []
+  // The tick outlives a change of the company's legal form: checked here too,
+  // not only when it is saved (employee-commands.ts).
+  const companyPaysSports = paysSportsCompensation(
+    companySettings?.entity_type ?? (await getCompanyEntityType(supabase, companyId)),
+  )
   for (const sre of runEmployees) {
     const emp = sre.employee
     if (!emp) continue
@@ -524,7 +553,10 @@ export async function runSalaryCalculation(
     if (emp.salary_type === 'hourly' && !payLinesAsGiven && (!emp.hourly_rate || emp.hourly_rate <= 0)) {
       validationErrors.push(`${name}: Timlön saknas eller är 0`)
     }
-    if (emp.f_skatt_status === 'a_skatt' && !emp.is_sidoinkomst && !emp.tax_table_number) {
+    if (!companyPaysSports && emp.sports_compensation === true) {
+      validationErrors.push(`${name}: ${SPORTS_COMPENSATION_FORM_ERROR}. Ta bort markeringen Idrottsersättning på den anställde`)
+    }
+    if (needsTaxTable(emp) && !emp.tax_table_number) {
       validationErrors.push(`${name}: Skattetabell saknas (krävs för A-skatt)`)
     }
     // The calendar-day long-leave convention is a five-day-week rule; the
@@ -592,7 +624,8 @@ export async function runSalaryCalculation(
   const tableNumbers = [
     ...new Set(
       runEmployees
-        .filter((e) => e.employee?.tax_table_number)
+        // A table on file for idrottsersättning is never read.
+        .filter((e) => e.employee?.tax_table_number && e.employee.sports_compensation !== true)
         .map((e) => e.employee.tax_table_number as number),
     ),
   ]
@@ -650,6 +683,9 @@ export async function runSalaryCalculation(
   //     calculation, and matches how this function treats every other query
   //     error.
   let ytdByEmployee: Map<string, { gross: number; tax: number; net: number | null }>
+  // What the employees paid idrottsersättning, now or earlier in the year,
+  // have been paid in it, for the limit warnings (step 11).
+  let sportsYear: Map<string, SportsCompensationYear>
   try {
     const openingRows = await loadOpeningBalances(supabase, companyId, rosterEmployeeIds)
     for (const opening of openingRows) {
@@ -664,6 +700,18 @@ export async function runSalaryCalculation(
       periodYear: run.period_year as number,
       periodMonth: run.period_month as number,
       employeeIds: rosterEmployeeIds,
+      openingRows,
+    })
+    const sportsIds = runEmployees
+      .filter((sre) => sre.employee?.sports_compensation === true)
+      .map((sre) => sre.employee_id as string)
+    sportsYear = await sportsCompensationYearPay(supabase, {
+      companyId,
+      // Nobody else's earlier pay is looked up where the legal form never pays it.
+      employeeIds: companyPaysSports ? rosterEmployeeIds : sportsIds,
+      currentIds: sportsIds,
+      paymentDate: run.payment_date,
+      excludeRunIds: [id, ...(correctedRunId ? [correctedRunId] : [])],
       openingRows,
     })
   } catch (err) {
@@ -1077,6 +1125,11 @@ export async function runSalaryCalculation(
   // What the calendar cannot settle about vacation (8e0).
   const calendarVacationNotes = emptyCalendarVacationNotes()
   const netRepayments: string[] = []
+  // Employees paid idrottsersättning whose pay for the year reaches the limit.
+  const sportsLimitReached: string[] = []
+  const sportsEarlierUnpaid: string[] = []
+  const sportsDroppedByCorrection: string[] = []
+  const sportsAddedByCorrection: string[] = []
   // Employees whose personnummer could not be decrypted: their avgift rate,
   // which follows the age, is unknown, so their rows stay uncalculated.
   const unreadablePersonnummerEmployees: string[] = []
@@ -1896,6 +1949,7 @@ export async function runSalaryCalculation(
           jamkningValidFrom: emp.jamkning_valid_from,
           jamkningValidTo: emp.jamkning_valid_to,
           fSkattStatus: emp.f_skatt_status,
+          ...(emp.sports_compensation === true ? { sportsCompensation: true } : {}),
           extraTaxAmount: emp.extra_tax_amount ?? null,
           extraTaxPercentage: emp.extra_tax_percentage ?? null,
           personnummer: emp.personnummer,
@@ -1936,6 +1990,15 @@ export async function runSalaryCalculation(
     if (result.vaxaStodRefund) vaxaStodRefundEmployees.push(employeeName)
     if (lineItems.some((li) => li.isNetDeduction && li.amount > 0)) netRepayments.push(employeeName)
     if (result.personnummerUnreadable) unreadablePersonnummerEmployees.push(employeeName)
+    const isSports = result.avgifterCategory === SPORTS_COMPENSATION_CATEGORY
+    const year = sportsYear.get(emp.id)
+    if (year && reachesSportsCompensationLimit(year.paid + result.taxableIncome, config.prisbasbelopp)) {
+      if (isSports) sportsLimitReached.push(employeeName)
+      else if (year.exempt > 0) sportsEarlierUnpaid.push(employeeName)
+    }
+    const corrected = correctedSports.get(emp.id)
+    if (corrected?.wasSports && !isSports) sportsDroppedByCorrection.push(employeeName)
+    if (corrected?.hadAvgifter && isSports) sportsAddedByCorrection.push(employeeName)
     // The breakdown names where the variable vacation pay came from, next to
     // the additions it is part of.
     if (variableVacationPayStep) {
@@ -2493,6 +2556,57 @@ export async function runSalaryCalculation(
       `Semesterlön för rörliga lönedelar (Semesterlagen 16 a §) har lagts till för ${variableVacationPayEmployees.join(', ')}. ` +
         `Beloppet bygger på lönekörningarna i Accounted; ta bort en manuellt inlagd rad för samma ersättning så att den inte betalas två gånger.`,
     )
+  }
+
+  if (sportsLimitReached.length > 0) {
+    const names = sportsLimitReached.join(', ')
+    const limit = sportsCompensationLimit(config.prisbasbelopp).toLocaleString('sv-SE')
+    pushBilingual({
+      sv:
+        `Årets ersättning har nått ${limit} kr (ett halvt prisbasbelopp) för ${names}, så idrottsersättningen är inte längre fri från skatteavdrag och arbetsgivaravgifter. ` +
+        'Ta bort markeringen Idrottsersättning på den anställde och beräkna om. Arbetsgivaravgifter ska då betalas även på det som betalats ut tidigare under året. ' +
+        SPORTS_COMPENSATION_CORRECT_EARLIER.sv,
+      en:
+        `This year's pay has reached SEK ${limit} (half a price base amount) for ${names}, so the sports compensation is no longer free from tax withholding and employer contributions. ` +
+        'Untick Sports compensation on the employee and calculate again. Employer contributions are then due on what was paid earlier in the year too. ' +
+        SPORTS_COMPENSATION_CORRECT_EARLIER.en,
+    })
+  }
+  if (sportsEarlierUnpaid.length > 0) {
+    const names = sportsEarlierUnpaid.join(', ')
+    const limit = sportsCompensationLimit(config.prisbasbelopp).toLocaleString('sv-SE')
+    pushBilingual({
+      sv:
+        `Tidigare i år har ersättning betalats ut utan arbetsgivaravgifter till ${names}, och årets ersättning har nått ${limit} kr (ett halvt prisbasbelopp). ` +
+        'Var det idrottsersättning ska arbetsgivaravgifter betalas även på den. ' +
+        SPORTS_COMPENSATION_CORRECT_EARLIER.sv,
+      en:
+        `Pay without employer contributions was paid earlier this year to ${names}, and this year's pay has reached SEK ${limit} (half a price base amount). ` +
+        'If it was sports compensation, employer contributions are due on that pay too. ' +
+        SPORTS_COMPENSATION_CORRECT_EARLIER.en,
+    })
+  }
+  if (sportsDroppedByCorrection.length > 0) {
+    const names = sportsDroppedByCorrection.join(', ')
+    pushBilingual({
+      sv:
+        `Månaden som rättas beräknades som idrottsersättning, och rättelsen räknar den som vanlig lön: ${names}. ` +
+        'Drogs ingen skatt när lönen betalades ut, sätt skatteavdraget till 0 kr under Avancerat läge, så att rättelsen bara gäller arbetsgivaravgifterna.',
+      en:
+        `The month being corrected was calculated as sports compensation, and the correction counts it as ordinary pay: ${names}. ` +
+        'If no tax was withheld when the pay was paid out, set the tax withholding to SEK 0 under Advanced mode, so that the correction concerns the employer contributions only.',
+    })
+  }
+  if (sportsAddedByCorrection.length > 0) {
+    const names = sportsAddedByCorrection.join(', ')
+    pushBilingual({
+      sv:
+        `Månaden som rättas beräknades med arbetsgivaravgifter, och rättelsen räknar den som idrottsersättning utan skatt och avgifter: ${names}. ` +
+        'Rättelsen läser markeringen Idrottsersättning som den är i dag. Gällde den inte för månaden som rättas, ta bort den och beräkna om.',
+      en:
+        `The month being corrected was calculated with employer contributions, and the correction counts it as sports compensation without tax or contributions: ${names}. ` +
+        'The correction reads the tick Sports compensation as it is today. If it did not apply to the month being corrected, untick it and calculate again.',
+    })
   }
 
   if (netRepayments.length > 0) {

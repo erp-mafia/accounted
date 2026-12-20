@@ -15,7 +15,13 @@ vi.mock('@/lib/transactions/inbox-underlag', async (importOriginal) => ({
 // result regardless of the builder methods called, so we enqueue results in the
 // exact order the function under test awaits them. Mirrors the manualLink suite
 // in bank-reconciliation.test.ts.
-function createQueueMockSupabase() {
+//
+// The dismissed pairs (rejected-pairs.ts) are answered outside the queue: the
+// log's reads with `dismissals`, and which verifikat paid those invoices with
+// `payments`. None unless a test sets them.
+type MockAnswer = { data: unknown; error: unknown }
+const NO_ROWS: MockAnswer = { data: [], error: null }
+function createQueueMockSupabase(rejected: { dismissals?: MockAnswer; payments?: MockAnswer } = {}) {
   const resultQueue: { data: unknown; error: unknown }[] = []
   // Every chain, with the builder calls made on it, for asserting on a write.
   const chains: Array<{ table: string; calls: Array<{ method: string; args: unknown[] }> }> = []
@@ -30,7 +36,14 @@ function createQueueMockSupabase() {
     const handler: ProxyHandler<object> = {
       get(_target, prop) {
         if (prop === 'then') {
-          const next = resultQueue.shift() ?? { data: null, error: null }
+          const reads = record.calls.some((call) => call.method === 'select')
+          const fixed =
+            record.table === 'payment_match_log' && reads ? (rejected.dismissals ?? NO_ROWS)
+            : record.table === 'supplier_invoice_payments' ? (rejected.payments ?? NO_ROWS)
+            // The copies a repeated SIE import left of those payments' verifikat: none.
+            : record.table === 'journal_entries' && record.calls.some((call) => call.method === 'select' && String(call.args[0]).includes('source_voucher_number')) ? NO_ROWS
+            : null
+          const next = fixed ?? resultQueue.shift() ?? { data: null, error: null }
           return (resolve: (v: unknown) => void) => resolve(next)
         }
         return (...args: unknown[]) => {
@@ -286,11 +299,64 @@ describe('autoReconcileTransactionForLinkedVoucher', () => {
     ]))
     // No candidate search, no second link.
     expect(chains.some((c) => c.table === 'open_bank_rows')).toBe(false)
-    const audit = chains.find((c) => c.table === 'payment_match_log')
+    const audit = chains.find((c) => c.table === 'payment_match_log' && c.calls.some((call) => call.method === 'insert'))
     expect(audit?.calls.find((call) => call.method === 'insert')?.args[0]).toEqual(expect.objectContaining({
       transaction_id: 'tx-existing',
       action: 'linked_to_existing_voucher',
     }))
+  })
+
+  /**
+   * The person has said the bank row did not pay that supplier invoice
+   * (dismissSupplierInvoiceSuggestion). Linking the invoice to a verifikat
+   * names no bank row, so it does not take the answer back.
+   */
+  describe('a supplier invoice dismissed for the bank row', () => {
+    const dismissedFor = (transactionId: string): MockAnswer => ({
+      data: [{ transaction_id: transactionId, supplier_invoice_id: 'si-1', previous_state: { potential_supplier_invoice_id: 'si-1' } }],
+      error: null,
+    })
+    const payments: MockAnswer = { data: [{ supplier_invoice_id: 'si-1', journal_entry_id: 'je-1' }], error: null }
+    const failed: MockAnswer = { data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } }
+
+    async function linkWithOpenRow(rejected: Parameters<typeof createQueueMockSupabase>[0]) {
+      const { supabase, enqueue, chains } = createQueueMockSupabase(rejected)
+      enqueue({ data: [] }, { data: [] }) // nobody holds the voucher
+      enqueue({ data: POSTED_VOUCHER })
+      enqueue({ data: EXPENSE_LINES })
+      enqueue({ data: [SEK_PRIMARY] })
+      enqueue({ data: [{ id: 'tx-1', amount: -1000 }] }) // the only row that fits
+      enqueueManualLinkSuccess(enqueue, -1000)
+      const result = await autoReconcileTransactionForLinkedVoucher(
+        supabase as never, 'company-1', 'user-1', 'je-1', { supplierInvoiceId: 'si-1' },
+      ).catch(() => 'threw')
+      return { result, updates: transactionUpdates(chains) }
+    }
+
+    it('does not link the row, though it is the only one that fits', async () => {
+      expect(await linkWithOpenRow({ dismissals: dismissedFor('tx-1'), payments })).toEqual({ result: null, updates: [] })
+    })
+
+    it.each([
+      ['dismissals', { dismissals: failed, payments }],
+      ['payments', { dismissals: dismissedFor('tx-1'), payments: failed }],
+    ])('links nothing when the %s cannot be read', async (_read, rejected) => {
+      expect(await linkWithOpenRow(rejected)).toEqual({ result: 'threw', updates: [] })
+    })
+
+    it('puts no invoice tag on the row that already holds the voucher', async () => {
+      const { supabase, enqueue, chains } = createQueueMockSupabase({ dismissals: dismissedFor('tx-existing'), payments })
+      enqueueHeldVoucher(enqueue, -1000, EXPENSE_LINES)
+      enqueue({ data: { journal_entry_id: 'je-1', invoice_id: null, supplier_invoice_id: null, transaction_voucher_links: [] } })
+      enqueue({ data: [{ id: 'tx-existing' }] })
+
+      const result = await autoReconcileTransactionForLinkedVoucher(
+        supabase as never, 'company-1', 'user-1', 'je-1', { supplierInvoiceId: 'si-1' },
+      )
+
+      expect(result).toBeNull()
+      expect(transactionUpdates(chains)).toEqual([])
+    })
   })
 
   it.each([

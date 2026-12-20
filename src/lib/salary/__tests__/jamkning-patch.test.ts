@@ -17,6 +17,7 @@ describe('isJamkningEditable', () => {
   it('is true only for A-skatt without sidoinkomst', () => {
     expect(isJamkningEditable({ f_skatt_status: 'a_skatt', is_sidoinkomst: false })).toBe(true)
     expect(isJamkningEditable({ f_skatt_status: 'a_skatt', is_sidoinkomst: true })).toBe(false)
+    expect(isJamkningEditable({ f_skatt_status: 'a_skatt', is_sidoinkomst: false, sports_compensation: true })).toBe(false)
     expect(isJamkningEditable({ f_skatt_status: 'f_skatt', is_sidoinkomst: false })).toBe(false)
     expect(isJamkningEditable({ f_skatt_status: 'fa_skatt', is_sidoinkomst: false })).toBe(false)
     expect(isJamkningEditable({ f_skatt_status: 'not_verified', is_sidoinkomst: false })).toBe(false)

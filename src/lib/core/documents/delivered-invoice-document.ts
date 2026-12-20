@@ -53,6 +53,11 @@ export function isCopyAfterManualIssue(
  * chose it. Reads `sent_at`, not list order. A copy emailed after a manual
  * mark is never the issued file (isCopyAfterManualIssue): an invoice issued
  * by hand gets none.
+ *
+ * Without any of those it is the file of the newest pending email: the mail
+ * provider gave no clear answer, so it is the PDF the customer may hold
+ * (sendTrackedInvoiceEmail). Not when the invoice was also marked sent by
+ * hand: the mark issued it outside Accounted.
  */
 export function latestSentDeliveryDocumentId(deliveries: readonly DeliveredFileRow[]): string | null {
   let newest: { documentId: string; sentAt: number } | null = null
@@ -62,7 +67,13 @@ export function latestSentDeliveryDocumentId(deliveries: readonly DeliveredFileR
     const sentAt = Date.parse(delivery.sent_at)
     if (!newest || sentAt > newest.sentAt) newest = { documentId: delivery.document_attachment_id, sentAt }
   }
-  return newest?.documentId ?? null
+  if (newest) return newest.documentId
+  if (deliveries.some((delivery) => delivery.status === 'marked_sent')) return null
+  const recordedAt = (delivery: DeliveredFileRow) => Date.parse(delivery.created_at ?? '') || 0
+  const pending = deliveries
+    .filter((delivery) => delivery.status === 'pending' && delivery.document_attachment_id)
+    .sort((a, b) => recordedAt(b) - recordedAt(a))
+  return pending[0]?.document_attachment_id ?? null
 }
 
 /**

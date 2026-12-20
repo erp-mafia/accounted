@@ -15,6 +15,9 @@ import { createQueuedMockSupabase } from '@/tests/helpers'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
 import type { PendingOperation } from '@/types'
 
+// Nothing stands unlinked in these tests: unlinked-verifikat.test.ts covers the check itself.
+vi.mock('@/lib/invoices/unlinked-verifikat', () => ({ unlinkedVerifikatRefusal: vi.fn(async () => null) }))
+
 const mockPlanSale = vi.fn()
 const mockBookSale = vi.fn()
 vi.mock('@/lib/invoices/sale-first', async (importOriginal) => ({

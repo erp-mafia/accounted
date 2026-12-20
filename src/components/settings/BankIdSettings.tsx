@@ -36,10 +36,12 @@ export function BankIdSettings() {
     const user = await fetchSessionUser()
     if (!user) { setIsLoading(false); return }
 
+    // A link that was never confirmed signs nobody in: offer linking instead.
     const { data } = await supabase
       .from('bankid_identities')
       .select('given_name, surname, linked_at')
       .eq('user_id', user.id)
+      .not('email_verified_at', 'is', null)
       .maybeSingle()
 
     setIdentity(data)

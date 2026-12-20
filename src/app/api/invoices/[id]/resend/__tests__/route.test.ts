@@ -248,6 +248,7 @@ describe('POST /api/invoices/[id]/resend', () => {
   it('returns 502 when the provider refuses the email', async () => {
     mockSendTrackedInvoiceEmail.mockResolvedValue({
       success: false,
+      outcomeUnknown: false,
       error: 'rejected',
       deliveryId: 'delivery-2',
       documentId: 'doc-1',

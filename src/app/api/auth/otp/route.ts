@@ -1,6 +1,7 @@
 import { z } from 'zod'
-import { createClient } from '@/lib/supabase/server'
+import { createClient, createServiceClient } from '@/lib/supabase/server'
 import { validateBody } from '@/lib/api/validate'
+import { settlePendingBankIdLink } from '@/lib/auth/pending-bankid'
 import { createLogger } from '@/lib/logger'
 import {
   authOk,
@@ -67,6 +68,9 @@ export async function POST(request: Request) {
     log.warn('verifyOtp rejected', { type: input.type, status: error?.status, code: error?.code })
     return gotrueErrorResponse(error ?? { code: 'otp_invalid', status: 400 })
   }
+
+  // Never the BankID signup's own mail, which /auth/callback verifies.
+  if (data.user) await settlePendingBankIdLink(createServiceClient, data.user, null)
 
   const response = authOk({ mfaRequired: stepUpOwed(data.user, data.session.access_token) })
   // The only magic link this app hands to a browser is the BankID login's.

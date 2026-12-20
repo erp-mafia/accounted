@@ -448,6 +448,16 @@ describe('persistAndSend: kontantfaktura, paid at issue (crm#1281)', () => {
     expect(result).toMatchObject({ ok: true, invoiceId: 'inv-1', receiptFailed: true })
   })
 
+  it('a receipt with no clear answer from the mail provider is unclear, not failed', async () => {
+    const { fetchImpl } = stubFetch([
+      { json: { data: { id: 'inv-1', invoice_number: '1043' } } },
+      { json: { success: true, status: 'paid' } },
+      { status: 502, json: { error: { code: 'INVOICE_PAYMENT_CONFIRMATION_UNCONFIRMED' } } },
+    ])
+    const result = await persistAndSend(input({ paidAtIssue: paid }), fetchImpl)
+    expect(result).toMatchObject({ ok: true, invoiceId: 'inv-1', receiptFailed: false, receiptUnclear: true })
+  })
+
   it('stops at the issue when the payment cannot be booked (the draft stays)', async () => {
     const refusal = { error: { code: 'INVOICE_PAID_NO_FISCAL_PERIOD' } }
     const { fetchImpl, calls } = stubFetch([

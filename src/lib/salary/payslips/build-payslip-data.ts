@@ -23,6 +23,7 @@ import { decryptPersonnummer, maskPersonnummer } from '@/lib/salary/personnummer
 import { VAXA_STOD_REFUND_STEP_LABEL } from '@/lib/salary/vaxa-stod'
 import { comparePayslipLines, isTextRow } from '@/lib/salary/text-rows'
 import { payslipVacationBalance } from '@/lib/salary/payslips/vacation-balance-lines'
+import { SPORTS_COMPENSATION_CATEGORY } from '../sports-compensation'
 
 const EMPLOYMENT_LABELS: Record<string, string> = {
   employee: 'Anställd',
@@ -168,13 +169,19 @@ export function payslipSectionsFor(
  * A run row with none of the three set never had the snapshot written; that
  * defensive case falls back to the employee. A snapshot without a
  * table number means the run was taxed without one: it prints Schablon 30%
- * even if the employee has a table now. The column falls back to 1 the same
+ * even if the employee has a table now. A payslip calculated as
+ * idrottsersättning says so, whatever table is on file, and that no tax is
+ * withheld unless one was entered by hand (sports-compensation.ts). The
+ * column falls back to 1 the same
  * way the engine does (run-calculation: `emp.tax_column || 1`).
  */
 export function payslipTaxReference(
   sre: PayslipSreSource,
   emp: Pick<PayslipEmployeeSource, 'tax_table_number' | 'tax_column'>,
 ): string {
+  if (sre.avgifter_category === SPORTS_COMPENSATION_CATEGORY) {
+    return Number(sre.tax_withheld_override) > 0 ? 'Idrottsersättning' : 'Inget skatteavdrag (idrottsersättning)'
+  }
   const runTable = sre.tax_table_number as number | null | undefined
   const runColumn = sre.tax_column as number | null | undefined
   const runYear = sre.tax_table_year as number | null | undefined

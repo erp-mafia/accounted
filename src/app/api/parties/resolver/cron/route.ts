@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { withCronContext } from '@/lib/api/with-cron-context'
 import { createServiceClient } from '@/lib/supabase/server'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
+import { liveCompanyIds } from '@/lib/company/live-company'
 import { resolveCompanyCounterparts, resolverMode, type RunSummary } from '@/lib/parties/resolver/run'
 
 /**
@@ -10,6 +11,7 @@ import { resolveCompanyCounterparts, resolverMode, type RunSummary } from '@/lib
  * Names the counterpart behind every new bank string, per company, after the
  * 05:00 bank sync and before people open the app. Writes only alias rows, a
  * display-time overlay; nothing in the ledger or the transactions changes.
+ * An archived company's strings are not named (lib/company/live-company.ts).
  * COUNTERPARTY_RESOLVER_MODE=off is the kill switch.
  */
 const ACTIVE_WINDOW_DAYS = 30
@@ -27,16 +29,16 @@ export const GET = withCronContext('cron.counterparty_resolver', async (_request
   const since = new Date(Date.now() - ACTIVE_WINDOW_DAYS * 86400e3).toISOString().slice(0, 10)
   // Paged: PostgREST cuts a single read at 1000 rows without saying so, which
   // left every company outside the first 1000 recent transactions unresolved.
-  let data: Array<{ company_id: string | null }>
+  let companyIds: string[]
   try {
-    data = await fetchAllRows<{ company_id: string | null }>((range) =>
+    const data = await fetchAllRows<{ company_id: string | null }>((range) =>
       supabase.from('transactions').select('company_id').gte('date', since).order('id', { ascending: true }).range(range.from, range.to),
     )
+    companyIds = [...(await liveCompanyIds(supabase, data.map((r) => r.company_id).filter((id): id is string => !!id)))]
   } catch (error) {
     ctx.log.error('counterparty resolver could not list active companies', error as Error)
     return NextResponse.json({ success: false, failed: true, total: 0 }, { status: 500 })
   }
-  const companyIds = [...new Set(data.map((r) => r.company_id).filter((id): id is string => !!id))]
 
   const results: RunSummary[] = []
   const summary = await ctx.forEach('company', companyIds, async (companyId, itemCtx) => {

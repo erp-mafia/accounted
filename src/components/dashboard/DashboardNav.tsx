@@ -53,7 +53,7 @@ import type { NavGateFlags } from './nav-v2'
 import { NAV_V3_AREAS, areaCreate, areaCreatePage, areaItems, createOpenForRole, gateAreas, hrefPath, resolveNavPlace, type NavAreaId, type NavV3Area, type NavV3Item } from './nav-v3'
 import { useNavRowClaim } from './nav-row-claim'
 import { useNavFavorites } from './use-nav-favorites'
-import { NavSideHiddenContext, useNavSideHidden } from './use-nav-side-hidden'
+import { NavSideHiddenContext, useNavSideHidden, useNoSidebarWidth } from './use-nav-side-hidden'
 import { openCommandPalette } from '@/components/common/open-command-palette'
 
 /** The phone bar's areas beside "Mer" (the prototype's phone shell). */
@@ -232,6 +232,10 @@ export default function DashboardNav({ navGate, isSandbox = false, extensionNavI
   }
   const cockpitMode =
     !!byraTeam && (onSettings ? lastNonSettingsCockpit || ctxByra : onCockpitPath)
+  // The cockpit has one area, so its rows are the rail's own rows and there is
+  // no second column beside them: only settings, whose sections need one.
+  const hasAreaSidebar = !cockpitMode || onSettings
+  useNoSidebarWidth(!hasAreaSidebar || sideMenu.hidden)
   // Where "Tillbaka till klienter" points (home-domain rule, WL-01): absolute
   // URL when the byrå cockpit is homed on another host (resolveCockpitHref in
   // the layout), relative '/clients' otherwise. The layout's pre-brand
@@ -247,7 +251,7 @@ export default function DashboardNav({ navGate, isSandbox = false, extensionNavI
     : null
   // Byrå-scope surfaces, not company surfaces: they must stay reachable even
   // when the active company is unresolved.
-  const ALWAYS_ENABLED = new Set(['/settings', '/clients', '/byra', '/byra/tasks', '/byra/automations', '/byra/kpi'])
+  const ALWAYS_ENABLED = new Set(['/settings', '/clients', '/byra', '/byra/activity', '/byra/access', '/byra/tasks', '/byra/automations', '/byra/kpi'])
   const isItemEnabled = (href: string) => {
     // The back-to-clients link may be absolute (cross-host cockpit); judge
     // it by its path so it stays as reachable as the relative form.
@@ -328,6 +332,7 @@ export default function DashboardNav({ navGate, isSandbox = false, extensionNavI
     capabilities,
     hiddenNavHrefs,
     role,
+    byraRole: byraTeam?.role ?? null,
   }
   const passesGates = (item: NavGateFlags) => passesNavGates(item, gateContext)
 
@@ -521,17 +526,35 @@ export default function DashboardNav({ navGate, isSandbox = false, extensionNavI
       hint: backToClients && cockpitExternal ? cockpitHint : null,
     }
   }
-  const railGroups = ([0, 1, 2, 3] as const).map((group) => visibleAreas.filter((area) => area.rail === group).map(railEntry))
-  // In the cockpit Byrå is the one area, so it leads the rail; inside a
-  // company it sits at the foot with Agenter and Inställningar.
-  if (cockpitMode && byraArea) railGroups[0] = [railEntry(byraArea)]
+  /** A menu row drawn on the rail itself: the cockpit's pages. */
+  const railRow = (item: NavV3Item): RailEntry => ({
+    id: item.href,
+    label: tNav(item.labelKey as never),
+    icon: renderNavIcon(item, 'h-4 w-4 flex-shrink-0'),
+    href: rowOpens(item) ? item.href : null,
+    active: isActive(item.href),
+  })
+  // In the cockpit Byrå is the one area, so the rail lists its pages instead
+  // of its name; inside a company Byrå sits at the foot with Agenter and
+  // Inställningar, and leads back to the clients.
+  const railGroups =
+    cockpitMode && byraArea
+      ? byraArea.groups.map((group) => group.items.map(railRow))
+      : ([0, 1, 2, 3] as const).map((group) => visibleAreas.filter((area) => area.rail === group).map(railEntry))
   const railFoot = visibleAreas.filter((area) => area.rail === 'foot' && !(cockpitMode && area.id === 'byra')).map(railEntry)
+
+  // A byrå's own mark (usually a wide wordmark) heads the area sidebar, or the
+  // rail in the cockpit. The default mark has no place in the shell: the
+  // browser tab and the sign-in page carry the brand.
+  const brandMark = brand ? <BrandHomeLink showLabel /> : undefined
 
   return (
     <>
       {/* Desktop shell: the icon rail on the frame, and one panel holding the
-          active area's sidebar and the page. Under md the rail and the
-          sidebar are hidden and the mobile nav below takes over. */}
+          active area's sidebar and the page. In the byrå cockpit the rail
+          holds the pages and the person's menu, and the panel is the page
+          alone. Under md the rail and the sidebar are hidden and the mobile
+          nav below takes over. */}
       <div className="md:flex md:min-h-0 md:flex-1">
         <ShellRail
           ariaLabel={tNav('main_navigation')}
@@ -540,68 +563,86 @@ export default function DashboardNav({ navGate, isSandbox = false, extensionNavI
           groups={railGroups}
           foot={railFoot}
           disabledTitle={tNav('needs_company_tooltip')}
-          sidebarToggle={{
-            hidden: sideMenu.hidden,
-            label: tNav(sideMenu.hidden ? 'v3_menu_show' : 'v3_menu_hide'),
-            controls: AREA_SIDEBAR_ID,
-            onToggle: sideMenu.toggle,
-          }}
+          sidebarToggle={
+            hasAreaSidebar
+              ? {
+                  hidden: sideMenu.hidden,
+                  label: tNav(sideMenu.hidden ? 'v3_menu_show' : 'v3_menu_hide'),
+                  controls: AREA_SIDEBAR_ID,
+                  onToggle: sideMenu.toggle,
+                }
+              : undefined
+          }
+          brand={
+            // An uploaded logo only: a brand without one is its name, which the
+            // cockpit's own Hem is titled with and the rail is too narrow for.
+            // A logo is drawn for the panel's colour, and a brand tints the
+            // frame: the logo keeps the panel's colour behind it.
+            cockpitMode && brand?.logoUrl ? (
+              <div className="flex min-w-0 rounded-md bg-background px-2 py-1.5">{brandMark}</div>
+            ) : undefined
+          }
+          user={
+            cockpitMode ? (
+              <UserMenu compact userName={userName} userEmail={userEmail} isSandbox={isSandbox} cockpitMode onLogout={handleLogout} />
+            ) : undefined
+          }
         />
         <div data-shell-panel="" className={SHELL_PANEL_CLASS}>
-          <AreaSidebar
-            // A byrå's own logo (usually a wide wordmark) heads the sidebar.
-            // The default mark has no place in the shell: the browser tab
-            // and the sign-in page carry the brand.
-            brand={brand ? <BrandHomeLink showLabel /> : undefined}
-            areaLabel={shownArea ? tNav(shownArea.labelKey as never) : ''}
-            // The sidebar is headed by the company it acts on, so a byrå moving
-            // between clients sees which books it is in (crm#1279). The cockpit
-            // is above the companies: it names the byrå, and a client is
-            // entered through Klienter.
-            companyRow={
-              cockpitMode ? (
-                <div className="flex h-7.5 items-center gap-2 px-2">
-                  <CompanyTile name={byraTeam?.name ?? ''} />
-                  <span data-ph-mask className="min-w-0 flex-1 truncate text-[13px] font-medium text-strong">
-                    {byraTeam?.name ?? ''}
-                  </span>
-                </div>
-              ) : (
-                <CompanySwitcher variant="row" trailing={company ? <SidebarFiscalYear /> : undefined} />
-              )
-            }
-            create={shownCreate}
-            groups={rowGroups}
-            favorites={{
-              label: tNav('v3_favorites'),
-              rows: favoriteRows,
-              hrefs: favoriteHrefs,
-              addLabel: tNav('v3_favorite_add'),
-              removeLabel: tNav('v3_favorite_remove'),
-              onToggle: favorites.toggle,
-            }}
-            settingsLabel={tNav('settings')}
-            settingsLinks={areaSettingsLinks}
-            disabledTitle={tNav('needs_company_tooltip')}
-            hidden={sideMenu.hidden}
-            userBlock={
-              <div className="flex-shrink-0">
-                {showDiscordInvite && <DiscordInviteCard />}
-                <SubscriptionTouchpoint variant="sidebar" />
-                <div className="border-t-hairline px-2.5 py-1.5">
-                  <UserMenu
-                    userName={userName}
-                    userEmail={userEmail}
-                    isSandbox={isSandbox}
-                    cockpitMode={cockpitMode}
-                    onLogout={handleLogout}
-                  />
-                </div>
-              </div>
-            }
-          >
-            {shownArea?.id === 'settings' ? <SettingsRail display="rail" /> : undefined}
-          </AreaSidebar>
+          {hasAreaSidebar && (
+            <AreaSidebar
+              brand={cockpitMode ? undefined : brandMark}
+              areaLabel={shownArea ? tNav(shownArea.labelKey as never) : ''}
+              // The sidebar is headed by the company it acts on, so a byrå moving
+              // between clients sees which books it is in (crm#1279). The cockpit's
+              // settings are above the companies: there the row names the byrå.
+              companyRow={
+                cockpitMode ? (
+                  <div className="flex h-7.5 items-center gap-2 px-2">
+                    <CompanyTile name={byraTeam?.name ?? ''} />
+                    <span data-ph-mask className="min-w-0 flex-1 truncate text-[13px] font-medium text-strong">
+                      {byraTeam?.name ?? ''}
+                    </span>
+                  </div>
+                ) : (
+                  <CompanySwitcher variant="row" trailing={company ? <SidebarFiscalYear /> : undefined} />
+                )
+              }
+              create={shownCreate}
+              groups={rowGroups}
+              // Not in the cockpit: its few pages are on the rail, always one press away.
+              favorites={
+                cockpitMode
+                  ? undefined
+                  : {
+                      label: tNav('v3_favorites'),
+                      rows: favoriteRows,
+                      hrefs: favoriteHrefs,
+                      addLabel: tNav('v3_favorite_add'),
+                      removeLabel: tNav('v3_favorite_remove'),
+                      onToggle: favorites.toggle,
+                    }
+              }
+              settingsLabel={tNav('settings')}
+              settingsLinks={areaSettingsLinks}
+              disabledTitle={tNav('needs_company_tooltip')}
+              hidden={sideMenu.hidden}
+              // The cockpit's menu is at the foot of the rail, on every page of it.
+              userBlock={
+                cockpitMode ? null : (
+                  <div className="flex-shrink-0">
+                    {showDiscordInvite && <DiscordInviteCard />}
+                    <SubscriptionTouchpoint variant="sidebar" />
+                    <div className="border-t-hairline px-2.5 py-1.5">
+                      <UserMenu userName={userName} userEmail={userEmail} isSandbox={isSandbox} onLogout={handleLogout} />
+                    </div>
+                  </div>
+                )
+              }
+            >
+              {shownArea?.id === 'settings' ? <SettingsRail display="rail" /> : undefined}
+            </AreaSidebar>
+          )}
           <ShellUploadContext value={shellUpload}>
             <NavSideHiddenContext value={sideMenu.hidden}>{children}</NavSideHiddenContext>
           </ShellUploadContext>

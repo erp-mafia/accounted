@@ -18,6 +18,12 @@ vi.mock('@/lib/supabase/server', () => ({
   createServiceClient: vi.fn(() => ({})),
 }))
 
+// Asks the real question of a real database in tests/tool-pg/archived-company-sweeps.tool.test.ts.
+vi.mock('@/lib/company/live-company', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/company/live-company')>()),
+  liveCompanyIds: async (_supabase: unknown, ids: readonly string[]) => new Set(ids.filter((id) => id !== 'co-archived')),
+}))
+
 const mockHuntCompany = vi.fn()
 vi.mock('@/lib/receipt-hunt/hunt', async () => {
   // Only the database-touching half is faked; the rest stays real.
@@ -101,6 +107,16 @@ describe('GET /api/receipt-hunt/cron', () => {
     const [, companyId, runId] = mockHuntCompany.mock.calls[0]
     expect(companyId).toBe('co-1')
     expect(runId).toBe(body.runId)
+  })
+
+  it('does not hunt for an archived company on the allowlist', async () => {
+    process.env.RECEIPT_HUNT_COMPANY_IDS = 'co-archived,co-1'
+    mockHuntCompany.mockResolvedValue({ companyId: 'co-1', candidates: 1, poolSize: 1, proposed: 1 })
+
+    const body = await (await GET(request())).json()
+
+    expect(mockHuntCompany.mock.calls.map((call) => call[1])).toEqual(['co-1'])
+    expect(body).toMatchObject({ total: 1, succeeded: 1 })
   })
 
   it('lets one company fail without stopping the rest', async () => {

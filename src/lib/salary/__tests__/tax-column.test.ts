@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { deriveTaxColumn, getTaxColumnOption, TAX_COLUMN_OPTIONS } from '../tax-column'
+import { deriveTaxColumn, getTaxColumnOption, salaryTaxColumn, taxColumnAgeLimit, taxColumnOptions } from '../tax-column'
 
 describe('deriveTaxColumn', () => {
   it('returns column 1 for an employee comfortably under 66', () => {
@@ -27,6 +27,20 @@ describe('deriveTaxColumn', () => {
     expect(deriveTaxColumn('195906151234', 2026)).toBeNull()
   })
 
+  it('draws the line at 67 from income year 2027 (SKV 433 edition 37)', () => {
+    // Turned 66, not 67, when 2027 began: still column 1.
+    expect(deriveTaxColumn('196006151235', 2027)).toBe(1)
+    expect(deriveTaxColumn('196106151234', 2027)).toBe(1)
+    expect(deriveTaxColumn('195906151234', 2027)).toBeNull()
+    expect(deriveTaxColumn('196106151234', 2026)).toBe(1)
+  })
+
+  it('keeps moving with the income year on both sides of the change', () => {
+    expect(deriveTaxColumn('195806151234', 2025)).toBeNull()
+    expect(deriveTaxColumn('196006151235', 2028)).toBeNull()
+    expect(deriveTaxColumn('196106151234', 2028)).toBe(1)
+  })
+
   it('works from a masked personnummer (YYYYMMDD-XXXX)', () => {
     expect(deriveTaxColumn('19900315-XXXX', 2026)).toBe(1)
   })
@@ -44,14 +58,61 @@ describe('deriveTaxColumn', () => {
   })
 })
 
-describe('TAX_COLUMN_OPTIONS', () => {
+describe('salaryTaxColumn', () => {
+  it.each([
+    ['19600615-XXXX', 2026, 1],
+    ['19590615-XXXX', 2026, 3],
+    ['19600615-XXXX', 2027, 1],
+    ['19590615-XXXX', 2027, 3],
+    ['19400101-XXXX', 2026, 3],
+  ])('puts salary to %s in income year %i in column %i', (personnummer, year, column) => {
+    expect(salaryTaxColumn(personnummer, year)).toBe(column)
+  })
+
+  it('is null without a possible birth year', () => {
+    expect(salaryTaxColumn('', 2026)).toBeNull()
+    expect(salaryTaxColumn('18000315-XXXX', 2026)).toBeNull()
+    expect(salaryTaxColumn('20300315-XXXX', 2026)).toBeNull()
+  })
+})
+
+describe('taxColumnAgeLimit', () => {
+  it('is 66 through income year 2026 and 67 from 2027', () => {
+    expect([2025, 2026, 2027, 2028].map(taxColumnAgeLimit)).toEqual([66, 66, 67, 67])
+  })
+})
+
+describe('taxColumnOptions', () => {
   it('covers all six Skatteverket columns in order', () => {
-    expect(TAX_COLUMN_OPTIONS.map((o) => o.value)).toEqual([1, 2, 3, 4, 5, 6])
+    expect(taxColumnOptions(2026).map((o) => o.value)).toEqual([1, 2, 3, 4, 5, 6])
   })
 
   it('looks up an option by value', () => {
-    expect(getTaxColumnOption(1)?.label).toContain('under 66')
-    expect(getTaxColumnOption(3)?.label).toContain('66+')
-    expect(getTaxColumnOption(99)).toBeUndefined()
+    expect(getTaxColumnOption(1, 2026)?.label).toContain('under 66')
+    expect(getTaxColumnOption(3, 2026)?.label).toContain('66+')
+    expect(getTaxColumnOption(99, 2026)).toBeUndefined()
+  })
+
+  it('says which side of the limit each column is for', () => {
+    expect(taxColumnOptions(2027).map((o) => o.label)).toEqual([
+      'Anställd under 67 år',
+      'Pensionär 67+ år',
+      'Anställd 67+ år',
+      'Sjuk- eller aktivitetsersättning, under 67 år',
+      'Kolumn 5 (särskilda fall)',
+      'Pension under 67 år',
+    ])
+  })
+
+  it.each([
+    [2026, '66', '67'],
+    [2027, '67', '66'],
+  ])('names the age limit of income year %i in every column drawn by age', (year, limit, other) => {
+    for (const option of taxColumnOptions(year)) {
+      const text = `${option.label} ${option.description}`
+      expect(text).not.toContain(other)
+      // Column 5 is the one column drawn by birth year, not by the age limit.
+      if (option.value !== 5) expect(option.label).toContain(limit)
+    }
   })
 })

@@ -5,11 +5,14 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useLocale, useTranslations } from 'next-intl'
 import { CheckIcon } from '@/components/icons'
+import { SendClientLink, useOffersClientLink } from '@/components/client-link/SendClientLink'
 import { HemPrimaryTaken } from '@/components/dashboard/need-count'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import JourneyOrb from '@/components/onboarding/journey/JourneyOrb'
 import { cn } from '@/lib/utils'
+import { BankStateLine } from '@/components/bank-feed/BankStateLine'
+import { unfinishedBank, unfinishedBankHref, type CompanyBankState } from '@/lib/bank-sync/company-bank-state'
 import { bankLogoUrl } from '@/lib/cash-accounts/bank-logos'
 import { POPULAR_BANKS } from '@/lib/cash-accounts/popular-banks'
 import { useErrorToast } from '@/lib/hooks/use-error-toast'
@@ -42,6 +45,8 @@ interface NewUserChecklistProps {
   className?: string
   hasBookkeepingImported?: boolean
   hasBankConnected?: boolean
+  /** How far the bank connection has come: one that stopped part way is named by the bank step, which goes on there. */
+  bankState?: CompanyBankState | null
   hasSkatteverketConnected?: boolean
   /**
    * Accounted can be the company's ombud (system auth on): the Skatteverket
@@ -106,6 +111,7 @@ export default function NewUserChecklist({
   className,
   hasBookkeepingImported = false,
   hasBankConnected = false,
+  bankState = null,
   hasSkatteverketConnected = false,
   skvOmbudEnabled = false,
   skvOmbudWaiting = false,
@@ -117,6 +123,7 @@ export default function NewUserChecklist({
   unfinishedMove = null,
 }: NewUserChecklistProps) {
   const t = useTranslations('initial_setup')
+  const tBankState = useTranslations('bank_state')
   const locale = useLocale()
   const { appName } = useBranding()
   const router = useRouter()
@@ -150,6 +157,9 @@ export default function NewUserChecklist({
   const [sideDoor, setSideDoor] = useState<SideDoor | null>(null)
   const [serverUrlCopied, setServerUrlCopied] = useState(false)
   const tOmbud = useTranslations('skatteverket_ombud')
+  const tClients = useTranslations('clients')
+  // In a byrå's client the bank is the client's to sign for: the step offers the link beside its button.
+  const linkOffered = useOffersClientLink(bankState) && ENABLED_EXTENSION_IDS.has('enable-banking')
   // Every finished check re-renders: granted ticks the step, a wait shows it.
   const ombud = useOmbudAppointWithToasts(() => router.refresh())
 
@@ -306,11 +316,13 @@ export default function NewUserChecklist({
     void persist({ path: 'fresh' }, 'fresh').then((updated) => {
       if (updated) captureSetup('onboarding_setup_step_started', { step: 'books', path: 'fresh' })
     })
+  const unfinished = unfinishedBank(bankState)
   const goBank = async () => {
     const updated = canRecord ? await persist({ path: state.path ?? 'bank' }, 'bank') : state
     if (updated) {
-      captureSetup('onboarding_setup_step_started', { step: 'bank' })
-      router.push(hasBanking ? '/import?mode=psd2' : '/import?mode=bank')
+      captureSetup('onboarding_setup_step_started', { step: 'bank', ...(unfinished ? { resumed: unfinished.kind } : {}) })
+      const connectHref = hasBanking ? '/import?mode=psd2' : '/import?mode=bank'
+      router.push(unfinished ? unfinishedBankHref(unfinished, connectHref) : connectHref)
     }
   }
   const goReceipts = () => {
@@ -463,16 +475,33 @@ export default function NewUserChecklist({
           title={t('step_bank_title')}
           last={lastStep === 'bank'}
           action={(variant) => (
-            <Button
-              variant={variant}
-              disabled={saving !== null}
-              onClick={() => void goBank()}
-            >
-              {t('step_bank_action')}
-            </Button>
+            <>
+              <Button
+                variant={variant}
+                disabled={saving !== null}
+                onClick={() => void goBank()}
+              >
+                {unfinished ? tBankState(`action_${unfinished.kind}`) : t('step_bank_action')}
+              </Button>
+              {linkOffered && (
+                <SendClientLink
+                  trigger={(open) => (
+                    <Button
+                      variant="outline"
+                      onClick={() => {
+                        captureSetup('onboarding_setup_step_started', { step: 'bank', path: 'client_link' })
+                        open()
+                      }}
+                    >
+                      {tClients('connect_send_to_client')}
+                    </Button>
+                  )}
+                />
+              )}
+            </>
           )}
           // The three banks companies here connect most, as step 1 shows three systems.
-          marks={
+          marks={unfinished ? undefined :
             <>
               {POPULAR_BANKS.slice(0, 3).map((bank) => (
                 <LogoMark key={bank.bic} src={bankLogoUrl(bank.name) ?? undefined} name={bank.name} />
@@ -496,7 +525,8 @@ export default function NewUserChecklist({
             ) : undefined
           }
         >
-          {t('step_bank_description')}
+          {unfinished ? <BankStateLine state={unfinished} /> : t('step_bank_description')}
+          {linkOffered && ` ${t('step_bank_client_link')}`}
         </Step>
 
         {hasSkatteverket && (

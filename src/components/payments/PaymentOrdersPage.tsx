@@ -42,6 +42,7 @@ import {
   PAYMENT_ORDER_SECTIONS,
   PAYMENT_ORDER_STATUS_BADGE,
   sectionOf,
+  shownRefusalCode,
   signAgainOrders,
   type PaymentOrderSection,
 } from './payment-order-status'
@@ -622,8 +623,8 @@ export function PaymentOrdersPage() {
                           {order.status === 'approved' && linkByOrder.has(order.id) && (
                             <SigningLinkRowNote link={linkByOrder.get(order.id)!} canCancel={canWrite} onCancelled={refresh} />
                           )}
-                          {order.provider_error_code && (order.status === 'failed' || order.status === 'rejected') && (
-                            <span className="ml-2 text-xs text-muted-foreground">{providerCodeText(tStatus, order.provider_error_code) ?? order.provider_error_code}</span>
+                          {shownRefusalCode(order) && (
+                            <span className="ml-2 text-xs text-muted-foreground">{providerCodeText(tStatus, shownRefusalCode(order)) ?? shownRefusalCode(order)}</span>
                           )}
                           {silentSince && (
                             <span className="ml-2 text-xs text-muted-foreground">{tStatus('bank_silent_since', { date: formatDate(silentSince) })}</span>

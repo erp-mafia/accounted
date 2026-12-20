@@ -104,8 +104,8 @@
     "version": 2
   },
   "horizontal/swedish-ef-skatteplanering/egenavgifter-sgi-pgi-jsa": {
-    "hash": "8768366c6371fa73f5e0b4f54d9d6d8b917ab106c8f91afd2c47075b701e096d",
-    "version": 2
+    "hash": "0d96e4aa7fee6a077ce1da61dcc1d82fc1c8ce82a48ce12beb724abf9673b760",
+    "version": 3
   },
   "horizontal/swedish-ef-skatteplanering/ersattningsfond": {
     "hash": "e2db7ce261d3049c9cb70e3f21c1bc0a69a600ba906b44be5dff079c945484a9",
@@ -240,8 +240,8 @@
     "version": 3
   },
   "horizontal/swedish-payroll/tax-tables": {
-    "hash": "e1a2b83e4a645100ef78637292e8495ea75a0dff563b72ea7037023abf744dc6",
-    "version": 2
+    "hash": "1cd57e558f469ac5b20fe9493fbb0072777809c1fbc0cfe6c446f51430164c5c",
+    "version": 3
   },
   "horizontal/swedish-payroll/travel-expenses": {
     "hash": "c4a57aad49a1884f6cc2752ff92aec888e32745f7dec231ab92663cb38464d38",

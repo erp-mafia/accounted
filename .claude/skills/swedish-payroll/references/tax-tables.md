@@ -8,16 +8,16 @@ Rounding rule: fractional part ≤0.50 rounds down, ≥0.51 rounds up to determi
 
 ## Column system
 
-Each table contains 6 columns for different employee categories:
+Each table contains 6 columns for different employee categories. The age limit that separates them is whether the person had turned it at the start of the income year: **66 through income year 2026, 67 from 2027** (SKV 433 edition 36 for 2026, edition 37 for 2027):
 
 | Column | Applies to |
 |---|---|
-| 1 | Standard employees under 66 (most common) |
-| 2 | Pensioners 66+ |
-| 3 | Workers 66+ with förhöjt jobbskatteavdrag |
-| 4 | Sjuk-/aktivitetsersättning recipients under 66 |
+| 1 | Standard employees under the age limit (most common) |
+| 2 | Pensioners at or over the age limit |
+| 3 | Workers at or over the age limit, with förhöjt jobbskatteavdrag |
+| 4 | Sjuk-/aktivitetsersättning recipients under the age limit |
 | 5 | Other pension-qualifying income than salary (e.g. a-kassa, own arbetsskadelivränta) for people born 1938 or later |
-| 6 | Pensions and other income that is not a base for allmän pensionsavgift and gives no jobbskatteavdrag, for people under 66 at year start |
+| 6 | Pensions and other income that is not a base for allmän pensionsavgift and gives no jobbskatteavdrag, for people under the age limit |
 
 ## Implementation workflow
 

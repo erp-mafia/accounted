@@ -28,6 +28,10 @@ interface BankConnectDialogProps {
   flow: BankConnectFlow
   /** Called once per dialog when the connection is live (accounts chosen, first sync run, running on, or attempted). */
   onConnected?: (connection: ConnectionView, sync: { imported: number } | null) => void
+  /** Opens the bank file import offered under a refusal; the page itself when absent. */
+  onImportFile?: () => void
+  /** The dialog is closed, and a half-made connection it removes is removed: what is stored can be read again. */
+  onClosed?: () => void
 }
 
 /**
@@ -39,9 +43,9 @@ interface BankConnectDialogProps {
  * (use-bank-connect-resume.ts). The flow itself (use-bank-connect-controller.ts,
  * BankConnectSteps.tsx) is shared with the signatory page under /koppla/[token].
  */
-export function BankConnectDialog({ flow, onConnected }: BankConnectDialogProps) {
+export function BankConnectDialog({ flow, ...callbacks }: BankConnectDialogProps) {
   if (!flow.session) return null
-  return <BankConnectDialogInner key={flow.session.key} session={flow.session} onClose={flow.close} onConnected={onConnected} />
+  return <BankConnectDialogInner key={flow.session.key} session={flow.session} onClose={flow.close} {...callbacks} />
 }
 
 /**
@@ -92,7 +96,7 @@ function sessionBackend(): BankConnectBackend {
   }
 }
 
-function BankConnectDialogInner({ session, onClose, onConnected }: { session: BankConnectSession; onClose: () => void; onConnected?: BankConnectDialogProps['onConnected'] }) {
+function BankConnectDialogInner({ session, onClose: dismiss, onConnected, onImportFile, onClosed }: { session: BankConnectSession; onClose: () => void } & Omit<BankConnectDialogProps, 'flow'>) {
   const t = useTranslations('bank_connect')
   const { toast } = useToast()
   const router = useRouter()
@@ -151,6 +155,11 @@ function BankConnectDialogInner({ session, onClose, onConnected }: { session: Ba
     }
   }
 
+  function onClose() {
+    dismiss()
+    onClosed?.()
+  }
+
   function requestClose() {
     const outcome = closeOutcome(state)
     if (outcome === 'confirm') {
@@ -158,7 +167,11 @@ function BankConnectDialogInner({ session, onClose, onConnected }: { session: Ba
       return
     }
     // A refused BankID closes at once; its half-made connection is removed behind the close.
-    if (outcome === 'remove') void controller.abandon()
+    if (outcome === 'remove') {
+      void controller.abandon().then(() => onClosed?.())
+      dismiss()
+      return
+    }
     onClose()
   }
 
@@ -181,7 +194,8 @@ function BankConnectDialogInner({ session, onClose, onConnected }: { session: Ba
   const importFile = offersFileImport(session.returnTo)
     ? () => {
         requestClose()
-        router.push('/import?mode=bank')
+        if (onImportFile) onImportFile()
+        else router.push('/import?mode=bank')
       }
     : undefined
 

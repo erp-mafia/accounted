@@ -270,6 +270,7 @@ describe('invoice delivery tracking', () => {
       provider: 'resend',
       messageId: 'provider-returned-on-failure',
       error: 'provider rejected the request',
+      outcomeUnknown: false,
     })
 
     const result = await sendTrackedInvoiceEmail(
@@ -297,6 +298,22 @@ describe('invoice delivery tracking', () => {
 
     expect(claimFreeEmails).toHaveBeenCalledWith('company-1')
     expect(releaseFreeEmails).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['says so', () => Promise.resolve({ success: false, provider: 'resend', error: 'timeout', outcomeUnknown: true })],
+    ['cannot tell', () => Promise.resolve({ success: false, error: 'SMTP error' })],
+    ['throws', () => Promise.reject(new Error('socket hang up'))],
+  ])('no clear answer is neither sent nor failed: the delivery stays pending and keeps its PDF (the service %s)', async (_, answer) => {
+    const { supabase, rpcSpy } = makeSupabase()
+
+    const result = await sendTrackedInvoiceEmail(makeInput(supabase, makeEmailService(vi.fn().mockImplementation(answer))))
+
+    expect(rpcSpy).not.toHaveBeenCalledWith('finalize_invoice_delivery', expect.anything())
+    expect(mockDeleteDocument).not.toHaveBeenCalled()
+    expect(releaseFreeEmails).not.toHaveBeenCalled()
+    expect(result).toMatchObject({ success: false, deliveryId: 'delivery-1', documentId: 'document-1' })
+    expect(result.outcomeUnknown).not.toBe(false)
   })
 
   it('gives the place back when the provider refused the email', async () => {
@@ -365,6 +382,7 @@ describe('invoice delivery tracking', () => {
     const sendEmail = vi.fn().mockResolvedValue({
       success: false,
       error: 'provider rejected the request',
+      outcomeUnknown: false,
     })
 
     const result = await sendTrackedInvoiceEmail(
@@ -403,7 +421,7 @@ describe('invoice delivery tracking', () => {
 
     it('never deletes the archived document when the provider fails', async () => {
       const { supabase } = makeSupabase()
-      const sendEmail = vi.fn().mockResolvedValue({ success: false, error: 'provider rejected the request' })
+      const sendEmail = vi.fn().mockResolvedValue({ success: false, error: 'provider rejected the request', outcomeUnknown: false })
 
       const result = await sendTrackedInvoiceEmail({
         ...makeInput(supabase, makeEmailService(sendEmail)),

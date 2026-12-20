@@ -40,7 +40,7 @@ const VAT_PICKS: { key: VatPick; label: string }[] = [
  */
 export function InsightPanel({ ctx, base = 200, summary = false }: { ctx: BooksCtx; base?: number; summary?: boolean }) {
   const t = useTranslations('books')
-  const { state, findings, loadingFindings, loadFindings } = ctx
+  const { state, findings, loadingFindings, loadFindings, leaveTo } = ctx
   const { accounts, refresh: refreshAccounts } = useAccounts(true)
   const [vatOpen, setVatOpen] = useState(false)
   // The rows the picker opened with. A picked row stays where it is and shows
@@ -65,6 +65,12 @@ export function InsightPanel({ ctx, base = 200, summary = false }: { ctx: BooksC
       .sort((a, b) => a.account_number.localeCompare(b.account_number))
   }, [accounts, state.importedAccounts, vatSet, needsVatCode])
   const accountByNumber = useMemo(() => new Map(accounts.map((a) => [a.account_number, a])), [accounts])
+
+  /** A link out of the act; the dialog closes first, so a failed exit's message is not behind it. */
+  function follow(href: string) {
+    setDetailsOpen(false)
+    leaveTo(href)
+  }
 
   function openVat() {
     setVatRows(vatGaps.map((a) => a.account_number))
@@ -167,7 +173,7 @@ export function InsightPanel({ ctx, base = 200, summary = false }: { ctx: BooksC
       ) : null
 
   // Renders nothing unless an earlier imported year is still open.
-  const closeOffer = <CloseImportedYearsOffer showUnderlagLink onClosed={() => void loadFindings()} />
+  const closeOffer = <CloseImportedYearsOffer showUnderlagLink onClosed={() => void loadFindings()} onOpenLink={follow} />
 
   if (summary) {
     const b = findings?.books
@@ -183,7 +189,7 @@ export function InsightPanel({ ctx, base = 200, summary = false }: { ctx: BooksC
     return (
       <div className="insight-summary">
         {loadingFindings && !findings ? (
-          <VerdictList verdicts={[]} loading base={base} />
+          <VerdictList verdicts={[]} loading base={base} onOpen={follow} />
         ) : (
           <>
             <p className="insight-headline">{headline}</p>
@@ -200,7 +206,7 @@ export function InsightPanel({ ctx, base = 200, summary = false }: { ctx: BooksC
             <DialogHeader>
               <DialogTitle>{t('insight_dialog_title')}</DialogTitle>
             </DialogHeader>
-            <VerdictList verdicts={verdicts} loading={loadingFindings && !findings} base={0} />
+            <VerdictList verdicts={verdicts} loading={loadingFindings && !findings} base={0} onOpen={follow} />
             {vatSection}
             {closeOffer}
           </DialogContent>
@@ -211,7 +217,7 @@ export function InsightPanel({ ctx, base = 200, summary = false }: { ctx: BooksC
 
   return (
     <>
-      <VerdictList verdicts={verdicts} loading={loadingFindings && !findings} base={base} />
+      <VerdictList verdicts={verdicts} loading={loadingFindings && !findings} base={base} onOpen={follow} />
       {vatSection}
       {closeOffer}
     </>

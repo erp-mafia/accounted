@@ -42,12 +42,13 @@ vi.mock('@/lib/auth/require-write', () => ({
 vi.mock('@/lib/init', () => ({ ensureInitialized: vi.fn() }))
 
 import { POST } from '../route'
-import { invalidateRunCalculation, invalidateRunCalculationAgain } from '@/lib/salary/invalidate-calculation'
+import { invalidateRegisterReaders, invalidateRunCalculationAgain } from '@/lib/salary/invalidate-calculation'
 
 // The step every input write takes has its own suite (invalidate-calculation.test.ts).
 vi.mock('@/lib/salary/invalidate-calculation', async (original) => ({
   ...(await original<typeof import('@/lib/salary/invalidate-calculation')>()),
   invalidateRunCalculation: vi.fn(async () => null),
+  invalidateRegisterReaders: vi.fn(async () => ({ ok: true, spared: [] })),
   invalidateRunCalculationAgain: vi.fn(async () => undefined),
 }))
 
@@ -152,9 +153,10 @@ describe('POST /api/salary/employees/[id]/worked-hours/batch', () => {
 
     expect(response.status).toBe(201)
     expect(writtenRows().map((row) => row.hours)).toEqual([10, 10])
-    expect(invalidateRunCalculation).toHaveBeenCalledWith(expect.anything(), expect.anything(), {
+    expect(invalidateRegisterReaders).toHaveBeenCalledWith(expect.anything(), expect.anything(), {
       employeeId: 'emp-1',
       workedDays: { from: '2026-07-01', to: '2026-07-02' },
+      salaryRunIds: [],
     })
     // And again once the days are written.
     expect(invalidateRunCalculationAgain).toHaveBeenCalledWith(
@@ -197,6 +199,31 @@ describe('POST /api/salary/employees/[id]/worked-hours/batch', () => {
       'work_date, carried_to_run_id',
     ])
     expect(insertedRows()).toHaveLength(0)
+  })
+
+  it('answers the lock as it stands when the run that reads the days is approved between two dates', async () => {
+    enqueue({ data: { id: 'emp-1' } }) // employee ownership check
+    enqueue({ data: [{ ...REVIEW_RUN_JULY, status: 'draft' }] }) // register lock lookup
+    enqueue({ data: [] }) // nothing registered on the days
+    enqueue({ data: [] }) // prefetch
+    enqueue({ data: null }) // upsert date 1
+    enqueue({ data: null, error: { code: 'PT409', message: 'SALARY_RUN_NOT_OPEN', hint: 'approved' } }) // upsert date 2
+    enqueue({ data: [{ ...REVIEW_RUN_JULY, status: 'approved' }] }) // the lock, asked again
+    enqueue({ data: [{ work_date: '2026-07-01', carried_to_run_id: null }] })
+
+    const response = await POST(post(validBatch), params)
+    const { status, body } = await parseJsonResponse<{
+      error: string
+      code: string
+      inserted: number
+      details: { salary_run_id: string }
+    }>(response)
+
+    expect(status).toBe(409)
+    expect(body.code).toBe('SALARY_REGISTER_DATES_LOCKED_BY_RUN')
+    expect(body.error).toContain('Återställ den till utkast')
+    expect(body.details.salary_run_id).toBe('run-jul')
+    expect(body.inserted).toBe(1)
   })
 
   it('keeps each day its own note when the batch carries none', async () => {

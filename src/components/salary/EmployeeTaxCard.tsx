@@ -2,18 +2,22 @@
 
 import { useState, useEffect, useMemo, useRef } from 'react'
 import { useTranslations } from 'next-intl'
+import { Checkbox } from '@/components/ui/checkbox'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { InfoTooltip } from '@/components/ui/info-tooltip'
 import MunicipalityCombobox from './MunicipalityCombobox'
-import { TAX_COLUMN_OPTIONS, deriveTaxColumn } from '@/lib/salary/tax-column'
+import { needsTaxTable } from '@/lib/salary/tax-table-rule'
+import { deriveTaxColumn, taxColumnAgeLimit, taxColumnOptions } from '@/lib/salary/tax-column'
 import { stockholmYearMonth } from '@/lib/dates/iso'
 
 export interface EmployeeTaxValue {
   f_skatt_status: string
   is_sidoinkomst: boolean
+  /** Idrottsersättning (lib/salary/sports-compensation.ts): no skatteavdrag, no avgifter, no tax table. */
+  sports_compensation: boolean
   tax_table_number: number | null
   tax_column: number
   tax_municipality: string
@@ -46,6 +50,8 @@ interface EmployeeTaxCardProps {
   /** Live personnummer (full or masked): drives the column suggestion. */
   personnummer: string
   initial?: Partial<EmployeeTaxValue>
+  /** The company's legal form may pay idrottsersättning (paysSportsCompensation). */
+  offersSportsCompensation?: boolean
   /** Income year the table/column applies to. Defaults to the current year. */
   year?: number
   disabled?: boolean
@@ -74,6 +80,7 @@ function RequiredMark() {
 export default function EmployeeTaxCard({
   personnummer,
   initial,
+  offersSportsCompensation,
   year,
   disabled,
   flat,
@@ -84,6 +91,9 @@ export default function EmployeeTaxCard({
 
   const [fSkatt, setFSkatt] = useState(initial?.f_skatt_status ?? 'a_skatt')
   const [sido, setSido] = useState(initial?.is_sidoinkomst ?? false)
+  const [sports, setSports] = useState(initial?.sports_compensation ?? false)
+  // Also where it is already set, so it can always be unticked.
+  const showSports = offersSportsCompensation === true || initial?.sports_compensation === true
   const [municipality, setMunicipality] = useState(initial?.tax_municipality ?? '')
   const [tableNumber, setTableNumber] = useState<number | null>(initial?.tax_table_number ?? null)
   const [rate, setRate] = useState<number | null>(null)
@@ -119,13 +129,13 @@ export default function EmployeeTaxCard({
   )
   const [extraTaxTouched, setExtraTaxTouched] = useState(false)
 
-  const requiresTable = fSkatt === 'a_skatt' && !sido
+  const requiresTable = needsTaxTable({ f_skatt_status: fSkatt, is_sidoinkomst: sido, sports_compensation: sports })
 
   const jamkningValue = (() => {
     const n = parseFloat(jamkningPct)
     return Number.isFinite(n) ? n : null
   })()
-  // The jämkning inputs are only rendered for A-skatt without sidoinkomst, so
+  // The jämkning inputs are only rendered where the tax table is, so
   // like tax_table_number they are reported as null otherwise. Hosts must not
   // treat that null as "clear the beslut": the edit page routes the value
   // through jamkningPatch, which omits the keys whenever the inputs were
@@ -167,6 +177,7 @@ export default function EmployeeTaxCard({
     onChangeRef.current({
       f_skatt_status: fSkatt,
       is_sidoinkomst: sido,
+      sports_compensation: sports,
       tax_table_number: requiresTable ? tableNumber : null,
       tax_column: effectiveColumn,
       tax_municipality: municipality.trim(),
@@ -181,6 +192,7 @@ export default function EmployeeTaxCard({
   }, [
     fSkatt,
     sido,
+    sports,
     tableNumber,
     effectiveColumn,
     municipality,
@@ -231,6 +243,22 @@ export default function EmployeeTaxCard({
             </label>
           </div>
         </div>
+
+        {showSports && (
+          <div className="flex items-start gap-2">
+            <Checkbox
+              id="sports_compensation"
+              checked={sports}
+              onCheckedChange={(checked) => setSports(checked === true)}
+              disabled={disabled}
+              className="mt-0.5"
+            />
+            <div className="space-y-1">
+              <Label htmlFor="sports_compensation">{t('tax_sports_label')}</Label>
+              <p className="text-xs text-muted-foreground">{t('tax_sports_hint')}</p>
+            </div>
+          </div>
+        )}
 
         {requiresTable ? (
           <>
@@ -329,7 +357,7 @@ export default function EmployeeTaxCard({
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    {TAX_COLUMN_OPTIONS.map((opt) => (
+                    {taxColumnOptions(incomeYear).map((opt) => (
                       <SelectItem key={opt.value} value={String(opt.value)}>
                         {opt.value}. {opt.label}
                       </SelectItem>
@@ -338,11 +366,11 @@ export default function EmployeeTaxCard({
                 </Select>
                 {!columnTouched && derivedColumn != null ? (
                   <p className="text-xs text-muted-foreground">
-                    {t('tax_column_suggested_under_66')}
+                    {t('tax_column_suggested', { age: taxColumnAgeLimit(incomeYear) })}
                   </p>
                 ) : isSenior && !columnTouched ? (
                   <p className="text-xs text-attn">
-                    {t('tax_column_senior_warning')}
+                    {t('tax_column_senior_warning', { age: taxColumnAgeLimit(incomeYear) })}
                   </p>
                 ) : null}
               </div>
@@ -490,9 +518,11 @@ export default function EmployeeTaxCard({
           </>
         ) : (
           <p className="rounded-lg border border-dashed border-input px-3 py-3 text-sm text-muted-foreground">
-            {sido
-              ? t('tax_no_table_sidoinkomst')
-              : t('tax_no_table_f_skatt')}
+            {fSkatt !== 'f_skatt' && sports
+              ? t('tax_no_table_sports')
+              : sido
+                ? t('tax_no_table_sidoinkomst')
+                : t('tax_no_table_f_skatt')}
           </p>
         )}
     </>

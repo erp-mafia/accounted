@@ -226,6 +226,24 @@ describe('getErrorMessage: unknown-code Error instances never leak raw text (#33
   })
 })
 
+describe('getErrorMessage: a verifikat that is posted and not linked', () => {
+  const entry = getErrorEntry('VOUCHER_POSTED_NOT_LINKED')!
+  const body = (message: string, details: unknown) => ({
+    error: { code: 'VOUCHER_POSTED_NOT_LINKED', message, message_en: entry.message_en, details },
+  })
+
+  it('names the verifikat to open, in both languages', () => {
+    const refusal = body(entry.message_sv, { voucher: 'A7' })
+    expect(getErrorMessage(refusal, { locale: 'sv' })).toBe(`${entry.message_sv} Verifikationen är A7.`)
+    expect(getErrorMessage(refusal, { locale: 'en' })).toBe(`${entry.message_en} The voucher is A7.`)
+  })
+
+  it('leaves a sentence that names it already, and one without a number, as they are', () => {
+    expect(getErrorMessage(body('Verifikation A7 är bokförd.', { voucher: 'A7' }), { locale: 'sv' })).toBe('Verifikation A7 är bokförd.')
+    expect(getErrorMessage(body(entry.message_sv, {}), { locale: 'sv' })).toBe(entry.message_sv)
+  })
+})
+
 describe('getErrorMessage: English locale uses registry English (C9)', () => {
   it('returns the registry English message for a known structured code instead of Swedish', () => {
     const code = 'FISCAL_PERIOD_NOT_FOUND'
@@ -1267,5 +1285,20 @@ describe('AGI_INCOMPLETE_DATA names only what is missing (details.missing_fields
     expect(structured.code).toBe('AGI_INCOMPLETE_DATA')
     expect(structured.message_sv).toBe(PHONE_SV)
     expect(structured.message_en).toBe(PHONE_EN)
+  })
+})
+
+describe('a refusal the browser found itself: a code with no sentence', () => {
+  it('answers with the registry sentence in both languages', () => {
+    const entry = getErrorEntry('INVOICE_VAT_TREATMENT_BUYER_VAT_NUMBER_REQUIRED')!
+    const refusal = { error: { code: 'INVOICE_VAT_TREATMENT_BUYER_VAT_NUMBER_REQUIRED' } }
+    expect(getErrorMessage(refusal, { context: 'invoice' })).toBe(entry.message_sv)
+    expect(getErrorMessage(refusal, { context: 'invoice', locale: 'en' })).toBe(entry.message_en)
+  })
+
+  it('a code nobody registered keeps the context fallback', () => {
+    expect(getErrorMessage({ error: { code: 'NOT_A_CODE' } }, { context: 'invoice' })).toBe(
+      'Kunde inte hantera fakturan. Försök igen.',
+    )
   })
 })

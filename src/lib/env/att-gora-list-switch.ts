@@ -2,7 +2,7 @@
  * ATT_GORA_LIST_COMPANY_IDS: for the listed companies the Att göra area is
  * Hem, Inkorg and Gjort. Inkorg (/att-gora) is one decision inbox of
  * everything that needs the person, one row per affär grouped by its next
- * step (Svara, Hantera, Betala, Koppla, Bokför, Hitta, Godkänn), with what
+ * step (Godkänn, Svara, Hantera, Betala, Koppla, Bokför, Hitta), with what
  * only waits folded at its foot as På väg (lib/worklist/next-step-list.ts),
  * and a row opens beside the list. Att bokföra, Att godkänna and Frågor
  * leave the menu: /att-bokfora leads to the inbox, a link to one proposal

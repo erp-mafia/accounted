@@ -7,6 +7,7 @@ import { invalidateReferenceData } from '@/lib/reference-data/invalidate'
 import { noteActiveCompanyChanged } from '@/lib/company/active-company-changed'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { BULK_SEND_FAILURES_NAMED, bulkSendFailureLines } from '@/lib/invoices/bulk-send'
+import { unconfirmedPayslipsOf } from '@/lib/salary/payslips/delivery-status'
 import { formatCurrency } from '@/lib/utils'
 import type { PendingOperation } from '@/types'
 import { SigningStep } from './SigningStep'
@@ -41,20 +42,33 @@ type PendingT = (key: string, values?: Record<string, string | number>) => strin
 /**
  * A batch send answers per draft (commitBulkSendInvoices): the proposal
  * leaving the list says the batch ran, so the drafts that did not go out are
- * said in a toast, or nobody would know. Null when every draft went out, or
- * for any other operation.
+ * said in a toast, or nobody would know. So are approved payslips the mail
+ * provider gave no clear answer to: they may have arrived. Null when every
+ * draft went out, or for any other operation.
  */
 export function bulkSendPartialToast(
   op: PendingOperation,
-  data: { summary?: { sent?: unknown; failed?: unknown }; results?: unknown } | null | undefined,
+  data: { summary?: { sent?: unknown; failed?: unknown; unconfirmed?: unknown }; results?: unknown; unconfirmed?: unknown } | null | undefined,
   t: PendingT,
 ): { title: string; description: string; variant: 'destructive' } | null {
+  const unclearPayslips = unconfirmedPayslipsOf(op.operation_type, data)
+  if (unclearPayslips > 0) {
+    return {
+      title: t('payslips_unclear_title'),
+      description: t('payslips_unclear_description', { count: unclearPayslips }),
+      variant: 'destructive',
+    }
+  }
   const summary = op.operation_type === 'bulk_send_invoices' ? data?.summary : undefined
   if (typeof summary?.failed !== 'number' || summary.failed <= 0) return null
+  // Mails that may have arrived are no failures: their own lines say to check.
+  const notSent = summary.failed - (typeof summary.unconfirmed === 'number' ? summary.unconfirmed : 0)
   return {
-    title: t('bulk_send_partial_title'),
+    title: t(notSent > 0 ? 'bulk_send_partial_title' : 'bulk_send_unclear_title'),
     description: [
-      t('bulk_send_partial_description', { sent: typeof summary.sent === 'number' ? summary.sent : 0, failed: summary.failed }),
+      notSent > 0
+        ? t('bulk_send_partial_description', { sent: typeof summary.sent === 'number' ? summary.sent : 0, failed: notSent })
+        : '',
       ...bulkSendFailureLines(op.preview_data, data?.results, {
         amount: (total, currency) => formatCurrency(total, currency),
         reason: (error) => getErrorMessage(error, { context: 'invoice' }),

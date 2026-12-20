@@ -67,6 +67,17 @@ describe('resolveInvoicePdfSource', () => {
     expect(resolveInvoicePdfSource({ ...unreadable, archivedThroughInvoice: true })).toEqual(resolveInvoicePdfSource(unreadable))
   })
 
+  it('serves the file of an email with no clear answer, never a new render under the same number', () => {
+    const source = resolveInvoicePdfSource({
+      invoiceId: INVOICE_ID,
+      invoiceStatus: 'sent',
+      deliveriesLoaded: true,
+      deliveries: [emailDelivery({ id: 'unconfirmed', status: 'pending', sent_at: null })],
+    })
+
+    expect(source).toEqual({ kind: 'archived', url: `/api/documents/${DOCUMENT_ID}/inline`, deliveryId: 'unconfirmed', sentAt: null })
+  })
+
   it('picks the newest completed delivery, ignoring pending and failed attempts', () => {
     const source = resolveInvoicePdfSource({
       invoiceId: INVOICE_ID,
@@ -431,6 +442,13 @@ describe('latestSentDeliveryDocumentId', () => {
       created_at: '2026-11-27T09:59:58.000Z',
     }
     expect(latestSentDeliveryDocumentId([copy, imported, mark])).toBe('imported-original')
+  })
+
+  it('takes the file of an email with no clear answer when nothing is known to have gone out: the customer may hold it', () => {
+    const unconfirmed = emailDelivery({ id: 'unconfirmed', status: 'pending', document_attachment_id: 'may-have-arrived', sent_at: null })
+
+    expect(latestSentDeliveryDocumentId([unconfirmed])).toBe('may-have-arrived')
+    expect(latestSentDeliveryDocumentId([unconfirmed, emailDelivery()])).toBe(DOCUMENT_ID)
   })
 
   it('is null when no delivery completed as sent with a file', () => {

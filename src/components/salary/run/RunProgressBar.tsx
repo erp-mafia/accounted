@@ -104,9 +104,10 @@ export function RunProgressBar(props: RunProgressBarProps) {
   // outside this page. Everything else is said by the header's button.
   const exception =
     payslipsAvailable && deliveries && deliveries.failed > 0
-      ? t('rail_payslips_summary', {
+      ? t(deliveries.unconfirmed ? 'rail_payslips_summary_unclear' : 'rail_payslips_summary', {
           sent: deliveries.sent,
-          failed: deliveries.failed,
+          unconfirmed: deliveries.unconfirmed ?? 0,
+          failed: deliveries.failed - (deliveries.unconfirmed ?? 0),
           skipped: deliveries.skipped,
         })
       : run.status === 'booked' && agiState === 'awaiting_signing'

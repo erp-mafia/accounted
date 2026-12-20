@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { runBudget } from '@/lib/api/run-budget'
 import { withServiceCronContext } from '@/lib/api/with-cron-context'
 import { autoLockTarget } from '@/lib/company/auto-lock'
+import { ofLiveCompanies } from '@/lib/company/live-company'
 import { updateCompanySettings } from '@/lib/company/settings-service'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { dbError } from '@/lib/errors/db-error'
@@ -46,11 +47,12 @@ export const GET = withServiceCronContext('cron.bookkeeping_auto_lock', async (_
   const today = todayIsoStockholm()
 
   const rows = await fetchAllRows<AutoLockRow>(({ from, to }) =>
-    ctx.supabase
-      .from('company_settings')
-      .select('company_id, auto_lock_period_days, bookkeeping_locked_through, companies!inner(archived_at, created_by)')
+    ofLiveCompanies(
+      ctx.supabase
+        .from('company_settings')
+        .select('company_id, auto_lock_period_days, bookkeeping_locked_through, companies!inner(archived_at, created_by)'),
+    )
       .not('auto_lock_period_days', 'is', null)
-      .is('companies.archived_at', null)
       .order('company_id', { ascending: true })
       .range(from, to),
   )

@@ -33,11 +33,7 @@ import { isLegalPersonOrgNumber } from '@/lib/invariants/org-number'
 import { displayNameFromRegistry } from '@/lib/parties/registry-name'
 import { registrySummary } from '@/lib/parties/registry-summary'
 import { offerableSearchHits, ownCompanyRoles, ownPersonalNumberHash } from '@/lib/company-lookup/own-firm'
-import {
-  hasForeignCredential,
-  isUnadoptedPendingAccount,
-  revokePendingIdentity,
-} from './lib/bankid-pending'
+import { isUnadoptedPendingAccount, revokePendingIdentity } from '@/lib/auth/pending-bankid'
 import { sendBankIdSignupConfirmation } from './lib/bankid-confirmation-mail'
 import { hashPersonalNumber, encryptPersonalNumberForStorage } from '@/lib/auth/bankid'
 import { generateAuthPassword } from '@/lib/auth/generated-password'
@@ -81,17 +77,16 @@ const PENDING_LOGIN_MESSAGES = {
 
 /**
  * Login attempt by a BankID identity whose address was never proven
- * (`email_verified_at IS NULL`, see lib/bankid-pending.ts). Never mints a
+ * (`email_verified_at IS NULL`, see lib/auth/pending-bankid.ts). Never mints a
  * session. Two outcomes:
  *
- *  - The account has since been adopted through another credential (the real
- *    owner of the address set a password or signed in with Google): the
+ *  - The account is no longer the unconfirmed shell the signup made (its
+ *    address was confirmed, a password set or Google signed in with): the
  *    pending link is revoked so it can never be promoted, and the BankID
  *    holder is told there is no account, which for them is now true.
- *  - Otherwise the account is still the unconfirmed shell the signup made:
- *    the confirmation mail is re-sent (best effort; every attempt costs a
- *    BankID identification, which bounds the volume) and the caller is asked
- *    to confirm first. The message surfaces in the login page, so Swedish,
+ *  - Otherwise the confirmation mail is re-sent (best effort; every attempt
+ *    costs a BankID identification, which bounds the volume) and the caller
+ *    is asked to confirm first. The message surfaces in the login page, so Swedish,
  *    and says only what is known of the re-sent mail (PENDING_LOGIN_MESSAGES).
  */
 async function refusePendingLogin(
@@ -101,9 +96,9 @@ async function refusePendingLogin(
   names: { givenName?: string; surname?: string },
   request: Request,
 ): Promise<NextResponse> {
-  if (!user || hasForeignCredential(user)) {
+  if (!user || !isUnadoptedPendingAccount(user)) {
     if (user) {
-      log.warn('pending bankid identity revoked at login: account adopted by another credential', {
+      log.warn('pending bankid identity revoked at login: account adopted in another way', {
         userId,
       })
     }
@@ -113,9 +108,8 @@ async function refusePendingLogin(
 
   let mail: keyof typeof PENDING_LOGIN_MESSAGES = 'not_sent'
   if (user.email) {
-    // /auth/callback only looks for a pending identity when the flag is set.
-    // Rows created by the old flow (before the column existed) have the flag
-    // missing; heal it here so the re-sent mail can actually promote them.
+    // /auth/callback only looks for a pending identity when the flag is set;
+    // heal a missing one so the re-sent mail can actually promote it.
     if (user.app_metadata?.bankid_pending !== true) {
       await supabase.auth.admin.updateUserById(userId, {
         app_metadata: { ...(user.app_metadata ?? {}), bankid_pending: true },
@@ -123,6 +117,7 @@ async function refusePendingLogin(
     }
     const sent = await sendBankIdSignupConfirmation({
       supabase,
+      userId,
       email: user.email,
       host: forwardedHost(request),
     })
@@ -1230,7 +1225,7 @@ export const ticExtension: Extension = {
           // address and keep a BankID login into it after the stranger adopted
           // it (account pre-hijacking, security audit 2026-09). The address is
           // confirmed by the mail sent below, and only then does the identity
-          // count (see lib/bankid-pending.ts).
+          // count (see lib/auth/pending-bankid.ts).
           //
           // The password is one the person never sees, so it must pass the
           // project's GoTrue password policy on its own: generateAuthPassword
@@ -1346,11 +1341,20 @@ export const ticExtension: Extension = {
           // and /auth/callback promotes the identity when they click.
           const sent = await sendBankIdSignupConfirmation({
             supabase,
+            userId,
             email: trimmedEmail!,
             host,
           })
 
-          if (!sent.ok) {
+          // No clear answer from the email service: the mail may have arrived,
+          // and rolling back would kill the link in it. The account stays, a
+          // BankID login sends a new mail, and a new signup starts over.
+          const mailUnconfirmed = !sent.ok && sent.outcomeUnknown === true
+          if (mailUnconfirmed) {
+            log.error('bankid signup confirmation mail: no clear answer, account kept', { message: sent.message })
+          }
+
+          if (!sent.ok && !mailUnconfirmed) {
             log.error('bankid signup confirmation mail failed', { step: sent.step, message: sent.message })
             await rollbackSignup(`confirmation mail (${sent.step})`)
             // The session was already consumed above, so this flow cannot be
@@ -1377,6 +1381,7 @@ export const ticExtension: Extension = {
             data: {
               status: 'confirmation_sent',
               email: trimmedEmail!,
+              ...(mailUnconfirmed ? { mail_unconfirmed: true } : {}),
             },
           }))
         } catch (error) {
@@ -1505,6 +1510,15 @@ export const ticExtension: Extension = {
           const { personalNumber, givenName, surname } = user
           const pnrHash = hashPersonalNumber(personalNumber)
           const supabase = createServiceClient()
+
+          // A link of this account that was never confirmed counts for
+          // nothing (lib/auth/pending-bankid.ts): this one replaces it.
+          if (auth.user.app_metadata?.bankid_pending === true) {
+            const { data: current } = await supabase.auth.admin.getUserById(userId)
+            if (!current?.user || !await revokePendingIdentity(supabase, userId, current.user.app_metadata)) {
+              return NextResponse.json({ error: 'Failed to link BankID' }, { status: 500 })
+            }
+          }
 
           // Check personnummer not already linked to another user
           const { data: existing } = await supabase

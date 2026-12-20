@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { ofLiveCompanies } from '@/lib/company/live-company'
 import { createLogger } from '@/lib/logger'
 import { DOCUMENT_IMPORT_RUN_KEY, parseDocumentImportRun } from './document-import-run'
 
@@ -40,14 +41,13 @@ async function importedVouchersWithoutFiles(supabase: SupabaseClient, companyId:
  * runs got their number.
  */
 export async function countVouchersWithoutFiles(supabase: SupabaseClient): Promise<number> {
-  const { data, error } = await supabase
-    .from('extension_data')
-    .select('id, company_id, value, updated_at, companies!inner(archived_at)')
+  const { data, error } = await ofLiveCompanies(
+    supabase.from('extension_data').select('id, company_id, value, updated_at, companies!inner(archived_at)'),
+  )
     .eq('extension_id', 'arcim-migration')
     .eq('key', DOCUMENT_IMPORT_RUN_KEY)
     .contains('value', { complete: true, unreachableSources: [{ source: 'voucher_files', reason: 'permission' }] })
     .is('value->>vouchersWithoutFiles', null)
-    .is('companies.archived_at', null)
     .order('updated_at', { ascending: true })
     .limit(COUNT_LIMIT)
   if (error) throw new Error(`underlag runs to count could not be listed: ${error.message}`)

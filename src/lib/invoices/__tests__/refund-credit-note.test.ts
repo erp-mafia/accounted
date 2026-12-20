@@ -28,6 +28,10 @@ vi.mock('@/lib/bookkeeping/cancel-orphaned-entry', () => ({
   cancelOrphanedPaymentEntry: (...args: unknown[]) => mockCancelOrphan(...args),
 }))
 
+// What it reads is tested in unlinked-verifikat.test.ts.
+const mockStanding = vi.hoisted(() => vi.fn(async (): Promise<unknown> => null))
+vi.mock('@/lib/invoices/unlinked-verifikat', () => ({ unlinkedVerifikatRefusal: mockStanding }))
+
 import { buildCreditNoteRefundLines, describeRefundFailure, refundCreditNote, type RefundCreditNoteRow } from '../refund-credit-note'
 
 const { supabase, enqueue, reset, findCalls } = createQueuedMockSupabase()
@@ -218,6 +222,46 @@ describe('refundCreditNote', () => {
       settlementAccountNumber: '1930',
     })
     expect(result).toMatchObject({ ok: true })
+  })
+
+  // The refund's verifikat was posted and its answer lost: the credit note
+  // still reads as owed. allow_duplicate and force do not book it again.
+  it.each([
+    ['a refund', {}],
+    ['a forced refund', { force: true }],
+    ['a dry run', { dryRun: true }],
+  ])('refuses %s whose verifikat is posted already, and names it', async (_label, options) => {
+    enqueueReads()
+    const standing = {
+      code: 'VOUCHER_POSTED_NOT_LINKED' as const,
+      details: { journal_entry_id: 'je-standing', voucher: 'A7', invoice_id: 'cn-1' },
+    }
+    mockStanding.mockResolvedValueOnce(standing)
+
+    const result = await refundCreditNote(supabase as never, 'company-1', 'user-1', {
+      creditNote: CREDIT_NOTE,
+      refundDate: '2026-10-26',
+      settlementAccountNumber: '1930',
+      ...options,
+    })
+    expect(result).toEqual({ ok: false, ...standing })
+    expect(mockStanding).toHaveBeenCalledWith(supabase, 'company-1', ['cn-1'], 'payment')
+    expect(mockPostJournalEntry).not.toHaveBeenCalled()
+    expect(describeRefundFailure(standing as never).message).toContain('Voucher: A7.')
+  })
+
+  it('refuses when the books cannot be read', async () => {
+    enqueueReads()
+    const unread = new Error('timeout')
+    mockStanding.mockRejectedValueOnce(unread)
+
+    const result = await refundCreditNote(supabase as never, 'company-1', 'user-1', {
+      creditNote: CREDIT_NOTE,
+      refundDate: '2026-10-26',
+      settlementAccountNumber: '1930',
+    })
+    expect(result).toEqual({ ok: false, code: 'DB_ERROR', error: unread })
+    expect(mockPostJournalEntry).not.toHaveBeenCalled()
   })
 
   it('refuses a locked refund date before anything is written', async () => {

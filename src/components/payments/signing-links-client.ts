@@ -172,6 +172,7 @@ export function createSigningLinkClient(token: string): SigningClient {
   }
   return {
     verification: false,
+    ordersFixed: true,
     // The link fixes the company and the signing, so its 404 (a link expired,
     // cancelled, unknown or long consumed, a signing not the link's) stays a 404.
     pollEnds: failureEndsPolling,

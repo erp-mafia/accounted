@@ -108,3 +108,15 @@ export function splitDividend(
     rows,
   }
 }
+
+/**
+ * Whether these payouts, offered as the ones that pay a dividend
+ * (dividendPayoutCandidates), do it but for their rounding: a guess the person
+ * confirms. Of several, one link does not settle the others then: KU31 and K10
+ * match to the öre. Payouts of the whole amount are one each, never a set.
+ */
+export function paidByRoundedTransfers(payouts: ReadonlyArray<{ amount: number }>, total: number): boolean {
+  if (payouts.some((p) => p.amount === roundOre(total))) return false
+  const off = Math.abs(roundOre(sumOre(payouts.map((p) => p.amount)) - total))
+  return off > 0 && off < payouts.length
+}

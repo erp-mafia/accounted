@@ -1,0 +1,141 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { createTableMockSupabase } from '@/tests/helpers'
+import { addDaysIso, todayIsoStockholm } from '@/lib/dates/iso'
+import {
+  PaymentProviderError,
+  registerPaymentInitiationProvider,
+  resetPaymentInitiationProviders,
+} from '@/lib/payments/initiation/provider'
+import type { OperationContext } from '@/lib/operations/types'
+import { getErrorMessage } from '@/lib/errors/get-error-message'
+import type { PaymentOrderRow } from '../types'
+import { batch, COMPANY, EXECUTION_DAY, fakeProvider, USER, waitingOrder } from './fixtures'
+
+const mock = vi.hoisted(() => ({ supabase: null as unknown }))
+vi.mock('@/lib/supabase/server', () => ({ createServiceClient: () => mock.supabase }))
+vi.mock('@/lib/auth/resource-psu', () => ({
+  storedBatchPsu: vi.fn().mockResolvedValue('198001019870'),
+  storedBatchSigner: vi.fn().mockResolvedValue({ psuId: '198001019870', ipAddress: null }),
+}))
+
+import { resolvePaymentOrder } from '../lifecycle'
+
+const SIGNED_AT = '2026-10-01T08:05:00Z'
+const NOT_FOUND = new PaymentProviderError('gone', 'PAYMENT_NOT_FOUND', false, 404)
+const rpc = vi.fn()
+let db: ReturnType<typeof createTableMockSupabase>
+let ctx: OperationContext
+
+beforeEach(() => {
+  resetPaymentInitiationProviders()
+  db = createTableMockSupabase({
+    company_settings: { data: { org_number: '556677-8899' } },
+    bankid_identities: { data: null },
+    company_payment_signers: { data: null },
+    payment_order_batches: { data: batch({ status: 'signed', signing_started_at: '2026-09-30T08:00:00Z' }) },
+  })
+  rpc.mockReset().mockResolvedValue({ data: { ok: true, status: 'cancelled' }, error: null })
+  mock.supabase = { ...db.supabase, rpc }
+  ctx = { supabase: db.supabase as never, companyId: COMPANY, userId: USER, log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), child: vi.fn() } as never }
+})
+
+const bankDoesNotFindIt = () => registerPaymentInitiationProvider(fakeProvider({ getPaymentState: vi.fn().mockRejectedValue(NOT_FOUND) }))
+
+describe('a person saying that a payment the bank was given is not at the bank', () => {
+  it.each([
+    ['the bank accepted', { status: 'accepted', signed_at: SIGNED_AT }],
+    ['that waits for a second signatory', { status: 'awaiting_second_signer', signed_at: SIGNED_AT }],
+  ] as Array<[string, Partial<PaymentOrderRow>]>)('keeps the order of one %s when the bank only does not find it', async (_name, overrides) => {
+    bankDoesNotFindIt()
+    db.setTable('payment_orders', { data: [waitingOrder('o1', 1, overrides)] })
+
+    const outcome = await resolvePaymentOrder(ctx, { orderId: 'o1', resolution: 'not_at_bank' })
+
+    const from = addDaysIso(EXECUTION_DAY, 15)
+    expect(outcome).toEqual({
+      ok: false,
+      code: 'PAYMENT_RELEASE_NEEDS_BANK_CHECK',
+      details: { payment_order_id: 'o1', bank_answer: 'not_found', releasable_from: from },
+      messageSv: expect.stringContaining(`den ${from} eller senare`),
+      messageEn: expect.stringContaining(`on ${from} or later`),
+    })
+    expect(rpc).not.toHaveBeenCalled()
+  })
+
+  const paymentDay = (daysAgo: number) => addDaysIso(todayIsoStockholm(), -daysAgo)
+  const accepted = (daysAgo: number) => waitingOrder('o1', 1, { status: 'accepted', signed_at: SIGNED_AT, requested_execution_date: paymentDay(daysAgo) })
+
+  it.each([
+    ['only said, after the payment day', 60, false],
+    ['checked in the online bank before the payment day', -5, true],
+    ['checked in the online bank two weeks after the payment day, to the day', 14, true],
+  ])('keeps it when it is %s', async (_name, daysAgo, checkedOnlineBank) => {
+    bankDoesNotFindIt()
+    db.setTable('payment_orders', { data: [accepted(daysAgo)] })
+
+    const outcome = await resolvePaymentOrder(ctx, { orderId: 'o1', resolution: 'not_at_bank', checkedOnlineBank })
+
+    expect(outcome).toMatchObject({ ok: false, code: 'PAYMENT_RELEASE_NEEDS_BANK_CHECK' })
+    expect(rpc).not.toHaveBeenCalled()
+  })
+
+  it('lets it go once the payment day is more than two weeks past and the person has looked in the online bank', async () => {
+    bankDoesNotFindIt()
+    db.setTable('payment_orders', { data: [accepted(15)] })
+
+    expect(await resolvePaymentOrder(ctx, { orderId: 'o1', resolution: 'not_at_bank', checkedOnlineBank: true })).toEqual({ ok: true, data: { status: 'cancelled' } })
+    expect(rpc).toHaveBeenCalledWith('resolve_payment_order', expect.objectContaining({ p_resolution: 'not_at_bank', p_bank_answer: 'not_found' }))
+  })
+
+  const threeDaysAgo = new Date(Date.now() - 3 * 86_400_000)
+  it.each([
+    ['the last answer of the bank', threeDaysAgo.toISOString(), { data: batch({ status: 'signed' }) }, threeDaysAgo],
+    ['the last BankID start', null, { data: batch({ status: 'created', signing_started_at: threeDaysAgo.toISOString() }) }, threeDaysAgo],
+    ['the making of a new signing, which does not carry the start before it', null, { data: batch({ status: 'created', created_at: threeDaysAgo.toISOString() }) }, threeDaysAgo],
+    ['today when its signing cannot be read', null, { data: null }, new Date()],
+  ])('counts from %s when that is after the payment day', async (_name, providerStatusAt, signing, from) => {
+    bankDoesNotFindIt()
+    db.setTable('payment_orders', { data: [{ ...accepted(60), provider_status_at: providerStatusAt }] })
+    db.setTable('payment_order_batches', signing)
+
+    expect(await resolvePaymentOrder(ctx, { orderId: 'o1', resolution: 'not_at_bank', checkedOnlineBank: true })).toMatchObject({
+      ok: false,
+      code: 'PAYMENT_RELEASE_NEEDS_BANK_CHECK',
+      details: { releasable_from: addDaysIso(todayIsoStockholm(from), 15) },
+    })
+    expect(rpc).not.toHaveBeenCalled()
+  })
+
+  it('shows the day in both languages', () => {
+    const error = { code: 'PAYMENT_RELEASE_NEEDS_BANK_CHECK', message: 'den 2027-01-04 eller senare', message_en: 'on 2027-01-04 or later' }
+    expect(getErrorMessage({ error }, { locale: 'sv' })).toContain('2027-01-04')
+    expect(getErrorMessage({ error }, { locale: 'en' })).toContain('2027-01-04')
+  })
+
+  it.each(['awaiting_signature', 'executed', 'cancelled'] as const)('names no day for one that is %s: it is never let go this way', async (status) => {
+    bankDoesNotFindIt()
+    db.setTable('payment_orders', { data: [waitingOrder('o1', 1, { status })] })
+
+    expect(await resolvePaymentOrder(ctx, { orderId: 'o1', resolution: 'not_at_bank' })).toMatchObject({ ok: false, code: 'PAYMENT_ORDER_NOT_RESOLVABLE' })
+    expect(rpc).not.toHaveBeenCalled()
+  })
+
+  it('never lets go one the bank knows, whatever the person has checked', async () => {
+    registerPaymentInitiationProvider(fakeProvider({ getPaymentState: vi.fn().mockResolvedValue({ providerStatus: 'ACSP', status: 'accepted', messages: [] }) }))
+    db.setTable('payment_orders', { data: [accepted(60)] })
+
+    expect(await resolvePaymentOrder(ctx, { orderId: 'o1', resolution: 'not_at_bank', checkedOnlineBank: true })).toMatchObject({ ok: false, code: 'PAYMENT_ORDER_AT_BANK' })
+    expect(rpc).not.toHaveBeenCalled()
+  })
+
+  it('asks the same of one no provider can be asked about', async () => {
+    db.setTable('payment_orders', { data: [accepted(60)] })
+
+    expect(await resolvePaymentOrder(ctx, { orderId: 'o1', resolution: 'not_at_bank' })).toMatchObject({
+      ok: false,
+      code: 'PAYMENT_RELEASE_NEEDS_BANK_CHECK',
+      details: { bank_answer: 'no_provider' },
+    })
+    expect(rpc).not.toHaveBeenCalled()
+  })
+})

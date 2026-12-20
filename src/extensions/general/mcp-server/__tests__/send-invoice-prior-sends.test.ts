@@ -100,6 +100,16 @@ describe('gnubok_send_invoice: a document already emailed', () => {
     expect(result.message).toContain('already emailed once, last on 2026-11-28')
   })
 
+  it('says the document may already have arrived when an earlier email got no clear answer', async () => {
+    const { supabase } = setup({ data: [{ channel: 'email', status: 'pending', sent_at: null }] })
+
+    const result = await stage(supabase)
+
+    expect(result.preview.unconfirmed_email_sends).toBe(1)
+    expect(result.preview).not.toHaveProperty('prior_email_sends')
+    expect(result.message).toContain('MAY_HAVE_BEEN_EMAILED')
+  })
+
   it('adds nothing for a document never emailed', async () => {
     const { supabase } = setup({ data: [{ channel: 'manual', status: 'marked_sent', sent_at: '2026-11-28T10:00:00Z' }] })
 

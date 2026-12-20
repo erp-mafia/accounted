@@ -23,11 +23,14 @@ import {
   articleLineRate,
   lineArticleFacts,
   resolveLineVatRates,
-  planCustomerSwitchVatSnap,
+  planVatPlanSnap,
   FALLBACK_VAT_RATE,
 } from '@/components/invoices/line-vat-rates'
 import { useArticles, useCompanySettings, useCustomers } from '@/lib/reference-data/hooks'
 import CustomerCombobox from '@/components/customers/CustomerCombobox'
+import { GoodsDestinationField } from '@/components/invoices/GoodsDestinationField'
+import type { GoodsDestinationChoice } from '@/lib/invoices/copy-invoice'
+import { salesOrderVat, sellsGoodsAbroad } from '@/lib/sales-orders/vat-statement'
 import LineDimensionFields from '@/components/dimensions/LineDimensionFields'
 import { hasDimensionValues } from '@/lib/invoices/editor-payload'
 import { sortArticles } from '@/lib/articles/sort'
@@ -192,7 +195,9 @@ export default function SalesOrderForm({ mode, initial, formId, onSubmittingChan
     const items = [...(initial?.items ?? [])].sort((a, b) => a.sort_order - b.sort_order)
     return items.length > 0 ? items.map(lineFromItem) : [blankProductLine(FALLBACK_VAT_RATE)]
   })
-  const [errors, setErrors] = useState<{ customer?: string; lines?: string }>({})
+  const [errors, setErrors] = useState<{ customer?: string; goodsDestination?: string; lines?: string }>({})
+  // An order for goods sold abroad: where they go for the customer picked now.
+  const [goodsDestination, setGoodsDestination] = useState<GoodsDestinationChoice | null>(null)
   const [isSubmitting, setIsSubmitting] = useState(false)
   useEffect(() => {
     onSubmittingChange?.(isSubmitting)
@@ -211,11 +216,17 @@ export default function SalesOrderForm({ mode, initial, formId, onSubmittingChan
     [customers, customerId],
   )
   // The lawful VAT set for the picked customer (0% first for a foreign
-  // business); before a customer is picked, the domestic set.
-  const vatPlan = useMemo(() => resolveLineVatRates(selectedCustomer), [selectedCustomer])
+  // business), or the set of what the order states about its own VAT; before
+  // a customer is picked, the domestic set.
+  const orderVat = orderVatFor(customerId, goodsDestination)
+  const vatPlan = resolveLineVatRates(selectedCustomer, orderVat.kind === 'stated' ? orderVat.pair : null)
   const vatOptions = vatPlan.options.length > 0
     ? vatPlan.options
     : resolveLineVatRates({ customer_type: 'swedish_business', vat_number_validated: false }).options
+
+  function orderVatFor(forCustomerId: string, choice: GoodsDestinationChoice | null) {
+    return initial ? salesOrderVat(initial, forCustomerId, choice) : ({ kind: 'customer' } as const)
+  }
 
   function updateLine(key: string, patch: Partial<LineState>) {
     setLines((prev) => prev.map((l) => (l.key === key ? { ...l, ...patch } : l)))
@@ -286,7 +297,6 @@ export default function SalesOrderForm({ mode, initial, formId, onSubmittingChan
   }
 
   function handleCustomerChange(nextId: string) {
-    const previousDefault = vatPlan.defaultRate
     setCustomerId(nextId)
     const nextCustomer = customers.find((c) => c.id === nextId) ?? null
     // Article lines whose text is still the article's name follow the new
@@ -301,22 +311,34 @@ export default function SalesOrderForm({ mode, initial, formId, onSubmittingChan
       const byIndex = new Map(nameSwaps.map((swap) => [swap.index, swap.description]))
       setLines((prev) => prev.map((l, i) => (byIndex.has(i) ? { ...l, description: byIndex.get(i) as string } : l)))
     }
-    const nextPlan = resolveLineVatRates(nextCustomer)
+    moveLinesToPlan(nextCustomer, orderVatFor(nextId, goodsDestination))
+  }
+
+  // Answered for the picked customer: the lines move to the answer's rates
+  // like on a customer switch.
+  function handleGoodsDestinationAnswer(deliveryCountry: string | null) {
+    const choice: GoodsDestinationChoice = { customer_id: customerId, delivery_country: deliveryCountry }
+    setGoodsDestination(choice)
+    setErrors((prev) => ({ ...prev, goodsDestination: undefined }))
+    moveLinesToPlan(selectedCustomer, orderVatFor(customerId, choice))
+  }
+
+  function moveLinesToPlan(customer: typeof selectedCustomer, vat: ReturnType<typeof orderVatFor>) {
+    const nextPlan = resolveLineVatRates(customer, vat.kind === 'stated' ? vat.pair : null)
     // Only lines still on the previous default follow the customer switch;
     // an explicitly chosen rate is left alone (same rule as the invoice
-    // editor, planCustomerSwitchVatSnap), and each line is judged on the
-    // default for its kind: to a customer whose services are supplied
+    // editor, planVatPlanSnap), and each line is judged on the default for
+    // its kind: to a customer whose services are supplied
     // abroad, a goods article's line has the domestic default. An article
     // the list does not hold counts as goods (lineArticleType).
     setLines((prev) => {
-      const snaps = planCustomerSwitchVatSnap({
+      const snaps = planVatPlanSnap({
         items: prev.map((l) => ({
           vat_rate: l.vat_rate,
           line_type: l.line_type,
           ...lineArticleFacts(l.article_id, articles),
         })),
-        previousDefaultRate: previousDefault,
-        nextDefaultRate: nextPlan.defaultRate,
+        previousDefaultRate: vatPlan.defaultRate,
         previous: vatPlan,
         next: nextPlan,
       })
@@ -354,14 +376,15 @@ export default function SalesOrderForm({ mode, initial, formId, onSubmittingChan
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
-    const nextErrors: { customer?: string; lines?: string } = {}
+    const nextErrors: typeof errors = {}
     if (!customerId) nextErrors.customer = t('validation_customer_required')
+    else if (orderVat.kind === 'choose') nextErrors.goodsDestination = t('validation_goods_destination_required')
     const productLines = lines.filter((l) => l.line_type === 'product')
     if (productLines.length === 0 || productLines.some((l) => !l.description.trim())) {
       nextErrors.lines = t('validation_lines_required')
     }
     setErrors(nextErrors)
-    if (nextErrors.customer || nextErrors.lines) return
+    if (nextErrors.customer || nextErrors.goodsDestination || nextErrors.lines) return
 
     const items: SalesOrderItemInput[] = lines.map((l) => ({
       ...(l.id ? { id: l.id } : {}),
@@ -383,6 +406,9 @@ export default function SalesOrderForm({ mode, initial, formId, onSubmittingChan
 
     const body = {
       customer_id: customerId,
+      ...(goodsDestination?.customer_id === customerId
+        ? { delivery_country: goodsDestination.delivery_country }
+        : {}),
       order_date: orderDate,
       requested_delivery_date: requestedDeliveryDate || null,
       // Replaces the stored bag; starts from it, so an untouched save is a no-op.
@@ -447,6 +473,18 @@ export default function SalesOrderForm({ mode, initial, formId, onSubmittingChan
             emptyLabel={t('no_customers_yet')}
           />
           {errors.customer && <p className="mt-2 text-sm text-destructive">{errors.customer}</p>}
+          {initial && customerId && orderVat.kind !== 'customer_bound' && sellsGoodsAbroad(initial) && (
+            <div className="mt-4 space-y-2">
+              <GoodsDestinationField
+                id="so-goods-destination"
+                carried={orderVat}
+                onAnswer={handleGoodsDestinationAnswer}
+                // The lines follow the answer by the customer's card, so it waits for the list.
+                disabled={!selectedCustomer || customersLoading}
+              />
+              {errors.goodsDestination && <p className="text-sm text-destructive">{errors.goodsDestination}</p>}
+            </div>
+          )}
         </div>
       </DetailSection>
 

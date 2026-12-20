@@ -185,6 +185,15 @@ export interface LegalFormProfile {
      */
     housingKeyRatios: boolean
   }
+  payroll: {
+    /**
+     * Whether an employee may be paid idrottsersättning without skatteavdrag
+     * and avgifter below half a prisbasbelopp a year (SAL 2 kap. 19 §, SFL 10
+     * kap. 4 § 4): only an ideell förening that promotes sport. Whether this
+     * one does is the association's own answer, given per employee.
+     */
+    sportsCompensation: boolean
+  }
   /**
    * Swedish nouns that differ by law, for labels that name the thing on its
    * own. Sentences stay form-neutral ("företaget", "verksamheten"): Swedish

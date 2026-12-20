@@ -1,5 +1,5 @@
-import type { Customer, SalesOrderItemInput } from '@/types'
-import { getVatRules, getPermittedVatRates } from '@/lib/invoices/vat-rules'
+import type { SalesOrderItemInput } from '@/types'
+import { resolveInvoiceVatRules, type InvoiceVatOverride, type VatTreatmentCustomer } from '@/lib/invoices/vat-rules'
 import { computeLineNet, computeLineVat } from '@/lib/bookkeeping/invoice-line-amounts'
 import { roundOre } from '@/lib/money'
 
@@ -40,17 +40,14 @@ export type NormalizeLinesResult =
 
 export function normalizeSalesOrderLines(
   items: SalesOrderItemInput[],
-  customer: Pick<Customer, 'customer_type' | 'vat_number_validated'> & {
-    country?: string | null
-    /** ML 6 kap. 58-59 §§; every caller passes the full row. */
-    services_supplied_abroad?: boolean | null
-  },
+  /** Every caller passes the full row. */
+  customer: VatTreatmentCustomer,
+  /** What the order states about its own VAT (vat-statement.ts); absent: the customer's card decides. */
+  vatStatement?: InvoiceVatOverride | null,
 ): NormalizeLinesResult {
-  const abroad = customer.services_supplied_abroad
-  const vatRules = getVatRules(customer.customer_type, customer.vat_number_validated, customer.country, abroad)
-  const allowed = new Set(
-    getPermittedVatRates(customer.customer_type, customer.vat_number_validated, customer.country, abroad).map((r) => r.rate),
-  )
+  const resolved = resolveInvoiceVatRules(customer, vatStatement)
+  if (!resolved.ok) return { ok: false, code: resolved.code, details: resolved.details }
+  const allowed = new Set(resolved.permittedRates.map((r) => r.rate))
 
   const rows: SalesOrderLineRow[] = []
   let subtotal = 0
@@ -76,7 +73,7 @@ export function normalizeSalesOrderLines(
       })
       continue
     }
-    const rate = item.vat_rate !== undefined ? item.vat_rate : vatRules.rate
+    const rate = item.vat_rate !== undefined ? item.vat_rate : resolved.rules.rate
     if (!allowed.has(rate)) {
       // Same envelope the invoice builder answers for a rate the customer
       // type does not permit (e.g. 25 % to a validated EU business).

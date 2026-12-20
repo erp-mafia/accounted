@@ -38,7 +38,7 @@ export function SkvStep({ ctx }: { ctx: BooksCtx }) {
   const tOmbud = useTranslations('skatteverket_ombud')
   const errorLocale = useLocale() as ErrorLocale
   const { appName } = useBranding()
-  const { state, dispatch, flags, findings, loadFindings, landedError } = ctx
+  const { state, dispatch, flags, findings, loadFindings, landedError, leaveTo } = ctx
   const phase = state.skvPhase
   const [saldo, setSaldo] = useState<number | null>(null)
   const [attn, setAttn] = useState<string | null>(landedError)
@@ -316,6 +316,7 @@ export function SkvStep({ ctx }: { ctx: BooksCtx }) {
           ledger={inBooks === false ? null : (findings?.skv.ledgerSkattekonto ?? null)}
           account={findings?.skv.skattekontoAccount ?? '1630'}
           next={findings?.skv.nextDeadlines[0] ?? null}
+          onOpen={leaveTo}
         />
       ) : null}
       {phase === 'done' && inBooks !== null ? (
@@ -358,12 +359,15 @@ function SkvSaldo({
   ledger,
   account,
   next,
+  onOpen,
 }: {
   saldo: number | null
   ledger: number | null
   /** The skattekonto account the ledger figure is on: 1630, or 2012. */
   account: string
   next: { type: string; dueDate: string } | null
+  /** Follows the link out of the act (BooksCtx.leaveTo). */
+  onOpen: (href: string) => void
 }) {
   const t = useTranslations('books')
   const { locale, formatDateLong } = useFormat()
@@ -381,7 +385,16 @@ function SkvSaldo({
       )}
       {saldo !== null && ledger !== null ? (
         differs ? (
-          <a href="/skattekonto" className="skv-line is-attn">{t('skv_diff_short', { ledger: fmtKr(ledger, locale), account })}</a>
+          <a
+            href="/skattekonto"
+            className="skv-line is-attn"
+            onClick={(event) => {
+              event.preventDefault()
+              onOpen('/skattekonto')
+            }}
+          >
+            {t('skv_diff_short', { ledger: fmtKr(ledger, locale), account })}
+          </a>
         ) : (
           <p className="skv-line">{t('skv_reconciled_short')}</p>
         )

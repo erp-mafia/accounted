@@ -131,8 +131,8 @@ export interface ProviderPaymentState {
   secondSignatureViaApi?: boolean
   /**
    * Why the bank refused the payment, as a code (PSU_RIGHTS_MISSING), when
-   * the status is rejected or failed and the provider said. Kept on the order
-   * as provider_error_code. Absent otherwise.
+   * the status is rejected or failed, or cancelled after a refusal, and the
+   * provider said. Kept on the order as provider_error_code. Absent otherwise.
    */
   refusalCode?: string
 }

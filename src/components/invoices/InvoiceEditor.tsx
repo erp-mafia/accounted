@@ -48,6 +48,7 @@ import {
   FALLBACK_VAT_RATE,
 } from '@/components/invoices/line-vat-rates'
 import { VatTreatmentNotice } from '@/components/invoices/VatTreatmentNotice'
+import { GoodsDestinationField } from '@/components/invoices/GoodsDestinationField'
 import { AttnLine } from '@/components/ui/attn-line'
 import { deriveSwedishVatNumber } from '@/lib/vat/vat-number'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -149,7 +150,13 @@ import {
   isUsableInvoicePayee,
 } from '@/lib/cash-accounts/invoice-payee-rules'
 import { chooseForeignInvoicePayee } from '@/lib/invoices/choose-foreign-payee'
-import type { InvoiceCopyInitial } from '@/lib/invoices/copy-invoice'
+import {
+  carriedInvoiceVat,
+  carriesOwnVat,
+  statedInvoiceVat,
+  type GoodsDestinationChoice,
+  type InvoiceCopyInitial,
+} from '@/lib/invoices/copy-invoice'
 import {
   DELIVERY_ADDRESS_MAX_LENGTH,
   EMPTY_DELIVERY_ADDRESS_FORM,
@@ -166,6 +173,7 @@ import {
   domesticReverseChargeStatement,
   hasDimensionValues,
   selfBilledQuantityRefusals,
+  type EditorVatStatement,
 } from '@/lib/invoices/editor-payload'
 import { InvoiceEditorShell, type EditorPane } from '@/components/invoices/editor/InvoiceEditorShell'
 import { EditorTopBar, channelMark, type TopBarMenuEntry } from '@/components/invoices/editor/EditorTopBar'
@@ -213,6 +221,7 @@ import {
 } from '@/lib/invoices/editor/voucher-preview'
 import { isPaidAtIssueAccount, paidAtIssueBlockReason } from '@/lib/invoices/paid-at-issue'
 import { persistAndSend } from '@/lib/invoices/editor/send-sequence'
+import { isUnconfirmedSend } from '@/lib/invoices/unconfirmed-send'
 import { preIssueRefusal } from '@/lib/invoices/editor/pre-issue-refusal'
 import { sellerAndPartiesRefusal } from '@/lib/invoices/issuable'
 import {
@@ -439,6 +448,7 @@ const PAYEE_DEFAULT = '__default__'
 // The Land picker's "Kundens land": the delivery address states no country of
 // its own ('' in the form, null stored).
 const DELIVERY_COUNTRY_CUSTOMER = '__customer__'
+const GOODS_DESTINATION_ID = 'invoice-goods-destination'
 
 // The intents that go through the confirm dialog: a send, a create without
 // sending, or a kontantfaktura issued already paid (all lock a number).
@@ -822,8 +832,18 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
   // (outside_scope, 8313), so the rules, the rates and the preview read it.
   const storedOutsideScope = initial?.vat_treatment_override === 'outside_scope'
   const [domesticReverseCharge, setDomesticReverseCharge] = useState<boolean>(
-    storedDomesticReverseCharge || copyInitial?.domestic_reverse_charge === true,
+    storedDomesticReverseCharge || copyInitial?.vat_statement?.vat_treatment === 'reverse_charge_domestic',
   )
+  // A copy's source, or the draft itself, may state its VAT beyond the
+  // customer's card (goods sold abroad, or Swedish VAT on purpose). The same
+  // customer keeps it; for another one the person says where the goods go
+  // (lib/invoices/copy-invoice.ts).
+  const carriedVatSource =
+    copyInitial ?? (initial ? { customer_id: initial.customer_id, vat_statement: statedInvoiceVat(initial) } : null)
+  const [goodsDestination, setGoodsDestination] = useState<GoodsDestinationChoice | null>(null)
+  // The pair a customer's invoice states, as of the last render: read by the
+  // customer sync effect, like the ref below.
+  const carriedVatPairRef = useRef<(customerId: string) => InvoiceVatOverride | null>(() => null)
   // The tick where it can apply (VAT-registered seller, a document that
   // carries VAT, not a received självfaktura), as of the last render: the
   // customer sync effect reads it without re-running on every toggle.
@@ -844,6 +864,16 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
   const [paidAccountChoice, setPaidAccountChoice] = useState('')
   const [paidEmailReceipt, setPaidEmailReceipt] = useState(true)
   const [pendingData, setPendingData] = useState<FormData | null>(null)
+  // The VAT statement those values were sent with: the form stays open behind
+  // the bank-details setup, so the live one may be for another customer by then.
+  const [pendingVatStatement, setPendingVatStatement] = useState<EditorVatStatement | undefined>(undefined)
+  // The form's customer and VAT as they are now, for a send that resumes after
+  // a request: its closure is from the render the request started in.
+  const liveVatRef = useRef<{ customerId: string; statement: EditorVatStatement | undefined; blocked: boolean }>({
+    customerId: '',
+    statement: undefined,
+    blocked: false,
+  })
   // The channel the user picked in the caret menu; null = the default
   // (lib/invoices/editor/channel.ts).
   const [channelChoice, setChannelChoice] = useState<EditorChannel | null>(null)
@@ -1148,7 +1178,8 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
         },
   })
 
-  useUnsavedChanges(isDirty)
+  // The goods' destination is kept beside the form, so its answer counts too.
+  useUnsavedChanges(isDirty || goodsDestination !== null)
 
   // Set date defaults on client only to avoid hydration mismatch. Skipped when
   // editing: the draft's own dates are already loaded into the form.
@@ -2016,7 +2047,9 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
           customer,
           storedOutsideScope
             ? OUTSIDE_SCOPE
-            : isSwedishBusiness && domesticReverseChargeArmedRef.current ? DOMESTIC_REVERSE_CHARGE : null,
+            : isSwedishBusiness && domesticReverseChargeArmedRef.current
+              ? DOMESTIC_REVERSE_CHARGE
+              : carriedVatPairRef.current(customer.id),
         )
         const nextDefaultRate = nextPlan.defaultRate
         if (didInitialCustomerSync.current) {
@@ -2143,7 +2176,7 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
       vat_number_validated: true,
       vat_number_validated_at: new Date().toISOString(),
     }
-    const validatedPlan = resolveLineVatRates(validatedCustomer)
+    const validatedPlan = resolveLineVatRates(validatedCustomer, carriedVatPairRef.current(validatedCustomer.id))
     const nextDefaultRate = validatedPlan.defaultRate
     const snaps = planCustomerSwitchVatSnap({
       items: withArticleTypes(watchItems),
@@ -2242,43 +2275,120 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
   const buyerVatNumberMissing = domesticReverseChargeRules?.ok === false
   // Organisationsnummer + 01; null for a masked personnummer (enskild firma).
   const derivedBuyerVatNumber = buyerVatNumberMissing ? deriveSwedishVatNumber(selectedCustomer?.org_number) : null
-  // The invoice's own VAT treatment on the wire: ticked states it, unticked on
-  // a draft that had it clears it, anything else leaves a stored one alone.
-  const vatStatement = domesticReverseChargeStatement({
-    checked: domesticReverseChargeOn,
-    stored: storedDomesticReverseCharge,
-  })
+  // What the invoice carries from its source for the customer picked now. The
+  // ticked checkbox is the person's own statement, so it comes first. Read off
+  // the form's customer, not the loaded card: a save before the list has
+  // loaded must not lose the statement.
+  const documentCarriesVat = vatRegistered && mode !== 'self_billed' && watchDocumentType !== 'delivery_note'
+  const carriedVatApplies = documentCarriesVat && !domesticReverseChargeOn
+  // The checkbox left out: what stands once it is unticked or the customer
+  // it belongs to is left.
+  const carriedVatFor = (customerId: string, choice: GoodsDestinationChoice | null) =>
+    carriedVatSource && documentCarriesVat && customerId
+      ? carriedInvoiceVat(carriedVatSource, customerId, choice)
+      : ({ kind: 'customer' } as const)
+  const carriedVat = domesticReverseChargeOn
+    ? ({ kind: 'customer' } as const)
+    : carriedVatFor(watchCustomerId, goodsDestination)
+  carriedVatPairRef.current = (customerId) => {
+    const carried = carriedVatFor(customerId, goodsDestination)
+    return carried.kind === 'stated' ? carried.pair : null
+  }
+  const carriedVatRules =
+    carriedVat.kind === 'stated' && selectedCustomer ? resolveInvoiceVatRules(selectedCustomer, carriedVat.pair) : null
+  const goodsDestinationOpen = carriedVat.kind === 'choose'
+  const goodsDestinationShown =
+    carriedVatApplies && Boolean(watchCustomerId) && carriesOwnVat(carriedVatSource?.vat_statement) &&
+    Boolean(carriedVatSource?.vat_statement?.delivery_country)
+  // The invoice's own VAT treatment on the wire: ticked or carried states it;
+  // a draft that had one it no longer has clears it; anything else leaves a
+  // stored one alone.
+  const vatStatement =
+    carriedVat.kind === 'stated'
+      ? carriedVat.pair
+      : domesticReverseChargeStatement({
+          checked: domesticReverseChargeOn,
+          stored:
+            storedDomesticReverseCharge ||
+            (isEditMode && carriedVatApplies && carriesOwnVat(carriedVatSource?.vat_statement)),
+        })
+
+  // A saved edit that leaves the stored statement as it is leaves it out, so a
+  // correction saved from elsewhere meanwhile stands (the PATCH keeps it). A
+  // send states what its confirm shows.
+  const vatStatementToSave =
+    isEditMode && carriedVat.kind === 'stated' && carriedVat.pair === carriedVatSource?.vat_statement
+      ? undefined
+      : vatStatement
+
+  liveVatRef.current = {
+    customerId: watchCustomerId,
+    statement: vatStatement,
+    blocked: goodsDestinationOpen || carriedVatRules?.ok === false,
+  }
 
   const vatRules = outsideScopeRules?.ok
     ? outsideScopeRules.rules
     : domesticReverseChargeRules?.ok
       ? domesticReverseChargeRules.rules
-      : selectedCustomer
-        ? getVatRules(
-            selectedCustomer.customer_type,
-            selectedCustomer.vat_number_validated,
-            selectedCustomer.country,
-            selectedCustomer.services_supplied_abroad,
-          )
-        : null
+      : carriedVatRules?.ok
+        ? carriedVatRules.rules
+        : selectedCustomer
+          ? getVatRules(
+              selectedCustomer.customer_type,
+              selectedCustomer.vat_number_validated,
+              selectedCustomer.country,
+              selectedCustomer.services_supplied_abroad,
+            )
+          : null
 
   // Rendered options and the default are deliberately two different sets:
   // `options` is what may LAWFULLY appear on a line (getPermittedVatRates),
   // `defaultRates` / `defaultRate` is what the form OFFERS by itself
   // (getAvailableVatRates). See components/invoices/line-vat-rates.ts.
-  const vatPlanOverride = outsideScopeOn ? OUTSIDE_SCOPE : domesticReverseChargeOn ? DOMESTIC_REVERSE_CHARGE : null
+  const vatPlanOverride = outsideScopeOn
+    ? OUTSIDE_SCOPE
+    : domesticReverseChargeOn
+      ? DOMESTIC_REVERSE_CHARGE
+      : carriedVat.kind === 'stated'
+        ? carriedVat.pair
+        : null
   const vatRatePlan = resolveLineVatRates(selectedCustomer, vatPlanOverride)
 
   // Ticking moves every priced line to 0 % (the only lawful rate under
   // omvänd betalningsskyldighet); unticking moves them back to the
-  // customer's default, like a customer switch (line-vat-rates.ts).
+  // customer's default, or the carried statement's, like a customer switch
+  // (line-vat-rates.ts).
   function handleDomesticReverseChargeChange(next: boolean) {
     setDomesticReverseCharge(next)
     if (!selectedCustomer) return
-    const nextPlan = resolveLineVatRates(selectedCustomer, next ? DOMESTIC_REVERSE_CHARGE : null)
+    const nextPlan = resolveLineVatRates(
+      selectedCustomer,
+      next ? DOMESTIC_REVERSE_CHARGE : carriedVatPairRef.current(selectedCustomer.id),
+    )
     for (const snap of planVatPlanSnap({
       items: watchItems ?? [],
       previousDefaultRate: previousDefaultRateRef.current,
+      next: nextPlan,
+    })) {
+      setValue(`items.${snap.index}.vat_rate`, snap.rate, { shouldDirty: true })
+    }
+    previousDefaultRateRef.current = nextPlan.defaultRate
+    previousLineDefaultsRef.current = nextPlan
+  }
+
+  // Where the goods go for this customer, answered: the lines move to the
+  // answer's rates like a customer switch (line-vat-rates.ts).
+  function handleGoodsDestinationChange(deliveryCountry: string | null) {
+    if (!selectedCustomer) return
+    const choice: GoodsDestinationChoice = { customer_id: watchCustomerId, delivery_country: deliveryCountry }
+    setGoodsDestination(choice)
+    const carried = carriedVatFor(watchCustomerId, choice)
+    const nextPlan = resolveLineVatRates(selectedCustomer, carried.kind === 'stated' ? carried.pair : null)
+    for (const snap of planVatPlanSnap({
+      items: withArticleTypes(watchItems),
+      previousDefaultRate: previousDefaultRateRef.current,
+      previous: previousLineDefaultsRef.current,
       next: nextPlan,
     })) {
       setValue(`items.${snap.index}.vat_rate`, snap.rate, { shouldDirty: true })
@@ -2340,9 +2450,11 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
   // draft page, the MCP approval card and the API responses carry. Empty
   // when there is nothing to explain. Swedish VAT to an EU customer whose
   // reverse charge is blocked needs an explicit confirm before creation.
-  // A räntefaktura's treatment is its own, not the customer's: nothing to explain.
+  // A räntefaktura's treatment is its own, not the customer's, and so is one
+  // carried from the source: nothing to explain.
+  const statedVatHolds = carriedVatRules?.ok === true && !carriedVatRules.explainFromCustomer
   const vatWarnings =
-    selectedCustomer && vatRegistered && !outsideScopeOn ? explainVatTreatment(selectedCustomer, effectiveLineVatRates) : []
+    selectedCustomer && vatRegistered && !outsideScopeOn && !statedVatHolds ? explainVatTreatment(selectedCustomer, effectiveLineVatRates) : []
   const needsSwedishVatAcknowledgement = requiresSwedishVatAcknowledgement(vatWarnings, effectiveLineVatRates)
   // A non-momsregistrerad company never charges VAT: hide the Moms column and
   // book every line momsfritt. `vatRegistered` is the single switch the whole
@@ -2857,6 +2969,27 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
   // to the first missing field (onInvalidSubmit) instead of reading as dead.
   function requestIntent(intent: EditorIntent) {
     if (inFlight || !canWrite) return
+    // Nothing is saved, a draft neither, before the goods' destination is
+    // answered: the customer's card alone would book them as services.
+    if (goodsDestinationOpen) {
+      setPane('form')
+      setPaymentPanelOpen(false)
+      // After the menu that chose the action has closed.
+      window.setTimeout(() => focusStep({ kind: 'goods_destination' }), 0)
+      return
+    }
+    // A statement the server refuses for this customer: say why before the
+    // confirm, which would show the customer's own VAT. A saved edit that
+    // leaves the statement to the stored row is the server's to judge.
+    if (carriedVatRules?.ok === false && !(intent.kind === 'save_changes' && vatStatementToSave === undefined)) {
+      const saving = intent.kind === 'save_draft' || intent.kind === 'save_changes'
+      toast({
+        title: saving ? t('save_draft_failed_title') : tShell('toast_cannot_send_title'),
+        description: getErrorMessage({ error: { code: carriedVatRules.code } }, { locale, context: 'invoice' }),
+        variant: 'destructive',
+      })
+      return
+    }
     switch (intent.kind) {
       case 'save_changes':
         void handleSubmit(saveEdit, onInvalidSubmit)()
@@ -2955,6 +3088,7 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
       return
     }
     setPendingData(data)
+    setPendingVatStatement(vatStatement)
     // Re-fetch the preview right before the confirm so the displayed number
     // reflects any concurrent invoice creations. Skip for delivery notes and
     // for a draft that already holds its number. Bounded: this blocks the
@@ -2974,7 +3108,32 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
         // Preview is best-effort; the allocator at create time is the source of truth.
       }
     }
+    if (!vatStandsAsPressed(data.customer_id, vatStatement)) return
     continueToConfirm(intent, data.document_type)
+  }
+
+  // The editor stays open while a send waits for the number preview or the
+  // bank-details form. It goes on only for the customer and VAT it was pressed
+  // with; otherwise the person presses send again, so the confirm never shows
+  // another invoice than the one that is issued.
+  function vatStandsAsPressed(customerId: string, statement: EditorVatStatement | undefined) {
+    const live = liveVatRef.current
+    return (
+      !live.blocked &&
+      customerId === live.customerId &&
+      statement?.vat_treatment === live.statement?.vat_treatment &&
+      statement?.delivery_country === live.statement?.delivery_country
+    )
+  }
+
+  function resumeQueuedIntent(done: { bank?: boolean; logo?: boolean }) {
+    if (!queuedIntent || !pendingData) return
+    if (!vatStandsAsPressed(pendingData.customer_id, pendingVatStatement)) {
+      // Only this send: a newer one may already wait in its place.
+      setQueuedIntent((current) => (current === queuedIntent ? null : current))
+      return
+    }
+    continueToConfirm(queuedIntent, pendingData.document_type, done)
   }
 
   // The gates in front of the confirm, in order: payment details that print
@@ -3044,9 +3203,7 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
       } else {
         setValue('payment_cash_account_id', cashAccountId, { shouldDirty: true })
       }
-      if (queuedIntent && pendingData) {
-        continueToConfirm(queuedIntent, pendingData.document_type, { bank: true })
-      }
+      resumeQueuedIntent({ bank: true })
     } catch (err) {
       toast({ title: tPay('foreign_choose_failed'), description: getErrorMessage(err, { locale }), variant: 'destructive' })
     } finally {
@@ -3058,9 +3215,7 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
     setAddingPayee(false)
     await refetchCompanySettings()
     setPreviewRefreshKey((key) => key + 1)
-    if (queuedIntent && pendingData) {
-      continueToConfirm(queuedIntent, pendingData.document_type, { bank: true })
-    }
+    resumeQueuedIntent({ bank: true })
   }
 
   // A company setting changed in the payment panel: patch the cached row so
@@ -3081,9 +3236,7 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
     setShowLogoPrompt(false)
     setLogoPromptDone(true)
     setPreviewRefreshKey((key) => key + 1)
-    if (queuedIntent && pendingData) {
-      continueToConfirm(queuedIntent, pendingData.document_type, { bank: true, logo: true })
-    }
+    resumeQueuedIntent({ bank: true, logo: true })
   }
 
   // "Skapa utan att skicka": the numbered document, nothing sent (what
@@ -3098,7 +3251,7 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
     const sanitizedPayload = buildInvoiceWritePayload(withQuoteValidity(pendingData), {
       oreRounding,
       defaultDims,
-      vatStatement,
+      vatStatement: pendingVatStatement,
     })
 
     try {
@@ -3148,7 +3301,7 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
         invoiceId: initial?.id ?? null,
         invoiceNumber: initial?.invoice_number ?? null,
         documentType: pendingData.document_type,
-        payload: buildInvoiceWritePayload(withQuoteValidity(pendingData), { oreRounding, defaultDims, vatStatement }),
+        payload: buildInvoiceWritePayload(withQuoteValidity(pendingData), { oreRounding, defaultDims, vatStatement: pendingVatStatement }),
         channel,
         // A saved draft attaches its files at once (the confirm's section
         // targets it); only a new document's files wait for the save.
@@ -3175,9 +3328,16 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
         if (result.invoiceId) {
           // The document exists now: a retry from here would create a second
           // one, so the detail page takes over.
+          // No clear answer from the mail provider: the customer may have it
+          // already, so the toast never offers to send it from there.
+          const unclear = isUnconfirmedSend(result.error)
+          // Booked already, or issued with its books unread: the refusal says
+          // what to do, and sending it from there is not it.
+          const code = (result.error as { error?: { code?: unknown } } | null)?.error?.code
+          const booksFirst = code === 'VOUCHER_POSTED_NOT_LINKED' || code === 'INVOICE_MARK_SENT_BOOKING_UNREAD'
           toast({
-            title: tShell('toast_saved_not_sent_title'),
-            description: tShell('toast_saved_not_sent', { error: description }),
+            title: tShell(unclear ? 'toast_send_unclear_title' : 'toast_saved_not_sent_title'),
+            description: unclear || booksFirst ? description : tShell('toast_saved_not_sent', { error: description }),
             variant: 'destructive',
           })
           setConfirmIntent(null)
@@ -3198,14 +3358,16 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
         // is downloaded on the detail page.
         toast({
           title: tShell('toast_paid_title'),
-          description: result.receiptFailed
-            ? tShell('toast_paid_receipt_failed')
-            : result.partial
-              ? tSend('mark_partial_success')
-              : channel === 'email'
-                ? tShell('toast_paid_emailed')
-                : undefined,
-          ...(result.receiptFailed || result.partial ? { variant: 'destructive' as const } : {}),
+          description: result.receiptUnclear
+            ? tShell('toast_paid_receipt_unclear')
+            : result.receiptFailed
+              ? tShell('toast_paid_receipt_failed')
+              : result.partial
+                ? tSend('mark_partial_success')
+                : channel === 'email'
+                  ? tShell('toast_paid_emailed')
+                  : undefined,
+          ...(result.receiptFailed || result.receiptUnclear || result.partial ? { variant: 'destructive' as const } : {}),
         })
         setConfirmIntent(null)
         router.replace(
@@ -3328,6 +3490,9 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
     switch (step.kind) {
       case 'customer':
         customerTriggerRef.current?.focus()
+        break
+      case 'goods_destination':
+        document.getElementById(GOODS_DESTINATION_ID)?.focus()
         break
       case 'invoice_date':
       case 'received_date':
@@ -3462,7 +3627,7 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
     const payload = buildInvoiceWritePayload(withQuoteValidity(data), {
       oreRounding,
       defaultDims,
-      vatStatement,
+      vatStatement: vatStatementToSave,
     })
 
     try {
@@ -3532,6 +3697,7 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
   const nextStep = deriveNextStep({
     isSelfBilled,
     customerSelected: Boolean(watchCustomerId),
+    goodsDestinationOpen,
     invoiceDate: watchInvoiceDate || '',
     dueDate: (isQuoteDoc ? watchValidUntil : watchDueDate) || '',
     receivedDate: watchReceivedDate || '',
@@ -3555,6 +3721,7 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
 
   const nextStepLabels: Record<Exclude<NextStep['kind'], 'ready' | 'row_incomplete'>, string> = {
     customer: t('next_step_customer'),
+    goods_destination: t('next_step_goods_destination'),
     invoice_date: t('next_step_invoice_date'),
     due_date: isQuoteDoc ? t('next_step_valid_until') : t('next_step_due_date'),
     rows_empty: t('next_step_add_row'),
@@ -3649,7 +3816,11 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
         oreRounding,
         defaultDims,
         invoiceNumber: printedNumber ?? null,
-        vatStatement: outsideScopeOn ? OUTSIDE_SCOPE : domesticReverseChargeRules?.ok ? vatStatement : undefined,
+        vatStatement: outsideScopeOn
+          ? OUTSIDE_SCOPE
+          : domesticReverseChargeRules?.ok || carriedVatRules?.ok
+            ? vatStatement
+            : undefined,
         lateInterestInvoice: initial?.is_late_interest_invoice === true,
       })
   const previewBody = previewRequest ? JSON.stringify(previewRequest) : null
@@ -4192,6 +4363,7 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
         invoiceDate: confirmData.invoice_date,
         currency: confirmCurrency,
         vatTreatment: vatRules?.treatment ?? 'standard_25',
+        deliveryCountry: carriedVatRules?.ok && carriedVat.kind === 'stated' ? carriedVat.pair.delivery_country : null,
         vatRegistered,
         defaultVatRate: vatRules?.rate || 25,
         items: confirmData.items,
@@ -4586,6 +4758,30 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
                     }
                   >
                     {tForm('domestic_reverse_charge_vat_missing')}
+                  </AttnLine>
+                )}
+              </div>
+            )}
+
+            {/* A copy of, or a draft for, goods sold abroad: where they go
+                decides the VAT, so it is shown, and asked again for another
+                customer (lib/invoices/copy-invoice.ts). */}
+            {goodsDestinationShown && (
+              <div className="mt-4 space-y-2">
+                <GoodsDestinationField
+                  id={GOODS_DESTINATION_ID}
+                  carried={carriedVat}
+                  onAnswer={handleGoodsDestinationChange}
+                  // The rows follow the answer by the customer's card, so it waits for the list.
+                  disabled={!selectedCustomer || customersLoading}
+                  labelClassName={FIELD_LABEL_CLASS}
+                />
+                {carriedVatRules?.ok === false && selectedCustomer && (
+                  <AttnLine
+                    className="text-muted-foreground"
+                    action={{ label: tVat('open_customer_action'), href: `/customers/${selectedCustomer.id}` }}
+                  >
+                    {getErrorMessage({ error: { code: carriedVatRules.code } }, { locale, context: 'invoice' })}
                   </AttnLine>
                 )}
               </div>

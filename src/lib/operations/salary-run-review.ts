@@ -22,7 +22,7 @@ const WarningSchema = z
   .object({ code: z.string(), blocking: z.boolean() })
   .passthrough()
   .describe(
-    'What to look at before approval. Blocking (approval refuses the run): not_calculated, negative_net {net}. The rest: bank_details (no payable account), f_skatt_not_verified, email_missing, tax_table_missing, hourly_no_hours, reports_waiting {count} (the employee reported absence or hours that wait for a decision), employment_ends {date}.',
+    'What to look at before approval. Blocking (approval refuses the run): not_calculated, negative_net {net}. The rest: bank_details (no payable account), f_skatt_not_verified, email_missing, tax_table_missing, hourly_no_hours, reports_waiting {count} (the employee reported absence or hours that wait for a decision), employment_ends {date}, sports_compensation_limit {paid, limit} (the year\'s idrottsersättning has reached half a prisbasbelopp, so it is no longer free from tax and avgifter), sports_compensation_earlier {exempt, limit} (the limit is reached and {exempt} was paid without avgifter earlier in the year: if it was idrottsersättning, avgifter are due on it, so correct those runs).',
   )
 
 export const salaryRunsReviewGet = defineOperation({

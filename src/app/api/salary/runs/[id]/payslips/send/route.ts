@@ -63,11 +63,13 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
     }
     if (outcome.dryRun) return NextResponse.json({ data: outcome.preview })
 
-    const { sent, skipped, errors, total } = outcome.data
+    const { sent, skipped, unconfirmed, errors, total } = outcome.data
     return NextResponse.json({
       data: {
         sent,
         skipped,
+        // Of the errors, the emails that may have arrived (send-summary.ts).
+        ...(unconfirmed ? { unconfirmed } : {}),
         errors: errors.length > 0 ? errors : undefined,
         total,
       },

@@ -34,6 +34,19 @@ describe('payslipSendSummary', () => {
     })
   })
 
+  it.each([
+    ['alone', { sent: 0, skipped: 0, unconfirmed: 1, errors: ['A B: kan ha kommit fram'] }, 0],
+    ['next to sent and failed ones', { sent: 2, skipped: 1, unconfirmed: 1, errors: ['A B: kan ha kommit fram', 'C D: refused'] }, 1],
+  ])('an email that may have arrived is never titled or counted as failed: %s', (_, answer, failed) => {
+    expect(payslipSendSummary(answer)).toEqual({
+      title: 'toast_payslips_send_unclear',
+      detail: 'toast_payslips_sent_detail_unclear',
+      values: { sent: answer.sent, skipped: answer.skipped, failed, unconfirmed: 1 },
+      reasons: answer.errors,
+      destructive: true,
+    })
+  })
+
   it('nobody had an address: nothing went out, so it is not titled as sent', () => {
     expect(payslipSendSummary({ sent: 0, skipped: 3 })).toEqual({
       title: 'toast_payslips_send_failed',
@@ -56,6 +69,7 @@ describe('payslipSendSummary', () => {
       { sent: 1, skipped: 0 },
       { sent: 1, skipped: 0, errors: ['x'] },
       { sent: 0, skipped: 0, errors: ['x'] },
+      { sent: 0, skipped: 0, unconfirmed: 1, errors: ['x'] },
     ]
     for (const messages of [sv, en]) {
       const run = messages.salary_run as Record<string, string>

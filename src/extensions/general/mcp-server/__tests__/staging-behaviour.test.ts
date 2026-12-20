@@ -27,6 +27,9 @@ import { describe, it, expect, vi } from 'vitest'
 import { readFileSync, readdirSync } from 'node:fs'
 import { resolve } from 'node:path'
 
+// Nothing stands unlinked in these tests: unlinked-verifikat.test.ts covers the check itself.
+vi.mock('@/lib/invoices/unlinked-verifikat', () => ({ unlinkedVerifikatRefusal: vi.fn(async () => null) }))
+
 vi.mock('@/lib/supabase/server', () => ({
   createClient: vi.fn(),
   createServiceClient: vi.fn(),
@@ -786,6 +789,9 @@ const K3_TRANSITION = {
   committed_at: null,
   journal_entry: null,
 }
+
+/** The salary run a register write meets: a draft whose own month is its window. */
+const MARCH_DRAFT = { status: 'draft', period_year: 2026, period_month: 3, deviation_period_start: null, deviation_period_end: null }
 
 const BRIDGE_TARGET_FIXTURES: Record<string, Fixture> = {
   // Kapital och utdelning (Bolaget, generated only while BOLAGET_COMPANY_IDS
@@ -1963,7 +1969,9 @@ const BRIDGE_TARGET_FIXTURES: Record<string, Fixture> = {
   // Payroll over MCP, employee setup: valid hours, a car förmån with its
   // monthly value, a union fee deduction (recurring lines are deductions and
   // carry a negative amount), and one field to patch on each update.
-  gnubok_set_worked_days: { args: { days: [{ work_date: '2026-03-02', hours: 8 }] } },
+  gnubok_set_worked_days: { args: { days: [{ work_date: '2026-03-02', hours: 8 }] }, rows: { salary_runs: MARCH_DRAFT } },
+  gnubok_delete_worked_days: { rows: { salary_runs: MARCH_DRAFT } },
+  gnubok_delete_absence: { rows: { salary_runs: MARCH_DRAFT } },
   gnubok_add_employee_benefit: {
     args: { benefit_type: 'car', description: 'Bilförmån', monthly_value: 3500, valid_from: '2026-01-01' },
   },
@@ -1993,7 +2001,7 @@ const BRIDGE_TARGET_FIXTURES: Record<string, Fixture> = {
     empty: ['salary_runs', 'salary_pay_inputs'],
   },
   // A source's pay inputs in a window that no payslip line names.
-  gnubok_delete_pay_inputs: { empty: ['salary_line_items'] },
+  gnubok_delete_pay_inputs: { rows: { salary_runs: MARCH_DRAFT }, empty: ['salary_line_items'] },
   // An OB rule for everyone at kronor per hour: no named employee to check.
   gnubok_create_premium_rule: {
     args: {

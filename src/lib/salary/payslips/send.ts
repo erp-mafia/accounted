@@ -31,7 +31,8 @@
  */
 import { dbError } from '@/lib/errors/db-error'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
-import { getEmailService } from '@/lib/email/service'
+import { getEmailService, type SendEmailResult } from '@/lib/email/service'
+import { sendOutcome } from '@/lib/email/send-outcome'
 import { getSenderForCompany, getBaseUrlForBrand } from '@/lib/email/brand-sender'
 import { rotateLinkForEmployee } from '@/lib/salary/payslips/links'
 import { buildPayslipLinkEmail } from '@/lib/salary/payslips/email-template'
@@ -46,6 +47,7 @@ import {
   issuePayslipSections,
   type IssuableRun,
 } from '@/lib/salary/payslips/section-snapshot'
+import { PAYSLIP_SEND_UNCONFIRMED } from '@/lib/salary/payslips/delivery-status'
 import { deliverPayslipsToMailbox, payslipMailboxBlock } from '@/lib/salary/payslips/send-digital-mailbox'
 import type { DigitalMailboxProviderId } from '@/lib/digital-mailboxes/types'
 
@@ -73,7 +75,10 @@ export interface PayslipDeliveryResult {
 export interface SendPayslipsResult {
   sent: number
   skipped: number
+  /** Every send not known to have gone out, `unconfirmed` included. */
   failed: number
+  /** Of those, the emails that may have arrived all the same; absent when there are none. */
+  unconfirmed?: number
   total: number
   /** "<name>: <reason>" per failed send, as the dashboard has always shown them. */
   errors: string[]
@@ -354,7 +359,7 @@ export async function sendPayslips(
         url: `${appUrl}/payslip/${token}`,
       })
 
-      const sendResult = await emailService.sendEmail({
+      const sendResult: SendEmailResult = await emailService.sendEmail({
         to: emp.email,
         subject: email.subject,
         html: email.html,
@@ -362,11 +367,25 @@ export async function sendPayslips(
         fromName: sender.fromName ?? undefined,
         fromAddress: sender.fromAddress ?? undefined,
         replyTo: sender.replyTo ?? undefined,
-      })
+      }).catch((err: unknown) => ({
+        // Thrown while the request was out: the provider may have taken it.
+        success: false,
+        error: err instanceof Error ? err.message : String(err),
+        outcomeUnknown: true,
+      }))
 
-      if (!sendResult.success) {
-        if (sendResult.outcomeUnknown === false) await releaseFreeEmails(claimed.claim)
-        const msg = sendResult.error || 'E-postleverantör returnerade ett fel'
+      const outcome = sendOutcome(sendResult)
+      if (outcome !== 'sent') {
+        if (outcome === 'refused') await releaseFreeEmails(claimed.claim)
+        else {
+          result.unconfirmed = (result.unconfirmed ?? 0) + 1
+          log.warn('payslip email got no clear answer from the provider', {
+            salaryRunId,
+            employeeId: sre.employee_id,
+            error: sendResult.error,
+          })
+        }
+        const msg = outcome === 'unknown' ? PAYSLIP_SEND_UNCONFIRMED : sendResult.error || 'E-postleverantör returnerade ett fel'
         result.failed++
         result.errors.push(`${emp.first_name} ${emp.last_name}: ${msg}`)
         await supabase.from('salary_payslip_deliveries').insert({

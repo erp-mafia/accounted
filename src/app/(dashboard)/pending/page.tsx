@@ -1227,10 +1227,12 @@ export default function PendingOperationsPage() {
             ),
           }
         : {}
+    const unclearPayslips = results.reduce((sum, r) => sum + (r.unconfirmed_payslips ?? 0), 0)
     toast({
       title: undone.length > 0 ? t('bulk_partial_title') : t('bulk_done_title'),
       description: [
         parts.join(', '),
+        unclearPayslips > 0 ? t('payslips_unclear_description', { count: unclearPayslips }) : null,
         committedInvoiceDrafts && invoiceDraftsCtaUseful ? t('bulk_invoice_drafts_hint') : null,
         undone.length > 0 ? t('bulk_undone_on_rows') : null,
         waitingApartLine,

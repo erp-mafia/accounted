@@ -14,7 +14,8 @@ import { persistUiState } from '@/lib/ui-state/client'
 import { useBranding } from '@/lib/branding/brand-context'
 import { useCompany } from '@/contexts/CompanyContext'
 import { isLegalPersonOrgNumber } from '@/lib/invariants/org-number'
-import { booksReducer, hasStepBehind, initialState, stationCount, stationOf, type BooksEntry, type BooksFlags } from '@/lib/onboarding-books/reducer'
+import { canRecordInitialSetup } from '@/lib/onboarding/checklist'
+import { booksReducer, hasStepBehind, initialState, stationCount, stationOf, stepAfterBooks, type BooksEntry, type BooksFlags } from '@/lib/onboarding-books/reducer'
 import JourneyOrb, { type OrbState } from '@/components/onboarding/journey/JourneyOrb'
 import JourneyTrack, { stationFraction } from '@/components/onboarding/journey/JourneyTrack'
 import '@/components/onboarding/journey/journey.css'
@@ -42,6 +43,10 @@ interface BooksJourneyProps {
   companyId: string | null
   /** Where this person's move waits, as stored (lib/onboarding-books/move-stop). */
   moveStop?: BooksMoveStop | null
+  /** The company is stored as a new business: see BooksEntry.freshStart. */
+  startsFresh?: boolean
+  /** The company's setup is neither finished nor dismissed: the answer to the source question is stored as it is given. */
+  setupOpen?: boolean
   initialStation: string | null
   initialProvider: string | null
   /** The provider OAuth round trip landed here (the gate rewrote /import). */
@@ -81,7 +86,7 @@ export default function BooksJourney(props: BooksJourneyProps) {
   const t = useTranslations('books')
   const router = useRouter()
   const { appName } = useBranding()
-  const { company } = useCompany()
+  const { company, role } = useCompany()
   const flags = useMemo<BooksFlags>(
     () => ({
       hasMigration: props.hasMigration,
@@ -105,8 +110,9 @@ export default function BooksJourney(props: BooksJourneyProps) {
       resumeImportId: props.resumeImportId,
       hasBooks: props.hasBooks,
       pendingMove: props.moveStop ?? null,
+      freshStart: props.startsFresh ? stepAfterBooks(flags) : null,
     }),
-    [props.initialStation, props.initialProvider, props.landedFromProvider, props.selectAccounts, props.skvConnected, props.resumeImportId, props.hasBooks, props.moveStop],
+    [props.initialStation, props.initialProvider, props.landedFromProvider, props.selectAccounts, props.skvConnected, props.resumeImportId, props.hasBooks, props.moveStop, props.startsFresh, flags],
   )
   const [state, dispatch] = useReducer(booksReducer, entry, initialState)
   const [findings, setFindings] = useState<BooksFindings | null>(null)
@@ -156,6 +162,25 @@ export default function BooksJourney(props: BooksJourneyProps) {
     savedStop.current = key
     persistUiState({ books_move: { [props.companyId]: stop } })
   }, [navigation.ready, state.step, state.path, state.provider, state.working, state.imported, state.backToMove, props.hasBooks, props.companyId])
+
+  /* ── the answer to the source question, stored when it is given ────── */
+  // Not when the act is left: a closed tab, or a bank that signs on its own
+  // page and reloads the act, would lose it, and Hem would ask a new business
+  // for its old books. Back at the question, the answer is taken back. Only
+  // what is answered here is written, never the path the act opened with. A
+  // lost write is caught by the exit, which records the act's last answer.
+  const recordedPath = useRef(state.path)
+  const recordsPath = props.setupOpen === true && canRecordInitialSetup(role)
+  useEffect(() => {
+    if (!navigation.ready || !recordsPath || state.path === recordedPath.current) return
+    recordedPath.current = state.path
+    void fetch('/api/onboarding/state', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path: state.path }),
+      keepalive: true,
+    }).catch(() => {}) // The exit records the same answer.
+  }, [navigation.ready, recordsPath, state.path])
 
   // Kom igång's ?station=sie is read once, by initialState: a reload later in
   // the act follows the act (its draft, the books), never the link again.
@@ -210,7 +235,7 @@ export default function BooksJourney(props: BooksJourneyProps) {
 
   /* ── leaving the act ─────────────────────────────────────────────── */
   const leave = useCallback(
-    async (outcome: 'done' | 'skipped', href = '/', hardNavigation = false) => {
+    async (outcome: 'done' | 'skipped', href = '/', { hardNavigation = false, keepPlace = false } = {}) => {
       if (leaving) return
       setLeaving(true)
       leavingRef.current = true
@@ -228,7 +253,7 @@ export default function BooksJourney(props: BooksJourneyProps) {
         leavingRef.current = false
         return
       }
-      clearDraft()
+      if (!keepPlace) clearDraft()
       if (hardNavigation) {
         window.location.assign(href)
         return
@@ -297,6 +322,7 @@ export default function BooksJourney(props: BooksJourneyProps) {
     loadFindings,
     landedError: props.landedError,
     isLeaving: () => leavingRef.current,
+    leaveTo: (href) => void leave('skipped', href, { keepPlace: true }),
   }
 
   // Keep navigation in view, including during work when leaving is disabled.
@@ -375,7 +401,7 @@ export default function BooksJourney(props: BooksJourneyProps) {
                 : undefined
         }
         confirmLabel={t('skip_all_confirm')}
-        onConfirm={() => leave('skipped', skip.href, skip.hardNavigation)}
+        onConfirm={() => leave('skipped', skip.href, { hardNavigation: skip.hardNavigation })}
       />
     </div>
   )

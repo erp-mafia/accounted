@@ -10,6 +10,7 @@
  * argument, every function is a pure mapping from form data to wire body.
  */
 
+import type { InvoiceVatOverride } from '@/lib/invoices/invoice-vat-override'
 import type { DeductionType } from '@/types'
 import { SelfBillingInvoiceItemSchema } from '@/lib/api/schemas'
 
@@ -96,14 +97,12 @@ export function sanitizeDeductionItems<T extends DeductionItemFields>(
 
 /**
  * The VAT treatment the editor states for the invoice itself (#2906 wire
- * pair). The editor offers one: omvänd betalningsskyldighet for construction
- * services (crm#1007); null clears a stored statement.
+ * pair): omvänd betalningsskyldighet for construction services (crm#1007),
+ * or what the invoice carries from its source (carriedInvoiceVat). Both null
+ * clears a stored statement. outside_scope only ever rides on a preview: a
+ * räntefaktura draft keeps its own on save.
  */
-export interface EditorVatStatement {
-  /** outside_scope only ever rides on a preview: a räntefaktura draft keeps its own on save. */
-  vat_treatment: 'reverse_charge_domestic' | 'outside_scope' | null
-  delivery_country: null
-}
+export type EditorVatStatement = InvoiceVatOverride
 
 /**
  * The statement the domestic reverse charge checkbox makes. Ticked, it

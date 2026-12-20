@@ -173,10 +173,12 @@ describe('syncInvoiceStatusFromPaymentEntry', () => {
       },
       { data: [] },
       { data: { paid_amount: 1000, total: 1000, due_date: '2099-12-31', deduction_total: 0, credit_notes: [] } },
+      { data: [{ id: 'ip-1', amount: 1000 }] }, // every payment row of inv-1
       { data: null }, // update inv-1
       { data: null }, // delete ip-1
       { data: [{ id: 'tx-1' }] },
       { data: { paid_amount: 300, total: 800, due_date: '2099-12-31', deduction_total: 0, credit_notes: [] } },
+      { data: [{ id: 'ip-2', amount: 300 }] }, // every payment row of inv-2
       { data: null }, // update inv-2
       { data: null }, // delete ip-2
       { data: [{ id: 'tx-1' }] },
@@ -267,6 +269,7 @@ describe('syncInvoiceStatusFromPaymentEntry', () => {
       { data: [{ id: 'ip-1', amount: 1000, transaction_id: 'tx-1' }] },
       { data: [] },
       { data: { paid_amount: 1000, due_date: '2099-12-31' } },
+      { data: [{ id: 'ip-1', amount: 1000 }] },
       { data: null },
     ])
 
@@ -281,6 +284,7 @@ describe('syncInvoiceStatusFromPaymentEntry', () => {
       'invoice_payments', // load payment rows
       'transactions', // load bank rows on the entry
       'invoices', // select
+      'invoice_payments', // every payment row: what the invoice counted
       'invoices', // update status/paid/remaining
       'invoice_payments', // delete payment row by id
       'transactions', // release linked bank line by id
@@ -559,6 +563,7 @@ describe('syncInvoiceStatusFromPaymentEntry', () => {
       { data: [{ id: 'ip-9', amount: -2500, transaction_id: null }] }, // invoice_payments rows
       { data: [] }, // transactions on the entry
       { data: { paid_amount: -2500, total: -2500, due_date: '2026-11-20', credited_invoice_id: 'inv-7' } }, // the credit note
+      { data: [{ id: 'ip-9', amount: -2500 }] }, // every payment row of the credit note
       { data: [{ id: 'cn-1' }] }, // its paid_amount restored
       { data: null }, // invoice_payments delete
       {
@@ -768,7 +773,7 @@ describe('syncInvoiceStatusFromPaymentEntry', () => {
     const projection = calls
       .find((c) => c.table === 'supplier_invoices')
       ?.ops.find((o) => o.method === 'select')?.args[0] as string
-    expect(projection).toBe('paid_amount, total, due_date, approved_at')
+    expect(projection).toBe('paid_amount, total, due_date, approved_at, status')
     expect(projection).not.toContain('total_amount')
   })
 
@@ -873,6 +878,123 @@ describe('syncInvoiceStatusFromPaymentEntry with links loaded before the entry w
       c.ops.some((o) => o.method === 'eq' && o.args[0] === 'journal_entry_id'),
     )
     expect(byEntryId).toBe(false)
+  })
+})
+
+// A verifikat whose answer was lost was never counted on the invoice: the
+// payments its rows record stand, and its storno takes nothing from them.
+describe('syncInvoiceStatusFromPaymentEntry for a verifikat no payment row names', () => {
+  const customer = { id: 'entry-1', source_type: 'invoice_paid' as const, source_id: 'invoice-1' }
+  const supplier = { id: 'entry-1', source_type: 'supplier_invoice_paid' as const, source_id: 'supplier-invoice-1' }
+
+  it.each([
+    ['customer', customer, 'invoices'],
+    ['supplier', supplier, 'supplier_invoices'],
+  ])('leaves a %s invoice whose rows account for what is paid, and frees the bank row', async (_side, verifikat, table) => {
+    const { supabase, tablesUpdated, wasDeleted } = createRecordingSupabase([
+      { data: [] }, // no payment row names the entry
+      { data: [{ id: 'tx-1' }] }, // the bank row that names it
+      { data: { paid_amount: 500, total: 1250, due_date: '2099-12-31' } },
+      { data: [{ amount: 200 }, { amount: 300 }] }, // the invoice's payment rows
+      { data: [] }, // bank row release
+    ])
+    await syncInvoiceStatusFromPaymentEntry(supabase, 'co-1', verifikat)
+    expect(tablesUpdated(table)).toEqual([])
+    expect(wasDeleted('invoice_payments')).toBe(false)
+    expect(wasDeleted('supplier_invoice_payments')).toBe(false)
+    expect(tablesUpdated('transactions')).toHaveLength(1)
+  })
+
+  it('does not reopen a supplier invoice credited since: nothing was ever paid on it', async () => {
+    const { supabase, tablesUpdated } = createRecordingSupabase([
+      { data: [] },
+      { data: [] },
+      { data: { paid_amount: 0, total: 1250, due_date: '2099-12-31', status: 'credited' } },
+      { data: [] },
+    ])
+    await syncInvoiceStatusFromPaymentEntry(supabase, 'co-1', supplier)
+    expect(tablesUpdated('supplier_invoices')).toEqual([])
+  })
+
+  it('reverts only what no payment row accounts for', async () => {
+    const { supabase, updatePayload } = createRecordingSupabase([
+      { data: [] },
+      { data: [] },
+      { data: { paid_amount: 900, total: 1250, due_date: '2099-12-31' } },
+      { data: [{ amount: 500 }] },
+      { data: null },
+    ])
+    await syncInvoiceStatusFromPaymentEntry(supabase, 'co-1', customer)
+    expect(updatePayload('invoices')).toMatchObject({ status: 'partially_paid', paid_amount: 500, remaining_amount: 750 })
+  })
+
+  it("keeps a supplier's credit on its own side of zero", async () => {
+    const { supabase, tablesUpdated } = createRecordingSupabase([
+      { data: [] },
+      { data: [] },
+      { data: { paid_amount: -500, total: -1250, due_date: '2099-12-31' } },
+      { data: [{ amount: -500 }] },
+    ])
+    await syncInvoiceStatusFromPaymentEntry(supabase, 'co-1', supplier)
+    expect(tablesUpdated('supplier_invoices')).toEqual([])
+  })
+
+  // The payment stopped between its row and paid_amount: its storno is the
+  // way out VOUCHER_POSTED_NOT_LINKED names, and the other payments stand.
+  it.each([
+    ['an invoice', { paid_amount: 500, total: 1250, due_date: '2099-12-31' }, 500, 300, { status: 'partially_paid', paid_amount: 500, remaining_amount: 750 }],
+    ['a credit note', { paid_amount: -500, total: -1250, due_date: '2099-12-31', credited_invoice_id: 'inv-0' }, -500, -300, { paid_amount: -500 }],
+  ])('takes nothing from the other payments of %s that never counted the row', async (_what, invoice, other, own, expected) => {
+    const { supabase, updatePayload, wasDeleted } = createRecordingSupabase([
+      { data: [{ id: 'ip-2', amount: own, transaction_id: null }] },
+      { data: [] },
+      { data: invoice },
+      { data: [{ id: 'ip-1', amount: other, journal_entry: { status: 'posted' } }, { id: 'ip-2', amount: own, journal_entry: { status: 'reversed' } }] },
+      { data: null },
+    ])
+    await syncInvoiceStatusFromPaymentEntry(supabase, 'co-1', customer)
+    expect(updatePayload('invoices')).toMatchObject(expected)
+    expect(wasDeleted('invoice_payments')).toBe(true)
+  })
+
+  it('gives the whole payment back beside a row left on a verifikat that no longer stands', async () => {
+    const { supabase, updatePayload } = createRecordingSupabase([
+      { data: [{ id: 'ip-2', amount: 500, transaction_id: null }] },
+      { data: [] },
+      { data: { paid_amount: 500, total: 1250, due_date: '2099-12-31' } },
+      { data: [{ id: 'ip-1', amount: 300, journal_entry: null }, { id: 'ip-2', amount: 500, journal_entry: { status: 'reversed' } }] },
+      { data: null },
+    ])
+    await syncInvoiceStatusFromPaymentEntry(supabase, 'co-1', customer)
+    expect(updatePayload('invoices')).toMatchObject({ status: 'sent', paid_amount: 0, remaining_amount: 1250 })
+  })
+
+  it('changes nothing when the rows that tell what was counted cannot be read', async () => {
+    const { supabase, tablesUpdated, wasDeleted } = createRecordingSupabase([
+      { data: [{ id: 'ip-2', amount: 300, transaction_id: 'tx-1' }] },
+      { data: [] },
+      { data: { paid_amount: 800, total: 1250, due_date: '2099-12-31' } },
+      { data: null, error: { message: 'timeout' } },
+    ])
+    await syncInvoiceStatusFromPaymentEntry(supabase, 'co-1', customer)
+    expect(tablesUpdated('invoices')).toEqual([])
+    expect(wasDeleted('invoice_payments')).toBe(false)
+    expect(tablesUpdated('transactions')).toEqual([])
+  })
+
+  it.each([
+    ['customer', customer, 'invoices'],
+    ['supplier', supplier, 'supplier_invoices'],
+  ])('changes nothing on a %s invoice whose other payments cannot be read', async (_side, verifikat, table) => {
+    const { supabase, tablesUpdated } = createRecordingSupabase([
+      { data: [] },
+      { data: [{ id: 'tx-1' }] },
+      { data: { paid_amount: 500, total: 1250, due_date: '2099-12-31' } },
+      { data: null, error: { message: 'timeout' } },
+    ])
+    await syncInvoiceStatusFromPaymentEntry(supabase, 'co-1', verifikat)
+    expect(tablesUpdated(table)).toEqual([])
+    expect(tablesUpdated('transactions')).toEqual([])
   })
 })
 

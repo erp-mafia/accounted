@@ -97,6 +97,19 @@ describe('setPayslipAdjustment: the rules', () => {
     expect(mock.findCalls('salary_run_employees', 'update')).toHaveLength(0)
   })
 
+  it('refuses an avgift on idrottsersättning, which declares no avgiftsunderlag', async () => {
+    const avgift = { avgifter_amount_override: 500, reason: 'Över gränsen' }
+    for (const dryRun of [true, false]) {
+      mock.enqueueMany([{ data: { id: RUN_ID, status: 'review' } }, { data: { avgifter_category: 'sports_compensation' } }])
+      expect(await adjust(avgift, dryRun)).toMatchObject({
+        ok: false,
+        code: 'VALIDATION_ERROR',
+        details: { field: 'avgifter_amount_override' },
+      })
+    }
+    expect(mock.findCalls('salary_run_employees', 'update')).toHaveLength(0)
+  })
+
   it('refuses an empty adjustment', async () => {
     expect(await adjust({})).toMatchObject({ ok: false, code: 'VALIDATION_ERROR' })
   })

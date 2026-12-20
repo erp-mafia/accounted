@@ -47,6 +47,14 @@ describe('validateEmployeeUpdate', () => {
     expect(validateEmployeeUpdate(VALID_ROW, { employment_end: null })).toEqual([])
   })
 
+  it('needs no tax table while the pay is idrottsersättning, and again once it is not', () => {
+    const row = { ...VALID_ROW, tax_table_number: null }
+    expect(validateEmployeeUpdate(row, { sports_compensation: true })).toEqual([])
+    expect(validateEmployeeUpdate({ ...row, sports_compensation: true }, { sports_compensation: false })).toEqual([
+      { field: 'tax_table_number', message: TAX_TABLE_REQUIRED },
+    ])
+  })
+
   it('lets optional contact fields be cleared', () => {
     expect(validateEmployeeUpdate(VALID_ROW, { email: null, phone: null, city: null })).toEqual([])
   })

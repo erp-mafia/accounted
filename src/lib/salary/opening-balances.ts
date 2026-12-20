@@ -24,6 +24,7 @@ import { createLogger } from '@/lib/logger'
 import { roundOre } from '@/lib/money'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { invalidateRunCalculation, invalidateRunCalculationAgain } from './invalidate-calculation'
+import { clearsOpenRuns } from './open-run'
 import { isAdvanceOnlyOpening } from './opening-row'
 import { syncVacationLedgerForEmployees } from './vacation-ledger'
 
@@ -511,21 +512,23 @@ export async function setOpeningBalancesBulk(
   )
 
   // Single multi-row upsert on the natural key: atomic by construction.
-  const { data: upserted, error } = await supabase
-    .from('employee_opening_balances')
-    .upsert(
-      rows.map(({ advance_only: advanceOnly, ...r }) => ({
-        ...r,
-        ...(sendAdvanceOnly ? { advance_only: advanceOnly } : {}),
-        // created_by survives a re-upsert as stored, NULL too (the lock
-        // trigger compares it); only a new row gets the caller.
-        created_by: storedByEmployee.has(r.employee_id)
-          ? (storedByEmployee.get(r.employee_id)?.created_by as string | null)
-          : args.userId,
-      })),
-      { onConflict: 'company_id,employee_id' },
-    )
-    .select('*')
+  const { data: upserted, error } = await clearsOpenRuns(
+    supabase
+      .from('employee_opening_balances')
+      .upsert(
+        rows.map(({ advance_only: advanceOnly, ...r }) => ({
+          ...r,
+          ...(sendAdvanceOnly ? { advance_only: advanceOnly } : {}),
+          // created_by survives a re-upsert as stored, NULL too (the lock
+          // trigger compares it); only a new row gets the caller.
+          created_by: storedByEmployee.has(r.employee_id)
+            ? (storedByEmployee.get(r.employee_id)?.created_by as string | null)
+            : args.userId,
+        })),
+        { onConflict: 'company_id,employee_id' },
+      )
+      .select('*'),
+  )
 
   if (error) {
     // The DB lock trigger is the all-paths backstop for the race where a run

@@ -966,6 +966,39 @@ describe('POST /api/v1/companies/:companyId/invoices/:id/mark-paid', () => {
     expect(mockPayment).not.toHaveBeenCalled()
   })
 
+  // The commit refuses a payment whose verifikat is posted and not linked; a
+  // preview that said yes would mislead.
+  it.each([
+    ['names the verifikat', { data: [{ id: 'je-standing', source_id: INVOICE_ID, source_type: 'invoice_paid', voucher_series: 'A', voucher_number: 7 }], error: null }, 409],
+    ['refuses when the books cannot be read', { data: null, error: { message: 'timeout' } }, 500],
+  ])('dry-run of a payment posted already %s', async (_label, entries, status) => {
+    mockServiceClient.mockReturnValue(
+      createTableMockSupabase({
+        company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
+        invoices: [{ data: SENT_INVOICE, error: null }, { data: [], error: null }],
+        company_settings: { data: { accounting_method: 'accrual', entity_type: 'enskild_firma' }, error: null },
+        invoice_payments: { data: [], error: null },
+        journal_entries: entries,
+      }).supabase,
+    )
+
+    const res = await markPaid(
+      makeRequest(
+        `https://x.test/api/v1/companies/${COMPANY_ID}/invoices/${INVOICE_ID}/mark-paid?dry_run=true`,
+        { payment_date: '2026-05-12' },
+      ),
+      detailParams(COMPANY_ID, INVOICE_ID),
+    )
+
+    expect(res.status).toBe(status)
+    if (status === 409) {
+      expect((await res.json()).error).toMatchObject({
+        code: 'VOUCHER_POSTED_NOT_LINKED',
+        details: { journal_entry_id: 'je-standing', voucher: 'A7' },
+      })
+    }
+  })
+
   it('returns 404 INVOICE_PAID_NOT_FOUND when invoice does not belong to company', async () => {
     mockServiceClient.mockReturnValue(
       createTableMockSupabase({

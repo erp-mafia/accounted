@@ -24,7 +24,7 @@ import { useFormat } from '@/lib/hooks/use-format'
 import { switchDeepLink } from '@/lib/bank-feed/switch-link'
 import { useBookingScreenEnabled, useCompany } from '@/contexts/CompanyContext'
 import type { AiTaskCategory } from '@/lib/worklist/ai-task'
-import { pickHemStep, type AgentPreparation } from '@/lib/worklist/hem-step'
+import { pickHemStep, type HemNextStepFacts } from '@/lib/worklist/hem-step'
 import type { DocumentToSignDue, PaymentFailedDue, PaymentsVerificationDue, SuggestedMatch, SupplierPayeeChangeDue } from '@/lib/worklist/types'
 import type { AllocationTransaction } from '@/components/transactions/MatchAllocationDialog'
 import { HEM_HREF } from '@/lib/navigation/hem-address'
@@ -33,6 +33,8 @@ import { failedPaymentReasonText, type BankPaymentsTranslator } from '@/lib/paym
 import type { MissingUnderlagSample } from '@/lib/worklist/missing-underlag'
 import { NO_AI_CONNECTION, type AiClient, type AiConnection } from '@/lib/onboarding/ai-clients'
 import { attGoraEmptyState } from '@/lib/onboarding/checklist'
+import { unfinishedBank, unfinishedBankHref, type CompanyBankState } from '@/lib/bank-sync/company-bank-state'
+import { BankStateLine } from '@/components/bank-feed/BankStateLine'
 import { ENABLED_EXTENSION_IDS } from '@/lib/extensions/_generated/enabled-extensions'
 import { AiTaskAction } from './AiTaskAction'
 import { KopplingarChips } from './KopplingarChips'
@@ -112,17 +114,7 @@ interface ExpiringBankConnection {
   days_left: number
 }
 
-export interface HemNextStepFacts {
-  /** The client a chat can be opened in for this company. */
-  client: AiClient | null
-  preparation: AgentPreparation
-  /** Where this company approves proposals: Inkorg's Godkänn, or Att godkänna. */
-  approveHref: string
-  /** When this person last answered the offer of a weekly run (ISO). */
-  weeklyAnsweredAt: string | null
-  /** When the page was read (ISO). */
-  now: string
-}
+export type { HemNextStepFacts }
 
 interface AttGoraSectionProps {
   worklist: WorklistCounts
@@ -224,6 +216,8 @@ interface AttGoraSectionProps {
    * degrades to the ordinary all-clear copy, never to a wrong nag.
    */
   hasActiveBankConnection?: boolean
+  /** How far the company has come with connecting its bank; null when it could not be read. */
+  bankState?: CompanyBankState | null
   /**
    * This user's agent connection over MCP OAuth (lib/onboarding/ai-clients).
    * `connected` drives the kopplingar chip; the row's AI action hands work
@@ -383,6 +377,7 @@ export default function AttGoraSection({
   emptyLedger = false,
   noBankFeed = false,
   hasActiveBankConnection = true,
+  bankState = null,
   aiConnection = NO_AI_CONNECTION,
   firstTaskClient = null,
   missingUnderlag,
@@ -405,6 +400,7 @@ export default function AttGoraSection({
   const tCommon = useTranslations('common')
   const { toast } = useToast()
   const t = useTranslations('dashboard')
+  const tBankState = useTranslations('bank_state')
   const tCollections = useTranslations('collections')
   const tReminders = useTranslations('reminders')
   const tAttest = useTranslations('att_gora_attest')
@@ -1110,9 +1106,12 @@ export default function AttGoraSection({
 
   // What the all-clear state says under the headline: the product's own lines
   // for a new ledger, a company without a bank feed, and all caught up.
+  const unfinished = unfinishedBank(bankState)
   const clearBody: ReactNode =
     emptyState === 'new_ledger' ? (
       t('att_gora_new_body')
+    ) : emptyState === 'no_bank_feed' && unfinished ? (
+      <span><BankStateLine state={unfinished} /></span>
     ) : emptyState === 'no_bank_feed' ? (
       // Both ways to a first row to book, in the line itself: this company
       // finished the books act without a bank.
@@ -1139,7 +1138,9 @@ export default function AttGoraSection({
   // importing is a write, so a read-only member is offered neither.
   const lead: LeadAction | null =
     emptyState === 'no_bank_feed' && canWrite
-      ? hasBankingExtension
+      ? unfinished
+        ? { label: tBankState(`action_${unfinished.kind}`), href: unfinishedBankHref(unfinished, hasBankingExtension ? '/import?mode=psd2' : '/import?mode=bank') }
+        : hasBankingExtension
         ? { label: tHem('lead_connect_bank'), href: '/import?mode=psd2' }
         : { label: tHem('lead_import_statement'), href: '/import?mode=bank' }
       : null
@@ -1174,6 +1175,7 @@ export default function AttGoraSection({
         agentAsked={step?.kind === 'connect_ai'}
         firstTaskOnly={!showKopplingar}
         hasBank={hasActiveBankConnection}
+        bankState={bankState}
         hasSkatteverket={hasSkatteverketConnection}
         skvOmbudEnabled={skvOmbudEnabled}
         skvOmbudWaiting={skvOmbudWaiting}

@@ -91,6 +91,9 @@ function makeDb(state: {
   openRows?: unknown[]
   entry?: TableMockResult | TableMockResolver
   unlinks?: TableMockResult | TableMockResolver
+  /** The suggestions a person has turned down, and what each verifikat paid. */
+  dismissals?: TableMockResult
+  payments?: TableMockResult
 }) {
   const glLines = state.glLines ?? { data: [] }
   // Whether somebody once unlinked the verifikat from a bank row, on the
@@ -110,6 +113,9 @@ function makeDb(state: {
     'rpc:bank_account_unlinked_lines': glLines,
     open_bank_rows: { data: state.openRows ?? [] },
     account_reconciliation_settlements: { data: [] },
+    // Read for the dismissals, written (one insert) for every link.
+    payment_match_log: (chain) => (chain.some((call) => call.method === 'select') ? (state.dismissals ?? { data: [] }) : { data: null }),
+    supplier_invoice_payments: state.payments ?? { data: [] },
     transactions: (chain) => (chain.some((call) => call.method === 'update') ? { data: [{ id: 'updated' }] } : { data: null }),
   }), { service: serviceDb })
 }
@@ -240,6 +246,97 @@ describe('linkOpenBankRowsToVoucher', () => {
     expect(rowWrites(db)[0]).toMatchObject({ journal_entry_id: VOUCHER_ID, reconciliation_method: 'auto_exact' })
     expect(wroteRow(db, ROW_ID)).toBe(true)
     expect(wroteRow(db, OTHER_ROW_ID)).toBe(false)
+  })
+
+  /**
+   * "Markera som betald" on a supplier invoice a person has dismissed for the
+   * only bank row that fits (dismissSupplierInvoiceSuggestion): the person has
+   * said that row did not pay that invoice.
+   */
+  describe('a supplier invoice a person has dismissed for the row', () => {
+    const dismissals = { data: [{ transaction_id: ROW_ID, supplier_invoice_id: 'si-1', previous_state: { potential_supplier_invoice_id: 'si-1' } }] }
+    const payments = { data: [{ supplier_invoice_id: 'si-1', journal_entry_id: VOUCHER_ID }] }
+
+    it.each([
+      ['on the payment date', '2026-09-01'],
+      ['a day off, where only a suggestion is left', '2026-08-31'],
+    ])('its payment verifikat neither takes nor is suggested for the row: %s', async (_when, entryDate) => {
+      const db = makeDb({ glLines: { data: [typedLine({ entry_date: entryDate })] }, openRows: [openRow()], dismissals, payments })
+
+      const { result } = await run(db, { ...TYPED_VOUCHER, entryDate })
+
+      expect(result).toEqual({ linked: 0, suggested: 0 })
+      expect(rowWrites(db)).toEqual([])
+    })
+
+    // A year imported again by SIE: the payment row stays on the reversed copy.
+    const copies = (live: TableMockResult): TableMockResolver => (chain) => {
+      const reversed = chain.some((call) => call.method === 'eq' && call.args[0] === 'status' && call.args[1] === 'reversed')
+      const ref = { fiscal_period_id: 'fp-1', source_voucher_series: 'B', source_voucher_number: 7 }
+      return reversed ? { data: [{ id: OTHER_VOUCHER_ID, ...ref }] } : live.error ? live : { data: [{ id: VOUCHER_ID, ...ref }] }
+    }
+    const paidByReversedCopy = { data: [{ supplier_invoice_id: 'si-1', journal_entry_id: OTHER_VOUCHER_ID }] }
+
+    it.each([
+      ['never takes the row', { data: [] }, 0],
+      ['links nothing when the copies cannot be read', { error: { message: 'statement timeout' } }, 1],
+    ])('the new copy of its imported payment verifikat %s', async (_rule, live, warned) => {
+      const db = makeDb({
+        glLines: { data: [typedLine({ source_type: 'import' })] },
+        openRows: [openRow()],
+        dismissals,
+        payments: paidByReversedCopy,
+        entry: copies(live),
+      })
+
+      const { result, log } = await run(db)
+
+      expect(result).toEqual({ linked: 0, suggested: 0 })
+      expect(log.warn).toHaveBeenCalledTimes(warned)
+      expect(rowWrites(db)).toEqual([])
+    })
+
+    it('another verifikat still takes the row: the dismissal names one invoice', async () => {
+      const db = makeDb({
+        glLines: { data: [typedLine()] },
+        openRows: [openRow()],
+        dismissals,
+        payments: { data: [{ supplier_invoice_id: 'si-1', journal_entry_id: OTHER_VOUCHER_ID }] },
+      })
+
+      expect((await run(db)).result).toEqual({ linked: 1, suggested: 0 })
+    })
+
+    // The dismissal only ever narrows: it breaks no tie a person would have settled.
+    it.each([
+      ['another open row fits as well', { glLines: { data: [typedLine()] }, openRows: [openRow(), openRow({ id: OTHER_ROW_ID })], payments }],
+      [
+        'the verifikat that paid the invoice fits the row as well as a typed one',
+        {
+          glLines: { data: [otherLine(), typedLine()] },
+          openRows: [openRow()],
+          payments: { data: [{ supplier_invoice_id: 'si-1', journal_entry_id: OTHER_VOUCHER_ID }] },
+        },
+      ],
+    ])('leaves the choice to a person, as before the dismissal, when %s', async (_tie, state) => {
+      const db = makeDb({ ...state, dismissals })
+
+      expect((await run(db)).result).toEqual({ linked: 0, suggested: 0 })
+      expect(rowWrites(db)).toEqual([])
+    })
+
+    it.each([
+      ['dismissals', { dismissals: { error: { message: 'statement timeout' } }, payments }],
+      ['payments', { dismissals, payments: { error: { message: 'statement timeout' } } }],
+    ])('links nothing when the %s cannot be read', async (_read, state) => {
+      const db = makeDb({ glLines: { data: [typedLine()] }, openRows: [openRow()], ...state })
+
+      const { result, log } = await run(db)
+
+      expect(result).toEqual({ linked: 0, suggested: 0 })
+      expect(log.warn).toHaveBeenCalledTimes(1)
+      expect(rowWrites(db)).toEqual([])
+    })
   })
 
   it('reads nothing but the cash accounts for a verifikat with no line on a bank-fed account', async () => {

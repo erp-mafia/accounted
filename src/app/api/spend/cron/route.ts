@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { withCronContext } from '@/lib/api/with-cron-context'
 import { createServiceClientNoCookies } from '@/lib/auth/api-keys'
+import { ofLiveCompanies } from '@/lib/company/live-company'
 import { isSpendConnectConfigured } from '@/lib/spend/connect-client'
 import { retryOwedSpendRevocations } from '@/lib/spend/service'
 import { syncSpendConnection, type SpendSyncResult } from '@/lib/spend/sync'
@@ -32,7 +33,9 @@ const BATCH = 200
  * changed, and answers each expense to the provider. A provider gives an
  * export an hour, so the cadence stays well inside it. Each connection is
  * leased for the run, so this and a person's "Hämta nu" never take the same
- * expenses at once. Nothing is booked.
+ * expenses at once. Nothing is booked, and nothing is fetched for an
+ * archived company (lib/company/live-company.ts); the owed ends above are
+ * every company's.
  *
  * Without a connector key the capability does not exist on this
  * installation, and the run ends at once.
@@ -52,9 +55,7 @@ export const GET = withCronContext('cron.spend', async (_request, ctx) => {
     ctx.log.error('spend owed revocations failed', err as Error)
   }
 
-  const { data, error } = await supabase
-    .from('spend_connections')
-    .select('id')
+  const { data, error } = await ofLiveCompanies(supabase.from('spend_connections').select('id, companies!inner(archived_at)'))
     .eq('status', 'active')
     .lte('next_run_at', new Date().toISOString())
     .order('next_run_at', { ascending: true })

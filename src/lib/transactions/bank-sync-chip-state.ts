@@ -64,6 +64,20 @@ export function daysUntilConsentExpiry(
   return Math.max(0, Math.ceil((expiresAt - now) / DAY_MS))
 }
 
+/**
+ * Authorised at the bank, and the account choice was never saved: nothing is
+ * fetched until it is. A row whose consent has already lapsed has nothing to
+ * resume; the health probe moves it to 'expired', which speaks for itself.
+ */
+export function awaitsAccountChoice(
+  row: { status: string | null; consent_expires?: string | null },
+  now: number,
+): boolean {
+  if (row.status !== 'pending_selection') return false
+  const daysLeft = daysUntilConsentExpiry(row.consent_expires, now)
+  return daysLeft === null || daysLeft > 0
+}
+
 export interface ChipStateOptions {
   /** Clock override for tests; defaults to Date.now() at call time. */
   now?: number
@@ -91,14 +105,8 @@ export function getChipState(
 
   // Authorized at the bank, account picker never saved. The cron and the
   // manual sync route both skip the status, so without this the row read as
-  // 'healthy' (no chip, no sync button) while fetching nothing at all. A row
-  // whose consent has already lapsed has nothing to resume, so it stays quiet
-  // here; the health probe moves it to 'expired', which speaks above.
-  const awaitingSelection = rows.filter((r) => {
-    if (r.status !== 'pending_selection') return false
-    const daysLeft = daysUntilConsentExpiry(r.consent_expires, now)
-    return daysLeft === null || daysLeft > 0
-  })
+  // 'healthy' (no chip, no sync button) while fetching nothing at all.
+  const awaitingSelection = rows.filter((r) => awaitsAccountChoice(r, now))
   if (awaitingSelection.length > 0) {
     return {
       kind: 'selection',

@@ -36,6 +36,7 @@ import { maskPersonnummer } from '@/lib/salary/personnummer-format'
 import { decryptPersonnummer } from '@/lib/salary/personnummer'
 import { createEmployee, sealPersonnummer } from '@/lib/salary/employee-commands'
 import { findEmployeesByNumber } from '@/lib/salary/employee-number'
+import { resolveTaxColumn } from '@/lib/salary/resolve-tax-column'
 
 const EmploymentType = z.enum(['employee', 'company_owner', 'board_member'])
 const SalaryType = z.enum(['monthly', 'hourly'])
@@ -317,12 +318,14 @@ registerEndpoint({
     'personnummer must be exactly 12 digits with the YYYYMMDD prefix (not the short 10-digit form).',
     'employee_number (anställningsnummer, 1 to 30 characters) is the key a time system, a payroll app or a PAXml file (anstid) names the employee by. One per company whatever its case: a number another employee has, active or not, returns 409 EMPLOYEE_NUMBER_TAKEN with details.employee_id.',
     'Duplicate personnummer within a company returns 409 EMPLOYEE_DUPLICATE_PERSONNUMMER. Personnummer is unique per (company_id, personnummer).',
-    'For A-skatt employees who are not sidoinkomst, tax_table_number is required (29-42).',
+    'For A-skatt employees who are not sidoinkomst or idrottsersättning (sports_compensation), tax_table_number is required (29-42).',
+    'tax_column (1-6) is kept as sent. Left out, it is the column for salary at the person\'s age: 1, or 3 for a person who had turned the tax tables\' age limit when the year began (66 for 2026, 67 from 2027). meta.warnings says so when 3 was chosen (EMPLOYEE_TAX_COLUMN_SENIOR; a pension belongs in column 2), and when the personnummer gives no possible birth year and 1 was used (EMPLOYEE_TAX_COLUMN_UNKNOWN_AGE). Correct it with PATCH /employees/{id}.',
     'salary_type drives which salary field is required: monthly_salary for monthly, hourly_rate for hourly.',
     'personnel_category defaults to tjansteman (72xx wage accounts). Set arbetare for kollektivanställda so their wages book on 7010, vacation pay on 7082 and the vacation liability change on 7090. Ignored for company_owner and board_member.',
     'A worker reported to Fora every month (Avtalspension SAF-LO) needs fora_fok_id (FOK plus six digits, from Fora\'s Mina sidor) together with fora_fok_start_date; never on company_owner or board_member (400).',
     'The response masks personnummer; never echo back the supplied value. Detail endpoint (deliberate drill-in) returns the full value.',
     'regional_support (works only at a fast driftställe in a stödområde) counts the employee in the regionalt stöd avdrag, ruta 471 and 476, in runs calculated while the company has it on. Left out, the employee is not counted. Employee responses do not return it.',
+    'sports_compensation (idrottsersättning, SAL 2 kap. 19 § and SFL 10 kap. 4 § 4) is for an idrottsutövare paid by an allmännyttig ideell förening that promotes sport, when the pay of the whole calendar year is expected to stay below half a prisbasbelopp: no skatteavdrag, no avgifter, and the pay is declared in ruta 131. Any other legal form returns 400. tax_table_number is not needed with it. A salary run warns when the pay of the year reaches the limit, and keeps warning after the tick is removed until the earlier runs of the year are corrected, because avgifter are then due on them too (SAL 2 kap. 24 §). Employee responses do not return it.',
     'vaxa_stod_eligible never lowers the arbetsgivaravgifter: from redovisningsperiod 202601 (Lag 2025:1334) the AGI declares the full avgifter and the company applies to Skatteverket for the refund after filing. A salary run paid inside vaxa_stod_start..vaxa_stod_end (end optional; never past the 24th calendar month counted from the start month) notes the expected refund per employee and warns to apply.',
   ],
   example: {
@@ -408,13 +411,16 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string }> }>(
       })
     }
 
+    const taxColumn = resolveTaxColumn(fields, personnummer)
+    const warnings = taxColumn.warning ? [taxColumn.warning] : []
+
     // The rules (EF owner #782, bank details, jämkning) and the insert are
     // lib/salary/employee-commands.ts, shared with the dashboard and MCP; a
     // dry run runs them all and writes nothing. The row comes back masked.
     const result = await createEmployee(ctx.supabase, {
       companyId: ctx.companyId!,
       userId: ctx.userId,
-      input: { ...fields, ...sealed.identity },
+      input: { ...fields, tax_column: taxColumn.tax_column, ...sealed.identity },
       dryRun: ctx.dryRun,
       columns: EMPLOYEE_RESPONSE_COLUMNS,
     })
@@ -443,9 +449,9 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string }> }>(
     }
 
     if (ctx.dryRun) {
-      return dryRunPreview(result.data.row, { requestId: ctx.requestId, log: ctx.log })
+      return dryRunPreview(result.data.row, { requestId: ctx.requestId, log: ctx.log, warnings })
     }
-    return created(result.data.row, { requestId: ctx.requestId })
+    return created(result.data.row, { requestId: ctx.requestId, warnings })
   },
   { requireIdempotencyKey: true },
 )

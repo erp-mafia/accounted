@@ -29,7 +29,7 @@ import { readCandidateSlices, type CandidateLineKey } from './candidate-slices'
 import { findOpeningBalanceFloor, sumAccountBalance } from './gl-balance'
 import { ID_READ_CHUNK, MAX_BANK_ROW_SPLIT } from './limits'
 import { DEFAULT_SETTLEMENT_ACCOUNT } from './cash-account-scope'
-import { readRejectedPairs, type RejectedPairs } from './rejected-pairs'
+import { mergeRejectedPairs, readRejectedPairs, readVouchersOfRejectedInvoices, type RejectedPairs } from './rejected-pairs'
 import { linkBasisForReconciliationMethod, type LinkEvidence } from '@/lib/links/link-basis'
 import { linkBasisColumns, type LinkBasisInput } from '@/lib/links/stamp'
 import { learnFromBankLink, learnFromBankLinks, type BankLinkToLearn } from '@/lib/transactions/link-learning'
@@ -421,7 +421,8 @@ export interface ReconciliationOptions {
    * Leave out every pair a person has turned down (rejected-pairs.ts): the row
    * is neither linked to that verifikat nor gets it as a proposal again, and
    * takes the next one that fits, or none. Off unless asked for: every other
-   * run proposes such a pair again. For the run that then marks the rows no
+   * run proposes such a pair again. A verifikat that paid a supplier invoice
+   * turned down for the row is left out in every run, asked for or not. For the run that then marks the rows no
    * verifikat fits (lib/transactions/previous-system-rows.ts), where the
    * proposal a person said no to would hold its row back every time.
    */
@@ -690,7 +691,7 @@ export function tryReconcileTransaction(
 // Batch reconciliation
 // ============================================================
 
-/** For a run that takes no account of rejected pairs (ReconciliationOptions.skipRejectedPairs). */
+/** For a run that proposes a rejected verifikat again (ReconciliationOptions.skipRejectedPairs). */
 const NONE_REJECTED: RejectedPairs = new Map()
 
 /**
@@ -781,10 +782,12 @@ export async function runReconciliation(
       openAmountByEntry(await fetchUnlinkedGLLines(supabase, companyId, accountNumber, from, to), currency),
   )
   const candidateLines = glLines.filter((line) => !settlements.settled.has(line.journal_entry_id))
-  const rejected = skipRejectedPairs ? await readRejectedPairs(supabase, companyId, transactions.map((tx) => tx.id)) : NONE_REJECTED
+  const rowIds = transactions.map((tx) => tx.id)
+  const rejectedVouchers = skipRejectedPairs ? await readRejectedPairs(supabase, companyId, rowIds) : NONE_REJECTED
+  const rejected = mergeRejectedPairs(await readVouchersOfRejectedInvoices(supabase, companyId, rowIds), rejectedVouchers)
 
   // Run greedy matching, highest confidence first
-  let matches = matchWithSecondLegs(transactions, candidateLines, currency, rejected)
+  let matches = matchWithSecondLegs(transactions, candidateLines, currency, rejected, rejectedVouchers)
 
   // A run for named verifikat keeps their matches only, after the full run
   // has assigned every row, and none that a row or a verifikat rivals: see
@@ -792,7 +795,7 @@ export async function runReconciliation(
   if (onlyJournalEntryIds) {
     const wanted = new Set(onlyJournalEntryIds)
     matches = matches.filter(
-      (m) => wanted.has(m.glLine.journal_entry_id) && isUnrivalledMatch(m, transactions, candidateLines, currency, rejected),
+      (m) => wanted.has(m.glLine.journal_entry_id) && isUnrivalledMatch(m, transactions, candidateLines, currency, rejectedVouchers),
     )
   }
 
@@ -2253,7 +2256,10 @@ interface CashAccountInfo {
  *     bank accounts, or an AR/AP reclass with none, is left alone), and
  *   • exactly ONE unbooked, non-ignored transaction on that account matches the
  *     bank movement (same amount within tolerance, same direction) inside a
- *     tight date window.
+ *     tight date window, and
+ *   • no person has turned down, for that transaction, a supplier invoice the
+ *     voucher paid (rejected-pairs.ts). A dismissed row still counts as a match
+ *     above: the answer never makes another row the only one left.
  * Anything else is left untouched: the user can still match it by hand from the
  * Transactions list. The link itself uses manualLink (no new journal entry, no
  * JE mutation), so this is a reconciliation link, never a second booking.
@@ -2355,6 +2361,8 @@ export async function autoReconcileTransactionForLinkedVoucher(
   // it, linked before the invoice was (a sweep, a typed verifikat linked at
   // posting), still gets the invoice tag the link below writes (#204).
   if (holders.length > 0) {
+    // Nor the tag of an invoice a person has turned down for that row.
+    if (options.supplierInvoiceId && (await paidRejectedInvoice(supabase, companyId, holders.map((h) => h.transactionId), journalEntryId))) return null
     await tagHeldBankRow(supabase, companyId, userId, journalEntryId, holders, {
       cashAccountId: cashAccount.id,
       currency: cashAccount.currency,
@@ -2394,6 +2402,7 @@ export async function autoReconcileTransactionForLinkedVoucher(
   // Two same-amount unbooked lines near the same date → don't guess.
   if (matches.length !== 1) return null
   const transactionId = matches[0].id
+  if (await paidRejectedInvoice(supabase, companyId, [transactionId], journalEntryId)) return null
 
   // 5. Reconcile via the exact path Bankavstämning uses (manualLink re-validates
   //    posted status, the cash-account line, and the not-already-linked guard,
@@ -2438,6 +2447,17 @@ export async function autoReconcileTransactionForLinkedVoucher(
   })
 
   return { linkedTransactionId: transactionId }
+}
+
+/** Whether the verifikat paid a supplier invoice a person has turned down for one of these rows. Throws on a failed read. */
+async function paidRejectedInvoice(
+  supabase: SupabaseClient,
+  companyId: string,
+  transactionIds: string[],
+  journalEntryId: string,
+): Promise<boolean> {
+  const rejected = await readVouchersOfRejectedInvoices(supabase, companyId, transactionIds)
+  return [...rejected.values()].some((vouchers) => vouchers.has(journalEntryId))
 }
 
 /**
@@ -2733,8 +2753,8 @@ function isDateWithinRange(date1: string, date2: string, dayRange: number): bool
 
 /**
  * The match of one row and one line in a run, or null. A pair a person has
- * turned down (`rejected`) is none: it is neither assigned nor does it rival
- * another pair.
+ * turned down (`rejected`: the verifikat itself, or a supplier invoice it
+ * paid) is none.
  */
 function matchLine(
   transaction: Transaction,
@@ -2753,17 +2773,20 @@ function matchLine(
  * confidence or higher. Two rows of one amount on one date, or two unlinked
  * verifikat that both book the row, are a choice for a person
  * (the rule autoReconcileTransactionForLinkedVoucher keeps for the invoice
- * door: two same-amount rows near the date, don't guess).
+ * door: two same-amount rows near the date, don't guess). A verifikat turned
+ * down for the row (`rejectedVouchers`) is no rival. A pair held back for a
+ * dismissed supplier invoice still is: the dismissal says what the row did not
+ * pay, and leaves what it did pay, and which row did, to a person.
  */
 function isUnrivalledMatch(
   match: ReconciliationMatch,
   transactions: Transaction[],
   glLines: UnlinkedGLLine[],
   expectedCurrency: string,
-  rejected: RejectedPairs,
+  rejectedVouchers: RejectedPairs,
 ): boolean {
   const fitsAsWell = (tx: Transaction, line: UnlinkedGLLine) =>
-    (matchLine(tx, line, expectedCurrency, rejected)?.confidence ?? 0) >= match.confidence
+    (matchLine(tx, line, expectedCurrency, rejectedVouchers)?.confidence ?? 0) >= match.confidence
   const rivalRow = transactions.some((tx) => tx.id !== match.transaction.id && fitsAsWell(tx, match.glLine))
   if (rivalRow) return false
   return !glLines.some(
@@ -2790,6 +2813,7 @@ function matchWithSecondLegs(
   glLines: UnlinkedGLLine[],
   expectedCurrency: string,
   rejected: RejectedPairs,
+  rejectedVouchers: RejectedPairs,
 ): ReconciliationMatch[] {
   const matches = greedyMatch(transactions, glLines.filter((line) => !line.linked_elsewhere), expectedCurrency, rejected)
   const secondLegs = glLines.filter((line) => line.linked_elsewhere)
@@ -2800,7 +2824,7 @@ function matchWithSecondLegs(
   const legs = greedyMatch(leftOpen, secondLegs, expectedCurrency, rejected).filter(
     (m) =>
       m.confidence > (wideByRow.get(m.transaction.id)?.confidence ?? 0) &&
-      isUnrivalledMatch(m, transactions, glLines, expectedCurrency, rejected),
+      isUnrivalledMatch(m, transactions, glLines, expectedCurrency, rejectedVouchers),
   )
   const displaced = new Set(legs.map((m) => m.transaction.id))
   return [...matches.filter((m) => !(wideByRow.has(m.transaction.id) && displaced.has(m.transaction.id))), ...legs]

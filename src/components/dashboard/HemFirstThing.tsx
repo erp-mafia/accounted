@@ -1,16 +1,18 @@
 'use client'
 
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import dynamic from 'next/dynamic'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useTranslations } from 'next-intl'
+import { BankStateLine } from '@/components/bank-feed/BankStateLine'
 import { BankTiles } from '@/components/bank-feed/BankTiles'
-import { chosenBankOptions, useBankConnectFlow, type BankConnectFlow } from '@/components/bank-feed/use-bank-connect-flow'
+import { chosenBankOptions, useBankConnectFlow } from '@/components/bank-feed/use-bank-connect-flow'
 import { useOpenPaymentsAvailability } from '@/components/bank-feed/use-open-payments-availability'
 import { Button } from '@/components/ui/button'
 import { DrawnCheck } from '@/components/ui/done-chip'
 import { useBookingScreenEnabled } from '@/contexts/CompanyContext'
+import { unfinishedBank, unfinishedBankHref, type CompanyBankState } from '@/lib/bank-sync/company-bank-state'
 import { toBookDoor } from '@/lib/bookkeeping/to-book'
 import {
   AI_CLIENTS,
@@ -35,6 +37,8 @@ interface HemFirstThingProps {
   bankHref: string
   /** Where a bank statement file is imported. */
   bankFileHref: string
+  /** How far the company has come with connecting its bank (lib/bank-sync/company-bank-state). */
+  bankState: CompanyBankState
   /** The company's inbox page (WorklistCounts.inboxHref). */
   inboxHref: string | null
   companyId: string
@@ -66,12 +70,14 @@ export function HemFirstThing({
   clients,
   bankHref,
   bankFileHref,
+  bankState,
   inboxHref,
   companyId,
   proposals,
   readingAnswers,
 }: HemFirstThingProps) {
   const t = useTranslations('dashboard')
+  const tBankState = useTranslations('bank_state')
   const router = useRouter()
   const bookingScreen = useBookingScreenEnabled()
   const [closing, setClosing] = useState(false)
@@ -119,7 +125,7 @@ export function HemFirstThing({
   }
 
   let title: string
-  let why: string
+  let why: ReactNode
   let primary: ReactNode
   let second: ReactNode = null
 
@@ -129,9 +135,17 @@ export function HemFirstThing({
     primary = link('/pending', t('first_thing_approve_action'), 'default')
   } else if (kind === 'connect_bank') {
     title = t('first_thing_connect_title')
-    why = t('first_thing_connect_why')
-    primary = <ConnectBankTiles href={bankHref} />
-    second = link(bankFileHref, t('first_thing_connect_file'), 'link')
+    const unfinished = unfinishedBank(bankState)
+    why = unfinished ? <BankStateLine state={unfinished} /> : t('first_thing_connect_why')
+    // A connection that only waits for something goes on where it is; the banks are for a new try.
+    const goesOn = unfinished?.kind === 'choose_accounts' || unfinished?.kind === 'signing' || unfinished?.kind === 'attention'
+    primary = goesOn ? (
+      link(unfinishedBankHref(unfinished, bankHref), tBankState(`action_${unfinished.kind}`), 'default')
+    ) : (
+      <ConnectBankTiles href={bankHref} />
+    )
+    // The line of a refused or abandoned attempt offers the file itself.
+    if (!unfinished || goesOn) second = link(bankFileHref, t('first_thing_connect_file'), 'link')
   } else if (kind === 'import_bank_file') {
     title = t('first_thing_import_title')
     why = t('first_thing_import_why')
@@ -250,26 +264,18 @@ const BankConnectDialog = dynamic(() => import('@/components/bank-feed/BankConne
  * connected through the BankID dialog, a tile opens that dialog right here
  * with its bank already chosen, at its BankID when nothing else is left to
  * choose (chosenBankOptions; Annan bank opens it at the list), and once it
- * closes after a connection the page reads the company again (the first thing
- * is then the next one). Elsewhere, and until that is known, each tile is the
- * link to where a bank is connected. A bank that signs on its own page comes
- * back to the bank settings, which take the dialog up again.
+ * closes the page reads the company again (the first thing is then the next
+ * one, or the block says where the connection stopped). Elsewhere, and until
+ * that is known, each tile is the link to where a bank is connected. A bank
+ * that signs on its own page comes back to the bank settings, which take the
+ * dialog up again.
  */
 function ConnectBankTiles({ href }: { href: string }) {
   const t = useTranslations('dashboard')
   const router = useRouter()
   const openPayments = useOpenPaymentsAvailability()
   const bankFlow = useBankConnectFlow('banking')
-  const connected = useRef(false)
   const inPlace = openPayments.status === 'available'
-  // The dialog shows its own last step first: the page is read again when it closes.
-  const flow: BankConnectFlow = {
-    ...bankFlow,
-    close: () => {
-      bankFlow.close()
-      if (connected.current) router.refresh()
-    },
-  }
 
   return (
     <>
@@ -282,12 +288,8 @@ function ConnectBankTiles({ href }: { href: string }) {
         className="mb-2 max-w-[520px] grid-cols-2 sm:grid-cols-3"
       />
       {bankFlow.isOpen ? (
-        <BankConnectDialog
-          flow={flow}
-          onConnected={() => {
-            connected.current = true
-          }}
-        />
+        // The dialog shows its own last step first: the page is read again when it has closed.
+        <BankConnectDialog flow={bankFlow} onClosed={() => router.refresh()} />
       ) : null}
     </>
   )

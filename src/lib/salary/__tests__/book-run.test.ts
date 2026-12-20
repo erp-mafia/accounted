@@ -189,6 +189,21 @@ describe('advanceAndBookSalaryRun', () => {
     expect(createSalaryRunEntries).not.toHaveBeenCalled()
   })
 
+  it.each(['draft', 'review'])('refuses an avgift adjusted on idrottsersättning in %s with its own reason, not as uncalculated', async (status) => {
+    const { supabase, enqueueMany, findCall } = createQueuedMockSupabase()
+    enqueueMany([
+      { data: makeRun({ status }) },
+      { data: [makeSre({ avgifter_category: 'sports_compensation', avgifter_amount_override: 500 })] },
+    ])
+
+    const result = await advanceAndBookSalaryRun(supabase as never, ARGS)
+
+    expect(result).toMatchObject({ ok: false, code: 'VALIDATION_ERROR', details: { field: 'avgifter_amount_override' } })
+    if (!result.ok) expect(result.details?.reason).toContain('Rensa justeringen')
+    expect(findCall('salary_runs', 'update')).toBeUndefined()
+    expect(createSalaryRunEntries).not.toHaveBeenCalled()
+  })
+
   it('walks review → approved → paid → booked and surfaces bank-detail warnings', async () => {
     const { supabase, enqueueMany } = createQueuedMockSupabase()
     enqueueMany([

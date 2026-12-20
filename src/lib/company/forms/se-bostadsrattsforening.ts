@@ -54,4 +54,5 @@ export const SE_BOSTADSRATTSFORENING: LegalFormProfile = {
     cashFlowStatement: 'always',
     housingKeyRatios: true,
   },
+  payroll: { sportsCompensation: false },
 }

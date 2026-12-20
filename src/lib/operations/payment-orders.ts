@@ -125,7 +125,7 @@ export const OrderOut = z.object({
   reference: Reference,
   end_to_end_id: z.string().describe('Accounted\'s id for the payment at the bank; the debit on the bank statement carries it.'),
   provider_status: z.string().nullable().describe('The bank\'s own status code, verbatim, once the bank has the payment.'),
-  provider_error_code: z.string().nullable().describe('The bank\'s refusal code when it refused or failed the payment.'),
+  provider_error_code: z.string().nullable().describe('The bank\'s refusal code when it refused or failed the payment, or refused it in a signing and then closed it as cancelled.'),
   outcome_unknown: z
     .boolean()
     .describe('true while the bank may hold the payment but its answer was lost: a person resolves it in Accounted.'),

@@ -7,8 +7,11 @@ import { resolvePaymentOrder } from '@/lib/payments/orders/lifecycle'
 import { signerFromRequest } from '@/lib/payments/orders/request-signer'
 
 const ResolveSchema = z.discriminatedUnion('resolution', [
-  /** The payment never reached the bank, or the bank no longer has it. */
-  z.object({ resolution: z.literal('not_at_bank') }),
+  /**
+   * The payment never reached the bank, or the bank no longer has it. One the
+   * bank was given also needs checked_online_bank: the person looked there.
+   */
+  z.object({ resolution: z.literal('not_at_bank'), checked_online_bank: z.boolean().optional() }),
   /** The bank paid it: the payment row on the invoice that booked the debit. */
   z.object({ resolution: z.literal('paid'), supplier_invoice_payment_id: z.uuid() }),
 ])
@@ -31,6 +34,7 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
         orderId: id,
         resolution: validation.data.resolution,
         supplierInvoicePaymentId: validation.data.resolution === 'paid' ? validation.data.supplier_invoice_payment_id : undefined,
+        checkedOnlineBank: validation.data.resolution === 'not_at_bank' && validation.data.checked_online_bank === true,
         signer: { ipAddress: signer.ipAddress, userAgent: signer.userAgent },
       },
     )

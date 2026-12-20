@@ -4,6 +4,7 @@ import type { PrintedPdfInvoice } from '@/lib/invoices/pdf-template'
 import type { Logger } from '@/lib/logger'
 import { computeLineVat } from '@/lib/bookkeeping/invoice-line-amounts'
 import { getEmailService } from '@/lib/email/service'
+import { sendOutcome } from '@/lib/email/send-outcome'
 import { getSenderForCompany } from '@/lib/email/brand-sender'
 import { resolveInvoiceSender } from '@/lib/email/invoice-sender'
 import {
@@ -24,12 +25,14 @@ import { invoicePdfFilename } from '@/lib/invoices/pdf-filename'
 import { roundOre, sumOre } from '@/lib/money'
 import { renderInvoicePdfBuffer } from '@/lib/invoices/render-invoice-pdf'
 import { smallBusinessExemptionApplies } from '@/lib/invoices/small-business-exemption'
-import { deriveInvoiceVatHeader, getVatRules } from '@/lib/invoices/vat-rules'
+import { deriveInvoiceVatHeader, resolveInvoiceVatRules, type VatRule } from '@/lib/invoices/vat-rules'
 import { claimFreeEmails, freeEmailLimitRefusal, releaseFreeEmails } from '@/lib/usage/free-email'
 import { customerVatChanged } from './customer-vat'
 import { ensureSalesOrderNumber } from './ensure-order-number'
+import { normalizeSalesOrderLines } from './lines'
 import { loadSalesOrder } from './load'
 import { fail, failDb, type ServiceResult } from './result'
+import { requireSalesOrderVat } from './vat-statement'
 
 /**
  * The order confirmation (orderbekräftelse) of a confirmed kundorder: the
@@ -59,6 +62,8 @@ export function orderConfirmationDocument(
   order: SalesOrder,
   customer: Customer,
   company: CompanySettings,
+  /** The order's VAT treatment for this customer. */
+  vatRules: VatRule,
 ): { invoice: PrintedPdfInvoice; items: InvoiceItem[] } {
   const vatRegistered = company.vat_registered !== false
   const items = (order.items ?? []).map((item): InvoiceItem => {
@@ -88,12 +93,7 @@ export function orderConfirmationDocument(
   const subtotal = sumOre(amountLines.map((item) => item.line_total))
   const vatAmount = sumOre(amountLines.map((item) => item.vat_amount ?? 0))
   const vatHeader = deriveInvoiceVatHeader(
-    getVatRules(
-      customer.customer_type,
-      customer.vat_number_validated,
-      customer.country,
-      customer.services_supplied_abroad,
-    ),
+    vatRules,
     lineRates,
     {
       vatRegistered,
@@ -172,6 +172,14 @@ export async function loadOrderConfirmation(
   if (!customer) return fail('SALES_ORDER_CUSTOMER_MISSING')
   const vatChanged = customerVatChanged(order, customer)
   if (vatChanged) return vatChanged
+  const vat = requireSalesOrderVat(order, customer)
+  if (!vat.ok) return vat
+  const resolvedVat = resolveInvoiceVatRules(customer, vat.statement)
+  if (!resolvedVat.ok) return fail(resolvedVat.code, resolvedVat.details)
+  // A rate the treatment does not permit is refused here as on the invoice:
+  // an order from before the statement was recorded can have one.
+  const lines = normalizeSalesOrderLines(order.items ?? [], customer, vat.statement)
+  if (!lines.ok) return fail(lines.code, lines.details)
   // createSalesOrder keeps an order whose number could not be allocated. The
   // email names the order, so it gets its number at the send at the latest.
   if (!order.order_number && allocateNumber) {
@@ -192,7 +200,7 @@ export async function loadOrderConfirmation(
 
   return {
     ok: true,
-    confirmation: { order, customer, company, ...orderConfirmationDocument(order, customer, company) },
+    confirmation: { order, customer, company, ...orderConfirmationDocument(order, customer, company, resolvedVat.rules) },
   }
 }
 
@@ -315,7 +323,7 @@ export async function sendOrderConfirmation(
     log.error('email provider failed to send order confirmation', new Error(result.error || 'Unknown'))
     // Only a refusal says that nothing went out. Anything else may have
     // reached the customer, and the answer must not invite a second one.
-    if (result.outcomeUnknown !== false) return fail('SALES_ORDER_CONFIRMATION_UNCONFIRMED')
+    if (sendOutcome(result) === 'unknown') return fail('SALES_ORDER_CONFIRMATION_UNCONFIRMED')
     await releaseFreeEmails(claimed.claim)
     return fail('INVOICE_SEND_PROVIDER_FAILED', { retryable: true })
   }

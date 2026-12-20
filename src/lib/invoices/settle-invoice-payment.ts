@@ -50,6 +50,9 @@ import {
   type SaleFirstPlan,
   type SaleFirstRefusal,
 } from '@/lib/invoices/sale-first'
+import { unlinkedPaymentRefusal } from '@/lib/invoices/unlinked-payment'
+import type { UnlinkedVerifikatRefusal } from '@/lib/invoices/unlinked-verifikat'
+import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { createLogger } from '@/lib/logger'
 import type { OperationWarning } from '@/lib/operations/types'
 
@@ -189,6 +192,8 @@ export type SettleInvoicePaymentResult =
    * details.sale_first. Nothing was written.
    */
   | { ok: false; code: 'SALE_FIRST_REFUSED'; refusal: SaleFirstRefusal }
+  /** A verifikat for this payment is posted already and the invoice does not name it: nothing was written. */
+  | ({ ok: false } & UnlinkedVerifikatRefusal)
 
 /**
  * Why a settled payment is linked to its invoice. "Markera som betald"
@@ -261,6 +266,17 @@ export async function settleInvoicePayment(
   // betala" there, not the reskontra's öre total.
   const paymentBooksSale = customLines ? !clearsReceivable(customLines) : useCashEntry
   const opCtx = { supabase, companyId, userId, log: log.child({ invoiceId: invoice.id }) }
+
+  // A verifikat that already books this, posted while its answer or its link
+  // was lost, refuses the payment: never a second one.
+  try {
+    const standing = await unlinkedPaymentRefusal(supabase, companyId, invoice, paymentBooksSale)
+    if (standing) return { ok: false, ...standing }
+  } catch (err) {
+    opCtx.log.error('payment stopped: a verifikat already posted could not be ruled out', err as Error)
+    return { ok: false, code: 'INVOICE_PAID_BOOK_FAILED', details: { reason: getErrorMessage(err, { context: 'invoice' }) } }
+  }
+
   let salePlan: SaleFirstPlan = SALE_FIRST_NOT_REQUIRED
   if (isRealInvoice && !paymentBooksSale) {
     const plan = await planSaleBeforeSettlement(opCtx, invoice, { settlementDate: paymentDate })

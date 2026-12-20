@@ -58,6 +58,7 @@ import { renderInvoicePdfBuffer } from '@/lib/invoices/render-invoice-pdf'
 import { recurringSendWay, sendRecurringInvoiceByWay, wayFailedWarning } from '@/lib/invoices/recurring-send-way'
 import { applyPaymentLinkToInvoice } from '@/lib/extensions/payment-links'
 import { getEmailService } from '@/lib/email/service'
+import { sendOutcome } from '@/lib/email/send-outcome'
 import { resolveInvoiceSender } from '@/lib/email/invoice-sender'
 import { freeEmailLimitRefusal } from '@/lib/usage/free-email'
 import { isSandboxCompany } from '@/lib/sandbox/guard'
@@ -1036,7 +1037,9 @@ async function autoSendRecurringInvoice(
  * An email that fails after a verifikat was posted leaves the invoice issued
  * and booked (a posted verifikat is never undone), exactly as after
  * mark-sent: the warning says to deliver it by hand. With nothing booked
- * (kontantmetoden, deferred booking) the draft is put back instead.
+ * (kontantmetoden, deferred booking) the draft is put back instead. An email
+ * the provider gave no clear answer to may have arrived: the invoice then
+ * stays issued either way, and the warning asks to check with the customer.
  */
 async function sendInvoiceFromSchedule(
   supabase: SupabaseClient,
@@ -1221,6 +1224,7 @@ async function sendInvoiceFromSchedule(
     // open fiscal year covers (its sentence names the date and what to do).
     if (
       issued.errorCode === 'INVOICE_MARK_SENT_BOOK_FAILED' ||
+      issued.errorCode === 'VOUCHER_POSTED_NOT_LINKED' ||
       issued.errorCode === 'INVOICE_BOOK_NO_FISCAL_PERIOD' ||
       issued.errorCode === 'PERIOD_LOCKED'
     ) {
@@ -1301,7 +1305,9 @@ async function sendInvoiceFromSchedule(
     )
   }
 
-  if (!result?.success) {
+  // Null: the delivery could not be recorded, so nothing was handed over.
+  const outcome = result ? sendOutcome(result) : 'refused'
+  if (!result || outcome === 'refused') {
     if (result) {
       log.error(
         'email provider failed in recurring schedule auto-send',
@@ -1352,6 +1358,25 @@ async function sendInvoiceFromSchedule(
   }
 
   await emitInvoiceSent({ supabase, companyId, userId, invoice, settings: company, log })
+
+  // No clear answer from the provider: the customer may hold the invoice. It
+  // stays issued, so no run and no draft sends it again, and the schedule asks
+  // a person to check.
+  if (outcome === 'unknown') {
+    log.error(
+      'email provider gave no clear answer in recurring schedule auto-send',
+      new Error(result.error || 'unknown'),
+      { invoiceId: invoice.id, deliveryId: result.deliveryId },
+    )
+    return {
+      sent: false,
+      warning: [
+        `Faktura ${label} är utfärdad${journalEntryId ? ' och bokförd' : ''}.`,
+        getErrorEntry('INVOICE_SEND_UNCONFIRMED')?.message_sv ?? 'Mejlet kan ha kommit fram. Fråga kunden innan du skickar igen.',
+        ...followUpWarnings,
+      ].join(' '),
+    }
+  }
 
   return followUpWarnings.length > 0
     ? { sent: true, warning: `Fakturan skickades, men: ${followUpWarnings.join(' ')}` }

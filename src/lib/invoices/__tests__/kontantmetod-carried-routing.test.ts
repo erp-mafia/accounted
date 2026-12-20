@@ -9,6 +9,9 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
+// Nothing stands unlinked in these tests: unlinked-verifikat.test.ts covers the check itself.
+vi.mock('@/lib/invoices/unlinked-verifikat', () => ({ unlinkedVerifikatRefusal: vi.fn(async () => null) }))
+
 // These books are dated ahead of the suite's clock; the date rule has its own tests.
 vi.mock('@/lib/invoices/payment-date', () => ({ futurePaymentDateRefusal: () => null }))
 

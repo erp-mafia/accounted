@@ -7,6 +7,9 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
+// Nothing stands unlinked in these tests: unlinked-verifikat.test.ts covers the check itself.
+vi.mock('@/lib/invoices/unlinked-verifikat', () => ({ unlinkedVerifikatRefusal: vi.fn(async () => null) }))
+
 // Every plan emails; the month's free emails have their own tests (lib/usage).
 const freeEmailLimitRefusal = vi.hoisted(() => vi.fn(async (): Promise<unknown> => null))
 // The restore of an unbooked draft asks the books on the service role first:
@@ -113,6 +116,7 @@ vi.mock('@/lib/company/context', async (importOriginal) => ({
   getActiveCompanyId: vi.fn(),
 }))
 
+import { unlinkedVerifikatRefusal } from '@/lib/invoices/unlinked-verifikat'
 import { commitPendingOperation } from '../commit'
 import { commitRefusalAnswer } from '../refusal-answer'
 import { ensureInvoiceNumber } from '@/lib/invoices/ensure-invoice-number'
@@ -218,6 +222,7 @@ describe('commitPendingOperation: send_invoice issues before it emails', () => {
     enqueue({ data: draftInvoice(), error: null })
     enqueue({ data: SETTINGS, error: null })
     enqueue({ data: [{ id: 'invoice-1' }], error: null }) // status flip draft -> sent
+    enqueue({ data: null, error: null }) // no verifikat was posted
     enqueue({ data: [{ id: 'invoice-1' }], error: null }) // rollback to draft
     enqueue({ data: null, error: null }) // dispatcher reject
 
@@ -234,6 +239,7 @@ describe('commitPendingOperation: send_invoice issues before it emails', () => {
     mocks.sendTrackedInvoiceEmail.mockResolvedValue({
       success: false,
       error: 'provider down',
+      outcomeUnknown: false,
       deliveryId: 'delivery-1',
       documentId: 'document-1',
     })
@@ -259,6 +265,58 @@ describe('commitPendingOperation: send_invoice issues before it emails', () => {
       expect.objectContaining({ type: 'application/pdf' }),
       expect.objectContaining({ journal_entry_id: 'je-1' }),
     )
+  })
+})
+
+describe('commitPendingOperation: send_invoice with no clear answer from the mail provider', () => {
+  it('keeps the invoice issued and booked, and asks to check before anything is sent again', async () => {
+    mocks.sendTrackedInvoiceEmail.mockResolvedValue({
+      success: false,
+      error: 'timeout',
+      outcomeUnknown: true,
+      deliveryId: 'delivery-1',
+      documentId: 'document-1',
+    })
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'op-1' }, error: null }) // CAS claim
+    enqueue({ data: draftInvoice(), error: null })
+    enqueue({ data: SETTINGS, error: null })
+    enqueue({ data: [{ id: 'invoice-1' }], error: null }) // status flip draft -> sent
+    enqueue({ data: null, error: null }) // journal_entry_id link
+    enqueue({ data: null, error: null }) // dispatcher failed_partial
+
+    const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', op('send_invoice'))
+
+    expect(result.operation_status).toBe('failed_partial')
+    expect(result.data).toEqual({ posted_ids: { journal_entry_id: 'je-1' } })
+    expect(result.error).toContain('kan ha kommit fram')
+    expect(findCalls('invoices', 'update')).not.toContainEqual([{ status: 'draft' }])
+    // The PDF the customer may hold is the verifikat's underlag, not a new render.
+    expect(mocks.linkToJournalEntry).toHaveBeenCalledWith(
+      expect.anything(), 'company-1', 'document-1', 'je-1', { link_basis: 'system_derived', link_evidence: null },
+    )
+  })
+
+  it('puts no draft back where nothing was booked (kontantmetoden)', async () => {
+    mocks.sendTrackedInvoiceEmail.mockResolvedValue({
+      success: false,
+      error: 'timeout',
+      outcomeUnknown: true,
+      deliveryId: 'delivery-1',
+      documentId: 'document-1',
+    })
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'op-1' }, error: null }) // CAS claim
+    enqueue({ data: draftInvoice(), error: null })
+    enqueue({ data: { ...SETTINGS, accounting_method: 'cash' }, error: null })
+    enqueue({ data: [{ id: 'invoice-1' }], error: null }) // status flip draft -> sent
+    enqueue({ data: null, error: null }) // dispatcher
+
+    const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', op('send_invoice'))
+
+    expect(result.code).toBe('INVOICE_SEND_UNCONFIRMED')
+    expect(result.operation_status).not.toBe('pending')
+    expect(findCalls('invoices', 'update')).toEqual([[{ status: 'sent' }]])
   })
 })
 
@@ -375,6 +433,7 @@ describe('commitPendingOperation: mark_invoice_sent issues fail closed', () => {
     enqueue({ data: draftInvoice(), error: null })
     enqueue({ data: SETTINGS, error: null })
     enqueue({ data: [{ id: 'invoice-1' }], error: null }) // status flip draft -> sent
+    enqueue({ data: null, error: null }) // no verifikat was posted
     enqueue({ data: [{ id: 'invoice-1' }], error: null }) // rollback to draft
     enqueue({ data: null, error: null }) // dispatcher reject
 
@@ -386,6 +445,36 @@ describe('commitPendingOperation: mark_invoice_sent issues fail closed', () => {
     expect(mocks.recordManualInvoiceDelivery).not.toHaveBeenCalled()
   })
 })
+
+// Posted for the draft already, its answer lost: the approval names the
+// verifikat that stands (failed_partial) and nothing is booked or emailed.
+describe.each(['send_invoice', 'mark_invoice_sent'] as const)(
+  'commitPendingOperation: %s on a draft whose verifikat is posted but not linked',
+  (operationType) => {
+    it('lands in failed_partial with the verifikat, the draft untouched', async () => {
+      vi.mocked(unlinkedVerifikatRefusal).mockResolvedValueOnce({
+        code: 'VOUCHER_POSTED_NOT_LINKED',
+        details: { journal_entry_id: 'je-standing', voucher: 'A7', invoice_id: 'invoice-1' },
+      })
+      const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+      enqueue({ data: { id: 'op-1' }, error: null }) // CAS claim
+      enqueue({ data: draftInvoice(), error: null })
+      enqueue({ data: SETTINGS, error: null })
+      enqueue({ data: null, error: null }) // dispatcher failed_partial
+
+      const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', op(operationType))
+
+      expect(result).toMatchObject({
+        operation_status: 'failed_partial',
+        http_status: 409,
+        data: { posted_ids: { journal_entry_id: 'je-standing' } },
+      })
+      expect(findCalls('invoices', 'update')).toEqual([])
+      expect(mocks.createInvoiceJournalEntry).not.toHaveBeenCalled()
+      expect(mocks.sendTrackedInvoiceEmail).not.toHaveBeenCalled()
+    })
+  },
+)
 
 // An invoice dated where the company has no fiscal year: the approval is
 // refused with the date and what to do, as the dashboard and v1 answer it.
@@ -665,6 +754,27 @@ describe('commitPendingOperation: send_invoice on an issued credit note', () => 
     )
   })
 
+  it('says the mail may have arrived when the provider gave no clear answer', async () => {
+    mocks.sendTrackedInvoiceEmail.mockResolvedValue({
+      success: false,
+      error: 'timeout',
+      outcomeUnknown: true,
+      deliveryId: 'delivery-1',
+      documentId: 'document-1',
+    })
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'op-1' }, error: null }) // CAS claim
+    enqueue({ data: creditNote(), error: null })
+    enqueue({ data: ORIGINAL, error: null })
+    enqueue({ data: SETTINGS, error: null })
+    enqueue({ data: null, error: null }) // dispatcher
+
+    const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', op('send_invoice'))
+
+    expect(result.code).toBe('INVOICE_SEND_UNCONFIRMED')
+    expect(result.operation_status).not.toBe('pending')
+  })
+
   it('refuses one whose issue did not finish (original not yet credited) and emails nothing', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: { id: 'op-1' }, error: null }) // CAS claim
@@ -873,6 +983,7 @@ describe('commitPendingOperation: bulk_send_invoices sends each draft through th
     mocks.sendTrackedInvoiceEmail.mockResolvedValue({
       success: false,
       error: 'provider down',
+      outcomeUnknown: false,
       deliveryId: 'delivery-1',
       documentId: 'document-1',
     })
@@ -897,6 +1008,30 @@ describe('commitPendingOperation: bulk_send_invoices sends each draft through th
         },
       ],
       summary: { total: 1, sent: 0, failed: 1 },
+    })
+  })
+
+  it('a mail that may have arrived is counted and named, also when nothing was booked and no other went out', async () => {
+    mocks.sendTrackedInvoiceEmail.mockResolvedValue({
+      success: false,
+      error: 'timeout',
+      outcomeUnknown: true,
+      deliveryId: 'delivery-1',
+      documentId: 'document-1',
+    })
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'op-1' }, error: null }) // CAS claim
+    enqueue({ data: draft('invoice-a'), error: null })
+    enqueue({ data: { ...SETTINGS, accounting_method: 'cash' }, error: null })
+    enqueue({ data: [{ id: 'invoice-a' }], error: null }) // status flip draft -> sent
+    enqueue({ data: null, error: null }) // dispatcher finalize
+
+    const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', bulkOp(['invoice-a']))
+
+    expect(result.status).toBe('committed')
+    expect(result.data).toMatchObject({
+      results: [{ invoice_id: 'invoice-a', status: 'failed', error_code: 'INVOICE_SEND_UNCONFIRMED' }],
+      summary: { total: 1, sent: 0, failed: 1, unconfirmed: 1 },
     })
   })
 
@@ -984,6 +1119,7 @@ describe('commitPendingOperation: bulk_send_invoices sends each draft through th
       mocks.sendTrackedInvoiceEmail.mockResolvedValue({
         success: false,
         error: 'provider down',
+      outcomeUnknown: false,
         deliveryId: 'delivery-1',
         documentId: 'document-1',
       })
@@ -1020,6 +1156,7 @@ describe('commitPendingOperation: bulk_send_invoices sends each draft through th
       mocks.sendTrackedInvoiceEmail.mockResolvedValue({
         success: false,
         error: 'provider down',
+      outcomeUnknown: false,
         deliveryId: 'delivery-1',
         documentId: 'document-1',
       })
@@ -1061,6 +1198,7 @@ describe('commitPendingOperation: bulk_send_invoices sends each draft through th
       enqueue({ data: draft('invoice-b'), error: null })
       enqueue({ data: SETTINGS, error: null })
       enqueue({ data: [{ id: 'invoice-b' }], error: null }) // status flip draft -> sent
+      enqueue({ data: null, error: null }) // no verifikat was posted
       enqueue({ data: [{ id: 'invoice-b' }], error: null }) // rollback to draft
       enqueue({ data: null, error: null }) // dispatcher finalize
 

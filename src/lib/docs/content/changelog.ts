@@ -35,6 +35,18 @@ The first stable release of the public REST API. Six phases of development cover
 - **Reads**: \`GET /accounts\`, \`GET /fiscal-periods\`.
 - All write surfaces honour strict-mode (commit fully or error with no side effects).
 
+### Employees: the tax column follows the age when it is left out (2026-12)
+
+- **Changed** (2026-12-20): \`POST /employees\` without \`tax_column\` gives a person who had turned the tax tables' age limit when the year began (66 for 2026, 67 from 2027) column 3, the one for salary. It gave everyone column 1, which withholds too much from that person. \`meta.warnings\` carries \`EMPLOYEE_TAX_COLUMN_SENIOR\` and says what to do for a pension (column 2). A personnummer that gives no possible birth year keeps column 1, with \`EMPLOYEE_TAX_COLUMN_UNKNOWN_AGE\`. A dry run says the same. A \`tax_column\` you send is kept, no field is required that was not, and stored employees are not changed. The API version date is unchanged. \`gnubok_create_employee\` does the same and shows the column in its preview.
+
+### Invoices: a send with no clear answer from the mail provider (2026-12)
+
+- **Changed** (2026-12-20): \`POST /invoices/{id}/send\` answers \`502 INVOICE_SEND_UNCONFIRMED\` when the mail provider gave no clear answer (a timeout, a lost reply), so the customer may already have the invoice. It answered \`INVOICE_SEND_PROVIDER_FAILED\` or \`INVOICE_SEND_ISSUED_NOT_DELIVERED\`, as if nothing had gone out. The invoice stays issued (\`sent\`), also where nothing is booked at issue: it used to go back to \`draft\`, and the next \`/send\` gave the customer the same invoice twice. \`details.journal_entry_id\` names the verifikat when one was posted. Ask the customer before you deliver it another way. The two other codes now mean that no email went out. The HTTP status and the error envelope are unchanged, and so is the API version date. The MCP send tools say the same in their error text, and \`gnubok_bulk_send_invoices\` counts such rows in \`summary.unconfirmed\`.
+
+### Payslips: an email that may have arrived (2026-12)
+
+- **New: \`unconfirmed\` in the answer of \`POST /salary-runs/{id}/send-payslips\`** (2026-12-20): how many of \`failed\` got no clear answer from the mail provider, so the employee may already have the payslip. Each such delivery says so in \`error\`. Ask the employee before you send it again. Absent when there are none. Additive; the API version date is unchanged.
+
 ### Vouchers: an opening balance names every account the year opens on (2026-12)
 
 - **Behaviour change: \`gnubok_create_voucher\` with \`is_opening_balance\` refuses a voucher that is not the whole opening balance** (2026-12-19), with \`OB_LEAVES_ACCOUNTS_OUT\`, when it is staged and again when it is approved. A fiscal year opens on the lines of its opening balance voucher alone, so an event on the first day marked as one put every account it did not name at zero. The refusal names those accounts. Book an event on the first day without \`is_opening_balance\`: the balances of the year before carry over by themselves. A whole opening balance from another system is set with \`gnubok_set_opening_balances_manual\` or \`POST /fiscal-periods/{id}/opening-balances/manual\`, as before.

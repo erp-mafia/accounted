@@ -201,12 +201,18 @@ export interface BooksEntry {
    * (bank_first), the bank step returns to it after a round trip.
    */
   pendingMove?: { step: 'provider' | 'sie'; provider: string | null; bank_first?: true } | null
+  /**
+   * The company is stored as a new business (initial_setup_path 'fresh'): the
+   * step after the books. The act opened with nothing else to go on starts
+   * there, and a landing mid-act keeps the answer. Null or absent: not said.
+   */
+  freshStart?: BooksStep | null
 }
 
 export function initialState(entry: BooksEntry): BooksState {
   const base: BooksState = {
     step: 'source',
-    path: null,
+    path: entry.freshStart ? 'fresh' : null,
     provider: entry.provider,
     imported: false,
     importedAccounts: [],
@@ -240,11 +246,13 @@ export function initialState(entry: BooksEntry): BooksState {
   }
   if (entry.provider) return { ...base, step: 'sie', path: 'migration' }
   // Books in win over Kom igång's link and over a stored stop: no second import is invited.
-  if (entry.hasBooks) return { ...base, step: 'insight', path: 'migration', imported: true }
+  if (entry.hasBooks) return { ...base, step: 'insight', path: base.path ?? 'migration', imported: true }
   // Kom igång's Fortsätt for a move that waits on a SIE file from any program.
   if (entry.station === 'sie') return { ...base, step: 'sie', path: 'migration' }
   // A move that waits on its login or its file reopens there, as a reload does.
   if (entry.pendingMove) return { ...base, step: entry.pendingMove.step, path: 'migration', provider: entry.pendingMove.provider }
+  // "Det här är ny verksamhet" is answered once; Tillbaka still reaches the question.
+  if (entry.freshStart) return { ...base, step: entry.freshStart }
   return base
 }
 

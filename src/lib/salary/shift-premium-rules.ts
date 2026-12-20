@@ -29,6 +29,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { ShiftPremiumAmountForm, ShiftPremiumRule } from '@/types'
 import { invalidateRunCalculation, invalidateRunCalculationAgain } from './invalidate-calculation'
+import { clearsOpenRuns } from './open-run'
 import {
   shiftPremiumAmountFieldError,
   shiftPremiumAmountMessage,
@@ -189,32 +190,34 @@ export async function createShiftPremiumRule(
   const invalidated = await invalidateRunCalculation(supabase, companyId, { everyRun: true })
   if (invalidated) return invalidated
 
-  const { data, error } = await supabase
-    .from('shift_premium_rules')
-    .insert({
-      company_id: companyId,
-      created_by: userId,
-      name: input.name,
-      day_of_week: [...input.day_of_week].sort((a, b) => a - b),
-      start_time: input.start_time,
-      end_time: input.end_time,
-      amount_form: input.amount_form,
-      premium_percent: input.premium_percent ?? null,
-      monthly_divisor: input.monthly_divisor ?? null,
-      sek_per_hour: input.sek_per_hour ?? null,
-      hourly_divisor: input.hourly_divisor ?? null,
-      valid_from: input.valid_from,
-      valid_to: input.valid_to ?? null,
-      item_type: input.item_type,
-      priority: input.priority,
-      applies_to_all_employees: input.applies_to_all_employees,
-      applies_to_employee_ids: input.applies_to_employee_ids,
-      is_active: input.is_active,
-    })
-    .select(
-      'id, company_id, name, applies_to_all_employees, applies_to_employee_ids, day_of_week, start_time, end_time, amount_form, premium_percent, monthly_divisor, sek_per_hour, hourly_divisor, valid_from, valid_to, item_type, priority, is_active, created_at, updated_at, created_by',
-    )
-    .single()
+  const { data, error } = await clearsOpenRuns(
+    supabase
+      .from('shift_premium_rules')
+      .insert({
+        company_id: companyId,
+        created_by: userId,
+        name: input.name,
+        day_of_week: [...input.day_of_week].sort((a, b) => a - b),
+        start_time: input.start_time,
+        end_time: input.end_time,
+        amount_form: input.amount_form,
+        premium_percent: input.premium_percent ?? null,
+        monthly_divisor: input.monthly_divisor ?? null,
+        sek_per_hour: input.sek_per_hour ?? null,
+        hourly_divisor: input.hourly_divisor ?? null,
+        valid_from: input.valid_from,
+        valid_to: input.valid_to ?? null,
+        item_type: input.item_type,
+        priority: input.priority,
+        applies_to_all_employees: input.applies_to_all_employees,
+        applies_to_employee_ids: input.applies_to_employee_ids,
+        is_active: input.is_active,
+      })
+      .select(
+        'id, company_id, name, applies_to_all_employees, applies_to_employee_ids, day_of_week, start_time, end_time, amount_form, premium_percent, monthly_divisor, sek_per_hour, hourly_divisor, valid_from, valid_to, item_type, priority, is_active, created_at, updated_at, created_by',
+      )
+      .single(),
+  )
   if (error || !data) return mapWriteError(error, 'insert returned no row')
   await invalidateRunCalculationAgain(supabase, companyId, { everyRun: true })
   return { ok: true, data: normaliseRow(data as Record<string, unknown>) }
@@ -357,32 +360,34 @@ export async function updateShiftPremiumRule(
   // Literal keys with undefined for untouched fields: JSON serialisation
   // drops them, so PostgREST only sees the patched columns, and the phantom
   // column scanner can read every key.
-  const { data, error } = await supabase
-    .from('shift_premium_rules')
-    .update({
-      name: patch.name,
-      day_of_week: patch.day_of_week,
-      start_time: patch.start_time,
-      end_time: patch.end_time,
-      amount_form: patch.amount_form,
-      premium_percent: patch.premium_percent,
-      monthly_divisor: patch.monthly_divisor,
-      sek_per_hour: patch.sek_per_hour,
-      hourly_divisor: patch.hourly_divisor,
-      valid_from: patch.valid_from,
-      valid_to: patch.valid_to,
-      item_type: patch.item_type,
-      priority: patch.priority,
-      applies_to_all_employees: patch.applies_to_all_employees,
-      applies_to_employee_ids: patch.applies_to_employee_ids,
-      is_active: patch.is_active,
-    })
-    .eq('company_id', companyId)
-    .eq('id', ruleId)
-    .select(
-      'id, company_id, name, applies_to_all_employees, applies_to_employee_ids, day_of_week, start_time, end_time, amount_form, premium_percent, monthly_divisor, sek_per_hour, hourly_divisor, valid_from, valid_to, item_type, priority, is_active, created_at, updated_at, created_by',
-    )
-    .single()
+  const { data, error } = await clearsOpenRuns(
+    supabase
+      .from('shift_premium_rules')
+      .update({
+        name: patch.name,
+        day_of_week: patch.day_of_week,
+        start_time: patch.start_time,
+        end_time: patch.end_time,
+        amount_form: patch.amount_form,
+        premium_percent: patch.premium_percent,
+        monthly_divisor: patch.monthly_divisor,
+        sek_per_hour: patch.sek_per_hour,
+        hourly_divisor: patch.hourly_divisor,
+        valid_from: patch.valid_from,
+        valid_to: patch.valid_to,
+        item_type: patch.item_type,
+        priority: patch.priority,
+        applies_to_all_employees: patch.applies_to_all_employees,
+        applies_to_employee_ids: patch.applies_to_employee_ids,
+        is_active: patch.is_active,
+      })
+      .eq('company_id', companyId)
+      .eq('id', ruleId)
+      .select(
+        'id, company_id, name, applies_to_all_employees, applies_to_employee_ids, day_of_week, start_time, end_time, amount_form, premium_percent, monthly_divisor, sek_per_hour, hourly_divisor, valid_from, valid_to, item_type, priority, is_active, created_at, updated_at, created_by',
+      )
+      .single(),
+  )
   if (error || !data) {
     if (error?.code === 'PGRST116') return { ok: false, code: 'SHIFT_PREMIUM_RULE_NOT_FOUND' }
     return mapWriteError(error, 'update returned no row')
@@ -414,19 +419,23 @@ export async function deleteShiftPremiumRule(
   const invalidated = await invalidateRunCalculation(supabase, args.companyId, { everyRun: true })
   if (invalidated) return invalidated
 
-  const { data, error } = await supabase
-    .from('shift_premium_rules')
-    .delete()
-    .eq('company_id', args.companyId)
-    .eq('id', args.ruleId)
-    .select('id')
-  if (error?.code === '23503') {
-    const { data: off, error: offError } = await supabase
+  const { data, error } = await clearsOpenRuns(
+    supabase
       .from('shift_premium_rules')
-      .update({ is_active: false })
+      .delete()
       .eq('company_id', args.companyId)
       .eq('id', args.ruleId)
-      .select('id')
+      .select('id'),
+  )
+  if (error?.code === '23503') {
+    const { data: off, error: offError } = await clearsOpenRuns(
+      supabase
+        .from('shift_premium_rules')
+        .update({ is_active: false })
+        .eq('company_id', args.companyId)
+        .eq('id', args.ruleId)
+        .select('id'),
+    )
     if (offError) return { ok: false, code: 'INTERNAL_ERROR', details: { message: offError.message } }
     if (!off || off.length === 0) return { ok: false, code: 'SHIFT_PREMIUM_RULE_NOT_FOUND' }
     await invalidateRunCalculationAgain(supabase, args.companyId, { everyRun: true })

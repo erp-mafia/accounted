@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { withCronContext } from '@/lib/api/with-cron-context'
 import { createServiceRoleClient } from '@/lib/supabase/service-client'
+import { liveCompanyIds } from '@/lib/company/live-company'
 import { arkivBrainRollout } from '@/lib/arkiv/flag'
 import { lintCompanies } from '@/lib/arkiv/lint/run'
 import { markCompanyGraphStale, refreshStaleGraphs } from '@/lib/arkiv/graph/snapshot'
@@ -22,9 +23,9 @@ const MAX_COMPANIES = 500
 /** Graph rebuilds per night; the rest rebuild on their first read. */
 const MAX_GRAPH_REBUILDS = 100
 
-/** With `*` in the rollout, every company; the nightly budget is one lint per company. */
+/** With `*` in the rollout, every live company; the nightly budget is one lint per company. */
 async function everyCompany(supabase: ReturnType<typeof createServiceRoleClient>): Promise<string[]> {
-  const { data, error } = await supabase.from('companies').select('id').limit(MAX_COMPANIES)
+  const { data, error } = await supabase.from('companies').select('id').is('archived_at', null).limit(MAX_COMPANIES)
   if (error) throw new Error(`companies fetch failed: ${error.message}`)
   return ((data ?? []) as Array<{ id: string }>).map((c) => c.id)
 }
@@ -33,7 +34,7 @@ export const GET = withCronContext('arkiv.lint', async (_request, ctx) => {
   const supabase = createServiceRoleClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!)
   try {
     const rollout = arkivBrainRollout()
-    const companies = rollout === 'all' ? await everyCompany(supabase) : rollout
+    const companies = rollout === 'all' ? await everyCompany(supabase) : [...(await liveCompanyIds(supabase, rollout))]
     const results = await lintCompanies(supabase, companies, todayIso())
     const totals = Object.values(results).reduce(
       (acc, r) =>

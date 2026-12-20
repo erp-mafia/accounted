@@ -43,6 +43,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { isAttestRole } from '@/lib/auth/invoicer-role'
 import { isMissingTableError } from '@/lib/bookkeeping/business-event-link'
+import { ofLiveCompanies } from '@/lib/company/live-company'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import type { AttestBatchEmailInvoice } from '@/lib/email/attest-batch-templates'
 import { getBaseUrlForCompany } from '@/lib/email/brand-sender'
@@ -481,9 +482,11 @@ async function retryUnsent(service: SupabaseClient, run: RunClock): Promise<Atte
   const result: AttestRetryResult = { unsent: 0, resent: 0, retired: 0, failed: 0 }
   const nowIso = new Date(run.now).toISOString()
   const rows = await fetchAllRows<UnsentAttestBatch>(({ from, to }) =>
-    service
-      .from('supplier_invoice_attest_batches')
-      .select('id, company_id, attester_user_id, kind, invoice_ids, send_attempts')
+    ofLiveCompanies(
+      service
+        .from('supplier_invoice_attest_batches')
+        .select('id, company_id, attester_user_id, kind, invoice_ids, send_attempts, companies!inner(archived_at)'),
+    )
       .is('mail_sent_at', null)
       .is('consumed_at', null)
       .gte('created_at', new Date(run.now - ATTEST_RESEND_WINDOW_MS).toISOString())
@@ -598,9 +601,11 @@ export async function runAttestRequestRound(
   })
 
   const queue = await fetchAllRows<{ supplier_invoice_id: string; company_id: string; queued_at: string }>(({ from, to }) =>
-    service
-      .from('supplier_invoice_attest_mail_state')
-      .select('supplier_invoice_id, company_id, queued_at')
+    ofLiveCompanies(
+      service
+        .from('supplier_invoice_attest_mail_state')
+        .select('supplier_invoice_id, company_id, queued_at, companies!inner(archived_at)'),
+    )
       .is('asked_at', null)
       .order('queued_at', { ascending: true })
       .order('supplier_invoice_id', { ascending: true })
@@ -709,11 +714,13 @@ export async function runAttestFollowUps(
 
   // Only invoices that were asked for and still wait for attest: the rest has nothing left to send.
   const rows = await fetchAllRows<FollowUpRow>(({ from, to }) =>
-    service
-      .from('supplier_invoice_attest_mail_state')
-      .select(
-        'supplier_invoice_id, company_id, asked_at, reminded_early_at, reminded_last_at, overdue_told_at, blocked_told_at, supplier_invoices!inner(status, approved_at)',
-      )
+    ofLiveCompanies(
+      service
+        .from('supplier_invoice_attest_mail_state')
+        .select(
+          'supplier_invoice_id, company_id, asked_at, reminded_early_at, reminded_last_at, overdue_told_at, blocked_told_at, supplier_invoices!inner(status, approved_at), companies!inner(archived_at)',
+        ),
+    )
       .not('asked_at', 'is', null)
       .is('supplier_invoices.approved_at', null)
       .in('supplier_invoices.status', ['registered', 'overdue'])

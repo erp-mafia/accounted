@@ -613,6 +613,83 @@ describe('POST /api/v1/companies/:companyId/employees', () => {
     expect(JSON.stringify(body)).not.toContain(SAMPLE_PERSONNUMMER)
   })
 
+  describe('the tax column', () => {
+    // Skatteverket's published test personnummer, born 1950 and 1990.
+    const SENIOR = '195001182046'
+    const YOUNGER = '199001012385'
+    // The check digit does not cover the century, so a mistyped one passes.
+    const IMPOSSIBLE_YEAR = `20${YOUNGER.slice(2)}`
+
+    async function create(body: Record<string, unknown>, query = '') {
+      const supabase = makeFlexibleSupabase({
+        company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
+        employees: { data: SAMPLE_EMPLOYEE, error: null },
+        idempotency_keys: { data: null, error: null },
+      })
+      mockServiceClient.mockReturnValue(supabase)
+      const res = await createEmployee(
+        makeRequest(`https://x.test/api/v1/companies/${COMPANY_ID}/employees${query}`, {
+          method: 'POST',
+          body: JSON.stringify({ ...validBody, ...body }),
+        }),
+        companyParams(COMPANY_ID),
+      )
+      const json = await res.json()
+      return { status: res.status, json, inserted: supabase.inserts.employees?.[0] as { tax_column: number } | undefined }
+    }
+
+    it('left out for a person over the age limit: stores 3, the column for salary, and says so', async () => {
+      const { status, json, inserted } = await create({ personnummer: SENIOR })
+      expect(status).toBe(201)
+      expect(inserted?.tax_column).toBe(3)
+      expect(json.meta.warnings).toEqual([expect.objectContaining({ code: 'EMPLOYEE_TAX_COLUMN_SENIOR' })])
+      expect(json.meta.warnings[0].message_en).toMatch(/column 3 .*salary.*tax_column to 2/)
+      expect(json.meta.warnings[0].message_sv).toMatch(/kolumn 3.*lön/)
+    })
+
+    it('left out on a dry run: the preview shows the column the write would store, with the same warning', async () => {
+      const { status, json, inserted } = await create({ personnummer: SENIOR }, '?dry_run=true')
+      expect(status).toBe(200)
+      expect(json.data.preview.tax_column).toBe(3)
+      expect(json.meta.warnings[0].code).toBe('EMPLOYEE_TAX_COLUMN_SENIOR')
+      expect(inserted).toBeUndefined()
+    })
+
+    it.each([1, 2])('named as %i: kept whatever the age, without a warning', async (tax_column) => {
+      const { status, json, inserted } = await create({ personnummer: SENIOR, tax_column })
+      expect(status).toBe(201)
+      expect(inserted?.tax_column).toBe(tax_column)
+      expect(json.meta.warnings).toBeUndefined()
+    })
+
+    it.each([{ is_sidoinkomst: true }, { f_skatt_status: 'f_skatt' }])('left out where no tax table is used (%o): stores 3 without a warning', async (fields) => {
+      const { status, json, inserted } = await create({ personnummer: SENIOR, ...fields })
+      expect(status).toBe(201)
+      expect(inserted?.tax_column).toBe(3)
+      expect(json.meta.warnings).toBeUndefined()
+    })
+
+    it('left out for a person under the age limit: stores 1, as before', async () => {
+      const { json, inserted } = await create({ personnummer: YOUNGER })
+      expect(inserted?.tax_column).toBe(1)
+      expect(json.meta.warnings).toBeUndefined()
+    })
+
+    it('left out with no possible birth year: stores 1, as before, and asks for a check', async () => {
+      const { status, json, inserted } = await create({ personnummer: IMPOSSIBLE_YEAR })
+      expect(status).toBe(201)
+      expect(inserted?.tax_column).toBe(1)
+      expect(json.meta.warnings).toEqual([expect.objectContaining({ code: 'EMPLOYEE_TAX_COLUMN_UNKNOWN_AGE' })])
+      expect(JSON.stringify(json)).not.toContain(IMPOSSIBLE_YEAR)
+    })
+
+    it('outside 1 to 6: still 400', async () => {
+      const { status, inserted } = await create({ personnummer: SENIOR, tax_column: 7 })
+      expect(status).toBe(400)
+      expect(inserted).toBeUndefined()
+    })
+  })
+
   it('returns 400 when Idempotency-Key is missing', async () => {
     mockServiceClient.mockReturnValue(
       makeFlexibleSupabase({

@@ -104,7 +104,16 @@ describe('palettePages: the shell tree is the page list', () => {
   it('lists Byrå only for a byrå team member', () => {
     expect(pagesFor().some((p) => p.group === nav.v3_byra)).toBe(false)
     const byra = pagesFor({}, { isByraMember: true }).filter((p) => p.group === nav.v3_byra)
-    expect(byra.map((p) => p.href)).toEqual(['/byra', '/clients', '/byra/tasks', '/byra/automations', '/byra/kpi'])
+    expect(byra.map((p) => p.href)).toEqual(['/byra', '/clients', '/byra/activity', '/byra/tasks', '/byra/kpi'])
+  })
+
+  it('lists Åtkomst only to the byrå team’s owners and admins', () => {
+    const hrefs = (byraRole: 'owner' | 'admin' | 'member' | null) =>
+      pagesFor({ byraRole }, { isByraMember: true }).filter((p) => p.group === nav.v3_byra).map((p) => p.href)
+    expect(hrefs('owner')).toContain('/byra/access')
+    expect(hrefs('admin')).toContain('/byra/access')
+    expect(hrefs('member')).not.toContain('/byra/access')
+    expect(hrefs(null)).not.toContain('/byra/access')
   })
 
   it('without a company offers only what opens without one', () => {

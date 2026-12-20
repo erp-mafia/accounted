@@ -75,11 +75,17 @@ const TIMED_OUT = new TICAPIError('Request timeout', undefined, 'TIMEOUT')
 type Row = Record<string, unknown>
 
 /** The database as the routes see it; `rows` is live, `stored()` the roles written. `spent`: the session was claimed before. */
-function database(rows: { bankid_identities: Row[] }, { spent = false }: { spent?: boolean } = {}) {
+function database(rows: { bankid_identities: Row[] }, { spent = false, deleteFails = false }: { spent?: boolean; deleteFails?: boolean } = {}) {
   const writes: { table: string; method: string; row: unknown }[] = []
   const { supabase } = createRowsMockSupabase({ ...rows, bankid_enrichment: [], bankid_consumed_sessions: [] }, writes, {
-    answerWrite: (write) =>
-      spent && write.table === 'bankid_consumed_sessions' ? { data: null, error: { code: '23505', message: 'duplicate key' } } : undefined,
+    answerWrite: (write) => {
+      // The test rows are live: a deleted link is gone for the next read.
+      if (write.table === 'bankid_identities' && write.method === 'delete') {
+        if (deleteFails) return { data: null, error: { code: 'XX000', message: 'boom' } }
+        rows.bankid_identities.length = 0
+      }
+      return spent && write.table === 'bankid_consumed_sessions' ? { data: null, error: { code: '23505', message: 'duplicate key' } } : undefined
+    },
   })
   const admin = {
     createUser: vi.fn().mockResolvedValue({ data: { user: { id: 'user-1' } }, error: null }),
@@ -89,6 +95,7 @@ function database(rows: { bankid_identities: Row[] }, { spent = false }: { spent
   }
   vi.mocked(createServiceClient).mockReturnValue({ ...supabase, auth: { admin } } as unknown as ReturnType<typeof createServiceClient>)
   return {
+    admin,
     stored: () => writes.filter((w) => w.table === 'bankid_enrichment').map((w) => w.row),
     claimed: () => writes.filter((w) => w.table === 'bankid_consumed_sessions').map((w) => w.row),
     bound: () => writes.filter((w) => w.table === 'bankid_identities').map((w) => w.row),
@@ -402,5 +409,53 @@ describe('linking a BankID to an account that has another', () => {
     expect(db.claimed()).toEqual([])
     expect(db.bound()).toEqual([])
     expect(db.stored()).toEqual([])
+  })
+})
+
+describe('linking BankID to an account whose signup link was never confirmed', () => {
+  const pendingUser = { id: 'user-1', email: 'anna@example.com', app_metadata: { bankid_pending: true, has_password: false } }
+  const signedIn = () =>
+    vi.mocked(requireAuth).mockResolvedValue({ user: pendingUser, supabase: {}, error: null } as unknown as Awaited<ReturnType<typeof requireAuth>>)
+
+  it.each([
+    ['the same BankID', ANNA.personalNumber],
+    ['another BankID', '198001011234'],
+  ])('replaces the pending link, %s', async (_case, pendingNumber) => {
+    signedIn()
+    const db = database({
+      bankid_identities: [{ ...linkedIdentity(), personal_number_hash: hashPersonalNumber(pendingNumber), email_verified_at: null }],
+    })
+    db.admin.getUserById.mockResolvedValue({ data: { user: pendingUser } })
+
+    const { status, body } = await parseJsonResponse(await ask('/bankid/link', 'link'))
+
+    expect(status).toBe(200)
+    expect(body).toEqual({ data: { linked: true } })
+    expect(db.bound().at(-1)).toMatchObject({
+      user_id: 'user-1',
+      personal_number_hash: hashPersonalNumber(ANNA.personalNumber),
+      email_verified_at: expect.any(String),
+    })
+    expect(db.admin.updateUserById).toHaveBeenCalledWith('user-1', { app_metadata: { has_password: false, bankid_pending: null } })
+  })
+
+  it('links nothing when the pending link cannot be removed', async () => {
+    signedIn()
+    const db = database({ bankid_identities: [{ ...linkedIdentity(), email_verified_at: null }] }, { deleteFails: true })
+    db.admin.getUserById.mockResolvedValue({ data: { user: pendingUser } })
+
+    expect((await ask('/bankid/link', 'link')).status).toBe(500)
+    expect(db.claimed()).toEqual([])
+    expect(db.admin.updateUserById).not.toHaveBeenCalled()
+  })
+
+  it('links nothing when the account cannot be read', async () => {
+    signedIn()
+    const db = database({ bankid_identities: [{ ...linkedIdentity(), email_verified_at: null }] })
+    db.admin.getUserById.mockResolvedValue({ data: { user: null } } as never)
+
+    expect((await ask('/bankid/link', 'link')).status).toBe(500)
+    expect(db.claimed()).toEqual([])
+    expect(db.bound()).toEqual([])
   })
 })

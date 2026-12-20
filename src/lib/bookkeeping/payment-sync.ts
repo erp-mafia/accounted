@@ -1,6 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createLogger } from '@/lib/logger'
-import { roundOre } from '@/lib/money'
+import { roundOre, sumOre } from '@/lib/money'
 import { isCreditNoteDocument } from '@/lib/bookkeeping/credit-note-state'
 import { invoiceOpenAmount, type CreditNoteAgainstInvoice } from '@/lib/bookkeeping/invoice-open-amount'
 import { settleOriginalAfterPartialCredit } from '@/lib/bookkeeping/settle-original-after-credit'
@@ -223,7 +223,8 @@ export async function syncInvoiceStatusFromPaymentEntry(
   if (!resolved) return
   if (options.requirePaymentRow && resolved.paymentRows.length === 0) return
   const paymentRowIds = resolved.paymentRows.map((r) => r.id)
-  // null when the entry has no payment row: cash entries book none.
+  // null when no payment row names the entry: some cash payments book none,
+  // and a verifikat whose answer was lost was never linked.
   const reversedAmount = resolved.paymentRows.length > 0
     ? roundOre(resolved.paymentRows.reduce((sum, r) => sum + Number(r.amount), 0))
     : null
@@ -242,7 +243,7 @@ export async function syncInvoiceStatusFromPaymentEntry(
     // as paid that was never paid.
     const { data: supplierInvoice, error: supplierInvoiceError } = await supabase
       .from('supplier_invoices')
-      .select('paid_amount, total, due_date, approved_at')
+      .select('paid_amount, total, due_date, approved_at, status')
       .eq('id', entry.source_id)
       .eq('company_id', companyId)
       .single()
@@ -267,12 +268,22 @@ export async function syncInvoiceStatusFromPaymentEntry(
     }
 
     if (supplierInvoice) {
-      // Same fallback semantics as the customer branch below: a cash payment
-      // (supplier_invoice_cash_payment) books no payment row and is only ever
-      // a FULL payment, so reverting the whole paid_amount is correct. The
-      // old `&& payment` guard skipped the restore entirely for cash
-      // reversals, leaving the supplier invoice deadlocked on 'paid'.
-      const paymentAmount = reversedAmount ?? supplierInvoice.paid_amount
+      // Same fallback semantics as the customer branch below. The old
+      // `&& payment` guard skipped the restore entirely for a cash payment
+      // without a row, leaving the supplier invoice deadlocked on 'paid'.
+      let paymentAmount = reversedAmount
+      if (paymentAmount === null) {
+        const unrowed = await paidWithoutRow(supabase, companyId, entry, supplierInvoice.paid_amount)
+        // Nothing paid on an invoice that is not paid (credited since, say):
+        // the restore would reopen it at its full total.
+        const neverPaid = unrowed === 0 && !['paid', 'partially_paid'].includes(supplierInvoice.status)
+        if (unrowed === 'nothing_to_revert' || neverPaid) {
+          await releaseLinkedTransactions(supabase, companyId, entryId, releaseTransactionIds, 'supplier_invoice_id')
+          return
+        }
+        if (unrowed === 'unread') return
+        paymentAmount = unrowed
+      }
       const unclampedPaid = roundOre(supplierInvoice.paid_amount - paymentAmount)
       // Clamped at zero on the invoice's own side: an invoice below zero (a
       // supplier's credit) is settled by rows below zero, so what is left of
@@ -349,7 +360,9 @@ export async function syncInvoiceStatusFromPaymentEntry(
       // credit as owed again exactly when 1510 does. Without a row there is
       // no refund to undo.
       if (reversedAmount !== null) {
-        const restoredPaid = Math.min(0, roundOre(Number(customerInvoice.paid_amount ?? 0) - reversedAmount))
+        const counted = await countedOfRows(supabase, companyId, entry, customerInvoice.paid_amount, paymentRowIds, reversedAmount)
+        if (counted === 'unread') return
+        const restoredPaid = Math.min(0, roundOre(Number(customerInvoice.paid_amount ?? 0) - counted))
         const { error: creditNoteUpdateError } = await supabase
           .from('invoices')
           .update({ paid_amount: restoredPaid, paid_at: null })
@@ -367,12 +380,25 @@ export async function syncInvoiceStatusFromPaymentEntry(
         creditBackTo = (customerInvoice as { credited_invoice_id: string }).credited_invoice_id
       }
     } else if (customerInvoice) {
-      // For a partial reversal we take the exact amount from the payment row.
-      // The fallback (full paid_amount) only applies when no payment row exists:
-      // true for invoice_cash_payment, which is only ever booked on a FULL
-      // payment, so reverting the whole paid_amount is correct there. Guarding
-      // this keeps a future partial-cash path from over-reverting.
-      const paymentAmount = reversedAmount ?? customerInvoice.paid_amount
+      // For a partial reversal we take the exact amount from the payment row,
+      // as far as the invoice ever counted it. Without one, only what no other
+      // payment row accounts for goes back: the whole paid_amount for a
+      // payment that booked no row, nothing for a verifikat the invoice never
+      // counted.
+      let paymentAmount = reversedAmount
+      if (paymentAmount === null) {
+        const unrowed = await paidWithoutRow(supabase, companyId, entry, customerInvoice.paid_amount)
+        if (unrowed === 'nothing_to_revert') {
+          await releaseLinkedTransactions(supabase, companyId, entryId, releaseTransactionIds, 'invoice_id')
+          return
+        }
+        if (unrowed === 'unread') return
+        paymentAmount = unrowed
+      } else {
+        const counted = await countedOfRows(supabase, companyId, entry, customerInvoice.paid_amount, paymentRowIds, paymentAmount)
+        if (counted === 'unread') return
+        paymentAmount = counted
+      }
       const newPaidAmount = roundOre(customerInvoice.paid_amount - paymentAmount)
       const safePaidAmount = Math.max(0, newPaidAmount)
       // The supplier branch already resets remaining_amount; the customer branch
@@ -481,6 +507,82 @@ export async function syncInvoiceStatusFromPaymentEntry(
       }
     }
   }
+}
+
+/**
+ * What a reversed payment verifikat that no payment row names had put on its
+ * invoice: the part of paid_amount the invoice's payment rows do not account
+ * for. Nothing when the rows explain it all, as when the verifikat was posted
+ * but its answer was lost: the payments in the rows stand, so the invoice
+ * keeps them. The whole of it when the invoice has no rows: a payment that
+ * booked none cannot be told from one the invoice never counted. 'unread'
+ * changes nothing, as an unreadable invoice.
+ */
+async function paidWithoutRow(
+  supabase: SupabaseClient,
+  companyId: string,
+  entry: Pick<JournalEntry, 'id' | 'source_type' | 'source_id'>,
+  paidAmount: number,
+): Promise<number | 'nothing_to_revert' | 'unread'> {
+  const { data, error } = entry.source_type.startsWith('supplier_invoice')
+    ? await supabase
+        .from('supplier_invoice_payments')
+        .select('amount')
+        .eq('supplier_invoice_id', entry.source_id)
+        .eq('company_id', companyId)
+    : await supabase
+        .from('invoice_payments')
+        .select('amount')
+        .eq('invoice_id', entry.source_id)
+        .eq('company_id', companyId)
+  if (error) {
+    log.error('Failed to read the other payments for payment reversal: aborting status sync', error, {
+      companyId,
+      journalEntryId: entry.id,
+      invoiceId: entry.source_id,
+    })
+    return 'unread'
+  }
+  const rows = (data ?? []) as Array<{ amount: number }>
+  if (rows.length === 0) return paidAmount
+  const unrowed = roundOre(Number(paidAmount) - sumOre(rows.map((row) => Number(row.amount))))
+  // Toward the invoice's own sign: a supplier's credit is settled below zero.
+  return (Number(paidAmount) < 0 ? unrowed < 0 : unrowed > 0) ? unrowed : 'nothing_to_revert'
+}
+
+/**
+ * How much of its payment rows' amount a reversed verifikat had put on the
+ * customer invoice. All of it, except for a payment that stopped between its
+ * row and paid_amount (unlinkedVerifikatRefusal names it, and this storno is
+ * the way out): then only what the other payments leave unexplained, so they
+ * keep their share. Only rows on a posted verifikat are other payments.
+ */
+async function countedOfRows(
+  supabase: SupabaseClient,
+  companyId: string,
+  entry: Pick<JournalEntry, 'id' | 'source_id'>,
+  paidAmount: number | null,
+  ownRowIds: readonly string[],
+  ownAmount: number,
+): Promise<number | 'unread'> {
+  const { data, error } = await supabase
+    .from('invoice_payments')
+    .select('id, amount, journal_entry:journal_entries!journal_entry_id(status)')
+    .eq('invoice_id', entry.source_id)
+    .eq('company_id', companyId)
+  if (error) {
+    log.error('Failed to read the other payments for payment reversal: aborting status sync', error, {
+      companyId,
+      journalEntryId: entry.id,
+      invoiceId: entry.source_id,
+    })
+    return 'unread'
+  }
+  const others = ((data ?? []) as unknown as Array<{ id: string; amount: number; journal_entry: { status: string } | null }>)
+    .filter((row) => !ownRowIds.includes(row.id) && row.journal_entry?.status === 'posted')
+  const left = roundOre(Number(paidAmount ?? 0) - sumOre(others.map((row) => Number(row.amount))))
+  // Between nothing and the rows' own amount, on its side of zero.
+  return ownAmount < 0 ? Math.max(ownAmount, Math.min(0, left)) : Math.min(ownAmount, Math.max(0, left))
 }
 
 /**

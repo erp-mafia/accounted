@@ -13,6 +13,7 @@ import { isBenefitItemType, resolveTaxableBenefits } from './benefit-payments'
 import { degreeAdjustedMonthlySalary } from './work-schedule'
 import { isVaxaStodRefundMonth, VAXA_STOD_CONFIGURED_CAP_FROM, VAXA_STOD_REFUND_STEP_LABEL } from './vaxa-stod'
 import { computeExtraTax, type StatutoryTaxBranch } from './extra-tax'
+import { SPORTS_COMPENSATION_CATEGORY } from './sports-compensation'
 import type { SalaryLineItemType } from '@/types'
 import { isBaseSalaryDisplayLine, lineTypesWithRole } from './line-item-roles'
 
@@ -37,6 +38,12 @@ export interface SalaryCalculationInput {
   jamkningValidFrom: string | null
   jamkningValidTo: string | null
   fSkattStatus: string
+  /**
+   * Idrottsersättning below the year's limit (lib/salary/sports-compensation.ts):
+   * no skatteavdrag and no avgiftsunderlag. Read after F-skatt, which has its
+   * own rules. Omitted = false.
+   */
+  sportsCompensation?: boolean
   /**
    * Förhöjt skatteavdrag the employee asked for (lib/salary/extra-tax.ts):
    * whole kronor per run, or a requested total percentage of the taxable
@@ -232,7 +239,7 @@ export interface AvgifterCalculation {
   basis: number
   // Never 'vaxa_stod': växa-stöd is a refund, not a sats (lib/salary/vaxa-stod.ts).
   // Rows stored before that keep the value in salary_run_employees.avgifter_category.
-  category: 'standard' | 'reduced_65plus' | 'youth' | 'exempt'
+  category: 'standard' | 'reduced_65plus' | 'youth' | 'exempt' | typeof SPORTS_COMPENSATION_CATEGORY
   /** The personnummer could not be decrypted: rate and category are a placeholder (SalaryCalculationResult). */
   personnummerUnreadable?: true
   steps: CalculationStep[]
@@ -724,6 +731,16 @@ export function calculateSalary(
       input: {},
       output: 0,
     })
+  } else if (input.sportsCompensation) {
+    // Idrottsersättning below the year's limit: no withholding
+    taxBranch = 'sports_compensation'
+    taxWithheld = 0
+    steps.push({
+      label: 'Skatteavdrag (idrottsersättning)',
+      formula: 'idrottsersättning: inget skatteavdrag görs',
+      input: {},
+      output: 0,
+    })
   } else if (input.fSkattStatus === 'not_verified') {
     // Unverified: flat 30%, whole kronor (SFF 22 kap. 1 §)
     taxBranch = 'not_verified'
@@ -900,7 +917,10 @@ export function calculateSalary(
 
   // ─── Step 8: Employer contributions (avgifter) ───
   const avgifterCalc = calculateAvgifterRate(input, config, paymentYear)
-  const avgifterBasis = input.fSkattStatus === 'f_skatt' ? 0 : r(grossSalary + totalBenefits)
+  const avgifterBasis =
+    input.fSkattStatus === 'f_skatt' || avgifterCalc.category === SPORTS_COMPENSATION_CATEGORY
+      ? 0
+      : r(grossSalary + totalBenefits)
 
   // Salary cap for the youth rate: the reduced rate applies only up to the
   // cap, the standard rate on the rest.
@@ -1166,6 +1186,16 @@ export function calculateAvgifterRate(
       output: null,
     })
     return { rate: 0, amount: 0, basis: 0, category: 'exempt', steps }
+  }
+
+  if (input.sportsCompensation) {
+    steps.push({
+      label: 'Avgiftskategori',
+      formula: 'Idrottsersättning: inga arbetsgivaravgifter',
+      input: {},
+      output: null,
+    })
+    return { rate: 0, amount: 0, basis: 0, category: SPORTS_COMPENSATION_CATEGORY, steps }
   }
 
   // Decrypt personnummer to calculate age

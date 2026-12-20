@@ -8,7 +8,8 @@
  * calculation used to leave the run current, 7210 at 40 000 and the printed
  * bonus unpaid.
  *
- * Not a database trigger: the calculation itself writes the same tables.
+ * Which runs a write reaches is decided here, not in a database trigger: the
+ * rule needs the run's window and its calculation conventions.
  *
  * The write clears before it writes. If the clear fails nothing has changed;
  * if the write then fails the run only needs one calculation more. The other
@@ -22,6 +23,11 @@
  * first clear is refused by it; one that read between the clear and the write
  * saw the old input, and is refused by the clear after the write. A clear
  * that lands after the calculation saved leaves the run stale.
+ *
+ * The write itself clears too, in its own statement, for an input in a table
+ * of its own (clearsOpenRuns, open-run.ts): a calculation that read the old
+ * input and began its save just after the write used to find its roster
+ * unmoved, save in full and be approved before the clear after the write.
  *
  * Only a run before approval is touched (PRE_APPROVAL_STATUSES). A review row
  * cleared here reads stale and "Beräkna om" takes it back through draft; an
@@ -92,7 +98,13 @@ const failure = (error: { message: string }): InvalidationFailure => ({
 /** How far past the window the calendar convention reads absence (loadRunAbsence). */
 const ABSENCE_CONTEXT_DAYS = 31
 
-type OpenRun = RunDeviationSource & { id: string; calculation_params: Record<string, unknown> | null }
+/** Whether the stored calculation conventions read absence past the window. */
+function readsAhead(storedPolicy: unknown): boolean {
+  const policy = SalaryCalculationPolicySchema.safeParse(storedPolicy ?? {}).data
+  return policy?.long_leave === 'calendar_after_five_workdays' && policy.leave_context === 'all_registered'
+}
+
+type OpenRun = RunDeviationSource & { id: string; status: string; calculation_params: Record<string, unknown> | null }
 
 /**
  * Whether the run reads the days, the way run-calculation.ts does. Worked days
@@ -101,20 +113,70 @@ type OpenRun = RunDeviationSource & { id: string; calculation_params: Record<str
  * the run that pays them out waits for approval, and those must leave it
  * current. Earlier absence reaches a run: sick days decide the sjuklöneperiod
  * and the karensavdrag, VAB and parental days the 120-date cap. So does the
- * month after the window under the convention that measures an episode there.
+ * month after the window under the convention that measures an episode there:
+ * the run's own, recorded by its last calculation, or for a draft the
+ * company's, which a calculation under way reads.
  * A late day carried to a run (lib/salary/late-days.ts) reaches it whatever
  * its date: the register names that run in a salaryRunIds write.
  */
-function runReadsDays(run: OpenRun, write: CalculationInputWrite): boolean {
+function runReadsDays(run: OpenRun, write: CalculationInputWrite, companyReadsAhead: boolean): boolean {
   const window = runDeviationWindow(run)
   if ('workedDays' in write) return write.workedDays.from <= window.end && write.workedDays.to >= window.start
   if ('payInputs' in write) return write.payInputs.from <= window.end && write.payInputs.to >= window.start
   if ('absenceDays' in write) {
-    const policy = SalaryCalculationPolicySchema.safeParse(run.calculation_params?.salary_calculation_policy ?? {}).data
-    const readsAhead = policy?.long_leave === 'calendar_after_five_workdays' && policy.leave_context === 'all_registered'
-    return write.absenceDays.from <= (readsAhead ? addDaysIso(window.end, ABSENCE_CONTEXT_DAYS) : window.end)
+    const ahead = (run.status === 'draft' && companyReadsAhead) || readsAhead(run.calculation_params?.salary_calculation_policy)
+    return write.absenceDays.from <= (ahead ? addDaysIso(window.end, ABSENCE_CONTEXT_DAYS) : window.end)
   }
   return true
+}
+
+/** The company's runs before approval, or those of them `only` names, and which of them read the write. */
+async function loadOpenRuns(
+  supabase: SupabaseClient,
+  companyId: string,
+  write: CalculationInputWrite,
+  only: CalculationInputWrite | null = write,
+): Promise<{ ok: true; runs: OpenRun[]; reads: (run: OpenRun) => boolean } | InvalidationFailure> {
+  let runQuery = supabase
+    .from('salary_runs')
+    .select('id, status, period_year, period_month, deviation_period_start, deviation_period_end, calculation_params')
+    .eq('company_id', companyId)
+    .in('status', [...PRE_APPROVAL_STATUSES])
+  if (only && 'salaryRunId' in only) runQuery = runQuery.eq('id', only.salaryRunId)
+  if (only && 'salaryRunIds' in only) runQuery = runQuery.in('id', only.salaryRunIds)
+  const { data, error } = await runQuery
+  if (error) return failure(error)
+  const runs = (data ?? []) as OpenRun[]
+
+  let companyReadsAhead = false
+  if (runs.length > 0 && 'absenceDays' in write) {
+    const { data: settings, error: settingsError } = await supabase
+      .from('company_settings')
+      .select('salary_calculation_policy')
+      .eq('company_id', companyId)
+      .maybeSingle()
+    if (settingsError) return failure(settingsError)
+    companyReadsAhead = readsAhead((settings as { salary_calculation_policy?: unknown } | null)?.salary_calculation_policy)
+  }
+  return { ok: true, runs, reads: (run) => runReadsDays(run, write, companyReadsAhead) }
+}
+
+/** Clear the rows of the write on these runs, each only while it is before approval. */
+async function clearRows(
+  supabase: SupabaseClient,
+  companyId: string,
+  runIds: string[],
+  write: CalculationInputWrite,
+): Promise<InvalidationFailure | null> {
+  if (runIds.length === 0) return null
+
+  let clear = onlyOpenRuns(supabase.from('salary_run_employees').update({ calculation_breakdown: null }))
+    .eq('company_id', companyId)
+    .in('salary_run_id', runIds)
+  if ('salaryRunEmployeeId' in write) clear = clear.eq('id', write.salaryRunEmployeeId)
+  if ('employeeId' in write) clear = clear.in('employee_id', [write.employeeId].flat())
+  const { error } = await clear
+  return error ? failure(error) : null
 }
 
 /**
@@ -128,28 +190,45 @@ export async function invalidateRunCalculation(
   write: CalculationInputWrite,
 ): Promise<InvalidationFailure | null> {
   if ('salaryRunIds' in write && write.salaryRunIds.length === 0) return null
-  let runQuery = supabase
-    .from('salary_runs')
-    .select('id, period_year, period_month, deviation_period_start, deviation_period_end, calculation_params')
-    .eq('company_id', companyId)
-    .in('status', [...PRE_APPROVAL_STATUSES])
-  if ('salaryRunId' in write) runQuery = runQuery.eq('id', write.salaryRunId)
-  if ('salaryRunIds' in write) runQuery = runQuery.in('id', write.salaryRunIds)
-  const { data: runs, error: runError } = await runQuery
-  if (runError) return failure(runError)
+  const open = await loadOpenRuns(supabase, companyId, write)
+  if (!open.ok) return open
+  return clearRows(
+    supabase,
+    companyId,
+    open.runs.filter(open.reads).map((run) => run.id),
+    write,
+  )
+}
 
-  const runIds = ((runs ?? []) as OpenRun[])
-    .filter((run) => runReadsDays(run, write))
-    .map((run) => run.id)
-  if (runIds.length === 0) return null
+/** One employee's days in a register, and the late days among them by the runs they are carried to. */
+export type RegisterInputWrite = { employeeId: string; salaryRunIds: string[] } & (
+  | { absenceDays: DateRange }
+  | { workedDays: DateRange }
+  | { payInputs: DateRange }
+)
 
-  let clear = onlyOpenRuns(supabase.from('salary_run_employees').update({ calculation_breakdown: null }))
-    .eq('company_id', companyId)
-    .in('salary_run_id', runIds)
-  if ('salaryRunEmployeeId' in write) clear = clear.eq('id', write.salaryRunEmployeeId)
-  if ('employeeId' in write) clear = clear.in('employee_id', [write.employeeId].flat())
-  const { error } = await clear
-  return error ? failure(error) : null
+/**
+ * The same clear for a register write: the runs whose window reads the days
+ * and those the late days are carried to (salaryRunIds). Answers the runs
+ * before approval that read none of it, which the write then names to be
+ * left as they are (clearsOpenRuns, open-run.ts).
+ */
+export async function invalidateRegisterReaders(
+  supabase: SupabaseClient,
+  companyId: string,
+  write: RegisterInputWrite,
+): Promise<{ ok: true; spared: string[] } | InvalidationFailure> {
+  const open = await loadOpenRuns(supabase, companyId, write, null)
+  if (!open.ok) return open
+  const reads = (run: OpenRun) => write.salaryRunIds.includes(run.id) || open.reads(run)
+  const failed = await clearRows(
+    supabase,
+    companyId,
+    open.runs.filter(reads).map((run) => run.id),
+    { employeeId: write.employeeId },
+  )
+  if (failed) return failed
+  return { ok: true, spared: open.runs.filter((run) => !reads(run)).map((run) => run.id) }
 }
 
 /**
@@ -159,8 +238,9 @@ export async function invalidateRunCalculation(
  * once the write has succeeded, with the writes the first clears named.
  *
  * Its failure is not the caller's: the write has happened, and a refusal now
- * would be retried, adding an inserted line twice. Failed, it leaves open only
- * a calculation that read inside this one write's gap, as before.
+ * would be retried, adding an inserted line twice. The write's own statement
+ * has cleared what the first clears reached; this one also catches a run
+ * whose window came to hold the days in between.
  */
 export async function invalidateRunCalculationAgain(
   supabase: SupabaseClient,
@@ -206,6 +286,7 @@ const CALCULATION_EMPLOYEE_COLUMNS = [
   'vaxa_stod_start',
   'vaxa_stod_end',
   'regional_support',
+  'sports_compensation',
 ] as const
 
 /** True when the write changes a column the calculation reads: a form saves every field, changed or not. */

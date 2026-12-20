@@ -77,6 +77,7 @@ import {
   planSaleBeforeSettlement,
   SALE_FIRST_NOT_REQUIRED,
 } from '@/lib/invoices/sale-first'
+import { unlinkedVerifikatRefusal } from '@/lib/invoices/unlinked-verifikat'
 import { linkBasisColumns, linkBasisColumnsFor, type LinkBasisInput } from '@/lib/links/stamp'
 import { roundOre } from '@/lib/money'
 import { lineBalance } from '@/lib/bookkeeping/line-balance'
@@ -396,6 +397,17 @@ export async function bookCustomerBankMatch(
       code: 'INVOICE_PAID_CASH_PARTIAL_UNSUPPORTED',
       details: { reason: cashBlock, payment_amount: matchPlan.paidAmount, invoice_total: invoice.total },
     }
+  }
+
+  // A verifikat that already books this payment, posted while its answer or
+  // its link was lost: refused, whatever the duplicate guard was told.
+  const booksSale = !invoiceAlreadyBooked && (useCashEntry || (!!customLines && !clearsReceivable(customLines)))
+  try {
+    const standing = await unlinkedVerifikatRefusal(supabase, companyId, [invoiceId], booksSale ? 'payment_with_sale' : 'payment')
+    if (standing) return { ok: false, ...standing }
+  } catch (err) {
+    log.error('customer bank match stopped: a verifikat already posted could not be ruled out', err as Error)
+    return { ok: false, code: 'BANK_ROW_READ_FAILED', details: { read: 'journal_entries' } }
   }
 
   if (customLines) {

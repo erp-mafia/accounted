@@ -1,4 +1,5 @@
 import type { InvoiceDocumentType } from '@/types'
+import { isUnconfirmedSend } from '@/lib/invoices/unconfirmed-send'
 
 /**
  * The invoice editor's "send from the editor" sequence, behind the confirm
@@ -96,6 +97,8 @@ export type SendSequenceResult =
       message: string | null
       /** Kontantfaktura by email: the invoice is issued paid, but the receipt mail failed. */
       receiptFailed?: boolean
+      /** As receiptFailed, but the provider gave no clear answer: the receipt may have arrived. */
+      receiptUnclear?: boolean
     }
   | {
       ok: false
@@ -316,5 +319,14 @@ async function issuePaid(
     `/api/invoices/${encodeURIComponent(invoiceId)}/send-payment-confirmation`,
     { method: 'POST' },
   )
-  return { ok: true, invoiceId, invoiceNumber, partial, message: null, receiptFailed: !receipt.ok }
+  const receiptUnclear = !receipt.ok && isUnconfirmedSend(receipt.error)
+  return {
+    ok: true,
+    invoiceId,
+    invoiceNumber,
+    partial,
+    message: null,
+    receiptFailed: !receipt.ok && !receiptUnclear,
+    ...(receiptUnclear ? { receiptUnclear } : {}),
+  }
 }

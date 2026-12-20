@@ -54,6 +54,7 @@ import {
 import { eventBus } from '@/lib/events'
 import { roundOre, truncateToWholeKronor } from '@/lib/money'
 import { declaredAvgifterForRun, isFSkattStatus } from '../declared-avgifter'
+import { SPORTS_COMPENSATION_AVGIFT_ERROR, SPORTS_COMPENSATION_CATEGORY } from '../sports-compensation'
 import { regionalSupportForRun } from '../regional-support'
 import { agiFiledForRun } from '../agi-submission-state'
 import type { Logger } from '@/lib/logger'
@@ -224,9 +225,14 @@ function isFSkattRow(sre: SalaryRunEmployeeRow): boolean {
  * Skatteverket charged avgifter on it. A partial override (above 0) has no
  * field it could be declared in: the save refuses it, and a row stored
  * before that is refused here (hasPartialAvgiftUnderlag, #91).
+ *
+ * The same for a payslip calculated as idrottsersättning
+ * (lib/salary/sports-compensation.ts): the category is frozen on the row, so
+ * the month is declared as it was calculated, whatever the tick says today.
  */
 function declaresNoAvgiftUnderlag(sre: SalaryRunEmployeeRow): boolean {
-  return !isFSkattRow(sre) && sre.avgifter_basis_override === 0
+  if (isFSkattRow(sre)) return false
+  return sre.avgifter_basis_override === 0 || sre.avgifter_category === SPORTS_COMPENSATION_CATEGORY
 }
 
 /**
@@ -1014,9 +1020,11 @@ async function buildRunDeclarationRows(
         details: {
           missing_fields: ['avgifter_amount_override'],
           message:
-            `${who}: avgiftsunderlaget är justerat till 0 kr men arbetsgivaravgiften inte. ` +
-            'Ett underlag på 0 kr redovisas som ersättning som inte är underlag för socialavgifter (ruta 131-134), ' +
-            'så sätt även arbetsgivaravgiften till 0 kr i avancerat läge, eller rensa justeringen.',
+            sre.avgifter_category === SPORTS_COMPENSATION_CATEGORY
+              ? `${who}: ${SPORTS_COMPENSATION_AVGIFT_ERROR}`
+              : `${who}: avgiftsunderlaget är justerat till 0 kr men arbetsgivaravgiften inte. ` +
+                'Ett underlag på 0 kr redovisas som ersättning som inte är underlag för socialavgifter (ruta 131-134), ' +
+                'så sätt även arbetsgivaravgiften till 0 kr i avancerat läge, eller rensa justeringen.',
         },
       }
     }

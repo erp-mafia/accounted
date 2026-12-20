@@ -27,6 +27,12 @@
  * correction against eget kapital (ABL 17 kap. 1 §), and only the person
  * knows. Recorded as who received it, it is in the file like any other.
  *
+ * So is a dividend decided on 2898 that only the ledger has and that was unpaid
+ * when the year ended (dividendsUnpaidAtYearEnd). KU31 follows the year the recipient is
+ * taxed (Skatteverket, KU31 guidance), which is the year the dividend could be
+ * drawn, paid or not (IL 42 kap. 12 §), and the ledger has the debt but not
+ * that day.
+ *
  * Amounts: field 574 is whole kronor with the öre dropped
  * (truncateToWholeKronor, SFF 2011:1261 22:1, as every Skatteverket-bound
  * amount here), summed per recipient over the year's dividends first.
@@ -52,7 +58,7 @@ import { loadFullPersonnummer, loadRegisterParties } from '../people'
 import { loadShareRegisterData } from '../share-register'
 import type { RegisterParty } from '../types'
 import { DIVIDEND_LIABILITY_ACCOUNT } from './types'
-import { equityPayoutsSv, loadDistributions, loadDividends, payoutsAwaitingRecipients, unbookedDividendsSv, unbookedIn, type DividendRow, type LedgerPayout } from './dividends'
+import { dividendsUnpaidAtYearEnd, equityPayoutsSv, loadDistributions, loadDividends, payoutsAwaitingRecipients, unbookedDividendsSv, unbookedIn, unpaidDecisions, unpaidDividendsSv, type DividendRow, type LedgerPayout } from './dividends'
 import { deriveFamansforetag, type FamansDerivation } from './famans'
 import { ku31IncomeYear } from './filing-year'
 import { isForeignHolder } from './foreign-holders'
@@ -92,6 +98,9 @@ export interface Ku31Blocker {
   code: string
   message_sv: string
   party_id?: string
+  /** KU31_UNPAID_DIVIDEND: the verifikat it is about and the amount, for the page's own sentence. */
+  vouchers?: string
+  amount?: number
 }
 
 export interface Ku31Status {
@@ -115,7 +124,9 @@ export interface Ku31Status {
   last_generated_at: string | null
   blockers: Ku31Blocker[]
   /**
-   * What the file leaves out without blocking it: a minskning av
+   * What the file leaves out without blocking it: a payout straight from eget
+   * kapital (KU31_EQUITY_PAYOUT), a dividend only the ledger has, unpaid when
+   * the year ended (KU31_UNPAID_DIVIDEND), and a minskning av
    * aktiekapitalet för återbetalning registered in the year, which
    * Skatteverket wants on KU31 (without indragning) or KU32 (inlösen) and
    * Accounted does not report yet (KU31_REPAYMENT_NOT_INCLUDED).
@@ -174,9 +185,10 @@ export async function loadKu31Status(ctx: OperationContext, year: number): Promi
   const ofYear = all.filter((d) => yearOf(d) === year)
   const reportable = ofYear.filter((d) => d.status === 'booked' || d.status === 'paid')
   const unbooked = all.filter((d) => unbookedIn(d, year)).length
-  const [{ totals, parties }, awaiting] = await Promise.all([
+  const [{ totals, parties }, awaiting, unpaid] = await Promise.all([
     yearRecipients(ctx, reportable),
     payoutsAwaitingRecipients(ctx.supabase, ctx.companyId, year, all),
+    dividendsUnpaidAtYearEnd(ctx.supabase, ctx.companyId, year, all),
   ])
   const ledgerPayouts = awaiting.filter((p) => p.account === DIVIDEND_LIABILITY_ACCOUNT)
   const equityPayouts = awaiting.filter((p) => p.account !== DIVIDEND_LIABILITY_ACCOUNT)
@@ -267,6 +279,7 @@ export async function loadKu31Status(ctx: OperationContext, year: number): Promi
     blockers,
     warnings: [
       ...(equityPayouts.length > 0 ? [{ code: 'KU31_EQUITY_PAYOUT', message_sv: equityPayoutsSv(year, equityPayouts, 'filen') }] : []),
+      ...(unpaid ? [{ code: 'KU31_UNPAID_DIVIDEND', message_sv: unpaidDividendsSv(year, unpaid, 'filen'), vouchers: unpaidDecisions(unpaid), amount: unpaid.amount }] : []),
       ...repayments.map((r) => ({ code: 'KU31_REPAYMENT_NOT_INCLUDED', message_sv: registeredRepaymentSv(r) })),
     ],
     ready: blockers.length === 0,

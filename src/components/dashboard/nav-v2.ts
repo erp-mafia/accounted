@@ -78,6 +78,8 @@ export interface NavGateFlags {
   /** Show only for these legal forms (one or several). */
   entityOnly?: EntityType | readonly EntityType[]
   byraOnly?: boolean
+  /** A byrå cockpit row for the team's owners and admins only (Åtkomst): hidden from a member and wherever the byrå role is not known. */
+  byraManagersOnly?: boolean
   hidden?: boolean
   comingSoon?: boolean
   betaBadge?: boolean

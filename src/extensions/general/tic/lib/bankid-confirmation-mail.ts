@@ -9,10 +9,10 @@
  * token.
  *
  * `magiclink` rather than `signup` as the link type: GoTrue refuses a signup
- * link for an already-confirmed address, and this mail is also re-sent when a
- * pending identity tries to log in, which includes accounts created by the
- * old flow (confirmed by admin, address never proven). Verifying a magic link
- * confirms an unconfirmed address as a side effect, so both cases converge.
+ * link for an already-confirmed address, and verifying a magic link confirms
+ * an unconfirmed address as a side effect. The link also carries the proof
+ * that it is this signup's own mail (lib/auth/pending-bankid.ts), which is
+ * what /auth/callback promotes the pending identity on.
  *
  * This is the one auth mail GoTrue's redirect allowlist never sees: the link
  * is built here and sent through the platform email service, so the host it
@@ -23,7 +23,9 @@
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { BANKID_SIGNUP_PROOF_PARAM, bankIdSignupProof } from '@/lib/auth/pending-bankid'
 import { getEmailService } from '@/lib/email/service'
+import { sendOutcome } from '@/lib/email/send-outcome'
 import { buildAuthEmail } from '@/lib/email/auth-templates'
 import { getSenderForBrand } from '@/lib/email/brand-sender'
 import { getBranding } from '@/lib/branding/service'
@@ -40,6 +42,8 @@ const log = createLogger('tic/bankid-confirmation-mail')
 export interface SendBankIdConfirmationInput {
   /** Service-role client (auth.admin.generateLink). */
   supabase: SupabaseClient
+  /** The auth user the signup created: the link counts for this one only. */
+  userId: string
   /** Normalised (trimmed, lower-cased) recipient address. */
   email: string
   /** Forwarded host of the request, '' when unknown. */
@@ -65,10 +69,11 @@ export type SendBankIdConfirmationResult =
  * The verify link on an already-trusted application origin. Callers resolve
  * the origin first (resolveTrustedAppOrigin), so this never sees a raw host.
  */
-export function buildConfirmationUrl(origin: string, tokenHash: string): string {
+export function buildConfirmationUrl(origin: string, userId: string, tokenHash: string): string {
   const url = new URL('/auth/callback', origin)
   url.searchParams.set('token_hash', tokenHash)
   url.searchParams.set('type', 'magiclink')
+  url.searchParams.set(BANKID_SIGNUP_PROOF_PARAM, bankIdSignupProof(userId, tokenHash))
   return url.toString()
 }
 
@@ -118,7 +123,7 @@ export async function sendBankIdSignupConfirmation(
   const mail = buildAuthEmail({
     actionType: 'bankid_signup',
     appName,
-    actionUrl: buildConfirmationUrl(origin, link.properties.hashed_token),
+    actionUrl: buildConfirmationUrl(origin, input.userId, link.properties.hashed_token),
   })
 
   const emailService = await getEmailService()
@@ -135,7 +140,7 @@ export async function sendBankIdSignupConfirmation(
     log.error('bankid confirmation mail send failed', new Error(result.error ?? 'unknown'))
     // A service without a provider sends nothing; from one that has a
     // provider an absent flag means it cannot tell (lib/email/service.ts).
-    const outcomeUnknown = emailService.isConfigured() && result.outcomeUnknown !== false
+    const outcomeUnknown = emailService.isConfigured() && sendOutcome(result) === 'unknown'
     return { ok: false, step: 'send', message: result.error, outcomeUnknown }
   }
   return { ok: true }

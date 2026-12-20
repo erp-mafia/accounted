@@ -34,6 +34,8 @@ export interface BulkCommitItemResult {
   status: BulkCommitItemStatus
   /** The server's reason, or the request's error after a lost answer. */
   error?: string
+  /** On a committed send_payslips: the payslip emails that may have arrived, but got no clear answer. */
+  unconfirmed_payslips?: number
 }
 
 export type BulkCommitSendResult =

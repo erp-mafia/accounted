@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { withCronContext } from '@/lib/api/with-cron-context'
 import { createServiceRoleClient } from '@/lib/supabase/service-client'
+import { ofLiveCompanies } from '@/lib/company/live-company'
 import { classifyUnclassifiedDocuments } from '@/lib/documents/classify/classify'
 import { requeueStaleVerdicts } from '@/lib/documents/classify/stale'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
@@ -13,7 +14,8 @@ import { withAiDeadline } from '@/lib/ai/call-limit'
  * re-queues model verdicts the current rules might change (rules.ts), a
  * bounded batch per run, so a classifier fix reaches old verdicts too
  * (2026-09-27: it never did, and six supplier invoices sat under Arcim's
- * Kundfakturor for a week).
+ * Kundfakturor for a week). Neither pass takes an archived company's documents
+ * (lib/company/live-company.ts).
  */
 export const maxDuration = 300
 
@@ -44,9 +46,7 @@ const STALE_PER_RUN = 25
 export const GET = withCronContext('documents.classify', async (_request, ctx) => {
   const supabase = createServiceRoleClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!)
   // The shelf is on for everyone: the companies with untyped, read documents are found from the newest such rows.
-  const { data, error } = await supabase
-    .from('document_attachments')
-    .select('company_id')
+  const { data, error } = await ofLiveCompanies(supabase.from('document_attachments').select('company_id, companies!inner(archived_at)'))
     .is('doc_type', null)
     .not('pages_read_at', 'is', null)
     .gt('page_count', 0)

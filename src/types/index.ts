@@ -295,6 +295,10 @@ export interface UserUiState {
   // begin), keyed per company (companyId -> ISO timestamp,
   // lib/transactions/books-start-rows.ts): it is not asked again.
   inkorg_start_answered?: Record<string, string>
+  // When this user closed the Inkorg's line about the pages it took in (Att
+  // bokföra, Att godkänna, Frågor; lib/worklist/inkorg-moved.ts): ISO
+  // timestamp. Per user, not per company: it is the menu that changed.
+  inkorg_moved_seen?: string
   // One-time Discord invite card (components/community/DiscordInviteCard):
   // ISO timestamp of when the user closed it or clicked through. Per user,
   // not per company: it is one community.
@@ -1623,6 +1627,13 @@ export interface SalesOrder {
   /** Customer facts the lines were VAT-validated under; invoicing refuses when they changed. */
   customer_type_snapshot?: CustomerType | null
   customer_vat_validated_snapshot?: boolean | null
+  /**
+   * What the order states about its own VAT (#2906), carried from the offert
+   * or proforma onto its invoices. Both null: the customer's card decides.
+   * Null: saved before the column existed, so its document says (source_vat).
+   * Read through lib/sales-orders/vat-statement.ts.
+   */
+  vat_statement?: import('@/lib/invoices/invoice-vat-override').InvoiceVatOverride | null
   currency: string
   subtotal: number
   vat_amount: number
@@ -1648,6 +1659,7 @@ export interface SalesOrder {
   // Embeds / derived (list + detail responses)
   customer?: Customer | null
   items?: SalesOrderItem[]
+  source_vat?: Pick<Invoice, 'customer_id' | 'vat_treatment_override' | 'delivery_country'> | null
   delivery_progress?: SalesOrderProgress
   invoicing_progress?: SalesOrderProgress
 }
@@ -5841,6 +5853,12 @@ export interface Employee {
    * migration.
    */
   regional_support?: boolean
+  /**
+   * Idrottsersättning from an ideell förening: no skatteavdrag and no
+   * arbetsgivaravgifter (lib/salary/sports-compensation.ts, migration
+   * 20261220180537). Absent before the migration.
+   */
+  sports_compensation?: boolean
   employment_type: EmploymentType
   // Which BAS wage series the employee books on (employment_type 'employee'
   // only): arbetare 70xx, tjänstemän 72xx. lib/salary/account-mapping.ts.

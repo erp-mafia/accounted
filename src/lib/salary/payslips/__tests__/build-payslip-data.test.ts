@@ -221,6 +221,29 @@ describe('buildPayslipData: tax table the run used (#3400)', () => {
     expect(data.taxReference).toBe('Schablon 30%')
   })
 
+  it.each([null, 33])('says no tax was withheld on idrottsersättning, whatever table is on file (%s)', (tax_table_number) => {
+    const data = buildPayslipData({
+      run,
+      sre: sre({ tax_table_number, tax_column: 1, tax_table_year: 2026, avgifter_category: 'sports_compensation' }),
+      employee: { ...employee, tax_table_number, tax_column: 1 },
+      company,
+      audience: EMPLOYER,
+    })
+
+    expect(data.taxReference).toBe('Inget skatteavdrag (idrottsersättning)')
+  })
+
+  it('does not say so next to a tax entered by hand', () => {
+    const data = buildPayslipData({
+      run,
+      sre: sre({ avgifter_category: 'sports_compensation', tax_withheld_override: 500 }),
+      employee,
+      company,
+      audience: EMPLOYER,
+    })
+    expect(data.taxReference).toBe('Idrottsersättning')
+  })
+
   it('prints column 1 when the snapshot has a table but no column, as the engine calculated', () => {
     const data = buildPayslipData({
       run,

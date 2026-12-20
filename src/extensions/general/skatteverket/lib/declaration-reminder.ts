@@ -62,6 +62,7 @@ import { addDaysIso, daysBetweenIso, todayIsoStockholm } from '@/lib/dates/iso'
 import { filterOpenDeadlines } from '@/lib/deadlines/open'
 import { getBaseUrlForBrand, getSenderForCompany } from '@/lib/email/brand-sender'
 import { getEmailService, type EmailService } from '@/lib/email/service'
+import { sendOutcome } from '@/lib/email/send-outcome'
 import { hasCapability } from '@/lib/entitlements/has-capability'
 import { CAPABILITY } from '@/lib/entitlements/keys'
 import type { Logger } from '@/lib/logger'
@@ -347,7 +348,7 @@ async function remindCompany(
         await settleClaims(supabase, userId, won, 'sent', log)
         // The address is the recipient's: not logged.
         log.info('declaration reminder sent', { template: DECLARATION_REMINDER_TEMPLATE, companyId, dueDate, messageId: sent.messageId })
-      } else if (sent.outcomeUnknown === false) {
+      } else if (sendOutcome(sent) === 'refused') {
         // Refused by the provider: nothing went out, so a later run tries again.
         await settleClaims(supabase, userId, won, 'release', log)
         log.warn('declaration reminder refused by the provider', { template: DECLARATION_REMINDER_TEMPLATE, companyId, error: sent.error })

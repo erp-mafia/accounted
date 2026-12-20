@@ -56,6 +56,8 @@ export interface DraftVoucherInput {
   currency: string
   /** The invoice's header treatment (the customer's VAT rule). */
   vatTreatment: VatTreatment
+  /** Where the invoice says its goods go: abroad they book the goods accounts (3105, 3108). */
+  deliveryCountry?: string | null
   /** A non-momsregistrerad seller charges no VAT: every rate is 0. */
   vatRegistered: boolean
   /** The rate a line without one falls back to (the customer default). */
@@ -187,6 +189,7 @@ function draftInvoice(input: DraftVoucherInput) {
     vat_amount: vatAmount,
     currency: input.currency,
     vat_treatment: input.vatTreatment,
+    delivery_country: input.deliveryCountry ?? null,
     items,
     default_dimensions: input.defaultDimensions ?? null,
     ore_rounding: input.oreRounding ?? null,

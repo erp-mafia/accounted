@@ -466,7 +466,7 @@ describe('POST /salary-runs/:id/send-payslips', () => {
   })
 
   it('a provider failure is logged and reported without stopping the batch', async () => {
-    mocks.sendEmail.mockResolvedValue({ success: false, error: 'rate limited' })
+    mocks.sendEmail.mockResolvedValue({ success: false, error: 'rate limited', outcomeUnknown: false })
     const c = client()
     mockServiceClient.mockReturnValue(c)
     const res = await post()
@@ -474,6 +474,15 @@ describe('POST /salary-runs/:id/send-payslips', () => {
     const body = await res.json()
     expect(body.data).toMatchObject({ sent: 0, failed: 1, skipped: 1 })
     expect(body.data.deliveries[0]).toMatchObject({ status: 'failed', error: 'rate limited' })
+    expect(body.data.unconfirmed).toBeUndefined()
+  })
+
+  it('an email with no clear answer is counted as unconfirmed, and its delivery says it may have arrived', async () => {
+    mocks.sendEmail.mockResolvedValue({ success: false, error: 'timeout', outcomeUnknown: true })
+    mockServiceClient.mockReturnValue(client())
+    const body = await (await post()).json()
+    expect(body.data).toMatchObject({ sent: 0, failed: 1, unconfirmed: 1, skipped: 1 })
+    expect(body.data.deliveries[0]).toMatchObject({ status: 'failed', error: expect.stringContaining('kan ha kommit fram') })
   })
 })
 
@@ -726,6 +735,25 @@ describe('POST /salary-runs/:id/unapprove', () => {
     expect(body.data.preview.warnings).toHaveLength(2)
     expect(wrote(c)).toBe(false)
     expect(mocks.emit).not.toHaveBeenCalled()
+  })
+
+  it('a dry run warns of a payslip that may have arrived when none is known to be sent', async () => {
+    const c = makeClient({
+      company_members: MEMBER,
+      salary_runs: { data: { ...APPROVED, payment_file_generated_at: null }, error: null },
+      agi_declarations: { data: [], error: null },
+      salary_payslip_deliveries: [
+        { data: null, error: null, count: 0 },
+        { data: null, error: null, count: 1 },
+      ],
+    })
+    mockServiceClient.mockReturnValue(c)
+    const res = await post('?dry_run=true')
+    expect(res.status).toBe(200)
+    const { preview } = (await res.json()).data
+    expect(preview.payslips_already_sent).toBe(0)
+    expect(preview.warnings).toEqual([expect.stringContaining('may already have the link')])
+    expect(wrote(c)).toBe(false)
   })
 
   it('200: back to review, approval and payment-file tracking cleared, stale AGI deleted, event emitted', async () => {

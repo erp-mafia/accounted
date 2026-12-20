@@ -1,5 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 
+// Nothing stands unlinked in these tests: unlinked-verifikat.test.ts covers the check itself.
+vi.mock('@/lib/invoices/unlinked-verifikat', () => ({ unlinkedVerifikatRefusal: vi.fn(async () => null) }))
+
 // Whether a credit note is active: mocked so it takes no slot in the Supabase
 // mock; the read is pinned by lib/invoices/__tests__/active-credit-note.test.ts.
 const { mockHasActiveCreditNote } = vi.hoisted(() => ({ mockHasActiveCreditNote: vi.fn(async (..._args: unknown[]) => false) }))
@@ -60,6 +63,7 @@ import { clearSettledInvoiceSuggestions } from '@/lib/invoices/clear-settled-inv
 import { recordInvoiceDuplicateGuardBypass } from '@/lib/invoices/duplicate-guard-history'
 import { linkOpenBankRowsToVoucher } from '@/lib/reconciliation/voucher-bank-link'
 import { settleInvoicePayment } from '@/lib/invoices/settle-invoice-payment'
+import { unlinkedVerifikatRefusal } from '@/lib/invoices/unlinked-verifikat'
 import { eventBus } from '@/lib/events'
 import { ORE_TOLERANCE } from '@/lib/money'
 
@@ -111,6 +115,42 @@ describe('settleInvoicePayment', () => {
     expect(vi.mocked(createInvoicePaymentJournalEntry)).not.toHaveBeenCalled()
     expect(vi.mocked(createInvoiceCashEntry)).not.toHaveBeenCalled()
     expect(vi.mocked(createJournalEntry)).not.toHaveBeenCalled()
+  })
+
+  describe('a verifikat posted for it that the invoice does not name', () => {
+    const settle = (params: Record<string, unknown> = {}) =>
+      settleInvoicePayment(createQueuedMockSupabase().supabase as unknown as SupabaseClient, 'company-1', 'user-1', {
+        ...BASE_PARAMS,
+        invoice: payableInvoice(),
+        ...params,
+      })
+    const nothingBooked = () => {
+      expect(vi.mocked(createInvoicePaymentJournalEntry)).not.toHaveBeenCalled()
+      expect(vi.mocked(createInvoiceCashEntry)).not.toHaveBeenCalled()
+    }
+
+    it('refuses the payment with the verifikat, and books nothing', async () => {
+      const refusal = { code: 'VOUCHER_POSTED_NOT_LINKED' as const, details: { journal_entry_id: 'je-cash', voucher: 'A7', invoice_id: 'inv-1' } }
+      vi.mocked(unlinkedVerifikatRefusal).mockResolvedValueOnce(refusal)
+      expect(await settle()).toEqual({ ok: false, ...refusal })
+      nothingBooked()
+    })
+
+    it('refuses when the books cannot be read', async () => {
+      vi.mocked(unlinkedVerifikatRefusal).mockRejectedValueOnce(new Error('statement timeout'))
+      expect(await settle()).toMatchObject({ ok: false, code: 'INVOICE_PAID_BOOK_FAILED' })
+      nothingBooked()
+    })
+
+    it.each([
+      ['a payment on 1510', { invoice: payableInvoice({ journal_entry_id: 'je-sale' }) }, 'payment'],
+      ['a payment under kontantmetoden', { accountingMethod: 'cash' }, 'payment_with_sale'],
+      ['a kontantfaktura', { recognizeSaleAtPayment: true }, 'payment_with_sale'],
+      ['a kontantmetod payment of a sale booked at issue', { accountingMethod: 'cash', invoice: payableInvoice({ journal_entry_id: 'je-sale' }) }, 'payment'],
+    ])('asks for what %s would book', async (_label, params, booking) => {
+      await settle(params)
+      expect(vi.mocked(unlinkedVerifikatRefusal)).toHaveBeenCalledWith(expect.anything(), 'company-1', ['inv-1'], booking)
+    })
   })
 
   // The doors are thin on purpose: a door that forgets to ask still gets the answer.

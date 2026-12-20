@@ -18,6 +18,13 @@
  * run is held by the save's token from begin_salary_run_save until the run
  * totals, its last write, and approval waits for that.
  *
+ * An input that lives in a table of its own (the employee card, the
+ * registers, förmån, recurring lines, opening balances, shift premium rules,
+ * pay types, the run's payment date) names what it reaches instead
+ * (clearsOpenRuns, migration 20261220194000): the statement that writes it
+ * clears the calculations it changes, so no calculation can save, and no
+ * approval can land, between the input and its clear.
+ *
  * A write without a header is not held: the approval's and the booking's own
  * follow-up writes, a new run and a correction run write past review on
  * purpose.
@@ -27,6 +34,9 @@
 export const OPEN_RUN_HEADER = 'x-accounted-salary-run-open'
 /** The request header that names the calculation's save a write belongs to. */
 export const SAVE_HEADER = 'x-accounted-salary-save'
+
+/** The request header that names what a write of a calculation input reaches. */
+export const INPUT_HEADER = 'x-accounted-salary-input'
 
 type HeaderedWrite<W> = { setHeader(name: string, value: string): W }
 
@@ -43,6 +53,34 @@ export function onlyOpenRuns<W extends HeaderedWrite<W>>(write: W): W {
   return write.setHeader(OPEN_RUN_HEADER, 'skip')
 }
 
+/** What a write to a salary register reaches, as its door found it. */
+export interface InputReach {
+  /**
+   * The runs before approval whose calculation does not read the write
+   * (invalidateRegisterReaders): they stay current. Named as the runs to
+   * leave, not the runs to clear, so a run the door never saw is cleared.
+   */
+  spared: readonly string[]
+  /**
+   * The drafts that read the written days (register-locks.ts). One of them
+   * past draft when the write lands refuses it (runNoLongerOpen), as the
+   * register lock refuses it a moment later.
+   */
+  drafts: readonly string[]
+}
+
+/**
+ * A write of a calculation input in a table of its own: in the same
+ * statement the database clears the calculation of every row it reaches on a
+ * run before approval (salary_input_clears_open_runs). The employee card and
+ * what hangs on it reach that employee on every such run, a shift premium
+ * rule or a pay type everyone, the payment date its own run; a register
+ * write names the runs it leaves and the drafts it is held to.
+ */
+export function clearsOpenRuns<W extends HeaderedWrite<W>>(write: W, reach: InputReach = { spared: [], drafts: [] }): W {
+  return write.setHeader(INPUT_HEADER, JSON.stringify({ spared: reach.spared, drafts: reach.drafts }))
+}
+
 /** A write of the calculation's save: refused once another save holds the run. */
 export function heldToSave<W extends HeaderedWrite<W>>(write: W, token: string): W {
   return write.setHeader(SAVE_HEADER, token)
@@ -57,8 +95,9 @@ type DatabaseRefusal = { code?: string; message?: string; hint?: string | null }
 
 /**
  * The run's status when the database refused a door's held write because the
- * run is past review by now (SALARY_RUN_NOT_OPEN), else null: the door then
- * answers its own "not a draft" refusal, as its check would have.
+ * run has moved on by now (SALARY_RUN_NOT_OPEN), else null: the door then
+ * answers its own "not a draft" refusal, as its check would have. A register
+ * write asks its lock again, once, and answers what the lock says now.
  */
 export function runNoLongerOpen(error: unknown): string | null {
   const refusal = error as DatabaseRefusal

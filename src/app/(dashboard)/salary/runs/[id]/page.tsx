@@ -496,6 +496,7 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
     const lines = [t('confirm_unapprove_intro')]
     if (run.payment_file_generated_at) lines.push(t('confirm_unapprove_payment_file'))
     if ((run.payslip_deliveries_summary?.sent ?? 0) > 0) lines.push(t('confirm_unapprove_payslips'))
+    else if ((run.payslip_deliveries_summary?.unconfirmed ?? 0) > 0) lines.push(t('confirm_unapprove_payslips_unclear'))
     if (run.agi_generated_at) lines.push(t('confirm_unapprove_agi'))
     const ok = await confirmAction({
       title: t('confirm_unapprove_title'),

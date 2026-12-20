@@ -3,6 +3,8 @@
 import { useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { useCompanySettings } from '@/lib/reference-data/hooks'
+import { useCompany } from '@/contexts/CompanyContext'
+import { paysSportsCompensation } from '@/lib/company/entity-type'
 import {
   Dialog,
   DialogContent,
@@ -209,6 +211,7 @@ function NewEmployeeForm({ onCreated, onCancel }: { onCreated: () => void; onCan
   // employee's salary-cost lines at booking. The fields render only when
   // company_settings.dimensions_enabled: same UI gate as the voucher form.
   const { settings: companySettings } = useCompanySettings()
+  const { company } = useCompany()
   const dimensionsEnabled = companySettings?.dimensions_enabled === true
   // Regionalt stöd: asked only while the company claims the avdrag.
   const asksRegionalSupport = companySettings?.salary_regional_support === true
@@ -217,6 +220,7 @@ function NewEmployeeForm({ onCreated, onCancel }: { onCreated: () => void; onCan
   const [tax, setTax] = useState<EmployeeTaxValue>({
     f_skatt_status: 'a_skatt',
     is_sidoinkomst: false,
+    sports_compensation: false,
     tax_table_number: null,
     tax_column: 1,
     tax_municipality: '',
@@ -277,6 +281,7 @@ function NewEmployeeForm({ onCreated, onCancel }: { onCreated: () => void; onCan
       hourly_rate: salaryType === 'hourly' ? (parseFloat(form.get('hourly_rate') as string) || undefined) : undefined,
       f_skatt_status: tax.f_skatt_status,
       is_sidoinkomst: tax.is_sidoinkomst,
+      sports_compensation: tax.sports_compensation ? true : undefined,
       tax_table_number: tax.tax_table_number ?? undefined,
       tax_column: tax.tax_column,
       tax_municipality: tax.tax_municipality || undefined,
@@ -487,7 +492,12 @@ function NewEmployeeForm({ onCreated, onCancel }: { onCreated: () => void; onCan
         {/* Skatt */}
         <section className="space-y-3 py-4">
           <h3 className={SECTION_HEADER}>Skatt</h3>
-          <EmployeeTaxCard personnummer={personnummer} onChange={setTax} flat />
+          <EmployeeTaxCard
+            personnummer={personnummer}
+            offersSportsCompensation={paysSportsCompensation(company?.entity_type)}
+            onChange={setTax}
+            flat
+          />
         </section>
 
         {/* Semester */}
