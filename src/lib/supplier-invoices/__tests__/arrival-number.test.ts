@@ -45,6 +45,13 @@ describe('insertWithArrivalNumber', () => {
     expect(insert).toHaveBeenCalledTimes(1)
   })
 
+  it('tries no further when the caller says the invoice is no longer right', async () => {
+    const { supabase } = register()
+    const insert = vi.fn(async () => TAKEN)
+    expect(await insertWithArrivalNumber(supabase, COMPANY, insert, async () => false)).toMatchObject({ drawn: true, error: TAKEN.error })
+    expect(insert).toHaveBeenCalledTimes(1)
+  })
+
   it('gives up after ten numbers and answers the refusal', async () => {
     const { supabase } = register()
     const insert = vi.fn(async () => TAKEN)

@@ -30,18 +30,23 @@ export type ArrivalNumberInsert<T> =
   /** What the (last) insert answered. */
   | { drawn: true; arrivalNumber: number; data: T | null; error: DbError | null }
 
-/** Draw the company's next ankomstnummer and insert the row `insert` builds for it. */
+/**
+ * Draw the company's next ankomstnummer and insert the row `insert` builds for
+ * it. `stillRight` is asked before each new try, for a caller whose checks the
+ * invoice that took the number may have changed: on false the refusal stands.
+ */
 export async function insertWithArrivalNumber<T>(
   supabase: SupabaseClient,
   companyId: string,
   insert: (arrivalNumber: number) => PromiseLike<{ data: T | null; error: DbError | null }>,
+  stillRight: () => Promise<boolean> = async () => true,
 ): Promise<ArrivalNumberInsert<T>> {
   for (let draw = 1; ; draw++) {
     const { data: next, error: drawError } = await supabase.rpc('get_next_arrival_number', { p_company_id: companyId })
     if (drawError || next == null) return { drawn: false, error: drawError }
     const arrivalNumber = Number(next)
     const { data, error } = await insert(arrivalNumber)
-    if (draw < MAX_DRAWS && isArrivalNumberTaken(error)) continue
+    if (draw < MAX_DRAWS && isArrivalNumberTaken(error) && (await stillRight())) continue
     return { drawn: true, arrivalNumber, data, error }
   }
 }

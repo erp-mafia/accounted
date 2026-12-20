@@ -812,10 +812,23 @@ describe('registerBookedSupplierInvoice', () => {
     expect(!result.ok && result.code).toBe('SI_REGISTER_NUMBER_TAKEN')
   })
 
+  const ARRIVAL_TAKEN = { error: { code: '23505', message: 'duplicate key value violates unique constraint "idx_supplier_invoices_company_arrival_number"' } }
+
+  it('registers nothing more when the invoice that took the ankomstnummer is on the same verifikat', async () => {
+    const { supabase, payloads } = books({
+      laterInvoices: [ARRIVAL_TAKEN, { data: [] }, { data: [] }, { data: [{ id: OTHER_INVOICE_ID, supplier_invoice_number: null, arrival_number: 501 }] }],
+    })
+    const result = await registerBookedSupplierInvoice(supabase as never, COMPANY_ID, USER_ID, input())
+    expect(!result.ok && result.code).toBe('SI_REGISTER_VOUCHER_TAKEN')
+    expect(payloads('supplier_invoices', 'insert')).toHaveLength(1)
+  })
+
   it('draws the next ankomstnummer when another invoice took the first', async () => {
     const { supabase, payloads, setTable } = books({
       laterInvoices: [
-        { error: { code: '23505', message: 'duplicate key value violates unique constraint "idx_supplier_invoices_company_arrival_number"' } },
+        ARRIVAL_TAKEN,
+        // The plan's reads once more: nothing has taken the number, the reference or the verifikat.
+        { data: [] }, { data: [] }, { data: [] },
         { data: { id: 'new-supplier-invoice', arrival_number: 502 } },
       ],
     })
