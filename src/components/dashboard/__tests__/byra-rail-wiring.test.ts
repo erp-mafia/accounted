@@ -63,6 +63,18 @@ describe('the cockpit on the rail', () => {
     expect(user).toBeGreaterThan(foot)
   })
 
+  it('puts three pages in the phone bar, as a company has, and every page under Mer', () => {
+    const listed = /const PHONE_BAR_COCKPIT_PAGES: readonly string\[\] = \[([^\]]+)\]/.exec(nav)![1]
+    const pages = listed.split(',').map((href) => href.trim().replaceAll("'", ''))
+    expect(pages).toEqual(['/byra', '/clients', '/byra/tasks'])
+    // Each is a page the cockpit has and shows.
+    const shown = areaItems(gateAreas(NAV_V3_AREAS, (item) => !item.hidden).find((area) => area.id === 'byra')!).map((item) => item.href)
+    expect(shown).toEqual(expect.arrayContaining(pages))
+    expect(nav).toContain('.filter((item) => PHONE_BAR_COCKPIT_PAGES.includes(item.href))')
+    // "Mer" lists the area whole, with no such filter.
+    expect(nav).toContain(".filter((area) => area.id !== 'settings' && (area.id !== 'byra' || cockpitMode))")
+  })
+
   it('leaves adding a client to the client list and the person menu', () => {
     expect(read('src/app/(dashboard)/clients/page.tsx')).toContain('<NewClientCompanyButton />')
     expect(read('src/components/dashboard/UserMenu.tsx')).toContain("{tClients('new_client_company')}")
