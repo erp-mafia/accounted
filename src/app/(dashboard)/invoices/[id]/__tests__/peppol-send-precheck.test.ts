@@ -42,12 +42,11 @@ describe('the Peppol send dialog says a refusal before Send is pressed', () => {
     expect(refused.indexOf('setPeppolRefusal(')).toBeLessThan(refused.indexOf("setPeppolCheck('refused')"))
   })
 
-  it('a clean check never clears a shown reason: a refusal only the real send reaches stays until the next press or opening', () => {
-    expect(check).not.toContain('setPeppolRefusal(null)')
+  it('a clean check clears a dry-run refusal: the preview gates now pass', () => {
     expect(check).not.toMatch(/setPeppolRefusal\(\(/)
     const clean = between(check, 'if (response.ok || ', 'return')
+    expect(clean).toContain('setPeppolRefusal(null)')
     expect(clean).toContain("setPeppolCheck('clear')")
-    expect(clean).not.toContain('setPeppolRefusal')
   })
 
   it('a refused real send keeps Send off with the dialog open, by the same rule as the check', () => {
@@ -61,7 +60,7 @@ describe('the Peppol send dialog says a refusal before Send is pressed', () => {
     const request = between(check, 'await fetch(', 'await response.json()')
     expect(request).toContain('signal: AbortSignal.timeout(PEPPOL_CHECK_TIMEOUT_MS)')
     // The abort lands in the catch, which lets Send go unless the check is stale.
-    expect(check).toMatch(/catch \{[^}]*if \(!stale\(\)\) setPeppolCheck\('clear'\)/)
+    expect(check).toMatch(/catch \{[^}]*if \(!stale\(\)\) \{\s*setPeppolRefusal\(null\)\s*setPeppolCheck\('clear'\)/)
   })
 
   it('a usage cap, a sign-in, a rate limit or a server error do not hold Send', () => {
@@ -85,10 +84,12 @@ describe('the Peppol send dialog says a refusal before Send is pressed', () => {
     expect(check).toContain('const stale = () => cancelled || peppolSendInFlight.current || generation !== peppolSendGeneration.current')
     expect(page).toMatch(/return \(\) => \{\s*cancelled = true\s*\}\s*\}, \[showPeppolSendDialog, peppolAttachmentsBusy/)
     // Checked before any write to the reason or the check state.
-    const afterFetch = check.slice(check.indexOf('await response.json()'))
-    expect(afterFetch.indexOf('if (stale()) return')).toBeGreaterThan(-1)
-    expect(afterFetch.indexOf('if (stale()) return')).toBeLessThan(afterFetch.indexOf('setPeppolRefusal('))
-    expect(afterFetch.indexOf('if (stale()) return')).toBeLessThan(afterFetch.indexOf('setPeppolCheck('))
+    const bodyCatch = between(check, '} catch {', 'return')
+    expect(bodyCatch.indexOf('if (!stale()) {')).toBeLessThan(bodyCatch.indexOf('setPeppolRefusal('))
+    expect(bodyCatch.indexOf('if (!stale()) {')).toBeLessThan(bodyCatch.indexOf('setPeppolCheck('))
+    const afterBody = check.slice(check.indexOf('if (stale()) return'))
+    expect(afterBody.indexOf('if (stale()) return')).toBeLessThan(afterBody.indexOf('setPeppolRefusal('))
+    expect(afterBody.indexOf('if (stale()) return')).toBeLessThan(afterBody.indexOf('setPeppolCheck('))
   })
 
   it('Send waits for the check and stays off while the invoice would be refused', () => {

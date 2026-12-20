@@ -427,7 +427,7 @@ describe('settings', () => {
     expect(outcome).toEqual({ ok: true, data: { connection_id: 'conn-1', settings: expected } })
     expect(h.db.tables.payment_feed_connections[0].settings).toEqual(expected)
     // Due at once, so the newly chosen account is read at the next run.
-    expect(String(h.db.tables.payment_feed_connections[0].next_run_at) < '2026-12-20').toBe(true)
+    expect(Date.parse(String(h.db.tables.payment_feed_connections[0].next_run_at))).toBeLessThanOrEqual(Date.now())
   })
 
   it('changes only what the patch names', async () => {
