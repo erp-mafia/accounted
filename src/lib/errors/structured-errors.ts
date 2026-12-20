@@ -8381,7 +8381,7 @@ const DOCUMENT: Record<string, StructuredErrorEntry> = {
       'None of the chosen inbox items can be booked: each lacks a matched bank transaction, is booked already or was not found.',
     remediation: {
       description:
-        'Match each item to the bank transaction that paid it first (gnubok_match_transaction_to_invoice, or "Matcha mot transaktion" under Dokument, Inkommande), then book it again. An item booked already needs nothing more.',
+        'Match each item to the bank transaction that paid it first (gnubok_match_transaction_to_invoice, or "Matcha mot transaktion" in Inkorg), then book it again. An item booked already needs nothing more.',
       tool: 'gnubok_match_transaction_to_invoice',
     },
     retryable: false,
