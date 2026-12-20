@@ -30,7 +30,7 @@ import {
   EllipsisHorizontalIcon,
   ShieldExclamationIcon,
 } from '@/components/icons'
-import { cn } from '@/lib/utils'
+import { cn, formatDateTime } from '@/lib/utils'
 import { ConnectDialogSlot, useConnectDialog } from '@/components/connect/use-connect-dialog'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
 import { useBranding } from '@/lib/branding/brand-context'
@@ -826,7 +826,7 @@ function SkatteverketPersonalConnectionCard({
         <SettingsReveal open={detailsOpen} indent={false}>
           <SettingsRow label={t('token_expires_label')} help={t('session_lifetime_note')}>
             <SettingsRowNote className="tabular-nums">
-              {expiresAtDate.toLocaleString('sv-SE')}
+              {formatDateTime(expiresAtDate)}
               {!status.expired && expiresInMinutes > 0 && (
                 <> {t('expires_in_minutes', { minutes: expiresInMinutes })}</>
               )}

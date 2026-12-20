@@ -196,7 +196,7 @@ export default function BankFileUploadStep({
                 <DocumentTextIcon className="mx-auto h-12 w-12 text-muted-foreground" />
                 <div className="flex items-center justify-center gap-2 text-muted-foreground">
                   <SpinnerIcon className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                  Analyserar fil...
+                  Analyserar fil…
                 </div>
               </div>
             ) : selectedFile && detectedFormat ? (

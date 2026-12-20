@@ -279,7 +279,7 @@ export default function RuleDetail({ id }: { id: string }) {
                           {t('open_entry')}
                         </Link>
                       ) : (
-                        <span className="text-muted-foreground">–</span>
+                        <span className="text-muted-foreground">-</span>
                       )}
                     </td>
                   </tr>

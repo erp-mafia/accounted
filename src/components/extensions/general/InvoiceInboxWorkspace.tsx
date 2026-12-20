@@ -51,7 +51,7 @@ import {
   TrashIcon,
 } from '@/components/icons'
 import Link from 'next/link'
-import { cn, formatCurrency, formatDate, formatDateTime } from '@/lib/utils'
+import { cn, formatCurrency, formatDate, formatDateLong, formatDateTime } from '@/lib/utils'
 import { QUIET_LINK_CLASS, CHECKBOX_REVEAL_CLASS, ROW_CHECKBOX_HIT_AREA_CLASS } from '@/components/ui/dry-table'
 import { useBulkSelection } from '@/lib/hooks/use-bulk-selection'
 import { GoogleMark, MicrosoftMark } from '@/components/ui/provider-marks'
@@ -337,7 +337,7 @@ function timeAgo(iso: string): string {
   if (h < 24) return `${h} h sedan`
   const d = Math.floor(h / 24)
   if (d < 30) return `${d} d sedan`
-  return new Date(iso).toLocaleDateString('sv-SE')
+  return formatDateLong(iso)
 }
 
 function pickAmount(item: InboxItem): number | null {
@@ -3183,7 +3183,7 @@ function FieldsRail({
               {item.email_received_at && (
                 <div className="flex gap-2">
                   <span className="text-muted-foreground w-14 shrink-0">Mottaget</span>
-                  <span>{new Date(item.email_received_at).toLocaleString('sv-SE')}</span>
+                  <span>{formatDateTime(item.email_received_at)}</span>
                 </div>
               )}
             </div>

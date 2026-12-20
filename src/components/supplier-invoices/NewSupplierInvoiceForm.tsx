@@ -3385,7 +3385,7 @@ export default function NewSupplierInvoiceForm({
               <div className="space-y-2">
                 <Label>{t('new_supplier_vat_number_label')}</Label>
                 <Input
-                  placeholder="SE..."
+                  placeholder="SE…"
                   value={newSupplier.vat_number}
                   onChange={(e) => setNewSupplier((p) => ({ ...p, vat_number: e.target.value }))}
                 />

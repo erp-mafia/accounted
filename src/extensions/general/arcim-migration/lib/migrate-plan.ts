@@ -21,8 +21,8 @@ export type MigrateStepKey = 'importCompanyInfo' | 'importAssets'
 export const MIGRATE_STEP_ORDER: readonly MigrateStepKey[] = ['importCompanyInfo', 'importAssets']
 
 export const MIGRATE_STEP_LABELS: Record<MigrateStepKey, string> = {
-  importCompanyInfo: 'Hämtar företagsinformation...',
-  importAssets: 'Importerar anläggningstillgångar...',
+  importCompanyInfo: 'Hämtar företagsinformation…',
+  importAssets: 'Importerar anläggningstillgångar…',
 }
 
 export interface MigrateRequestBody extends Record<MigrateStepKey, boolean> {

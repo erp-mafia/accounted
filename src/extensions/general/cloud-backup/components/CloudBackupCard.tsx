@@ -13,7 +13,7 @@ import {
   SettingsSelect,
 } from '@/components/settings/SettingsRows'
 import { useToast } from '@/components/ui/use-toast'
-import { cn } from '@/lib/utils'
+import { cn, formatDateTime } from '@/lib/utils'
 import {
   DestructiveConfirmDialog,
   useDestructiveConfirm,
@@ -643,16 +643,6 @@ function formatMb(bytes: number): string {
   return `${mb.toFixed(1)} MB`
 }
 
-function formatDateTime(iso: string): string {
-  const d = new Date(iso)
-  return d.toLocaleString('sv-SE', {
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-  })
-}
 
 interface ScheduleSectionProps {
   providerId: CloudProviderId

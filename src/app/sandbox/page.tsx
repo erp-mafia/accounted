@@ -164,7 +164,7 @@ export default function SandboxPage() {
             loading={isLoading}
             disabled={isTurnstileSubmissionBlocked(captchaToken)}
           >
-            {isLoading ? 'Startar...' : 'Starta sandbox'}
+            {isLoading ? 'Startar…' : 'Starta sandbox'}
           </Button>
 
           <p className="text-xs text-muted-foreground text-center mt-3">

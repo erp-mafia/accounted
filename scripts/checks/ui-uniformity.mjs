@@ -63,6 +63,23 @@
  *   see-through-sticky      a sticky element filled with a see-through tint
  *                           (bg-muted is about 7 %): the rows scrolled under it
  *                           show through its text.
+ *   raw-date-format         toLocaleDateString / toLocaleTimeString, or
+ *                           toLocaleString on a date. Each call site picked its
+ *                           own shape ("2026-05-11", "11 maj 2026", seconds or
+ *                           not, a 12-hour clock in English); the house
+ *                           helpers in lib/utils are formatDate, formatDateLong,
+ *                           formatDateTime, formatTime and formatMonth.
+ *   three-dot-ellipsis      "Sparar..." in UI text: the app writes the one
+ *                           character "…" ("Sparar…").
+ *   dash-placeholder        an en or em dash standing for an empty value: the
+ *                           empty value is "-" everywhere (lists, DefEmpty,
+ *                           formatDate's unreadable date).
+ *
+ * The message catalogues (messages/sv.json, messages/en.json) are read too:
+ *   three-dot-ellipsis      a message written with "..." instead of "…".
+ *   em-dash-in-text         a message with an em dash; the house punctuation
+ *                           is a colon, comma or semicolon (a range keeps its
+ *                           en dash: "1–28").
  */
 import fs from 'node:fs'
 import path from 'node:path'
@@ -252,6 +269,38 @@ function containsTag(node, sf, test) {
   return found
 }
 
+// "Sparar..." or "Hämtar kunder ..." as text; not a spread, not "gnubok_sk_..."
+// (a placeholder for a key, which is code), not an example id ("3f1a...").
+const THREE_DOTS_RE = /[\p{L})] ?\.\.\.(?=\s|$)/u
+const DASH_PLACEHOLDERS = new Set(['–', '—'])
+
+// A date the call formats: `new Date(...)`, or a name that says it is one
+// (`expiresAtDate`, `createdAt`, `row.updated_at` is a string, not matched).
+const DATE_NAME_RE = /(?:Date|At)$/
+function isDateLike(node, sf) {
+  if (ts.isNewExpression(node)) return node.expression.getText(sf) === 'Date'
+  if (ts.isParenthesizedExpression(node)) return isDateLike(node.expression, sf)
+  if (ts.isIdentifier(node)) return DATE_NAME_RE.test(node.text)
+  if (ts.isPropertyAccessExpression(node)) return DATE_NAME_RE.test(node.name.text)
+  return false
+}
+
+// A JSX text that is all its element holds (`<span>–</span>`), not a
+// separator between two values (`{from} – {to}`).
+function isOnlyChild(node) {
+  const el = node.parent
+  return ts.isJsxElement(el) && el.children.every((c) => c === node || (ts.isJsxText(c) && !c.text.trim()))
+}
+
+// A string a person reads: a JSX attribute value (placeholder, title,
+// aria-label) or a JSX child, also through `cond ? 'a' : 'b'`, `a ?? 'b'`
+// and `(...)`.
+function isUiText(node) {
+  let n = node.parent
+  while (n && (ts.isConditionalExpression(n) || ts.isBinaryExpression(n) || ts.isParenthesizedExpression(n))) n = n.parent
+  return !!n && (ts.isJsxAttribute(n) || ts.isJsxExpression(n))
+}
+
 /** All findings in one source file. `file` is the path relative to the source root. */
 export function findInSource(file, text) {
   const kind = file.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS
@@ -323,6 +372,23 @@ export function findInSource(file, text) {
       }
     }
 
+    if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
+      const method = node.expression.name.text
+      const receiver = node.expression.expression
+      if (method === 'toLocaleDateString' || method === 'toLocaleTimeString') {
+        push(node, 'raw-date-format', method)
+      } else if (method === 'toLocaleString' && isDateLike(receiver, sf)) {
+        push(node, 'raw-date-format', `${receiver.getText(sf)}.toLocaleString`)
+      }
+    }
+
+    if (ts.isJsxText(node) && THREE_DOTS_RE.test(node.text)) push(node, 'three-dot-ellipsis', node.text.trim())
+    if ((ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) && isUiText(node)) {
+      if (THREE_DOTS_RE.test(node.text)) push(node, 'three-dot-ellipsis', node.text)
+      if (DASH_PLACEHOLDERS.has(node.text)) push(node, 'dash-placeholder', node.text)
+    }
+    if (ts.isJsxText(node) && DASH_PLACEHOLDERS.has(node.text.trim()) && isOnlyChild(node)) push(node, 'dash-placeholder', node.text.trim())
+
     if (ts.isCallExpression(node)) {
       const callee = node.expression
       const isBareAlert = ts.isIdentifier(callee) && callee.text === 'alert'
@@ -360,6 +426,28 @@ function walk(dir, out = []) {
   return out
 }
 
+const MESSAGE_FILES = ['messages/sv.json', 'messages/en.json']
+// A message line: `"key": "value",`. Keys never hold these characters, so the
+// value is the text after the key's colon.
+const MESSAGE_LINE_RE = /^\s*"[^"]+":\s*"(.*)",?\s*$/
+// A key placeholder written in a message ("byt gnubok_sk_... mot din nyckel")
+// is code the reader copies, not an ellipsis.
+const CODE_DOTS_RE = /\w_\.\.\./
+
+/** Findings in one message catalogue's text. `file` is the path relative to the source root. */
+export function findInMessages(file, text) {
+  const findings = []
+  text.split('\n').forEach((line, i) => {
+    const m = MESSAGE_LINE_RE.exec(line)
+    if (!m) return
+    const value = m[1]
+    const where = `${file}:${i + 1}`
+    if (value.includes('...') && !CODE_DOTS_RE.test(value)) findings.push({ file, where, rule: 'three-dot-ellipsis', detail: value })
+    if (value.includes('—')) findings.push({ file, where, rule: 'em-dash-in-text', detail: value })
+  })
+  return findings
+}
+
 /** Findings across the UI directories under `sourceRoot` (the repo's src/). */
 export function findUiUniformityFindings(sourceRoot) {
   const findings = []
@@ -368,6 +456,10 @@ export function findUiUniformityFindings(sourceRoot) {
       const file = path.relative(sourceRoot, full).split(path.sep).join('/')
       findings.push(...findInSource(file, fs.readFileSync(full, 'utf8')))
     }
+  }
+  for (const file of MESSAGE_FILES) {
+    const full = path.join(sourceRoot, file)
+    if (fs.existsSync(full)) findings.push(...findInMessages(file, fs.readFileSync(full, 'utf8')))
   }
   return findings.sort((a, b) => a.where.localeCompare(b.where, undefined, { numeric: true }))
 }
@@ -390,5 +482,9 @@ export const UI_UNIFORMITY_HINTS = {
   'off-scale-text': 'use the text scale: text-xs 12 (labels, meta), text-sm 13 (body, rows), text-base 15 (titles), text-xl 20 (rare heading); text-[11px] only in count and key tiles',
   'decorative-animation': 'motion is functional: use animate-fade-in, stagger-enter or animate-typing-dot',
   'icon-in-paragraph': 'make the text block a <div>: an icon renders a <div>, which a <p> cannot hold (hydration mismatch)',
+  'raw-date-format': 'use the lib/utils helpers: formatDate (2026-05-11), formatDateLong (11 maj 2026), formatDateTime (2026-05-11 14:30), formatTime (14:30), formatMonth (december 2026)',
+  'three-dot-ellipsis': 'write the ellipsis as one character: "Sparar…", not "Sparar..."',
+  'dash-placeholder': "an empty value is '-', as in every list and DefEmpty",
+  'em-dash-in-text': 'use a colon, comma or semicolon instead of an em dash; a range keeps its en dash (1–28)',
   'see-through-sticky': 'give it an opaque background and lay the tint over it: POPOVER_STICKY_FILL_CLASS (components/ui/popover-surface.ts) in a popover, bg-background bg-linear-to-b from-muted to-muted on the page',
 }

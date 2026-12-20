@@ -174,7 +174,7 @@ function MfaEnrollContent() {
             tidsbegränsad kod som du anger vid varje inloggning.
           </p>
           <Button size="lg" className="w-full" onClick={handleEnroll} loading={isEnrolling}>
-            {isEnrolling ? 'Förbereder...' : 'Fortsätt'}
+            {isEnrolling ? t('preparing') : 'Fortsätt'}
           </Button>
           <Button variant="ghost" size="lg" className="w-full" onClick={abort}>
             Tillbaka
@@ -225,7 +225,7 @@ function MfaEnrollContent() {
               disabled={isVerifying}
             />
           <Button type="submit" size="lg" className="w-full" loading={isVerifying} disabled={code.length !== 6}>
-            {isVerifying ? 'Verifierar...' : 'Aktivera 2FA'}
+            {isVerifying ? t('verifying') : 'Aktivera 2FA'}
           </Button>
         </form>
         <Button variant="ghost" size="lg" className="w-full" onClick={abort}>

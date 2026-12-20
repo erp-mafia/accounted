@@ -164,8 +164,8 @@ describe('the confirmation of a paid or booked run', () => {
 
   it('keeps its default labels in both catalogues', () => {
     for (const [locale, confirm, submitting] of [
-      ['sv', 'Bekräfta & skapa', 'Skapar...'],
-      ['en', 'Confirm and create', 'Creating...'],
+      ['sv', 'Bekräfta & skapa', 'Skapar…'],
+      ['en', 'Confirm and create', 'Creating…'],
     ] as const) {
       const render = (isSubmitting: boolean) =>
         visibleText(

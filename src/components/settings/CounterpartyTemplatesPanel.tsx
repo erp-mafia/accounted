@@ -12,16 +12,8 @@ import { SettingsGroup } from '@/components/settings/SettingsRows'
 import { ChevronDownIcon, PencilIcon, TrashIcon, UsersIcon } from '@/components/icons'
 import { formatAccountWithName } from '@/lib/bookkeeping/client-account-names'
 import { formatCounterpartyName } from '@/lib/bookkeeping/counterparty-template-format'
+import { useFormat } from '@/lib/hooks/use-format'
 import type { CategorizationTemplate } from '@/types'
-
-function formatDate(iso: string | null) {
-  if (!iso) return '-'
-  return new Date(iso).toLocaleDateString('sv-SE', {
-    year: 'numeric',
-    month: 'short',
-    day: 'numeric',
-  })
-}
 
 function confidenceColor(c: number): string {
   if (c >= 0.8) return 'text-success'
@@ -31,6 +23,7 @@ function confidenceColor(c: number): string {
 
 export function CounterpartyTemplatesPanel() {
   const t = useTranslations('settings_counterparty_templates')
+  const { formatDateLong } = useFormat()
   const { toast } = useToast()
   const { canWrite, lockedTitle } = useViewerLock()
 
@@ -269,7 +262,7 @@ export function CounterpartyTemplatesPanel() {
                     </div>
                     <div className="flex justify-between">
                       <span className="text-muted-foreground">{t('last_seen_label')}</span>
-                      <span>{formatDate(tt.last_seen_date)}</span>
+                      <span>{tt.last_seen_date ? formatDateLong(tt.last_seen_date) : '-'}</span>
                     </div>
                     {tt.counterparty_aliases && tt.counterparty_aliases.length > 1 && (
                       <div className="col-span-2 flex justify-between">

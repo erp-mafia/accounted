@@ -10,7 +10,7 @@ import { AttnLine } from '@/components/ui/attn-line'
 import { useDecidesUsageCharge } from '@/components/settings/use-decides-usage-charge'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { useFormat } from '@/lib/hooks/use-format'
-import { formatCurrency } from '@/lib/utils'
+import { formatCurrency, formatMonth } from '@/lib/utils'
 import {
   fetchPaymentPacks,
   PaymentsClientError,
@@ -28,7 +28,7 @@ const MESSAGE_MAX = 2000
 
 /** "oktober" for 2026-10, in the person's language. */
 export function usageMonthName(period: string, locale: string): string {
-  return new Date(`${period}-15T12:00:00Z`).toLocaleDateString(locale, { month: 'long', timeZone: 'UTC' })
+  return formatMonth(`${period}-15`, locale)
 }
 
 /**

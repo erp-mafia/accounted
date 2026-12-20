@@ -2,18 +2,18 @@
 
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
-import { useLocale, useTranslations } from 'next-intl'
+import { useTranslations } from 'next-intl'
 import { LateReveal, Skeleton } from '@/components/ui/skeleton'
 import { EmptyState, LoadError } from '@/components/ui/empty-state'
 import { QUIET_LINK_CLASS } from '@/components/ui/dry-table'
 import type { HistoryEvent } from '@/lib/arkiv/history'
 import { DOC_TYPES } from '@/lib/documents/classify/taxonomy'
 import { useAttribution } from '@/lib/attribution/use-attribution'
+import { formatDateTime } from '@/lib/utils'
 
 /** /arkiv/historik: one line per thing that happened to a document, newest first. */
 export function ArkivHistory() {
   const t = useTranslations('arkiv')
-  const locale = useLocale()
   const [events, setEvents] = useState<HistoryEvent[] | null>(null)
   const [failed, setFailed] = useState(false)
   // Bumped by "Försök igen" to run the fetch again.
@@ -55,7 +55,7 @@ export function ArkivHistory() {
   }
   if (events.length === 0) return <EmptyState title={t('history_empty')} />
 
-  const when = (iso: string) => new Date(iso).toLocaleString(locale === 'sv' ? 'sv-SE' : 'en-GB', { dateStyle: 'medium', timeStyle: 'short' })
+  const when = (iso: string) => formatDateTime(iso)
   // A key or a service account is named with the person it acted for (lib/attribution).
   const actorLabel = (e: HistoryEvent) =>
     e.actor.kind === 'api_key' || e.actor.kind === 'service_account'

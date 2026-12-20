@@ -400,7 +400,7 @@ export default function StrikeLinesDialog({ entry, open, onOpenChange, onCorrect
             Avbryt
           </Button>
           <Button onClick={handleSubmit} disabled={!canSubmit || isSubmitting}>
-            {isSubmitting ? 'Rättar...' : 'Rätta verifikatet'}
+            {isSubmitting ? 'Rättar…' : 'Rätta verifikatet'}
           </Button>
         </DialogFooter>
       </DialogContent>

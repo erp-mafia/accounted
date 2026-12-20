@@ -63,7 +63,7 @@ import {
   type DocumentLinkFailure,
 } from '@/lib/documents/link-documents'
 import { underlagLinkTargets } from '@/components/transactions/review-underlag'
-import { cn, formatAmount, formatCurrency } from '@/lib/utils'
+import { cn, formatAmount, formatCurrency, formatMonth } from '@/lib/utils'
 import { POPOVER_ENTER_CLASS, POPOVER_SURFACE_CLASS } from '@/components/ui/popover-surface'
 import { roundOre, formatAmountInput } from '@/lib/money'
 import { lineBalance } from '@/lib/bookkeeping/line-balance'
@@ -1248,10 +1248,7 @@ export default function JournalEntryForm({
     (ym: string) => {
       const [y, m] = ym.split('-').map(Number)
       if (!y || !m) return ym
-      return new Date(y, m - 1, 1).toLocaleDateString(locale === 'en' ? 'en-GB' : 'sv-SE', {
-        month: 'long',
-        year: 'numeric',
-      })
+      return formatMonth(new Date(y, m - 1, 1), locale, { year: true })
     },
     [locale]
   )

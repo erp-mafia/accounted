@@ -373,7 +373,7 @@ export default function CorrectOpeningBalanceDialog({
             Avbryt
           </Button>
           <Button onClick={handleSubmit} disabled={!state?.canSubmit || isSubmitting}>
-            {isSubmitting ? 'Sparar...' : 'Korrigera ingående balanser'}
+            {isSubmitting ? 'Sparar…' : 'Korrigera ingående balanser'}
           </Button>
         </DialogFooter>
       </DialogContent>

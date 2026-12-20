@@ -56,7 +56,7 @@ export default function OpeningBalanceUploadStep({
           {isLoading ? (
             <div className="flex flex-col items-center gap-3">
               <SpinnerIcon className="h-8 w-8 animate-spin text-primary" />
-              <p className="text-sm text-muted-foreground">Läser fil och identifierar kolumner...</p>
+              <p className="text-sm text-muted-foreground">Läser fil och identifierar kolumner…</p>
             </div>
           ) : (
             <>

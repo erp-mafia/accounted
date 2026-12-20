@@ -228,7 +228,7 @@ export function DeadlineForm({
                 customers={customers}
                 keepId={initialData?.customer_id}
                 onChange={(v) => updateField('customer_id', v)}
-                placeholder="Välj kund..."
+                placeholder="Välj kund…"
                 noneLabel="Ingen kund"
               />
             </div>
@@ -239,7 +239,7 @@ export function DeadlineForm({
             <Label htmlFor="notes">Anteckningar (valfritt)</Label>
             <Textarea
               id="notes"
-              placeholder="Lägg till anteckningar..."
+              placeholder="Lägg till anteckningar…"
               value={formData.notes}
               onChange={(e) => updateField('notes', e.target.value)}
               rows={3}
@@ -300,7 +300,7 @@ export function DeadlineForm({
                 title={!canWrite ? 'Du har endast läsbehörighet i detta företag' : undefined}
               >
                 {!canWrite && <LockClosedIcon className="h-4 w-4" />}
-                {isLoading ? 'Sparar...' : initialData?.id ? 'Spara' : 'Skapa'}
+                {isLoading ? 'Sparar…' : initialData?.id ? 'Spara' : 'Skapa'}
               </Button>
             </div>
           </DialogFooter>

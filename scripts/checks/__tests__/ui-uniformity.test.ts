@@ -7,7 +7,7 @@ import { describe, it, expect, afterAll } from 'vitest'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { classifyToken, findInSource, findUiUniformityFindings } from '../ui-uniformity.mjs'
+import { classifyToken, findInMessages, findInSource, findUiUniformityFindings } from '../ui-uniformity.mjs'
 
 const rules = (src: string, file = 'components/x/Thing.tsx') =>
   findInSource(file, src).map((f: { rule: string }) => f.rule)
@@ -171,6 +171,43 @@ describe('findInSource', () => {
 
   it('reads template literal class lists', () => {
     expect(rules('const c = `flex ${open ? "rotate-90" : ""} transition-all`')).toEqual(['transition-all'])
+  })
+
+  it('flags a date formatted by hand, not the house helpers or numbers', () => {
+    expect(rules(`const s = new Date(iso).toLocaleDateString('sv-SE')`)).toEqual(['raw-date-format'])
+    expect(rules(`const s = at.toLocaleTimeString('sv-SE', { hour: '2-digit' })`)).toEqual(['raw-date-format'])
+    expect(rules(`const s = new Date(iso).toLocaleString('sv-SE')`)).toEqual(['raw-date-format'])
+    expect(rules(`const s = expiresAtDate.toLocaleString('sv-SE')`)).toEqual(['raw-date-format'])
+    expect(rules(`const s = count.toLocaleString('sv-SE')`)).toEqual([])
+    expect(rules(`const s = formatDateTime(iso)`)).toEqual([])
+  })
+
+  it('flags three dots in UI text, not spreads, key placeholders or example ids', () => {
+    expect(rules(`const b = <Button>{busy ? 'Sparar...' : 'Spara'}</Button>`)).toEqual(['three-dot-ellipsis'])
+    expect(rules(`const i = <Input placeholder="Sök konto..." />`)).toEqual(['three-dot-ellipsis'])
+    expect(rules(`const d = <div>\n  Analyserar fil...\n</div>`)).toEqual(['three-dot-ellipsis'])
+    expect(rules(`const b = <Button>{busy ? 'Sparar…' : 'Spara'}</Button>`)).toEqual([])
+    expect(rules(`const x = { ...rest, id: '3f1a...' }`)).toEqual([])
+  })
+
+  it('flags a dash standing for an empty value, not a separator between values', () => {
+    expect(rules(`const c = <td>{value ?? '–'}</td>`)).toEqual(['dash-placeholder'])
+    expect(rules(`const c = <span>–</span>`)).toEqual(['dash-placeholder'])
+    expect(rules(`const c = <td>{value ?? '-'}</td>`)).toEqual([])
+    expect(rules(`const c = <span>{from} – {to}</span>`)).toEqual([])
+  })
+})
+
+describe('findInMessages', () => {
+  const found = (json: string) => findInMessages('messages/sv.json', json).map((f: { where: string; rule: string }) => `${f.where} ${f.rule}`)
+
+  it('flags three dots and em dashes in message text', () => {
+    const json = ['{', '  "common": {', '    "saving": "Sparar...",', '    "note": "Kan inte tas bort — bara inaktiveras.",', '    "range": "Dag 1–28",', '    "ok": "Sparar…"', '  }', '}'].join('\n')
+    expect(found(json)).toEqual(['messages/sv.json:3 three-dot-ellipsis', 'messages/sv.json:4 em-dash-in-text'])
+  })
+
+  it('leaves an API key placeholder alone', () => {
+    expect(found('{\n  "a": "byt gnubok_sk_... mot din nyckel"\n}')).toEqual([])
   })
 })
 

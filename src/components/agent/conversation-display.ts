@@ -80,7 +80,7 @@ export function relativeTime(iso: string | null | undefined, now: number = Date.
   if (diffHr < 24) return `${diffHr} h`
   const diffDay = Math.round(diffHr / 24)
   if (diffDay < 7) return `${diffDay} d`
-  return new Date(iso).toLocaleDateString('sv-SE', { month: 'short', day: 'numeric', timeZone: APP_TIME_ZONE })
+  return new Intl.DateTimeFormat('sv-SE', { month: 'short', day: 'numeric', timeZone: APP_TIME_ZONE }).format(new Date(iso))
 }
 
 /**

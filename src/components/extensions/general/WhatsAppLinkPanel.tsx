@@ -33,6 +33,7 @@ import { useViewerLock } from '@/components/ui/viewer-lock'
 import { useToast } from '@/components/ui/use-toast'
 import { useCompany } from '@/contexts/CompanyContext'
 import { useFormat } from '@/lib/hooks/use-format'
+import { formatTime } from '@/lib/utils'
 import { ConnectHeader } from '@/components/connect/connect-header'
 import {
   SettingsGroup,
@@ -87,7 +88,7 @@ export function WhatsAppLinkPanel() {
   // Linking, unmuting and the default company are refused for a read-only member; revoking is not.
   const { canWrite, lockedTitle } = useViewerLock()
   const { companies } = useCompany()
-  const { locale, formatDateLong } = useFormat()
+  const { formatDateLong } = useFormat()
   const { dialogProps: confirmDialogProps, confirm } = useDestructiveConfirm()
 
   const [isLoading, setIsLoading] = useState(true)
@@ -268,11 +269,7 @@ export function WhatsAppLinkPanel() {
           <SettingsRow label={t('last_event_label')}>
             <div className="space-y-1">
               <span className="text-sm">
-                {formatDateLong(status.lastInboundAt)}{' '}
-                {new Date(status.lastInboundAt).toLocaleTimeString(
-                  locale === 'en' ? 'en-GB' : 'sv-SE',
-                  { hour: '2-digit', minute: '2-digit' },
-                )}
+                {formatDateLong(status.lastInboundAt)} {formatTime(status.lastInboundAt)}
                 {' · '}
                 {t(
                   status.lastInboundEvent && LAST_EVENT_KINDS.has(status.lastInboundEvent)

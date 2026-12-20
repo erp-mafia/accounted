@@ -323,7 +323,7 @@ export default function RulesList() {
                   </td>
                   <td className={cn(TD_CLASS, 'text-right tabular-nums')}>{r.occurrence_count}</td>
                   <td className={cn(TD_CLASS, 'text-right tabular-nums', r.corrections === 0 && 'text-muted-foreground')}>
-                    {r.corrections || '–'}
+                    {r.corrections || '-'}
                   </td>
                   <td className={cn(TD_CLASS, 'whitespace-nowrap')}>
                     {/* A flex box, not a line box: the inline switch would add 4px to the row. */}
@@ -337,7 +337,7 @@ export default function RulesList() {
                     </div>
                   </td>
                   <td className={cn(TD_CLASS, 'whitespace-nowrap text-muted-foreground date-figures')}>
-                    {r.last_seen_date ? formatDate(r.last_seen_date) : '–'}
+                    {r.last_seen_date ? formatDate(r.last_seen_date) : '-'}
                   </td>
                   {/* py-2 and a flex box keep the 28px menu button inside the 44px row. */}
                   <td className={cn(TD_CLASS, 'py-2')}>

@@ -244,7 +244,7 @@ export function BankSelector({
         <Input
           ref={searchRef}
           type="text"
-          placeholder="Sök efter din bank..."
+          placeholder="Sök efter din bank…"
           aria-label="Sök efter din bank"
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
@@ -263,7 +263,7 @@ export function BankSelector({
               <Skeleton className="h-4 w-40" />
             </div>
           ))}
-          <span className="sr-only">Laddar banker...</span>
+          <span className="sr-only">Laddar banker…</span>
         </div>
       )}
 

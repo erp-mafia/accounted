@@ -39,6 +39,7 @@ const PAGE_SIZE = 60
  */
 export default function PosSalesPage() {
   const t = useTranslations('pos_sales')
+  const tNav = useTranslations('nav')
   const errorLocale = useLocale() as ErrorLocale
   const { canWrite } = useCanWrite()
   const { toast } = useToast()
@@ -162,7 +163,7 @@ export default function PosSalesPage() {
   return (
     <div className="space-y-8">
       <PageHeader
-        title={t('title')}
+        title={tNav('v3_pos_shop')}
         help={<HelpPopover>{t('help')}</HelpPopover>}
         action={
           activeConnections.length > 0 && canWrite ? (

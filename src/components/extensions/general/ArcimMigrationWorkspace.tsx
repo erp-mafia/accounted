@@ -18,7 +18,7 @@ import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 import { Checkbox } from '@/components/ui/checkbox'
 import { useToast } from '@/components/ui/use-toast'
-import { cn, formatDate } from '@/lib/utils'
+import { cn, formatDate, formatDateLong } from '@/lib/utils'
 import { useFormat } from '@/lib/hooks/use-format'
 import { ConfirmationDialog } from '@/components/ui/confirmation-dialog'
 import { AttnLine } from '@/components/ui/attn-line'
@@ -1115,13 +1115,13 @@ export function ProviderStep({
                       {consent.companyName && <>{consent.companyName} · </>}
                       {lastImport ? (
                         <>
-                          Senaste import {new Date(lastImport.imported_at ?? lastImport.created_at).toLocaleDateString('sv-SE')}
+                          Senaste import {formatDateLong(lastImport.imported_at ?? lastImport.created_at)}
                           {lastImport.transactions_count != null && (
                             <span className="tabular-nums">, {lastImport.transactions_count} verifikationer</span>
                           )}
                         </>
                       ) : (
-                        <>Ansluten {consent.createdAt ? new Date(consent.createdAt).toLocaleDateString('sv-SE') : ''}</>
+                        <>Ansluten {consent.createdAt ? formatDateLong(consent.createdAt) : ''}</>
                       )}
                     </p>
                     {(connectionStatus?.entityCounts.customers ?? 0) > 0 && (
@@ -1456,7 +1456,7 @@ function ConnectStep({
           : `Logga in i ${providerName} för att ge ${branding.appName.toLowerCase()} tillgång att läsa din bokföringsdata.`}
       />
 
-      {isLoading && <SpinnerLine>Förbereder anslutning...</SpinnerLine>}
+      {isLoading && <SpinnerLine>Förbereder anslutning…</SpinnerLine>}
 
       {error && (
         <div className="space-y-1">
@@ -1749,7 +1749,7 @@ export function PreviewStep({
 
         {isLoading && (
           <div className="mt-3">
-            <SpinnerLine>Hämtar bokföringsdata...</SpinnerLine>
+            <SpinnerLine>Hämtar bokföringsdata…</SpinnerLine>
           </div>
         )}
 
@@ -1927,7 +1927,7 @@ function MappingStep({
   onBack: () => void
 }) {
   if (isLoading) {
-    return <SpinnerLine>Analyserar bokföringsdata och förbereder kontomappning...</SpinnerLine>
+    return <SpinnerLine>Analyserar bokföringsdata och förbereder kontomappning…</SpinnerLine>
   }
 
   if (error) {
@@ -4873,7 +4873,7 @@ export default function ArcimMigrationWorkspace({
 
     setStep('migrating')
     setDocumentsOnly(false)
-    setMigrationStep('Startar migrering...')
+    setMigrationStep('Startar migrering…')
     setMigrationProgress(5)
     setError(null)
     dispatchDocumentImport({ type: 'reset' })
@@ -4893,7 +4893,7 @@ export default function ArcimMigrationWorkspace({
       // preview, including on retries.
       const filesToImport = sieData ? sieFilesToImport(sieData.fileStatuses, migrationOptions) : []
       if (sieData && filesToImport.length > 0) {
-        setMigrationStep('Importerar bokföringsdata (SIE)...')
+        setMigrationStep('Importerar bokföringsdata (SIE)…')
         setMigrationProgress(10)
         setSieImportResults([])
 
@@ -4985,7 +4985,7 @@ export default function ArcimMigrationWorkspace({
 
       let hadStepErrors = false
       if (hasApiImport) {
-        setMigrationStep('Importerar kunder, leverantörer och fakturor...')
+        setMigrationStep('Importerar kunder, leverantörer och fakturor…')
         setMigrationProgress(55)
 
         // Company metadata and the optional asset register retain their existing

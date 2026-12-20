@@ -191,7 +191,7 @@ export default function CorrectMetadataDialog({ entry, open, onOpenChange, onCor
             Avbryt
           </Button>
           <Button onClick={() => handleSubmit()} disabled={!hasChange || isSubmitting}>
-            {isSubmitting ? 'Rättar...' : 'Spara rättelse'}
+            {isSubmitting ? t('correcting') : 'Spara rättelse'}
           </Button>
         </DialogFooter>
       </DialogContent>

@@ -52,7 +52,7 @@ export function InboxPipeline({
               className={cn('font-medium tabular-nums', s === 'missing' && counts[s] > 0 ? 'text-warning' : 'text-foreground')}
               data-ph-mask
             >
-              {counts[s] || '–'}
+              {counts[s] || '-'}
             </span>
           </button>
         )

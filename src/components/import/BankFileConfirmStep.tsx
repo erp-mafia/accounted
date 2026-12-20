@@ -160,7 +160,7 @@ export default function BankFileConfirmStep({
           <SpinnerIcon className="h-12 w-12 animate-spin text-primary" />
         </div>
         <div className="text-center space-y-2">
-          <p className="text-lg font-medium">Importerar transaktioner...</p>
+          <p className="text-lg font-medium">Importerar transaktioner…</p>
           <p className="text-sm text-muted-foreground">
             {stats.parsed_rows} transaktioner bearbetas
           </p>
@@ -381,7 +381,7 @@ export default function BankFileConfirmStep({
           disabled={missingTarget}
         >
           {isLoading ? (
-            'Importerar...'
+            'Importerar…'
           ) : (
             <>
               <PlayIcon className="h-4 w-4" />

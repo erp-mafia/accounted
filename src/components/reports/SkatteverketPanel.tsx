@@ -39,7 +39,7 @@ import { useCapability, useCompanyOptional } from '@/contexts/CompanyContext'
 import { CAPABILITY } from '@/lib/entitlements/keys'
 import { BankIdMark } from '@/components/bankid/BankIdMark'
 import { UpgradeNote } from '@/components/billing/UpgradeNote'
-import { formatAmount } from '@/lib/utils'
+import { formatAmount, formatDateLong } from '@/lib/utils'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 
 interface SkatteverketStatus {
@@ -143,15 +143,15 @@ function redovisareNotice(err: unknown): Notice | null {
  * so a slow SKV round-trip is never silent.
  */
 const ACTION_IN_FLIGHT_LABELS: Record<string, string> = {
-  validate: 'Validerar deklarationen...',
-  draft: 'Sparar utkast...',
-  lock: 'Låser utkastet...',
-  fetchDraft: 'Hämtar utkast...',
-  check: 'Kontrollerar inlämning...',
-  fetchDecided: 'Hämtar beslut...',
-  unlock: 'Låser upp...',
-  delete: 'Raderar utkast...',
-  disconnect: 'Kopplar bort Skatteverket...',
+  validate: 'Validerar deklarationen…',
+  draft: 'Sparar utkast…',
+  lock: 'Låser utkastet…',
+  fetchDraft: 'Hämtar utkast…',
+  check: 'Kontrollerar inlämning…',
+  fetchDecided: 'Hämtar beslut…',
+  unlock: 'Låser upp…',
+  delete: 'Raderar utkast…',
+  disconnect: 'Kopplar bort Skatteverket…',
 }
 
 const SKV_ENABLED = ENABLED_EXTENSION_IDS.has('skatteverket')
@@ -726,7 +726,7 @@ function SkatteverketPanelInner({
         setNotice({ kind: 'info', text: 'Inget beslut hittades för perioden' })
       } else {
         const tid = result.data?.beslutadTidpunkt
-        const tidLabel = tid ? ` (beslutad ${new Date(tid).toLocaleDateString('sv-SE')})` : ''
+        const tidLabel = tid ? ` (beslutad ${formatDateLong(tid)})` : ''
         setNotice({ kind: 'success', text: `Beslut hittades${tidLabel}` })
         onFilingConfirmed?.()
       }
@@ -975,7 +975,7 @@ function SkatteverketPanelInner({
                 onSelect={() => handleDeleteDraftConfirmed()}
               >
                 <div>
-                  <p>Radera utkast...</p>
+                  <p>Radera utkast…</p>
                   <p className="text-xs text-muted-foreground">
                     Radera sparat utkast från Eget utrymme
                   </p>
@@ -988,7 +988,7 @@ function SkatteverketPanelInner({
                 className="text-destructive focus:text-destructive"
               >
                 <div>
-                  <p>Koppla bort Skatteverket...</p>
+                  <p>Koppla bort Skatteverket…</p>
                   <p className="text-xs text-muted-foreground">
                     Kräver ny BankID-anslutning för direktinlämning
                   </p>

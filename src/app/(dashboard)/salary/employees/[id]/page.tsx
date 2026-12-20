@@ -6,7 +6,7 @@ import { useCompany } from '@/contexts/CompanyContext'
 import { paysSportsCompensation } from '@/lib/company/entity-type'
 import { invalidateReferenceData } from '@/lib/reference-data/invalidate'
 import { useRouter } from 'next/navigation'
-import { useTranslations } from 'next-intl'
+import { useLocale, useTranslations } from 'next-intl'
 import { LateReveal, Skeleton } from "@/components/ui/skeleton"
 import { LoadError, NotFoundState } from '@/components/ui/empty-state'
 import { Button } from '@/components/ui/button'
@@ -27,7 +27,7 @@ import {
 import { useToast } from '@/components/ui/use-toast'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
-import { formatCurrency, formatDate } from '@/lib/utils'
+import { formatCurrency, formatDate, formatDateLong } from '@/lib/utils'
 import {
   semestertillaggRateFromPercentInput,
   semestertillaggRateToPercent,
@@ -92,6 +92,7 @@ export default function EmployeeDetailPage({ params }: { params: Promise<{ id: s
   const t = useTranslations('salary_employee')
   const tNav = useTranslations('nav')
   const tCommon = useTranslations('common')
+  const locale = useLocale()
   const router = useRouter()
   const { toast } = useToast()
   const { canWrite } = useCanWrite()
@@ -496,7 +497,7 @@ export default function EmployeeDetailPage({ params }: { params: Promise<{ id: s
         ? formatCurrency(employee.monthly_salary)
         : null
   const fSkattVerifiedLabel = employee.f_skatt_verified_at
-    ? t('detail_f_skatt_verified', { date: new Date(employee.f_skatt_verified_at).toLocaleDateString('sv-SE') })
+    ? t('detail_f_skatt_verified', { date: formatDateLong(employee.f_skatt_verified_at, locale) })
     : null
 
   const employeeFacts = (

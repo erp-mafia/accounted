@@ -170,7 +170,7 @@ function SetPasswordContent() {
                 />
               </div>
               <Button type="submit" size="lg" className="w-full" loading={isLoading}>
-                {isLoading ? 'Sparar...' : 'Spara lösenord'}
+                {isLoading ? 'Sparar…' : 'Spara lösenord'}
               </Button>
             </form>
           )}

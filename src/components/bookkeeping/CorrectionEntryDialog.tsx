@@ -513,7 +513,7 @@ export default function CorrectionEntryDialog({ entry, open, onOpenChange, onCor
             onClick={() => handleSubmit()}
             disabled={!isBalanced || !hasValidLines || (entryDate.length === 0 && !originalLocked) || isSubmitting}
           >
-            {isSubmitting ? 'Skapar...' : 'Skapa ändringsverifikation'}
+            {isSubmitting ? 'Skapar…' : 'Skapa ändringsverifikation'}
           </Button>
         </DialogFooter>
 

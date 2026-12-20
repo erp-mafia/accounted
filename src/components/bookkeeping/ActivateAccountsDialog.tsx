@@ -109,7 +109,7 @@ export function ActivateAccountsDialog({
           {loading && (
             <div className="flex items-center gap-2 text-muted-foreground">
               <SpinnerIcon className="h-4 w-4 animate-spin" />
-              Hämtar kontouppgifter...
+              Hämtar kontouppgifter…
             </div>
           )}
 
@@ -161,7 +161,7 @@ export function ActivateAccountsDialog({
           </Button>
           <Button onClick={handleConfirm} disabled={!canConfirm} loading={submitting}>
             {submitting ? (
-              'Aktiverar...'
+              'Aktiverar…'
             ) : (
               <>
                 <PlusIcon className="h-4 w-4" />

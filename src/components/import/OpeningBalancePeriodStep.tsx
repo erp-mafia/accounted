@@ -1,6 +1,7 @@
 'use client'
 
 import { useState, useEffect, useCallback, useRef } from 'react'
+import { useTranslations } from 'next-intl'
 import { ImportNotices } from '@/components/import/ImportNotices'
 import { makeNotice } from '@/lib/import/notices'
 import { pickDefaultOpeningBalancePeriod } from '@/lib/import/opening-balance/period-selection'
@@ -38,6 +39,7 @@ export default function OpeningBalancePeriodStep({
   isLoading,
   error,
 }: OpeningBalancePeriodStepProps) {
+  const t = useTranslations('import')
   // Session-cached period list (lib/reference-data).
   const { periods, isLoading: loadingPeriods } = useFiscalPeriods()
   const [selectedPeriodId, setSelectedPeriodId] = useState<string>('')
@@ -168,7 +170,7 @@ export default function OpeningBalancePeriodStep({
           </Button>
           <Button onClick={handleExecute} disabled={!canExecute} loading={isLoading}>
             {isLoading ? (
-              periodHasOB ? 'Ersätter...' : 'Bokför...'
+              periodHasOB ? t('ob_replacing') : t('ob_booking')
             ) : periodHasOB ? (
               'Ersätt ingående balanser'
             ) : (
