@@ -31,7 +31,9 @@ import {
 } from '@/lib/salary/personnummer'
 import { REDACTED_PERSONNUMMER } from '@/lib/salary/personnummer-format'
 import { getCompanyEntityType } from '@/lib/company/context'
+import { paysSportsCompensation } from '@/lib/company/entity-type'
 import { isEmploymentTypeAllowedForEntity, EF_OWNER_EMPLOYMENT_ERROR } from '@/lib/salary/employment-rules'
+import { SPORTS_COMPENSATION_FORM_ERROR } from '@/lib/salary/sports-compensation'
 import { validateEmployeeBankAccount } from '@/lib/payments/bank-account'
 import { jamkningIssueFromDbError, validateJamkning, type JamkningFields } from '@/lib/salary/jamkning-rules'
 import { extraTaxIssueFromDbError, validateExtraTax } from '@/lib/salary/extra-tax'
@@ -283,6 +285,17 @@ async function employmentTypeRefusal(
   return issuesRefusal([{ field: 'employment_type', message: EF_OWNER_EMPLOYMENT_ERROR }])
 }
 
+/** Idrottsersättning switched on in a company whose legal form has no such rule (sports-compensation.ts). */
+async function sportsCompensationRefusal(
+  supabase: SupabaseClient,
+  companyId: string,
+  sportsCompensation: unknown,
+): Promise<EmployeeCommandResult<never> | null> {
+  if (sportsCompensation !== true) return null
+  if (paysSportsCompensation(await getCompanyEntityType(supabase, companyId))) return null
+  return issuesRefusal([{ field: 'sports_compensation', message: SPORTS_COMPENSATION_FORM_ERROR }])
+}
+
 export async function createEmployee(
   supabase: SupabaseClient,
   args: {
@@ -314,6 +327,8 @@ export async function createEmployee(
   const employmentType = (fields.employment_type as string | undefined) ?? 'employee'
   const typeRefusal = await employmentTypeRefusal(supabase, args.companyId, employmentType)
   if (typeRefusal) return typeRefusal
+  const sportsRefusal = await sportsCompensationRefusal(supabase, args.companyId, fields.sports_compensation)
+  if (sportsRefusal) return sportsRefusal
 
   const bankIssues = validateEmployeeBankAccount(
     fields.clearing_number as string | undefined,
@@ -449,6 +464,8 @@ export async function updateEmployee(
     const typeRefusal = await employmentTypeRefusal(supabase, args.companyId, updates.employment_type)
     if (typeRefusal) return typeRefusal
   }
+  const sportsRefusal = await sportsCompensationRefusal(supabase, args.companyId, updates.sports_compensation)
+  if (sportsRefusal) return sportsRefusal
 
   const writes: Record<string, unknown> = { ...updates }
   if (args.identity) {

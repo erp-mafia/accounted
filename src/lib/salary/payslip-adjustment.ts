@@ -17,7 +17,9 @@
  * adjustment in place; null clears one. Where the row is read (a dry run, and
  * a write that holds to what was previewed), the rules also see the row as it
  * would be after the write, so an avgift sent alone cannot land next to an
- * avgiftsunderlag of 0 kr already on the row.
+ * avgiftsunderlag of 0 kr already on the row. An avgift above 0 always reads
+ * the row's category first: a payslip calculated as idrottsersättning declares
+ * no avgiftsunderlag, so an avgift on it would be booked and block the AGI.
  *
  * A staged adjustment holds to the payslip its preview showed (`expected`):
  * the calculated figures and the adjustment already on the row. When either
@@ -40,6 +42,7 @@ import { effectiveRow, type EffectiveFiguresInput } from './effective-figures'
 import { runNoLongerOpen, whileRunOpen } from './open-run'
 import { refreshRunTotals, type OverrideAffectedTotals } from './refresh-run-totals'
 import type { RunEmployeeResult } from './run-employees'
+import { SPORTS_COMPENSATION_AVGIFT_ERROR, SPORTS_COMPENSATION_CATEGORY } from './sports-compensation'
 
 type OverrideBody = z.infer<typeof SalaryEmployeeOverrideSchema>
 
@@ -142,11 +145,14 @@ const ROW_COLUMNS =
   'id, tax_withheld, tax_withheld_override, avgifter_amount, avgifter_amount_override, avgifter_basis, avgifter_basis_override, override_reason'
 
 const PREVIEW_COLUMNS =
-  `${ROW_COLUMNS}, gross_salary, extra_tax_withheld, net_salary, vacation_accrual, vacation_accrual_avgifter, ` +
+  `${ROW_COLUMNS}, avgifter_category, gross_salary, extra_tax_withheld, net_salary, vacation_accrual, vacation_accrual_avgifter, ` +
   'employee:employees(first_name, last_name, f_skatt_status)'
 
 type PreviewRow = PayslipAdjustmentRow &
-  EffectiveFiguresInput & { employee?: { first_name?: string | null; last_name?: string | null; f_skatt_status?: string | null } | null }
+  EffectiveFiguresInput & {
+    avgifter_category?: string | null
+    employee?: { first_name?: string | null; last_name?: string | null; f_skatt_status?: string | null } | null
+  }
 
 /** The columns the adjustment writes, from the fields sent: only those present. */
 function adjustmentPatch(fields: PayslipAdjustmentFields): Partial<AdjustmentColumns> {
@@ -251,10 +257,11 @@ export async function setPayslipAdjustment(
     return { ok: false, code: 'SALARY_RUN_ADJUSTMENT_NOT_REVIEW', details: { current_status: status } }
   }
 
-  // The row is read for a preview, and for a write that holds to one; the
-  // dashboard's own write sends every field and reads nothing more.
+  // The row is read for a preview, for a write that holds to one, and for an
+  // avgift above 0; the dashboard's other writes send every field and read
+  // nothing more.
   let read: PreviewRow | null = null
-  if (args.dryRun || args.expected) {
+  if (args.dryRun || args.expected || (patch.avgifter_amount_override ?? 0) > 0) {
     const { data: current, error } = await supabase
       .from('salary_run_employees')
       .select(PREVIEW_COLUMNS)
@@ -269,8 +276,16 @@ export async function setPayslipAdjustment(
       const changed = changedSince(args.expected, asRead(read))
       if (changed.length > 0) return { ok: false, code: 'SALARY_RUN_ADJUSTMENT_STALE', details: { changed } }
     }
-    const invalid = checkAdjusted(adjustmentColumns({ ...read, ...patch }))
+    const adjusted = adjustmentColumns({ ...read, ...patch })
+    const invalid = checkAdjusted(adjusted)
     if (invalid) return invalid
+    if (read.avgifter_category === SPORTS_COMPENSATION_CATEGORY && (adjusted.avgifter_amount_override ?? 0) > 0) {
+      return {
+        ok: false,
+        code: 'VALIDATION_ERROR',
+        details: { field: 'avgifter_amount_override', message: SPORTS_COMPENSATION_AVGIFT_ERROR },
+      }
+    }
   }
 
   if (args.dryRun && read) {

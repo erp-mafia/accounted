@@ -106,7 +106,7 @@ function roster(n: number, hourlyEvery = 3): Record<string, Row[]> {
   }
   return {
     salary_payroll_config: [PAYROLL_CONFIG_2026],
-    company_settings: [{ company_id: COMPANY, salary_net_rounding: true, salary_calculation_policy: {} }],
+    company_settings: [{ company_id: COMPANY, entity_type: 'aktiebolag', salary_net_rounding: true, salary_calculation_policy: {} }],
     salary_runs: [draftRun(COMPANY, RUN, { period_year: 2026, period_month: 9, payment_date: '2026-09-25' })],
     employees,
     salary_run_employees: rows,

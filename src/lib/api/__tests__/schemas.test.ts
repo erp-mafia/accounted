@@ -4186,6 +4186,15 @@ describe('employee schemas: the tjänsteställe answer (AGI fält 245, 246, 060)
     expect(UpdateEmployeeSchema.safeParse({ regional_support: 'ja' }).success).toBe(false)
   })
 
+  it('reads the idrottsersättning tick, which needs no tax table, and adds nothing when it was not sent', () => {
+    const noTable = { ...NEW_EMPLOYEE, tax_table_number: undefined, tax_municipality: undefined }
+    expect(CreateEmployeeSchema.safeParse({ ...noTable, sports_compensation: true }).success).toBe(true)
+    expect(CreateEmployeeSchema.safeParse({ ...noTable, sports_compensation: false }).success).toBe(false)
+    expect(CreateEmployeeSchema.parse(NEW_EMPLOYEE)).not.toHaveProperty('sports_compensation')
+    expect(UpdateEmployeeSchema.parse({ phone: '0701234567' })).not.toHaveProperty('sports_compensation')
+    expect(UpdateEmployeeSchema.safeParse({ sports_compensation: 'ja' }).success).toBe(false)
+  })
+
   it('refuses half an address, an address next to several, and what TEXT50 cannot hold', () => {
     const half = CreateEmployeeSchema.safeParse({ ...NEW_EMPLOYEE, workplace_street: 'Storgatan 1' })
     expect(half.success).toBe(false)

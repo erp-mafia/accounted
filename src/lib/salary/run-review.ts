@@ -14,7 +14,7 @@
  *             payable bank account, F-skatt not verified, no e-mail, no tax
  *             table, an hourly employee with no hours, reports from the
  *             employee that still wait for a decision, employment ending in
- *             the period
+ *             the period, idrottsersättning that has reached the year's limit
  *   checked   a mark per payslip (salary_payslip_checks) for the net it was
  *             checked at: a payslip whose net has moved reads unchecked
  *
@@ -33,6 +33,11 @@ import { lateDayReaderRunIds } from './late-days'
 import { loadRunAbsence } from './derive-absence-line-items'
 import { loadRunWorkedHours } from './worked-days'
 import { pricedPayType } from './line-item-roles'
+import { getCompanyEntityType } from '@/lib/company/context'
+import { paysSportsCompensation } from '@/lib/company/entity-type'
+import { needsTaxTable } from './tax-table-rule'
+import { SPORTS_COMPENSATION_CATEGORY, reachesSportsCompensationLimit, sportsCompensationLimit } from './sports-compensation'
+import { sportsCompensationYearPay } from './sports-compensation-year'
 
 export type ReviewReason =
   | { code: 'new_employee' }
@@ -56,6 +61,8 @@ export type ReviewWarning =
   | { code: 'hourly_no_hours'; blocking: false }
   | { code: 'reports_waiting'; blocking: false; count: number }
   | { code: 'employment_ends'; blocking: false; date: string }
+  | { code: 'sports_compensation_limit'; blocking: false; paid: number; limit: number }
+  | { code: 'sports_compensation_earlier'; blocking: false; exempt: number; limit: number }
 
 export interface ReviewEmployee {
   employee_id: string
@@ -124,6 +131,12 @@ export interface ReviewEmployeeFacts {
   absence: Array<{ absence_type: AbsenceType; days: number }>
   worked_hours: number
   reports_waiting: number
+  /**
+   * Only for an employee paid idrottsersättning in this run (`current`) or
+   * without avgifter earlier in the year (`exempt`): the year's pay with this
+   * payslip, and the prisbasbelopp the run was calculated with.
+   */
+  sports_compensation?: { current: boolean; paid: number; exempt: number; prisbasbelopp: number } | null
   check: { checked_at: string; checked_by: string | null; checked_net: number } | null
 }
 
@@ -172,8 +185,12 @@ export function reviewEmployee(facts: ReviewEmployeeFacts, period: { start: stri
     }
     if (employee.f_skatt_status === 'not_verified') warnings.push({ code: 'f_skatt_not_verified', blocking: false })
     if (!employee.email) warnings.push({ code: 'email_missing', blocking: false })
-    const aSkatt = (employee.f_skatt_status ?? 'a_skatt') === 'a_skatt'
-    if (aSkatt && !employee.is_sidoinkomst && employee.jamkning_percentage == null && (sre.tax_table_number ?? employee.tax_table_number) == null) {
+    const withheldByTable = needsTaxTable({
+      f_skatt_status: employee.f_skatt_status ?? 'a_skatt',
+      is_sidoinkomst: employee.is_sidoinkomst,
+      sports_compensation: facts.sports_compensation?.current === true,
+    })
+    if (withheldByTable && employee.jamkning_percentage == null && (sre.tax_table_number ?? employee.tax_table_number) == null) {
       warnings.push({ code: 'tax_table_missing', blocking: false })
     }
     if (employee.salary_type === 'hourly' && facts.worked_hours <= 0 && !(Number(sre.hours_worked) > 0)) {
@@ -184,6 +201,14 @@ export function reviewEmployee(facts: ReviewEmployeeFacts, period: { start: stri
     }
   }
   if (facts.reports_waiting > 0) warnings.push({ code: 'reports_waiting', blocking: false, count: facts.reports_waiting })
+  const sports = facts.sports_compensation
+  if (sports && reachesSportsCompensationLimit(sports.paid, sports.prisbasbelopp)) {
+    const limit = sportsCompensationLimit(sports.prisbasbelopp)
+    if (sports.current) warnings.push({ code: 'sports_compensation_limit', blocking: false, paid: sports.paid, limit })
+    else if (sports.exempt > 0) {
+      warnings.push({ code: 'sports_compensation_earlier', blocking: false, exempt: sports.exempt, limit })
+    }
+  }
 
   // A check holds for the net it was made at, on a calculated payslip.
   const check = facts.check
@@ -234,6 +259,8 @@ type RunRow = {
   period_month: number
   deviation_period_start: string | null
   deviation_period_end: string | null
+  payment_date: string
+  calculation_params: { prisbasbelopp?: number } | null
 }
 
 type RosterRow = {
@@ -248,6 +275,8 @@ type RosterRow = {
   tax_table_number: number | null
   hours_worked: number | null
   salary_type: string | null
+  avgifter_category: string | null
+  taxable_income: number | null
   employee: (ReviewEmployeeFacts['employee'] & { first_name: string; last_name: string }) | null
 }
 
@@ -264,7 +293,7 @@ function monthBounds(year: number, month: number): { start: string; end: string 
 export async function loadRunReview(supabase: SupabaseClient, companyId: string, runId: string): Promise<RunReview | null> {
   const { data: runData, error: runError } = await supabase
     .from('salary_runs')
-    .select('id, corrects_run_id, status, period_year, period_month, deviation_period_start, deviation_period_end')
+    .select('id, corrects_run_id, status, period_year, period_month, deviation_period_start, deviation_period_end, payment_date, calculation_params')
     .eq('company_id', companyId)
     .eq('id', runId)
     .maybeSingle()
@@ -280,7 +309,7 @@ export async function loadRunReview(supabase: SupabaseClient, companyId: string,
     supabase
       .from('salary_run_employees')
       .select(
-        'id, employee_id, gross_salary, net_salary, tax_withheld, tax_withheld_override, monthly_salary, employment_degree, tax_table_number, hours_worked, salary_type, employee:employees(first_name, last_name, clearing_number, bank_account_number, email, f_skatt_status, salary_type, tax_table_number, is_sidoinkomst, jamkning_percentage, employment_end)',
+        'id, employee_id, gross_salary, net_salary, tax_withheld, tax_withheld_override, monthly_salary, employment_degree, tax_table_number, hours_worked, salary_type, avgifter_category, taxable_income, employee:employees(first_name, last_name, clearing_number, bank_account_number, email, f_skatt_status, salary_type, tax_table_number, is_sidoinkomst, jamkning_percentage, employment_end)',
       )
       .eq('company_id', companyId)
       .eq('salary_run_id', runId)
@@ -289,8 +318,11 @@ export async function loadRunReview(supabase: SupabaseClient, companyId: string,
   )
   const employeeIds = roster.map((r) => r.employee_id)
   const sreIds = roster.map((r) => r.id)
+  // The prisbasbelopp is the one the run was calculated with.
+  const prisbasbelopp = Number(run.calculation_params?.prisbasbelopp) || null
+  const sportsIds = roster.filter((r) => r.avgifter_category === SPORTS_COMPENSATION_CATEGORY).map((r) => r.employee_id)
 
-  const [uncalculated, previous, lines, absence, worked, absenceReports, hourReports, payInputReports, checks] = await Promise.all([
+  const [uncalculated, previous, lines, absence, worked, absenceReports, hourReports, payInputReports, checks, sportsYear] = await Promise.all([
     fetchAllRows<{ employee_id: string }>(({ from, to }) =>
       supabase
         .from('salary_run_employees')
@@ -367,6 +399,16 @@ export async function loadRunReview(supabase: SupabaseClient, companyId: string,
       .select('employee_id, checked_at, checked_by, checked_net')
       .eq('company_id', companyId)
       .eq('salary_run_id', runId),
+    getCompanyEntityType(supabase, companyId).then((entityType) =>
+      sportsCompensationYearPay(supabase, {
+        companyId,
+        // As in the calculation: nobody else's earlier pay where the legal form never pays it.
+        employeeIds: paysSportsCompensation(entityType) ? employeeIds : sportsIds,
+        currentIds: sportsIds,
+        paymentDate: run.payment_date,
+        excludeRunIds: [runId, ...(run.corrects_run_id ? [run.corrects_run_id] : [])],
+      }),
+    ),
   ])
   for (const r of [absenceReports, hourReports, payInputReports, checks]) if (r.error) throw r.error
 
@@ -405,6 +447,17 @@ export async function loadRunReview(supabase: SupabaseClient, companyId: string,
   }
   const checksBy = new Map(((checks.data ?? []) as Array<{ employee_id: string; checked_at: string; checked_by: string | null; checked_net: number }>).map((c) => [c.employee_id, c]))
 
+  const sportsFacts = (row: RosterRow): ReviewEmployeeFacts['sports_compensation'] => {
+    const year = sportsYear.get(row.employee_id)
+    if (!year || prisbasbelopp === null) return null
+    return {
+      current: row.avgifter_category === SPORTS_COMPENSATION_CATEGORY,
+      paid: roundOre(year.paid + (Number(row.taxable_income) || 0)),
+      exempt: year.exempt,
+      prisbasbelopp,
+    }
+  }
+
   const employees: ReviewEmployeeFacts[] = roster.map((row) => {
     const name = row.employee ? `${row.employee.first_name} ${row.employee.last_name}`.trim() : row.employee_id
     const types = absenceBy.get(row.employee_id)
@@ -432,6 +485,7 @@ export async function loadRunReview(supabase: SupabaseClient, companyId: string,
       absence: types ? [...types].map(([absence_type, dates]) => ({ absence_type, days: dates.size })) : [],
       worked_hours: hoursBy.get(row.employee_id) ?? 0,
       reports_waiting: reportsBy.get(row.employee_id) ?? 0,
+      sports_compensation: sportsFacts(row),
       check: checksBy.get(row.employee_id) ?? null,
     }
   })

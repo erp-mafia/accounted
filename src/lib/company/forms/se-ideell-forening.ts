@@ -53,5 +53,6 @@ export const SE_IDEELL_FORENING: LegalFormProfile = {
     cashFlowStatement: null,
     housingKeyRatios: false,
   },
+  payroll: { sportsCompensation: true },
   glossary: { entity: 'föreningen', owner: 'Medlem', meeting: 'årsmöte' },
 }

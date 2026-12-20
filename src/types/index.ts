@@ -5841,6 +5841,12 @@ export interface Employee {
    * migration.
    */
   regional_support?: boolean
+  /**
+   * Idrottsersättning from an ideell förening: no skatteavdrag and no
+   * arbetsgivaravgifter (lib/salary/sports-compensation.ts, migration
+   * 20261220180537). Absent before the migration.
+   */
+  sports_compensation?: boolean
   employment_type: EmploymentType
   // Which BAS wage series the employee books on (employment_type 'employee'
   // only): arbetare 70xx, tjänstemän 72xx. lib/salary/account-mapping.ts.

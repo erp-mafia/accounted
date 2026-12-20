@@ -21,6 +21,7 @@ import {
   legalFormGlossary,
   legalFormProfile,
   maintenanceFundAccount,
+  paysSportsCompensation,
   plannedLegalForms,
   preparesForenklatArsbokslut,
   requiresHousingKeyRatios,
@@ -68,6 +69,7 @@ function leaves(profile: LegalFormProfile): Record<string, unknown> {
     'filings.revisorspateckningLagrum': profile.filings.revisorspateckningLagrum,
     'filings.cashFlowStatement': profile.filings.cashFlowStatement,
     'filings.housingKeyRatios': profile.filings.housingKeyRatios,
+    'payroll.sportsCompensation': profile.payroll.sportsCompensation,
   }
 }
 
@@ -185,6 +187,12 @@ describe('legal forms: capability readers', () => {
     expect(preparesForenklatArsbokslut('ekonomisk_forening')).toBeNull()
     // BFNAR 2006:1 for the enskild firma is not built yet.
     expect(preparesForenklatArsbokslut('enskild_firma')).toBeNull()
+  })
+
+  it('offer idrottsersättning to an ideell förening only (SAL 2 kap. 19 §)', () => {
+    expect(forms.filter((form) => paysSportsCompensation(form))).toEqual(['ideell_forening'])
+    expect(paysSportsCompensation(null)).toBe(false)
+    expect(paysSportsCompensation('handelsbolag')).toBe(false)
   })
 
   it('know that a förening has members, not owners', () => {

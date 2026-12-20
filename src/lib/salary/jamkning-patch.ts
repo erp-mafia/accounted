@@ -6,16 +6,18 @@
  * The PATCH routes spread the body into the UPDATE, so an explicit null
  * clears the stored beslut. That is what we want when the user emptied the
  * percentage on screen, and exactly what we must avoid when the fields were
- * hidden (F-skatt, FA-skatt, ej verifierad, sidoinkomst) or simply not
+ * hidden (F-skatt, FA-skatt, ej verifierad, sidoinkomst, idrottsersättning) or simply not
  * touched: a beslut entered from a Skatteverket paper decision, possibly via
  * the API or MCP, must survive an unrelated edit. The engine still applies a
  * stored beslut for FA-skatt, and for A-skatt it applies again as soon as
  * sidoinkomst is unticked, so the row is left alone in every hidden case.
  */
+import { needsTaxTable } from './tax-table-rule'
 
 export interface JamkningFormState {
   f_skatt_status: string
   is_sidoinkomst: boolean
+  sports_compensation?: boolean
   jamkning_percentage: number | null
   jamkning_valid_from: string | null
   jamkning_valid_to: string | null
@@ -30,8 +32,10 @@ export interface JamkningPatch {
 }
 
 /** The jämkning inputs are rendered only in this branch of the tax card. */
-export function isJamkningEditable(state: Pick<JamkningFormState, 'f_skatt_status' | 'is_sidoinkomst'>): boolean {
-  return state.f_skatt_status === 'a_skatt' && !state.is_sidoinkomst
+export function isJamkningEditable(
+  state: Pick<JamkningFormState, 'f_skatt_status' | 'is_sidoinkomst' | 'sports_compensation'>,
+): boolean {
+  return needsTaxTable(state)
 }
 
 /**

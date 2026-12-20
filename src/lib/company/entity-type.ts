@@ -405,3 +405,11 @@ export function cashFlowStatementRequirement(
 export function requiresHousingKeyRatios(entityType: EntityType): boolean {
   return legalFormProfile(entityType).filings.housingKeyRatios
 }
+
+/**
+ * An employee may be paid idrottsersättning without skatteavdrag and avgifter
+ * (ideell förening). An unset or unknown stored form answers no.
+ */
+export function paysSportsCompensation(entityType: string | null | undefined): boolean {
+  return isEntityType(entityType) && legalFormProfile(entityType).payroll.sportsCompensation
+}

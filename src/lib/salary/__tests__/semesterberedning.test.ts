@@ -95,7 +95,8 @@ beforeEach(() => {
 /** Queue the preview's supabase calls: closure check, roster, ledger rows,
  * cutover opening rows (förskott pool), the sammalöneregeln payslips of the
  * closing year and the year before (rörliga lönedelar), fiscal period (for
- * the booked-balance read), the day-value policy. */
+ * the booked-balance read), the day-value policy, who is paid
+ * idrottsersättning. */
 function queuePreview(over: {
   ledger?: Array<Record<string, unknown>>
   opening?: Array<Record<string, unknown>>
@@ -112,6 +113,7 @@ function queuePreview(over: {
   mock.enqueue({ data: over.payslips ?? [] }) // salary_run_employees (rörliga lönedelar)
   mock.enqueue({ data: { id: 'fp-2025', period_start: '2025-01-01', period_end: '2025-12-31' } }) // fiscal period
   mock.enqueue({ data: over.policy ?? null, error: over.policyError ?? null }) // company_settings.salary_calculation_policy (day value)
+  if (!over.policyError) mock.enqueue({ data: [] }) // employees paid idrottsersättning
 }
 
 describe('previewVacationYearClose: beredning math', () => {

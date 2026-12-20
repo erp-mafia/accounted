@@ -871,6 +871,10 @@ describe('tools/list payload size guard', () => {
     //     allow_duplicate and proposal_id descriptions; the rules live in the
     //     bookkeep workflow and the agent prompts. Measured 67 554 (main
     //     67 553). Ceiling unchanged.
+    //   * 2026-12-19: sports_compensation on gnubok_create_employee and
+    //     gnubok_update_employee (bare on the update), paid for on the update
+    //     tool: the workdays, vacation days, jämkning and Växa-stöd notes it
+    //     repeated from the create tool. Ceiling unchanged.
     expect(approxTokens).toBeLessThan(FULL_CATALOG_CEILING)
   })
 
@@ -1160,6 +1164,8 @@ describe('tools/list payload size guard', () => {
     // own copy of a document several rows share), paid for on the same tool
     // (shorter account_override and dimensions). Measured 63 143 (main
     // 63 148), the full catalog 67 552 (main 67 557). Ceilings unchanged.
+    // 2026-12-19: sports_compensation on the two employee tools, paid for on
+    // the update tool (see the full catalog case). Ceiling unchanged.
     expect(simple).toBeLessThan(SIMPLE_CATALOG_CEILING)
   })
 

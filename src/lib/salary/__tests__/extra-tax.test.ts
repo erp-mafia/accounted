@@ -111,6 +111,7 @@ describe('computeExtraTax', () => {
 
   it.each([
     ['f_skatt', 'F-skatt'],
+    ['sports_compensation', 'idrottsersättning'],
     ['sidoinkomst', 'sidoinkomst'],
     ['not_verified', 'inte verifierad'],
     ['fallback', 'ingen skattetabell'],

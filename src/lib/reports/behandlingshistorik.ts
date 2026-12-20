@@ -638,7 +638,7 @@ const BOOKING_TEMPLATE_FIELDS: Record<string, string> = {
 
 /**
  * An employee's pay basis: the columns audit_employee_pay_basis (migration
- * 20261213114634) writes to audit_log, in its order. A unit test holds this
+ * 20261220180537) writes to audit_log, in its order. A unit test holds this
  * list and the trigger's together.
  */
 export const EMPLOYEE_PAY_FIELDS: Record<string, string> = {
@@ -655,6 +655,7 @@ export const EMPLOYEE_PAY_FIELDS: Record<string, string> = {
   tax_table_number: 'Skattetabell',
   tax_column: 'Skattekolumn',
   is_sidoinkomst: 'Sidoinkomst (30 % skatteavdrag)',
+  sports_compensation: 'Idrottsersättning',
   jamkning_percentage: 'Jämkning (%)',
   jamkning_valid_from: 'Jämkning gäller från',
   jamkning_valid_to: 'Jämkning gäller till',

@@ -15888,6 +15888,8 @@
     "review_warning_tax_table_missing": "No tax table",
     "review_warning_hourly_no_hours": "Hourly pay without worked hours",
     "review_warning_reports_waiting": "{count, plural, one {# report waits for a decision} other {# reports wait for a decision}}",
+    "review_warning_sports_compensation_limit": "This year's sports compensation has reached {limit}: tax and employer contributions are due",
+    "review_warning_sports_compensation_earlier": "This year's pay has reached {limit}: {exempt} was paid without employer contributions earlier this year. If it was sports compensation, contributions are due on it too",
     "review_warning_employment_ends": "Leaves {date}: check the final pay and vacation compensation"
   },
   "salary_agi": {
@@ -16191,6 +16193,8 @@
     "tax_status_not_verified": "Not verified",
     "tax_sidoinkomst_label": "Side income (sidoinkomst, 30 % tax withholding)",
     "tax_sidoinkomst_tooltip": "Check this if this is NOT the person's main employer. A flat 30 % tax is then withheld instead of according to the table.",
+    "tax_sports_label": "Sports compensation (no tax, no employer contributions)",
+    "tax_sports_hint": "For athletes, coaches, team leaders, referees and similar in a public benefit association that promotes sport (not chess, bridge or e-sports), when the whole year's pay from the association is expected to stay below half a price base amount (SEK 29,600 in 2026). Not for office staff, caretakers, stewards, kitchen, sales or the board. Reported in box 131 of the employer declaration. The payroll run warns if the limit is reached.",
     "tax_municipality_label": "Registered municipality (folkbokföringskommun)",
     "tax_municipality_tooltip": "The municipality where the person is registered (as of 1 November the previous year). It determines the tax table (skattetabell) — select a municipality and the table is filled in automatically.",
     "tax_table_label": "Tax table (skattetabell)",
@@ -16204,6 +16208,7 @@
     "tax_column_senior_warning": "The person has turned 66 — select the column manually (salary = column 3, pension = column 2).",
     "tax_no_table_sidoinkomst": "Side income (sidoinkomst): a flat 30 % tax is withheld — no tax table is needed.",
     "tax_no_table_f_skatt": "With F-skatt or FA-skatt the person handles their own tax — no tax is withheld and no tax table is needed.",
+    "tax_no_table_sports": "Sports compensation: no tax is withheld and no tax table is needed.",
     "tax_jamkning_label": "Adjusted withholding (jämkning, Skatteverket decision)",
     "tax_jamkning_tooltip": "Enter the percentage from the Skatteverket decision on adjusted withholding. While it is valid, tax is withheld at this percentage instead of according to the tax table.",
     "tax_jamkning_hint": "Leave empty if there is no decision. The table applies again once the decision expires.",

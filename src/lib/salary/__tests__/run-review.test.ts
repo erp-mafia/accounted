@@ -132,6 +132,23 @@ describe('reviewEmployee', () => {
     expect(negative.warnings[0]).toEqual({ code: 'negative_net', blocking: true, net: -120 })
   })
 
+  it('warns when idrottsersättning reaches the limit, and asks for no tax table', () => {
+    const noTable = { employee: { ...facts().employee!, tax_table_number: null }, sre: { ...facts().sre, tax_table_number: null } }
+    const at = reviewEmployee(facts({ ...noTable, sports_compensation: { current: true, paid: 29600, exempt: 0, prisbasbelopp: 59200 } }), PERIOD)
+    expect(at.warnings).toEqual([{ code: 'sports_compensation_limit', blocking: false, paid: 29600, limit: 29600 }])
+    const below = reviewEmployee(facts({ ...noTable, sports_compensation: { current: true, paid: 29599.99, exempt: 0, prisbasbelopp: 59200 } }), PERIOD)
+    expect(below.warnings).toEqual([])
+  })
+
+  it('warns about the avgifter on the earlier months once the payslip is ordinary pay', () => {
+    const year = { current: false, paid: 30000, exempt: 20000, prisbasbelopp: 59200 }
+    expect(reviewEmployee(facts({ sports_compensation: year }), PERIOD).warnings).toEqual([
+      { code: 'sports_compensation_earlier', blocking: false, exempt: 20000, limit: 29600 },
+    ])
+    expect(reviewEmployee(facts({ sports_compensation: { ...year, exempt: 0 } }), PERIOD).warnings).toEqual([])
+    expect(reviewEmployee(facts({ sports_compensation: { ...year, paid: 29599 } }), PERIOD).warnings).toEqual([])
+  })
+
   it('holds a check only for the net it was made at', () => {
     const check = { checked_at: '2026-12-20T10:00:00Z', checked_by: 'u1', checked_net: 26300 }
     expect(reviewEmployee(facts({ check }), PERIOD).checked).toEqual({ at: check.checked_at, by: 'u1' })
