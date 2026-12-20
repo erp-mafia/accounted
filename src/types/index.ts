@@ -284,6 +284,9 @@ export interface UserUiState {
   // keyed per company (companyId -> ISO timestamp, lib/questions/consent).
   // Hides the ask for this person only; the company's answer is not touched.
   agent_questions_not_now?: Record<string, string>
+  // When this user answered Hem's offer of a weekly run, scheduled or not now,
+  // keyed per company (companyId -> ISO timestamp, lib/worklist/hem-step).
+  weekly_run_answered?: Record<string, string>
   // The newest mailed file this user has seen not saved, keyed per company
   // (companyId -> ISO timestamp of its arrival, lib/inkorg/unsaved-arrivals):
   // the line at the top of Inkommande shows only what came in after it.

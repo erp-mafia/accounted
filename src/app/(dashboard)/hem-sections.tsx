@@ -22,7 +22,7 @@ import {
   hasSkatteverketOmbudReadAccess,
   isSkatteverketOmbudEnabled,
 } from '@/lib/skatteverket/ombud-access'
-import AttGoraSection from '@/components/dashboard/AttGoraSection'
+import AttGoraSection, { type HemNextStepFacts } from '@/components/dashboard/AttGoraSection'
 import { HemAgentQuestions } from '@/components/dashboard/HemAgentQuestions'
 import ResumePane from '@/components/dashboard/ResumePane'
 import { HemNotices } from '@/components/dashboard/HemNotices'
@@ -43,6 +43,10 @@ import {
 } from '@/lib/worklist'
 import { listResumeItems } from '@/lib/worklist/resume'
 import { listMissingUnderlagSample } from '@/lib/worklist/missing-underlag'
+import { countPreparedBankRows, readAgentPreparation } from '@/lib/worklist/agent-preparation'
+import { isHemNextStepEnabled } from '@/lib/env/hem-next-step-switch'
+import { loadAiClientsBoundTo } from '@/lib/onboarding/ai-clients.server'
+import { pickConnectedAiClient } from '@/lib/onboarding/ai-clients'
 import { listOpenSuggestions } from '@/lib/suggestions/list'
 import { countOpenQuestions } from '@/lib/questions/app-answer'
 import { loadGrantReview } from '@/lib/grants/review'
@@ -315,6 +319,25 @@ export async function HemChecklistSection({
   )
 }
 
+/**
+ * What Hem's next step is picked from, where it is switched on
+ * (lib/env/hem-next-step-switch.ts); nothing is read for any other company.
+ * Only a client whose connection starts in this company is named: the run's
+ * prompt names none (lib/onboarding/ai-clients.ts aiClientsBoundTo).
+ */
+async function readNextStepFacts(companyId: string, userId: string, now: Date): Promise<HemNextStepFacts | null> {
+  if (!isHemNextStepEnabled(companyId)) return null
+  const { supabase } = await getDashboardAuthContext()
+  const [clients, preparation, preparedRows, { data: preferences }] = await Promise.all([
+    loadAiClientsBoundTo(createServiceClient(), userId, companyId),
+    readAgentPreparation(supabase, companyId, now),
+    countPreparedBankRows(supabase, companyId),
+    supabase.from('user_preferences').select('ui_state').eq('user_id', userId).maybeSingle(),
+  ])
+  const weeklyAnsweredAt = (preferences?.ui_state as UserUiState | null | undefined)?.weekly_run_answered?.[companyId] ?? null
+  return { client: pickConnectedAiClient(clients), preparation, preparedRows, weeklyAnsweredAt, now: now.toISOString() }
+}
+
 export async function HemPanesSection({
   companyId,
   userId,
@@ -413,6 +436,7 @@ export async function HemPanesSection({
     firstTaskClient,
     hasSkatteverketConnected,
     asksAboutQuestions,
+    nextStep,
   ] =
     await Promise.all([
       // Pending-work counts come from lib/worklist: the same source as the
@@ -470,6 +494,7 @@ export async function HemPanesSection({
       readHemFirstTaskClient(userId),
       readSkatteverketConnected(companyId, userId),
       view === 'hem' ? asksAboutAgentQuestions(companyId, userId) : false,
+      view === 'hem' ? readNextStepFacts(companyId, userId, now) : null,
     ])
 
   // "Empty ledger" only matters while the setup checklist is still open; once
@@ -557,6 +582,7 @@ export async function HemPanesSection({
   return (
     <AttGoraSection
       view={view}
+      nextStep={nextStep}
       initialStep={initialStep}
       todayIso={todayIsoStockholm(now)}
       afterHeadline={afterHeadline}

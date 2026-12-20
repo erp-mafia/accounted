@@ -81,6 +81,10 @@ export const COMPANY_FEATURES = {
     env: 'ATT_GORA_LIST_COMPANY_IDS',
     gates: 'Att bokföra as one list of what needs the person, grouped by the next step (where booking_screen is on too)',
   },
+  hem_next_step: {
+    env: 'HEM_NEXT_STEP_COMPANY_IDS',
+    gates: 'Hem names the next step under its headline and makes it the page\'s button: approve, let the connected AI prepare, connect one, or run it every week',
+  },
   booking_precedent: {
     env: 'BOOKING_PRECEDENT_COMPANY_IDS',
     gates: 'Bank row proposals led by how the counterparty was last booked',
