@@ -76,7 +76,7 @@ describe('the cockpit on the rail', () => {
   })
 
   it('leaves adding a client to the client list and the person menu', () => {
-    expect(read('src/app/(dashboard)/clients/page.tsx')).toContain('<NewClientCompanyButton />')
+    expect(read('src/app/(dashboard)/clients/page.tsx')).toContain('<AddClientButton />')
     expect(read('src/components/dashboard/UserMenu.tsx')).toContain("{tClients('new_client_company')}")
   })
 })

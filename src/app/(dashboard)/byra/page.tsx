@@ -1,10 +1,9 @@
+import Link from 'next/link'
 import { redirect } from 'next/navigation'
 import { getTranslations } from 'next-intl/server'
 import { PageHeader } from '@/components/ui/page-header'
-import { Badge } from '@/components/ui/badge'
 import { EmptyByraClients } from '@/components/ui/empty-state'
-import { cn, formatDate } from '@/lib/utils'
-import { TH_CLASS, TD_CLASS } from '@/components/ui/dry-table-classes'
+import { ByraDeadlines } from '@/components/byra/ByraDeadlines'
 import { fetchClientOverview } from '@/lib/clients/fetch-client-overview'
 import { getDashboardAuthContext } from '../request-context'
 
@@ -13,8 +12,9 @@ export const dynamic = 'force-dynamic'
 /**
  * Byrå cockpit home (Hem): the general overview the lean sidebar opens on.
  * Aggregates the same client-overview data as /clients into a glance:
- * client count, companies needing action, and the nearest deadline per
- * client. Byrå team members only, like the rest of the cockpit.
+ * how many clients need someone (which leads to the client list), and the
+ * nearest deadline per client, each opening its client. Byrå team members
+ * only, like the rest of the cockpit.
  */
 export default async function ByraHomePage() {
   const { supabase, user } = await getDashboardAuthContext()
@@ -57,7 +57,7 @@ export default async function ByraHomePage() {
       if (rank !== 0) return rank
       return a.nextDeadline!.dueDate.localeCompare(b.nextDeadline!.dueDate)
     })
-    .slice(0, 5)
+    .map((c) => ({ companyId: c.companyId, name: c.name, deadline: c.nextDeadline! }))
 
   return (
     <div className="space-y-8">
@@ -65,11 +65,14 @@ export default async function ByraHomePage() {
 
       {/* One line from the counts, where a strip of number cards stood: what waits first, in the strong ink. */}
       <p className="text-base text-muted-foreground">
-        <span className="font-medium text-strong">{t('home_summary_attention', { count: needsAction })}</span>
+        <Link
+          href="/clients"
+          className="font-medium text-strong underline decoration-foreground/25 underline-offset-4 transition-colors duration-150 hover:decoration-foreground/60"
+        >
+          {t('home_summary_attention', { count: needsAction, total: clients.length })}
+        </Link>
         {' · '}
         {t('home_summary_deadlines', { count: urgentDeadlines })}
-        {' · '}
-        {t('home_summary_clients', { count: clients.length })}
       </p>
 
       <section className="space-y-4">
@@ -79,47 +82,7 @@ export default async function ByraHomePage() {
         {deadlineRows.length === 0 ? (
           <p className="text-sm text-muted-foreground">{t('deadlines_empty')}</p>
         ) : (
-          <div className="-mx-2 overflow-x-auto">
-            <table className="w-full border-collapse text-[13px]">
-              <thead>
-                <tr>
-                  <th className={TH_CLASS}>{tClients('col_company')}</th>
-                  <th className={TH_CLASS}>{tClients('col_next_deadline')}</th>
-                </tr>
-              </thead>
-              <tbody className="stagger-enter">
-                {deadlineRows.map((row) => (
-                  <tr key={row.companyId} className="transition-colors duration-150 hover:bg-secondary/35">
-                    {/* TD_CLASS comes from a client module: on the server it is a reference, so it is passed whole and never composed with cn(). */}
-                    <td className={TD_CLASS}>
-                      <span className="whitespace-nowrap font-medium text-foreground">{row.name}</span>
-                    </td>
-                    <td className={TD_CLASS}>
-                      <span className="flex items-center gap-2">
-                        {row.nextDeadline!.urgency === 'overdue' && (
-                          <Badge variant="destructive">{tClients('deadline_overdue')}</Badge>
-                        )}
-                        {row.nextDeadline!.urgency === 'action_needed' && (
-                          <Badge variant="warning">{tClients('deadline_action_needed')}</Badge>
-                        )}
-                        <span
-                          className={cn(
-                            'truncate',
-                            row.nextDeadline!.urgency === 'upcoming' && 'text-muted-foreground',
-                          )}
-                        >
-                          {row.nextDeadline!.title}
-                        </span>
-                        <span className="whitespace-nowrap text-muted-foreground tabular-nums">
-                          {formatDate(row.nextDeadline!.dueDate)}
-                        </span>
-                      </span>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <ByraDeadlines rows={deadlineRows} />
         )}
       </section>
     </div>

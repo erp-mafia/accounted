@@ -24,7 +24,7 @@ import { formatDateLong, formatKronor } from '@/lib/utils'
 import type { UserUiState } from '@/types'
 import { getDashboardAuthContext } from '../request-context'
 import ClientsTable from './ClientsTable'
-import NewClientCompanyButton from './NewClientCompanyButton'
+import AddClientButton from './AddClientButton'
 import TakeInCompanyButton from './TakeInCompanyButton'
 
 export const dynamic = 'force-dynamic'
@@ -230,8 +230,7 @@ export default async function ClientsPage({
                 <Link href="/clients/former">{t('former_link')}</Link>
               </Button>
             )}
-            {canCreate && <TakeInCompanyButton />}
-            {canCreate && <NewClientCompanyButton />}
+            {canCreate && <AddClientButton />}
           </div>
         }
       />

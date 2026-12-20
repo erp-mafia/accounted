@@ -4,21 +4,22 @@ import { useMemo, useState, useTransition } from 'react'
 import dynamic from 'next/dynamic'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { useTranslations } from 'next-intl'
-import { ArrowDownIcon, ArrowUpIcon, SpinnerIcon } from '@/components/icons'
+import { ArrowDownIcon, ArrowUpIcon, CheckIcon, ChevronDownIcon, SpinnerIcon } from '@/components/icons'
 import { cn, formatCurrency, formatDate, formatRowAmount } from '@/lib/utils'
 import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { AttnLine } from '@/components/ui/attn-line'
 import { LateReveal, Skeleton } from '@/components/ui/skeleton'
 import { TH_CLASS, TD_CLASS } from '@/components/ui/dry-table'
-import { useToast } from '@/components/ui/use-toast'
 import { ContextPicker } from '@/components/common/ContextPicker'
-import { companySwitchErrorKey, performCompanySwitch } from '@/lib/company/switch-client'
 import type { MonthlyDataPoint } from '@/components/reports/IncomeExpenseChart'
 import {
   KPI_PERIOD_PRESETS,
   type KpiPeriodPreset,
 } from '@/lib/byra/kpi-aggregate'
 import type { ByraKpiClientRow } from '@/lib/byra/kpi-overview'
+import { useEnterClient } from './use-enter-client'
 
 // Recharts is heavy: defer the chart so the tiles and table render first
 // (same pattern as components/reports/lazy-views/IncomeStatementView.tsx).
@@ -59,7 +60,7 @@ function formatMargin(margin: number | null): string {
 }
 
 /**
- * The Nyckeltal surface (WL-16): period preset + company chips filter the
+ * The Nyckeltal surface (WL-16): period preset + client picker filter the
  * URL (the server page refetches), tiles and chart summarize the selection,
  * and the table ranks clients. Entering a client is the same WL-09 soft
  * switch as the client list.
@@ -73,13 +74,11 @@ export default function ByraKpiView({
 }: ByraKpiViewProps) {
   const t = useTranslations('byra')
   const tClients = useTranslations('clients')
-  const tSwitcher = useTranslations('company_switcher')
-  const { toast } = useToast()
   const router = useRouter()
   const pathname = usePathname()
   const searchParams = useSearchParams()
   const [isPending, startTransition] = useTransition()
-  const [pendingId, setPendingId] = useState<string | null>(null)
+  const { pendingId, enter } = useEnterClient()
   const [sort, setSort] = useState<{ key: SortKey; desc: boolean }>({
     key: 'revenue',
     desc: true,
@@ -102,8 +101,8 @@ export default function ByraKpiView({
   }
 
   /**
-   * Chip semantics: no `companies` param = all clients. Clicking a chip in
-   * the all state focuses on that client; further clicks toggle. An empty
+   * Picker semantics: no `companies` param = all clients. Choosing a client
+   * in the all state focuses on that client; further clicks toggle. An empty
    * or complete selection collapses back to the all state.
    */
   const handleToggleCompany = (companyId: string) => {
@@ -127,18 +126,6 @@ export default function ByraKpiView({
 
   const handleAllCompanies = () => {
     updateParams((params) => params.delete('companies'))
-  }
-
-  const handleEnter = async (companyId: string) => {
-    if (pendingId) return
-    setPendingId(companyId)
-    // Lands on the person's start page in the company (lib/company/start-page.ts).
-    const result = await performCompanySwitch(companyId)
-    if (result?.error) {
-      setPendingId(null)
-      // The same sentences as the company switcher, as on the client list.
-      toast({ title: tSwitcher(companySwitchErrorKey(result.error)), variant: 'destructive' })
-    }
   }
 
   const handleSort = (key: SortKey) => {
@@ -176,6 +163,12 @@ export default function ByraKpiView({
     { label: t('stats_attention'), value: String(totals.attention), negative: false },
   ]
 
+  const filterLabel = !hasExplicitFilter
+    ? t('kpi_filter_all')
+    : selectedIds.length === 1
+      ? (allClients.find((c) => c.companyId === selectedIds[0])?.name ?? t('kpi_filter_count', { count: 1 }))
+      : t('kpi_filter_count', { count: selectedIds.length })
+
   const presetItems = KPI_PERIOD_PRESETS.map((id) => ({
     id,
     label: t(`kpi_period_${id}`),
@@ -196,38 +189,39 @@ export default function ByraKpiView({
   return (
     <div className={cn('space-y-8 transition-opacity duration-150', isPending && 'opacity-60')}>
       <div className="flex flex-wrap items-center gap-2">
-        <button
-          type="button"
-          onClick={handleAllCompanies}
-          aria-pressed={!hasExplicitFilter}
-          className={cn(
-            'rounded-md border px-3 py-[5px] text-[13px] transition-colors duration-150',
-            !hasExplicitFilter
-              ? 'border-foreground/20 bg-secondary text-foreground'
-              : 'border-border text-muted-foreground hover:bg-secondary/60',
-          )}
-        >
-          {t('kpi_filter_all')}
-        </button>
-        {allClients.map((client) => {
-          const active = hasExplicitFilter && selectedSet.has(client.companyId)
-          return (
-            <button
-              key={client.companyId}
-              type="button"
-              onClick={() => handleToggleCompany(client.companyId)}
-              aria-pressed={active}
-              className={cn(
-                'rounded-md border px-3 py-[5px] text-[13px] transition-colors duration-150',
-                active
-                  ? 'border-foreground/20 bg-secondary text-foreground'
-                  : 'border-border text-muted-foreground hover:bg-secondary/60',
-              )}
-            >
-              {client.name}
-            </button>
-          )
-        })}
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button size="toolbar" variant="outline" aria-label={t('kpi_filter_label')} className="max-w-64">
+              <span className="truncate">{filterLabel}</span>
+              <ChevronDownIcon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start" className="max-h-80 min-w-60 overflow-y-auto">
+            <DropdownMenuItem onSelect={handleAllCompanies} role="menuitemcheckbox" aria-checked={!hasExplicitFilter}>
+              <span className="min-w-0 flex-1 truncate">{t('kpi_filter_all')}</span>
+              {!hasExplicitFilter && <CheckIcon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+            {allClients.map((client) => {
+              const active = hasExplicitFilter && selectedSet.has(client.companyId)
+              return (
+                <DropdownMenuItem
+                  key={client.companyId}
+                  role="menuitemcheckbox"
+                  aria-checked={active}
+                  // Stays open: several clients can be chosen in one go.
+                  onSelect={(event) => {
+                    event.preventDefault()
+                    handleToggleCompany(client.companyId)
+                  }}
+                >
+                  <span className="min-w-0 flex-1 truncate">{client.name}</span>
+                  {active && <CheckIcon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
+                </DropdownMenuItem>
+              )
+            })}
+          </DropdownMenuContent>
+        </DropdownMenu>
         <div className="ml-auto">
           <ContextPicker
             items={presetItems}
@@ -288,17 +282,18 @@ export default function ByraKpiView({
             {sortedRows.map((row) => (
               <tr
                 key={row.companyId}
-                onClick={() => void handleEnter(row.companyId)}
+                onClick={() => void enter(row.companyId)}
                 className={cn(
                   'cursor-pointer transition-colors duration-150 hover:bg-secondary/35',
                   pendingId && pendingId !== row.companyId && 'opacity-50',
                 )}
               >
                 <td className={TD_CLASS}>
-                  <span className="flex items-center gap-2 whitespace-nowrap">
-                    <span className="font-medium text-foreground">{row.name}</span>
+                  <span className="flex items-center gap-2 whitespace-nowrap" title={row.name}>
+                    {/* On a phone a long name gives way, so the figures start in view beside it. */}
+                    <span className="max-w-36 truncate font-medium text-foreground md:max-w-none">{row.name}</span>
                     {row.orgNumber && (
-                      <span className="text-xs text-muted-foreground tabular-nums">
+                      <span className="hidden text-xs text-muted-foreground tabular-nums md:inline">
                         {row.orgNumber}
                       </span>
                     )}
