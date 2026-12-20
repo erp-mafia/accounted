@@ -1,10 +1,11 @@
 'use client'
 
-import { useTranslations } from 'next-intl'
+import { useLocale, useTranslations } from 'next-intl'
 import { BuildingLibraryIcon } from '@/components/icons'
 import { QUIET_LINK_CLASS } from '@/components/ui/dry-table'
 import type { ClientConnectCell } from '@/lib/clients/connect-link/overview'
-import { useFormat } from '@/lib/hooks/use-format'
+import { shortDate } from '@/lib/byra/tasks/format'
+import { todayIsoStockholm } from '@/lib/dates/iso'
 import { cn } from '@/lib/utils'
 
 const CELL_BUTTON_CLASS =
@@ -45,7 +46,9 @@ interface ConnectCellProps {
  */
 export function ConnectCell({ cell, disabled, clientName, onOpen }: ConnectCellProps) {
   const t = useTranslations('clients')
-  const { formatDateLong: formatDate } = useFormat()
+  const locale = useLocale()
+  // The day alone, with its year only when it is another: the column stays narrow.
+  const day = (at: string) => shortDate(todayIsoStockholm(new Date(at)), locale, todayIsoStockholm())
   const missing = !cell.bank || cell.skatteverket === 'none' || cell.kivra === 'none'
   const out = cell.link && !cell.link.finishedAt && !cell.link.expired ? cell.link : null
   return (
@@ -70,7 +73,7 @@ export function ConnectCell({ cell, disabled, clientName, onOpen }: ConnectCellP
       </span>
       {out ? (
         <span className="text-xs text-muted-foreground">
-          {out.openedAt ? t('connect_link_opened', { date: formatDate(out.openedAt) }) : t('connect_link_sent', { date: formatDate(out.sentAt) })}
+          {out.openedAt ? t('connect_link_opened', { date: day(out.openedAt) }) : t('connect_link_sent', { date: day(out.sentAt) })}
         </span>
       ) : missing ? (
         <span className={QUIET_LINK_CLASS}>{t('connect_send')}</span>

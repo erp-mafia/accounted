@@ -1,6 +1,6 @@
 'use client'
 
-import { useRef, useState } from 'react'
+import { useRef, useState, type ReactNode } from 'react'
 import { useRouter } from 'next/navigation'
 import { useLocale, useTranslations } from 'next-intl'
 import { SpinnerIcon } from '@/components/icons'
@@ -25,7 +25,10 @@ import type { TakeInCandidate } from '@/lib/clients/take-in'
  * companies outside it (the page counts them) instead of the toolbar button;
  * the dialog is the same.
  */
-export default function TakeInCompanyButton({ notice }: { notice?: { text: string; action: string } } = {}) {
+export default function TakeInCompanyButton(
+  // What opens the dialog: the line above the list, or a control the caller draws.
+  props: { notice: { text: string; action: string } } | { trigger: (open: () => void) => ReactNode },
+) {
   const t = useTranslations('clients')
   const router = useRouter()
   const locale = useLocale() as ErrorLocale
@@ -107,12 +110,10 @@ export default function TakeInCompanyButton({ notice }: { notice?: { text: strin
 
   return (
     <>
-      {notice ? (
-        <AttnLine action={{ label: notice.action, onClick: openDialog }}>{notice.text}</AttnLine>
+      {'notice' in props ? (
+        <AttnLine action={{ label: props.notice.action, onClick: openDialog }}>{props.notice.text}</AttnLine>
       ) : (
-        <Button size="toolbar" variant="ghost" className="text-muted-foreground" onClick={openDialog}>
-          {t('take_in_button')}
-        </Button>
+        props.trigger(openDialog)
       )}
       <Dialog open={open} onOpenChange={onOpenChange}>
         <DialogContent>
