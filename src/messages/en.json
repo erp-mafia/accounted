@@ -20174,6 +20174,8 @@
     "employees_no_personnummer_column": "No personal identity number column was found. Choose it in the column mapping.",
     "employees_no_rows": "No employees were found in the file. Check that the name and personal identity number columns are the right ones.",
     "employees_kommun_unmapped": "{count, plural, one {# row has} other {# rows have}} a municipality but no tax table, and the municipality could not be matched to the Swedish Tax Agency's tables. Set the tax table on the employee after the import.",
+    "employees_tax_column_senior": "{count, plural, one {# row has} other {# rows have}} no tax column for a person who had turned {age} when the year began. New employees get column 3, which is for salary. If it is a pension, select column 2 on the employee after the import. Anyone already registered keeps their column.",
+    "employees_tax_column_unknown_age": "{count, plural, one {# row has} other {# rows have}} no tax column, and the personnummer gives no possible birth year. New employees get column 1. Check the personnummer in the file before you import.",
     "employees_opening_balances_detected": "Opening balances are given for {count, plural, one {# employee} other {# employees}} and are saved with the import.",
     "employees_opening_balances_set": "Opening balances were saved for {count, plural, one {# employee} other {# employees}}.",
     "employees_paxml_ended": "{count, plural, one {# employee} other {# employees}} in the file have left and are not imported."

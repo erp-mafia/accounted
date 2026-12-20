@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { deriveTaxColumn, getTaxColumnOption, taxColumnAgeLimit, taxColumnOptions } from '../tax-column'
+import { deriveTaxColumn, getTaxColumnOption, salaryTaxColumn, taxColumnAgeLimit, taxColumnOptions } from '../tax-column'
 
 describe('deriveTaxColumn', () => {
   it('returns column 1 for an employee comfortably under 66', () => {
@@ -55,6 +55,24 @@ describe('deriveTaxColumn', () => {
     expect(deriveTaxColumn('180003151234', 2026)).toBeNull()
     // birth year after the income year
     expect(deriveTaxColumn('203003151234', 2026)).toBeNull()
+  })
+})
+
+describe('salaryTaxColumn', () => {
+  it.each([
+    ['19600615-XXXX', 2026, 1],
+    ['19590615-XXXX', 2026, 3],
+    ['19600615-XXXX', 2027, 1],
+    ['19590615-XXXX', 2027, 3],
+    ['19400101-XXXX', 2026, 3],
+  ])('puts salary to %s in income year %i in column %i', (personnummer, year, column) => {
+    expect(salaryTaxColumn(personnummer, year)).toBe(column)
+  })
+
+  it('is null without a possible birth year', () => {
+    expect(salaryTaxColumn('', 2026)).toBeNull()
+    expect(salaryTaxColumn('18000315-XXXX', 2026)).toBeNull()
+    expect(salaryTaxColumn('20300315-XXXX', 2026)).toBeNull()
   })
 })
 

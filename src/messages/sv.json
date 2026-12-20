@@ -20174,6 +20174,8 @@
     "employees_no_personnummer_column": "Ingen personnummerkolumn hittades. Välj den i kolumnmappningen.",
     "employees_no_rows": "Inga anställda hittades i filen. Kontrollera att kolumnerna för namn och personnummer är rätt valda.",
     "employees_kommun_unmapped": "{count, plural, one {# rad har} other {# rader har}} en kommun men ingen skattetabell, och kommunen kunde inte matchas mot Skatteverkets tabeller. Ange skattetabellen på den anställda efter importen.",
+    "employees_tax_column_senior": "{count, plural, one {# rad} other {# rader}} saknar skattekolumn för en person som hade fyllt {age} år vid årets ingång. Nya anställda får kolumn 3, som gäller lön. Gäller det pension, välj kolumn 2 på den anställda efter importen. Den som redan finns behåller sin kolumn.",
+    "employees_tax_column_unknown_age": "{count, plural, one {# rad} other {# rader}} saknar skattekolumn, och personnumret ger inget möjligt födelseår. Nya anställda får kolumn 1. Kontrollera personnumret i filen innan du importerar.",
     "employees_opening_balances_detected": "Ingående saldon finns för {count, plural, one {# anställd} other {# anställda}} och sparas med importen.",
     "employees_opening_balances_set": "Ingående saldon sparades för {count, plural, one {# anställd} other {# anställda}}.",
     "employees_paxml_ended": "{count, plural, one {# anställd} other {# anställda}} i filen har slutat och importeras inte."

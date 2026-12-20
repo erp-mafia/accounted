@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { luhnCheckDigit } from '@/lib/bankgiro/luhn'
 import { parseEmployeesFile, splitFullName } from '../parser'
 
 // Skatteverket's published test personnummer (scripts/checks/identity-in-tests.mjs).
@@ -148,6 +149,54 @@ describe('parseEmployeesFile', () => {
     expect(result.rows).toHaveLength(1)
     expect(result.rows[0].row_index).toBe(3)
     expect(result.rows[0].validation_errors[0]).toContain('Okänd personalkategori "Chef"')
+  })
+
+  describe('the tax column of a file that names none', () => {
+    const COLUMNLESS = 'Förnamn;Efternamn;Personnummer;Anställningsdatum;Månadslön;Skattetabell;Kommun'
+    const line = (pnr: string) => `Anna;Andersson;${pnr};2024-03-01;30000;33;Uppsala`
+    /** A number that passes its check digit, built here so that none is written in the file. */
+    const bornIn = (year: number) => {
+      const digits = `${year}0615238`
+      return digits + luhnCheckDigit(digits.slice(2))
+    }
+
+    it('is 3 for pay to a person who had turned the age limit when the year began, and the review says so', async () => {
+      const result = await parse([COLUMNLESS, line(bornIn(1959)), line(bornIn(1960))])
+      expect(result.rows.map((r) => r.validation_errors)).toEqual([[], []])
+      expect(result.rows.map((r) => r.employee.tax_column)).toEqual([3, 1])
+      expect(result.notices).toEqual([{ code: 'employees_tax_column_senior', severity: 'action', params: { count: 1, age: 66 } }])
+      expect(result.warnings).toHaveLength(1)
+      // Derived, not stated: an update never writes it over a saved column.
+      expect(result.rows[0].stated).not.toContain('tax_column')
+    })
+
+    it('follows the age limit of the income year', async () => {
+      const in2027 = { now: new Date('2027-01-15T12:00:00Z') }
+      const result = await parse([COLUMNLESS, line(bornIn(1959)), line(bornIn(1960))], in2027)
+      expect(result.rows.map((r) => r.employee.tax_column)).toEqual([3, 1])
+      expect(result.notices).toContainEqual({ code: 'employees_tax_column_senior', severity: 'action', params: { count: 1, age: 67 } })
+    })
+
+    it('is the one the file names, whatever the age', async () => {
+      const result = await parse([`${COLUMNLESS};Skattekolumn`, `${line(bornIn(1950))};2`, `${line(bornIn(1951))};1`, `${line(bornIn(1952))};`])
+      expect(result.rows.map((r) => r.employee.tax_column)).toEqual([2, 1, 3])
+      expect(result.notices).toEqual([{ code: 'employees_tax_column_senior', severity: 'action', params: { count: 1, age: 66 } }])
+    })
+
+    it('stays 1 when the personnummer gives no possible birth year, and the review asks for a check', async () => {
+      // The check digit does not cover the century, so a mistyped one passes.
+      const result = await parse([COLUMNLESS, line(bornIn(2059))])
+      expect(result.rows[0].is_valid).toBe(true)
+      expect(result.rows[0].employee.tax_column).toBe(1)
+      expect(result.notices).toEqual([{ code: 'employees_tax_column_unknown_age', severity: 'action', params: { count: 1 } }])
+    })
+
+    it('stays 1 without a personnummer, and the row itself says what is missing', async () => {
+      const result = await parse([COLUMNLESS, line('')])
+      expect(result.rows[0].employee.tax_column).toBe(1)
+      expect(result.rows[0].validation_errors).toContain('Personnummer saknas')
+      expect(result.notices).toEqual([])
+    })
   })
 
   it('says so when the file has no personnummer column', async () => {

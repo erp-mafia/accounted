@@ -45,6 +45,22 @@ export function getTaxColumnOption(value: number, year: number): TaxColumnOption
 }
 
 /**
+ * Whether the person had turned the year's age limit when the year began; null
+ * when the number gives no possible birth year.
+ */
+function hadTurnedAgeLimit(personnummer: string, year: number): boolean | null {
+  const digits = personnummer.replace(/\D/g, '')
+  if (digits.length < 8) return null
+
+  const { year: birthYear } = extractBirthDate(personnummer)
+  if (!birthYear || birthYear < 1900 || birthYear > year) return null
+
+  // Born in (year - limit) or later means they had not turned the limit by
+  // Jan 1 of `year`.
+  return birthYear < year - taxColumnAgeLimit(year)
+}
+
+/**
  * Derive the tax column for a salaried EMPLOYEE from their birth year.
  *
  * Only the unambiguous, dominant case is auto-derived: an employee who has NOT
@@ -64,13 +80,16 @@ export function getTaxColumnOption(value: number, year: number): TaxColumnOption
  * @returns 1 for an employee confidently under the age limit, otherwise null.
  */
 export function deriveTaxColumn(personnummer: string, year: number): number | null {
-  const digits = personnummer.replace(/\D/g, '')
-  if (digits.length < 8) return null
+  return hadTurnedAgeLimit(personnummer, year) === false ? 1 : null
+}
 
-  const { year: birthYear } = extractBirthDate(personnummer)
-  if (!birthYear || birthYear < 1900 || birthYear > year) return null
-
-  // Born in (year - limit) or later means they had not turned the limit by
-  // Jan 1 of `year` → column 1.
-  return birthYear >= year - taxColumnAgeLimit(year) ? 1 : null
+/**
+ * The column for SALARY, where the caller knows that salary is what is paid:
+ * 1 under the year's age limit, 3 for a person who had turned it. Null when the
+ * number gives no possible birth year.
+ */
+export function salaryTaxColumn(personnummer: string, year: number): 1 | 3 | null {
+  const turned = hadTurnedAgeLimit(personnummer, year)
+  if (turned === null) return null
+  return turned ? 3 : 1
 }
