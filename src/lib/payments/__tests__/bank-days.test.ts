@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { bankDayOnOrBeforeIso, earliestExecutionDateIso, executionDateFor, nextBankDayIso, previousBankDayIso } from '../bank-days'
+import { bankDayOnOrBeforeIso, earliestExecutionDateIso, executionDateFor, executionDateTooFarAhead, latestExecutionDateIso, nextBankDayIso, previousBankDayIso } from '../bank-days'
 
 describe('nextBankDayIso', () => {
   it('keeps a banking day and moves a weekend to Monday', () => {
@@ -48,6 +48,27 @@ describe('executionDateFor', () => {
     expect(executionDateFor('2026-10-01', '2026-10-12')).toBe('2026-10-13') // overdue
     expect(executionDateFor('2026-10-10', '2026-10-09')).toBe('2026-10-12') // Saturday, asked on Friday
     expect(executionDateFor('2026-10-17', '2026-10-12')).toBe('2026-10-19') // a Saturday ahead
+  })
+})
+
+describe('latestExecutionDateIso and executionDateTooFarAhead', () => {
+  it('is the last banking day within twelve months', () => {
+    expect(latestExecutionDateIso('2026-12-17')).toBe('2027-12-17') // Friday
+    expect(latestExecutionDateIso('2026-12-18')).toBe('2027-12-17') // the 18th is a Saturday
+    expect(latestExecutionDateIso('2028-02-29')).toBe('2029-02-28') // a leap day
+  })
+
+  it('takes the last day and refuses the one after, naming both', () => {
+    expect(executionDateTooFarAhead('2027-12-17', '2026-12-17')).toBeNull()
+    expect(executionDateTooFarAhead('2027-12-20', '2026-12-17')).toEqual({
+      ok: false,
+      code: 'PAYMENT_DATE_TOO_FAR_AHEAD',
+      details: { execution_date: '2027-12-20', latest_execution_date: '2027-12-17' },
+    })
+  })
+
+  it('never refuses a day executionDateFor lifts to the earliest one', () => {
+    expect(executionDateTooFarAhead(executionDateFor('2026-01-01', '2026-12-30'), '2026-12-30')).toBeNull()
   })
 })
 

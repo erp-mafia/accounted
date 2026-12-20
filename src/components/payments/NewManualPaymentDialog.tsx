@@ -7,7 +7,7 @@ import AccountCombobox from '@/components/bookkeeping/AccountCombobox'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { parseAmountInput } from '@/lib/money'
 import { manualCounterAccountProblem } from '@/lib/payments/orders/manual-counter-account'
-import { earliestExecutionDateIso } from '@/lib/payments/bank-days'
+import { earliestExecutionDateIso, latestExecutionDateIso } from '@/lib/payments/bank-days'
 import { GIRO_MESSAGE_MAX } from '@/lib/payments/supplier-payee'
 import { useAccounts } from '@/lib/reference-data/hooks'
 import { DraftPaymentDialogFrame, useBankPaymentDialog, useDraftPaymentCreate } from './bank-payment-dialog'
@@ -226,6 +226,7 @@ export default function NewManualPaymentDialog({
               id="manual-payment-date"
               type="date"
               min={earliest}
+              max={latestExecutionDateIso(today)}
               value={executionDate || earliest}
               onChange={(e) => setExecutionDate(e.target.value)}
               className={`${FIELD_INPUT} tabular-nums`}

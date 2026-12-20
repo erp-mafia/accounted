@@ -113,7 +113,7 @@ const INVOICE_ROW = {
   supplier_id: 'sup-1',
   status: 'approved',
   approved_at: '2026-09-29T08:00:00Z',
-  due_date: '2099-10-20',
+  due_date: '2026-10-20',
   remaining_amount: 737.5,
   currency: 'SEK',
   is_credit_note: false,

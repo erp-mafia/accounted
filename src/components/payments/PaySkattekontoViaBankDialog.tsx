@@ -8,7 +8,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { AttnLine } from '@/components/ui/attn-line'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { parseAmountInput } from '@/lib/money'
-import { earliestExecutionDateIso } from '@/lib/payments/bank-days'
+import { earliestExecutionDateIso, latestExecutionDateIso } from '@/lib/payments/bank-days'
 import { payingAccountName } from '@/lib/payments/paying-account-label'
 import { formatCurrency, formatDate } from '@/lib/utils'
 import { skattekontoBankAppQr, skattekontoPaymentQrDay } from '@/lib/payments/bank-app-qr'
@@ -77,6 +77,7 @@ const INLINE_REFUSALS: ReadonlySet<string> = new Set([
   'SKATTEKONTO_PAYMENT_ALREADY_IN_PAYMENT',
   'SKATTEKONTO_PAYMENT_NOTHING_DUE',
   'SKATTEKONTO_PAYMENT_OCR_MISSING',
+  'PAYMENT_DATE_TOO_FAR_AHEAD',
   PLUSGIRO_ACCOUNT_REQUIRED,
 ])
 
@@ -336,6 +337,7 @@ export default function PaySkattekontoViaBankDialog({ open, onOpenChange, onDone
               id="skattekonto-payment-date"
               type="date"
               min={earliestExecutionDateIso(todayIsoStockholm())}
+              max={latestExecutionDateIso(todayIsoStockholm())}
               value={executionDate || preview?.requested_execution_date || ''}
               onChange={(e) => setExecutionDate(e.target.value)}
               className="h-8 w-[160px] tabular-nums"
@@ -432,6 +434,7 @@ export default function PaySkattekontoViaBankDialog({ open, onOpenChange, onDone
         </p>
       )}
       {refusal === 'SKATTEKONTO_PAYMENT_OCR_MISSING' && <AttnLine>{t('ocr_missing')}</AttnLine>}
+      {refusal === 'PAYMENT_DATE_TOO_FAR_AHEAD' && <AttnLine>{t('date_too_far_ahead')}</AttnLine>}
       {refusal === PLUSGIRO_ACCOUNT_REQUIRED && accountRefusal && (
         <AttnLine>
           <span data-ph-mask="">{accountRefusal}</span>

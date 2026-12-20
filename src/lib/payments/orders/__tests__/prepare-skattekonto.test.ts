@@ -136,6 +136,25 @@ describe('prepareSkattekontoPaymentOrder', () => {
     }
   })
 
+  it('makes no payment for a day further ahead than the bank takes, and never moves it to another day', async () => {
+    // The last month of next year's preliminary tax, laid out in December: due 17 January 2028, so out on Friday the 14th.
+    const ask = (executionDate: string, dryRun = false) =>
+      prepareSkattekontoPaymentOrder(ctx, { cashAccountId: 'acct-1', amount: 1716, executionDate, today: '2026-12-17', dryRun })
+
+    for (const dryRun of [true, false]) {
+      expect(await ask('2028-01-14', dryRun)).toEqual({
+        ok: false,
+        code: 'PAYMENT_DATE_TOO_FAR_AHEAD',
+        details: { execution_date: '2028-01-14', latest_execution_date: '2027-12-17' },
+      })
+    }
+    expect(db.findCall('rpc:create_skattekonto_payment_order', 'rpc')).toBeUndefined()
+
+    // The month before it is within twelve months and is prepared as asked.
+    expect(await ask('2027-12-10')).toMatchObject({ ok: true })
+    expect(rpcArgs()).toMatchObject({ p_requested_execution_date: '2027-12-10' })
+  })
+
   it('refuses when nothing is due and no amount is entered, and pays an entered amount on the earliest day', async () => {
     db.setTable('extension_data', snapshot(20000))
 

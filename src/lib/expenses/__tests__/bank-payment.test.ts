@@ -132,6 +132,15 @@ describe('prepareExpensePayoutOrder', () => {
     expect(result).toMatchObject({ ok: true, data: { warnings: [{ code: 'date_moved', from: '2026-10-24', to: '2026-10-26' }] } })
   })
 
+  it('makes no payment for a day further ahead than the bank takes', async () => {
+    expect(await prepareExpensePayoutOrder(ctx, { ...BASE, executionDate: '2027-10-18' })).toEqual({
+      ok: false,
+      code: 'PAYMENT_DATE_TOO_FAR_AHEAD',
+      details: { execution_date: '2027-10-18', latest_execution_date: '2027-10-15' },
+    })
+    expect(rpcCalls()).toEqual([])
+  })
+
   it('answers a second send of the same form with the draft it made, although that draft now holds the claims', async () => {
     db.setTable('payment_orders', { data: DRAFT })
     db.setTable('payment_order_expense_claims', { data: [{ expense_claim_id: 'c-b' }, { expense_claim_id: 'c-a' }] })

@@ -26,7 +26,7 @@ import {
 import type { OverpaidEmployee } from '@/lib/salary/payment/payable'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { type ErrorLocale } from '@/lib/errors/get-error-message'
-import { earliestExecutionDateIso } from '@/lib/payments/bank-days'
+import { earliestExecutionDateIso, latestExecutionDateIso } from '@/lib/payments/bank-days'
 import type { PayingAccountSummary } from '@/lib/payments/paying-account'
 import { payingAccountName } from '@/lib/payments/paying-account-label'
 import { formatCurrency, formatDate } from '@/lib/utils'
@@ -255,6 +255,7 @@ export default function PaySalaryViaBankDialog({ open, onOpenChange, salaryRunId
               id="salary-payment-date"
               type="date"
               min={earliestExecutionDateIso(todayIsoStockholm())}
+              max={latestExecutionDateIso(todayIsoStockholm())}
               value={executionDate || preview?.requested_execution_date || ''}
               onChange={(e) => setExecutionDate(e.target.value)}
               className="h-8 w-[160px] tabular-nums"

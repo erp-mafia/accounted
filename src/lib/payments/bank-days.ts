@@ -4,8 +4,11 @@
  * holiday, between 1 day and 12 months from today" (its EXECUTION_DATE_INVALID). Same-day payments are therefore
  * never offered: the earliest date is the first banking day after today, and
  * every date that leaves here is a banking day on or after the one asked for.
+ * A date past the twelve months is refused (executionDateTooFarAhead), never
+ * moved: the payment would leave before the day it was made for.
  */
 
+import { addMonthsIso } from '@/lib/dates/iso'
 import { getNextBankingDay, isBankingDay } from '@/lib/tax/swedish-holidays'
 
 function toIso(date: Date): string {
@@ -36,6 +39,48 @@ export function executionDateFor(wanted: string, today: string): string {
   const earliest = earliestExecutionDateIso(today)
   const onOrAfter = nextBankDayIso(wanted)
   return onOrAfter < earliest ? earliest : onOrAfter
+}
+
+/** YYYY-MM-DD of the last banking day within twelve months of today: the latest execution date the provider accepts. */
+export function latestExecutionDateIso(today: string): string {
+  return bankDayOnOrBeforeIso(addMonthsIso(today, 12))
+}
+
+export interface TooFarAheadRefusal {
+  ok: false
+  code: 'PAYMENT_DATE_TOO_FAR_AHEAD'
+  details: { execution_date: string; latest_execution_date: string; payment_order_ids?: string[] }
+  /** The refusal's own sentence where it is about some of several orders; the registry's otherwise. */
+  messageSv?: string
+  messageEn?: string
+}
+
+/**
+ * The refusal of a payment whose execution date is further ahead than the
+ * provider accepts, or null for one it takes. Asked before an order is made:
+ * the bank refuses the create otherwise, and the order fails for good (the
+ * last month of next year's preliminary tax, laid out in December, is more
+ * than twelve months away).
+ */
+export function executionDateTooFarAhead(executionDate: string, today: string): TooFarAheadRefusal | null {
+  const latest = latestExecutionDateIso(today)
+  if (executionDate <= latest) return null
+  return { ok: false, code: 'PAYMENT_DATE_TOO_FAR_AHEAD', details: { execution_date: executionDate, latest_execution_date: latest } }
+}
+
+/** The same refusal for orders about to be signed, naming those too far ahead and the furthest day among them. */
+export function ordersTooFarAhead(orders: Array<{ id: string; requested_execution_date: string }>, today: string): TooFarAheadRefusal | null {
+  const latest = latestExecutionDateIso(today)
+  const far = orders.filter((o) => o.requested_execution_date > latest)
+  if (far.length === 0) return null
+  const furthest = far.map((o) => o.requested_execution_date).sort().at(-1)!
+  return {
+    ok: false,
+    code: 'PAYMENT_DATE_TOO_FAR_AHEAD',
+    details: { execution_date: furthest, latest_execution_date: latest, payment_order_ids: far.map((o) => o.id) },
+    messageSv: `Betalningar med betalningsdag efter ${latest} kan inte signeras än: banken tar emot betalningar högst tolv månader fram. Signera de andra utan dem, eller makulera dem och lägg upp dem med en tidigare dag.`,
+    messageEn: `Payments with a payment day after ${latest} cannot be signed yet: the bank takes payments at most twelve months ahead. Sign the others without them, or cancel them and prepare them again with an earlier day.`,
+  }
 }
 
 /**

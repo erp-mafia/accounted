@@ -6,7 +6,7 @@ vi.mock('@/lib/entitlements/has-capability', async (importOriginal) => ({
 import { createTableMockSupabase } from '@/tests/helpers'
 import { registerPaymentInitiationProvider, resetPaymentInitiationProviders } from '@/lib/payments/initiation/provider'
 import type { OperationContext } from '@/lib/operations/types'
-import { batch, CAPABLE, claimedOrder, COMPANY, fakeProvider, order, SIGNER, USER, waitingOrder } from './fixtures'
+import { batch, CAPABLE, claimedOrder, COMPANY, EXECUTION_DAY, fakeProvider, order, SIGNER, USER, waitingOrder } from './fixtures'
 
 const mock = vi.hoisted(() => ({ supabase: null as unknown, storedBatchPsu: vi.fn(), rememberBatchPsu: vi.fn(), readMonth: vi.fn() }))
 vi.mock('@/lib/supabase/server', () => ({ createServiceClient: () => mock.supabase }))
@@ -99,7 +99,7 @@ describe('startPaymentSigning: a payment abroad', () => {
       targetCurrency: 'EUR',
       countryCode: 'DE',
       amount: 130,
-      requestedExecutionDate: '2031-10-21',
+      requestedExecutionDate: EXECUTION_DAY,
     })
     const quoteCall = (provider.createFxQuote as ReturnType<typeof vi.fn>).mock.invocationCallOrder[0]!
     const createCall = (provider.createPayment as ReturnType<typeof vi.fn>).mock.invocationCallOrder[0]!

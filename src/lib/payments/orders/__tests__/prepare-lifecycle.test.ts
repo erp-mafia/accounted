@@ -188,6 +188,25 @@ describe('preparePaymentOrders', () => {
     expect(args.p_orders[0]).not.toHaveProperty('payee_check')
   })
 
+  it('leaves out an invoice due further ahead than the bank takes, and refuses such a day asked for all of them', async () => {
+    db.setTable('supplier_invoices', { data: [invoice('a'), invoice('far', { due_date: '2027-10-15' })] })
+    db.setTable('rpc:create_payment_orders', { data: { ok: true, orders: [{ id: 'order-a', supplier_invoice_id: 'a' }] } })
+    const ask = (executionDate?: string) => preparePaymentOrders(ctx, { supplierInvoiceIds: ['a', 'far'], cashAccountId: 'acct-1', today: '2026-09-30', executionDate })
+
+    expect(await ask('2027-10-15')).toEqual({
+      ok: false,
+      code: 'PAYMENT_DATE_TOO_FAR_AHEAD',
+      details: { execution_date: '2027-10-15', latest_execution_date: '2027-09-30' },
+    })
+    expect(db.findCall('rpc:create_payment_orders', 'rpc')).toBeUndefined()
+
+    const result = await ask()
+    if (!result.ok || result.dryRun) throw new Error('unexpected')
+    expect(result.data.skipped).toEqual([{ supplier_invoice_id: 'far', reason: 'payment_date_too_far_ahead' }])
+    const [args] = db.findCall('rpc:create_payment_orders', 'rpc') as [{ p_orders: Array<Record<string, unknown>> }]
+    expect(args.p_orders.map((o) => o.supplier_invoice_id)).toEqual(['a'])
+  })
+
   it('leaves out an invoice the attest policy still waits on, and keeps the attested one (attest_required)', async () => {
     db.setTable('company_attest_policies', { data: { company_id: COMPANY, enabled: true, threshold_amount: 500, mode: 'any', attesters: ['anna'], preparer_may_attest: false, updated_by: null, updated_at: null } })
     db.setTable('company_settings', { data: { accounting_method: 'accrual' } })

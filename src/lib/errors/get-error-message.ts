@@ -898,7 +898,8 @@ function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): strin
       // issued on a date no fiscal year covers (it names the date), a
       // finance lease the register refuses (it names the lease or the
       // account), and a giro payment Nordea takes from another account (it
-      // names that account), the kontantmetoden cut-off the year-end
+      // names that account), payments too far ahead to sign (it names the
+      // last day the bank takes), the kontantmetoden cut-off the year-end
       // check prepares (it names the invoices or the filed VAT periods), and
       // an attest policy whose project has no förattestant left (it names the
       // project), and a supplier match that stopped after its storno (it names
@@ -914,6 +915,7 @@ function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): strin
           structured.code === 'INVOICE_BOOK_NO_FISCAL_PERIOD' ||
           structured.code === 'PEPPOL_FISCAL_PERIOD_MISSING' ||
           structured.code === 'PAYMENT_ORDERS_PLUSGIRO_ACCOUNT_REQUIRED' ||
+          structured.code === 'PAYMENT_DATE_TOO_FAR_AHEAD' ||
           structured.code === 'ATTEST_PROJECT_NO_PRE_ATTESTER' ||
           structured.code === 'MATCH_SI_PAYMENT_FAILED_AFTER_STORNO' ||
           structured.code === 'MATCH_SI_ROW_TAKEN_AFTER_STORNO' ||

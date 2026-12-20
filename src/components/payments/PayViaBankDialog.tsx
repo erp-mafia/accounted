@@ -21,7 +21,7 @@ import { PaymentAccountPicker } from './PaymentAccountPicker'
 import { BankAppQrDisclosure } from './BankAppQr'
 import type { BankAppQr } from '@/lib/payments/bank-app-qr'
 import { DocumentCheckLine, InvoiceDocumentButton, InvoiceDocumentSheet, PaymentBesideDocument, paymentFromPreviewLine } from './InvoiceDocumentPreview'
-import { earliestExecutionDateIso } from '@/lib/payments/bank-days'
+import { earliestExecutionDateIso, latestExecutionDateIso } from '@/lib/payments/bank-days'
 import {
   approvePaymentOrders,
   lookupCreditorName,
@@ -341,6 +341,7 @@ export default function PayViaBankDialog({ open, onOpenChange, invoiceIds, invoi
                         type="date"
                         aria-label={t('date_label')}
                         min={earliestExecutionDateIso(todayIsoStockholm())}
+                        max={latestExecutionDateIso(todayIsoStockholm())}
                         value={executionDate}
                         onChange={(e) => setExecutionDate(e.target.value)}
                         className="h-8 w-[160px] tabular-nums"

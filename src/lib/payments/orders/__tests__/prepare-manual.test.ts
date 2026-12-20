@@ -140,6 +140,15 @@ describe('prepareManualPaymentOrder', () => {
     expect(result).toMatchObject({ ok: true, data: { warnings: [{ code: 'date_moved', from: '2026-10-24', to: '2026-10-26' }] } })
   })
 
+  it('makes no payment for a day further ahead than the bank takes', async () => {
+    expect(await prepareManualPaymentOrder(ctx, { ...BASE, executionDate: '2027-10-18' })).toEqual({
+      ok: false,
+      code: 'PAYMENT_DATE_TOO_FAR_AHEAD',
+      details: { execution_date: '2027-10-18', latest_execution_date: '2027-10-15' },
+    })
+    expect(db.findCall('rpc:create_manual_payment_order', 'rpc')).toBeUndefined()
+  })
+
   it('refuses a payee whose number fails its check', async () => {
     for (const payee of [
       { type: 'bankgiro' as const, number: '5050-1056', name: 'X' },

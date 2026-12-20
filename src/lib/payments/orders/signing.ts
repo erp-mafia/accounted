@@ -68,6 +68,7 @@ import {
   type SigningStep,
 } from '@/lib/payments/initiation/provider'
 import { bankPaymentsAllowanceRefusal } from '@/lib/payments/allowance'
+import { ordersTooFarAhead } from '@/lib/payments/bank-days'
 import { resolveDomesticBankAccount } from '@/lib/payments/bank-account'
 import { openPaymentsDoor } from './switched-on'
 import { crossBorderPaymentsAdmitted } from './pilot'
@@ -1118,6 +1119,12 @@ export async function startPaymentSigning(
     const payees = await loadAbroadPayees(ctx.supabase, ctx.companyId, previewOrders)
     if (!payees.ok) return payees.outcome
   }
+  // A day further ahead than the bank takes is refused while the order is
+  // still only approved: the bank would refuse its create, which fails it for
+  // good. Nothing moves the day; the order can be signed once it is near enough.
+  const today = input.today ?? todayIsoStockholm()
+  const tooFarAhead = ordersTooFarAhead(previewOrders, today)
+  if (tooFarAhead) return tooFarAhead
   // The month's cap on bank payments, before anything moves or reaches the
   // bank (lib/payments/allowance.ts). Read outside the claim: two signings
   // started at the same moment can pass it by a few payments, accepted.
@@ -1131,7 +1138,7 @@ export async function startPaymentSigning(
     ? await buildPartyContext(ctx, previewOrders[0]!, input.signer, { requireSigner: true })
     : null
   if (settled && !settled.ok) return settled.outcome
-  const reattested = await reattestWithBankDay(ctx, previewOrders, input.today ?? todayIsoStockholm())
+  const reattested = await reattestWithBankDay(ctx, previewOrders, today)
   if (!reattested.ok) return reattested
 
   const built = settled ?? (await buildPartyContext(ctx, previewOrders[0]!, input.signer, { requireSigner: true }))

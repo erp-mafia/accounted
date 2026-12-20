@@ -33,6 +33,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { describeInvite, generateInviteToken, hashInviteToken, isValidInviteTokenFormat } from '@/lib/bank-feed/invites'
 import { getCompanyRole } from '@/lib/auth/require-write'
 import { getBaseUrlForCompany } from '@/lib/email/brand-sender'
+import { todayIsoStockholm } from '@/lib/dates/iso'
 import { dbError } from '@/lib/errors/db-error'
 import { sendPaymentSigningRequestMail } from '@/lib/email/send-payment-signing-request'
 import { createLogger } from '@/lib/logger'
@@ -40,6 +41,7 @@ import { sumOre } from '@/lib/money'
 import { COMPANY_ADMIN_ROLES } from '@/lib/operations/access'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import { maskPayeeAccount } from '@/lib/payments/account-mask'
+import { ordersTooFarAhead } from '@/lib/payments/bank-days'
 import { needsPlusgiroAccount } from '@/lib/payments/nordea-giro'
 import { formatPayeeLabel } from '@/lib/payments/supplier-payee'
 import { createServiceClient } from '@/lib/supabase/server'
@@ -239,6 +241,8 @@ async function checkBasket(ctx: OperationContext, input: IssuePaymentSigningLink
     // The bank would refuse it when the person at the link signs.
     const wrongAccount = orders.filter((o) => needsPlusgiroAccount(o.payee_type, o.debtor_snapshot))
     if (wrongAccount.length > 0) return plusgiroAccountRequired(ctx.supabase, ctx.companyId, { payment_order_ids: wrongAccount.map((o) => o.id) }, true)
+    const tooFarAhead = ordersTooFarAhead(orders, todayIsoStockholm(new Date(input.now ?? Date.now())))
+    if (tooFarAhead) return tooFarAhead
   }
   if (new Set(orders.map((o) => o.cash_account_id)).size > 1) return { ok: false, code: 'PAYMENT_ORDERS_MIXED_ACCOUNTS' }
   if (new Set(orders.map((o) => o.currency)).size > 1) return { ok: false, code: 'PAYMENT_ORDERS_MIXED_CURRENCY' }
