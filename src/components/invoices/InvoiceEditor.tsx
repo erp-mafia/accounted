@@ -869,10 +869,10 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
   const [pendingVatStatement, setPendingVatStatement] = useState<EditorVatStatement | undefined>(undefined)
   // The form's customer and VAT as they are now, for a send that resumes after
   // a request: its closure is from the render the request started in.
-  const liveVatRef = useRef<{ customerId: string; statement: EditorVatStatement | undefined; open: boolean }>({
+  const liveVatRef = useRef<{ customerId: string; statement: EditorVatStatement | undefined; blocked: boolean }>({
     customerId: '',
     statement: undefined,
-    open: false,
+    blocked: false,
   })
   // The channel the user picked in the caret menu; null = the default
   // (lib/invoices/editor/channel.ts).
@@ -2321,7 +2321,11 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
       ? undefined
       : vatStatement
 
-  liveVatRef.current = { customerId: watchCustomerId, statement: vatStatement, open: goodsDestinationOpen }
+  liveVatRef.current = {
+    customerId: watchCustomerId,
+    statement: vatStatement,
+    blocked: goodsDestinationOpen || carriedVatRules?.ok === false,
+  }
 
   const vatRules = outsideScopeRules?.ok
     ? outsideScopeRules.rules
@@ -2979,8 +2983,9 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
       return
     }
     // A statement the server refuses for this customer: say why before the
-    // confirm, which would show the customer's own VAT.
-    if (carriedVatRules?.ok === false) {
+    // confirm, which would show the customer's own VAT. A saved edit that
+    // leaves the statement to the stored row is the server's to judge.
+    if (carriedVatRules?.ok === false && !(intent.kind === 'save_changes' && vatStatementToSave === undefined)) {
       const saving = intent.kind === 'save_draft' || intent.kind === 'save_changes'
       toast({
         title: saving ? t('save_draft_failed_title') : tShell('toast_cannot_send_title'),
@@ -3107,20 +3112,29 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
         // Preview is best-effort; the allocator at create time is the source of truth.
       }
     }
+    if (!vatStandsAsPressed(data.customer_id, vatStatement)) return
     continueToConfirm(intent, data.document_type)
   }
 
-  // The bank-details form leaves the editor open. A send that waited for it
-  // goes on only for the customer and VAT it was pressed with; otherwise the
-  // person presses send again, so the confirm never shows another invoice.
+  // The editor stays open while a send waits for the number preview or the
+  // bank-details form. It goes on only for the customer and VAT it was pressed
+  // with; otherwise the person presses send again, so the confirm never shows
+  // another invoice than the one that is issued.
+  function vatStandsAsPressed(customerId: string, statement: EditorVatStatement | undefined) {
+    const live = liveVatRef.current
+    return (
+      !live.blocked &&
+      customerId === live.customerId &&
+      statement?.vat_treatment === live.statement?.vat_treatment &&
+      statement?.delivery_country === live.statement?.delivery_country
+    )
+  }
+
   function resumeQueuedIntent(done: { bank?: boolean; logo?: boolean }) {
     if (!queuedIntent || !pendingData) return
-    const live = liveVatRef.current
-    const sameVat =
-      pendingVatStatement?.vat_treatment === live.statement?.vat_treatment &&
-      pendingVatStatement?.delivery_country === live.statement?.delivery_country
-    if (live.open || pendingData.customer_id !== live.customerId || !sameVat) {
-      setQueuedIntent(null)
+    if (!vatStandsAsPressed(pendingData.customer_id, pendingVatStatement)) {
+      // Only this send: a newer one may already wait in its place.
+      setQueuedIntent((current) => (current === queuedIntent ? null : current))
       return
     }
     continueToConfirm(queuedIntent, pendingData.document_type, done)
