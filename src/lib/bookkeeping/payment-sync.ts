@@ -233,8 +233,8 @@ export async function syncInvoiceStatusFromPaymentEntry(
     ...resolved.paymentRows.map((r) => r.transaction_id),
   ]
   const release = async (invoiceColumn: 'invoice_id' | 'supplier_invoice_id') => {
-    const leftBehind = reversedAmount === null ? await rowsLeftNamingInvoice(supabase, companyId, entry) : []
-    await releaseLinkedTransactions(supabase, companyId, entryId, [...releaseTransactionIds, ...leftBehind], invoiceColumn)
+    await releaseLinkedTransactions(supabase, companyId, entryId, releaseTransactionIds, invoiceColumn)
+    if (reversedAmount === null) await releaseRowsLeftNamingInvoice(supabase, companyId, entry)
   }
 
   if (entry.source_type.startsWith('supplier_invoice')) {
@@ -527,34 +527,39 @@ export async function syncInvoiceStatusFromPaymentEntry(
 }
 
 /**
- * Bank rows a stopped match left naming the invoice: it claimed the row for
- * its verifikat and wrote no payment row, and the storno has already taken
- * the verifikat off the row (release_reversed_entry_transactions), so nothing
- * but the invoice on it is left to find it by. Unbooked and naming an invoice,
- * the row could be matched to nothing again.
+ * Frees the bank rows a stopped match left naming the invoice: it claimed the
+ * row for its verifikat and wrote no payment row, and the storno has already
+ * taken the verifikat off the row (release_reversed_entry_transactions), so
+ * nothing but the invoice on it is left. Unbooked and naming an invoice, the
+ * row could be matched to nothing again. One statement, on a row still in
+ * that state: a booking made since is left alone. Best-effort, as the release.
  */
-async function rowsLeftNamingInvoice(
+async function releaseRowsLeftNamingInvoice(
   supabase: SupabaseClient,
   companyId: string,
   entry: Pick<JournalEntry, 'id' | 'source_type' | 'source_id'>,
-): Promise<string[]> {
-  const unbooked = supabase
-    .from('transactions')
-    .select('id')
-    .eq('company_id', companyId)
-    .is('journal_entry_id', null)
-    .is('is_business', null)
-  const { data, error } = await (entry.source_type.startsWith('supplier_invoice')
-    ? unbooked.eq('supplier_invoice_id', entry.source_id)
-    : unbooked.eq('invoice_id', entry.source_id))
+): Promise<void> {
+  const { error } = entry.source_type.startsWith('supplier_invoice')
+    ? await supabase
+        .from('transactions')
+        .update({ supplier_invoice_id: null })
+        .eq('company_id', companyId)
+        .eq('supplier_invoice_id', entry.source_id)
+        .is('journal_entry_id', null)
+        .is('is_business', null)
+    : await supabase
+        .from('transactions')
+        .update({ invoice_id: null })
+        .eq('company_id', companyId)
+        .eq('invoice_id', entry.source_id)
+        .is('journal_entry_id', null)
+        .is('is_business', null)
   if (error) {
-    log.error('Failed to read the bank rows a reversed payment left on its invoice', error, {
+    log.error('Failed to free the bank rows a reversed payment left on its invoice', error, {
       companyId,
       journalEntryId: entry.id,
     })
-    return []
   }
-  return ((data ?? []) as Array<{ id: string }>).map((t) => t.id)
 }
 
 /**

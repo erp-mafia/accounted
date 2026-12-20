@@ -4,6 +4,7 @@ import { isCreditNoteDocument } from '@/lib/bookkeeping/credit-note-state'
 import { dbError } from '@/lib/errors/db-error'
 import { PAYMENT_VOUCHER_SOURCE_TYPES } from '@/lib/invoices/payment-row-invariant'
 import { ORE_TOLERANCE, sumOre } from '@/lib/money'
+import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { ID_READ_CHUNK } from '@/lib/reconciliation/limits'
 import { chunk } from '@/lib/utils'
 
@@ -75,12 +76,15 @@ interface InvoiceLinks {
 }
 
 async function readCustomerLinks(supabase: SupabaseClient, companyId: string, ids: string[]): Promise<InvoiceLinks> {
-  const { data: rows, error: rowsError } = await supabase
-    .from('invoice_payments')
-    .select('journal_entry_id, invoice_id, amount, created_at, journal_entry:journal_entries!journal_entry_id(id, status, source_type, voucher_series, voucher_number)')
-    .eq('company_id', companyId)
-    .in('invoice_id', ids)
-  if (rowsError) throw dbError(rowsError, 'payment rows of the invoice')
+  const rows = await fetchAllRows<PaymentRow>(({ from, to }) =>
+    supabase
+      .from('invoice_payments')
+      .select('journal_entry_id, invoice_id, amount, created_at, journal_entry:journal_entries!journal_entry_id(id, status, source_type, voucher_series, voucher_number)')
+      .eq('company_id', companyId)
+      .in('invoice_id', ids)
+      .order('id')
+      .range(from, to) as unknown as PromiseLike<{ data: PaymentRow[] | null; error: { message: string } | null }>,
+  )
   const { data, error } = await supabase
     .from('invoices')
     .select('id, journal_entry_id, credited_invoice_id, total, paid_amount')
@@ -90,7 +94,7 @@ async function readCustomerLinks(supabase: SupabaseClient, companyId: string, id
   const invoices = (data ?? []) as InvoiceRow[]
   const owners = new Map(invoices.map((invoice) => [invoice.journal_entry_id, invoice]))
   return {
-    rows: (rows ?? []) as unknown as PaymentRow[],
+    rows,
     invoices,
     // The invoice itself names its sale verifikat, and a credit note the
     // verifikat that booked the credit, which can be posted as an invoice_paid.
@@ -102,12 +106,15 @@ async function readCustomerLinks(supabase: SupabaseClient, companyId: string, id
 }
 
 async function readSupplierLinks(supabase: SupabaseClient, companyId: string, ids: string[]): Promise<InvoiceLinks> {
-  const { data: rows, error: rowsError } = await supabase
-    .from('supplier_invoice_payments')
-    .select('journal_entry_id, invoice_id:supplier_invoice_id, amount, created_at, journal_entry:journal_entries!journal_entry_id(id, status, source_type, voucher_series, voucher_number)')
-    .eq('company_id', companyId)
-    .in('supplier_invoice_id', ids)
-  if (rowsError) throw dbError(rowsError, 'payment rows of the supplier invoice')
+  const rows = await fetchAllRows<PaymentRow>(({ from, to }) =>
+    supabase
+      .from('supplier_invoice_payments')
+      .select('journal_entry_id, invoice_id:supplier_invoice_id, amount, created_at, journal_entry:journal_entries!journal_entry_id(id, status, source_type, voucher_series, voucher_number)')
+      .eq('company_id', companyId)
+      .in('supplier_invoice_id', ids)
+      .order('id')
+      .range(from, to) as unknown as PromiseLike<{ data: PaymentRow[] | null; error: { message: string } | null }>,
+  )
   const { data, error } = await supabase
     .from('supplier_invoices')
     .select('id, payment_journal_entry_id, paid_amount')
@@ -117,7 +124,7 @@ async function readSupplierLinks(supabase: SupabaseClient, companyId: string, id
   const invoices = (data ?? []) as Array<PaidInvoice & { payment_journal_entry_id: string | null }>
   // Written together with paid_amount: that payment is counted, with or without a row.
   const counted = new Set(invoices.map((invoice) => invoice.payment_journal_entry_id))
-  return { rows: (rows ?? []) as unknown as PaymentRow[], invoices, names: (entry) => counted.has(entry.id) }
+  return { rows, invoices, names: (entry) => counted.has(entry.id) }
 }
 
 /**
@@ -169,15 +176,17 @@ export async function unlinkedVerifikat(
     standing.set(invoiceId, { journal_entry_id: entry.id, voucher: formatVoucher(entry), invoice_id: invoiceId })
   }
   for (const part of chunk([...invoiceIds], ID_READ_CHUNK)) {
-    const { data: posted, error } = await supabase
-      .from('journal_entries')
-      .select('id, source_id, source_type, voucher_series, voucher_number')
-      .eq('company_id', companyId)
-      .in('source_id', part)
-      .in('source_type', [...BOOKED_BY[booking]])
-      .eq('status', 'posted')
-    if (error) throw dbError(error, 'verifikat posted for the invoice')
-    const entries = (posted ?? []) as PostedEntry[]
+    const entries = await fetchAllRows<PostedEntry>(({ from, to }) =>
+      supabase
+        .from('journal_entries')
+        .select('id, source_id, source_type, voucher_series, voucher_number')
+        .eq('company_id', companyId)
+        .in('source_id', part)
+        .in('source_type', [...BOOKED_BY[booking]])
+        .eq('status', 'posted')
+        .order('id')
+        .range(from, to),
+    )
     if (entries.length === 0) continue
 
     const links = booking === 'supplier_payment'

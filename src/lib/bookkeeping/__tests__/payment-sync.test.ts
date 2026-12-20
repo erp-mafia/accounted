@@ -907,7 +907,9 @@ describe('syncInvoiceStatusFromPaymentEntry for a verifikat no payment row names
     expect(tablesUpdated(table)).toEqual([])
     expect(wasDeleted('invoice_payments')).toBe(false)
     expect(wasDeleted('supplier_invoice_payments')).toBe(false)
-    expect(tablesUpdated('transactions')).toHaveLength(1)
+    // The row that named the entry, then any a stopped match left on the invoice.
+    expect(tablesUpdated('transactions')).toHaveLength(2)
+    expect(tablesUpdated('transactions')[0].ops).toContainEqual({ method: 'in', args: ['id', ['tx-1']] })
   })
 
   // A match that stopped after it claimed the bank row: the storno has taken
@@ -915,25 +917,22 @@ describe('syncInvoiceStatusFromPaymentEntry for a verifikat no payment row names
   it.each([
     ['customer', customer, 'invoice_id'],
     ['supplier', supplier, 'supplier_invoice_id'],
-  ])('frees the bank row a stopped %s match left naming the invoice', async (_side, verifikat, column) => {
-    const { supabase, calls, tablesUpdated } = createRecordingSupabase([
+  ])('frees the bank row a stopped %s match left naming the invoice, only while it is unbooked', async (_side, verifikat, column) => {
+    const { supabase, tablesUpdated } = createRecordingSupabase([
       { data: [] },
       { data: [] }, // no bank row names the entry any more
       { data: { paid_amount: 0, total: 1250, due_date: '2099-12-31', status: 'registered' } },
       { data: [{ amount: 0 }] },
-      { data: [{ id: 'tx-1' }] }, // the row that still names the invoice
-      { data: [{ id: 'tx-1' }] },
+      { data: null },
     ])
     await syncInvoiceStatusFromPaymentEntry(supabase, 'co-1', verifikat)
-    const read = calls.filter((c) => c.table === 'transactions')[1]
-    expect(read.ops).toEqual(expect.arrayContaining([
+    const [released] = tablesUpdated('transactions')
+    expect(released.ops.find((o) => o.method === 'update')?.args[0]).toEqual({ [column]: null })
+    expect(released.ops).toEqual(expect.arrayContaining([
       { method: 'eq', args: [column, verifikat.source_id] },
       { method: 'is', args: ['journal_entry_id', null] },
       { method: 'is', args: ['is_business', null] },
     ]))
-    const [released] = tablesUpdated('transactions')
-    expect(released.ops.find((o) => o.method === 'update')?.args[0]).toMatchObject({ [column]: null })
-    expect(released.ops).toEqual(expect.arrayContaining([{ method: 'in', args: ['id', ['tx-1']] }]))
   })
 
   it('takes only what the supplier invoice had counted of a payment that stopped after its row', async () => {
@@ -1271,12 +1270,14 @@ describe('syncInvoiceStatusFromPaymentEntry: failures leave everything untouched
   it('does not delete or release when the supplier invoice update fails', async () => {
     const { supabase, wasDeleted, tablesUpdated } = createRecordingSupabase([
       { data: { paid_amount: 1000, total: 1000, due_date: '2099-12-31' } }, // supplier_invoices select
+      { data: [{ id: 'sip-1', amount: 1000 }] }, // every payment row of the invoice
       { data: null, error: { code: '42501', message: 'permission denied' } }, // supplier_invoices update
     ])
     await syncInvoiceStatusFromPaymentEntry(supabase, 'co-1', supplierEntry, {
       paymentRows: [{ id: 'sip-1', amount: 1000, transaction_id: 'tx-1' }],
       transactionIds: [],
     })
+    expect(tablesUpdated('supplier_invoices').length).toBe(1)
     expect(wasDeleted('supplier_invoice_payments')).toBe(false)
     expect(tablesUpdated('transactions').length).toBe(0)
   })
