@@ -83,6 +83,18 @@ export function walkPartyOf(op: Pick<PendingOperation, 'operation_type' | 'title
   return { key, name, account }
 }
 
+/**
+ * A categorisation's title as a person reads it: without the raw amount and
+ * currency it ends with ("-2255.4 SEK"), which every screen that shows the
+ * title already shows beside it, formatted. The stored title keeps them
+ * (agents, the API and walkPartyOf read it); this is for display only, and
+ * works on the title in either language, since the values are the same.
+ */
+export function categorizeTitleShown(title: string): string {
+  const shown = title.replace(AMOUNT_SUFFIX, '').trimEnd()
+  return shown.length > 0 ? shown : title
+}
+
 /** Approvals of the party on its account, newest first, back to the first decision about it that was not one. */
 export function approvalStreak(decisions: readonly WalkDecision[], party: Pick<WalkParty, 'key' | 'account'>): number {
   let count = 0
