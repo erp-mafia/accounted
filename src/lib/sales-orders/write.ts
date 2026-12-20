@@ -210,7 +210,9 @@ export async function updateSalesOrder(
       confirmation_sent_at: customerChanged ? null : undefined,
       customer_type_snapshot: customer.customer_type,
       customer_vat_validated_snapshot: customer.vat_number_validated ?? false,
-      vat_statement: vat.statement,
+      // Written only with the customer or the answer it follows from: an edit
+      // that says nothing about it must not undo a change made meanwhile.
+      vat_statement: customerChanged || input.delivery_country !== undefined ? vat.statement : undefined,
       order_date: input.order_date,
       requested_delivery_date: input.requested_delivery_date,
       currency: input.currency,

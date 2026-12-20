@@ -239,6 +239,14 @@ describe('an order made before the statement was recorded', () => {
     expect(booked(await toInvoice(answered.order as SalesOrder, other))).toEqual([['3308', 'ruta39', 10000]])
   })
 
+  it('is neither invoiced nor confirmed with Swedish VAT on a line of an export', async () => {
+    const order = await before(american, { delivery_country: 'US' })
+    const items = (order.items ?? []).flatMap((item) => [item, { ...item, id: IDS.item2, vat_rate: 25 }])
+    const refusal = { ok: false, code: 'INVOICE_CREATE_VAT_RULE_VIOLATION' }
+    expect(await toInvoice({ ...order, items }, american)).toMatchObject(refusal)
+    expect(await confirmationOf({ ...order, items })).toMatchObject(refusal)
+  })
+
   it('keeps working when a construction order had already moved to another buyer', async () => {
     const buyer = { ...swedish, id: IDS.otherCustomer }
     const order = {
@@ -300,7 +308,9 @@ describe('an order for goods sold abroad that gets another customer', () => {
   })
 
   it('keeps the statement through an edit that does not mention it', async () => {
-    const { order } = await edited(await exported(), american, { notes: 'Ring innan' })
+    const { order, saved } = await edited(await exported(), american, { notes: 'Ring innan' })
+    // Not written back: another editor may have changed it since this one read it.
+    expect(saved).not.toHaveProperty('vat_statement')
     expect(booked(await toInvoice(order as SalesOrder, american))).toEqual([['3105', 'ruta36', 10000]])
   })
 })

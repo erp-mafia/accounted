@@ -29,6 +29,7 @@ import { deriveInvoiceVatHeader, resolveInvoiceVatRules, type VatRule } from '@/
 import { claimFreeEmails, freeEmailLimitRefusal, releaseFreeEmails } from '@/lib/usage/free-email'
 import { customerVatChanged } from './customer-vat'
 import { ensureSalesOrderNumber } from './ensure-order-number'
+import { normalizeSalesOrderLines } from './lines'
 import { loadSalesOrder } from './load'
 import { fail, failDb, type ServiceResult } from './result'
 import { requireSalesOrderVat } from './vat-statement'
@@ -175,6 +176,10 @@ export async function loadOrderConfirmation(
   if (!vat.ok) return vat
   const resolvedVat = resolveInvoiceVatRules(customer, vat.statement)
   if (!resolvedVat.ok) return fail(resolvedVat.code, resolvedVat.details)
+  // A rate the treatment does not permit is refused here as on the invoice:
+  // an order from before the statement was recorded can have one.
+  const lines = normalizeSalesOrderLines(order.items ?? [], customer, vat.statement)
+  if (!lines.ok) return fail(lines.code, lines.details)
   // createSalesOrder keeps an order whose number could not be allocated. The
   // email names the order, so it gets its number at the send at the latest.
   if (!order.order_number && allocateNumber) {

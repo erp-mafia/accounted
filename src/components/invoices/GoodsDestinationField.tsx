@@ -49,10 +49,7 @@ export function GoodsDestinationField({
               ? CUSTOMER_VAT
               : ''
         }
-        onValueChange={(value) => {
-          // The select clears itself while its options change; only a pick is an answer.
-          if (value) onAnswer(value === CUSTOMER_VAT ? null : value)
-        }}
+        onValueChange={(value) => onAnswer(value === CUSTOMER_VAT ? null : value)}
         disabled={disabled}
       >
         <SelectTrigger id={id} className="text-[13px]">
