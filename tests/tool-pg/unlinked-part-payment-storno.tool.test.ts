@@ -5,6 +5,9 @@
  * it must leave the first payment standing: the money is in the bank, its
  * verifikat and its payment row stand, and the kundreskontra agrees with 1510.
  *
+ * The same when the payment stopped one step later: its row is written and
+ * the invoice never counted it.
+ *
  * Over a real PostgREST and Postgres, through the application's own doors.
  */
 import { randomUUID } from 'node:crypto'
@@ -35,8 +38,24 @@ function clientLosingFirstCommitAnswer() {
   })
 }
 
-describe('the storno of an unlinked part payment', () => {
-  it('leaves the part payment that is linked', async () => {
+/** The process stops once the payment row is written: nothing after it happens. */
+function clientStoppingAfterPaymentRow() {
+  let stopped = false
+  return createToolPgClient({
+    beforeRequest: async () => {
+      if (stopped) throw new TypeError('fetch failed')
+    },
+    afterResponse: async (method, url) => {
+      if (method === 'POST' && url.includes('/invoice_payments')) stopped = true
+    },
+  })
+}
+
+describe('the storno of a part payment the invoice never counted', () => {
+  it.each([
+    ['no payment row names it', clientLosingFirstCommitAnswer],
+    ['its payment row was never counted', clientStoppingAfterPaymentRow],
+  ])('leaves the part payment that stands: %s', async (_how, failingClient) => {
     const { userId, companyId, fiscalPeriodId } = await seedCompany()
     const pool = getPool()
     const supabase = createToolPgClient()
@@ -102,7 +121,7 @@ describe('the storno of an unlinked part payment', () => {
     }
 
     expect(await pay(supabase, 500)).toMatchObject({ ok: true })
-    expect(await pay(clientLosingFirstCommitAnswer(), 300)).toMatchObject({ ok: false })
+    expect(await pay(failingClient(), 300)).toMatchObject({ ok: false })
     expect(await receivable()).toBe(450)
     const refused = await pay(supabase, 300)
     expect(refused).toMatchObject({ ok: false, code: 'VOUCHER_POSTED_NOT_LINKED' })

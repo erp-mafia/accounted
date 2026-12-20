@@ -360,7 +360,9 @@ export async function syncInvoiceStatusFromPaymentEntry(
       // credit as owed again exactly when 1510 does. Without a row there is
       // no refund to undo.
       if (reversedAmount !== null) {
-        const restoredPaid = Math.min(0, roundOre(Number(customerInvoice.paid_amount ?? 0) - reversedAmount))
+        const counted = await countedOfRows(supabase, companyId, entry, customerInvoice.paid_amount, paymentRowIds, reversedAmount)
+        if (counted === 'unread') return
+        const restoredPaid = Math.min(0, roundOre(Number(customerInvoice.paid_amount ?? 0) - counted))
         const { error: creditNoteUpdateError } = await supabase
           .from('invoices')
           .update({ paid_amount: restoredPaid, paid_at: null })
@@ -378,10 +380,11 @@ export async function syncInvoiceStatusFromPaymentEntry(
         creditBackTo = (customerInvoice as { credited_invoice_id: string }).credited_invoice_id
       }
     } else if (customerInvoice) {
-      // For a partial reversal we take the exact amount from the payment row.
-      // Without one, only what no other payment row accounts for goes back:
-      // the whole paid_amount for a payment that booked no row, nothing for a
-      // verifikat the invoice never counted.
+      // For a partial reversal we take the exact amount from the payment row,
+      // as far as the invoice ever counted it. Without one, only what no other
+      // payment row accounts for goes back: the whole paid_amount for a
+      // payment that booked no row, nothing for a verifikat the invoice never
+      // counted.
       let paymentAmount = reversedAmount
       if (paymentAmount === null) {
         const unrowed = await paidWithoutRow(supabase, companyId, entry, customerInvoice.paid_amount)
@@ -391,6 +394,10 @@ export async function syncInvoiceStatusFromPaymentEntry(
         }
         if (unrowed === 'unread') return
         paymentAmount = unrowed
+      } else {
+        const counted = await countedOfRows(supabase, companyId, entry, customerInvoice.paid_amount, paymentRowIds, paymentAmount)
+        if (counted === 'unread') return
+        paymentAmount = counted
       }
       const newPaidAmount = roundOre(customerInvoice.paid_amount - paymentAmount)
       const safePaidAmount = Math.max(0, newPaidAmount)
@@ -541,6 +548,41 @@ async function paidWithoutRow(
   const unrowed = roundOre(Number(paidAmount) - sumOre(rows.map((row) => Number(row.amount))))
   // Toward the invoice's own sign: a supplier's credit is settled below zero.
   return (Number(paidAmount) < 0 ? unrowed < 0 : unrowed > 0) ? unrowed : 'nothing_to_revert'
+}
+
+/**
+ * How much of its payment rows' amount a reversed verifikat had put on the
+ * customer invoice. All of it, except for a payment that stopped between its
+ * row and paid_amount (unlinkedVerifikatRefusal names it, and this storno is
+ * the way out): then only what the other payments leave unexplained, so they
+ * keep their share. Only rows on a posted verifikat are other payments.
+ */
+async function countedOfRows(
+  supabase: SupabaseClient,
+  companyId: string,
+  entry: Pick<JournalEntry, 'id' | 'source_id'>,
+  paidAmount: number | null,
+  ownRowIds: readonly string[],
+  ownAmount: number,
+): Promise<number | 'unread'> {
+  const { data, error } = await supabase
+    .from('invoice_payments')
+    .select('id, amount, journal_entry:journal_entries!journal_entry_id(status)')
+    .eq('invoice_id', entry.source_id)
+    .eq('company_id', companyId)
+  if (error) {
+    log.error('Failed to read the other payments for payment reversal: aborting status sync', error, {
+      companyId,
+      journalEntryId: entry.id,
+      invoiceId: entry.source_id,
+    })
+    return 'unread'
+  }
+  const others = ((data ?? []) as unknown as Array<{ id: string; amount: number; journal_entry: { status: string } | null }>)
+    .filter((row) => !ownRowIds.includes(row.id) && row.journal_entry?.status === 'posted')
+  const left = roundOre(Number(paidAmount ?? 0) - sumOre(others.map((row) => Number(row.amount))))
+  // Between nothing and the rows' own amount, on its side of zero.
+  return ownAmount < 0 ? Math.max(ownAmount, Math.min(0, left)) : Math.min(ownAmount, Math.max(0, left))
 }
 
 /**

@@ -31,6 +31,31 @@ describe('unlinkedVerifikatRefusal', () => {
     expect(await ask('payment_with_sale')).toBeNull()
   })
 
+  // A payment writes its row before paid_amount.
+  const verifikat = (id: string, number: number, status = 'posted', source_type = 'invoice_paid') =>
+    ({ id, status, source_type, voucher_series: 'A', voucher_number: number })
+  it.each([
+    ['names the newest payment when the rows exceed what the invoice counts', 1250, 500, verifikat('je-1', 7), 'je-1'],
+    ['names the refund a credit note never counted', -1250, -500, verifikat('je-1', 7), 'je-1'],
+    ['names the rättelse a stopped payment was moved to', 1250, 500, verifikat('je-rattelse', 9, 'posted', 'correction'), 'je-rattelse'],
+    ['names the payment, not a verifikat linked by hand after it', 1250, 300, verifikat('je-hand', 9, 'posted', 'manual'), 'je-0'],
+    ['lets a further part payment through when the invoice counts every row', 1250, 800, verifikat('je-1', 7), null],
+    ['does not count a row left on a reversed verifikat', 1250, 500, verifikat('je-1', 7, 'reversed'), null],
+    ['does not count a row whose verifikat is gone', 1250, 500, null, null],
+  ])('%s', async (_label, total, paid, second, named) => {
+    const sign = Math.sign(total)
+    enqueue({ data: [{ ...entry, id: 'je-0' }], error: null })
+    enqueue({
+      data: [
+        { journal_entry_id: 'je-0', invoice_id: 'inv-1', amount: 500 * sign, created_at: '2026-03-10T08:00:00Z', journal_entry: verifikat('je-0', 6) },
+        { journal_entry_id: second?.id ?? null, invoice_id: 'inv-1', amount: 300 * sign, created_at: '2026-03-11T08:00:00Z', journal_entry: second },
+      ],
+      error: null,
+    })
+    enqueue({ data: [{ id: 'inv-1', journal_entry_id: 'je-sale', credited_invoice_id: null, total, paid_amount: paid }], error: null })
+    expect((await ask('payment'))?.details.journal_entry_id ?? null).toBe(named)
+  })
+
   it.each([
     ['lets a sale the invoice itself names through', 'je-1', true],
     ['refuses a sale the invoice does not name', null, false],
