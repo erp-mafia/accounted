@@ -41,6 +41,11 @@ describe('deriveNextStep priority order', () => {
     ).toEqual({ kind: 'customer' })
   })
 
+  it('where a carried goods delivery goes is asked right after the customer', () => {
+    expect(deriveNextStep(stepInput({ goodsDestinationOpen: true, invoiceDate: '' }))).toEqual({ kind: 'goods_destination' })
+    expect(deriveNextStep(stepInput({ goodsDestinationOpen: true, customerSelected: false }))).toEqual({ kind: 'customer' })
+  })
+
   it('dates come before rows', () => {
     expect(deriveNextStep(stepInput({ invoiceDate: '', items: [] }))).toEqual({
       kind: 'invoice_date',

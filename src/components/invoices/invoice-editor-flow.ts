@@ -35,6 +35,7 @@ export type NextStepRowField = 'description' | 'quantity' | 'unit' | 'unit_price
 
 export type NextStep =
   | { kind: 'customer' }
+  | { kind: 'goods_destination' }
   | { kind: 'invoice_date' }
   | { kind: 'due_date' }
   | { kind: 'rows_empty' }
@@ -49,6 +50,8 @@ export type NextStep =
 export interface NextStepInput {
   isSelfBilled: boolean
   customerSelected: boolean
+  /** The invoice carries a goods delivery abroad, and where it goes for this customer is not answered (carriedInvoiceVat). */
+  goodsDestinationOpen?: boolean
   invoiceDate: string
   dueDate: string
   receivedDate: string
@@ -87,7 +90,7 @@ export function deriveRequiresHousing(input: {
 
 /**
  * Priority order (the same order the invalid-submit focus routing walks):
- * customer -> dates -> first incomplete line -> payment link -> ROT/RUT claim
+ * customer -> where its goods go -> dates -> first incomplete line -> payment link -> ROT/RUT claim
  * fields -> self-billed extras -> ready.
  */
 /**
@@ -112,6 +115,7 @@ export function defaultGronTeknikWorkType(
 
 export function deriveNextStep(input: NextStepInput): NextStep {
   if (!input.customerSelected) return { kind: 'customer' }
+  if (input.goodsDestinationOpen) return { kind: 'goods_destination' }
   if (!input.invoiceDate) return { kind: 'invoice_date' }
   if (!input.dueDate) return { kind: 'due_date' }
 
