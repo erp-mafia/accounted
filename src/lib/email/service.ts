@@ -66,7 +66,7 @@ export interface EmailService {
 
 class NoopEmailService implements EmailService {
   async sendEmail(): Promise<SendEmailResult> {
-    return { success: false, error: 'Email service not configured' }
+    return { success: false, error: 'Email service not configured', outcomeUnknown: false }
   }
   isConfigured(): boolean {
     return false
