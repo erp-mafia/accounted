@@ -98,7 +98,9 @@ export const REPLAY_SAMPLE_RATE = 0.7
  *     is the owner's personnummer (#58);
  *   - q (LIST_SEARCH_KEY, lib/navigation/list-view-query.ts): the search text
  *     the invoice, article and verifikat lists keep in their address, which
- *     can hold a customer's name or number.
+ *     can hold a customer's name or number;
+ *   - tillbaka (TO_BOOK_RETURN_PARAM, lib/bookkeeping/to-book.ts): the address
+ *     a screen returns to, which carries that list's search inside it.
  * The SDK masks them (mask_personal_data_properties with
  * custom_personal_data_properties) in $current_url, the initial and session
  * entry URL, the heatmap and web vitals URLs and session replay's page
@@ -106,7 +108,7 @@ export const REPLAY_SAMPLE_RATE = 0.7
  * referrer (document.referrer holds the full address of the page a full page
  * load came from) and the link a recorded click went to ($elements_chain).
  */
-export const PERSONAL_QUERY_PARAMETERS = ['org_number', 'personnummer', 'personal_number', LIST_SEARCH_KEY] as const
+export const PERSONAL_QUERY_PARAMETERS = ['org_number', 'personnummer', 'personal_number', LIST_SEARCH_KEY, 'tillbaka'] as const
 
 /** The SDK's own mask for a masked parameter's value (@posthog/browser-common MASKED). */
 const MASKED_VALUE = '<masked>'

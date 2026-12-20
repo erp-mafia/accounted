@@ -7344,6 +7344,8 @@
     "empty_all_title": "Everything is booked",
     "empty_all_description": "New rows come from the bank and the mailboxes.",
     "empty_filter_title": "Nothing here right now",
+    "search_placeholder": "Search text, date or amount",
+    "no_hits": "Nothing in the list matches the search.",
     "load_error": "Could not load what waits to be booked",
     "filter_suggested": "To match",
     "suggestion_invoice": "Invoice {number}",

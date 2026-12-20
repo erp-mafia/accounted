@@ -64,8 +64,8 @@ describe("Bankrader's doors into the booking screen", () => {
 
 describe('the walk on the booking screen', () => {
   it('reads where it walks from the return address alone (bookingWalkOfBack)', () => {
-    expect(SCREEN_SRC).toContain('const source = bookingWalkOfBack(back)')
-    expect(SCREEN_SRC).not.toContain('toBookFilterOfBack')
+    expect(SCREEN_SRC).toContain('const source = useMemo(() => bookingWalkOfBack(back), [back])')
+    expect(SCREEN_SRC).not.toContain('toBookViewOfBack')
   })
 
   it('builds the walk, its neighbours and where Bokför leads from bookingWalkRows only, keeping the last settled rows from Bankrader', () => {

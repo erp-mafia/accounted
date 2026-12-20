@@ -10,16 +10,20 @@ export function rowSearchQuery(term: string): string {
   return term.trim().toLowerCase()
 }
 
-/** A bank row against a query from rowSearchQuery; an empty query matches every row. */
+/**
+ * A bank row against a query from rowSearchQuery; an empty query matches
+ * every row. Att bokföra's documents are found the same way: a date or an
+ * amount not read yet finds nothing.
+ */
 export function bankRowMatchesSearch(
-  row: { description?: string | null; date: string; amount: number },
+  row: { description?: string | null; date: string | null; amount: number | null },
   query: string,
 ): boolean {
   if (!query) return true
   return (
     (row.description ?? '').toLowerCase().includes(query) ||
-    row.date.includes(query) ||
-    String(row.amount).includes(query)
+    (row.date ?? '').includes(query) ||
+    (row.amount !== null && String(row.amount).includes(query))
   )
 }
 

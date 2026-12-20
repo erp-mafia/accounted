@@ -22,7 +22,7 @@ import {
   bankRowMatchesHistoryFilter,
   skattekontoRowMatchesHistoryFilter,
 } from '@/lib/transactions/history-filter'
-import { bankRowMatchesSearch, rowSearchQuery, skattekontoRowMatchesSearch } from '@/lib/transactions/row-search'
+import { bankRowMatchesSearch, rowSearchQuery, skattekontoRowMatchesSearch } from '@/lib/lists/row-search'
 import {
   ArrowsRightLeftIcon,
   BuildingLibraryIcon,
@@ -44,7 +44,7 @@ import type { JeUnderlagStatus } from '@/lib/transactions/underlag-status'
 import type { TransactionWithInvoice, HistoryFilter, SourceFilter } from './transaction-types'
 import type { GiroCounterparty } from '@/lib/transactions/giro-counterparty'
 import { bankRowTitle } from '@/lib/transactions/row-title'
-import { compareTxRows, type TxSort, type TxSortColumn } from '@/lib/transactions/list-sort'
+import { compareTxRows, type TxSort, type TxSortColumn } from '@/lib/lists/list-sort'
 import { useGiroText } from './use-giro-text'
 import type {
   SkattekontoTransactionWithSuggestion,
@@ -162,7 +162,7 @@ export default function TransactionHistoryList({
   const tCommon = useTranslations('common')
 
   // Which chip shows which row: lib/transactions/history-filter. The search
-  // finds a row as the inbox's does (lib/transactions/row-search).
+  // finds a row as the inbox's does (lib/lists/row-search).
   const query = rowSearchQuery(searchTerm)
   const bankFiltered = transactions.filter((tx) => {
     if (

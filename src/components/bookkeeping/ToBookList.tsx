@@ -8,11 +8,14 @@ import { useTranslations } from 'next-intl'
 import { PageHeader } from '@/components/ui/page-header'
 import { HelpPopover } from '@/components/ui/help-popover'
 import { SegmentedControl } from '@/components/ui/segmented-control'
+import { ToolbarSearch, TOOLBAR_SEARCH_END_CLASS } from '@/components/ui/toolbar-search'
 import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
 import { pressRowLink } from '@/components/ui/row-press'
 import { AttnLine } from '@/components/ui/attn-line'
 import { EmptyState, LoadError } from '@/components/ui/empty-state'
 import { TableSkeleton } from '@/components/ui/table-skeleton'
+import { SHOW_MORE_STEP, ShowMoreFooter, SortableTh } from '@/components/ui/dry-table'
 import { LIST_BLEED_CLASS, TD_CLASS, TH_CLASS } from '@/components/ui/dry-table-classes'
 import { ChevronRightIcon } from '@/components/icons'
 import { inboxFocusHref } from '@/components/dashboard/StepItems'
@@ -20,7 +23,6 @@ import { INKORG_HREF, LEGACY_INBOX_HREF } from '@/lib/inkorg/flag'
 import { bookingScreenHref } from '@/lib/bookkeeping/booking-screen'
 import {
   bankRowMatchHref,
-  inToBookFilter,
   suggestedJournalEntryId,
   toBookAmountLabel,
   toBookCounts,
@@ -29,9 +31,11 @@ import {
   toBookListHref,
   toBookRowDoor,
   toBookScreenSubject,
+  toBookShownRows,
   toBookShowsPaymentColumn,
   TO_BOOK_FILTER_PARAM,
   TO_BOOK_FILTERS,
+  TO_BOOK_PATH,
   type ToBookFilter,
   type ToBookRow,
   type ToBookSuggestion,
@@ -39,6 +43,10 @@ import {
 import { useToBookRows } from './use-to-book-rows'
 import { usePreviousSystemRowsNotice } from '@/components/transactions/PreviousSystemRowsNotice'
 import { IGNORED_ROWS_HREF } from '@/lib/transactions/history-filter'
+import { TX_SORT_COLUMNS, TX_SORT_DEFAULT_COLUMN, TX_SORT_DEFAULT_DIRECTION } from '@/lib/lists/list-sort'
+import { LIST_SEARCH_KEY, readListSearch } from '@/lib/navigation/list-view-query'
+import { useListViewAddress } from '@/lib/hooks/use-list-view-address'
+import { useUrlSort } from '@/lib/hooks/use-url-sort'
 import type { ReadyMatch } from '@/lib/transactions/ready-matches'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
 import type { SkattekontoTransactionWithSuggestion } from '@/types/skatteverket'
@@ -73,11 +81,35 @@ import { cn, formatDate } from '@/lib/utils'
  */
 export function ToBookList({ inkorgV2Enabled }: { inkorgV2Enabled: boolean }) {
   const t = useTranslations('to_book_list')
+  const tCommon = useTranslations('common')
   const router = useRouter()
-  // The filter lives in the address (?visa=), so the booking screen's way back
-  // and its next row keep it.
-  const filter = toBookFilterFromSlug(useSearchParams().get(TO_BOOK_FILTER_PARAM))
-  const setFilter = (next: ToBookFilter) => router.replace(toBookListHref(next), { scroll: false })
+  const searchParams = useSearchParams()
+  // The view (the filter, the search and the sort) lives in the address, so
+  // the booking screen's way back and its next row keep it.
+  const filter = toBookFilterFromSlug(searchParams.get(TO_BOOK_FILTER_PARAM))
+  const [search, setSearch] = useState(() => readListSearch(searchParams))
+  useListViewAddress(TO_BOOK_PATH, { [LIST_SEARCH_KEY]: search })
+  // Only the rows on screen are drawn: a long backlog redrew every row on each
+  // key in the search. The counts, the walk and the search cover all of them.
+  const [visibleCount, setVisibleCount] = useState(SHOW_MORE_STEP)
+  const fromTheTop = () => setVisibleCount(SHOW_MORE_STEP)
+  const searchFor = (text: string) => {
+    setSearch(text)
+    fromTheTop()
+  }
+  // Bankrader's sort: the Datum and Belopp heads, newest first until pressed.
+  const { column: sortColumn, direction: sortDirection, toggle: toggleSort } = useUrlSort(
+    TX_SORT_COLUMNS,
+    TX_SORT_DEFAULT_COLUMN,
+    fromTheTop,
+    TX_SORT_DEFAULT_DIRECTION,
+  )
+  const sort = { column: sortColumn, direction: sortDirection }
+  const listHref = toBookListHref(filter, { search, sort })
+  const setFilter = (next: ToBookFilter) => {
+    fromTheTop()
+    router.replace(toBookListHref(next, { search, sort }), { scroll: false })
+  }
   const { rows, skattekonto, loading, failed, retry, refreshBankRows, refreshSkattekonto, readyMatches, readyPending } =
     useToBookRows()
   const { canWrite } = useCanWrite()
@@ -112,7 +144,8 @@ export function ToBookList({ inkorgV2Enabled }: { inkorgV2Enabled: boolean }) {
     onMatched: () => void refreshBankRows(),
     onShowIgnored: () => router.push(IGNORED_ROWS_HREF),
   })
-  const shown = rows.filter((r) => inToBookFilter(r, filter))
+  const shown = toBookShownRows(rows, { filter, search, sort })
+  const searching = search.trim() !== ''
   // Betalning only while the rows on screen come from more than one source:
   // with one bank account it said the same name on every row. The booking
   // screen a row opens still names the account.
@@ -133,9 +166,9 @@ export function ToBookList({ inkorgV2Enabled }: { inkorgV2Enabled: boolean }) {
       case 'bank_rows':
         return bankRowMatchHref(row.transactionId as string)
       case 'screen':
-        return bookingScreenHref(toBookScreenSubject(row), toBookListHref(filter))
+        return bookingScreenHref(toBookScreenSubject(row), listHref)
       default:
-        return inboxFocusHref(inboxBase, row.inboxItemId as string, toBookListHref(filter))
+        return inboxFocusHref(inboxBase, row.inboxItemId as string, listHref)
     }
   }
 
@@ -201,28 +234,48 @@ export function ToBookList({ inkorgV2Enabled }: { inkorgV2Enabled: boolean }) {
       {/* Each chip keeps its label on one line, and the row scrolls on its
           own when it is wider than a phone: the page never grows wider than
           the screen. */}
-      <div className="overflow-x-auto">
-        <SegmentedControl
-          aria-label={t('filter_label')}
-          value={filter}
-          onChange={setFilter}
-          className="whitespace-nowrap"
-          // Skattekonto and Att matcha are filters only where there are such rows.
-          options={TO_BOOK_FILTERS.filter(
-            (f) => (f !== 'skattekonto' && f !== 'suggested') || counts[f] > 0 || filter === f,
-          ).map((f) => ({
-            value: f,
-            label: filterLabel[f],
-            // Not known until the rows are read: a 0 then would be a claim.
-            count: loading || failed ? undefined : counts[f],
-          }))}
-        />
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="overflow-x-auto">
+          <SegmentedControl
+            aria-label={t('filter_label')}
+            value={filter}
+            onChange={setFilter}
+            className="whitespace-nowrap"
+            // Skattekonto and Att matcha are filters only where there are such rows.
+            options={TO_BOOK_FILTERS.filter(
+              (f) => (f !== 'skattekonto' && f !== 'suggested') || counts[f] > 0 || filter === f,
+            ).map((f) => ({
+              value: f,
+              label: filterLabel[f],
+              // Not known until the rows are read: a 0 then would be a claim.
+              count: loading || failed ? undefined : counts[f],
+            }))}
+          />
+        </div>
+        {/* Nothing to search in an empty list (convention 17). */}
+        {(loading || rows.length > 0 || searching) && (
+          <ToolbarSearch
+            containerClassName={TOOLBAR_SEARCH_END_CLASS}
+            placeholder={t('search_placeholder')}
+            aria-label={t('search_placeholder')}
+            value={search}
+            onChange={(e) => searchFor(e.target.value)}
+          />
+        )}
       </div>
 
       {failed ? (
         <LoadError title={t('load_error')} onRetry={() => void retry()} />
       ) : loading ? (
         <TableSkeleton rows={6} />
+      ) : shown.length === 0 && searching ? (
+        // No hits: one muted line in the list, as on Bankrader.
+        <div className="flex flex-wrap items-center gap-x-3 py-3 text-[13px] text-muted-foreground">
+          <span>{t('no_hits')}</span>
+          <Button variant="link" onClick={() => searchFor('')}>
+            {tCommon('clear_search')}
+          </Button>
+        </div>
       ) : shown.length === 0 ? (
         <EmptyState
           tone={filter === 'all' ? 'done' : 'empty'}
@@ -236,17 +289,27 @@ export function ToBookList({ inkorgV2Enabled }: { inkorgV2Enabled: boolean }) {
           <table className="w-full border-collapse text-sm sm:min-w-[720px]">
             <thead>
               <tr>
-                <th className={TH_CLASS}>{t('col_date')}</th>
+                <SortableTh
+                  label={t('col_date')}
+                  direction={sortColumn === 'date' ? sortDirection : null}
+                  onSort={() => toggleSort('date')}
+                />
                 {/* w-full: the name takes the width the other columns leave, and truncates only past it. */}
                 <th className={cn(TH_CLASS, 'w-full')}>{t('col_what')}</th>
                 {showPayment && <th className={cn(TH_CLASS, 'hidden sm:table-cell')}>{t('col_payment')}</th>}
                 <th className={cn(TH_CLASS, 'hidden sm:table-cell')}>{t('col_underlag')}</th>
-                <th className={cn(TH_CLASS, 'text-right')}>{t('col_amount')}</th>
+                <SortableTh
+                  label={t('col_amount')}
+                  direction={sortColumn === 'amount' ? sortDirection : null}
+                  onSort={() => toggleSort('amount')}
+                  className="text-right"
+                  align="right"
+                />
                 <th className={cn(TH_CLASS, 'w-8')} aria-hidden="true" />
               </tr>
             </thead>
             <tbody className="stagger-enter">
-              {shown.map((row) => (
+              {shown.slice(0, visibleCount).map((row) => (
                 <tr key={row.key} className="group cursor-pointer hover:bg-secondary/35" onClick={pressRowLink}>
                   <td className={cn(TD_CLASS, 'date-figures whitespace-nowrap text-muted-foreground')}>
                     {row.date ? formatDate(row.date) : ''}
@@ -327,6 +390,7 @@ export function ToBookList({ inkorgV2Enabled }: { inkorgV2Enabled: boolean }) {
               ))}
             </tbody>
           </table>
+          <ShowMoreFooter shown={visibleCount} total={shown.length} onMore={() => setVisibleCount((n) => n + SHOW_MORE_STEP)} />
         </div>
       )}
 
