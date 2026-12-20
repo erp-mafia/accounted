@@ -27,7 +27,7 @@ interface ShellRailProps {
   searchLabel: string
   /** Opens the command palette. */
   onSearch: () => void
-  /** The areas in rail order, a small gap between groups. */
+  /** The areas in rail order, a small gap between groups; in the byrå cockpit, its pages. */
   groups: RailEntry[][]
   /** Pinned at the bottom, in view without scrolling: Agenter, Inställningar, Byrå. */
   foot: RailEntry[]
@@ -46,6 +46,10 @@ interface ShellRailProps {
     controls: string
     onToggle: () => void
   }
+  /** A byrå's own mark above the search, where no sidebar beside the rail carries it. */
+  brand?: ReactNode
+  /** The person's menu as the last row, where no sidebar beside the rail carries it. */
+  user?: ReactNode
 }
 
 // A row of the rail: 28px, a 16px icon and the name beside it in 13px/500,
@@ -74,8 +78,12 @@ const RAIL_IDLE_CLASS = 'text-foreground/80 hover:bg-secondary/60 hover:text-for
  * name, and a tooltip appears only where it says more than the name does.
  * Creating is not on the rail: each area's sidebar has its create button,
  * and the command palette behind search lists the create actions.
+ *
+ * In the byrå cockpit, which is one area, the rows are that area's pages and
+ * the rail also holds the byrå's mark and the person's menu, so the page
+ * needs no sidebar beside it.
  */
-export function ShellRail({ ariaLabel, searchLabel, onSearch, groups, foot, disabledTitle, sidebarToggle }: ShellRailProps) {
+export function ShellRail({ ariaLabel, searchLabel, onSearch, groups, foot, disabledTitle, sidebarToggle, brand, user }: ShellRailProps) {
   const tip = (key: string, control: ReactNode, lines: (string | null | undefined)[]) => {
     const said = lines.filter((line): line is string => !!line)
     if (said.length === 0) return <Fragment key={key}>{control}</Fragment>
@@ -129,6 +137,7 @@ export function ShellRail({ ariaLabel, searchLabel, onSearch, groups, foot, disa
       aria-label={ariaLabel}
       className="hidden w-[var(--rail-w)] flex-shrink-0 flex-col gap-1 py-3 md:flex"
     >
+      {brand && <div className="flex flex-shrink-0 flex-col px-1.5 pb-1.5">{brand}</div>}
       {/* 6px to the rail's edges, as the rows below have. */}
       <div className="flex flex-shrink-0 flex-col px-1.5">
         <button type="button" onClick={onSearch} className={cn(RAIL_ROW_CLASS, RAIL_IDLE_CLASS)}>
@@ -164,6 +173,7 @@ export function ShellRail({ ariaLabel, searchLabel, onSearch, groups, foot, disa
           </button>
         </div>
       )}
+      {user && <div className="flex flex-shrink-0 flex-col px-1.5 pt-1">{user}</div>}
     </nav>
   )
 }
