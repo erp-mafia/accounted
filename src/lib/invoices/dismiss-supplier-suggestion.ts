@@ -16,11 +16,11 @@ export type DismissSupplierSuggestionOutcome =
  * (readRejectedSupplierInvoices, lib/reconciliation/rejected-pairs.ts), so the
  * same invoice is not suggested for the row again. One thing outweighs the
  * answer: a payment order's own end-to-end id on the debit, where the bank
- * itself names the payment (settleOrderWithDebit). Not covered: a verifikat a
- * person links to the invoice, or posts by marking it paid, still looks for
- * its bank row by amount and date alone (autoReconcileTransactionForLinkedVoucher,
- * linkOpenBankRowsToVoucher). Books nothing and links nothing: the row stays open,
- * the invoice stays unpaid, and the person can still match the two by hand.
+ * itself names the payment (settleOrderWithDebit). A verifikat a person links
+ * to the invoice, or posts by marking it paid, looks for its bank row by amount
+ * and date, and never takes this row (readVouchersOfRejectedInvoices). Books
+ * nothing and links nothing: the row stays open, the invoice stays unpaid, and
+ * the person can still match the two by hand.
  *
  * Clears only the suggestion the person saw: when the row points at another
  * invoice by now, or at none, that stands. Recorded before it is cleared: a

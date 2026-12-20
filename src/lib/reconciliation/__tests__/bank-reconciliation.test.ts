@@ -54,9 +54,14 @@ vi.mock('@/lib/transactions/link-learning', async (importOriginal) => {
 
 // The pairs a person has turned down. Their reader has its own suite
 // (rejected-pairs.test.ts); here only what a run does with them.
-const { readRejectedPairsMock } = vi.hoisted(() => ({ readRejectedPairsMock: vi.fn() }))
-vi.mock('../rejected-pairs', () => ({
+const { readRejectedPairsMock, readVouchersOfRejectedInvoicesMock } = vi.hoisted(() => ({
+  readRejectedPairsMock: vi.fn(),
+  readVouchersOfRejectedInvoicesMock: vi.fn(async (..._args: unknown[]): Promise<Map<string, Set<string>>> => new Map()),
+}))
+vi.mock('../rejected-pairs', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../rejected-pairs')>()),
   readRejectedPairs: (...args: unknown[]) => readRejectedPairsMock(...args),
+  readVouchersOfRejectedInvoices: (...args: unknown[]) => readVouchersOfRejectedInvoicesMock(...args),
 }))
 
 import {
@@ -1149,6 +1154,44 @@ describe('runReconciliation', () => {
       await expect(
         runReconciliation(supabase as never, 'company-1', 'user-1', { dryRun: false, skipRejectedPairs: true }),
       ).rejects.toThrow('boom')
+    })
+  })
+
+  describe('a verifikat that paid a supplier invoice a person has dismissed for the row', () => {
+    const row = makeTransaction({ id: 'tx-1', amount: -500, date: '2024-06-15', currency: 'SEK' })
+    const paid = makeGLLine({ line_id: 'line-paid', journal_entry_id: 'je-paid', credit_amount: 500, entry_date: '2024-06-15' })
+
+    it('is left out of every run, and the row takes the next verifikat that fits', async () => {
+      readVouchersOfRejectedInvoicesMock.mockResolvedValueOnce(new Map([['tx-1', new Set(['je-paid'])]]))
+      const { supabase, enqueue } = createQueueMockSupabase()
+      enqueue(...candidateReads([paid, makeGLLine({ line_id: 'line-next', journal_entry_id: 'je-next', credit_amount: 500, entry_date: '2024-06-17' })]))
+      enqueue({ data: [row] })
+
+      const result = await runReconciliation(supabase as never, 'company-1', 'user-1', { dryRun: true })
+
+      expect(readVouchersOfRejectedInvoicesMock).toHaveBeenCalledWith(expect.anything(), 'company-1', ['tx-1'])
+      expect(result.matches.map((m) => [m.transaction.id, m.glLine.journal_entry_id])).toEqual([['tx-1', 'je-next']])
+    })
+
+    it('is left out beside the verifikat turned down for the same row', async () => {
+      readVouchersOfRejectedInvoicesMock.mockResolvedValueOnce(new Map([['tx-1', new Set(['je-paid'])]]))
+      readRejectedPairsMock.mockResolvedValue(new Map([['tx-1', new Set(['je-next'])]]))
+      const { supabase, enqueue } = createQueueMockSupabase()
+      enqueue(...candidateReads([paid, makeGLLine({ line_id: 'line-next', journal_entry_id: 'je-next', credit_amount: 500, entry_date: '2024-06-17' })]))
+      enqueue({ data: [row] })
+
+      const result = await runReconciliation(supabase as never, 'company-1', 'user-1', { dryRun: true, skipRejectedPairs: true })
+
+      expect(result.matches).toEqual([])
+    })
+
+    it('stops the run when the dismissals cannot be read', async () => {
+      readVouchersOfRejectedInvoicesMock.mockRejectedValueOnce(new Error('boom'))
+      const { supabase, enqueue } = createQueueMockSupabase()
+      enqueue(...candidateReads([paid]))
+      enqueue({ data: [row] })
+
+      await expect(runReconciliation(supabase as never, 'company-1', 'user-1', { dryRun: false })).rejects.toThrow('boom')
     })
   })
 

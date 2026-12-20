@@ -50,7 +50,9 @@ import {
   type SettleableSupplierInvoice,
 } from '@/lib/invoices/settle-supplier-payment'
 import type { OperationContext } from '@/lib/operations/types'
+import { dismissSupplierInvoiceSuggestion } from '@/lib/invoices/dismiss-supplier-suggestion'
 import { manualLink } from '@/lib/reconciliation/bank-reconciliation'
+import { runUnattendedReconciliationSweep } from '@/lib/reconciliation/unattended-sweep'
 
 const pool = () => getPool()
 const log = { debug: () => {}, info: () => {}, warn: () => {}, error: () => {}, child: () => log } as never
@@ -491,6 +493,33 @@ describe('a supplier invoice marked paid meets its open bank row', () => {
     expect(outcome).toMatchObject({ ok: true, newStatus: 'paid' })
     if (!outcome.ok) throw new Error('supplier payment refused')
     expect(await rowState(row)).toEqual(linkedTo(outcome.journalEntryId))
+  })
+
+  it('never takes a row the person has dismissed the invoice for, nor does a later sweep, and a person still can', async () => {
+    const b = await company()
+    const invoice = await supplierInvoice(b)
+    const row = await openRow(b, -TOTAL)
+    await pool().query(`UPDATE public.transactions SET potential_supplier_invoice_id = $1 WHERE id = $2`, [invoice.id, row])
+    const dismissed = await runWithActor({ type: 'user' }, () =>
+      dismissSupplierInvoiceSuggestion(b.client, b.companyId, b.userId, row, invoice.id),
+    )
+    expect(dismissed).toEqual({ ok: true, cleared: true })
+
+    const outcome = await markSupplierPaid(b, invoice)
+
+    expect(outcome).toMatchObject({ ok: true, newStatus: 'paid' })
+    if (!outcome.ok) throw new Error('supplier payment refused')
+    expect(await rowState(row)).toEqual(OPEN)
+
+    const sweep = await runWithActor({ type: 'user' }, () => runUnattendedReconciliationSweep(b.client, b.companyId, b.userId))
+    expect(sweep).toMatchObject({ applied: 0, suggested: 0, errors: 0 })
+    expect(await rowState(row)).toEqual(OPEN)
+
+    const linked = await runWithActor({ type: 'user' }, () =>
+      manualLink(b.client, b.companyId, row, outcome.journalEntryId, b.userId, '1930', { linkBasis: { basis: 'user_confirmed' } }),
+    )
+    expect(linked).toMatchObject({ success: true })
+    expect((await rowState(row)).journal_entry_id).toBe(outcome.journalEntryId)
   })
 
   it('links it after an overridden duplicate guard too', async () => {

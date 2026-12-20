@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import { createRowsMockSupabase, createTableMockSupabase } from '@/tests/helpers'
-import { readRejectedPairs, readRejectedSupplierInvoices } from '../rejected-pairs'
+import { readRejectedPairs, readRejectedSupplierInvoices, readVouchersOfRejectedInvoices } from '../rejected-pairs'
 
 const COMPANY = 'company-1'
 const cleared = (transactionId: string, entryId: string | null, companyId: string | null = COMPANY) => ({
@@ -72,15 +72,15 @@ describe('readRejectedPairs', () => {
   })
 })
 
-describe('readRejectedSupplierInvoices', () => {
-  const dismissed = (transactionId: string, invoiceId: string, companyId: string | null = COMPANY) => ({
-    company_id: companyId,
-    transaction_id: transactionId,
-    supplier_invoice_id: invoiceId,
-    action: 'suggestion_cleared',
-    previous_state: { potential_supplier_invoice_id: invoiceId },
-  })
+const dismissed = (transactionId: string, invoiceId: string, companyId: string | null = COMPANY) => ({
+  company_id: companyId,
+  transaction_id: transactionId,
+  supplier_invoice_id: invoiceId,
+  action: 'suggestion_cleared',
+  previous_state: { potential_supplier_invoice_id: invoiceId },
+})
 
+describe('readRejectedSupplierInvoices', () => {
   it('answers the supplier invoices turned down, apart from the verifikat turned down for the same row', async () => {
     const tables = {
       payment_match_log: [
@@ -105,5 +105,41 @@ describe('readRejectedSupplierInvoices', () => {
     })
 
     expect(await readRejectedSupplierInvoices(supabase as never, COMPANY, ['tx-1'])).toEqual(new Map())
+  })
+})
+
+describe('readVouchersOfRejectedInvoices', () => {
+  const payment = (id: string, invoiceId: string, entryId: string | null, companyId = COMPANY) => ({
+    id,
+    company_id: companyId,
+    supplier_invoice_id: invoiceId,
+    journal_entry_id: entryId,
+  })
+
+  it('answers every verifikat that paid a dismissed invoice, for the row it was dismissed for', async () => {
+    const { supabase } = createRowsMockSupabase({
+      payment_match_log: [dismissed('tx-1', 'si-1'), dismissed('tx-2', 'si-2'), dismissed('tx-3', 'si-unpaid')],
+      supplier_invoice_payments: [
+        payment('p-1', 'si-1', 'je-1a'),
+        payment('p-2', 'si-1', 'je-1b'),
+        payment('p-3', 'si-2', 'je-2'),
+        payment('p-4', 'si-other', 'je-other'),
+        payment('p-5', 'si-1', 'je-elsewhere', 'company-2'),
+      ],
+    })
+
+    expect(await readVouchersOfRejectedInvoices(supabase as never, COMPANY, ['tx-1', 'tx-2', 'tx-3'])).toEqual(
+      new Map([
+        ['tx-1', new Set(['je-1a', 'je-1b'])],
+        ['tx-2', new Set(['je-2'])],
+      ]),
+    )
+  })
+
+  it('reads no payments when nothing was dismissed', async () => {
+    const { supabase } = createRowsMockSupabase({ payment_match_log: [], supplier_invoice_payments: [] })
+
+    expect(await readVouchersOfRejectedInvoices(supabase as never, COMPANY, ['tx-1'])).toEqual(new Map())
+    expect(supabase.from).not.toHaveBeenCalledWith('supplier_invoice_payments')
   })
 })
