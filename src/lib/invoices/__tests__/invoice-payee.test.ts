@@ -137,6 +137,8 @@ describe('snapshotInvoicePayee', () => {
     const [update] = findCalls('invoices', 'update')
     expect((update[0] as { payment_details: { plusgiro: string } }).payment_details.plusgiro).toBe('123456-7')
     expect(findCalls('invoices', 'eq')).toContainEqual(['id', 'inv-1'])
+    // Never onto a draft that was saved with another account since.
+    expect(findCalls('invoices', 'eq')).toContainEqual(['payment_cash_account_id', CA_1])
   })
 
   it('does not rewrite an unchanged snapshot', async () => {

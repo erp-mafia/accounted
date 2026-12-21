@@ -274,7 +274,7 @@ export type MarkSentAndBookResult =
       errorCode:
         | 'INVOICE_MARK_SENT_STATUS_FAILED'
         | 'INVOICE_MARK_SENT_RACE'
-        /** Still a draft, but saved again since the caller read it (ISSUED_AS_READ). */
+        /** Still a draft, but saved again since the caller read it. */
         | 'INVOICE_CHANGED_DURING_ISSUE'
         | 'INVOICE_MARK_SENT_BOOK_FAILED'
         /** Issued, and whether its verifikat was posted could not be read: Bokför finishes it. */
@@ -354,29 +354,6 @@ export async function issueStandingRefusal(
 }
 
 /**
- * What the PDF, the delivery and the verifikat are built on: who pays, where
- * to, when and how much. The caller read the draft before it took a number,
- * rendered the PDF and fetched a payment link, and a draft can be saved again
- * meanwhile: these must still be what was read. The number, the frozen payee
- * and the payment link are left out, since the caller writes them itself in
- * between, and so is updated_at, which those writes move.
- */
-const ISSUED_AS_READ = [
-  'customer_id',
-  'payment_cash_account_id',
-  'invoice_date',
-  'due_date',
-  'delivery_date',
-  'currency',
-  'exchange_rate',
-  'subtotal',
-  'vat_amount',
-  'vat_treatment',
-  'total',
-  'deduction_total',
-] as const satisfies ReadonlyArray<keyof Invoice>
-
-/**
  * The issue step every path runs BEFORE an invoice reaches anyone: compare-
  * and-set the numbered draft to 'sent', then (a real invoice that books at
  * issue under faktureringsmetoden) post and link its revenue verifikat.
@@ -416,19 +393,37 @@ export async function markInvoiceSentAndBook(
   if (standing) return { ok: false, errorCode: standing.code, ...(standing.details ? { details: standing.details } : {}) }
 
   // Compare-and-set prevents two concurrent requests from posting two journal
-  // entries for the same draft, and an issue of a draft that was saved again
-  // since it was read.
+  // entries for the same draft, and an issue of a draft saved again since it
+  // was read: the caller took a number, rendered the PDF and made a payment
+  // link meanwhile. So what those and the verifikat are built on (who pays,
+  // where to, when and how much) must still be what was read. The number, the
+  // frozen payee and the link are left out, since the caller writes them
+  // itself, and so is updated_at, which those writes move. match() skips
+  // undefined: a value the caller did not read refuses nothing.
   let draftAsRead = supabase
     .from('invoices')
     .update({ status: 'sent' })
     .eq('id', id)
     .eq('company_id', companyId)
     .eq('status', 'draft')
-  for (const column of ISSUED_AS_READ) {
-    const value = invoice[column]
-    if (value === undefined) continue
-    draftAsRead = value === null ? draftAsRead.is(column, null) : draftAsRead.eq(column, value)
-  }
+    .match({
+      customer_id: invoice.customer_id ?? undefined,
+      payment_cash_account_id: invoice.payment_cash_account_id ?? undefined,
+      invoice_date: invoice.invoice_date ?? undefined,
+      due_date: invoice.due_date ?? undefined,
+      delivery_date: invoice.delivery_date ?? undefined,
+      currency: invoice.currency ?? undefined,
+      exchange_rate: invoice.exchange_rate ?? undefined,
+      subtotal: invoice.subtotal ?? undefined,
+      vat_amount: invoice.vat_amount ?? undefined,
+      vat_treatment: invoice.vat_treatment ?? undefined,
+      total: invoice.total ?? undefined,
+      deduction_total: invoice.deduction_total ?? undefined,
+    })
+  // The three a draft usually leaves empty: set since, it was changed too.
+  if (invoice.payment_cash_account_id === null) draftAsRead = draftAsRead.is('payment_cash_account_id', null)
+  if (invoice.delivery_date === null) draftAsRead = draftAsRead.is('delivery_date', null)
+  if (invoice.exchange_rate === null) draftAsRead = draftAsRead.is('exchange_rate', null)
   const { data: updatedRows, error: updateError } = await draftAsRead.select('id')
 
   if (updateError) {

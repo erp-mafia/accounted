@@ -119,11 +119,15 @@ export async function snapshotInvoicePayee(
   const payee = cashAccountPayee(account)
   const current = invoice.payment_details ?? null
   if (opts.persist !== false && JSON.stringify(current) !== JSON.stringify(payee)) {
+    // Only on the account it belongs to: a draft saved with another choice
+    // since it was read keeps that one, and the issue step refuses it
+    // (INVOICE_CHANGED_DURING_ISSUE).
     const { error } = await supabase
       .from('invoices')
       .update({ payment_details: payee })
       .eq('id', invoice.id)
       .eq('company_id', companyId)
+      .eq('payment_cash_account_id', cashAccountId)
     if (error) {
       // Issue must not continue: the document would print a payee the row
       // does not carry, and a later re-render would disagree with it.
