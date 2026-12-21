@@ -7,7 +7,9 @@ import {
   DialogContent,
   DialogHeader,
   DialogTitle,
+  DialogFailure,
   DialogFooter,
+  useDialogFailure,
 } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
@@ -96,6 +98,7 @@ export default function PaymentFileDialog({
   // Why the preview could not be read: said in the dialog, with "Försök igen".
   const [previewError, setPreviewError] = useState<string | null>(null)
   const [creating, setCreating] = useState(false)
+  const [failure, setFailure] = useDialogFailure(open)
   const [confirmAlreadyBatched, setConfirmAlreadyBatched] = useState(false)
   // Per-line editable overrides, keyed by invoice id. Values stay as input
   // strings so partially-typed numbers do not fight the user.
@@ -161,6 +164,7 @@ export default function PaymentFileDialog({
     !creating
 
   async function handleCreate() {
+    setFailure(null)
     if (!preview || creating) return
     setCreating(true)
     try {
@@ -178,11 +182,7 @@ export default function PaymentFileDialog({
       })
       const body = await res.json()
       if (!res.ok) {
-        toast({
-          title: t('create_failed_title'),
-          description: getErrorMessage(body, { locale }),
-          variant: 'destructive',
-        })
+        setFailure(`${t('create_failed_title')}: ${getErrorMessage(body, { locale })}`)
         // The server re-evaluated and something changed since the preview:
         // reload so the dialog shows the state the refusal was based on.
         loadPreview()
@@ -371,6 +371,7 @@ export default function PaymentFileDialog({
             )}
 
             <DialogFooter>
+              {failure && <DialogFailure>{failure}</DialogFailure>}
               <Button
                 variant="ghost"
                 onClick={() => onOpenChange(false)}

@@ -6,9 +6,11 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFailure,
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  useDialogFailure,
 } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -89,6 +91,7 @@ export default function MarkOrderBookedDialog({
   const [search, setSearch] = useState('')
   const [selected, setSelected] = useState('')
   const [submitting, setSubmitting] = useState(false)
+  const [failure, setFailure] = useDialogFailure(open)
   const [failures, setFailures] = useState<{ marked: number; rows: BulkMarkResult[] } | null>(null)
 
   // The days the orders were paid, first and last: one order has the same
@@ -170,6 +173,7 @@ export default function MarkOrderBookedDialog({
   const unpaidCount = orders.filter((o) => o.row_type === 'order' && !o.is_paid).length
 
   async function handleConfirm() {
+    setFailure(null)
     setSubmitting(true)
     try {
       const link = selected ? { journal_entry_id: selected } : {}
@@ -183,15 +187,11 @@ export default function MarkOrderBookedDialog({
       )
       const json = await res.json()
       if (!res.ok || json.error) {
-        toast({
-          title: several ? t('mark_bulk_failed') : t('mark_failed'),
-          description: getErrorMessage(json, {
+        setFailure(`${several ? t('mark_bulk_failed') : t('mark_failed')}: ${getErrorMessage(json, {
             context: 'transaction',
             statusCode: res.status,
             locale: errorLocale,
-          }),
-          variant: 'destructive',
-        })
+          })}`)
         return
       }
       onMarked()
@@ -206,7 +206,7 @@ export default function MarkOrderBookedDialog({
       }
       onOpenChange(false)
     } catch {
-      toast({ title: several ? t('mark_bulk_failed') : t('mark_failed'), variant: 'destructive' })
+      setFailure(several ? t('mark_bulk_failed') : t('mark_failed'))
     } finally {
       setSubmitting(false)
     }
@@ -333,6 +333,7 @@ export default function MarkOrderBookedDialog({
         )}
 
         <DialogFooter>
+          {failure && <DialogFailure>{failure}</DialogFailure>}
           {failures ? (
             <Button variant="outline" onClick={() => onOpenChange(false)}>
               {t('bulk_close')}
