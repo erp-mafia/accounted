@@ -15420,6 +15420,13 @@ const DB_CONFLICTS = {
     message_sv: 'Semesterlöneskulden stämdes nyss av i en annan körning. Ladda om sidan, så visas vad som är kvar att bokföra.',
     message_en: 'The vacation liability was just reconciled by another request. Reload the page to see what is left to post.',
   },
+  // 20261221200000 (refuse_vacation_liability_reconcile_draft_rename): a
+  // reconcile draft keeps its text, which the posting guard above reads.
+  VACATION_LIABILITY_RECONCILE_DRAFT_RENAMED: {
+    httpStatus: 409,
+    message_sv: 'Texten på ett utkast till avstämning av semesterlöneskulden kan inte ändras. Ta bort utkastet och stäm av semesterlöneskulden igen.',
+    message_en: 'The text of a vacation liability reconcile draft cannot be changed. Delete the draft and reconcile the vacation liability again.',
+  },
   BANK_BOOKING_SOURCE_CHANGED: {
     httpStatus: 409,
     message_sv: 'Transaktionen har ändrats sedan du öppnade den. Ladda om sidan och bokför igen.',

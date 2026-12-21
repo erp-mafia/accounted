@@ -154,7 +154,11 @@ describe('reconcileVacationLiability', () => {
 
     const before = await sourceWith(none)
     expect(await sourceWith(runAndClose)).toBe(before)
-    expect(await sourceWith(reconciled)).not.toBe(before)
+    const once = await sourceWith(reconciled)
+    expect(once).not.toBe(before)
+    // A row read twice, as across a page boundary that moved, names the same set.
+    const twice = { ...none, journal_entries: { data: [{ id: 'je-reconcile', source_id: 'source-1' }, { id: 'je-reconcile', source_id: 'source-1' }] } }
+    expect(await sourceWith(twice)).toBe(once)
   })
 
   it('names the same source for two requests that read the same reconciles, so the database posts one', async () => {

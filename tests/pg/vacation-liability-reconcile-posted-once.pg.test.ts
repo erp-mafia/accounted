@@ -16,10 +16,13 @@ import { seedCompany } from './fixtures'
  * salary_payment verifikat named "Semesterlöneskuld per ..." while another
  * salary_payment verifikat of the company with the same source_id is posted
  * or stornoed (PT409 VACATION_LIABILITY_RECONCILE_ALREADY_POSTED), read under
- * the company row lock every commit takes first. A refused commit draws no
- * voucher number. Another source (what production posts before the service
- * change) and a salary run's own verifikat, which share their run's
- * source_id, are not refused.
+ * the company row lock every commit takes first. A reconcile draft keeps
+ * its description until it is posted or cancelled
+ * (refuse_vacation_liability_reconcile_draft_rename), so the posting guard
+ * cannot be passed by renaming it. A refused commit draws
+ * no voucher number. Another source (what production posts before the
+ * service change), a salary run's own verifikat, which share their run's
+ * source_id, and a semesterårsavslut's are not refused.
  */
 
 type Seed = Awaited<ReturnType<typeof seedCompany>>
@@ -83,6 +86,25 @@ async function numbersDrawn(seed: Seed): Promise<number> {
     [seed.companyId],
   )
   return Number(rows[0]?.drawn ?? 0)
+}
+
+async function salaryRun(seed: Seed): Promise<string> {
+  const id = randomUUID()
+  await getPool().query(
+    `INSERT INTO public.salary_runs (id, company_id, user_id, period_year, period_month, payment_date, status)
+     VALUES ($1, $2, $3, 2026, 10, '2026-10-25', 'draft')`,
+    [id, seed.companyId, seed.userId],
+  )
+  return id
+}
+
+async function vacationYearClosure(seed: Seed): Promise<string> {
+  const { rows } = await getPool().query<{ id: string }>(
+    `INSERT INTO public.vacation_year_closures (company_id, vacation_year_start, report)
+     VALUES ($1, '2025-04-01', '{}'::jsonb) RETURNING id`,
+    [seed.companyId],
+  )
+  return rows[0]!.id
 }
 
 async function refusal(promise: Promise<unknown>) {
@@ -227,7 +249,7 @@ describe('refuse_second_vacation_liability_reconcile: a semesterlöneskuld recon
     expect(await numbersDrawn(seed)).toBe(1)
   })
 
-  it('posts one computed from a later set (another source), and one with a random source as production posts today', async () => {
+  it('posts one computed from a later set (another source), and one with a fresh random source as production posts today', async () => {
     const seed = await seedCompany()
     await postedReconcile(seed)
     const later = await postedReconcile(seed, { sourceId: randomUUID() })
@@ -238,15 +260,44 @@ describe('refuse_second_vacation_liability_reconcile: a semesterlöneskuld recon
     }
   })
 
-  it("leaves a salary run's own verifikat alone: they share their run's source_id", async () => {
+  it("leaves a salary run's and a semesterårsavslut's own verifikat alone: they share their source_id", async () => {
     const seed = await seedCompany()
-    const run = randomUUID()
-    const salary = await postedReconcile(seed, { sourceId: run, description: 'Lön 2026-10' })
-    const vacation = await postedReconcile(seed, { sourceId: run, description: 'Lön 2026-10: semesterlöneskuld' })
+    const run = await salaryRun(seed)
+    const closure = await vacationYearClosure(seed)
+    const posted = [
+      await postedReconcile(seed, { sourceId: run, description: 'Lön 2026-10' }),
+      await postedReconcile(seed, { sourceId: run, description: 'Lön 2026-10: Semesterlöneskuld' }),
+      await postedReconcile(seed, { sourceId: closure, description: 'Semesterårsavslut 2025: justering semesterlöneskuld' }),
+      await postedReconcile(seed, { sourceId: closure, description: 'Semesterårsavslut 2025: justering semesterlöneskuld' }),
+    ]
 
-    for (const id of [salary, vacation]) {
+    for (const id of posted) {
       expect(await entryState(id)).toMatchObject({ status: 'posted' })
     }
+  })
+
+  it('keeps the text of a reconcile draft, so a draft left behind cannot be renamed past the guard', async () => {
+    const seed = await seedCompany()
+    const stale = await insertDraft(seed)
+    await postedReconcile(seed)
+    // What updateDraftEntry would do to a draft left behind.
+    const rename = (id: string, text: string) =>
+      getPool().query(`UPDATE public.journal_entries SET description = $2 WHERE id = $1`, [id, text])
+
+    expect(await refusal(rename(stale, 'Semesterskuld oktober'))).toEqual({
+      code: 'PT409',
+      message: 'VACATION_LIABILITY_RECONCILE_DRAFT_RENAMED',
+      detail: stale,
+    })
+    // Its lines may change, and it can still be cancelled.
+    await getPool().query(`UPDATE public.journal_entries SET status = 'cancelled' WHERE id = $1`, [stale])
+    expect(await entryState(stale)).toMatchObject({ status: 'cancelled' })
+
+    // Another draft, and a salary run's draft, are renamed as before.
+    const manual = await insertDraft(seed, { sourceId: null })
+    await rename(manual, 'Semesterskuld oktober, manuell')
+    const run = await insertDraft(seed, { sourceId: await salaryRun(seed), description: 'Lön 2026-10' })
+    await rename(run, 'Lön oktober')
   })
 
   it('a stornoed reconcile still holds its source: a request computed before it is refused, one computed after posts', async () => {

@@ -233,8 +233,8 @@ export async function reconcileVacationLiability(
  * reconcile computed from it stands. A reconcile verifikat is a salary_payment
  * verifikat that names neither a salary run nor a semesterårsavslut: those
  * are left out, so a run booked between two requests' reads does not set
- * them apart. Read by source_id, never by the description an inline rättelse
- * may change.
+ * them apart. Read by source_id, never by the description, which an inline
+ * rättelse may change on a posted verifikat.
  */
 async function reconcileSourceId(supabase: SupabaseClient, companyId: string): Promise<string> {
   // The verifikat first, then the runs and closures they may name: a run or
@@ -259,9 +259,12 @@ async function reconcileSourceId(supabase: SupabaseClient, companyId: string): P
     ),
   ])
   const notReconciles = new Set([...runs, ...closures].map((row) => row.id))
-  const held = entries
-    .filter((entry) => entry.source_id && !notReconciles.has(entry.source_id))
-    .map((entry) => entry.id)
+  // A set: a row that moved across a page boundary while the pages were
+  // read comes back twice, and must not name another source.
+  const held = [
+    ...new Set(entries.filter((entry) => entry.source_id && !notReconciles.has(entry.source_id)).map((entry) => entry.id)),
+  ]
+    .sort()
     .join(',')
   const bytes = createHash('sha1')
     .update(`accounted:vacation-liability-reconcile:${companyId}:${held}`, 'utf8')
