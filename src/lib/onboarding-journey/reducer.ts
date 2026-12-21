@@ -128,7 +128,8 @@ interface JourneySnapshot {
   plannedForm: string | null
   /**
    * The facts a register (the lookup, SCB, a BankID role) wrote into
-   * `settings`, and the org number it said them about. They answer for that
+   * `settings`, or a personnummer settled by itself (the form), and the org
+   * number they are about. They answer for that
    * number only: another one drops each fact still as the register wrote it
    * (withOrgNumber), and what the owner answered stays. They go wherever the
    * answers go. Null when no register has spoken.
@@ -403,8 +404,13 @@ function continueManually(state: JourneyState): JourneyState {
     ? stay(state, {
         settings: wipeDownstream({ ...state.settings, company_name: undefined, entity_type: settled }),
         nameConfirmedForEf: false,
+        registerSaid: saidNow(state, { entity_type: settled }),
       })
-    : stay(state, { settings: { ...state.settings, entity_type: settled } })
+    : stay(state, {
+        settings: { ...state.settings, entity_type: settled },
+        // The number settled the form, so the form goes with the number.
+        registerSaid: saidNow(state, { entity_type: settled }),
+      })
   return go(withForm, nextCompanyStep(withForm))
 }
 
@@ -421,15 +427,18 @@ function nameIsFreelyChosen(entityType: CompanySettings['entity_type'] | undefin
  *   (product call 2026-09-11). A form whose org number is the owner's
  *   personnummer (enskild firma) has no registered name, so without lookup
  *   data it still names its verksamhet; the name stays editable in Settings.
+ *   A name the owner gave for another number is asked again, with that name
+ *   offered: the new number can be another company of another form.
  * - Address is asked only when the lookup did not provide one.
  * - F-skatt is asked whenever it is not lookup data.
  */
 function nextCompanyStep(state: JourneyState): JourneyStep {
   const s = state.settings
+  const saidByRegister = state.registerSaid?.facts.company_name === s.company_name
   const nameKnown =
-    !nameIsFreelyChosen(s.entity_type) || state.lookupRan || state.viaPrefill
-      ? Boolean(s.company_name)
-      : Boolean(s.company_name) && state.nameConfirmedForEf === true
+    Boolean(s.company_name) &&
+    (state.nameConfirmedForEf ||
+      (saidByRegister && (state.lookupRan || !nameIsFreelyChosen(s.entity_type) || state.viaPrefill)))
   if (!nameKnown) return 'name'
   if (!state.lookupRan && !state.addressAsked) return 'address'
   if (s.f_skatt === undefined) return 'fskatt'
