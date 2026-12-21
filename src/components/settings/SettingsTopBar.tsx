@@ -14,6 +14,7 @@ import {
   visibleSettingsSections,
   type SettingsGroupKey,
 } from '@/lib/navigation/settings-sections'
+import { useCameFrom } from '@/components/dashboard/use-came-from'
 import { useByraSettingsScope } from './useSettingsNavItems'
 
 /**
@@ -27,7 +28,8 @@ import { useByraSettingsScope } from './useSettingsNavItems'
  *
  * The title comes from the URL and the sections' own map, so it is on the
  * server render and can never differ from the sidebar's label. A page reached
- * from a hub (the bank under Kopplingar) names its hub as a link before it. A
+ * from a hub (the bank under Kopplingar) names its hub as a link before it,
+ * and a page opened from another (?fran=kallor) names that page instead. A
  * section the shell files under Agenter (Koppla en agent) carries that
  * area's label, without a group.
  */
@@ -73,6 +75,8 @@ const SECTION_GROUP = new Map(
 export function SettingsTopBarProvider({ children }: { children: React.ReactNode }) {
   const pathname = usePathname()
   const byraScope = useByraSettingsScope()
+  // Opened from another page (Källor's tiles): that page is the way back, not the hub the section is filed under.
+  const cameFrom = useCameFrom()
   const t = useTranslations('settings_nav')
   const tNav = useTranslations('nav')
   const [help, setHelp] = useState<HTMLElement | null>(null)
@@ -101,7 +105,9 @@ export function SettingsTopBarProvider({ children }: { children: React.ReactNode
       <div className="page-header mb-8 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div className="page-header-lead">
           <div className="flex items-center gap-2">
-            {hub ? (
+            {cameFrom ? (
+              <PageHeaderParent label={cameFrom.label} href={cameFrom.href} />
+            ) : hub ? (
               <PageHeaderParent label={t(settingsMessageKey(hub) as never)} href={`/settings/${hub}${byraScope ? '?ctx=byra' : ''}`} />
             ) : group ? (
               <span className="hidden shrink-0 items-center gap-1 sm:flex">

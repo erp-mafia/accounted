@@ -11,6 +11,7 @@ import { blurNumberFieldOnWheel } from '@/components/ui/number-wheel'
 import { Switch } from '@/components/ui/switch'
 import { ViewerLock } from '@/components/ui/viewer-lock'
 import { SettingsTopBarPortal, useSettingsTopBarSlots } from './SettingsTopBar'
+import { useCameFrom } from '@/components/dashboard/use-came-from'
 import {
   Select,
   SelectContent,
@@ -96,14 +97,16 @@ export function SettingsSectionHeader({ title, intro, action, mark }: SettingsSe
 export function SettingsBackLink({ href, label }: { href: string; label: string }) {
   // The settings top bar names the hub before the page's own name.
   const topBar = useSettingsTopBarSlots()
+  // Opened from another page (Källor's tiles): that page is the way back.
+  const cameFrom = useCameFrom()
   if (topBar) return null
   return (
     <Link
-      href={href}
+      href={cameFrom?.href ?? href}
       className="mb-2 inline-flex items-center gap-1 text-xs text-muted-foreground transition-colors duration-150 hover:text-foreground"
     >
       <ChevronLeftIcon className="h-3.5 w-3.5" aria-hidden="true" />
-      {label}
+      {cameFrom?.label ?? label}
     </Link>
   )
 }

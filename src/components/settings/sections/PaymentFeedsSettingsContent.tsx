@@ -38,6 +38,7 @@ import { useCanWrite } from '@/lib/hooks/use-can-write'
 import { useBasCatalog } from '@/lib/hooks/use-bas-catalog'
 import { useAccounts, useCashAccounts } from '@/lib/reference-data/hooks'
 import { formatDate } from '@/lib/utils'
+import { paymentFeedLabel } from '@/lib/webshop-orders/payment-feeds/provider-label'
 
 const API = '/api/webshop-orders/payment-feeds'
 
@@ -132,7 +133,7 @@ export function PaymentFeedsSettingsContent() {
   const disconnect = (connection: PaymentFeedConnectionJson) =>
     confirm(
       {
-        title: t('disconnect_title', { provider: connection.provider_name }),
+        title: t('disconnect_title', { provider: paymentFeedLabel(connection.provider_name) }),
         description: t('disconnect_description'),
         confirmLabel: t('disconnect_confirm'),
       },
@@ -196,7 +197,7 @@ export function PaymentFeedsSettingsContent() {
                 </SettingsRow>
               ) : (
                 offered.map((provider) => (
-                  <SettingsRow key={provider.ref} label={<MarkedLabel provider={provider.displayName}>{provider.displayName}</MarkedLabel>} help={provider.setupNoteSv ?? undefined}>
+                  <SettingsRow key={provider.ref} label={<MarkedLabel provider={provider.displayName}>{paymentFeedLabel(provider.displayName)}</MarkedLabel>} help={provider.setupNoteSv ?? undefined}>
                     <SettingsRowEnd>
                       <Button
                         variant="outline"
@@ -244,7 +245,7 @@ export function PaymentFeedsSettingsContent() {
 }
 
 function connectionLabel(connection: PaymentFeedConnectionJson): string {
-  return `${connection.provider_name} (${connection.merchant_name ?? connection.merchant_ref})`
+  return `${paymentFeedLabel(connection.provider_name)} (${connection.merchant_name ?? connection.merchant_ref})`
 }
 
 /** A row's label behind the provider's mark, as the rows on Kopplingar start. */
@@ -511,7 +512,7 @@ function ConnectionSettings({
             <SettingsRow
               label={t('payouts_account_label')}
               htmlFor={`payment-feed-payouts-account-${connection.id}`}
-              help={t('payouts_account_help', { provider: connection.provider_name })}
+              help={t('payouts_account_help', { provider: paymentFeedLabel(connection.provider_name) })}
               align="baseline"
             >
               <AccountCombobox
