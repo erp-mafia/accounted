@@ -378,8 +378,10 @@ export const WORKLIST_CATEGORIES = [
    * till {mottagare} gick inte igenom"), one item per invoice, opening the
    * invoice, where it is paid again. Shown in the Nu band: the supplier is
    * not paid.
-   * Pending:  the invoice's newest payment_orders row (by created_at) has
-   *           status 'rejected' or 'failed' and the invoice is still payable
+   * Pending:  the invoice's newest payment_orders row (by created_at) is one
+   *           the bank refused (bankRefusedStatus: rejected, failed, or
+   *           cancelled holding the bank's reason about the payment) and the
+   *           invoice is still payable
    *           (registered, approved, partially paid or overdue):
    *           lib/payments/orders/failed-payments.ts
    *           listInvoicesAfterFailedPayment.

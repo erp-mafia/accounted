@@ -1,6 +1,7 @@
 /**
- * The mail when the bank did not carry out a payment: rejected, or failed
- * (failed-payments.ts says why it exists). Run by the status cron after each
+ * The mail when the bank did not carry out a payment: rejected, failed, or
+ * refused in a signing and closed with it (bankRefusedStatus; failed-payments.ts
+ * says why it exists). Run by the status cron after each
  * status sync, over the payments that ended so within NOTIFY_WINDOW_HOURS:
  * a payment the sync itself found rejected is mailed about in the same run,
  * one found during a signing within the next run (15 minutes).
@@ -8,8 +9,8 @@
  * Who: the people behind the payment, the one who created it, approved it,
  * sent it for signing (payment_orders.user_id, approved_by, submitted_by) and
  * signed it with BankID (the signing's signer_user_id), less the person who
- * was on screen when the bank answered (the actor of the move to rejected or
- * failed, payment_order_events): they saw it in the dialog. Only active
+ * was on screen when the bank answered (the actor of the move that ended it,
+ * payment_order_events): they saw it in the dialog. Only active
  * members of the company with an email address, and not someone who has
  * switched mail off (notification_settings.email_enabled = false). There is
  * no switch for this mail alone: money that did not move is not a newsletter.
@@ -25,7 +26,8 @@
  * the window picks the payment up once it has.
  *
  * One mail per person and company per run, listing every payment of theirs
- * that ended: a basket the bank refused as a whole is one mail.
+ * that ended: a basket the bank refused as a whole is one mail, and one it
+ * closed for one of its payments names that one alone.
  *
  * Never throws for one company or person: the status sync's result stands.
  */
@@ -46,7 +48,7 @@ import { sendOutcome } from '@/lib/email/send-outcome'
 import type { Logger } from '@/lib/logger'
 import { resolveMemberEmails } from '@/lib/notifications/member-email'
 import { failedPaymentReasonText, type BankPaymentsTranslator } from './failed-payment-reason'
-import { FAILED_PAYMENT_ORDER_STATUSES } from './failed-payments'
+import { BANK_REFUSED_END_STATUSES, BANK_REFUSED_ORDER_FILTER, bankRefusedStatus } from './failed-payments'
 import { PAYMENTS_PAGE_PATH } from './page-path'
 import type { PaymentOrderRow } from './types'
 
@@ -77,6 +79,8 @@ type EndedOrder = Pick<
   | 'submitted_by'
   | 'batch_id'
   | 'status'
+  | 'cancelled_by'
+  | 'provider_payment_id'
   | 'supplier_invoice_id'
   | 'amount'
   | 'currency'
@@ -87,7 +91,7 @@ type EndedOrder = Pick<
 >
 
 export interface FailedPaymentMailResult {
-  /** Payments that ended rejected or failed within the window. */
+  /** Payments the bank refused (bankRefusedStatus) within the window. */
   considered: number
   /** Mails the provider took. */
   mailed: number
@@ -111,14 +115,14 @@ export async function notifyFailedPayments(writer: SupabaseClient, log: Logger, 
   const { data, error } = await writer
     .from('payment_orders')
     .select(
-      'id, company_id, user_id, approved_by, submitted_by, batch_id, status, supplier_invoice_id, amount, currency, requested_execution_date, payee_name, provider_error_code, provider_status_at',
+      'id, company_id, user_id, approved_by, submitted_by, batch_id, status, cancelled_by, provider_payment_id, supplier_invoice_id, amount, currency, requested_execution_date, payee_name, provider_error_code, provider_status_at',
     )
-    .in('status', [...FAILED_PAYMENT_ORDER_STATUSES])
+    .or(BANK_REFUSED_ORDER_FILTER)
     .gte('provider_status_at', since)
     .order('provider_status_at', { ascending: true })
     .limit(ORDER_LIMIT)
   if (error) throw error
-  const orders = (data ?? []) as unknown as EndedOrder[]
+  const orders = ((data ?? []) as unknown as EndedOrder[]).filter((order) => bankRefusedStatus(order))
   result.considered = orders.length
   if (orders.length === 0) return result
 
@@ -132,7 +136,7 @@ export async function notifyFailedPayments(writer: SupabaseClient, log: Logger, 
   const ids = orders.map((o) => o.id)
   const batchIds = [...new Set(orders.map((o) => o.batch_id).filter((id): id is string => Boolean(id)))]
   const [moves, batches, claims] = await Promise.all([
-    writer.from('payment_order_events').select('payment_order_id, actor_user_id').in('payment_order_id', ids).in('to_status', [...FAILED_PAYMENT_ORDER_STATUSES]),
+    writer.from('payment_order_events').select('payment_order_id, actor_user_id').in('payment_order_id', ids).in('to_status', [...BANK_REFUSED_END_STATUSES]),
     batchIds.length > 0 ? writer.from('payment_order_batches').select('id, signer_user_id').in('id', batchIds) : Promise.resolve({ data: [], error: null }),
     writer.from('notification_log').select('user_id, reference_id').eq('notification_type', PAYMENT_FAILED_NOTIFICATION_TYPE).in('reference_id', ids),
   ])
@@ -232,7 +236,7 @@ async function mailCompany(
       amount: Number(order.amount),
       currency: order.currency,
       executionDate: order.requested_execution_date,
-      reason: failedPaymentReasonText(texts, order.status === 'rejected' ? 'rejected' : 'failed', order.provider_error_code),
+      reason: failedPaymentReasonText(texts, bankRefusedStatus(order) ?? 'failed', order.provider_error_code),
     }))
     const data = { companyName, payments, paymentsUrl: `${baseUrl}${PAYMENTS_PAGE_PATH}`, appName: sender.brand?.appName }
     const orderIds = won.map((o) => o.id)

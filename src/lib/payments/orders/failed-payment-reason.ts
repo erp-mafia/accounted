@@ -6,6 +6,26 @@
  * components can import it.
  */
 
+/**
+ * The bank's reasons that are about the payment itself. A bank that refuses
+ * one payment of a signing closes it with the others (CANC), and the refused
+ * one keeps its reason (lib/payments/initiation/connect.ts paymentState):
+ * a cancelled order holding one of these the bank refused, like a rejected
+ * one. The other codes an order can hold say how a BankID or a signing
+ * ended (PAYMENT_FAILED, SIGNING_SESSION_EXPIRED), which is no refusal of
+ * the payment.
+ */
+export const PAYMENT_REFUSAL_CODES: readonly string[] = [
+  'FORMAT_ERROR',
+  'CREDITOR_ACCOUNT_INVALID',
+  'DEBTOR_ACCOUNT_INVALID',
+  'FUNDS_NOT_AVAILABLE',
+  'OCR_REF_REQUIRED',
+  'PAYMENT_DUPLICATES_EXISTS',
+  'EXECUTION_DATE_INVALID',
+  'EXECUTION_DATE_INVALID_PAST',
+]
+
 /** A translator scoped to the bank_payments namespace. */
 export interface BankPaymentsTranslator {
   (key: string, values?: Record<string, string>): string
