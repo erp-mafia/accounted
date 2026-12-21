@@ -18,7 +18,7 @@ const MIGRATIONS = join(ROOT, 'supabase', 'migrations')
 
 /** Files that stage or end proposals and rightly send nothing. */
 const NO_EVENT: Record<string, string> = {
-  'app/api/sandbox/seed/route.ts': 'example proposals in a throwaway sandbox company, seeded as it is created',
+  'lib/sandbox/seed/seed-company.ts': 'example proposals in a throwaway sandbox company or a byrå test client, seeded as it is created',
 }
 
 /** The SQL functions that insert a proposal: whoever calls one sends its event. */

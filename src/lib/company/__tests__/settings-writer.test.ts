@@ -87,7 +87,7 @@ const HAND_WRITERS: Record<string, string> = {
   'lib/company/settings-service.ts': 'the settings save: gates itself, adminVerified from requireAdmin on the session door',
   'lib/company/create-company.ts': 'the row is born with the company, before there is a role to ask',
   'lib/company/registered-office.ts': 'fills a missing säte from the register behind requireAdmin, guarded on the empty value it read; answers not_saved when no row changed',
-  'app/api/sandbox/seed/route.ts': 'fills the sandbox row claim_sandbox_seed reserved',
+  'lib/sandbox/seed/seed-company.ts': 'fills the sandbox row claim_sandbox_seed or create_byra_test_client reserved',
   'app/api/v1/companies/[companyId]/salary/settings/route.ts': 'creates the missing row behind requireSettingsAdmin',
   'lib/reminders/automatic.ts': "Accounted's own column, written with the service role behind requireAdmin; answers the state it reads back",
   'lib/skatteverket/skattekonto-account.ts': 'derives a missing value from the books, no person asking',

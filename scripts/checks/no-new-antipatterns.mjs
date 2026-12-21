@@ -454,7 +454,7 @@ const JEL_INSERT_SANCTIONED = new Set([
   'lib/bookkeeping/engine.ts',
   'lib/core/bookkeeping/storno-service.ts',
   'lib/import/sie-import.ts',
-  'app/api/sandbox/seed/route.ts',
+  'lib/sandbox/seed/seed-company.ts',
 ])
 // Matches an insert CHAINED on the lines table (`.from('journal_entry_lines').insert(`,
 // with optional whitespace/newlines in the chain): select-only readers don't count.
