@@ -28,6 +28,8 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { fetchLinesByEntryIds } from '@/lib/bookkeeping/entry-lines'
 import { booksPurchase, movesOnlyBetweenOwnAccounts, type PlausibilityLine } from '@/lib/bookkeeping/voucher-plausibility'
+import { ownTransferReasonSv, type OwnTransferPair } from '@/lib/bookkeeping/proposal'
+import { createLogger } from '@/lib/logger'
 import { resolveInboxAddress } from '@/lib/documents/inbox-address'
 import { resolvePortal, type CompanyPortal } from './company-portals'
 import { fetchPurchasesWithoutUnderlag } from './purchases-without-underlag'
@@ -61,9 +63,11 @@ export interface AgentWorklistItem {
    * False for rows that never have a mailed receipt (salary, tax, bank fees,
    * Stripe's rows), for verifikat that bought nothing (money in, a share
    * issue) and for verifikat imported from earlier books: the agent skips the
-   * mail search and reports them as needing a human. A transfer between the
-   * company's own accounts is not on the list at all: the bank statement is
-   * its underlag.
+   * mail search and reports them as needing a human. A booked transfer between
+   * the company's own accounts is not on the list at all: the bank statement is
+   * its underlag. An unbooked one whose other side, dated the same day, the
+   * booking already pairs it with (OwnTransfersOf) is, false, with the errand
+   * to book it as a transfer.
    */
   mail_searchable: boolean
   /** Where the invoice lives when the vendor does not mail it. */
@@ -101,6 +105,67 @@ export interface AgentWorklist {
   next_offset?: number
 }
 
+/**
+ * Which of the given unbooked bank rows are one side of a transfer between
+ * two of the company's own accounts, with the other side: the transfer the
+ * booking proposes for the row (proposeOwnTransfers,
+ * lib/transactions/propose.ts). Passed in by the caller: this block reads no
+ * booking proposal itself, since inbox code importing transactions would
+ * close a cycle (src/lib/modules).
+ */
+export type OwnTransfersOf = (transactionIds: readonly string[]) => Promise<ReadonlyMap<string, OwnTransferPair>>
+
+/**
+ * The errand of an unbooked row the booking pairs with the other side of a
+ * transfer between own accounts: no receipt exists, so it is booked as that
+ * transfer, with the bank statement as its underlag. It stays on the list,
+ * as on the Underlag page, until it is booked.
+ */
+export function unbookedTransferStep(pair: OwnTransferPair): string {
+  return `${ownTransferReasonSv(pair)}: bokför raden som överföring mellan egna konton, kontoutdraget är underlaget.`
+}
+
+/**
+ * The row asked about as a transfer: unbooked, sent to the mail, and its words
+ * name no seller. A vendor portal or a restaurant in them says it is a
+ * purchase, whatever amount came in on another own account that day.
+ */
+function mayBeUnbookedTransfer(item: AgentWorklistItem): item is AgentWorklistItem & { transaction_id: string } {
+  return item.kind === 'transaction' && item.mail_searchable && !item.portal && !item.tip_possible && Boolean(item.transaction_id)
+}
+
+/**
+ * The page's unbooked rows that would send the agent to the mail, read again
+ * as transfers where the booking pairs them (OwnTransfersOf). Only those: a
+ * row already off the mail search, or one whose words name a seller, keeps
+ * its own errand. Only a pair dated the same day skips the mail: a pair a day
+ * apart was booked as the transfer two times in three (own-transfer.ts), too
+ * weak to stop the search for a receipt. Best effort: a failed read leaves
+ * the page as it was.
+ */
+async function withUnbookedTransfers(
+  items: AgentWorklistItem[],
+  ownTransfersOf: OwnTransfersOf | undefined,
+  companyId: string,
+): Promise<AgentWorklistItem[]> {
+  const asked = items.filter(mayBeUnbookedTransfer).map((i) => i.transaction_id)
+  if (!ownTransfersOf || asked.length === 0) return items
+  let pairs: ReadonlyMap<string, OwnTransferPair>
+  try {
+    pairs = await ownTransfersOf(asked)
+  } catch (err) {
+    log.warn('own transfers read failed; the worklist stands without them', {
+      companyId,
+      error: err instanceof Error ? err.message : String(err),
+    })
+    return items
+  }
+  return items.map((item) => {
+    const pair = mayBeUnbookedTransfer(item) ? pairs.get(item.transaction_id) : undefined
+    return pair && pair.date === item.date ? { ...item, mail_searchable: false, next_step: unbookedTransferStep(pair) } : item
+  })
+}
+
 /** Verifikat already carrying a staged or settled link are not asked about twice. */
 const CLAIMED_STATUSES = ['pending', 'committing', 'committed'] as const
 const LINK_OPERATION_TYPES = [
@@ -109,6 +174,7 @@ const LINK_OPERATION_TYPES = [
   'attach_document_to_transaction',
 ] as const
 const LOOKUP_CHUNK = 150
+const log = createLogger('receipt-hunt/agent-worklist')
 const MAX_ITEMS = 100
 /** verifikat_without_documents returns at most this many rows per call. */
 const VERIFIKAT_PAGE = 100
@@ -604,8 +670,18 @@ async function fetchVerifikatWindow(
 export async function resolveAgentWorklist(
   supabase: SupabaseClient,
   companyId: string,
-  /** `since` and `until` are ISO dates, both inclusive, applied to both sources. */
-  opts: { limit?: number; offset?: number; since?: string | null; until?: string | null } = {},
+  /**
+   * `since` and `until` are ISO dates, both inclusive, applied to both sources.
+   * `ownTransfersOf` tells an unbooked transfer between own accounts from a
+   * purchase; without it such a row is sent to the mail like any purchase.
+   */
+  opts: {
+    limit?: number
+    offset?: number
+    since?: string | null
+    until?: string | null
+    ownTransfersOf?: OwnTransfersOf
+  } = {},
 ): Promise<AgentWorklist> {
   const limit = Math.min(Math.max(1, opts.limit ?? 25), MAX_ITEMS)
   const offset = Math.max(0, Math.floor(opts.offset ?? 0))
@@ -689,7 +765,11 @@ export async function resolveAgentWorklist(
   ranked.sort((a, b) => kindRank(a.item.kind) - kindRank(b.item.kind) || b.sek - a.sek)
   const end = offset + limit
   return {
-    items: ranked.slice(offset, end).map((r) => r.item),
+    items: await withUnbookedTransfers(
+      ranked.slice(offset, end).map((r) => r.item),
+      opts.ownTransfersOf,
+      companyId,
+    ),
     // The verifikat total comes from the RPC (it may exceed the window
     // fetched here); claimed rows and transfers between own accounts inside
     // the window are subtracted so the number matches what the agent can

@@ -19,7 +19,7 @@ import type { AssistantRead } from '@/lib/agent/categorize/read'
 import { ASSISTANT_READS } from '@/lib/composition/assistant-reads'
 import { CLEARING_PROPOSERS } from '@/lib/composition/clearing-proposals'
 import { createLogger } from '@/lib/logger'
-import { booksRevenue, booksSwedishInputVat, proposalFromTemplate, readFitsBox, reverseChargeBoxesOf, slateAccount, type BookingProposal } from '@/lib/bookkeeping/proposal'
+import { booksRevenue, booksSwedishInputVat, proposalFromTemplate, readFitsBox, reverseChargeBoxesOf, slateAccount, type BookingProposal, type OwnTransferPair } from '@/lib/bookkeeping/proposal'
 import { getTemplateById } from '@/lib/bookkeeping/booking-templates'
 import { isKronorCurrency, resolveSekAmountOrNull } from '@/lib/bookkeeping/currency-utils'
 import { resolveSettlementAccount } from '@/lib/bookkeeping/settlement-account'
@@ -39,6 +39,7 @@ import { memoryAccountsFor, memoryProposal, type MemoryAccount, type MemoryFact 
 import { leadWithOwnTransfer, loadOwnTransferProposals } from './own-transfer'
 import { SAVED_FACTS } from '@/lib/composition/saved-facts'
 import { readSkattekontoInBooksOrDefault } from '@/lib/company/skattekonto-in-books'
+import { readInSlices } from '@/lib/supabase/read-in-slices'
 import type { Transaction, EntityType, CategorizationTemplate, MappingRule } from '@/types'
 
 /**
@@ -493,9 +494,8 @@ export async function proposeForTransactions(
     if (memory) proposals[tx.id] = leadWithMemory(proposals[tx.id] ?? [], memory, () => memoryProposal(tx, memory, entityType, vatRegistered))
   }
 
-  // Money a clearing proposal knows, on either row, is no transfer.
   for (const [txId, transfer] of ownTransfers) {
-    if (clearings.has(txId) || clearings.has(transfer.transfer_pair?.transaction_id ?? '')) continue
+    if (clearingKnows(txId, transfer, clearings)) continue
     proposals[txId] = leadWithOwnTransfer(proposals[txId] ?? [], transfer)
   }
 
@@ -538,6 +538,47 @@ function pairStatesPurchase(tx: Pick<Transaction, 'amount'>, learned: Categoriza
     carriesBasisPair(replay.lines) &&
     businessAccountOfLines(replay.lines, [replay.bank_account]) !== null
   )
+}
+
+/** Money a clearing proposal knows, on either row, is no transfer. */
+function clearingKnows(txId: string, transfer: BookingProposal, clearings: ReadonlyMap<string, BookingProposal>): boolean {
+  return clearings.has(txId) || clearings.has(transfer.transfer_pair?.transaction_id ?? '')
+}
+
+/**
+ * The transfer between two of the company's own accounts that each open row
+ * among `transactionIds` is one side of, as proposeForTransactions proposes
+ * it, without asking the other sources: for a reader that needs only this
+ * answer, Kvittojakten's worklist (lib/receipt-hunt/agent-worklist.ts), which
+ * then tells an agent to book the row as a transfer instead of searching the
+ * mail for a receipt that does not exist. A row that is no longer open is
+ * not asked about. Throws on a failed read of the rows, the transfers or a
+ * clearing check (strict, on either row): an unchecked pair is no answer.
+ */
+export async function proposeOwnTransfers(
+  supabase: SupabaseClient,
+  companyId: string,
+  transactionIds: readonly string[],
+): Promise<Map<string, OwnTransferPair>> {
+  const out = new Map<string, OwnTransferPair>()
+  if (transactionIds.length === 0) return out
+  const read = await readInSlices<Transaction>([...new Set(transactionIds)], (slice) =>
+    supabase.from('open_bank_rows').select('*').eq('company_id', companyId).in('id', slice),
+  )
+  if (read.error) throw new Error(`open rows read failed: ${read.error.message}`)
+  if (read.data.length === 0) return out
+  let topologyRead: Promise<CounterLegTopology | null> | undefined
+  const readTopology = () => (topologyRead ??= loadCounterLegTopology(supabase, companyId))
+  const clearingsOf = (rows: readonly Transaction[]) =>
+    proposeClearings(supabase, companyId, rows, CLEARING_PROPOSERS, log, { strict: true })
+  const [clearings, transfers] = await Promise.all([
+    clearingsOf(read.data),
+    loadOwnTransferProposals(supabase, companyId, read.data, { readTopology, clearingsOf }),
+  ])
+  for (const [txId, transfer] of transfers) {
+    if (transfer.transfer_pair && !clearingKnows(txId, transfer, clearings)) out.set(txId, transfer.transfer_pair)
+  }
+  return out
 }
 
 /**
