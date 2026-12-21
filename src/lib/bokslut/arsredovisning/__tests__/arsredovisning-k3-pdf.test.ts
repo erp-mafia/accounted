@@ -16,6 +16,8 @@ import { ArsredovisningK3PDF } from '../arsredovisning-k3-pdf'
 import { ArsredovisningPDF } from '../arsredovisning-pdf'
 import type { ArsredovisningData } from '../types'
 import { cashFlowKronor } from '@/lib/bokslut/ixbrl/k3-cash-flow-kronor'
+import { cashFlowRowPrinted, k3CashFlowInput } from '@/lib/bokslut/ixbrl/k3-adapters'
+import { everyRowStatement } from '@/lib/bokslut/ixbrl/__tests__/cash-flow-books'
 import { cashFlowYear, makeFullCashFlowStatement } from '@/lib/bokslut/ixbrl/__tests__/cash-flow-fixtures'
 
 function makeMinimalK3Data(): ArsredovisningData {
@@ -281,6 +283,20 @@ describe('ArsredovisningK3PDF', () => {
     const doc = ArsredovisningK3PDF({ data })
     const buffer = await renderToBuffer(doc)
     expect(buffer.length).toBeGreaterThan(0)
+  })
+
+  it('prints the rows of the iXBRL file: the parts of a line, then the line as their sum', () => {
+    const data = makeMinimalK3Data()
+    data.previous_period = { id: 'fp-2024', name: '2024', period_start: '2024-01-01', period_end: '2024-12-31' }
+    data.kassaflodesanalys = withStatement(everyRowStatement())
+    const texts = pageTexts(ArsredovisningK3PDF({ data }), 'Kassaflödesanalys')
+    const rows = k3CashFlowInput(data)!.rows.filter(cashFlowRowPrinted)
+    expect(rows.filter((row) => row.kind === 'detail')).toHaveLength(14)
+    const labels = new Set(rows.map((row) => row.label))
+    expect(texts.filter((text) => labels.has(text))).toEqual(rows.map((row) => row.label))
+    const at = (label: string) => texts.slice(texts.indexOf(label), texts.indexOf(label) + 3)
+    expect(at('Avyttring av andelar i koncernföretag')).toEqual(['Avyttring av andelar i koncernföretag', '130 000', '0'])
+    expect(at('Summa investeringar i finansiella anläggningstillgångar').slice(1)).toEqual(['-515 001', '-100 000'])
   })
 
   it('prints the chapter 7 statement with both years and no account numbers', async () => {

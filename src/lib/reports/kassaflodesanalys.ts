@@ -20,10 +20,12 @@ import {
   hasPeriodActivity,
   isLikvidaMedel,
   likvidaMedelDefinition,
+  needsDetailVouchers,
   mayHoldWithoutPayment,
   needsVoucherEvidence,
   splitWithoutPayment,
   unpaidKoncernbidrag,
+  type BuildKassaflodesanalysYearInput,
   type CashFlowTaxBridge,
   type KassaflodesanalysPreviousStatus,
   type KassaflodesanalysStatement,
@@ -31,6 +33,7 @@ import {
   type LikvidaMedelDefinition,
   type VoucherMovements,
 } from '@/lib/reports/kassaflodesanalys-statement'
+import type { BalanceSheetPostOf } from './kassaflodesanalys-details'
 import { openingBalanceEntryId } from '@/lib/reports/opening-balances'
 import { requireFiscalPeriod } from '@/lib/bookkeeping/fiscal-period-row'
 
@@ -163,6 +166,13 @@ export interface KassaflodesanalysOptions {
    * klientmedelskonto (K3 38.16). Prefixes, like '1689'.
    */
   extraLikvidaMedelAccounts?: string[]
+  /**
+   * Also the parts of the lines the K3 årsredovisning prints
+   * (KASSAFLODESANALYS_DETAILS), as `details` of each year, told apart by the
+   * post each account has in its balansräkning. The lines and their amounts
+   * are the same with and without.
+   */
+  detailsByPost?: BalanceSheetPostOf
 }
 
 /** The report with the K3 chapter 7 statement. */
@@ -277,6 +287,8 @@ interface CashFlowYearData {
   scope: CashFlowEntryScope
   /** The verifikat behind `rows`, when finding those without a payment took reading them. */
   vouchers: VoucherMovements[] | null
+  /** The transactions without a payment the year opens with (splitWithoutPayment). */
+  withoutPayment: readonly VoucherMovements[]
 }
 
 /**
@@ -349,6 +361,7 @@ interface CashFlowOpening {
   transitionEntryIds: string[]
   lines: CashFlowEntryLine[]
   vouchers: VoucherMovements[] | null
+  withoutPayment: readonly VoucherMovements[]
 }
 
 /**
@@ -369,7 +382,7 @@ async function cashFlowOpening(
   const transitionEntryIds = k3?.entryIds ?? []
   const lines = [...(k3?.lines ?? [])]
   if (!mayHoldWithoutPayment(k3 ? openedWith(rows, lines) : rows, definition)) {
-    return { transitionEntryIds, lines, vouchers: null }
+    return { transitionEntryIds, lines, vouchers: null, withoutPayment: [] }
   }
   const all = await fetchVoucherMovements(supabase, companyId, period.id, {
     ...scope,
@@ -381,7 +394,7 @@ async function cashFlowOpening(
       lines.push({ account_number, debit_amount: Math.max(0, netDebit), credit_amount: Math.max(0, -netDebit) })
     }
   }
-  return { transitionEntryIds, lines, vouchers: rest }
+  return { transitionEntryIds, lines, vouchers: rest, withoutPayment }
 }
 
 /** Whether two reads of the trial balance hold the same amounts on the same accounts. */
@@ -461,7 +474,7 @@ async function loadCashFlowYear(
     ? { ...bookedScope, excludedEntryIds: [...excludedEntryIds, ...opening.transitionEntryIds] }
     : bookedScope
   const tax = await calculateCashFlowTax(supabase, companyId, period.id, scope, rows)
-  return { rows, tax, scope, vouchers: opening.vouchers }
+  return { rows, tax, scope, vouchers: opening.vouchers, withoutPayment: opening.withoutPayment }
 }
 
 /** The year's per-voucher movements, read only when the trial balance cannot give the flows alone. */
@@ -476,11 +489,32 @@ async function loadVouchers(
   return data.vouchers ?? fetchVoucherMovements(supabase, companyId, period.id, data.scope)
 }
 
+/** What splitting the lines into their parts takes, or undefined when nobody asked for the parts. */
+async function loadDetails(
+  supabase: SupabaseClient,
+  companyId: string,
+  period: CashFlowPeriod,
+  data: CashFlowYearData,
+  definition: LikvidaMedelDefinition,
+  vouchers: readonly VoucherMovements[] | null,
+  options: KassaflodesanalysOptions,
+): Promise<BuildKassaflodesanalysYearInput['details']> {
+  if (!options.detailsByPost) return undefined
+  return {
+    postOf: options.detailsByPost,
+    vouchers: vouchers === null && needsDetailVouchers(data.rows, definition)
+      ? data.vouchers ?? await fetchVoucherMovements(supabase, companyId, period.id, data.scope)
+      : null,
+    withoutPayment: data.withoutPayment,
+  }
+}
+
 function buildStatementYear(
   period: CashFlowPeriod,
   data: CashFlowYearData,
   definition: LikvidaMedelDefinition,
   vouchers: readonly VoucherMovements[] | null,
+  details: BuildKassaflodesanalysYearInput['details'],
 ): KassaflodesanalysYear {
   return buildKassaflodesanalysYear({
     periodStart: period.period_start,
@@ -489,6 +523,7 @@ function buildStatementYear(
     tax: data.tax,
     vouchers,
     definition,
+    details,
   })
 }
 
@@ -504,6 +539,7 @@ async function buildPreviousYear(
   current: CashFlowPeriod,
   definition: LikvidaMedelDefinition,
   transition: Promise<CashFlowK3TransitionRef | null>,
+  options: KassaflodesanalysOptions,
 ): Promise<{ previous: KassaflodesanalysYear | null; status: KassaflodesanalysPreviousStatus }> {
   try {
     const period = await resolvePreviousFiscalPeriod<CashFlowPeriod>(
@@ -516,7 +552,8 @@ async function buildPreviousYear(
     const data = await loadCashFlowYear(supabase, companyId, period, transition, definition)
     if (!hasPeriodActivity(data.rows)) return { previous: null, status: 'no_activity' }
     const vouchers = await loadVouchers(supabase, companyId, period, data, definition)
-    return { previous: buildStatementYear(period, data, definition, vouchers), status: 'included' }
+    const details = await loadDetails(supabase, companyId, period, data, definition, vouchers, options)
+    return { previous: buildStatementYear(period, data, definition, vouchers, details), status: 'included' }
   } catch (error) {
     // The comparative column is left out, the report still renders; the
     // status tells the reader, the log tells us.
@@ -568,11 +605,12 @@ export async function generateKassaflodesanalysWithStatement(
   const [vouchers, comparative] = await Promise.all([
     loadVouchers(supabase, companyId, period, data, definition),
     options.includePreviousYear
-      ? buildPreviousYear(supabase, companyId, period, definition, transition)
+      ? buildPreviousYear(supabase, companyId, period, definition, transition, options)
       : Promise.resolve({ previous: null, status: 'not_requested' as const }),
   ])
   const sections = buildSections(period, data.rows, data.tax, vouchers)
-  const current = buildStatementYear(period, data, definition, vouchers)
+  const details = await loadDetails(supabase, companyId, period, data, definition, vouchers, options)
+  const current = buildStatementYear(period, data, definition, vouchers, details)
 
   return {
     ...sections,

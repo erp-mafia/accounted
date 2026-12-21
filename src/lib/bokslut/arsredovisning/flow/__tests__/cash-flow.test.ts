@@ -4,6 +4,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import { k3CashFlowFromStatement } from '@/lib/bokslut/ixbrl/k3-adapters'
+import { everyRowStatement } from '@/lib/bokslut/ixbrl/__tests__/cash-flow-books'
 import { makeFullCashFlowStatement } from '@/lib/bokslut/ixbrl/__tests__/cash-flow-fixtures'
 import { cashFlowHasPreviousYear, cashFlowStatementRows } from '../cash-flow'
 
@@ -49,6 +50,18 @@ describe('cashFlowStatementRows', () => {
     })
     expect(rows.find((row) => row.label === 'Årets kassaflöde')).toMatchObject({ is_total: true, indent: 0, current: 85_000, previous: 35_000 })
     expect(rows.find((row) => row.label === 'Likvida medel vid årets slut')).toMatchObject({ is_total: true, indent: 0, current: 270_000, previous: 185_000 })
+  })
+
+  it('shows the parts of a line as posts, the line under them as their sum', () => {
+    const split = cashFlowStatementRows(k3CashFlowFromStatement(everyRowStatement()))
+    expect(split.find((row) => row.label === 'Förändring av kundfordringar')).toEqual({
+      label: 'Förändring av kundfordringar',
+      // 45 000,40, with the krona 12 000,35 beside it leaves of the line's 57 000,75.
+      current: -45_001,
+      previous: -120_000,
+      indent: 1,
+    })
+    expect(split.find((row) => row.label === 'Summa förändring av rörelsefordringar')).toMatchObject({ is_total: true, indent: 1 })
   })
 
   it('knows whether the statement has the comparative year', () => {

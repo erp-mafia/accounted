@@ -730,7 +730,10 @@ export async function buildArsredovisningReport(
         longTermDebtPrinted,
       ),
       // K3 kapitel 7, with the previous year beside it when there is one.
-      generateKassaflodesanalysWithStatement(supabase, companyId, fiscalPeriodId, { includePreviousYear: true }).then(
+      generateKassaflodesanalysWithStatement(supabase, companyId, fiscalPeriodId, {
+        includePreviousYear: true,
+        detailsByPost: (account) => k3BrPostForAccount(account, legalForm),
+      }).then(
         (cashFlow) => ({ ok: true as const, cashFlow }),
         (error: unknown) => ({ ok: false as const, error }),
       ),

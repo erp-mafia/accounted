@@ -135,6 +135,73 @@ export const KASSAFLODESANALYS_SECTION_HEADINGS: Readonly<Record<Kassaflodesanal
 
 export type KassaflodesanalysAmounts = Record<KassaflodesanalysLineKey, number>
 
+/** A line the K3 taxonomy also has the parts of. */
+export type KassaflodesanalysDetailGroup =
+  | 'forandring_rorelsefordringar'
+  | 'forandring_rorelseskulder'
+  | 'investering_finansiella'
+  | 'forsaljning_finansiella'
+
+export type KassaflodesanalysDetailKey =
+  | 'forandring_kundfordringar'
+  | 'forandring_ovriga_kortfristiga_fordringar'
+  | 'forandring_leverantorsskulder'
+  | 'forandring_ovriga_kortfristiga_skulder'
+  | 'forvarv_andelar_koncernforetag'
+  | 'forvarv_andelar_intresseforetag'
+  | 'forvarv_agarintressen_ovriga'
+  | 'lamnade_lan_koncernforetag'
+  | 'forvarv_ovriga_finansiella'
+  | 'avyttring_andelar_koncernforetag'
+  | 'avyttring_andelar_intresseforetag'
+  | 'avyttring_agarintressen_ovriga'
+  | 'amorteringar_koncernforetag'
+  | 'avyttring_ovriga_finansiella'
+
+/** The parts of the lines that were split. A line the books cannot split has none of its keys. */
+export type KassaflodesanalysDetails = Partial<Record<KassaflodesanalysDetailKey, number>>
+
+export interface KassaflodesanalysDetailRow {
+  key: KassaflodesanalysDetailKey
+  /** The line the row is a part of: a line's rows add up to it. */
+  group: KassaflodesanalysDetailGroup
+  label: string
+  concept: string
+  /** What the line's other rows do not name: on its own it says no more than the line. */
+  rest: boolean
+}
+
+/**
+ * The parts the K3 årsredovisning prints of a line, in the order of the K3
+ * taxonomy (kassaflödesanalys indirekt metod), where the line's concept is
+ * their sum. K3 (BFNAR 2012:1) punkt 7.9 b names kundfordringar and
+ * leverantörsskulder apart from other rörelsefordringar and rörelseskulder;
+ * punkt 7.11 asks for väsentliga slag of investing flows separately, and
+ * always for those of dotterföretag.
+ *
+ * Not in KASSAFLODESANALYS_LAYOUT: the kassaflödesanalys under Rapporter
+ * prints the lines alone. The taxonomy also splits materiella
+ * anläggningstillgångar into förvaltningsfastigheter and övriga; BAS has no
+ * account for a förvaltningsfastighet, so the books cannot tell them apart
+ * and the line stands alone.
+ */
+export const KASSAFLODESANALYS_DETAILS: readonly KassaflodesanalysDetailRow[] = [
+  { key: 'forandring_kundfordringar', group: 'forandring_rorelsefordringar', label: 'Förändring av kundfordringar', concept: 'ForandringKassaflodeKundfordringar', rest: false },
+  { key: 'forandring_ovriga_kortfristiga_fordringar', group: 'forandring_rorelsefordringar', label: 'Förändring av övriga kortfristiga fordringar', concept: 'ForandringKassaflodeOvrigaKortfristigaFordringar', rest: true },
+  { key: 'forandring_leverantorsskulder', group: 'forandring_rorelseskulder', label: 'Förändring av leverantörsskulder', concept: 'ForandringKassaflodeLeverantorsskulder', rest: false },
+  { key: 'forandring_ovriga_kortfristiga_skulder', group: 'forandring_rorelseskulder', label: 'Förändring av övriga kortfristiga skulder', concept: 'ForandringKassaflodeOvrigaKortfristigaSkulder', rest: true },
+  { key: 'forvarv_andelar_koncernforetag', group: 'investering_finansiella', label: 'Förvärv av andelar i koncernföretag', concept: 'ForvarvAndelarKoncernforetag', rest: false },
+  { key: 'forvarv_andelar_intresseforetag', group: 'investering_finansiella', label: 'Förvärv av andelar i intresseföretag och gemensamt styrda företag', concept: 'ForvarvIntresseforetagGemensamtStyrdaForetag', rest: false },
+  { key: 'forvarv_agarintressen_ovriga', group: 'investering_finansiella', label: 'Förvärv av ägarintressen i övriga företag', concept: 'ForvarvAgarintressenOvrigaForetag', rest: false },
+  { key: 'lamnade_lan_koncernforetag', group: 'investering_finansiella', label: 'Lämnade lån till koncernföretag', concept: 'LamnadeLanKoncernforetag', rest: false },
+  { key: 'forvarv_ovriga_finansiella', group: 'investering_finansiella', label: 'Förvärv av övriga finansiella anläggningstillgångar', concept: 'ForvarvOvrigaFinansiellaAnlaggningstillgangar', rest: true },
+  { key: 'avyttring_andelar_koncernforetag', group: 'forsaljning_finansiella', label: 'Avyttring av andelar i koncernföretag', concept: 'ForsaljningKoncernforetag', rest: false },
+  { key: 'avyttring_andelar_intresseforetag', group: 'forsaljning_finansiella', label: 'Avyttring av andelar i intresseföretag och gemensamt styrda företag', concept: 'ForsaljningIntresseforetagGemensamtStyrdaForetag', rest: false },
+  { key: 'avyttring_agarintressen_ovriga', group: 'forsaljning_finansiella', label: 'Avyttring av ägarintressen i övriga företag', concept: 'ForsaljningAgarintressenOvrigaForetag', rest: false },
+  { key: 'amorteringar_koncernforetag', group: 'forsaljning_finansiella', label: 'Erhållna amorteringar från koncernföretag', concept: 'ErhallnaAmorteringarKoncernforetag', rest: false },
+  { key: 'avyttring_ovriga_finansiella', group: 'forsaljning_finansiella', label: 'Avyttring och amortering av övriga finansiella anläggningstillgångar', concept: 'ForsaljningOvrigaFinansiellaAnlaggningstillgangar', rest: true },
+]
+
 /** What "Justeringar för poster som inte ingår i kassaflödet" consists of. */
 export interface KassaflodesanalysJusteringar {
   /** Avskrivningar and nedskrivningar (net of återföringar) of anläggningstillgångar. */
@@ -180,6 +247,12 @@ export interface KassaflodesanalysYear {
   period_start: string
   period_end: string
   amounts: KassaflodesanalysAmounts
+  /**
+   * The parts of the lines KASSAFLODESANALYS_DETAILS names, to the öre. Only
+   * the årsredovisning asks for them; a version stored before they existed
+   * has none and prints its lines alone.
+   */
+  details?: KassaflodesanalysDetails
   justeringar: KassaflodesanalysJusteringar
   likvida_medel: {
     definition: LikvidaMedelDefinition
