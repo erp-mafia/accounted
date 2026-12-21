@@ -530,7 +530,7 @@ describe('a consent sentence for every high-tier operation (accounted#22)', () =
       generate_agi: { sv: 'Inget skickas till Skatteverket', en: 'Nothing is sent to Skatteverket' },
       book_salary_run: { sv: 'markeras som utbetald', en: 'marked as paid' },
       settle_rot_rut_payout: { sv: 'ROT/RUT-utbetalning', en: 'ROT/RUT payout' },
-      post_kontantmetod_cutoff: { sv: 'räkenskapsårets sista dag', en: 'last day of the financial year' },
+      post_kontantmetod_cutoff: { sv: 'räkenskapsårets sista dag', en: 'last day of the fiscal year' },
       vacation_year_close: { sv: 'Avslutet kan inte ångras', en: 'cannot be undone' },
       bulk_book_inbox_items: { sv: 'hoppas över', en: 'skipped' },
     }
