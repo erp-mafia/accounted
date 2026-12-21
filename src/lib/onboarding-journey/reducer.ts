@@ -335,6 +335,7 @@ function withOrgNumber(state: JourneyState, orgNumber: string): JourneyState {
   const said = state.registerSaid
   if (!said || sameOrgNumber(said.orgNumber, orgNumber)) return stay(state, { settings })
   let fSkattFromRegister = state.fSkattFromRegister
+  let addressAsked = state.addressAsked
   for (const key of Object.keys(said.facts) as (keyof CompanySettings)[]) {
     if (settings[key] !== said.facts[key]) continue
     if (key === 'company_name' && state.nameConfirmedForEf) continue
@@ -342,9 +343,11 @@ function withOrgNumber(state: JourneyState, orgNumber: string): JourneyState {
       if (!fSkattFromRegister) continue
       fSkattFromRegister = false
     }
+    // An address that goes is asked for again.
+    if (key === 'address_line1' || key === 'postal_code' || key === 'city') addressAsked = false
     delete settings[key]
   }
-  return stay(state, { settings, fSkattFromRegister, registerSaid: null })
+  return stay(state, { settings, fSkattFromRegister, addressAsked, registerSaid: null })
 }
 
 /** `facts` said by a register about the current number, added to what it said before. */

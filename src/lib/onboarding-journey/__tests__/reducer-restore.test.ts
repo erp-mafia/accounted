@@ -361,6 +361,27 @@ describe('what a register said about one number, when another is given', () => {
     expect(facts(tab)).toEqual({ step: 'form', ...nothingOfTheFirst })
   })
 
+  it('asks for the address again once the first number\'s address is dropped', () => {
+    // SCB gives an address but no form; the owner picks one, then another.
+    const scbNoForm: JourneyAction = {
+      type: 'LOOKUP_RESULT',
+      outcome: {
+        status: 'not_found',
+        registry: {
+          source: 'scb',
+          companyName: 'Första Bolaget AB',
+          legalEntityType: null,
+          address: { street: 'Storgatan 1', postalCode: '211 34', city: 'Malmö' },
+          registration: { fTax: null, vat: null },
+        },
+      },
+    }
+    const tab = openTab().do(submit(AB), scbNoForm, { type: 'ENTITY_PICKED', entityType: 'aktiebolag' })
+    expect(tab.step).toBe('fskatt')
+    tab.back().do({ type: 'ENTITY_PICKED', entityType: 'enskild_firma' }, submit('19900209-2386'), noAnswer, typeName('Nya Firman'))
+    expect([tab.step, tab.state.settings.address_line1]).toEqual(['address', undefined])
+  })
+
   it("keeps only the second company's own facts when it is picked from the suggestions", () => {
     const tab = openTab().do(submit(AB), foundAb).back().do(
       {
