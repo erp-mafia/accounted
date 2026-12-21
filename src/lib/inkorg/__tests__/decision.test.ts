@@ -988,3 +988,33 @@ describe('the company\'s own invoice read with its customer or a payee as the se
     expect([...cash.actions, ...cash.quietActions]).not.toContain('pay_in_bank')
   })
 })
+
+describe('a purchase addressed to another company', () => {
+  const elsewhere = (over: Record<string, unknown> = {}) =>
+    makeItem({
+      extracted_data: {
+        ...reading({ documentKind: 'receipt', payment: { method: 'card', cardLast4: '4471' }, totals: { total: 120 } }),
+        buyer: { name: 'Annat AB', orgNumber: '5590123450', vatNumber: null },
+        buyerIsOtherCompany: true,
+        ...over,
+      },
+    })
+
+  it('says who it is addressed to and leads with Ta bort ur Inkorgen, keeping its own answers', () => {
+    const plain = focusDecision(makeItem({ extracted_data: reading({ documentKind: 'receipt', payment: { method: 'card', cardLast4: '4471' }, totals: { total: 120 } }) }))
+    const d = focusDecision(elsewhere())
+    expect(d.addressedElsewhere).toEqual({ name: 'Annat AB', orgNumber: '5590123450' })
+    expect(d.question).toBe(plain.question)
+    expect(d.actions[0]).toBe('not_underlag')
+    expect(d.actions.length).toBeLessThanOrEqual(MAX_DECISION_ACTIONS)
+    // Every answer it had is still reachable.
+    for (const action of [...plain.actions, ...plain.quietActions]) expect([...d.actions, ...d.quietActions]).toContain(action)
+    expect(offersRemoval(elsewhere())).toBe(true)
+  })
+
+  it("is not said on the company's own sales document, nor on a reading without the mark", () => {
+    expect(focusDecision(makeItem({ extracted_data: reading({ documentKind: 'receipt', totals: { total: 120 } }) })).addressedElsewhere).toBeUndefined()
+    const ownSale = makeItem({ extracted_data: { ...ownSalesReading(reading({ documentKind: 'supplier_invoice', totals: { total: 500 } })), buyerIsOtherCompany: true } })
+    expect(focusDecision(ownSale).addressedElsewhere).toBeUndefined()
+  })
+})

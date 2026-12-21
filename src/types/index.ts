@@ -5676,6 +5676,14 @@ export interface InvoiceExtractionResult {
   // (lib/documents/inbox-kind.ts), which stops counting it once a person
   // names a seller or types the document.
   sellerIsOwnCompany?: boolean
+  // The party the document is addressed to (Kund, Fakturamottagare, Bill to),
+  // as read; null or absent when it names none or was read before this.
+  buyer?: { name: string | null; orgNumber: string | null; vatNumber: string | null } | null
+  // Set by the reader (never the model) when that buyer is provably another
+  // company: its organisationsnummer or VAT number is not the receiving
+  // company's (markBuyerElsewhere). Read through addressedElsewhere
+  // (lib/inkorg/decision.ts), which asks before anything is booked from it.
+  buyerIsOtherCompany?: boolean
   // On such a reading: whether it was read as a credit note before it became
   // the company's own (ownSalesReading), which documentKind 'other' no longer
   // says. Read through ownInvoiceIsCredit and ownInvoiceIsSale. Absent on

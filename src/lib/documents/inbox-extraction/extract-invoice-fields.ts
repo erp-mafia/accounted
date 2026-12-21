@@ -17,10 +17,11 @@ import { z } from 'zod'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { InvoiceExtractionResult } from '@/types'
 import { getAiService, readAiConfig, extractJsonObject } from '@/lib/ai'
-import { orgNumberKey } from '@/lib/invariants/org-number'
+import { isLegalPersonOrgNumber, isValidOrgNumber, orgNumberKey, sameOrgNumber } from '@/lib/invariants/org-number'
 import { personFieldPaths } from '@/lib/documents/person-corrections'
 import { ownSalesReading } from '@/lib/documents/inbox-kind'
 import { isMalformedEuVatNumber } from '@/lib/invariants/vat-number'
+import { deriveSwedishVatNumber } from '@/lib/vat/vat-number'
 import type { AiDocumentInput, AiImageMediaType, ExtractionSkipReason } from '@/lib/ai'
 import { createLogger } from '@/lib/logger'
 import { fitImageForModel, HEIC_MIME_TYPES } from '@/lib/documents/read/image'
@@ -162,6 +163,16 @@ export const ExtractionSchema = z.object({
     iban: z.string().nullable().optional(),
     bic: z.string().nullable().optional(),
   }),
+  // The party the document is addressed to. Optional: readings stored before it existed still parse.
+  buyer: z
+    .object({
+      name: z.string().nullable().catch(null),
+      orgNumber: z.string().nullable().catch(null),
+      vatNumber: z.string().nullable().catch(null),
+    })
+    .nullable()
+    .catch(null)
+    .optional(),
   invoice: z.object({
     invoiceNumber: z.string().nullable(),
     invoiceDate: z.string().nullable(),
@@ -367,6 +378,34 @@ export function stripOwnCompanyAsSupplier(
 }
 
 /**
+ * Whether the document is addressed to another company: the buyer it names
+ * carries an organisationsnummer of a legal person, or a Swedish VAT number,
+ * that is provably not the receiving company's. A mailbox connected to the
+ * company also brings in what it receives for others (a personal mailbox's
+ * private purchases, another of the owner's companies): the Inkorg asks about
+ * those first (lib/inkorg/decision.ts, addressedElsewhere) instead of
+ * offering to book them. Only numbers count: a name differs in too many
+ * honest ways (a trading name, a parent, "AB" left out). The company's own
+ * sales document names a customer as its buyer, so it is never marked. Set
+ * by the reader, never the model.
+ */
+export function markBuyerElsewhere(
+  data: InvoiceExtractionResult,
+  own: OwnCompanyIdentity | undefined
+): InvoiceExtractionResult {
+  if (!own?.orgNumber || data.sellerIsOwnCompany === true || !data.buyer) return data
+  const ownVat = deriveSwedishVatNumber(own.orgNumber)
+  const buyerOrg = data.buyer.orgNumber
+  const buyerVat = (data.buyer.vatNumber ?? '').replace(/[\s.-]/g, '').toUpperCase()
+  const swedishVat = /^SE\d{12}$/.test(buyerVat) ? buyerVat : null
+  // One of the buyer's numbers is the company's own: it is the company's, whatever else it says.
+  if ((buyerOrg && sameOrgNumber(buyerOrg, own.orgNumber)) || (swedishVat && swedishVat === ownVat)) return data
+  const otherOrg = !!buyerOrg && isValidOrgNumber(buyerOrg) && isLegalPersonOrgNumber(buyerOrg)
+  if (!otherOrg && !(swedishVat && ownVat)) return data
+  return { ...data, buyerIsOtherCompany: true }
+}
+
+/**
  * Best-effort lookup of the company's own name and org number for the
  * ownCompany guard above. Never throws: on any failure the guard simply does
  * not fire, which is the pre-guard behavior.
@@ -521,6 +560,11 @@ Return ONLY a single JSON object that matches this schema exactly. No prose, no 
     "iban": string | null,         // IBAN as printed (foreign suppliers), e.g. "DE89 3704 0044 0532 0130 00"
     "bic": string | null           // BIC/SWIFT next to the IBAN, e.g. "COBADEFFXXX"
   },
+  "buyer": {                       // the party the document is addressed to, see the buyer rule; null when it names none
+    "name": string | null,
+    "orgNumber": string | null,    // 10 digits, no hyphen, only when printed
+    "vatNumber": string | null     // as printed, e.g. "SE556677889901"
+  } | null,
   "invoice": {
     "invoiceNumber": string | null,    // include any suffix, e.g. "06655767-0007"
     "invoiceDate": string | null,      // ISO date YYYY-MM-DD: the invoice date, or on a receipt the purchase date printed on it
@@ -563,6 +607,7 @@ Rules:
 - Output JSON only. The first character must be '{' and the last must be '}'.
 - documentKind: "receipt" = point-of-sale proof of a COMPLETED payment (kassakvitto, kortkvitto, taxi/parking slip, webshop order confirmation marked paid). "supplier_invoice" = a request for payment (has due date, OCR/payment reference, bankgiro, "Att betala senast"). "credit_note" = a kreditfaktura, kreditnota or credit note that reduces or cancels an earlier invoice ("Kreditfaktura", "Krediterar faktura", "Er tillgodo", negative amounts): never "supplier_invoice", even though it looks like one. "government_letter" = correspondence from a myndighet (Skatteverket, Bolagsverket, Försäkringskassan...). "other" = contracts, statements, reports. null only when truly indeterminate. A self-billing invoice is "supplier_invoice" and a self-billing credit note "credit_note", whichever party is the seller (see the self-billing rule).
 - supplier: ALWAYS the party that ISSUED the document and charges or receives the money (the seller, the bank, the myndighet). NEVER the customer or recipient: blocks labeled "Kund", "Kunduppgifter", "Fakturamottagare", "Mottagare", "Kundens ex", "Er referens" or a delivery/billing address describe the RECEIVING company, and none of their fields (name, org number, address) may be used for supplier. On bank documents (avtal, bankintyg, kontoutdrag) the bank is the supplier even when the customer's company details are printed more prominently than the bank's. If only the customer's identity is readable, leave every supplier field null.
+- buyer: the RECEIVING party the document names: the blocks labeled "Kund", "Kunduppgifter", "Köpare", "Fakturamottagare", "Faktureras till", "Bill to", "Billed to", "Customer", "Sold to". Never the issuer. On a receipt or a letter that names no recipient, buyer is null. Read only what is printed: an org number or VAT number that the document does not print for the buyer is null.
 - Self-billing: only a document that is itself a self-billing invoice or credit note, marked so in its title or on its face ("Self billing invoice", "Självfaktura", "Självfakturering", "This invoice is issued by the buyer", "utfärdad av köparen"), AND that names a seller ("Seller", "Säljare", "Leverantör", "Supplier") apart from its issuer. Such a document is issued by the BUYER in the seller's name, so its header, logo, org number and VAT number at the top are the buyer's. On it, supplier is the party named as seller, the one who supplied the goods or services, even when that is the receiving company; the seller's VAT number may stand in a reference row ("Seller's VAT No"). Never the issuing buyer. This rule overrides the supplier rule above. A mention of self-billing in terms, a payout clause or a footer does not make a document self-billing: then the supplier rule above holds.
 - merchantCategory: judge from the merchant name and line items (a receipt from "Prinsen" listing food and wine is "restaurant" even without the word). Use "other" when unsure. null for non-receipts.
 - legibility: "good" = all key amounts and the merchant are readable. "partial" = some key fields are cut off, blurry, or unreadable. "unreadable" = the document is mostly illegible (too blurry/dark/small). Judge the IMAGE quality, not whether fields exist on the document.
@@ -978,11 +1023,14 @@ export async function extractInvoiceFields(
     return {
       // accountSuggestion is null at this point, enforced by the schema's
       // .transform, so no post-validation coercion is needed.
-      data: dropMalformedVatNumber(
-        stripOwnCompanyAsSupplier(
-          keepOwnShareAsTotal(promoteSingleProminentAmount({ ...validated, invoice, confidence: 1 })),
-          input.ownCompany
-        )
+      data: markBuyerElsewhere(
+        dropMalformedVatNumber(
+          stripOwnCompanyAsSupplier(
+            keepOwnShareAsTotal(promoteSingleProminentAmount({ ...validated, invoice, confidence: 1 })),
+            input.ownCompany
+          )
+        ),
+        input.ownCompany
       ),
       rawText,
       model,
