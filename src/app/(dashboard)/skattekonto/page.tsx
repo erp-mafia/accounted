@@ -1146,7 +1146,7 @@ export default function SkattekontoPage() {
       <Dialog open={showPayment} onOpenChange={setShowPayment}>
         <DialogContent size="confirm">
           <DialogHeader>
-            <DialogTitle className="text-lg">
+            <DialogTitle>
               {t('payment_title')}
             </DialogTitle>
             {belowZero ? (

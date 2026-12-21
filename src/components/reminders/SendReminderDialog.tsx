@@ -114,7 +114,7 @@ function SendReminderDialogContent({ open, onOpenChange, invoiceId, companyId, c
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent size="form" aria-describedby={undefined}>
         <DialogHeader>
-          <DialogTitle className="text-lg">{t('invoice_dialog_title')}</DialogTitle>
+          <DialogTitle>{t('invoice_dialog_title')}</DialogTitle>
         </DialogHeader>
         {mail && !results && (
           <p data-ph-mask="" className="text-[13px] leading-relaxed">

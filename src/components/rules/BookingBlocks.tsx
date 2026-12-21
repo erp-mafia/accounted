@@ -280,7 +280,7 @@ export default function BookingBlocks() {
       <Dialog open={adding} onOpenChange={(open) => !saving && setAdding(open)}>
         <DialogContent size="confirm">
           <DialogHeader>
-            <DialogTitle className="text-lg">{t('form_title')}</DialogTitle>
+            <DialogTitle>{t('form_title')}</DialogTitle>
             <DialogDescription className="text-[13px] leading-relaxed">
               {t('lead')} {t('form_description')}
             </DialogDescription>

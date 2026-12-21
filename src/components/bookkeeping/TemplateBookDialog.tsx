@@ -335,7 +335,7 @@ export default function TemplateBookDialog({ open, onOpenChange, onCreated }: Pr
       >
         <DialogHeader>
           {/* data-ph-mask: the template name is user data */}
-          <DialogTitle data-ph-mask="" className="text-lg">
+          <DialogTitle data-ph-mask="">
             {selectedName ?? t('tpl_dialog_title')}
           </DialogTitle>
         </DialogHeader>

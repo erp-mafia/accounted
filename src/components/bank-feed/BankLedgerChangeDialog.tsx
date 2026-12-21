@@ -98,7 +98,7 @@ function BankLedgerChangeBody({ ask, ledgerLabel, onClose }: { ask: LedgerChange
     <Dialog open onOpenChange={(open) => !open && !saving && onClose()}>
       <DialogContent size="confirm">
         <DialogHeader>
-          <DialogTitle className="text-lg">
+          <DialogTitle>
             {state.kind === 'refused' ? t('refused_title') : t('confirm_title', { to: ledgerLabel(ask.toLedger) })}
           </DialogTitle>
           {state.kind === 'checking' ? (

@@ -258,6 +258,12 @@ describe('findInSource', () => {
     expect(rules(`const p = <table className="text-sm print:text-[11px]" />`)).toEqual([])
   })
 
+  it('flags a text size on a dialog title', () => {
+    expect(rules(`const t = <DialogTitle className="text-xl">Hej</DialogTitle>`)).toEqual(['dialog-title-size'])
+    expect(rules(`const t = <DialogTitle className="truncate pr-6">Hej</DialogTitle>`)).toEqual([])
+    expect(rules(`const t = <DialogTitle className="text-xl">Hej</DialogTitle>`, 'components/signing/SigningPage.tsx')).toEqual([])
+  })
+
   it('reads class strings, not comments or import paths', () => {
     expect(rules(`// the old list used shadow-lg and duration-200\nimport x from './shadow-lg'`)).toEqual([])
   })

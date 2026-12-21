@@ -195,7 +195,7 @@ export function ReminderBatchDialog({ operationId, open, onOpenChange, onCommitt
     <Dialog open={open} onOpenChange={(next) => !sending && onOpenChange(next)}>
       <DialogContent size="document">
         <DialogHeader>
-          <DialogTitle className="text-lg">{title}</DialogTitle>
+          <DialogTitle>{title}</DialogTitle>
           {!result && pending && <DialogDescription>{t('batch_intro')}</DialogDescription>}
         </DialogHeader>
 

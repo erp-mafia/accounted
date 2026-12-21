@@ -401,7 +401,7 @@ export function CollectionCaseCard({
         {dialog && spec && (
           <DialogContent size="confirm">
             <DialogHeader>
-              <DialogTitle className="text-lg">{tp(spec.titleKey)}</DialogTitle>
+              <DialogTitle>{tp(spec.titleKey)}</DialogTitle>
               {spec.bodyKeys.map((key) => (
                 <DialogDescription key={key} className="text-[13px] leading-relaxed">
                   {tp(key)}

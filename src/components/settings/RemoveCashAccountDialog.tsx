@@ -192,7 +192,7 @@ function RemoveCashAccountBody({
       <DialogContent size="confirm">
         <DialogHeader>
           {/* data-ph-mask: the title names the account (user data). */}
-          <DialogTitle data-ph-mask="" className="text-lg">
+          <DialogTitle data-ph-mask="">
             {state.kind === 'refused'
               ? t('remove_refused_title', { account: account.label })
               : state.kind === 'archivable'

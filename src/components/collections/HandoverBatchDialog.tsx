@@ -185,7 +185,7 @@ export function HandoverBatchDialog({ operationId, open, onOpenChange, onCommitt
     <Dialog open={open} onOpenChange={(next) => !sending && onOpenChange(next)}>
       <DialogContent size="wide">
         <DialogHeader>
-          <DialogTitle className="text-lg">{title}</DialogTitle>
+          <DialogTitle>{title}</DialogTitle>
           {!result && view?.status === 'pending' && <DialogDescription>{tp('batch_intro')}</DialogDescription>}
           {availability?.sandbox && <DialogDescription>{tp('sandbox_note')}</DialogDescription>}
         </DialogHeader>

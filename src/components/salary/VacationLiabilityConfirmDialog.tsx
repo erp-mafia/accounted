@@ -74,7 +74,7 @@ export function VacationLiabilityConfirmDialog({
     <Dialog open={open} onOpenChange={(next) => !confirming && onOpenChange(next)}>
       <DialogContent size="wide">
         <DialogHeader>
-          <DialogTitle className="text-lg">{title}</DialogTitle>
+          <DialogTitle>{title}</DialogTitle>
           {state.kind === 'ready' && (
             <DialogDescription data-ph-mask="" className="text-[13px] leading-relaxed">
               {state.description}

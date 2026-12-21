@@ -188,7 +188,7 @@ export function SkattekontoLinkProposalsDialog({
     <Dialog open={open} onOpenChange={(next) => !linking && onOpenChange(next)}>
       <DialogContent size="form">
         <DialogHeader>
-          <DialogTitle data-ph-mask="" className="text-lg">
+          <DialogTitle data-ph-mask="">
             {summary && !empty ? t('title', { count: summary.row_count }) : t('empty_title')}
           </DialogTitle>
           {summary && !empty && (

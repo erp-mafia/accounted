@@ -144,7 +144,7 @@ export function SendToCollectionDialog({ invoiceId, invoiceNumber, currency, ope
     <Dialog open={open} onOpenChange={(next) => !sending && onOpenChange(next)}>
       <DialogContent size="form">
         <DialogHeader>
-          <DialogTitle data-ph-mask="" className="flex items-center gap-2.5 text-lg">
+          <DialogTitle data-ph-mask="" className="flex items-center gap-2.5">
             {availability.displayName && (
               <BrandMark name={availability.displayName} variant="mark" size={28} logoUrl={availability.markUrl} />
             )}

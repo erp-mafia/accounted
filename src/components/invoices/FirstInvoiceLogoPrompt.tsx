@@ -41,7 +41,7 @@ export function FirstInvoiceLogoPrompt({
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
       <DialogContent size="confirm">
         <DialogHeader>
-          <DialogTitle className="text-xl">
+          <DialogTitle>
             {t('title')}
           </DialogTitle>
           <DialogDescription>

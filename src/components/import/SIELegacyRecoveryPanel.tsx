@@ -54,7 +54,7 @@ export default function SIELegacyRecoveryPanel({ importId, filename, onClose, on
         onCloseAutoFocus()
       }}>
         <div className="shrink-0 border-b-hairline px-6 py-4">
-          <DialogTitle className="text-lg leading-6">{t('title')}</DialogTitle>
+          <DialogTitle>{t('title')}</DialogTitle>
           <DialogDescription data-ph-mask="" className="mt-2 break-words">{filename}</DialogDescription>
         </div>
         <SlideOverBody className="space-y-6">

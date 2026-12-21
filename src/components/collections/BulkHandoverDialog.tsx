@@ -113,7 +113,7 @@ export function BulkHandoverDialog({ open, onOpenChange, invoices, displayName, 
     <Dialog open={open} onOpenChange={(next) => !summary.running && onOpenChange(next)}>
       <DialogContent size="form">
         <DialogHeader>
-          <DialogTitle className="text-lg">{title.key === 'bulk_title' ? tp('bulk_title', { count: title.count }) : tp('bulk_title_plain')}</DialogTitle>
+          <DialogTitle>{title.key === 'bulk_title' ? tp('bulk_title', { count: title.count }) : tp('bulk_title_plain')}</DialogTitle>
           <DialogDescription className="text-[13px] leading-relaxed">
             {sandbox ? `${tp('bulk_intro')} ${tp('sandbox_note')}` : tp('bulk_intro')}
           </DialogDescription>

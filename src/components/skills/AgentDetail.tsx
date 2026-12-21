@@ -604,7 +604,7 @@ export function ShareBox({ status, canWrite, onShare, publishedUrl, reviewNote, 
       <Dialog open={open} onOpenChange={(next) => state !== 'sending' && setOpen(next)}>
         <DialogContent size="confirm">
           <DialogHeader>
-            <DialogTitle className="text-lg">{t('share_title')}</DialogTitle>
+            <DialogTitle>{t('share_title')}</DialogTitle>
             <DialogDescription className="text-[13px] leading-relaxed">{t('share_body')}</DialogDescription>
           </DialogHeader>
           <form id="share-form" className={styles.shareForm} onSubmit={(e) => { e.preventDefault(); if (handleOk && confirmed) void send({ author_handle: handle }) }}>

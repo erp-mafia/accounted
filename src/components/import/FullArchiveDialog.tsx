@@ -158,7 +158,7 @@ export function FullArchiveDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent size="confirm">
         <DialogHeader>
-          <DialogTitle className="text-lg">
+          <DialogTitle>
             {isMigrationResetSource
               ? tCompany('reset_archive_download_title')
               : t('export_archive_title')}

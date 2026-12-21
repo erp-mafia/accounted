@@ -56,6 +56,10 @@
  *   eleven-px-off-tile      text-[11px] on anything but a count or key tile
  *                           (a fixed h-N box) or print: labels, meta and
  *                           step names drifted to 11px beside 12px ones.
+ *   dialog-title-size       a text size on a DialogTitle: the title is 15px,
+ *                           set once in components/ui/dialog.tsx; some were
+ *                           20px and one 13px. The public BankID signing
+ *                           dialogs keep the public pages' 20px heading.
  *   native-checkbox         an <input type="checkbox"> outside components/ui:
  *                           the browser's box beside the Checkbox primitive
  *                           (a 16px ink box) on the next form.
@@ -144,6 +148,9 @@ const IGNORE_DIRS = new Set(['node_modules', '.next', '__tests__'])
 
 // The button primitive defines its own hover states.
 const HOVER_TINT_EXEMPT = new Set(['components/ui/button.tsx'])
+
+/** Public signing pages, whose headings are 20px like the rest of the public pages. */
+const DIALOG_TITLE_EXEMPT = new Set(['components/signing/SigningPage.tsx', 'components/pending-operations/BankIdLinkPage.tsx'])
 
 /** Larger marks on purpose: a photo placeholder, the public signing receipt, the year-end badge, the phone prompt in BankID. */
 const STATE_ICON_EXEMPT = new Set([
@@ -499,6 +506,13 @@ export function findInSource(file, text) {
     if ((ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) && !file.startsWith('components/ui/')) {
       const cls = node.attributes.properties.find((a) => ts.isJsxAttribute(a) && a.name.getText(sf) === 'className')?.initializer
       const flat = cls ? stringsIn(cls).join(' ') : ''
+      if (
+        ['DialogTitle', 'AlertDialogTitle'].includes(tagName(node) ?? '') &&
+        !DIALOG_TITLE_EXEMPT.has(file) &&
+        /(?:^|\s)(?:text-(?:xs|sm|base|lg|xl|2xl|3xl)|text-\[\d+px\])(?:\s|$)/.test(flat)
+      ) {
+        push(node, 'dialog-title-size', tagName(node))
+      }
       if (/(?:^|\s)text-\[11px\](?:\s|$)/.test(flat) && !/(?:^|\s)h-(?:4|4\.5|5|6)(?:\s|$)/.test(flat)) {
         push(node, 'eleven-px-off-tile', tagName(node))
       }
@@ -695,6 +709,7 @@ export const UI_UNIFORMITY_HINTS = {
   'state-icon-size': 'an icon is 16px in a row (h-4 w-4) and 20px in a state block (h-5 w-5); a deliberate larger mark is added to STATE_ICON_EXEMPT',
   'filled-box': 'no cards inside the panel: let the block sit flat, divided by border-t-hairline or border-b-hairline; a single object uses Card variant="object"',
   'eleven-px-off-tile': 'labels and meta are text-xs (12px); text-[11px] belongs to a count or key tile (a fixed h-4 to h-6 box)',
+  'dialog-title-size': 'drop the text size: DialogTitle is 15px/500 by itself (components/ui/dialog.tsx)',
   'native-checkbox': 'use <Checkbox> from components/ui/checkbox (checked may be \'indeterminate\'; onCheckedChange gives the value)',
   'radio-look': 'give a native radio h-4 w-4 shrink-0 accent-foreground, or sr-only when a card draws the choice',
   'button-icon-size': 'a button icon is h-4 w-4 (16px); only a chevron caret may be smaller',
