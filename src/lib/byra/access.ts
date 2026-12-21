@@ -29,6 +29,7 @@ import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { readInSlices } from '@/lib/supabase/read-in-slices'
 import { isMissingTableError } from '@/lib/bookkeeping/business-event-link'
 import { parseLimitLevels } from '@/lib/permissions/connection-limits'
+import { loadTestClient, type TestClient } from './test-client'
 import {
   connectionPermissionStates,
   connectionReach,
@@ -94,6 +95,8 @@ export type ByraAccess =
       clients: Array<{ id: string; name: string }>
       people: AccessPerson[]
       connections: AccessConnection[]
+      /** The byrå's test client (lib/byra/test-client.ts), null when it has none. */
+      testClient: TestClient | null
     }
   | { allowed: false; team: { id: string; name: string }; role: ClientOverview['role'] }
 
@@ -358,5 +361,6 @@ export async function loadByraAccess(
     clients,
     people: sortPeople(people),
     connections: sortConnections(connections),
+    testClient: await loadTestClient(service, membership.teamId),
   }
 }

@@ -65,15 +65,15 @@ vi.mock('@/lib/salary/tax-tables', async (importOriginal) => ({
     source: 'fallback',
   }),
 }))
-vi.mock('../customers', () => ({
+vi.mock('@/lib/sandbox/seed/customers', () => ({
   buildSandboxCustomers: () => [
     { name: 'Björk & Partner AB' },
     { name: 'Schmidt GmbH' },
     { name: 'Anna Lindström' },
   ],
 }))
-vi.mock('../pending-operations', () => ({ buildSandboxPendingOperations: () => [] }))
-vi.mock('../articles', () => ({ buildSandboxArticles: () => [] }))
+vi.mock('@/lib/sandbox/seed/pending-operations', () => ({ buildSandboxPendingOperations: () => [] }))
+vi.mock('@/lib/sandbox/seed/articles', () => ({ buildSandboxArticles: () => [] }))
 import { POST } from '../route'
 
 interface MockSupabaseResult {

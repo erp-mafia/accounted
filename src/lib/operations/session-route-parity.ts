@@ -193,6 +193,8 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   // The byrå's recurring tasks per client (#4152, the machine doors #4166): the writes per client
   // company; the week across the clients is GET /api/v1/byra/tasks and gnubok_list_byra_tasks.
   'PUT /api/byra/access/connections/:keyId/limits': uiOnly('what a connection may do is set by a person in the app, never by a connection'),
+  'POST /api/byra/test-client': uiOnly("the byrå's test client is made by an owner or admin in the app; its keys then reach it like any client"),
+  'DELETE /api/byra/test-client': uiOnly("the byrå's test client is removed by an owner or admin in the app"),
   'POST /api/byra/tasks/rules': covered([`POST ${V}/byra-tasks`, 'gnubok_create_byra_task'], 'one client per call; the dashboard takes several at once'),
   'PATCH /api/byra/tasks/rules/:id': covered([`PATCH ${V}/byra-tasks/:id`, 'gnubok_update_byra_task']),
   'DELETE /api/byra/tasks/rules/:id': covered([`DELETE ${V}/byra-tasks/:id`, 'gnubok_remove_byra_task']),

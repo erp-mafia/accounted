@@ -10,6 +10,7 @@ import { Button } from '@/components/ui/button'
 import { EmptyByraClients, EmptyState } from '@/components/ui/empty-state'
 import { ContextPicker } from '@/components/common/ContextPicker'
 import { ToolbarSearch, TOOLBAR_SEARCH_END_CLASS } from '@/components/ui/toolbar-search'
+import { TestClientAction } from './TestClientDrawer'
 import { LIST_BLEED_CLASS, TD_CLASS, TH_CLASS } from '@/components/ui/dry-table'
 import { SlideOver, SlideOverBody, SlideOverContent, SlideOverFooter, SlideOverHeader } from '@/components/ui/slide-over'
 import { LateReveal, Skeleton } from '@/components/ui/skeleton'
@@ -49,7 +50,13 @@ const SECTION_LABEL_CLASS = 'mb-2 text-xs font-medium text-muted-foreground'
  */
 export default function ByraAccessView({ data }: { data: ByraAccess }) {
   const t = useTranslations('byra_access')
-  const header = <PageHeader title={t('title')} help={<HelpPopover>{t('help')}</HelpPopover>} />
+  const header = (
+    <PageHeader
+      title={t('title')}
+      help={<HelpPopover>{t('help')}</HelpPopover>}
+      action={data.allowed ? <TestClientAction testClient={data.testClient} /> : undefined}
+    />
+  )
   if (!data.allowed) {
     return (
       <div className="space-y-8">
