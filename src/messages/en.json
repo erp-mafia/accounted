@@ -5711,7 +5711,17 @@
     "account_type_help": "Choose Personal account if you use your personal bank account for the business (common for a sole trader).",
     "business_account": "Business account",
     "personal_account": "Personal account",
-    "connecting_for": "The connection is made for <strong>{company}</strong>."
+    "connecting_for": "The connection is made for <strong>{company}</strong>.",
+    "selector_load_failed": "Could not load the banks",
+    "selector_search_placeholder": "Search for your bank…",
+    "selector_search_label": "Search for your bank",
+    "selector_loading": "Loading banks…",
+    "selector_no_match": "No banks match \"{query}\"",
+    "selector_none_available": "No banks available",
+    "selector_try_another": "Try another search word",
+    "selector_popular": "Popular banks",
+    "selector_all": "All banks",
+    "selector_connecting": "Connecting to {bank}…"
   },
   "settings_skattekonto_account": {
     "group_label": "The tax account in the books",

@@ -5711,7 +5711,17 @@
     "account_type_help": "Välj Privatkonto om du använder ditt personliga bankkonto för din verksamhet (vanligt för enskild firma).",
     "business_account": "Företagskonto",
     "personal_account": "Privatkonto",
-    "connecting_for": "Anslutningen görs för <strong>{company}</strong>."
+    "connecting_for": "Anslutningen görs för <strong>{company}</strong>.",
+    "selector_load_failed": "Kunde inte ladda banker",
+    "selector_search_placeholder": "Sök efter din bank…",
+    "selector_search_label": "Sök efter din bank",
+    "selector_loading": "Laddar banker…",
+    "selector_no_match": "Inga banker matchar \"{query}\"",
+    "selector_none_available": "Inga banker tillgängliga",
+    "selector_try_another": "Försök med ett annat sökord",
+    "selector_popular": "Populära banker",
+    "selector_all": "Alla banker",
+    "selector_connecting": "Ansluter till {bank}…"
   },
   "settings_skattekonto_account": {
     "group_label": "Skattekontot i bokföringen",
