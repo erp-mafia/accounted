@@ -108,9 +108,30 @@ export async function maybeCreatePaymentLinkForInvoice(
 }
 
 /**
+ * A draft holding a link the provider made for an earlier try (a send that was
+ * refused after it, an email that never left). The link asks for what the
+ * invoice came to then, and the draft can have been changed since. An issued
+ * invoice's link is out with the customer and stays, and so does one pasted by
+ * hand: it has no id of ours.
+ */
+export function holdsPaymentLinkOfEarlierTry(
+  invoice: Pick<Invoice, 'status' | 'payment_link_url' | 'stripe_payment_link_id' | 'payment_link_auto'>,
+): boolean {
+  return (
+    invoice.status === 'draft' &&
+    Boolean(invoice.payment_link_url && invoice.stripe_payment_link_id) &&
+    invoice.payment_link_auto !== false
+  )
+}
+
+/**
  * Full send-route flow: create a payment link (if a provider extension is
  * enabled), persist it on the invoices row, and only then mirror it onto the
  * in-memory invoice object so the email button and PDF QR carry it.
+ *
+ * The link of an earlier try is asked for again: the provider answers with the
+ * same one for the same amount and a new one for another. Without an answer
+ * the invoice goes without a link, never with one for the wrong amount.
  *
  * Shared by the dashboard and v1 send routes. Never throws and never blocks
  * the send: any failure (provider error or persist error) is returned as
@@ -127,6 +148,8 @@ export async function applyPaymentLinkToInvoice(
   log: MinimalLog,
   opts: ApplyPaymentLinkOptions = {},
 ): Promise<{ failure: string | null }> {
+  const earlierLinkId = holdsPaymentLinkOfEarlierTry(invoice) ? invoice.stripe_payment_link_id : null
+  if (earlierLinkId) Object.assign(invoice, { payment_link_url: null, stripe_payment_link_id: null })
   const linkInvoice =
     opts.invoiceNumber !== undefined
       ? { ...invoice, invoice_number: opts.invoiceNumber }
@@ -139,26 +162,61 @@ export async function applyPaymentLinkToInvoice(
     linkInvoice,
     log,
   )
-  if (!outcome) return { failure: null }
-  if (!outcome.ok) return { failure: outcome.reason }
+  if (!outcome?.ok && !earlierLinkId) return { failure: outcome?.reason ?? null }
 
-  const { error: persistError } = await supabase
-    .from('invoices')
-    .update({
-      payment_link_url: outcome.url,
-      stripe_payment_link_id: outcome.externalId,
-    })
-    .eq('id', invoice.id)
-    .eq('company_id', companyId)
+  const url = outcome?.ok ? outcome.url : null
+  const externalId = outcome?.ok ? outcome.externalId : null
+  let persistError: { message: string } | null
+  if (earlierLinkId) {
+    // Only over the link that was read, and only on a draft: another send can
+    // have issued the invoice meanwhile, or somebody pasted a link of their own.
+    const { data: renewed, error } = await supabase
+      .from('invoices')
+      .update({ payment_link_url: url, stripe_payment_link_id: externalId })
+      .eq('id', invoice.id)
+      .eq('company_id', companyId)
+      .eq('status', 'draft')
+      .eq('stripe_payment_link_id', earlierLinkId)
+      .select('id')
+    persistError = error ?? (renewed?.length ? null : { message: 'the draft no longer has the link that was read' })
+  } else {
+    ;({ error: persistError } = await supabase
+      .from('invoices')
+      .update({ payment_link_url: url, stripe_payment_link_id: externalId })
+      .eq('id', invoice.id)
+      .eq('company_id', companyId))
+  }
   if (persistError) {
     log.warn(
-      `${opts.logPrefix ?? ''}payment link created but not persisted; sending without it`,
+      `${opts.logPrefix ?? ''}payment link ${outcome?.ok ? 'created' : 'withdrawn'} but not persisted; sending without it`,
       opts.logContext ? { ...opts.logContext, err: persistError } : persistError,
     )
     return { failure: persistError.message }
   }
 
-  invoice.payment_link_url = outcome.url
-  invoice.stripe_payment_link_id = outcome.externalId
-  return { failure: null }
+  invoice.payment_link_url = url
+  invoice.stripe_payment_link_id = externalId
+  // The draft had a link and goes without one: whoever sends it is told, also
+  // when nothing failed at the provider.
+  return { failure: outcome?.ok ? null : (outcome?.reason ?? 'no payment link for the amount as it is now') }
+}
+
+/**
+ * For the doors that make no payment link of their own (marking as sent, bulk
+ * Bokför, digital mailboxes, Peppol): the PDF they archive prints the one a
+ * refused send left on the draft, so it is renewed for the amount as it is
+ * now. Returns the failed step in the form their answers carry.
+ */
+export async function renewPaymentLinkOfEarlierTry(
+  supabase: SupabaseClient,
+  companyId: string,
+  userId: string,
+  invoice: Invoice,
+  log: MinimalLog,
+): Promise<Array<{ step: string; reason: string }>> {
+  if (!holdsPaymentLinkOfEarlierTry(invoice)) return []
+  const { failure } = await applyPaymentLinkToInvoice(supabase, companyId, userId, invoice, log)
+  return failure
+    ? [{ step: 'payment_link', reason: 'Betalningslänken kunde inte förnyas. Fakturan utfärdades utan betalningslänk.' }]
+    : []
 }

@@ -337,6 +337,9 @@ describe('PATCH /api/v1/companies/:companyId/invoices/:id', () => {
       subtotal: 2000,
       vat_amount: 500,
       total: 2500,
+      // Not editable here: written back, it would undo a link a send had just
+      // given the draft.
+      payment_link_url: undefined,
     })
 
     // Full replace: one insert with the new line set, invoice_id stamped on.
