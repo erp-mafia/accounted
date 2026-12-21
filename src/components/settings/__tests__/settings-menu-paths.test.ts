@@ -33,6 +33,10 @@ const TEXTS: ReadonlyArray<readonly [string, string]> = [
   // Removing or turning a bank account back on: the bank account lists on Bokföring.
   ['accounts_v2.help', '/settings/bookkeeping'],
   ['settings_voucher_series.archive_offer_body', '/settings/bookkeeping'],
+  // The banks' ids for payment files: Kopplingar → Betalningar via banken.
+  ['supplier_payment_files.debtor_missing_ids_link', '/settings/bank-payments'],
+  ['salary_payments.missing_ids_link', '/settings/bank-payments'],
+  ['salary_payments.steps_pain001_swedbank', '/settings/bank-payments'],
   // A bank account's IBAN and its currency default: Bankkonton för kundfakturor on Fakturor.
   ['invoice_editor_pay.foreign_missing_no_iban', '/settings/invoicing'],
   ['invoice_editor_pay.foreign_open_settings', '/settings/invoicing'],
