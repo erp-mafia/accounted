@@ -24,6 +24,7 @@ import {
   companyOwnerIds,
   completeBackfill,
   oldestOpenFiscalYearStart,
+  saveNewMailRead,
   startBackfill,
   handledMessageIds,
   listAllReadableMailboxes,
@@ -568,6 +569,21 @@ describe('the catch-up state', () => {
     expect(calls[0].ops).toContainEqual(['is', 'backfill_from', null])
     const already = client(() => ({ data: [], error: null }))
     expect(await startBackfill(already.supabase, connection('m-1'), '2026-01-01')).toBe(false)
+  })
+
+  it("records a new mail read while a catch-up runs without touching the catch-up's position or held answer", async () => {
+    const { supabase, calls } = client(() => ({ data: null, error: null }))
+    await saveNewMailRead(supabase, connection('m-1'), { now: Date.parse('2026-12-21T12:00:00Z'), newestFiledAt: '2026-12-21T11:00:00Z' })
+    expect(calls[0].ops[0]).toEqual([
+      'update',
+      {
+        reader_last_read_at: '2026-12-21T12:00:00.000Z',
+        reader_last_error_code: null,
+        reader_last_error_at: null,
+        reader_newest_filed_at: '2026-12-21T11:00:00Z',
+      },
+    ])
+    expect(calls[0].ops).toContainEqual(['eq', 'company_id', COMPANY])
   })
 
   it('is done once', async () => {

@@ -15,6 +15,7 @@ vi.mock('../mail-reader-state', () => ({
   companyOwnerIds: vi.fn(),
   claimMailbox: vi.fn(),
   releaseMailbox: vi.fn(),
+  saveNewMailRead: vi.fn(),
   saveReadPosition: vi.fn(),
   forgetReadPosition: vi.fn(),
   recordReadFailure: vi.fn(),
@@ -48,6 +49,7 @@ import {
   recordReadFailure,
   recordReadWait,
   releaseMailbox,
+  saveNewMailRead,
   saveReadPosition,
   oldestOpenFiscalYearStart,
   startBackfill,
@@ -66,6 +68,10 @@ import {
   READER_CODES,
   READER_PAUSE_MS,
   BACKFILL_MAX_DAYS,
+  CATCH_UP_LISTED_PER_RUN,
+  MAX_CATCH_UPS,
+  NEW_MAIL_DAYS,
+  NEW_MAIL_LISTED,
   backfillSince,
   readSince,
   runMailReader,
@@ -75,6 +81,7 @@ import {
   mailCopiesOrigin,
   GMAIL_WATCH_LIFETIME_MS,
 } from '../mail-reader'
+import { addDaysIso, todayIsoStockholm } from '@/lib/dates/iso'
 
 const NOW = Date.parse('2026-12-16T12:00:00Z')
 const COMPANY = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
@@ -252,6 +259,7 @@ beforeEach(() => {
   vi.mocked(claimMailbox).mockResolvedValue(LEASE)
   vi.mocked(releaseMailbox).mockResolvedValue()
   vi.mocked(saveReadPosition).mockResolvedValue()
+  vi.mocked(saveNewMailRead).mockResolvedValue()
   vi.mocked(forgetReadPosition).mockResolvedValue()
   vi.mocked(recordReadFailure).mockResolvedValue()
   vi.mocked(recordReadWait).mockResolvedValue()
@@ -1142,10 +1150,11 @@ describe('bounds', () => {
 })
 
 describe('the catch-up from the oldest open fiscal year', () => {
+  const NEW_MAIL_SINCE = addDaysIso(todayIsoStockholm(new Date(NOW)), -NEW_MAIL_DAYS)
   const fresh = (over: Partial<ReadableMailbox> = {}) => mailbox(MAILBOX_A, { backfillFrom: null, backfillCompletedAt: null, ...over })
 
   it('reads a new mailbox from the first day of the oldest open fiscal year, not a month back', async () => {
-    const { connect, go } = setup([fresh()], [page([message('m1', 'Faktura 1')], 'c-2', true), page([], 'c-3')])
+    const { connect, go } = setup([fresh()], [page([message('m1', 'Faktura 1')], 'c-2')])
     await go()
     expect(oldestOpenFiscalYearStart).toHaveBeenCalledWith(expect.anything(), COMPANY)
     expect(vi.mocked(startBackfill).mock.calls[0][2]).toBe('2026-01-01')
@@ -1161,28 +1170,88 @@ describe('the catch-up from the oldest open fiscal year', () => {
     expect(connect.messages[0].body).toEqual({ mailbox: MAILBOX_A, provider: 'gmail', since: '2026-01-01', limit: PAGE_LIMIT })
   })
 
-  it('keeps reading a catch-up in progress from its cursor, and is done only where no more mail waits', async () => {
-    const { connect, go } = setup([fresh({ cursor: 'c-mid', backfillFrom: '2026-01-01' })], [page([], 'c-next', true), page([], 'c-last')])
+  it('keeps reading a catch-up in progress from its cursor, after the new mail, and is done only where no more mail waits', async () => {
+    const { connect, go } = setup([fresh({ cursor: 'c-mid', backfillFrom: '2026-01-01' })], [page([], 'n-1', true), page([], 'c-last')])
     await go()
     expect(startBackfill).not.toHaveBeenCalled()
-    expect(connect.messages.map((m) => m.body.cursor)).toEqual(['c-mid', 'c-next'])
+    expect(connect.messages.map((m) => m.body.cursor)).toEqual([undefined, 'c-mid'])
     expect(completeBackfill).toHaveBeenCalledTimes(1)
   })
 
-  it('is not done while the answer says more mail waits', async () => {
+  it('reads the newest mail first from a listing of its own, which never moves the catch-up', async () => {
+    const { connect, go } = setup([fresh({ cursor: 'c-mid', backfillFrom: '2026-01-01' })], [page([], 'n-1', true), page([], 'c-next', true)])
+    await go()
+    expect(connect.messages[0].body).toEqual({ mailbox: MAILBOX_A, provider: 'gmail', since: NEW_MAIL_SINCE, limit: NEW_MAIL_LISTED })
+    // One page of each: the new mail's own cursor is never followed, nor stored.
+    expect(connect.messages).toHaveLength(2)
+    expect(connect.messages[1].body).toEqual({ mailbox: MAILBOX_A, provider: 'gmail', cursor: 'c-mid', limit: CATCH_UP_LISTED_PER_RUN })
+    expect(saveNewMailRead).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ id: MAILBOX_A }), { now: NOW, newestFiledAt: null })
+    expect(vi.mocked(saveReadPosition).mock.calls.map((c) => c[2].cursor)).toEqual(['c-next'])
+  })
+
+  it('files the new mail before the catch-up, and leaves the catch-up to the next run when the new mail took the mailbox\'s calls', async () => {
+    const { connect, go } = setup([fresh({ cursor: 'c-mid', backfillFrom: '2026-01-01' })], [page([message('m-new', 'Faktura 9')], 'n-1')])
+    await go()
+    expect(fileMail.mock.calls.map((c) => c[1].dedupeKey)).toEqual(['m-new'])
+    expect(connect.messages).toHaveLength(1)
+    expect(saveReadPosition).not.toHaveBeenCalled()
+    expect(saveNewMailRead).toHaveBeenCalledTimes(1)
+  })
+
+  it('a failing new mail read keeps the catch-up\'s held answer and the catch-up waits', async () => {
+    const held = { failures: { 'm-old': 1 }, pageFiled: ['m-older'] }
+    const { connect, go } = setup([fresh({ cursor: 'c-mid', backfillFrom: '2026-01-01', ...held })], [refusal(502, 'CONNECTOR_UPSTREAM_ERROR')])
+    await go()
+    expect(connect.messages).toHaveLength(1)
+    expect(failuresRecorded()[0][1]).toMatchObject(held)
+  })
+
+  it('reads only the catch-up of a mailbox on push, its new mail coming by push', async () => {
+    const pushedFresh = fresh({
+      cursor: 'c-mid',
+      backfillFrom: '2026-01-01',
+      watchExpiresAt: new Date(NOW + 3_600_000).toISOString(),
+      lastPushAt: new Date(NOW - 3_600_000).toISOString(),
+      pushPendingAt: null,
+      lastReadAt: new Date(NOW - 60_000).toISOString(),
+    })
+    const { connect, go } = setup([pushedFresh], [page([], 'c-next', true)])
+    await go({ push: true, pushFallback: { intervalMs: 3_600_000, pushSeenWithinMs: 21_600_000 } })
+    expect(connect.messages.map((m) => m.body.cursor)).toEqual(['c-mid'])
+  })
+
+  it(`begins a catch-up only while fewer than ${MAX_CATCH_UPS} are under way, and never on a push`, async () => {
+    const id = (i: number) => `aaaaaaaa-aaaa-4aaa-8aaa-${String(i).padStart(12, '0')}`
+    const running = Array.from({ length: MAX_CATCH_UPS }, (_, i) => fresh({ connection: { ...mailbox(id(i)).connection }, cursor: 'c-mid', backfillFrom: '2026-01-01' }))
+    const due = mailbox(MAILBOX_B, { backfillFrom: null, backfillCompletedAt: null, cursor: 'c-own' })
+    const steps = [...running.flatMap(() => [page([]), page([], 'c-next', true)]), page([])]
+    const { connect, go } = setup([...running, due], steps)
+    await go()
+    expect(startBackfill).not.toHaveBeenCalled()
+    // The one not begun reads its new mail from its own cursor, as before.
+    expect(connect.messages.at(-1)?.body).toMatchObject({ mailbox: MAILBOX_B, cursor: 'c-own' })
+
+    vi.mocked(startBackfill).mockClear()
+    const again = setup([mailbox(MAILBOX_B, { backfillFrom: null, backfillCompletedAt: null, cursor: 'c-own' })], [page([])])
+    await again.go({ mailboxIds: new Set([MAILBOX_B]) })
+    expect(startBackfill).not.toHaveBeenCalled()
+  })
+
+  it('is not done while the answer says more mail waits, and moves one page a run', async () => {
     const pages = Array.from({ length: 6 }, (_, i) => page([], `c-${i}`, true))
-    const { go } = setup([fresh({ cursor: 'c-mid', backfillFrom: '2026-01-01' })], pages)
+    const { connect, go } = setup([fresh({ cursor: 'c-mid', backfillFrom: '2026-01-01' })], pages)
     await go()
     expect(completeBackfill).not.toHaveBeenCalled()
+    expect(connect.messages.map((m) => m.body.cursor)).toEqual([undefined, 'c-mid'])
   })
 
   it('starts a catch-up again from its own first day when Connect refuses the cursor', async () => {
     const { connect, go } = setup(
       [fresh({ cursor: 'c-mid', backfillFrom: '2026-01-01', newestFiledAt: '2026-12-05T10:00:00Z' })],
-      [refusal(409, 'CONNECTOR_MAIL_CURSOR_INVALID'), page([], 'c-new')],
+      [page([], 'n-1'), refusal(409, 'CONNECTOR_MAIL_CURSOR_INVALID'), page([], 'c-new')],
     )
     await go()
-    expect(connect.messages[1].body.since).toBe('2026-01-01')
+    expect(connect.messages[2].body.since).toBe('2026-01-01')
   })
 
   it('leaves a caught-up mailbox to its cursor, and a restart to the margin before the newest mail', async () => {
