@@ -8177,7 +8177,23 @@
     "filed_vat_intro": "{count, plural, one {1 bokning är inte gjord än: den ändrar underlaget för en momsdeklaration som redan är inlämnad.} other {# bokningar är inte gjorda än: de ändrar underlaget för en momsdeklaration som redan är inlämnad.}}",
     "filed_vat_held_back": "{count, plural, one {1 lämnad obokförd (inlämnad momsperiod)} other {# lämnade obokförda (inlämnad momsperiod)}}",
     "filed_vat_already_booked": "{count, plural, one {1 av de valda är redan bokförd.} other {# av de valda är redan bokförda.}}",
-    "filed_vat_leave": "Lämna obokförda"
+    "filed_vat_leave": "Lämna obokförda",
+    "result_booked": "{count} bokförda",
+    "result_skipped": "{count} överhoppade",
+    "result_title": "Bulkbokföring klar",
+    "result_none": "Inga underlag bokfördes",
+    "failed_title": "Bokföringen misslyckades",
+    "unknown_error": "Okänt fel",
+    "skip_not_matched": "{count} saknar matchad transaktion",
+    "skip_already_booked": "{count} redan bokförda",
+    "title": "Bokför {count} underlag",
+    "description": "Varje underlag bokförs mot sin matchade banktransaktion med samma kategori och momsbehandling.",
+    "category_label": "Kategori",
+    "category_placeholder": "Välj kategori",
+    "vat_label": "Moms",
+    "vat_tooltip": "Välj <strong>Omvänd skattskyldighet</strong> för köp från en utländsk säljare utan svenskt momsnummer (t.ex. EU-tjänster som moln/mjukvara). Svenska fakturor med moms: välj den sats kvittot visar: valutan avgör inte.",
+    "skip_note": "Hoppas över: {note}.",
+    "cancel": "Avbryt"
   },
   "inbox_workspace": {
     "book_direct_consequence": "Skapar ett verifikat med underlaget bifogat.",
@@ -9041,7 +9057,8 @@
     "vat_exempt": "Momsfri",
     "vat_exempt_desc": "Undantaget enligt ML (vård, utbildning, finans)",
     "vat_none": "Ingen moms",
-    "vat_none_desc": "Ej momspliktigt (t.ex. lön, privata uttag)"
+    "vat_none_desc": "Ej momspliktigt (t.ex. lön, privata uttag)",
+    "private": "Privat"
   },
   "tx_skattekonto_match": {
     "fetch_candidates_failed_title": "Kunde inte hämta kandidater",

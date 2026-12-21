@@ -8177,7 +8177,23 @@
     "filed_vat_intro": "{count, plural, one {1 booking has not been made yet: it changes the figures behind a VAT return already filed.} other {# bookings have not been made yet: they change the figures behind a VAT return already filed.}}",
     "filed_vat_held_back": "{count, plural, one {1 left unbooked (filed VAT period)} other {# left unbooked (filed VAT period)}}",
     "filed_vat_already_booked": "{count, plural, one {1 of the selected is already booked.} other {# of the selected are already booked.}}",
-    "filed_vat_leave": "Leave unbooked"
+    "filed_vat_leave": "Leave unbooked",
+    "result_booked": "{count} booked",
+    "result_skipped": "{count} skipped",
+    "result_title": "Bulk booking finished",
+    "result_none": "No documents were booked",
+    "failed_title": "The booking failed",
+    "unknown_error": "Unknown error",
+    "skip_not_matched": "{count} have no matched transaction",
+    "skip_already_booked": "{count} already booked",
+    "title": "Book {count} {count, plural, =1 {document} other {documents}}",
+    "description": "Each document is booked against its matched bank transaction with the same category and VAT treatment.",
+    "category_label": "Category",
+    "category_placeholder": "Choose a category",
+    "vat_label": "VAT",
+    "vat_tooltip": "Choose <strong>Reverse charge</strong> for purchases from a foreign seller without a Swedish VAT number (e.g. EU services such as cloud or software). Swedish invoices with VAT: choose the rate the receipt shows; the currency does not decide it.",
+    "skip_note": "Skipped: {note}.",
+    "cancel": "Cancel"
   },
   "inbox_workspace": {
     "book_direct_consequence": "Creates a verifikat with the document attached.",
@@ -9041,7 +9057,8 @@
     "vat_exempt": "VAT-free",
     "vat_exempt_desc": "Exempt under ML (healthcare, education, finance)",
     "vat_none": "No VAT",
-    "vat_none_desc": "Not VAT-liable (e.g. wages, private withdrawals)"
+    "vat_none_desc": "Not VAT-liable (e.g. wages, private withdrawals)",
+    "private": "Private"
   },
   "tx_skattekonto_match": {
     "fetch_candidates_failed_title": "Could not fetch candidates",
