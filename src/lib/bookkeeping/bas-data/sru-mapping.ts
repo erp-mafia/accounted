@@ -69,7 +69,7 @@ const INK2R_SECTION_BY_CLASS: Readonly<Record<string, INK2AccountMapping['sectio
  * outside BAS put on one of them by a code from outside would be on the form
  * but missing from those figures, with no warning.
  */
-const INK2R_FIELDS_FOUND_BY_RANGE: ReadonlySet<string> = new Set(['7321', '7528'])
+export const INK2R_FIELDS_FOUND_BY_RANGE: ReadonlySet<string> = new Set(['7321', '7528'])
 
 /**
  * Whether a code from outside, such as an SIE file's #SRU, may be kept on an
