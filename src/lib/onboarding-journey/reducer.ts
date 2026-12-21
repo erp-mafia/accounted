@@ -287,8 +287,13 @@ function go(state: JourneyState, next: JourneyStep, patch?: Partial<JourneyState
 /**
  * A question being left, with the answers as they now stand, for when the
  * owner returns to it. Who gave an answer goes with the answer.
+ *
+ * Leaving it by dropping the number it was asked about (Ändra numret, another
+ * form) answers nothing: the owner returns to it as it was, number included,
+ * so a "not found" stop or a picker is never back without its number.
  */
 export function withAnswersOf(question: JourneyState, current: JourneyState): JourneyState {
+  if (question.settings.org_number && !current.settings.org_number) return { ...question, submitting: false }
   const { settings, fSkattFromRegister, nameConfirmedForEf, registerSaid } = current
   return { ...question, settings, fSkattFromRegister, nameConfirmedForEf, registerSaid, submitting: false }
 }
