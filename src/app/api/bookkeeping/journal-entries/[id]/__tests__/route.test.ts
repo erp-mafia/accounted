@@ -253,6 +253,73 @@ describe('DELETE /api/bookkeeping/journal-entries/[id]', () => {
     expect(reanchorOrphanedSupplierInvoiceDocuments).not.toHaveBeenCalled()
   })
 
+  // The verifikat page confirms a delete for the status it shows. A draft
+  // posted in another tab or by a colleague while the page still showed it
+  // was deleted on a dialog that said it had never been posted (A76 in the
+  // production sandbox, 2026-12-21). With expected_status the delete goes
+  // through delete_voucher_if_status, which refuses a changed row by name.
+  describe('expected_status', () => {
+    const runWith = (query: string) =>
+      DELETE(
+        createMockRequest(`/api/bookkeeping/journal-entries/je-1${query}`, { method: 'DELETE' }),
+        createMockRouteParams({ id: 'je-1' }),
+      )
+
+    it('deletes through delete_voucher_if_status with the confirmed status', async () => {
+      enqueue({ data: { id: 'je-1', source_type: 'manual', source_id: null, import_batch_id: null, reverses_id: null } })
+      enqueue({ data: [] })
+      enqueue({ data: { deleted: true, voucher_series: 'A', voucher_number: 0, was_draft: true } })
+
+      const { status, body } = await parseJsonResponse<{ data: { was_draft: boolean } }>(await runWith('?expected_status=draft'))
+
+      expect(status).toBe(200)
+      expect(body.data.was_draft).toBe(true)
+      expect(mockSupabase.rpc).toHaveBeenCalledWith('delete_voucher_if_status', {
+        p_company_id: 'company-1',
+        p_entry_id: 'je-1',
+        p_expected_status: 'draft',
+      })
+      expect(mockSupabase.rpc).not.toHaveBeenCalledWith('delete_last_voucher', expect.anything())
+    })
+
+    it('answers a typed 409 and deletes nothing when the draft was posted meanwhile', async () => {
+      enqueue({ data: { id: 'je-1', source_type: 'manual', source_id: null, import_batch_id: null, reverses_id: null } })
+      enqueue({ data: [{ id: 'doc-1' }] })
+      enqueue({ error: { code: 'PT409', message: 'JOURNAL_ENTRY_STATUS_CHANGED', details: 'posted' } })
+
+      const { status, body } = await parseJsonResponse<{
+        error: { code: string; message: string; details?: { entry_id?: string; expected_status?: string; status?: string } }
+      }>(await runWith('?expected_status=draft'))
+
+      expect(status).toBe(409)
+      expect(body.error.code).toBe('JOURNAL_ENTRY_STATUS_CHANGED')
+      expect(body.error.message).toMatch(/^Verifikatet har ändrats sedan du öppnade det/)
+      expect(body.error.details).toMatchObject({ entry_id: 'je-1', expected_status: 'draft', status: 'posted' })
+      expect(reanchorOrphanedSupplierInvoiceDocuments).not.toHaveBeenCalled()
+      expect(logRecords.filter((r) => r.level === 'error')).toEqual([])
+    })
+
+    it('refuses an unknown status with a 400 before anything is read', async () => {
+      const { status, body } = await parseJsonResponse<{ error: { code: string } }>(await runWith('?expected_status=cancelled'))
+
+      expect(status).toBe(400)
+      expect(body.error.code).toBe('VALIDATION_ERROR')
+      expect(mockSupabase.from).not.toHaveBeenCalled()
+      expect(mockSupabase.rpc).not.toHaveBeenCalled()
+    })
+
+    it('keeps delete_last_voucher for a caller that names no status', async () => {
+      enqueue({ data: { id: 'je-1', source_type: 'manual', source_id: null, import_batch_id: null, reverses_id: null } })
+      enqueue({ data: [] })
+      enqueue({ data: { deleted: true, voucher_series: 'A', voucher_number: 3 } })
+
+      const { status } = await parseJsonResponse(await run())
+
+      expect(status).toBe(200)
+      expect(mockSupabase.rpc).toHaveBeenCalledWith('delete_last_voucher', { p_company_id: 'company-1', p_entry_id: 'je-1' })
+    })
+  })
+
   // The verifikat a K3 transition was booked with is undone by storno, which
   // opens the transition again: the RPC refuses the delete by its registered
   // name (PT409, migration 20261210060512), and the route answers that code,
