@@ -23,7 +23,7 @@ import {
 } from '@/components/reports/report-view-shared'
 import { useReportData } from '@/lib/hooks/use-report-data'
 import { useReportPages } from '@/lib/hooks/use-report-pages'
-import { formatAmount, formatDate } from '@/lib/utils'
+import { formatAmount, formatCurrency, formatDate } from '@/lib/utils'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import {
   LEDGER_ROW_ORDER,
@@ -317,7 +317,7 @@ function LedgerAccountCard({ account, linesQuery, defaultOpen }: { account: Gene
               </Button>
             ))}
             <span className="text-sm text-muted-foreground">
-              IB: {formatAmount(account.opening_balance)} kr
+              IB: {formatCurrency(account.opening_balance)}
             </span>
           </div>
         </div>

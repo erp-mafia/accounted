@@ -13,7 +13,7 @@ import {
   agingCell,
 } from '@/components/reports/report-view-shared'
 import { useReportData } from '@/lib/hooks/use-report-data'
-import { cn, formatAmount, formatDate } from '@/lib/utils'
+import { cn, formatAmount, formatCurrency, formatDate } from '@/lib/utils'
 import { TOTAL_TD_CLASS, VTD_CLASS, VTH_CLASS } from '@/components/ui/dry-table'
 import type { ReportSourceLine, ReportSourceFetcher } from '@/lib/reports/source-lines'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
@@ -88,7 +88,7 @@ export default function SupplierLedgerView({ periodId }: { periodId: string }) {
             <CardTitle className="text-sm text-muted-foreground">Totalt utestående</CardTitle>
           </CardHeader>
           <CardContent>
-            <p className="font-display text-2xl tabular-nums">{formatAmount(ledger.total_outstanding)} kr</p>
+            <p className="font-display text-2xl tabular-nums">{formatCurrency(ledger.total_outstanding)}</p>
             <p className="text-xs text-muted-foreground">{ledger.unpaid_count} fakturor</p>
             {ledger.unconverted_fx_count > 0 && (
               <p className="mt-1 text-xs text-muted-foreground">
@@ -102,7 +102,7 @@ export default function SupplierLedgerView({ periodId }: { periodId: string }) {
             <CardTitle className="text-sm text-muted-foreground">Ej förfallet</CardTitle>
           </CardHeader>
           <CardContent>
-            <p className="font-display text-2xl tabular-nums text-success">{formatAmount(ledger.total_current)} kr</p>
+            <p className="font-display text-2xl tabular-nums text-success">{formatCurrency(ledger.total_current)}</p>
           </CardContent>
         </Card>
         <Card>
@@ -110,7 +110,7 @@ export default function SupplierLedgerView({ periodId }: { periodId: string }) {
             <CardTitle className="text-sm text-muted-foreground">Förfallet</CardTitle>
           </CardHeader>
           <CardContent>
-            <p className="font-display text-2xl tabular-nums text-destructive">{formatAmount(ledger.total_overdue)} kr</p>
+            <p className="font-display text-2xl tabular-nums text-destructive">{formatCurrency(ledger.total_overdue)}</p>
           </CardContent>
         </Card>
       </div>
@@ -167,16 +167,16 @@ export default function SupplierLedgerView({ periodId }: { periodId: string }) {
             <div className="space-y-2 text-sm">
               <div className="flex justify-between">
                 <span>Leverantörsreskontra (summa utestående){reconciliation.as_of_date && ` ${formatDate(reconciliation.as_of_date)}`}</span>
-                <span className="tabular-nums">{formatAmount(reconciliation.supplier_ledger_total)} kr</span>
+                <span className="tabular-nums">{formatCurrency(reconciliation.supplier_ledger_total)}</span>
               </div>
               <div className="flex justify-between">
                 <span><AccountNumber number="2440" /> saldo (huvudbok)</span>
-                <span className="tabular-nums">{formatAmount(reconciliation.account_2440_balance)} kr</span>
+                <span className="tabular-nums">{formatCurrency(reconciliation.account_2440_balance)}</span>
               </div>
               <div className="flex justify-between pt-2 border-t-total font-medium text-strong">
                 <span>Differens</span>
                 <span className={`tabular-nums ${reconciliation.is_reconciled ? 'text-success' : 'text-destructive'}`}>
-                  {formatAmount(reconciliation.difference)} kr
+                  {formatCurrency(reconciliation.difference)}
                 </span>
               </div>
               <div className="pt-2 space-y-2">

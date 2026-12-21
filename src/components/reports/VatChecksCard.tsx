@@ -46,7 +46,7 @@ import {
   type VatCheckReviewInputs,
 } from '@/lib/vat/check-reviews'
 import type { VatPeriodType } from '@/types'
-import { formatAmount, formatDate } from '@/lib/utils'
+import { formatCurrency, formatDate } from '@/lib/utils'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
 import { QUIET_LINK_CLASS } from '@/components/ui/dry-table'
 import { cn } from '@/lib/utils'
@@ -753,7 +753,7 @@ export function VatChecksCard({
                         trailing={
                           <>
                             <span className="text-sm tabular-nums text-muted-foreground">
-                              {formatAmount(gap.missingBasisAmount)} kr
+                              {formatCurrency(gap.missingBasisAmount)}
                             </span>
                             {!rcBasisAdvisory && (
                             <button
@@ -796,9 +796,9 @@ export function VatChecksCard({
                         expandedContent={
                           <div className="space-y-3 px-1">
                             <p className="text-sm tabular-nums">
-                              {gap.rcOutputAccount} har {formatAmount(gap.rcOutputAmount)} kr
+                              {gap.rcOutputAccount} har {formatCurrency(gap.rcOutputAmount)}{' '}
                               fiktiv moms: saknar basbelopp{' '}
-                              {formatAmount(gap.missingBasisAmount)} kr
+                              {formatCurrency(gap.missingBasisAmount)}
                             </p>
                             {/* Same chips as the toolbar, scoped to this row:
                                 a changed value becomes a per-row override.

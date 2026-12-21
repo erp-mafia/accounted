@@ -17,7 +17,7 @@ import {
   useReportFilterSlot,
 } from '@/components/reports/report-view-shared'
 import { useReportData } from '@/lib/hooks/use-report-data'
-import { cn, formatAmount } from '@/lib/utils'
+import { cn, formatAmount, formatCurrency } from '@/lib/utils'
 import { formatLatestVouchers } from '@/lib/reports/latest-vouchers-format'
 import type { DateRangeValue } from '@/components/common/ReportDateRange'
 import type { DimensionFilterValue } from '@/components/reports/DimensionFilter'
@@ -235,7 +235,7 @@ export default function ResultatrapportView({ periodId, dateRange, dimensionFilt
           <div className={`grid gap-x-3 sm:gap-x-6 items-baseline ${hasBudget ? 'grid-cols-[1fr_auto_auto_auto]' : 'grid-cols-[1fr_auto_auto]'}`}>
             <span className="text-sm font-medium">Beräknat resultat</span>
             <span className={`font-display text-xl tabular-nums sm:w-32 text-right ${data.net_result_current >= 0 ? 'text-success' : 'text-destructive'}`}>
-              {formatAmount(data.net_result_current)} kr
+              {formatCurrency(data.net_result_current)}
             </span>
             {hasBudget && data.net_result_budget && (
               <span className="tabular-nums text-sm text-right" title={t('budget_column')}>
@@ -246,7 +246,7 @@ export default function ResultatrapportView({ periodId, dateRange, dimensionFilt
               </span>
             )}
             <span className="tabular-nums text-sm text-muted-foreground sm:w-32 text-right">
-              {hasPrior ? `${formatAmount(data.net_result_prior)} kr` : '-'}
+              {hasPrior ? formatCurrency(data.net_result_prior) : '-'}
             </span>
           </div>
         </CardContent>

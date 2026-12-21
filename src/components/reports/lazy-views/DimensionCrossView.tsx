@@ -29,7 +29,7 @@ import {
   REVENUE_ACCOUNT_RANGE,
 } from '@/lib/bookkeeping/result-account-ranges'
 import { ACCOUNT_NUMBER_RE } from '@/lib/invariants'
-import { cn, formatAmount, formatDate } from '@/lib/utils'
+import { cn, formatAmount, formatCurrency, formatDate } from '@/lib/utils'
 import type { DateRangeValue } from '@/components/common/ReportDateRange'
 import type { DimensionCrossLinesPage, DimensionCrossReport, DimensionCrossValue } from '@/types'
 
@@ -334,7 +334,7 @@ function CrossMatrix({
               <td key={j} className={cn(totalCell, 'font-medium text-strong')}>{formatAmount(v)}</td>
             ))}
             <td className={cn(totalCell, 'font-display text-3xl', data.total >= 0 ? 'text-success' : 'text-destructive')}>
-              {formatAmount(data.total)} kr
+              {formatCurrency(data.total)}
             </td>
           </tr>
         </tfoot>

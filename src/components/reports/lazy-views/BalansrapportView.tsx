@@ -18,7 +18,7 @@ import {
   useReportFilterSlot,
 } from '@/components/reports/report-view-shared'
 import { useReportData } from '@/lib/hooks/use-report-data'
-import { cn, formatAmount } from '@/lib/utils'
+import { cn, formatAmount, formatCurrency } from '@/lib/utils'
 import { formatLatestVouchers } from '@/lib/reports/latest-vouchers-format'
 import type { DateRangeValue } from '@/components/common/ReportDateRange'
 import type { ComputedResultCheck } from '@/lib/reports/computed-result-check'
@@ -120,15 +120,15 @@ export default function BalansrapportView({ periodId, dateRange, drilldown }: { 
         <CardContent className="space-y-2">
           <div className="flex justify-between text-sm">
             <span className="text-muted-foreground">Summa tillgångar</span>
-            <span className="tabular-nums">{formatAmount(data.total_assets_ub)} kr</span>
+            <span className="tabular-nums">{formatCurrency(data.total_assets_ub)}</span>
           </div>
           <div className="flex justify-between text-sm">
             <span className="text-muted-foreground">Summa eget kapital, reserver, avsättningar och skulder</span>
-            <span className="tabular-nums">{formatAmount(data.total_equity_liabilities_ub)} kr</span>
+            <span className="tabular-nums">{formatCurrency(data.total_equity_liabilities_ub)}</span>
           </div>
           <div className="flex justify-between text-sm">
             <span className="text-muted-foreground">Beräknat resultat (ej bokslutsjusterat)</span>
-            <span className="tabular-nums">{formatAmount(data.beraknat_resultat)} kr</span>
+            <span className="tabular-nums">{formatCurrency(data.beraknat_resultat)}</span>
           </div>
           {data.result_check && (
             <div className="flex items-center justify-end gap-1.5 text-xs text-muted-foreground tabular-nums">
@@ -147,7 +147,7 @@ export default function BalansrapportView({ periodId, dateRange, drilldown }: { 
                 <Badge variant="destructive">Balanserar ej</Badge>
                 {data.imbalance_diagnosis && (
                   <p className="text-sm text-destructive mt-1 tabular-nums">
-                    Differens: {formatAmount(Math.abs(data.imbalance_diagnosis.differens))} kr
+                    Differens: {formatCurrency(Math.abs(data.imbalance_diagnosis.differens))}
                   </p>
                 )}
               </div>

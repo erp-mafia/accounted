@@ -16,7 +16,7 @@ import {
 } from '@/components/reports/report-view-shared'
 import { useDimensions } from '@/lib/reference-data/hooks'
 import { useReportData } from '@/lib/hooks/use-report-data'
-import { cn, formatAmount, formatDate } from '@/lib/utils'
+import { cn, formatAmount, formatCurrency, formatDate } from '@/lib/utils'
 import { TOTAL_TD_CLASS, VTD_CLASS, VTH_CLASS } from '@/components/ui/dry-table'
 import type { DateRangeValue } from '@/components/common/ReportDateRange'
 import type { DimensionPnlReport } from '@/types'
@@ -207,7 +207,7 @@ export default function DimensionPnlView({ periodId, dateRange, budgetId = null 
                     </td>
                   ))}
                   <td className={cn('text-right font-display text-xl tabular-nums w-32', data.net_total >= 0 ? 'text-success' : 'text-destructive')}>
-                    {formatAmount(data.net_total)} kr
+                    {formatCurrency(data.net_total)}
                   </td>
                 </tr>
               </tbody>

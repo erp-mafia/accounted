@@ -42,6 +42,10 @@
  *                           border-border) instead of composing FIELD_CLASS:
  *                           heights drifted to 36px and the focus halo and
  *                           the invalid hairline went missing.
+ *   hand-appended-kr        formatAmount(x) followed by " kr" written by
+ *                           hand: the plain space lets "kr" wrap away from
+ *                           the number, where formatCurrency keeps them
+ *                           together with a no-break space.
  *   state-icon-size         an icon drawn at 24px or more: icons are 16px in
  *                           rows and 20px in state blocks (EmptyState,
  *                           LoadError, a drop zone, a running import), where
@@ -437,6 +441,9 @@ function isCancelLabel(el, sf) {
   return ts.isJsxExpression(only) && !!only.expression && isCancelExpression(only.expression, sf)
 }
 
+// A call to the bare-number formatter, formatAmount(x).
+const isFormatAmountCall = (e) => !!e && ts.isCallExpression(e) && ts.isIdentifier(e.expression) && e.expression.text === 'formatAmount'
+
 /** All findings in one source file. `file` is the path relative to the source root. */
 export function findInSource(file, text) {
   const kind = file.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS
@@ -562,6 +569,19 @@ export function findInSource(file, text) {
           push(node, 'hand-rolled-field', tagName(node))
         }
       }
+    }
+
+    // `${formatAmount(x)} kr` or {formatAmount(x)} kr: the krona sign typed
+    // after the number with a plain space.
+    if (ts.isTemplateExpression(node)) {
+      for (const span of node.templateSpans) {
+        if (isFormatAmountCall(span.expression) && /^ kr\b/.test(span.literal.text)) push(span, 'hand-appended-kr', 'formatAmount(…) kr')
+      }
+    }
+    if (ts.isJsxExpression(node) && isFormatAmountCall(node.expression) && node.parent && 'children' in node.parent) {
+      const siblings = node.parent.children
+      const next = siblings[siblings.indexOf(node) + 1]
+      if (next && ts.isJsxText(next) && /^\s+kr\b/.test(next.text)) push(node, 'hand-appended-kr', 'formatAmount(…) kr')
     }
 
     if (ts.isJsxElement(node) && tagName(node.openingElement) === 'Button') {
@@ -716,6 +736,7 @@ export const UI_UNIFORMITY_HINTS = {
   'tracked-label': 'labels are 12px/500 without tracking, like TH_CLASS: drop tracking-wide*',
   'underline-offset': 'links underline at underline-offset-[3px], like QUIET_LINK_CLASS and the Button link variant',
   'hand-rolled-field': 'compose FIELD_CLASS (and FIELD_LINE_CLASS for one line) from components/ui/field-classes, or use Input / Textarea / Select',
+  'hand-appended-kr': 'write formatCurrency(x) instead of formatAmount(x) + " kr": same digits, and "kr" stays on the number\'s line',
   'state-icon-size': 'an icon is 16px in a row (h-4 w-4) and 20px in a state block (h-5 w-5); a deliberate larger mark is added to STATE_ICON_EXEMPT',
   'filled-box': 'no cards inside the panel: let the block sit flat, divided by border-t-hairline or border-b-hairline; a single object uses Card variant="object"',
   'eleven-px-off-tile': 'labels and meta are text-xs (12px); text-[11px] belongs to a count or key tile (a fixed h-4 to h-6 box)',

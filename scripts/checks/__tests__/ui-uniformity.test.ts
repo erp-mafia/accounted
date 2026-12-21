@@ -232,6 +232,14 @@ describe('findInSource', () => {
     expect(rules(`const f = <input type="file" className="rounded-sm border border-border" />`)).toEqual([])
   })
 
+  it('flags " kr" typed after formatAmount, not formatCurrency or a bare row amount', () => {
+    expect(rules('const p = <p>{formatAmount(total)} kr</p>')).toEqual(['hand-appended-kr'])
+    expect(rules('const s = `${formatAmount(sum)} kr att betala`')).toEqual(['hand-appended-kr'])
+    expect(rules('const p = <p>{formatCurrency(total)}</p>')).toEqual([])
+    expect(rules('const td = <td>{formatAmount(row.amount)}</td>')).toEqual([])
+    expect(rules('const s = `${formatAmount(sum)} SEK`')).toEqual([])
+  })
+
   it('flags a native checkbox, and a radio without the ink 16px look', () => {
     expect(rules(`const c = <input type="checkbox" checked={x} />`)).toEqual(['native-checkbox'])
     expect(rules(`const r = <input type="radio" className="mt-1" />`)).toEqual(['radio-look'])

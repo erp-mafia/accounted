@@ -12,7 +12,7 @@ import {
   reportQuery,
 } from '@/components/reports/report-view-shared'
 import { useReportData } from '@/lib/hooks/use-report-data'
-import { formatAmount } from '@/lib/utils'
+import { formatCurrency } from '@/lib/utils'
 import type { DateRangeValue } from '@/components/common/ReportDateRange'
 import type { BalanceSheetReport } from '@/types'
 import type { AccountDrilldown } from '@/components/reports/drilldown-click'
@@ -95,7 +95,7 @@ export default function BalanceSheetView({ periodId, dateRange, drilldown }: { p
           ) : (
             <span className="inline-flex items-center gap-1.5 text-[13px] text-destructive tabular-nums">
               <StatusGlyph tone="error" />
-              Balanserar ej: differens {formatAmount(Math.abs(data.total_assets - data.total_equity_liabilities))} kr
+              Balanserar ej: differens {formatCurrency(Math.abs(data.total_assets - data.total_equity_liabilities))}
             </span>
           )}
         </div>

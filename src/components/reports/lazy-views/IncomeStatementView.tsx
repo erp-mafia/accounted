@@ -13,7 +13,7 @@ import {
   reportQuery,
 } from '@/components/reports/report-view-shared'
 import { useReportData } from '@/lib/hooks/use-report-data'
-import { formatAmount } from '@/lib/utils'
+import { formatCurrency } from '@/lib/utils'
 import { NET_RESULT_LABEL } from '@/lib/reports/income-definitions'
 import { incomeStatementLayout, type IncomeStatementClass8Block } from '@/lib/reports/financial-statement-pdf'
 import { RESULT_AFTER_FINANCIAL_LABEL } from '@/lib/reports/class-8-groups'
@@ -147,7 +147,7 @@ function ResultLine({ label, amount }: { label: string; amount: number }) {
       <CardContent className="flex items-baseline justify-between">
         <span className="text-sm font-medium">{label}</span>
         <span className={`font-display text-xl tabular-nums ${amount >= 0 ? 'text-success' : 'text-destructive'}`}>
-          {formatAmount(amount)} kr
+          {formatCurrency(amount)}
         </span>
       </CardContent>
     </Card>
