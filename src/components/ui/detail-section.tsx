@@ -60,7 +60,7 @@ export function DefRow({
     >
       {/* data-ph-unmask on the label only: values (children) are user data
           and stay masked in session replays. */}
-      <div data-ph-unmask="" className="text-muted-foreground">{label}</div>
+      <div data-ph-unmask="" className="min-w-0 hyphens-auto text-muted-foreground [overflow-wrap:anywhere]">{label}</div>
       <div className="min-w-0">{children}</div>
     </div>
   )
