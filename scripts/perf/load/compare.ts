@@ -5,6 +5,12 @@
  *       Two runs of the same code: each endpoint's noise floor is the relative
  *       gap between their p99 (and p95), per phase.
  *
+ *   npx tsx scripts/perf/load/compare.ts ab <a1.json>,<a2.json> <b1.json>,<b2.json>
+ *       Interleaved runs of two builds (ab.sh: A, B, A, B on the same host
+ *       minutes): per endpoint the mean p99 and p95 of each side, the gap
+ *       between the two A runs as the noise floor, and whether B is better
+ *       (by more than 5 % and more than the floor), worse, or neither.
+ *
  *   npx tsx scripts/perf/load/compare.ts check <before.json>[,<before2.json>] <after.json> --noise noise.json [--tolerance 1]
  *       Exits 1 when an endpoint's p99 or p95 got worse by more than its noise
  *       floor times the tolerance, or its error count rose. With several
@@ -75,13 +81,48 @@ function noise(a: Summary, b: Summary): Noise {
   return out
 }
 
+/** compare.ts ab: 0 when no endpoint is worse, 1 otherwise. */
+function ab(as: Summary[], bs: Summary[]): number {
+  const mean = (xs: number[]): number => xs.reduce((s, x) => s + x, 0) / xs.length
+  let worse = 0
+  for (const phase of Object.keys(as[0].phases)) {
+    const aRows = as.map((r) => rowsOf(r, phase))
+    const bRows = bs.map((r) => rowsOf(r, phase))
+    console.log(`\n${phase}${' '.repeat(Math.max(1, 38 - phase.length))}   p99 A      B   change   noise   p95 A      B   verdict`)
+    for (const name of aRows[0].keys()) {
+      const a = aRows.map((m) => m.get(name)).filter((x): x is Row => Boolean(x))
+      const b = bRows.map((m) => m.get(name)).filter((x): x is Row => Boolean(x))
+      if (a.length === 0 || b.length === 0) continue
+      const a99 = mean(a.map((r) => r.p99))
+      const b99 = mean(b.map((r) => r.p99))
+      const a95 = mean(a.map((r) => r.p95))
+      const b95 = mean(b.map((r) => r.p95))
+      const floor99 = a.length > 1 ? gap(a[0].p99, a[1].p99) : 0.1
+      const floor95 = a.length > 1 ? gap(a[0].p95, a[1].p95) : 0.1
+      const d99 = (b99 - a99) / a99
+      const d95 = (b95 - a95) / a95
+      const errs = b.some((r, i) => r.errors > (a[i]?.errors ?? 0))
+      const better = -d99 > 0.05 && -d99 > floor99
+      const isWorse = d99 > Math.max(0.05, floor99) || d95 > Math.max(0.05, floor95) || errs
+      if (isWorse) worse += 1
+      console.log(
+        `  ${name.padEnd(38)} ${a99.toFixed(0).padStart(7)} ${b99.toFixed(0).padStart(6)} ${pct(d99).padStart(8)} ${pct(floor99).padStart(7)} ${a95.toFixed(0).padStart(7)} ${b95.toFixed(0).padStart(6)}   ${isWorse ? 'WORSE' : better ? 'better' : 'flat'}`,
+      )
+    }
+  }
+  return worse > 0 ? 1 : 0
+}
+
 function main(): void {
   const { positionals, values } = parseArgs({
     allowPositionals: true,
     options: { out: { type: 'string' }, noise: { type: 'string' }, tolerance: { type: 'string', default: '1' } },
   })
   const [mode, fa, fb] = positionals
-  if (!fa || !fb || (mode !== 'noise' && mode !== 'check')) throw new Error('usage: compare.ts noise|check <a.json> <b.json>')
+  if (!fa || !fb || (mode !== 'noise' && mode !== 'check' && mode !== 'ab')) throw new Error('usage: compare.ts noise|check|ab <a.json> <b.json>')
+  if (mode === 'ab') {
+    process.exit(ab(fa.split(',').map(read), fb.split(',').map(read)))
+  }
   const befores = fa.split(',').map(read)
   const a = befores.length === 1 ? befores[0] : worstOf(befores)
   const b = read(fb)

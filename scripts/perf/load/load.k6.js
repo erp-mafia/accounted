@@ -32,12 +32,13 @@ const secrets = JSON.parse(open(__ENV.SECRETS))
 const BASE = __ENV.BASE
 const only = __ENV.ONLY ? new Set(__ENV.ONLY.split(',')) : null
 const phases = new Set((__ENV.PHASES || 'solo,mixed').split(','))
-const SOLO_RATE = Number(__ENV.SOLO_RATE || 10)
-const SOLO_SECONDS = Number(__ENV.SOLO_SECONDS || 60)
-const MIXED_RATE = Number(__ENV.MIXED_RATE || 30)
+const SOLO_RATE = Number(__ENV.SOLO_RATE || 4)
+const SOLO_SECONDS = Number(__ENV.SOLO_SECONDS || 90)
+const MIXED_RATE = Number(__ENV.MIXED_RATE || 12)
 const MIXED_SECONDS = Number(__ENV.MIXED_SECONDS || 300)
-const MIXED_FLOOR = Number(__ENV.MIXED_FLOOR || 0.01)
-const GAP_SECONDS = 3
+const MIXED_FLOOR = Number(__ENV.MIXED_FLOOR || 0.02)
+// Between solo scenarios: what one left queued drains before the next starts.
+const GAP_SECONDS = 15
 
 const endpoints = plan.endpoints.filter((e) => !only || only.has(e.name))
 const byName = Object.fromEntries(endpoints.map((e) => [e.name, e]))

@@ -195,8 +195,8 @@ async function main(): Promise<void> {
       name: 'mcp.query_journal',
       route: `POST ${MCP} gnubok_query_journal`,
       prodWeekly: 31_924,
-      // Up to a few hundred reads for a year: 8 a second queue on the database.
-      soloRate: 3,
+      // Up to a few hundred reads for a year: more a second queue on the database.
+      soloRate: 2,
       requests: spread(120, (_u, i) => {
         const r = pick(ranges, i * 7)
         const [from, to] = pick(accountRanges, i)
@@ -314,6 +314,8 @@ async function main(): Promise<void> {
       name: 'mcp.get_reconciliation_status',
       route: `POST ${MCP} gnubok_get_reconciliation_status`,
       prodWeekly: 3_466,
+      // A bank reconciliation RPC of 200 to 470 ms of database time each.
+      soloRate: 2,
       requests: spread(40, (_u, i) => {
         const r = pick(ranges, i * 3)
         return mcpPost(tool('gnubok_get_reconciliation_status', i % 4 === 0 ? {} : { date_from: r.from, date_to: r.to }), ns(i))
@@ -335,7 +337,7 @@ async function main(): Promise<void> {
       route: `POST ${MCP} gnubok_get_general_ledger`,
       prodWeekly: 2_546,
       // Dozens of account pages each: 8 a second saturate the stack (30 s timeouts).
-      soloRate: 2,
+      soloRate: 1,
       requests: spread(60, (_u, i) => {
         const r = pick(ranges, i * 7)
         const [from, to] = pick(accountRanges, i)
@@ -356,8 +358,8 @@ async function main(): Promise<void> {
       name: 'mcp.get_income_statement',
       route: `POST ${MCP} gnubok_get_income_statement`,
       prodWeekly: 1_906,
-      // Report reads: 8 a second queue on the database.
-      soloRate: 4,
+      // Report reads: more a second queue on the database.
+      soloRate: 2,
       requests: spread(40, (_u, i) => {
         const r = pick(ranges, i * 3)
         return mcpPost(tool('gnubok_get_income_statement', { from_date: r.from, to_date: r.to }), ns(i))
@@ -432,6 +434,8 @@ async function main(): Promise<void> {
       name: 'v1.reconciliation_accounts',
       route: 'GET /api/v1/companies/[companyId]/reconciliation/accounts',
       prodWeekly: 48_661,
+      // About 45 calls each, the bank reconciliation RPC among them.
+      soloRate: 2,
       requests: spread(30, (u, i) => {
         const r = pick(ranges, i * 5)
         return v1(u, '/reconciliation/accounts' + qs({ ...(i % 3 ? { date_from: r.from, date_to: r.to } : {}), ...(i % 2 ? { with_status: 'true' } : {}) }))
