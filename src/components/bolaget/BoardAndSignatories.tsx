@@ -12,6 +12,7 @@ import { LateReveal, Skeleton } from '@/components/ui/skeleton'
 import { EmptyState, LoadError } from '@/components/ui/empty-state'
 import { AttnLine } from '@/components/ui/attn-line'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
+import { DialogFailure, useDialogFailure } from '@/components/ui/dialog'
 import { SlideOver, SlideOverBody, SlideOverContent, SlideOverFooter, SlideOverHeader } from '@/components/ui/slide-over'
 import { LIST_BLEED_CLASS, TD_CLASS, TH_CLASS } from '@/components/ui/dry-table'
 import { PHONE_HIDDEN, ROW_ACTIONS_TD } from './register-table'
@@ -103,17 +104,15 @@ export function BoardAndSignatories() {
   // The verkliga huvudmän could not be read: said in their section.
   const [boFailed, setBoFailed] = useState(false)
   const [roleForm, setRoleForm] = useState<FormState | null>(null)
+  const [roleFailure, setRoleFailure] = useDialogFailure(roleForm !== null)
   const [ending, setEnding] = useState<(RoleRow & { valid_to: string }) | null>(null)
   const [removing, setRemoving] = useState<RoleRow | null>(null)
   const [ruleForm, setRuleForm] = useState<FormState | null>(null)
+  const [ruleFailure, setRuleFailure] = useDialogFailure(ruleForm !== null)
   const [boForm, setBoForm] = useState<{ owners: Set<string>; family: boolean; familyNote: string; control: boolean; controlNote: string } | null>(null)
   const [confirmBo, setConfirmBo] = useState(false)
   const [busy, setBusy] = useState(false)
 
-  const fail = useCallback(
-    (title: string, body: unknown) => toast({ title, description: getErrorMessage(body, { locale, fallback: title }), variant: 'destructive' }),
-    [locale, toast],
-  )
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -163,16 +162,14 @@ export function BoardAndSignatories() {
 
   const visibleRoles = (roles?.roles ?? []).filter((r) => r.role !== 'verklig_huvudman' && (showEnded || r.active))
 
-  async function post(url: string, body: unknown, failTitle: string, method: 'POST' | 'DELETE' = 'POST'): Promise<boolean> {
+  /** Null when it went through, or why it failed as one sentence for the dialog or confirm to say. */
+  async function post(url: string, body: unknown, failTitle: string, method: 'POST' | 'DELETE' = 'POST'): Promise<string | null> {
     setBusy(true)
     try {
       const res = await fetch(url, method === 'DELETE' ? { method } : { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
       const json = await res.json().catch(() => ({}))
-      if (!res.ok) {
-        fail(failTitle, json)
-        return false
-      }
-      return true
+      if (!res.ok) return `${failTitle}: ${getErrorMessage(json, { locale, fallback: failTitle })}`
+      return null
     } finally {
       setBusy(false)
     }
@@ -194,7 +191,10 @@ export function BoardAndSignatories() {
       body.registered_at = roleForm.registered_at || null
     } else if (roleForm.registered_at) body.registered_at = roleForm.registered_at
     const url = editing ? `/api/bolaget/roles/${editing}/correct` : '/api/bolaget/roles'
-    if (await post(url, body, t('role_failed'))) {
+    setRoleFailure(null)
+    const failure = await post(url, body, t('role_failed'))
+    if (failure) setRoleFailure(failure)
+    else {
       toast({ title: t(editing ? 'role_corrected' : 'role_added') })
       setRoleForm(null)
       await load()
@@ -203,12 +203,13 @@ export function BoardAndSignatories() {
 
   async function removeRole() {
     if (!removing) return
-    if (await post(`/api/bolaget/roles/${removing.company_role_id}`, null, t('role_failed'), 'DELETE')) {
-      toast({ title: t('role_removed') })
-      setRemoving(null)
-      setRoleForm(null)
-      await load()
-    }
+    // A refusal stays in the confirm, said in its footer.
+    const failure = await post(`/api/bolaget/roles/${removing.company_role_id}`, null, t('role_failed'), 'DELETE')
+    if (failure) return failure
+    toast({ title: t('role_removed') })
+    setRemoving(null)
+    setRoleForm(null)
+    await load()
   }
 
   const editRole = (r: RoleRow) =>
@@ -227,16 +228,19 @@ export function BoardAndSignatories() {
 
   async function endRole() {
     if (!ending) return
-    if (await post(`/api/bolaget/roles/${ending.company_role_id}/end`, { valid_to: ending.valid_to }, t('role_failed'))) {
-      toast({ title: t('role_ended') })
-      setEnding(null)
-      await load()
-    }
+    const failure = await post(`/api/bolaget/roles/${ending.company_role_id}/end`, { valid_to: ending.valid_to }, t('role_failed'))
+    if (failure) return failure
+    toast({ title: t('role_ended') })
+    setEnding(null)
+    await load()
   }
 
   async function saveRule() {
     if (!ruleForm) return
-    if (await post('/api/bolaget/signatory-rules', { rule_text: ruleForm.rule_text, valid_from: ruleForm.valid_from }, t('rule_failed'))) {
+    setRuleFailure(null)
+    const failure = await post('/api/bolaget/signatory-rules', { rule_text: ruleForm.rule_text, valid_from: ruleForm.valid_from }, t('rule_failed'))
+    if (failure) setRuleFailure(failure)
+    else {
       toast({ title: t('rule_saved') })
       setRuleForm(null)
       await load()
@@ -246,7 +250,7 @@ export function BoardAndSignatories() {
   async function saveBo() {
     if (!boForm || !bo) return
     const owners = [...boForm.owners]
-    const ok = await post(
+    const failure = await post(
       '/api/bolaget/beneficial-owners/assessments',
       {
         assessed_on: todayIsoStockholm(),
@@ -259,10 +263,9 @@ export function BoardAndSignatories() {
       },
       t('bo_failed'),
     )
-    if (ok) {
-      toast({ title: t('bo_saved') })
-      await load()
-    }
+    if (failure) return failure
+    toast({ title: t('bo_saved') })
+    await load()
   }
 
   const field = (state: FormState, set: (s: FormState) => void, key: string) => ({
@@ -571,6 +574,7 @@ export function BoardAndSignatories() {
                 {t('remove_role')}
               </Button>
             )}
+            {roleFailure && <DialogFailure className={editedRole ? 'mr-0' : undefined}>{roleFailure}</DialogFailure>}
             <Button variant="ghost" onClick={() => setRoleForm(null)} disabled={busy}>
               {t('cancel')}
             </Button>
@@ -600,6 +604,7 @@ export function BoardAndSignatories() {
           )}
           </SlideOverBody>
           <SlideOverFooter>
+            {ruleFailure && <DialogFailure>{ruleFailure}</DialogFailure>}
             <Button variant="ghost" onClick={() => setRuleForm(null)} disabled={busy}>
               {t('cancel')}
             </Button>

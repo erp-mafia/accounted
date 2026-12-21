@@ -1144,7 +1144,7 @@
     }
   },
   "failureToast": {
-    "count": 912,
+    "count": 911,
     "files": {
       "app/(auth)/login/login-client.tsx": 1,
       "app/(auth)/mfa/verify/page.tsx": 1,
@@ -1214,7 +1214,6 @@
       "components/bokslut/K3DisclosureEditor.tsx": 1,
       "components/bokslut/SignatureEvidence.tsx": 4,
       "components/bokslut/StockCountRegister.tsx": 3,
-      "components/bolaget/BoardAndSignatories.tsx": 1,
       "components/bolaget/CapitalEvents.tsx": 1,
       "components/bolaget/KuWithdrawals.tsx": 1,
       "components/bolaget/MeetingsRegister.tsx": 1,
