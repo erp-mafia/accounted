@@ -8,7 +8,9 @@ import {
   DialogHeader,
   DialogTitle,
   DialogDescription,
+  DialogFailure,
   DialogFooter,
+  useDialogFailure,
 } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Skeleton, LateReveal } from '@/components/ui/skeleton'
@@ -139,6 +141,7 @@ export default function InboxDocumentPicker({ open, onClose, journalEntryId, jou
   const [linkedItems, setLinkedItems] = useState<LinkedElsewhereDoc[]>([])
   const [linkedLoading, setLinkedLoading] = useState(false)
   const [copyItem, setCopyItem] = useState<LinkedElsewhereDoc | null>(null)
+  const [copyFailure, setCopyFailure] = useDialogFailure(copyItem !== null)
   // Sweep mode: the picked document waiting for its confirm, and how many of
   // the selected verifikat have been answered while the links run.
   const [sweepItem, setSweepItem] = useState<SweepDoc | null>(null)
@@ -222,6 +225,7 @@ export default function InboxDocumentPicker({ open, onClose, journalEntryId, jou
   async function handleCopy(doc: LinkedElsewhereDoc) {
     if (!journalEntryId) return
     setLinkingId(doc.document_id)
+    setCopyFailure(null)
     try {
       const res = await fetch(`/api/documents/${doc.document_id}/link`, {
         method: 'POST',
@@ -231,7 +235,7 @@ export default function InboxDocumentPicker({ open, onClose, journalEntryId, jou
       if (!res.ok) {
         const json = (await res.json().catch(() => ({}))) as { error?: string | { message?: string } }
         const description = json.error ? getErrorMessage(json, { locale: errorLocale }) : undefined
-        toast({ title: t('picker_link_failed'), description, variant: 'destructive' })
+        setCopyFailure([t('picker_link_failed'), description].filter(Boolean).join(': '))
         return
       }
       toast({ title: t('picker_copy_linked') })
@@ -239,7 +243,7 @@ export default function InboxDocumentPicker({ open, onClose, journalEntryId, jou
       onLinked?.([journalEntryId])
       onClose()
     } catch {
-      toast({ title: t('picker_link_failed'), variant: 'destructive' })
+      setCopyFailure(t('picker_link_failed'))
     } finally {
       setLinkingId(null)
     }
@@ -664,6 +668,7 @@ export default function InboxDocumentPicker({ open, onClose, journalEntryId, jou
           )}
 
           <DialogFooter>
+            {copyFailure && <DialogFailure>{copyFailure}</DialogFailure>}
             <Button variant="outline" onClick={() => setCopyItem(null)}>
               {t('picker_close')}
             </Button>
