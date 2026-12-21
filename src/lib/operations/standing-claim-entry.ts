@@ -22,8 +22,8 @@ type Entry = { id: string; voucher_series: string | null; voucher_number: number
  * back, a process that ended) leaves the item open beside a verifikat that
  * books it. Booked again, the purchase, its ingående moms and the debt to the
  * claimant would be in the books twice. A posted verifikat is never changed
- * (BFL 5 kap 5 §), so the door refuses and a person links the item to it or
- * reverses it.
+ * (BFL 5 kap 5 §), so the door refuses and a person links the item to it, or
+ * deletes the utlägg, which reverses the verifikat with it.
  *
  * The claim's verifikat is the one posted with the claim as its source, or
  * the one the claim names: a storno correction moves the claim's pointer to
@@ -44,7 +44,7 @@ export async function standingClaimEntryOfItem(
     .select('id, journal_entry_id')
     .eq('company_id', companyId)
     // The id as the caller wrote it, in any letter case: the item's own uuid column ignores case.
-    .ilike('metadata->>inbox_item_id', inboxItemId)
+    .ilike('metadata->>inbox_item_id', inboxItemId.replace(/[\\%_]/g, (wildcard) => `\\${wildcard}`))
   if (claimsError) throw dbError(claimsError, 'Failed to read the claims of the inbox item')
   const rows = (claims ?? []) as Array<{ id: string; journal_entry_id: string | null }>
   if (rows.length === 0) return null

@@ -5657,11 +5657,7 @@ async function commitCreateVoucher(
     try {
       pairBooked = await refuseWhenPairBooked(supabase, companyId, inboxItemId)
     } catch (guardError) {
-      log.warn('inbox pair guard could not read the books', {
-        inboxItemId,
-        error: guardError instanceof Error ? guardError.message : String(guardError),
-      })
-      return { error: 'Underlaget kunde inte läsas. Försök igen.', errorCode: 'TRANSIENT_ERROR', status: 503, returnToPending: true }
+      return readFailureKeepsPending(guardError, companyId, 'inbox_pair_guard')
     }
     if (pairBooked) return { error: pairBooked.messageSv, errorCode: pairBooked.code, status: 409, data: pairBooked.details }
   }
