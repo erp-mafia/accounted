@@ -16,7 +16,6 @@ import { Skeleton, LateReveal } from '@/components/ui/skeleton'
 import { LoadError } from '@/components/ui/empty-state'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { DestructiveConfirmDialog, useDestructiveConfirm } from '@/components/ui/destructive-confirm-dialog'
-import { useToast } from '@/components/ui/use-toast'
 import { ForecastRowDialog } from '@/components/reports/ForecastRowDialog'
 import { useCompany } from '@/contexts/CompanyContext'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
@@ -196,7 +195,6 @@ export function LikviditetsprognosReport({
   const t = useTranslations('cash_forecast')
   const tCommon = useTranslations('common')
   const locale = useLocale() as ErrorLocale
-  const { toast } = useToast()
   const { company } = useCompany()
   const { canWrite } = useCanWrite()
   const { dialogProps, confirm } = useDestructiveConfirm()
@@ -245,8 +243,7 @@ export function LikviditetsprognosReport({
         const res = await fetch(`/api/reports/cash-forecast/rows/${encodeURIComponent(rowId)}/cancel`, { method: 'POST' })
         if (!res.ok) {
           const body = await res.json().catch(() => ({}))
-          toast({ title: t('cancel_failed'), description: getErrorMessage(body, { locale }), variant: 'destructive' })
-          throw new Error('cancel failed')
+          return `${t('cancel_failed')}: ${getErrorMessage(body, { locale })}`
         }
         onChanged()
       },

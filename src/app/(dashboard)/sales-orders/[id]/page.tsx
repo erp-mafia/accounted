@@ -217,12 +217,7 @@ export default function SalesOrderDetailPage({ params }: { params: Promise<{ id:
         const res = await fetch(`/api/sales-orders/${order.id}`, { method: 'DELETE' })
         const json = await res.json().catch(() => null)
         if (!res.ok) {
-          toast({
-            title: t('delete_failed_title'),
-            description: getErrorMessage(json, { locale: errorLocale, statusCode: res.status }),
-            variant: 'destructive',
-          })
-          throw new Error('delete failed')
+          return `${t('delete_failed_title')}: ${getErrorMessage(json, { locale: errorLocale, statusCode: res.status })}`
         }
         toast({ title: t('deleted_toast') })
         router.push('/sales-orders')
