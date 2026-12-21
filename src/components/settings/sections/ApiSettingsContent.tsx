@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { ChevronDownIcon } from '@/components/icons'
 import { ApiKeysPanel } from '@/components/settings/ApiKeysPanel'
+import { NewApiKeyDialog } from '@/components/settings/NewApiKeyDialog'
 import { McpConnectionsPanel } from '@/components/settings/McpConnectionsPanel'
 import { OAuthClientsPanel } from '@/components/settings/OAuthClientsPanel'
 import { SettingsGroup, SettingsReveal, SettingsSectionHeader } from '@/components/settings/SettingsRows'
@@ -24,6 +25,7 @@ export function ApiSettingsContent() {
   const t = useTranslations('settings_api_keys')
   const byraScope = useByraSettingsScope()
   const { keys, companies, isLoading, loadFailed, refetch, revoke } = useApiKeys({ mine: byraScope })
+  const [rotatedKey, setRotatedKey] = useState('')
   const [showOAuthClients, setShowOAuthClients] = useState(false)
 
   return (
@@ -37,7 +39,13 @@ export function ApiSettingsContent() {
         onRetry={refetch}
         onRevoke={revoke}
         onKeysChanged={refetch}
+        onKeyRotated={(secret) => {
+          setRotatedKey(secret)
+          void refetch()
+        }}
       />
+
+      <NewApiKeyDialog value={rotatedKey} onClose={() => setRotatedKey('')} />
 
       {/* After the connections: how long they are is not known until they are
           read, so what stands under them is shown then. */}

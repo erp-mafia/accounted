@@ -127,6 +127,7 @@ export const GET = withRouteContext(
     // manage any more (revoking it needs a role there), so the own list
     // keeps only keys homed in a live membership.
     const memberIds = new Set(companies.map((company) => company.company_id))
+    const administered = new Set(companies.filter(({ role }) => role === 'owner' || role === 'admin').map(({ company_id }) => company_id))
     const homed = (data ?? []).filter((key) => !mine || memberIds.has(key.company_id))
     const elsewhere = ownElsewhere.filter((key) => memberIds.has(key.company_id))
     const candidates = [...homed, ...elsewhere]
@@ -219,10 +220,13 @@ export const GET = withRouteContext(
     const partnerNames = partnerSlugs.length > 0 ? await partnerClientNames(createServiceClient(), partnerSlugs) : new Map<string, string>()
 
     return NextResponse.json({
-      data: keys.map(({ user_id: ownerId, service_account_id: serviceAccountId, company_id: _keyCompanyId, ...key }) => ({
+      data: keys.map(({ user_id: ownerId, service_account_id: serviceAccountId, company_id: keyCompanyId, ...key }) => ({
         ...key,
         client_label: partnerNames.get(partnerSlugOf(key.client) ?? '') ?? null,
         is_own: ownerId === user.id,
+        can_rotate:
+          !key.revoked_at && !key.client && key.name !== OAUTH_MCP_KEY_NAME &&
+          administered.has(keyCompanyId) && (ownerId === user.id || Boolean(serviceAccountId)),
         owner_name: ownerId === user.id ? null : ownerNames.get(ownerId) ?? null,
         service_account:
           serviceAccountId && accountNames.has(serviceAccountId)

@@ -45,7 +45,7 @@ function render(keys: ApiKeyRow[], locale: 'sv' | 'en' = 'sv'): string {
     createElement(
       IntlProvider,
       { locale, messages: locale === 'sv' ? sv : en, timeZone: 'Europe/Stockholm' },
-      createElement(TooltipProvider, null, createElement(McpConnectionsPanel, { keys, isLoading: false, onRevoke: async () => {} })),
+      createElement(TooltipProvider, null, createElement(McpConnectionsPanel, { keys, isLoading: false, onRevoke: async () => {}, onKeyRotated: vi.fn() })),
     ),
   )
 }
@@ -178,7 +178,7 @@ describe('the columns', () => {
   /** Each row's cells, as the grid column each one sits in and its classes. */
   const rowCells = (html: string): Array<Array<{ col: string; classes: string }>> =>
     [...html.matchAll(/<li class="col-span-full grid grid-cols-subgrid [^"]*">([\s\S]*?)<\/li>/g)].map((m) =>
-      [...m[1].matchAll(/<(?:span|button)[^>]*class="([^"]*\bcol-start-(\d)\b[^"]*)"/g)].map((c) => ({ col: c[2], classes: c[1] })),
+      [...m[1].matchAll(/<(?:span|button|div)[^>]*class="([^"]*\bcol-start-(\d)\b[^"]*)"/g)].map((c) => ({ col: c[2], classes: c[1] })),
     )
   const companies = [
     { company_id: 'a', name: 'A AB', is_active: true },
@@ -189,7 +189,7 @@ describe('the columns', () => {
       createElement(
         IntlProvider,
         { locale: 'sv', messages: sv, timeZone: 'Europe/Stockholm' },
-        createElement(TooltipProvider, null, createElement(McpConnectionsPanel, { keys, companies, isLoading: false, onRevoke: async () => {} })),
+        createElement(TooltipProvider, null, createElement(McpConnectionsPanel, { keys, companies, isLoading: false, onRevoke: async () => {}, onKeyRotated: vi.fn() })),
       ),
     )
 
@@ -215,5 +215,19 @@ describe('a partner name', () => {
     const html = render([row('p1', { client: 'partner:acme', client_label: long }), row('c1')])
     expect(html).toContain(`<span title="${long}" class="truncate">${long}</span>`)
     expect(html).toContain('<span class="truncate shrink-0">Claude</span>')
+  })
+})
+
+describe('API key rotation controls', () => {
+  it('only offers rotation for active manageable manual keys', () => {
+    const manual = { client: null, source: 'manual' as const }
+    const html = render([
+      row('1', { ...manual, name: 'Report key', can_rotate: true }),
+      row('2', { ...manual, name: 'Colleague key', can_rotate: false }),
+      row('3', { ...manual, name: 'Revoked key', can_rotate: true, revoked_at: '2026-01-05' }),
+      row('4', { can_rotate: true }),
+    ], 'en')
+    expect([...html.matchAll(/aria-label="(Rotate [^"]+)"/g)].map((match) => match[1]))
+      .toEqual(['Rotate Report key'])
   })
 })

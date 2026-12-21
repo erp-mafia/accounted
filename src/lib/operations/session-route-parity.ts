@@ -145,6 +145,7 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'POST /api/settings/api-keys': uiOnly(PRIVILEGE),
   'PATCH /api/settings/api-keys/:id': uiOnly(PRIVILEGE),
   'DELETE /api/settings/api-keys/:id': uiOnly(PRIVILEGE),
+  'POST /api/settings/api-keys/:id/rotate': uiOnly(PRIVILEGE),
   'POST /api/settings/oauth-clients': uiOnly(PRIVILEGE),
   'DELETE /api/settings/oauth-clients/:id': uiOnly(PRIVILEGE),
   'POST /api/mcp-oauth/authorize': uiOnly('OAuth consent screen'),

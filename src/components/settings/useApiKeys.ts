@@ -28,6 +28,7 @@ export interface ApiKeyRow {
   unattended_commit_limit?: number | null
   /** The caller's own key: only the owner may change its companies. */
   is_own?: boolean
+  can_rotate?: boolean
   /** Whose key a colleague's row is (full name, else e-mail); null for the caller's own. */
   owner_name?: string | null
   /** The service account the key belongs to; null for a person's key. */

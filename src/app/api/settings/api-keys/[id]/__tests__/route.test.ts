@@ -42,6 +42,7 @@ vi.mock('@/lib/company/company-picker', async (importOriginal) => {
 })
 
 import { DELETE, PATCH } from '../route'
+import { POST as ROTATE } from '../rotate/route'
 
 const mockUser = { id: 'user-1', email: 'test@test.se' }
 const params = { params: Promise.resolve({ id: KEY_1 }) }
@@ -667,5 +668,83 @@ describe('DELETE /api/settings/api-keys/[id]', () => {
     setupFrom({ data: { id: KEY_1, user_id: 'user-1', company_id: 'company-1' } }, { error: { message: 'boom' } })
     const res = await revoke()
     expect(res.status).toBe(500)
+  })
+})
+
+describe('POST /api/settings/api-keys/[id]/rotate', () => {
+  const request = () => createMockRequest(`/api/settings/api-keys/${KEY_1}/rotate`, { method: 'POST' })
+  const liveKey = { ...OWN_KEY, mode: 'test' }
+
+  it('requires a session before looking up the key', async () => {
+    mockSupabase.auth.getUser.mockResolvedValue({ data: { user: null } })
+    expect((await ROTATE(request(), params)).status).toBe(401)
+    expect(serviceSupabase.rpc).not.toHaveBeenCalled()
+  })
+
+  it('rejects viewers before using the service role', async () => {
+    requireWritePermissionMock.mockResolvedValue({ ok: false, response: new Response(null, { status: 403 }) })
+    expect((await ROTATE(request(), params)).status).toBe(403)
+    expect(serviceSupabase.rpc).not.toHaveBeenCalled()
+  })
+
+  it('returns 404 for invalid, unavailable and foreign keys', async () => {
+    expect((await ROTATE(request(), { params: Promise.resolve({ id: 'invalid' }) })).status).toBe(404)
+    setupFrom({ data: null })
+    expect((await ROTATE(request(), params)).status).toBe(404)
+    setupFrom({ data: { ...liveKey, company_id: FOREIGN, user_id: 'someone-else' } })
+    expect((await ROTATE(request(), params)).status).toBe(404)
+    expect(serviceSupabase.rpc).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['PT403', 'key_company_admin_required', 403],
+    ['PT403', 'key_owner_required', 403],
+    ['PT409', 'rotation_not_supported', 409],
+    ['P0002', 'api_key_not_found', 404],
+    ['23505', 'duplicate hash', 500],
+  ])('maps %s (%s) to HTTP %s without returning a secret', async (code, message, status) => {
+    getActiveCompanyIdMock.mockResolvedValue(ACTIVE)
+    setupFrom({ data: liveKey })
+    serviceSupabase.rpc.mockResolvedValue({ data: null, error: { code, message } })
+
+    const response = await ROTATE(request(), params)
+    expect(response.status).toBe(status)
+    const body = await response.json()
+    expect(body.data).toBeUndefined()
+    if (status === 403 || status === 409) expect(body.error.details.reason).toBe(message)
+  })
+
+  it('returns the replacement secret once and disables caching', async () => {
+    getActiveCompanyIdMock.mockResolvedValue(ACTIVE)
+    setupFrom({ data: liveKey })
+    const rotated = {
+      id: 'new-id',
+      name: 'Report key',
+      scopes: ['reports:read'],
+      mode: 'test',
+      rate_limit_rpm: 31,
+      unattended_commit_limit: 500,
+      company_ids: [ACTIVE, OTHER],
+      read_only_company_ids: [OTHER],
+    }
+    serviceSupabase.rpc.mockImplementation(async (_name, args) => ({
+      data: { ...rotated, key_prefix: args.p_key_prefix },
+      error: null,
+    }))
+
+    const response = await ROTATE(request(), params)
+    expect(response.status).toBe(200)
+    expect(response.headers.get('Cache-Control')).toBe('no-store')
+    const body = await response.json()
+    expect(body.data).toMatchObject(rotated)
+    expect(body.data.key).toMatch(/^gnubok_sk_test_/)
+    const { hashApiKey } = await import('@/lib/auth/api-keys')
+    expect(serviceSupabase.rpc).toHaveBeenCalledExactlyOnceWith('rotate_api_key', {
+      p_old_id: KEY_1,
+      p_actor: mockUser.id,
+      p_key_hash: hashApiKey(body.data.key),
+      p_key_prefix: body.data.key_prefix,
+    })
+    expect(body.data).not.toHaveProperty('key_hash')
   })
 })

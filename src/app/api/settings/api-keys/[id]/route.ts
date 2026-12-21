@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server'
-import type { SupabaseClient } from '@supabase/supabase-js'
 import { z } from 'zod'
+import { findManageableKey } from './find-manageable-key'
 import { withRouteContext } from '@/lib/api/with-route-context'
 import { validateBody } from '@/lib/api/validate'
 import { createServiceClient } from '@/lib/supabase/server'
@@ -44,39 +44,6 @@ const patchSchema = z
       body.read_only_company_ids !== undefined,
     { message: 'Ange unattended_commit_limit, company_ids eller read_only_company_ids.' },
   )
-
-interface ManageableKey {
-  id: string
-  user_id: string | null
-  company_id: string
-}
-
-/**
- * The live key `id` when this caller may address it here: one homed in the
- * active company (the company view, where an admin also manages colleagues'
- * keys), or the caller's own wherever it is homed (the byrå cockpit lists a
- * person's own connections across clients, GET ?scope=mine). The read runs
- * on the session client, so the api_keys policies apply first; every write
- * after it is filtered on the key's own company and stays subject to them:
- * changing a key takes an owner or admin role there.
- */
-async function findManageableKey(
-  supabase: SupabaseClient,
-  id: string,
-  companyId: string,
-  userId: string,
-): Promise<{ key: ManageableKey | null; error: unknown }> {
-  const { data, error } = await supabase
-    .from('api_keys')
-    .select('id, user_id, company_id')
-    .eq('id', id)
-    .is('revoked_at', null)
-    .maybeSingle()
-  if (error) return { key: null, error }
-  const key = data as ManageableKey | null
-  if (!key || (key.company_id !== companyId && key.user_id !== userId)) return { key: null, error: null }
-  return { key, error: null }
-}
 
 /**
  * DELETE /api/settings/api-keys/[id]: Revoke an API key (soft delete)
