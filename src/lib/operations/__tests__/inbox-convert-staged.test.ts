@@ -16,6 +16,7 @@ vi.mock('@/lib/supplier-invoices/credit-target', () => ({ resolveInboxCreditTarg
 
 import { CreateSupplierInvoiceSchema } from '@/lib/api/schemas'
 import { createSupplierInvoiceRegistrationEntry } from '@/lib/bookkeeping/supplier-invoice-entries'
+import { refuseWhenPairBooked } from '../inbox-pair-guard'
 import { convertInboxItemToSupplierInvoice, stagedConversion, stagedConversionParams } from '../inbox-convert'
 
 const staged = (overrides: Record<string, unknown> = {}) => ({
@@ -277,6 +278,13 @@ describe('convertInboxItemToSupplierInvoice: an approval and a booked item', () 
     setUp({ document_hold: { journal_entry_id: 'je-1', entry: { status: 'posted' } } }, settings)
     expect(await convert()).toMatchObject({ ok: true })
     expect(db.payloads('supplier_invoices', 'insert')).toHaveLength(1)
+  })
+
+  it('a pair guard that cannot read the books registers nothing, and the approval stays pending', async () => {
+    setUp({})
+    vi.mocked(refuseWhenPairBooked).mockRejectedValueOnce(new Error('statement timeout'))
+    expect(await convert()).toMatchObject({ ok: false, returnToPending: true })
+    expect(db.payloads('supplier_invoices', 'insert')).toEqual([])
   })
 
   it('a reversed verifikat on its document books nothing: the conversion goes through', async () => {

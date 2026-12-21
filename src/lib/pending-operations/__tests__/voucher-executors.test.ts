@@ -987,6 +987,32 @@ const UNBOOKED_ITEM = { created_journal_entry_id: null, created_supplier_invoice
     expect(createJournalEntry).not.toHaveBeenCalled()
   })
 
+  it('inbox-direct: a pair guard that cannot read the books keeps the proposal pending, posting nothing', async () => {
+    refuseWhenPairBookedMock.mockRejectedValueOnce(new Error('statement timeout'))
+    const { supabase, enqueue, calls } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'op-1' }, error: null }) // CAS claim
+    enqueue({ data: UNBOOKED_ITEM, error: null }) // inbox item read before posting
+    enqueue({ data: null, error: null }) // back to pending
+
+    const op = makePendingOp({
+      params: {
+        entry_date: '2026-05-12',
+        description: 'Anthropic',
+        fiscal_period_id: 'fp-1',
+        inbox_item_id: 'inbox-1',
+        document_id: 'doc-1',
+        lines: [
+          { account_number: '5410', debit_amount: 250, credit_amount: 0 },
+          { account_number: '1930', debit_amount: 0, credit_amount: 250 },
+        ],
+      },
+    })
+    const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', op)
+    expect(result).toMatchObject({ status: 'failed', code: 'TRANSIENT_ERROR' })
+    expect(createJournalEntry).not.toHaveBeenCalled()
+    expect(JSON.stringify(calls)).toContain('"status":"pending"')
+  })
+
   it('inbox-direct: asks the guard again about a receipt from a seller abroad booked without reverse charge', async () => {
     mockVoucherGuard.mockResolvedValueOnce({ ok: false, code: 'VOUCHER_NEEDS_CONFIRMATION', details: { warnings: [] } })
     const { supabase, enqueue } = createQueuedMockSupabase()
