@@ -612,12 +612,12 @@ const K3_NOTE_POSTS = {
 }
 
 /** The K3 note tables of the register assets, as build-data builds them. */
-export function k3FixedAssetTables(assets: AnlaggningAsset[] = K3_NOTE_ASSETS): FixedAssetNoteTable[] {
+export function k3FixedAssetTables(assets: AnlaggningAsset[] = K3_NOTE_ASSETS, stated: FixedAssetNoteRows = {}): FixedAssetNoteTable[] {
   return buildK2FixedAssetTables({
     assets,
     periodStart: '2025-01-01',
     periodEnd: '2025-12-31',
-    stated: {},
+    stated,
     ...K3_NOTE_POSTS,
     postOrder: statementConcepts(K3_BALANSRAKNING_TILLGANGAR),
     notePosts: K3_FIXED_ASSET_NOTE_POSTS,

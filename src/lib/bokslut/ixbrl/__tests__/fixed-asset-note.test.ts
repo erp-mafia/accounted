@@ -260,6 +260,72 @@ describe('fixedAssetNoteConcept in the K3 registry', () => {
   })
 })
 
+describe('uppskrivningar in the K3 registry', () => {
+  // The element list's "Radrubrik" of each row (2021-10-31 rev 2026-08-31).
+  const ROWS: Array<[string, string, 1 | -1]> = [
+    ['revaluation.fusion', 'Fusion', 1],
+    ['revaluation.forsaljningar', 'Försäljningar/utrangeringar', -1],
+    ['revaluation.omklassificeringar', 'Omklassificeringar', 1],
+    ['revaluation.arets', 'Årets uppskrivningar', 1],
+    ['revaluation.nedskrivningar', 'Årets nedskrivningar på uppskrivet belopp', -1],
+    ['revaluation.avskrivningar', 'Årets avskrivningar på uppskrivet belopp', -1],
+    ['revaluation.omrakningsdifferenser', 'Omräkningsdifferenser', 1],
+  ]
+  const POSTS = K3_FIXED_ASSET_NOTE_POSTS.filter((post) => post !== 'Goodwill')
+  const conceptOf = (post: string, key: string) =>
+    fixedAssetNoteConcept(k3Registry, post, 'revaluation', { key, kind: key.endsWith('.opening') ? 'opening' : 'movement' })
+
+  it('uses every uppskrivning concept of every post, each once, and none for goodwill', () => {
+    const used = POSTS.flatMap((post) => ['revaluation.opening', ...ROWS.map(([key]) => key)].map((key) => conceptOf(post, key)))
+    expect(used).not.toContain(null)
+    expect(new Set(used).size).toBe(POSTS.length * 8)
+    const families = POSTS.map((post) => post.replace('UtvecklingsarbetenLiknande', 'UtvecklingsarbetenLiknade'))
+    const inTaxonomy = Object.entries(k3Registry.concepts)
+      .filter(([name, concept]) => !concept.abstract && families.some((family) => name.startsWith(family)) && name.includes('Uppskrivningar'))
+      .map(([name]) => name)
+    expect([...used].sort()).toEqual(inTaxonomy.sort())
+    for (const [key] of ROWS) expect(conceptOf('Goodwill', key)).toBeNull()
+  })
+
+  it("gives each row the concept of its own label, and the label's direction", () => {
+    const LABEL: Record<string, RegExp> = {
+      'revaluation.fusion': /^Ökning \(minskning\) .* genom fusion$/,
+      'revaluation.forsaljningar': /^Återförda uppskrivningar i samband med försäljningar/,
+      'revaluation.omklassificeringar': /^Ökning \(minskning\) .* omklassificeringar/,
+      'revaluation.arets': /^Periodens uppskrivningar/,
+      'revaluation.nedskrivningar': /^Nedskrivningar av uppskrivet belopp/,
+      'revaluation.avskrivningar': /^Avskrivningar av uppskrivet belopp/,
+      'revaluation.omrakningsdifferenser': /^Ökning \(minskning\) .* omräkningsdifferenser/,
+    }
+    for (const post of POSTS) {
+      for (const [key] of ROWS) expect(k3Registry.concepts[conceptOf(post, key)!].label, `${post} ${key}`).toMatch(LABEL[key])
+    }
+  })
+
+  it('tags a complete block in the K3 document and prints the element list\'s row labels', () => {
+    const post = 'InventarierVerktygInstallationer'
+    const stated = { [post]: Object.fromEntries([['revaluation.ingaende', 90_000], ...ROWS.map(([key], i) => [key, 1_000 * (i + 1)])]) }
+    const tables = k3FixedAssetTables(undefined, stated)
+    const block = tables.find((table) => table.post === post)!.blocks.find((candidate) => candidate.key === 'revaluation')!
+    expect(block.rows.slice(1, -1).map((row) => [row.key, row.label, row.effect])).toEqual(ROWS)
+    const input = makeK3FixedAssetNoteInput()
+    const note = input.noter.find((candidate) => candidate.fixedAssets)!
+    note.fixedAssets = tables
+    const { xhtml } = generateK3IxbrlDocument(input)
+    expect(XMLValidator.validate(xhtml)).toBe(true)
+    // 90 000 + 1 000 - 2 000 + 3 000 + 4 000 - 5 000 - 6 000 + 7 000
+    expect(facts(xhtml, `${post}Uppskrivningar`)).toEqual([
+      { minus: false, context: 'balans1', negative: false, value: 90_000 },
+      { minus: false, context: 'balans0', negative: false, value: 92_000 },
+    ])
+    ROWS.forEach(([key, , effect], i) => {
+      expect(facts(xhtml, conceptOf(post, key)!), key).toEqual([
+        { minus: effect === -1, context: 'period0', negative: false, value: 1_000 * (i + 1) },
+      ])
+    })
+  })
+})
+
 describe('the note in the K2 document', () => {
   it('tags the register rows as Bolagsverket\'s example does', () => {
     const tables = tablesFor([

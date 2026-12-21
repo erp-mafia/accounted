@@ -105,6 +105,8 @@ export interface DisclosureFacts {
   fairValueReserve: boolean
   /** Uppskrivningsfond (2085) changed during the year. */
   revaluationReserveChanged: boolean
+  /** The note on anläggningstillgångar states an uppskrivning of the year; absent when not read. */
+  revaluedInYear?: boolean
   /** Kinds of equity movements of the year (equity-specification.ts). */
   equityKinds: readonly EquityMovementKind[]
   /** Equity verifikat the ledger could not classify. */
@@ -209,6 +211,8 @@ export interface CollectDisclosureFactsInput {
   publicCompany: boolean | null
   /** The roll-forward note on immateriella and materiella anläggningstillgångar was printed. */
   fixedAssetNoteFromRegister: boolean
+  /** That note states årets uppskrivningar on some post; absent when it does not. */
+  revaluedInYear?: boolean
   /** K3: the transition to K3 as the year reads it (loadK3TransitionForYear); absent when not read. */
   transition?: K3TransitionForYear | null
   /** The register's capitalised finansiella leasingavtal on the balansdag; absent or null when it holds none. */
@@ -334,6 +338,7 @@ export function collectDisclosureFacts(input: CollectDisclosureFactsInput): Disc
     fixedAssetNoteFromRegister: input.fixedAssetNoteFromRegister,
     fairValueReserve: anyActivity(rows, [r('2096', '2096')]),
     revaluationReserveChanged: Boolean(revaluation) && revaluation!.opening !== revaluation!.closing,
+    ...(input.revaluedInYear ? { revaluedInYear: true } : {}),
     // The year's own movements, not the comparison year's: a change of
     // principle there was disclosed in that year's report (K3 10.6-10.7
     // kommentar: "De finansiella rapporterna för kommande år behöver inte

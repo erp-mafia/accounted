@@ -45,7 +45,7 @@ import { cancelSigningForSupersededVersions, slotCoveredByBankIdSigning } from '
 import { getAnnualReportCapabilities } from './capabilities'
 import { getAnnualReportProfile, upsertAnnualReportProfile } from './profile-service'
 import { getNarrative, saveMergedNarrative, upsertNarrative, type NarrativeOverrides, type NarrativeRow } from './narrative-service'
-import { isK2KoncessionerSplitRow, K2_FIXED_ASSET_NOTE_POSTS, mergeFixedAssetNoteRows, type FixedAssetNoteRowsPatch } from './k2-fixed-asset-note'
+import { isFixedAssetRevaluationRow, isK2KoncessionerSplitRow, K2_FIXED_ASSET_NOTE_POSTS, mergeFixedAssetNoteRows, type FixedAssetNoteRowsPatch } from './k2-fixed-asset-note'
 import {
   mergePreviousYearEquityMovements,
   statedEquityRowsSum,
@@ -236,6 +236,13 @@ function statedFixedAssetNotePosts(rows: NarrativeUpdateInput['fixed_asset_note_
       Object.entries(post ?? {}).some(([row, amount]) => typeof amount === 'number' && (amount !== 0 || isK2KoncessionerSplitRow(row))),
     )
     .map(([post]) => post)
+}
+
+/** Whether a save states an uppskrivning, which only a K3 note holds (FIXED_ASSET_REVALUATION_ROWS). */
+function statesRevaluation(rows: NarrativeUpdateInput['fixed_asset_note_rows']): boolean {
+  return Object.values(rows ?? {}).some((post) =>
+    Object.entries(post ?? {}).some(([row, amount]) => isFixedAssetRevaluationRow(row) && typeof amount === 'number' && amount !== 0),
+  )
 }
 
 const PREVIOUS_YEAR_EQUITY_FIELD = 'previous_year_equity_movements'
@@ -437,6 +444,23 @@ export async function updateArsredovisningNarrative(
             'Posten Balanserade utgifter för utvecklingsarbeten och liknande arbeten (BalanseradeUtgifterUtvecklingsarbetenLiknandeArbeten) finns bara i en årsredovisning enligt K3. Räkenskapsåret redovisas enligt K2, där kontona 1010-1019 ingår i posten Koncessioner, patent, licenser, varumärken samt liknande rättigheter.',
           messageEn:
             'The post Balanserade utgifter för utvecklingsarbeten och liknande arbeten (BalanseradeUtgifterUtvecklingsarbetenLiknandeArbeten) exists only in a K3 annual report. This fiscal year is reported under K2, where accounts 1010-1019 belong to the post Koncessioner, patent, licenser, varumärken samt liknande rättigheter.',
+        }
+      }
+    }
+
+    // Uppskrivningar are rows of a K3 note only: refused for a K2 year, not
+    // accepted and ignored.
+    if (statesRevaluation(input.fixed_asset_note_rows)) {
+      const { framework } = await getFiscalPeriodFramework(ctx.supabase, ctx.companyId, fiscalPeriodId)
+      if (framework !== 'k3') {
+        return {
+          ok: false,
+          code: 'VALIDATION_ERROR',
+          details: { field: 'fixed_asset_note_rows', reason: 'k3_only' },
+          messageSv:
+            'Raderna för uppskrivningar (revaluation.*) finns bara i anläggningsnoten i en årsredovisning enligt K3. Räkenskapsåret redovisas enligt K2.',
+          messageEn:
+            'The rows for uppskrivningar (revaluation.*) exist only in the fixed asset note of a K3 annual report. This fiscal year is reported under K2.',
         }
       }
     }

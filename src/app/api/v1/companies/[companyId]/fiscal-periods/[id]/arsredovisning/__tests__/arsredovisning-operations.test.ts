@@ -542,6 +542,30 @@ describe('POST .../arsredovisning/narrative', () => {
       expect(wrote(k2Client)).toBe(false)
     })
 
+    it('saves uppskrivningar for a K3 year, and refuses them for a K2 year, on goodwill and below zero', async () => {
+      const rows = { ByggnaderMark: { 'revaluation.arets': 200_000, 'revaluation.avskrivningar': 5_000 } }
+      const k3Year = { data: { fiscal_period_id: PERIOD_ID, framework: 'k3', source: 'user' }, error: null }
+      const k3Client = use({ ...WITH_STORED, fiscal_period_frameworks: k3Year })
+      expect((await post({ fixed_asset_note_rows: rows })).status).toBe(200)
+      expect(saved(k3Client)).toMatchObject(rows)
+
+      const refusedClient = use({ ...WITH_STORED, fiscal_period_frameworks: k3Year })
+      const onGoodwill = await post({ fixed_asset_note_rows: { Goodwill: { 'revaluation.arets': 1_000 } } })
+      expect(onGoodwill.status).toBe(400)
+      expect(JSON.stringify(await onGoodwill.json())).toContain('goodwill')
+      expect((await post({ fixed_asset_note_rows: { ByggnaderMark: { 'revaluation.arets': -1 } } })).status).toBe(400)
+      expect(wrote(refusedClient)).toBe(false)
+
+      const k2Year = { data: { fiscal_period_id: PERIOD_ID, framework: 'k2', source: 'user' }, error: null }
+      const k2Client = use({ ...WITH_STORED, fiscal_period_frameworks: k2Year })
+      const inK2 = await post({ fixed_asset_note_rows: rows })
+      expect(inK2.status).toBe(400)
+      const body = await inK2.json()
+      expect(body.error.details.field).toBe('fixed_asset_note_rows')
+      expect(body.error.message).toContain('finns bara i anläggningsnoten i en årsredovisning enligt K3')
+      expect(wrote(k2Client)).toBe(false)
+    })
+
     it('lets a K3 year clear rows: clearing states nothing', async () => {
       const k3Year = { data: { fiscal_period_id: PERIOD_ID, framework: 'k3', source: 'user' }, error: null }
       const client = use({

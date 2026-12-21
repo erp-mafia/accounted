@@ -10,7 +10,7 @@
  * the PDF prints as text. Each row key maps to a concept of the post's
  * family:
  *   - the balance of a block (opening and closing) is one instant concept
- *     (`<Post>Anskaffningsvarden`, `…Avskrivningar`, `…Nedskrivningar`), at
+ *     (`<Post>Anskaffningsvarden`, `…Avskrivningar`, `…Nedskrivningar`, K3's `…Uppskrivningar`), at
  *     the previous balance sheet date (context balans1, TA 2.16.7) and at
  *     year end. Opening and closing share the concept, as in taxonomier.se's
  *     tagging example 9;
@@ -43,6 +43,7 @@ import { el, escapeText, formatSekAbs } from './xml'
 const BALANCE_SUFFIX: Record<FixedAssetNoteBlock['key'], string> = {
   cost: 'Anskaffningsvarden',
   depreciation: 'Avskrivningar',
+  revaluation: 'Uppskrivningar',
   impairment: 'Nedskrivningar',
 }
 
@@ -70,6 +71,33 @@ const MOVEMENT_SUFFIXES: Record<string, readonly string[]> = {
   'depreciation.omklassificeringar': ['ForandringAvskrivningarOmklassificeringar'],
   'depreciation.arets': ['ForandringAvskrivningarAretsAvskrivningar'],
   'depreciation.omrakningsdifferenser': ['ForandringAvskrivningarOmrakningsdifferenser'],
+  // Uppskrivningar (a K3 note only). Förbättringsutgifter på annans fastighet
+  // and övriga materiella anläggningstillgångar leave out "Forandring", and
+  // the taxonomy names their "Periodens uppskrivningar" AretsNedskrivningar;
+  // byggnader och mark and balanserade utgifter have a spelling of their own
+  // on some rows (K3 element list 2021-10-31 rev 2026-08-31, Noter).
+  'revaluation.fusion': ['ForandringUppskrivningarFusion', 'UppskrivningarFusion'],
+  'revaluation.forsaljningar': [
+    'ForandringUppskrivningarForsaljningarUtrangeringar',
+    'ForandringUppskrivningarAterfordaUppskrivningarForsaljningarRespUtrangeringar',
+    'UppskrivningarForsaljningarUtrangeringar',
+  ],
+  'revaluation.omklassificeringar': ['ForandringUppskrivningarOmklassificeringar', 'UppskrivningarOmklassificeringar'],
+  'revaluation.arets': ['ForandringUppskrivningarAretsUppskrivningar', 'UppskrivningarAretsNedskrivningar'],
+  'revaluation.nedskrivningar': [
+    'ForandringUppskrivningarAretsNedskrivningarUppskrivetBelopp',
+    'ForandringUppskrivningarNedskrivningarUppskrivetBelopp',
+    'UppskrivningarAretsNedskrivningarUppskrivetBelopp',
+  ],
+  'revaluation.avskrivningar': [
+    'ForandringUppskrivningarAretsAvskrivningarUppskrivetBelopp',
+    'ForandringUppskrivningarAvskrivningarUppskrivetBelopp',
+    'UppskrivningarAretsAvskrivningarUppskrivetBelopp',
+  ],
+  'revaluation.omrakningsdifferenser': [
+    'ForandringUppskrivningarOmrakningsdifferenser',
+    'UppskrivningarOmrakningsdifferenser',
+  ],
   'impairment.fusion': ['ForandringNedskrivningarFusion'],
   'impairment.forsaljningar': [
     'ForandringNedskrivningarAterfordaNedskrivningarForsaljningarRespUtrangeringar',
