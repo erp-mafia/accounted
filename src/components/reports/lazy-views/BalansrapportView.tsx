@@ -33,7 +33,7 @@ export default function BalansrapportView({ periodId, dateRange, drilldown }: { 
   // The JSON door adds the check of Beräknat resultat against the resultatrapport.
   const { data, loading, error, refetch } = useReportData<BalansrapportReport & { result_check?: ComputedResultCheck | null }>(
     `/api/reports/balansrapport?${reportQs}`,
-    'Kunde inte hämta balansrapport',
+    t('view_balance_report_load_failed'),
   )
   const latestVouchers = formatLatestVouchers(data?.latest_vouchers)
   const filterSlot = useReportFilterSlot()
@@ -49,8 +49,8 @@ export default function BalansrapportView({ periodId, dateRange, drilldown }: { 
   if (!data || data.groups.length === 0) {
     return (
       <ReportEmptyState
-        title="Inga balansposter"
-        description="Välj ett annat räkenskapsår eller datumintervall."
+        title={t('view_no_balance_items')}
+        description={t('view_choose_other_period')}
       />
     )
   }
@@ -73,7 +73,7 @@ export default function BalansrapportView({ periodId, dateRange, drilldown }: { 
             <table className="w-full border-collapse text-sm print:text-[11px] print:[&_td]:px-1.5 print:[&_th]:px-1.5">
               <thead>
                 <tr>
-                  <th className={cn(VTH_CLASS, 'w-20')}>Konto</th>
+                  <th className={cn(VTH_CLASS, 'w-20')}>{t('months_col_account')}</th>
                   <th className={VTH_CLASS}>Kontonamn</th>
                   <th className={cn(VTH_CLASS, 'w-32 text-right tabular-nums')} title={t('balansrapport_col_year_ib_hint')}>
                     {t('balansrapport_col_year_ib')}
@@ -119,15 +119,15 @@ export default function BalansrapportView({ periodId, dateRange, drilldown }: { 
       <Card>
         <CardContent className="space-y-2">
           <div className="flex justify-between text-sm">
-            <span className="text-muted-foreground">Summa tillgångar</span>
+            <span className="text-muted-foreground">{t('view_assets_total')}</span>
             <span className="tabular-nums">{formatCurrency(data.total_assets_ub)}</span>
           </div>
           <div className="flex justify-between text-sm">
-            <span className="text-muted-foreground">Summa eget kapital, reserver, avsättningar och skulder</span>
+            <span className="text-muted-foreground">{t('view_equity_reserves_liabilities_total')}</span>
             <span className="tabular-nums">{formatCurrency(data.total_equity_liabilities_ub)}</span>
           </div>
           <div className="flex justify-between text-sm">
-            <span className="text-muted-foreground">Beräknat resultat (ej bokslutsjusterat)</span>
+            <span className="text-muted-foreground">{t('view_calculated_result_unadjusted')}</span>
             <span className="tabular-nums">{formatCurrency(data.beraknat_resultat)}</span>
           </div>
           {data.result_check && (
@@ -144,7 +144,7 @@ export default function BalansrapportView({ periodId, dateRange, drilldown }: { 
               <span className="text-sm text-muted-foreground">Balanserar</span>
             ) : (
               <div className="text-right">
-                <Badge variant="destructive">Balanserar ej</Badge>
+                <Badge variant="destructive">{t('view_does_not_balance')}</Badge>
                 {data.imbalance_diagnosis && (
                   <p className="text-sm text-destructive mt-1 tabular-nums">
                     Differens: {formatCurrency(Math.abs(data.imbalance_diagnosis.differens))}

@@ -33,7 +33,7 @@ export default function DimensionPnlView({ periodId, dateRange, budgetId = null 
   // answer for the current query string lands.
   const { data: raw, loading, error, refetch } = useReportData<DimensionPnlReport>(
     `/api/reports/dimension-pnl?${reportQs}`,
-    'Kunde inte hämta rapporten',
+    t('dimension_cross_load_error'),
   )
 
   // Registered dimensions for the pivot picker, from the session cache
@@ -90,8 +90,8 @@ export default function DimensionPnlView({ periodId, dateRange, budgetId = null 
       <div className="space-y-4">
         {pivotPicker}
         <ReportEmptyState
-          title="Inga taggade poster"
-          description="Inga intäkter eller kostnader är taggade med en dimension i den valda perioden."
+          title={t('dimension_cross_empty_title')}
+          description={t('view_dimension_pnl_empty')}
         />
       </div>
     )
@@ -141,7 +141,7 @@ export default function DimensionPnlView({ periodId, dateRange, budgetId = null 
             <table className="w-full text-sm">
               <thead>
                 <tr>
-                  <th className={cn(VTH_CLASS, 'w-20')}>Konto</th>
+                  <th className={cn(VTH_CLASS, 'w-20')}>{t('months_col_account')}</th>
                   <th className={VTH_CLASS}>Kontonamn</th>
                   {data.columns.map((c, i) => (
                     /* data-ph-mask: the pivot column header is a user dimension
@@ -199,7 +199,7 @@ export default function DimensionPnlView({ periodId, dateRange, budgetId = null 
             <table className="w-full text-sm">
               <tbody>
                 <tr>
-                  <td className="pr-4 text-sm font-medium">Beräknat resultat</td>
+                  <td className="pr-4 text-sm font-medium">{t('months_net_result')}</td>
                   <td className="pr-4" />
                   {data.net_per_column.map((v, i) => (
                     <td key={i} className={cn('pr-4 text-right tabular-nums font-medium w-32', v >= 0 ? 'text-success' : 'text-destructive')}>

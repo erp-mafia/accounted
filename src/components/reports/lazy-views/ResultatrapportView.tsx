@@ -71,7 +71,7 @@ export default function ResultatrapportView({ periodId, dateRange, dimensionFilt
   const reportQs = `${reportQuery(periodId, dateRange, dimensionFilter)}${budgetId ? `&budget_id=${budgetId}` : ''}`
   const { data, loading, error, refetch } = useReportData<ResultatrapportReport>(
     `/api/reports/resultatrapport?${reportQs}`,
-    'Kunde inte hämta resultatrapport',
+    t('view_result_report_load_failed'),
   )
   const latestVouchers = formatLatestVouchers(data?.latest_vouchers)
   const filterSlot = useReportFilterSlot()
@@ -87,8 +87,8 @@ export default function ResultatrapportView({ periodId, dateRange, dimensionFilt
   if (!data || data.groups.length === 0) {
     return (
       <ReportEmptyState
-        title="Inga intäkter eller kostnader i perioden"
-        description="Välj ett annat räkenskapsår eller datumintervall."
+        title={t('view_no_income_or_expenses')}
+        description={t('view_choose_other_period')}
       />
     )
   }
@@ -156,7 +156,7 @@ export default function ResultatrapportView({ periodId, dateRange, dimensionFilt
             <table className="w-full border-collapse text-sm">
               <thead>
                 <tr>
-                  <th className={cn(VTH_CLASS, 'w-20')}>Konto</th>
+                  <th className={cn(VTH_CLASS, 'w-20')}>{t('months_col_account')}</th>
                   <th className={VTH_CLASS}>Kontonamn</th>
                   <th
                     className={cn(VTH_CLASS, 'w-32 text-right tabular-nums')}
@@ -178,9 +178,9 @@ export default function ResultatrapportView({ periodId, dateRange, dimensionFilt
                   )}
                   <th
                     className={cn(VTH_CLASS, 'w-32 pr-0 text-right tabular-nums')}
-                    title={hasPrior ? `${data.prior_period!.start} till ${data.prior_period!.end}` : undefined}
+                    title={hasPrior ? t('view_range', { from: data.prior_period!.start, to: data.prior_period!.end }) : undefined}
                   >
-                    Föregående
+                    {t('view_previous')}
                   </th>
                 </tr>
               </thead>
@@ -233,7 +233,7 @@ export default function ResultatrapportView({ periodId, dateRange, dimensionFilt
       <Card>
         <CardContent>
           <div className={`grid gap-x-3 sm:gap-x-6 items-baseline ${hasBudget ? 'grid-cols-[1fr_auto_auto_auto]' : 'grid-cols-[1fr_auto_auto]'}`}>
-            <span className="text-sm font-medium">Beräknat resultat</span>
+            <span className="text-sm font-medium">{t('months_net_result')}</span>
             <span className={`font-display text-xl tabular-nums sm:w-32 text-right ${data.net_result_current >= 0 ? 'text-success' : 'text-destructive'}`}>
               {formatCurrency(data.net_result_current)}
             </span>
