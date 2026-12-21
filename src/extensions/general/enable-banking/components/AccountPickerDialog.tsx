@@ -176,6 +176,7 @@ export function AccountPickerDialog({
   // reason beside the account. Empty for an account without such evidence,
   // whose default is unchanged. Read while the dialog is open only.
   const tLedger = useTranslations('bank_ledger_suggestion')
+  const t = useTranslations('bank_account_picker')
   const errorLocale = useLocale() as ErrorLocale
   const { suggestions: ledgerSuggestions } = useBankLedgerSuggestions({ enabled: open, connectionId })
   const suggestedByUid = useMemo(
@@ -463,8 +464,8 @@ export function AccountPickerDialog({
   async function handleSave() {
     if (noneSelected) {
       toast({
-        title: 'Välj minst ett konto',
-        description: 'Avmarkera alla konton och koppla bort banken i stället om inga konton ska synkas.',
+        title: t('toast_none_title'),
+        description: t('toast_none_description'),
         variant: 'destructive',
       })
       return
@@ -475,8 +476,8 @@ export function AccountPickerDialog({
     const missingLedger = accounts.filter(a => selected.has(a.uid) && !ledgerByUid[a.uid])
     if (missingLedger.length > 0) {
       toast({
-        title: 'Välj bokföringskonto',
-        description: `Saknar bokföringskonto för: ${missingLedger.map(a => a.name || a.iban || a.uid).join(', ')}`,
+        title: t('toast_ledger_title'),
+        description: t('toast_ledger_description', { accounts: missingLedger.map(a => a.name || a.iban || a.uid).join(', ') }),
         variant: 'destructive',
       })
       return
@@ -492,8 +493,8 @@ export function AccountPickerDialog({
       !lookback.body
     ) {
       toast({
-        title: 'Ange startdatum',
-        description: 'Välj ett datum för att hämta historik, eller välj ett annat alternativ.',
+        title: t('toast_date_title'),
+        description: t('toast_date_description'),
         variant: 'destructive',
       })
       return
@@ -549,7 +550,7 @@ export function AccountPickerDialog({
         // validation): nothing was persisted and no sync started. Surface the
         // server's message inside the still-open picker; the progress modal's
         // failed state would wrongly claim "we retry in the background".
-        setSaveError(getErrorMessage(data, { locale: errorLocale, fallback: 'Kunde inte spara kontoval' }))
+        setSaveError(getErrorMessage(data, { locale: errorLocale, fallback: t('save_failed') }))
         if (isInitialSelection) setProgressOpen(false)
         return
       }
@@ -585,8 +586,8 @@ export function AccountPickerDialog({
             // A bank that had not handed out every page (PH 195) is said as
             // such: the rows that came are kept and the import is asked again.
             message: classifyInitialSyncError(data.initial_sync_error) === 'incomplete'
-              ? 'Vi sparade kontovalet, men banken lämnade inte ut hela historiken den här gången. Vi frågar banken igen automatiskt inom ett dygn. Vill du inte vänta kan du importera kontoutdraget som bankfil.'
-              : 'Vi sparade kontovalet men kunde inte hämta transaktioner just nu. Vi försöker igen vid nästa körning.',
+              ? t('sync_incomplete')
+              : t('sync_failed'),
           },
         })
       } else {
@@ -594,8 +595,8 @@ export function AccountPickerDialog({
         // synkas" (crm#1097): the route's total_count also counts a mirror
         // card account and accounts left with another company.
         toast({
-          title: 'Kontoval sparat',
-          description: `${data.enabled_count} av ${selectableCount} ${selectableCount === 1 ? 'konto' : 'konton'} kommer synkas.`,
+          title: t('saved_title'),
+          description: t('saved_description', { enabled: data.enabled_count, total: selectableCount }),
         })
         onOpenChange(false)
       }
@@ -604,13 +605,13 @@ export function AccountPickerDialog({
     } catch (error) {
       const aborted = controller.signal.aborted
       const message = aborted
-        ? 'Det tar längre tid än vanligt. Vi slutför i bakgrunden: uppdatera sidan om en stund.'
-        : (error instanceof Error ? error.message : 'Kunde inte spara kontoval')
+        ? t('slow_description')
+        : (error instanceof Error ? error.message : t('save_failed'))
       if (isInitialSelection) {
         setProgressState({ kind: 'failed', error: { message } })
       } else {
         toast({
-          title: aborted ? 'Tar längre tid än vanligt' : 'Fel',
+          title: aborted ? t('slow_title') : t('error_title'),
           description: message,
           variant: aborted ? undefined : 'destructive',
         })
@@ -717,7 +718,7 @@ export function AccountPickerDialog({
           />
           <div className="flex-1 min-w-0">
             <p className="text-sm font-medium truncate">
-              {account.name || account.iban || 'Okänt konto'}
+              {account.name || account.iban || t('unknown_account')}
               <span className="ml-2 text-xs font-normal text-muted-foreground">
                 {account.currency}
               </span>
@@ -734,10 +735,10 @@ export function AccountPickerDialog({
                 select-all from booking it here too. */}
             {account.claimed_by_company_id && (
               <p className="text-xs text-muted-foreground">
-                Synkas redan i{' '}
-                <span data-ph-mask="">
-                  {account.claimed_by_company_name || 'ett annat bolag'}
-                </span>
+                {t.rich('synced_in', {
+                  name: account.claimed_by_company_name || t('another_company'),
+                  company: (chunks) => <span data-ph-mask="">{chunks}</span>,
+                })}
               </p>
             )}
             {/* Carried deselection: the user said "Synkas ej" to this
@@ -745,7 +746,7 @@ export function AccountPickerDialog({
                 box reads as a glitch; a silent one hides a sync gap. */}
             {!account.claimed_by_company_id && account.deselected_elsewhere && (
               <p className="text-xs text-muted-foreground">
-                Tidigare bortvald: markera för att synka i detta bolag
+                {t('deselected_before')}
               </p>
             )}
             {/* Why this account's ledger account is not the one it had: the
@@ -776,7 +777,7 @@ export function AccountPickerDialog({
               disabled={isSaving || cardLedger !== null}
             >
               <SelectTrigger className="w-full">
-                <SelectValue placeholder="Välj konto…" />
+                <SelectValue placeholder={t('ledger_placeholder')} />
               </SelectTrigger>
               <SelectContent>
                 {cardLedger && (
@@ -787,7 +788,7 @@ export function AccountPickerDialog({
                 {/* Surface a non-existent default so the user can see/correct it. */}
                 {ledger && !cardLedger && !ledgerExistsInChart && (
                   <SelectItem value={ledger} disabled>
-                    {ledger}: finns ej i kontoplan
+                    {t('ledger_not_in_chart', { ledger })}
                   </SelectItem>
                 )}
                 {chartAccounts.map(acc => (
@@ -833,11 +834,9 @@ export function AccountPickerDialog({
     <Dialog open={open && !progressOpen} onOpenChange={onOpenChange}>
       <DialogContent size="wide">
         <DialogHeader>
-          <DialogTitle>Välj konton att synka: <span data-ph-mask="">{bankName}</span></DialogTitle>
+          <DialogTitle>{t.rich('title', { bank: bankName, mask: (chunks) => <span data-ph-mask="">{chunks}</span> })}</DialogTitle>
           <DialogDescription>
-            {isInitialSelection
-              ? 'Banken har gett åtkomst till följande konton. Avmarkera de konton du inte vill synka transaktioner från, och välj vilket bokföringskonto varje konto ska bokföras mot. Inga transaktioner hämtas innan du sparar.'
-              : 'Justera vilka konton som ska synkas och vilka bokföringskonton de bokförs mot. Konton du avmarkerar slutar synkas från nästa körning; redan importerade transaktioner ligger kvar.'}
+            {isInitialSelection ? t('description_initial') : t('description_edit')}
           </DialogDescription>
         </DialogHeader>
 
@@ -848,8 +847,10 @@ export function AccountPickerDialog({
             the right one. */}
         {company?.name && (
           <p className="text-xs leading-relaxed text-muted-foreground">
-            Kontona bokförs i <span className="font-medium text-foreground">{company.name}</span>
-            {' '}och bokföringskontona nedan kommer ur det bolagets kontoplan.
+            {t.rich('books_in', {
+              name: company.name,
+              company: (chunks) => <span className="font-medium text-foreground">{chunks}</span>,
+            })}
           </p>
         )}
 
@@ -857,10 +858,10 @@ export function AccountPickerDialog({
           <div className="space-y-3 rounded-lg p-4 text-sm bg-control shadow-raised">
             <div>
               <label className="block text-xs font-medium text-muted-foreground">
-                Hämta historik från
+                {t('history_label')}
               </label>
               <p className="mt-1 text-xs text-muted-foreground">
-                Vi börjar hämta transaktioner från det datum du väljer. Du behöver inte tänka i dagar.
+                {t('history_help')}
               </p>
             </div>
 
@@ -873,10 +874,10 @@ export function AccountPickerDialog({
                     nudge) would leave the imported verifikat unreconciled. */}
                 <div className="flex items-start justify-between gap-3">
                   <p className="text-xs text-muted-foreground">
-                    Du har importerat bokföring. Hämta bankhistorik från{' '}
-                    <span className="font-medium tabular-nums text-foreground">{sieCoverageStart}</span>{' '}
-                    (importens början) så matchar vi transaktionerna automatiskt mot din importerade
-                    bokföring i stället för att bokföra dem igen.
+                    {t.rich('sie_imported', {
+                      date: sieCoverageStart,
+                      em: (chunks) => <span className="font-medium tabular-nums text-foreground">{chunks}</span>,
+                    })}
                   </p>
                   <button
                     type="button"
@@ -891,34 +892,36 @@ export function AccountPickerDialog({
                     }}
                     disabled={isSaving}
                   >
-                    Hämta från detta datum
+                    {t('fetch_from_this_date')}
                   </button>
                 </div>
                 {daysBetween(sieCoverageStart) > 90 && (
                   <p className="text-xs text-muted-foreground">
-                    De flesta banker lämnar bara ut ca 90 dagars historik via bankkopplingen. Når
-                    hämtningen inte hela vägen tillbaka kan du ladda upp kontoutdrag (CSV) under{' '}
-                    <span className="font-medium">Importera</span> för den äldre perioden, matchningen
-                    fungerar likadant.
+                    {t.rich('sie_older_history', {
+                      strong: (chunks) => <span className="font-medium">{chunks}</span>,
+                    })}
                   </p>
                 )}
                 {bookedCoverage && (
                   <p className="text-xs text-muted-foreground">
-                    Vill du ändå hoppa över det som redan är bokfört kan du{' '}
-                    <button
-                      type="button"
-                      className="text-foreground underline underline-offset-[3px]"
-                      onClick={() => {
-                        lookbackTouched.current = true
-                        setLookbackMode('custom')
-                        setCustomSubMode('date')
-                        setCustomDate(bookedCoverage.suggestedStartDate)
-                      }}
-                      disabled={isSaving}
-                    >
-                      börja från {bookedCoverage.suggestedStartDate}
-                    </button>{' '}
-                    i stället.
+                    {t.rich('skip_booked', {
+                      date: bookedCoverage.suggestedStartDate,
+                      start: (chunks) => (
+                        <button
+                          type="button"
+                          className="text-foreground underline underline-offset-[3px]"
+                          onClick={() => {
+                            lookbackTouched.current = true
+                            setLookbackMode('custom')
+                            setCustomSubMode('date')
+                            setCustomDate(bookedCoverage.suggestedStartDate)
+                          }}
+                          disabled={isSaving}
+                        >
+                          {chunks}
+                        </button>
+                      ),
+                    })}
                   </p>
                 )}
               </div>
@@ -931,11 +934,12 @@ export function AccountPickerDialog({
                     place for the last verifikat to sit, so this line must not
                     push the user off a full-year backfill. */}
                 <p className="text-xs text-muted-foreground">
-                  Din bokföring är bokförd till och med{' '}
-                  <span className="font-medium tabular-nums text-foreground">{bookedCoverage.lastBookedDate}</span>.
-                  Vill du hoppa över det som redan är bokfört kan du börja från{' '}
-                  <span className="font-medium tabular-nums text-foreground">{bookedCoverage.suggestedStartDate}</span>{' '}
-                  i stället.
+                  {t.rich('booked_through', {
+                    last: bookedCoverage.lastBookedDate,
+                    start: bookedCoverage.suggestedStartDate,
+                    lastdate: (chunks) => <span className="font-medium tabular-nums text-foreground">{chunks}</span>,
+                    startdate: (chunks) => <span className="font-medium tabular-nums text-foreground">{chunks}</span>,
+                  })}
                 </p>
                 <button
                   type="button"
@@ -948,7 +952,7 @@ export function AccountPickerDialog({
                   }}
                   disabled={isSaving}
                 >
-                  Använd detta datum
+                  {t('use_this_date')}
                 </button>
               </div>
             )}
@@ -966,9 +970,9 @@ export function AccountPickerDialog({
                     className="mt-1 h-4 w-4 shrink-0 accent-foreground"
                   />
                   <span>
-                    <span className="block">Fortsätt där förra hämtningen slutade <span className="text-muted-foreground">(rekommenderas)</span></span>
+                    <span className="block">{t('gap_fill_label')} <span className="text-muted-foreground">{t('recommended')}</span></span>
                     <span className="text-xs text-muted-foreground tabular-nums">
-                      från {gapFill.suggestedStartDate}; redan hämtade transaktioner hoppas över automatiskt
+                      {t('gap_fill_hint', { date: gapFill.suggestedStartDate })}
                     </span>
                   </span>
                 </label>
@@ -985,9 +989,9 @@ export function AccountPickerDialog({
                   className="mt-1 h-4 w-4 shrink-0 accent-foreground"
                 />
                 <span>
-                  <span className="block">Senaste 90 dagar{!gapFill && <span className="text-muted-foreground"> (rekommenderas)</span>}</span>
+                  <span className="block">{t('last_90_days')}{!gapFill && <span className="text-muted-foreground"> {t('recommended')}</span>}</span>
                   <span className="text-xs text-muted-foreground">
-                    det längsta de flesta banker lämnar ut utan extra godkännande
+                    {t('last_90_days_hint')}
                   </span>
                 </span>
               </label>
@@ -1003,10 +1007,10 @@ export function AccountPickerDialog({
                   className="mt-1 h-4 w-4 shrink-0 accent-foreground"
                 />
                 <span>
-                  <span className="block">Sedan räkenskapsårets början</span>
+                  <span className="block">{t('fiscal_year_label')}</span>
                   <span className="text-xs text-muted-foreground tabular-nums">
-                    från {settingsLoaded ? fiscalYearStart : '…'}
-                    {settingsLoaded && daysBetween(fiscalYearStart) > 90 && ': vissa banker avbryter kopplingen vid så långa förfrågningar'}
+                    {t('from_date', { date: settingsLoaded ? fiscalYearStart : '…' })}
+                    {settingsLoaded && daysBetween(fiscalYearStart) > 90 && t('long_request_warning')}
                   </span>
                 </span>
               </label>
@@ -1022,7 +1026,7 @@ export function AccountPickerDialog({
                   className="mt-1 h-4 w-4 shrink-0 accent-foreground"
                 />
                 <span className="flex-1">
-                  <span className="block">Anpassat datum</span>
+                  <span className="block">{t('custom_label')}</span>
                   {lookbackMode === 'custom' && (
                     <div className="mt-2 space-y-2">
                       <Select
@@ -1034,9 +1038,9 @@ export function AccountPickerDialog({
                           <SelectValue />
                         </SelectTrigger>
                         <SelectContent>
-                          <SelectItem value="date">Specifikt datum</SelectItem>
+                          <SelectItem value="date">{t('custom_specific_date')}</SelectItem>
                           <SelectItem value="previous-fiscal-year">
-                            Föregående räkenskapsårets start ({settingsLoaded ? previousFiscalYearStart : '…'})
+                            {t('custom_previous_fiscal_year', { date: settingsLoaded ? previousFiscalYearStart : '…' })}
                           </SelectItem>
                         </SelectContent>
                       </Select>
@@ -1059,25 +1063,22 @@ export function AccountPickerDialog({
 
             {reimportsFetchedPeriod && gapFill && (
               <p className="attn text-xs">
-                Du har redan hämtat transaktioner till och med {gapFill.latestImportedDate}. Ett
-                tidigare startdatum kan hämta mer historik från banken, och dagar som redan är
-                bokförda kan då dyka upp som ohanterade.
+                {t('refetch_warning', { date: gapFill.latestImportedDate })}
               </p>
             )}
 
             {showLongRangeHelper && (
               <p className="attn text-xs">
-                De flesta banker lämnar bara ut cirka 90 dagar utan extra godkännande, och vissa
-                (till exempel Swedbank) avbryter hela kopplingen vid längre förfrågningar: då hämtas
-                inget alls och banken måste kopplas om. Säkrast är 90 dagar här och äldre historik
-                via{' '}
-                <Link
-                  href="/import?mode=sie"
-                  className="text-foreground underline underline-offset-[3px]"
-                >
-                  SIE eller kontoutdrag (CSV)
-                </Link>
-                . Vi visar exakt vad banken returnerade efter sparat val.
+                {t.rich('long_range_helper', {
+                  link: (chunks) => (
+                    <Link
+                      href="/import?mode=sie"
+                      className="text-foreground underline underline-offset-[3px]"
+                    >
+                      {chunks}
+                    </Link>
+                  ),
+                })}
               </p>
             )}
           </div>
@@ -1085,7 +1086,7 @@ export function AccountPickerDialog({
 
         <div className="flex items-center justify-between text-xs text-muted-foreground">
           <span>
-            {selected.size} av {selectableCount} valda
+            {t('selected_count', { selected: selected.size, total: selectableCount })}
           </span>
           <div className="flex gap-2">
             <button
@@ -1094,7 +1095,7 @@ export function AccountPickerDialog({
               disabled={allSelected || isSaving}
               className="underline-offset-[3px] hover:underline disabled:opacity-50 disabled:no-underline"
             >
-              Markera alla
+              {t('select_all')}
             </button>
             <span aria-hidden>·</span>
             <button
@@ -1103,22 +1104,20 @@ export function AccountPickerDialog({
               disabled={noneSelected || isSaving}
               className="underline-offset-[3px] hover:underline disabled:opacity-50 disabled:no-underline"
             >
-              Avmarkera alla
+              {t('select_none')}
             </button>
           </div>
         </div>
 
         {currencyConflicts.length > 0 && (
           <div className="rounded-lg p-3 text-xs text-muted-foreground bg-control shadow-raised">
-            Varning: samma bokföringskonto används för flera valutor:
-            {currencyConflicts.map(c => ` ${c.ledger} (${c.currencies.join(', ')})`).join(';')}.
-            Det fungerar tekniskt men gör årsskifte med valutaomvärdering svårare.
+            {t('currency_conflict', { list: currencyConflicts.map(c => ` ${c.ledger} (${c.currencies.join(', ')})`).join(';') })}
           </div>
         )}
 
         {chartError && (
           <div className="bg-destructive/8 rounded-lg p-3 text-xs text-destructive">
-            Kunde inte ladda bokföringskonton (19xx). Ladda om sidan och försök igen innan du sparar kontoval.
+            {t('chart_error')}
           </div>
         )}
 
@@ -1127,7 +1126,7 @@ export function AccountPickerDialog({
             role="alert"
             className="bg-destructive/8 rounded-lg p-3 text-xs text-destructive"
           >
-            Kontovalet sparades inte: {saveError}
+            {t('save_error', { error: saveError })}
           </div>
         )}
 
@@ -1142,13 +1141,11 @@ export function AccountPickerDialog({
           {sortedAccounts.length === 0 && (
             <div className="space-y-2 p-3">
               <p className="text-xs text-muted-foreground">
-                {claimedElsewhere.length > 0
-                  ? 'Inga konton att välja: alla konton i den här bankkopplingen synkas redan i andra bolag. Logga in igen och välj det här bolaget hos banken.'
-                  : 'Bankkopplingen innehåller inga konton att synka. Logga in igen och välj konton hos banken.'}
+                {claimedElsewhere.length > 0 ? t('empty_claimed') : t('empty_none')}
               </p>
               {isInitialSelection && onReauthorize && (
                 <Button type="button" variant="outline" onClick={onReauthorize}>
-                  Logga in igen
+                  {t('sign_in_again')}
                 </Button>
               )}
             </div>
@@ -1163,10 +1160,10 @@ export function AccountPickerDialog({
             with both ways to the older transactions. */}
         {!isInitialSelection && newAccountsSyncFrom && switchesAccountOn && (
           <p className="text-xs text-muted-foreground">
-            Konton du markerar nu får transaktioner från ungefär{' '}
-            <span className="tabular-nums">{formatDate(newAccountsSyncFrom)}</span> vid nästa
-            automatiska synk. Tryck Synka efter att du sparat för att hämta upp till 120 dagar
-            bakåt, så långt banken lämnar ut. Äldre importerar du som bankfil (Importera, Bankfil).
+            {t.rich('new_accounts_sync', {
+              date: formatDate(newAccountsSyncFrom),
+              em: (chunks) => <span className="tabular-nums">{chunks}</span>,
+            })}
           </p>
         )}
 
@@ -1198,7 +1195,7 @@ export function AccountPickerDialog({
               />
               <span className="tabular-nums" data-ph-mask="">
                 {describeClaimedElsewhere(claimedElsewhere)}
-                {selectedClaimedCount > 0 && ` (${selectedClaimedCount} valt här)`}
+                {selectedClaimedCount > 0 && ` (${t('selected_here', { count: selectedClaimedCount })})`}
               </span>
             </button>
             {claimedOpen && (
@@ -1211,7 +1208,7 @@ export function AccountPickerDialog({
                 follows, once, when the tick has happened (issue #2647). */}
             {selectedClaimedCount > 0 && (
               <p className="mt-2 text-xs text-muted-foreground">
-                Ett konto som redan bokförs i ett annat bolag hamnar i båda bolagens böcker om du hämtar det här också.
+                {t('claimed_both_books')}
               </p>
             )}
           </div>
@@ -1224,13 +1221,13 @@ export function AccountPickerDialog({
             onClick={() => onOpenChange(false)}
             disabled={isSaving}
           >
-            Avbryt
+            {t('cancel')}
           </Button>
           <Button type="button" onClick={handleSave} disabled={noneSelected} loading={isSaving}>
             {isSaving ? (
-              isInitialSelection ? 'Sparar och hämtar transaktioner…' : 'Sparar…'
+              isInitialSelection ? t('saving_and_fetching') : t('saving')
             ) : (
-              'Spara val'
+              t('save')
             )}
           </Button>
         </DialogFooter>

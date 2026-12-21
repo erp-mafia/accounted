@@ -17,6 +17,11 @@ const EXTENSION_DIR = path.resolve(__dirname, '..')
 const read = (file: string) => fs.readFileSync(path.join(EXTENSION_DIR, 'components', file), 'utf8')
 const STATUS = read('BankConnectionStatus.tsx')
 const PICKER = read('AccountPickerDialog.tsx')
+// The picker's text is in the catalogue (bank_account_picker); Swedish is the
+// wording the pins below were written against.
+const PICKER_SV = (JSON.parse(fs.readFileSync(path.resolve(EXTENSION_DIR, '../../../messages/sv.json'), 'utf8')) as {
+  bank_account_picker: Record<string, string>
+}).bank_account_picker
 
 function sourceFiles(dir: string): string[] {
   return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
@@ -77,22 +82,24 @@ describe('bank connection details (crm#1097)', () => {
     // A typical Svea connection is one main account plus the card account.
     expect(STATUS).toContain("{enabledCount} av {ownAccounts.length} {ownAccounts.length === 1 ? 'konto' : 'konton'} synkas")
     expect(STATUS).toContain("ownAccounts.length === 1 ? 'konto tillgängligt' : 'konton tillgängliga'")
-    expect(PICKER).toContain("${selectableCount === 1 ? 'konto' : 'konton'} kommer synkas")
+    expect(PICKER_SV.saved_description).toContain('{total, plural, one {konto} other {konton}} kommer synkas')
   })
 
   it('count the saved selection like the picker and the details, not the route total', () => {
     // total_count counts every stored account: the card account and the
     // accounts left with another company too.
-    expect(PICKER).toContain('${data.enabled_count} av ${selectableCount}')
+    expect(PICKER).toContain("t('saved_description', { enabled: data.enabled_count, total: selectableCount })")
+    expect(PICKER_SV.saved_description.startsWith('{enabled} av {total} ')).toBe(true)
     expect(PICKER).not.toContain('data.total_count')
   })
 
   it('say before the save that an account switched on gets no history from the connection start', () => {
     const line = blockAround(PICKER, 'formatDate(newAccountsSyncFrom)')
     expect(line).toContain('!isInitialSelection && newAccountsSyncFrom && switchesAccountOn')
-    expect(line).toContain('bankfil')
-    expect(line).toContain('Tryck Synka')
-    expect(line).toContain('120 dagar')
+    expect(line).toContain("t.rich('new_accounts_sync'")
+    expect(PICKER_SV.new_accounts_sync).toContain('bankfil')
+    expect(PICKER_SV.new_accounts_sync).toContain('Tryck Synka')
+    expect(PICKER_SV.new_accounts_sync).toContain('120 dagar')
     expect(read('BankingSettingsPanel.tsx')).toContain(
       'newAccountsSyncFrom={hasBankSync ? nextScheduledSyncFrom(pickerConnection, stateNow) : null}',
     )
