@@ -134,7 +134,7 @@ function periodClient(period: unknown, error: unknown = null, entityType = 'akti
     single: vi.fn().mockResolvedValue({ data: period, error }),
     // The year's dispositions counted before one is computed.
     in: vi.fn(),
-    like: vi.fn().mockResolvedValue({ count: 0, error: null }),
+    neq: vi.fn().mockResolvedValue({ count: 0, error: null }),
   }
   builder.select.mockReturnValue(builder)
   builder.eq.mockReturnValue(builder)

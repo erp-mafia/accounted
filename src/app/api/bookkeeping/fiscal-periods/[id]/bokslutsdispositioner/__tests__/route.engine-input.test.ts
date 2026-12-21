@@ -159,7 +159,7 @@ async function runScenarios(opts: { refuseEvent?: boolean } = {}): Promise<Run[]
     let dispositionsHeld = 0
     const { supabase, payloads } = createTableMockSupabase({
       journal_entries: (chain) =>
-        chain.some((call) => call.method === 'like') ? { data: null, count: dispositionsHeld++ } : { data: null },
+        chain.some((call) => call.method === 'neq') ? { data: null, count: dispositionsHeld++ } : { data: null },
       companies: { data: { entity_type: 'aktiebolag' } },
       fiscal_periods: {
         data: {

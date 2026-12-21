@@ -243,4 +243,36 @@ describe('refuse_second_year_end_disposition: a bokslutsdisposition, posted once
     const again = await postedDisposition(seed)
     expect(await entryState(again)).toMatchObject({ status: 'posted' })
   })
+
+  it('still refuses the same source once the posted one is renamed by an inline rättelse', async () => {
+    const seed = await seedCompany()
+    const first = await postedDisposition(seed)
+    // What correct_entry_metadata may do to the text of a posted verifikat.
+    await getPool().query(`SELECT public.correct_entry_metadata($1::uuid, $2::uuid, $3::text, NULL::date, $4::uuid)`, [
+      seed.companyId,
+      first,
+      'Särskild löneskatt 2026',
+      seed.userId,
+    ])
+    expect((await getPool().query(`SELECT description FROM public.journal_entries WHERE id = $1`, [first])).rows[0]).toEqual({
+      description: 'Särskild löneskatt 2026',
+    })
+    const second = await insertDraft(seed)
+
+    expect(await refusal(commit(getPool(), seed, second))).toMatchObject({
+      code: 'PT409',
+      message: 'YEAR_END_DISPOSITION_ALREADY_POSTED',
+      detail: first,
+    })
+  })
+
+  it('leaves alone a disposition named after the year itself (bolagsskatt), beside the kontantmetod cut-off that names it too', async () => {
+    const seed = await seedCompany()
+    await postedDisposition(seed, { sourceId: seed.fiscalPeriodId, description: 'Kontantmetod: obetalda fordringar och skulder' })
+    const bolagsskatt = await postedDisposition(seed, {
+      sourceId: seed.fiscalPeriodId,
+      description: 'Bokslutsdisposition: Bolagsskatt 20,6 %',
+    })
+    expect(await entryState(bolagsskatt)).toMatchObject({ status: 'posted' })
+  })
 })

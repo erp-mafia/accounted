@@ -397,9 +397,11 @@ type PostItem = z.infer<typeof ItemSchema>
 
 /**
  * The source_id of a disposition: a name-based uuid of the fiscal year and
- * the number of dispositions it holds (posted or stornoed), read before the
- * disposition is computed. Only dispositions count: another year_end
- * verifikat posted between two requests' reads does not set them apart. Each disposition posted moves the number on,
+ * the number of dispositions it holds with such a source (posted or
+ * stornoed), read before the disposition is computed. Only those count, read
+ * by source_id and not by the description an inline rättelse may change:
+ * another year_end verifikat posted between two requests' reads does not set
+ * them apart. Each disposition posted moves the number on,
  * so one computed after it names another source; two requests that read the
  * same ledger name the same one, and refuse_second_year_end_disposition
  * (migration 20261221150100) posts only the first.
@@ -416,7 +418,8 @@ async function dispositionSourceId(
     .eq('fiscal_period_id', fiscalPeriodId)
     .eq('source_type', 'year_end')
     .in('status', ['posted', 'reversed'])
-    .like('description', 'Bokslutsdisposition:%')
+    // Named by this route: bolagsskatt and the kontantmetod cut-off name the year itself.
+    .neq('source_id', fiscalPeriodId)
   if (error) throw new Error(`Failed to read the year's year-end verifikat: ${error.message}`)
   const bytes = createHash('sha1')
     .update(`accounted:year-end-disposition:${fiscalPeriodId}:${count ?? 0}`, 'utf8')

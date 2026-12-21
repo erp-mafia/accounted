@@ -13,23 +13,28 @@
 -- (uq_year_end_corporate_tax_per_period).
 --
 -- The route now names what each disposition was computed from: its source_id
--- is a name-based uuid of the fiscal year and the number of dispositions
--- ("Bokslutsdisposition: ...") the year held, posted or stornoed, when the
--- request read it, taken before the computation. Every disposition posted
--- moves that number on, so a request computed after it names another source.
--- Two requests that read the same dispositions name the same one, also when
--- another year_end verifikat (an avskrivning, say) posted between the reads.
+-- is a name-based uuid of the fiscal year and the number of dispositions so
+-- named (year_end verifikat with a source_id other than the year itself),
+-- posted or stornoed, the year held when the request read it, taken before
+-- the computation. Every disposition posted moves that number on, so a
+-- request computed after it names another source. Two requests that read the
+-- same dispositions name the same one, also when another year_end verifikat
+-- (an avskrivning, say) posted between the reads. The count and the lookup
+-- below read the source_id, never the description, which an inline rättelse
+-- may change.
 --
 -- refuse_second_year_end_disposition: the step that posts a year_end
--- verifikat named "Bokslutsdisposition: ..." with a source_id (draft to
--- posted, inside commit_journal_entry) is refused while another one with the
--- same source_id is posted in the year: PT409
+-- verifikat named "Bokslutsdisposition: ..." with a source_id other than the
+-- year itself (draft to posted, inside commit_journal_entry) is refused while
+-- another year_end verifikat with the same source_id is posted in the year:
+-- PT409
 -- YEAR_END_DISPOSITION_ALREADY_POSTED, the id of the one posted in DETAIL.
 -- Read under the company row lock commit_journal_entry takes first, so the
 -- second of two postings reads the first once it has committed. A refused
 -- posting draws no voucher number; the engine cancels its draft. A stornoed
 -- disposition (status reversed) is not counted. Bolagsskatt keeps the fiscal
--- year as its source_id and its own index; the rule holds for it as well.
+-- year as its source_id and its own index (uq_year_end_corporate_tax_per_period),
+-- and the kontantmetod cut-off names the year too: neither is read here.
 -- Dispositions posted before this migration have no source_id and are not
 -- read. No existing verifikat is read or changed by this migration.
 --
@@ -54,7 +59,6 @@ BEGIN
      AND je.fiscal_period_id = NEW.fiscal_period_id
      AND je.source_type = 'year_end'
      AND je.source_id = NEW.source_id
-     AND je.description LIKE 'Bokslutsdisposition:%'
      AND je.status = 'posted'
      AND je.id <> NEW.id
    ORDER BY je.voucher_number, je.id
@@ -87,6 +91,7 @@ BEGIN
     FOR EACH ROW
     WHEN (OLD.status = 'draft' AND NEW.status = 'posted'
           AND NEW.source_type = 'year_end' AND NEW.source_id IS NOT NULL
+          AND NEW.source_id IS DISTINCT FROM NEW.fiscal_period_id
           AND NEW.description LIKE 'Bokslutsdisposition:%')
     EXECUTE FUNCTION public.refuse_second_year_end_disposition();
 
