@@ -22671,6 +22671,26 @@
     "to_bank_file_import": "Till bankfilsimporten",
     "truncated": "Banken returnerade kortare historik än begärt. För äldre data, använd <link>SIE- eller bankfil-import</link>."
   },
+  "ask_console": {
+    "suggestion_expense_label": "Vad är min största utgiftspost den här månaden?",
+    "suggestion_expense_prompt": "Vad är min största utgiftspost den här månaden? Visa de fem största kategorierna.",
+    "suggestion_vat_label": "Hur ser min momsrapport ut för senaste perioden?",
+    "suggestion_vat_prompt": "Hur ser min momsrapport ut för den senaste perioden? Vad blir moms att betala eller få tillbaka, och ser något ovanligt ut?",
+    "suggestion_deadline_label": "När är min nästa skatte- eller momsdeadline?",
+    "suggestion_deadline_prompt": "När är min nästa skatte- eller momsdeadline, och vad behöver jag göra inför den?",
+    "error_generic": "Något gick fel. Försök igen.",
+    "error_empty_answer": "Assistenten gav inget svar. Försök igen.",
+    "error_unreachable": "Kunde inte nå assistenten. Kontrollera anslutningen och försök igen.",
+    "upgrade": "AI-assistenten kräver ett abonnemang.",
+    "placeholder": "Skriv din fråga…",
+    "send": "Skicka",
+    "keyboard_hint": "Enter att skicka · Shift+Enter för ny rad",
+    "thinking": "Tänker",
+    "empty_title": "Fråga om det du ser",
+    "empty_description": "Assistenten svarar utifrån den här sidan och din bokföring.",
+    "unconfigured_title": "Assistenten är inte konfigurerad",
+    "unconfigured_description": "Den här installationen har ingen AI-modell inställd. Sätt <code1>AI_BASE_URL</code1> och <code2>AI_MODEL</code2> (t.ex. en lokal modell) så svarar assistenten. Bokföringen och underlagstolkningen påverkas inte."
+  },
   "bank_ledger_suggestion": {
     "move_transactions": "Bankkontot {account} bokförs på {from}, men {hits, plural, one {# av dess banktransaktioner är redan bokförd} other {# av dess banktransaktioner är redan bokförda}} på {to}. Byt till {toNumber} så kopplas transaktionerna till verifikaten.",
     "move_balance": "Bankkontot {account} bokförs på {from}, men dess saldo stämmer exakt med {to} i bokföringen per {date}. Byt till {toNumber}?",

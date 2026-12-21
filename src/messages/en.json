@@ -22671,6 +22671,26 @@
     "to_bank_file_import": "To the bank file import",
     "truncated": "The bank returned a shorter history than requested. For older data, use <link>SIE or bank file import</link>."
   },
+  "ask_console": {
+    "suggestion_expense_label": "What is my largest expense this month?",
+    "suggestion_expense_prompt": "What is my largest expense this month? Show the five largest categories.",
+    "suggestion_vat_label": "What does my VAT report look like for the latest period?",
+    "suggestion_vat_prompt": "What does my VAT report look like for the latest period? How much VAT is there to pay or get back, and does anything look unusual?",
+    "suggestion_deadline_label": "When is my next tax or VAT deadline?",
+    "suggestion_deadline_prompt": "When is my next tax or VAT deadline, and what do I need to do before it?",
+    "error_generic": "Something went wrong. Try again.",
+    "error_empty_answer": "The assistant gave no answer. Try again.",
+    "error_unreachable": "Could not reach the assistant. Check the connection and try again.",
+    "upgrade": "The AI assistant needs a subscription.",
+    "placeholder": "Type your question…",
+    "send": "Send",
+    "keyboard_hint": "Enter to send · Shift+Enter for a new line",
+    "thinking": "Thinking",
+    "empty_title": "Ask about what you see",
+    "empty_description": "The assistant answers from this page and your books.",
+    "unconfigured_title": "The assistant is not set up",
+    "unconfigured_description": "This installation has no AI model set. Set <code1>AI_BASE_URL</code1> and <code2>AI_MODEL</code2> (for example a local model) and the assistant answers. The bookkeeping and document reading are not affected."
+  },
   "bank_ledger_suggestion": {
     "move_transactions": "Bank account {account} is booked on {from}, but {hits, plural, one {# of its bank transactions is already booked} other {# of its bank transactions are already booked}} on {to}. Switch to {toNumber} and the transactions are linked to their vouchers.",
     "move_balance": "Bank account {account} is booked on {from}, but its balance matches {to} in the books exactly as of {date}. Switch to {toNumber}?",
