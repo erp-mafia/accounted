@@ -149,8 +149,8 @@ export function namedSelectionRefusal(code: string, detail: SelectionRefusalDeta
     case 'CASH_ACCOUNT_KEEPER_IDENTITY_CONFLICT':
       if (account.connection_live) return ledgerSyncedElsewhereMessage([{ ledger, label }])
       return `Bokföringskonto ${ledger} tillhör redan ${label}, ett annat bankkonto (annat IBAN eller annan valuta). Inget sparades. `
-        + 'Välj ett annat bokföringskonto. Används det kontot inte längre kan du ta bort det under Inställningar > Bokföring '
-        + '(Verifikationsserier per bankkonto) och sedan spara här igen.'
+        + 'Välj ett annat bokföringskonto. Används det kontot inte längre kan du ta bort det under Pengar > Konton och saldo '
+        + '(Ta bort konto i kontots meny) och sedan spara här igen.'
     case 'BANK_SELECTION_YIELD_HAS_HISTORY':
       return `Bokföringskonto ${ledger} hör till ${label}, som inte synkas men har transaktioner eller används i fakturor eller avstämningar. `
         + 'Inget sparades. Välj ett annat bokföringskonto, eller markera först det kontot under Välj konton för dess bank, '

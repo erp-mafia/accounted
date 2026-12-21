@@ -36,6 +36,7 @@ import {
   type SalaryCalculationPolicyKey,
 } from '@/lib/salary/calculation-policy'
 import type { CompanySettings } from '@/types'
+import { BANK_ACCOUNTS_HOME_HREF } from '@/lib/cash-accounts/home'
 
 /**
  * One <select> per calculation convention. The form field name is the policy
@@ -82,7 +83,7 @@ export function SalarySettingsContent() {
   const { settings, isLoading, updateSettings, refetch } = useSettings()
   // The account the salary payment files pay from: the primary bank account,
   // the one the net pay is booked on (crm#1483). Read-only here; it changes
-  // with the primary under Bokföring.
+  // with the primary under Pengar → Konton och saldo, the accounts' home.
   const { account: payingAccount } = usePaymentFileAccount(null)
   // Controlled so the LB sunset note reacts to the selection before save.
   const [format, setFormat] = useState<'bg_lb' | 'pain001' | null>(null)
@@ -298,7 +299,7 @@ export function SalarySettingsContent() {
                 </Link>
               </SettingsRowNote>
             )}
-            <Link href="/settings/bookkeeping" className={QUIET_LINK_CLASS}>
+            <Link href={BANK_ACCOUNTS_HOME_HREF} className={QUIET_LINK_CLASS}>
               {t('paying_account_change')}
             </Link>
           </SettingsRow>

@@ -5,6 +5,7 @@ import { useTranslations } from 'next-intl'
 import { useCompany } from '@/contexts/CompanyContext'
 import { ENABLED_EXTENSION_IDS } from '@/lib/extensions/_generated/enabled-extensions'
 import { ADD_COMPANY_HREF } from '@/components/settings/company-deletion'
+import { BANK_ACCOUNTS_HOME_HREF } from '@/lib/cash-accounts/home'
 import {
   SETTINGS_SECTIONS_IN_AGENTS,
   settingsMessageKey,
@@ -101,7 +102,8 @@ export function useSettingsNavItems(): {
   // SIE, which are bookkeeping), so the rail search finds them and links
   // there instead of answering "no setting by that name". Betalningar via
   // banken is a page under Kopplingar without a row of its own, and holds the
-  // banks' ids for payment files. Search only, never on the rail.
+  // banks' ids for payment files. Konton och saldo under Pengar is the bank
+  // accounts' home (name, primary, on/off). Search only, never on the rail.
   // Company-scoped, so hidden in byrå scope like the sections.
   const searchLink = (id: string, href: string, group: SettingsGroupKey = 'accounting'): SettingsNavItem => ({
     id,
@@ -120,6 +122,7 @@ export function useSettingsNavItems(): {
           searchLink('import', '/import'),
           searchLink('export', '/export'),
           searchLink('bank_payments', '/settings/bank-payments', 'tools'),
+          searchLink('bank_accounts', BANK_ACCOUNTS_HOME_HREF),
         ]
       : []),
     ...(!byraScope && !isSandbox ? [addCompany] : []),

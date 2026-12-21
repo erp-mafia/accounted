@@ -223,6 +223,15 @@ describe('renderUiGrounding: the menu', () => {
     expect(settingsNav.keywords_import).toMatch(/CSV/)
   })
 
+  it('says what Konton och saldo holds, so the primary bank account is found in its one home', () => {
+    const out = renderUiGrounding({ ctx: gateContext(), labels: SV_LABELS })
+    expect(out).toContain(
+      `Sidan ${nav.v3_money} → ${nav.v3_accounts_balance} (/accounts) innehåller: ${settingsNav.keywords_bank_accounts}.`,
+    )
+    expect(settingsNav.keywords_bank_accounts).toMatch(/Primärt bankkonto/)
+    expect(settingsNav.keywords_bookkeeping).not.toMatch(/Primärt bankkonto/)
+  })
+
   it('says what the export page holds, so the SIE export and the archive are findable', () => {
     const out = renderUiGrounding({ ctx: gateContext(), labels: SV_LABELS })
     expect(out).toContain(

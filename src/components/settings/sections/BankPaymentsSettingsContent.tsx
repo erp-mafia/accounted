@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useState } from 'react'
+import Link from 'next/link'
 import { useLocale, useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -42,10 +43,11 @@ import { useFormat } from '@/lib/hooks/use-format'
 import { QUIET_LINK_CLASS } from '@/components/ui/dry-table'
 import { NEEDS_LINK_STATES } from '@/lib/payments/orders/verification-state'
 import { formatCurrency, formatMonth, formatTime } from '@/lib/utils'
+import { BANK_ACCOUNTS_HOME_HREF } from '@/lib/cash-accounts/home'
 import type { CompanySettings } from '@/types'
 
 /**
- * Kopplingar → Betalningar via banken: whether the payment provider has
+ * Källor → Betalningar via banken: whether the payment provider has
  * verified the company (know your customer, done once with BankID by a
  * signatory), this month's bank payments against the monthly cap (with
  * Begär fler betalningar), and which of the company's accounts a payment can
@@ -55,6 +57,7 @@ import type { CompanySettings } from '@/types'
  */
 export function BankPaymentsSettingsContent() {
   const t = useTranslations('settings_bank_payments')
+  const tAccounts = useTranslations('accounts_v2')
   const tNav = useTranslations('settings_nav')
   const tIntro = useTranslations('settings_intro')
   const locale = useLocale() as ErrorLocale
@@ -344,6 +347,12 @@ export function BankPaymentsSettingsContent() {
                 </SettingsRow>
               ))
             )}
+            {/* The accounts are shown here and changed in their one home. */}
+            <div className="flex justify-end px-1 py-3">
+              <Link href={BANK_ACCOUNTS_HOME_HREF} className={QUIET_LINK_CLASS}>
+                {tAccounts('manage_link')}
+              </Link>
+            </div>
           </SettingsGroup>
         </>
       )}

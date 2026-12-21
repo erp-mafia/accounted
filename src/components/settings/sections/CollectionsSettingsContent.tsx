@@ -27,7 +27,7 @@ import type { ReminderOverview } from '@/lib/reminders/overview'
 import type { CompanySettings } from '@/types'
 
 /**
- * Inställningar -> Försäljning -> Påminnelser och inkasso
+ * Inställningar -> Försäljning och inköp -> Påminnelser och inkasso
  * (/settings/collections), also reached from Fakturor:
  * every reminder and collection setting of the company. The collections
  * part is decided by GET /api/settings/collections alone (build spec 3.1):

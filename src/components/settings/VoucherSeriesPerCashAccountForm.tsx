@@ -1,19 +1,15 @@
 'use client'
 
 import { useMemo, useState } from 'react'
+import Link from 'next/link'
 import { useLocale, useTranslations } from 'next-intl'
-import { Switch } from '@/components/ui/switch'
-import { Button } from '@/components/ui/button'
-import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { useToast } from '@/components/ui/use-toast'
+import { QUIET_LINK_CLASS } from '@/components/ui/dry-table'
 import { SettingsGroup, SettingsRow, SettingsRowEnd, SettingsRowNote, SettingsSelect } from '@/components/settings/SettingsRows'
-import { RemoveCashAccountDialog } from '@/components/settings/RemoveCashAccountDialog'
 import { useCashAccounts } from '@/lib/reference-data/hooks'
-import { useCompany } from '@/contexts/CompanyContext'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { buildVoucherSeriesOptions } from '@/lib/bookkeeping/voucher-series-resolver'
-import { isHeldByBank } from '@/lib/cash-accounts/held-by-bank'
-import { primaryIneligibleReason } from '@/lib/cash-accounts/primary'
+import { BANK_ACCOUNTS_HOME_HREF } from '@/lib/cash-accounts/home'
 import type { CashAccount, CompanySettings } from '@/types'
 import { SettingsListSkeleton } from '@/components/settings/SettingsLoadingSkeleton'
 
@@ -40,7 +36,10 @@ function accountLabel(account: CashAccount): string {
  * (main bank on A, a company-card account on M) can route each account's
  * bookings into its own series. Blank = follow "Verifikationsserier per typ".
  * Saves per row on change, no separate save button: each row is one field on
- * one account, and the bank-transaction booking dialog reads it live.
+ * one account, and the bank-transaction booking dialog reads it live. The
+ * accounts themselves (name, primary, on/off, removal) change under Pengar →
+ * Konton och saldo, their one home: this group shows the primary as a value
+ * and links there.
  *
  * The picker is the same list as the manual verifikat form: the Swedish
  * presets, then every other letter A-Z (buildVoucherSeriesOptions). Each
@@ -50,27 +49,11 @@ function accountLabel(account: CashAccount): string {
  */
 export function VoucherSeriesPerCashAccountForm({ settings }: Props) {
   const t = useTranslations('settings_voucher_series')
+  const tAccounts = useTranslations('accounts_v2')
   const errorLocale = useLocale() as ErrorLocale
-  // Same gate as the server: turning a bank account on or off is owner/admin.
-  const { role } = useCompany()
-  const canManageAccounts = role === 'owner' || role === 'admin'
   const { toast } = useToast()
   const { cashAccounts, isLoading, refresh } = useCashAccounts({ enabledOnly: true })
-  // Same cache, unfiltered: only source to disabled accounts no bank
-  // connection holds, which enabledOnly above hides, so a company can turn
-  // one back on.
-  const { cashAccounts: allCashAccounts } = useCashAccounts()
-  const disabledAccounts = useMemo(
-    () => allCashAccounts.filter((a) => !a.enabled && !isHeldByBank(a)),
-    [allCashAccounts],
-  )
   const [savingId, setSavingId] = useState<string | null>(null)
-  // The account whose "make primary" confirmation is open.
-  const [primaryTarget, setPrimaryTarget] = useState<CashAccount | null>(null)
-  // The account whose "remove" dialog is open. Offered on every account to
-  // an owner/admin: whether it can go is the server's dry run, shown in the
-  // dialog with the reason, never a second copy of the rule here.
-  const [removeTarget, setRemoveTarget] = useState<CashAccount | null>(null)
 
   // Presets first, then every other letter A-Z. Names come from the
   // company's own voucher_series_labels, presets as fallback.
@@ -117,217 +100,49 @@ export function VoucherSeriesPerCashAccountForm({ settings }: Props) {
     }
   }
 
-  /**
-   * PATCH enabled on/off. Only offered for accounts no bank connection holds
-   * (a connection-held one is the AccountPicker's, and the server answers 409
-   * for it; the same rule on both sides, isHeldByBank): the seed migration plants
-   * a manual 1930 row on every new company so reconciliation works before any
-   * bank is connected, and a company that never connects one, or books its
-   * real account on a different ledger slot, needs a way to turn it off.
-   */
-  const handleToggleEnabled = async (account: CashAccount, next: boolean) => {
-    setSavingId(account.id)
-    try {
-      const res = await fetch(`/api/cash-accounts/${account.id}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ enabled: next }),
-      })
-      const json = await res.json().catch(() => null)
-      if (!res.ok) {
-        toast({
-          title: t('per_account_save_failed'),
-          description: getErrorMessage(json, { context: 'settings', statusCode: res.status, locale: errorLocale }),
-          variant: 'destructive',
-        })
-        return
-      }
-      await refresh()
-      toast({
-        title: next ? t('per_account_enabled_title') : t('per_account_disabled_title'),
-        description: next
-          ? t('per_account_enabled_body', { account: accountLabel(account) })
-          : t('per_account_disabled_body', { account: accountLabel(account) }),
-      })
-    } catch (err) {
-      toast({
-        title: t('per_account_save_failed'),
-        description: getErrorMessage(err, { context: 'settings', locale: errorLocale }),
-        variant: 'destructive',
-      })
-    } finally {
-      setSavingId(null)
-    }
-  }
-
-  /**
-   * POST the make-primary action. The way out for a company whose seeded 1930
-   * is primary but unused: make the account it really banks on primary, then
-   * turn 1930 off (the server never disables the primary).
-   */
-  const handleMakePrimary = async (account: CashAccount) => {
-    setSavingId(account.id)
-    try {
-      const res = await fetch(`/api/cash-accounts/${account.id}/primary`, { method: 'POST' })
-      const json = await res.json().catch(() => null)
-      if (!res.ok) {
-        return `${t('per_account_save_failed')}: ${getErrorMessage(json, { context: 'settings', statusCode: res.status, locale: errorLocale })}`
-      }
-      await refresh()
-      toast({
-        title: t('per_account_primary_changed_title'),
-        description: t('per_account_primary_changed_body', { account: accountLabel(account) }),
-      })
-    } catch (err) {
-      // Not swallowed: the confirm stays open and says it in its footer.
-      return `${t('per_account_save_failed')}: ${getErrorMessage(err, { context: 'settings', locale: errorLocale })}`
-    } finally {
-      setSavingId(null)
-    }
-  }
-
   return (
-    <>
-      <SettingsGroup label={t('per_account_heading')} help={t('per_account_help')}>
-        {isLoading ? (
-          <div role="status" aria-label={t('per_account_loading')}>
-            <SettingsListSkeleton lineClassName="h-8" />
-          </div>
-        ) : cashAccounts.length === 0 ? (
-          <p className="px-1 py-3 text-sm text-muted-foreground">{t('per_account_empty')}</p>
-        ) : (
-          cashAccounts.map((account, i) => {
-            // Mirrors setEnabled()'s own rule: a connection-held account's
-            // enabled state belongs to the AccountPicker, and the primary
-            // account is never turned off.
-            const canDisable = canManageAccounts && !isHeldByBank(account) && !account.is_primary
-            // Same predicate the server applies (makePrimary), so the button
-            // is never offered on an account the server would refuse.
-            const canMakePrimary =
-              canManageAccounts && !account.is_primary && primaryIneligibleReason(account) === null
-            return (
-              <SettingsRow
-                key={account.id}
-                label={accountLabel(account)}
-                htmlFor={`series-cash-account-${account.id}`}
-                borderless={i === cashAccounts.length - 1}
-              >
-                <SettingsSelect
-                  id={`series-cash-account-${account.id}`}
-                  value={account.voucher_series ?? FOLLOW_DEFAULT}
-                  onChange={(e) => void handleChange(account, e.target.value)}
-                  disabled={savingId === account.id}
-                  className="font-mono"
-                >
-                  <option value={FOLLOW_DEFAULT}>{t('per_account_follow_default')}</option>
-                  {seriesOptions.map((option) => (
-                    <option key={option.letter} value={option.letter}>
-                      {option.label ? `${option.letter}  ${option.label}` : option.letter}
-                    </option>
-                  ))}
-                </SettingsSelect>
-                {(account.is_primary || canMakePrimary || canDisable || canManageAccounts) && (
-                  <SettingsRowEnd>
-                    {account.is_primary && <SettingsRowNote>{t('per_account_primary_label')}</SettingsRowNote>}
-                    {canMakePrimary && (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        onClick={() => setPrimaryTarget(account)}
-                        disabled={savingId === account.id}
-                        aria-label={t('per_account_make_primary_aria', { account: accountLabel(account) })}
-                      >
-                        {t('per_account_make_primary')}
-                      </Button>
-                    )}
-                    {canDisable && (
-                      <>
-                        <Switch
-                          id={`enabled-cash-account-${account.id}`}
-                          checked={account.enabled}
-                          onCheckedChange={(next) => void handleToggleEnabled(account, next)}
-                          disabled={savingId === account.id}
-                          aria-label={t('per_account_disable_aria', { account: accountLabel(account) })}
-                        />
-                        <label
-                          htmlFor={`enabled-cash-account-${account.id}`}
-                          className="cursor-pointer text-xs text-muted-foreground"
-                        >
-                          {t('per_account_enabled_label')}
-                        </label>
-                      </>
-                    )}
-                    {canManageAccounts && (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        onClick={() => setRemoveTarget(account)}
-                        disabled={savingId === account.id}
-                        aria-label={t('per_account_remove_aria', { account: accountLabel(account) })}
-                      >
-                        {t('per_account_remove')}
-                      </Button>
-                    )}
-                  </SettingsRowEnd>
-                )}
-              </SettingsRow>
-            )
-          })
-        )}
-      </SettingsGroup>
-      {canManageAccounts && disabledAccounts.length > 0 && (
-        <SettingsGroup label={t('per_account_disabled_heading')} help={t('per_account_disabled_help')}>
-          {disabledAccounts.map((account, i) => (
-            <SettingsRow
-              key={account.id}
-              label={accountLabel(account)}
-              borderless={i === disabledAccounts.length - 1}
+    <SettingsGroup label={t('per_account_heading')} help={t('per_account_help')}>
+      {isLoading ? (
+        <div role="status" aria-label={t('per_account_loading')}>
+          <SettingsListSkeleton lineClassName="h-8" />
+        </div>
+      ) : cashAccounts.length === 0 ? (
+        <p className="px-1 py-3 text-sm text-muted-foreground">{t('per_account_empty')}</p>
+      ) : (
+        cashAccounts.map((account) => (
+          <SettingsRow
+            key={account.id}
+            label={accountLabel(account)}
+            htmlFor={`series-cash-account-${account.id}`}
+          >
+            <SettingsSelect
+              id={`series-cash-account-${account.id}`}
+              value={account.voucher_series ?? FOLLOW_DEFAULT}
+              onChange={(e) => void handleChange(account, e.target.value)}
+              disabled={savingId === account.id}
+              className="font-mono"
             >
-              <SettingsRowEnd className="ml-0">
-                <Switch
-                  id={`enabled-disabled-cash-account-${account.id}`}
-                  checked={false}
-                  onCheckedChange={(next) => void handleToggleEnabled(account, next)}
-                  disabled={savingId === account.id}
-                  aria-label={t('per_account_enable_aria', { account: accountLabel(account) })}
-                />
-                <label
-                  htmlFor={`enabled-disabled-cash-account-${account.id}`}
-                  className="cursor-pointer text-xs text-muted-foreground"
-                >
-                  {t('per_account_enable_label')}
-                </label>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  onClick={() => setRemoveTarget(account)}
-                  disabled={savingId === account.id}
-                  aria-label={t('per_account_remove_aria', { account: accountLabel(account) })}
-                >
-                  {t('per_account_remove')}
-                </Button>
+              <option value={FOLLOW_DEFAULT}>{t('per_account_follow_default')}</option>
+              {seriesOptions.map((option) => (
+                <option key={option.letter} value={option.letter}>
+                  {option.label ? `${option.letter}  ${option.label}` : option.letter}
+                </option>
+              ))}
+            </SettingsSelect>
+            {/* The primary is a property of the account, shown here and changed in its home. */}
+            {account.is_primary && (
+              <SettingsRowEnd>
+                <SettingsRowNote>{t('per_account_primary_label')}</SettingsRowNote>
               </SettingsRowEnd>
-            </SettingsRow>
-          ))}
-        </SettingsGroup>
+            )}
+          </SettingsRow>
+        ))
       )}
-      <ConfirmDialog
-        open={primaryTarget !== null}
-        onOpenChange={(open) => {
-          if (!open) setPrimaryTarget(null)
-        }}
-        title={primaryTarget ? t('per_account_make_primary_confirm_title', { account: accountLabel(primaryTarget) }) : ''}
-        description={
-          primaryTarget ? t('per_account_make_primary_confirm_body', { account: accountLabel(primaryTarget) }) : undefined
-        }
-        confirmLabel={t('per_account_make_primary')}
-        onConfirm={async () => (primaryTarget ? await handleMakePrimary(primaryTarget) : undefined)}
-      />
-      <RemoveCashAccountDialog
-        account={removeTarget ? { id: removeTarget.id, label: accountLabel(removeTarget) } : null}
-        onClose={() => setRemoveTarget(null)}
-        onRemoved={refresh}
-      />
-    </>
+      <div className="flex justify-end px-1 py-3">
+        <Link href={BANK_ACCOUNTS_HOME_HREF} className={QUIET_LINK_CLASS}>
+          {tAccounts('manage_link')}
+        </Link>
+      </div>
+    </SettingsGroup>
   )
 }

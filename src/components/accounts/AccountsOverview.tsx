@@ -1,6 +1,6 @@
 'use client'
 
-import { Fragment, useState } from 'react'
+import { Fragment, useMemo, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import useSWR from 'swr'
@@ -14,11 +14,20 @@ import { Button } from '@/components/ui/button'
 import { useViewerLock } from '@/components/ui/viewer-lock'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { EllipsisHorizontalIcon } from '@/components/icons'
+import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { RemoveCashAccountDialog } from '@/components/settings/RemoveCashAccountDialog'
 import ChangeAccountLedgerDialog, { type LedgerChangeAccountRow } from '@/components/accounts/ChangeAccountLedgerDialog'
+import { RenameCashAccountDialog } from '@/components/accounts/RenameCashAccountDialog'
+import { SwitchedOffBankAccounts } from '@/components/accounts/SwitchedOffBankAccounts'
+import { cashAccountLabel, useBankAccountActions } from '@/components/accounts/use-bank-account-actions'
 import { AccountLogo } from '@/components/reconciliation/ReconciliationRail'
 import { cn, formatDate, formatRowAmount } from '@/lib/utils'
 import { isBankCashAccount } from '@/lib/cash-accounts/invoice-payee-rules'
+import { isHeldByBank } from '@/lib/cash-accounts/held-by-bank'
+import { primaryIneligibleReason } from '@/lib/cash-accounts/primary'
+import { useCashAccounts } from '@/lib/reference-data/hooks'
+import { useCompany } from '@/contexts/CompanyContext'
+import type { CashAccount } from '@/types'
 import { reconciliationHref } from '@/lib/reconciliation/account-links'
 import { parseAccountKey, type ReconciliationAccount } from '@/lib/reconciliation/schemas'
 
@@ -46,10 +55,18 @@ const COLUMNS = 7
  * difference cover 1 January to today: the service default the v1 API and
  * the MCP resource share, so the list says what an agent sees.
  *
- * A bank row carries "Ta bort konto" (PH 222): the dialog asks removal's dry
- * run and, when the rows must stay, offers to archive the account instead.
- * One no bank connection holds also carries "Byt bokföringskonto"; a synced
- * one has it on its connection under Inställningar > Källor.
+ * This is the one home of a bank account itself (where it is created by a
+ * bank connection, a card or a currency account, and where it is named,
+ * moved to another ledger account, made primary, switched off or removed);
+ * the settings pages only pick among the accounts for their own purpose and
+ * link here. A bank row carries "Ta bort konto" (PH 222): the dialog asks
+ * removal's dry run and, when the rows must stay, offers to archive the
+ * account instead. One no bank connection holds also carries "Byt
+ * bokföringskonto"; a synced one has it on its connection under
+ * Inställningar > Källor. For an owner or admin a bank row also carries
+ * Byt namn, Gör primärt and Stäng av konto (never for the primary, nor for
+ * an account a connection holds), and the switched-off accounts are listed
+ * under the table with the way to turn them back on.
  */
 export default function AccountsOverview({ autorun = false }: { autorun?: boolean }) {
   const t = useTranslations('accounts_v2')
@@ -64,6 +81,18 @@ export default function AccountsOverview({ autorun = false }: { autorun?: boolea
   const [manualOpen, setManualOpen] = useState(false)
   const [removing, setRemoving] = useState<{ id: string; label: string } | null>(null)
   const [changing, setChanging] = useState<LedgerChangeAccountRow | null>(null)
+  const [renaming, setRenaming] = useState<CashAccount | null>(null)
+  const [primaryTarget, setPrimaryTarget] = useState<CashAccount | null>(null)
+  // The account rows themselves (primary, on/off, held by a connection), for
+  // the row menu: the reconciliation list above does not carry them.
+  const { role } = useCompany()
+  const canManageAccounts = role === 'owner' || role === 'admin'
+  const { cashAccounts, refresh: refreshCashAccounts } = useCashAccounts()
+  const cashById = useMemo(() => new Map(cashAccounts.map((account) => [account.id, account] as const)), [cashAccounts])
+  const refreshAll = async () => {
+    await Promise.all([mutate(), refreshCashAccounts()])
+  }
+  const { savingId, setEnabled, makePrimary } = useBankAccountActions(refreshAll)
   const accounts = data ?? []
   // A reconnect duplicate stays listed, muted with its marker: it may still
   // hold rows nobody linked.
@@ -96,6 +125,14 @@ export default function AccountsOverview({ autorun = false }: { autorun?: boolea
     const href = reconciliationHref(a, { autorun })
     const key = parseAccountKey(a.account_key)
     const cashAccountId = key?.kind === 'bank' ? key.cashAccountId : null
+    const cashAccount = cashAccountId ? cashById.get(cashAccountId) : undefined
+    // Same rules as the server: a name on bank-type rows only, the primary
+    // only where it could be one today, and never switching off the primary
+    // or an account a bank connection holds.
+    const canRename = canManageAccounts && !!cashAccount && isBankCashAccount(cashAccount)
+    const canMakePrimary =
+      canManageAccounts && !!cashAccount && !cashAccount.is_primary && primaryIneligibleReason(cashAccount) === null
+    const canSwitchOff = canManageAccounts && !!cashAccount && !cashAccount.is_primary && !isHeldByBank(cashAccount)
     return (
       <tr
         key={a.account_key}
@@ -116,6 +153,7 @@ export default function AccountsOverview({ autorun = false }: { autorun?: boolea
               <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
                 <span data-ph-mask>{a.account_number}</span>
                 {a.currency !== 'SEK' ? ` · ${a.currency}` : ''}
+                {cashAccount?.is_primary ? ` · ${tRemove('per_account_primary_label')}` : ''}
                 {a.superseded_by ? ` · ${tRec('rail_superseded')}` : ''}
               </span>
             </span>
@@ -149,9 +187,22 @@ export default function AccountsOverview({ autorun = false }: { autorun?: boolea
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
+                {canRename && cashAccount && (
+                  <DropdownMenuItem onSelect={() => setRenaming(cashAccount)}>{t('row_rename')}</DropdownMenuItem>
+                )}
+                {canMakePrimary && cashAccount && (
+                  <DropdownMenuItem disabled={savingId === cashAccount.id} onSelect={() => setPrimaryTarget(cashAccount)}>
+                    {tRemove('per_account_make_primary')}
+                  </DropdownMenuItem>
+                )}
                 {a.source.type !== 'psd2' && isBankCashAccount({ ledger_account: a.account_number }) && (
                   <DropdownMenuItem onSelect={() => setChanging({ id: cashAccountId, label: a.name, ledger: a.account_number })}>
                     {tLedger('change_title')}
+                  </DropdownMenuItem>
+                )}
+                {canSwitchOff && cashAccount && (
+                  <DropdownMenuItem disabled={savingId === cashAccount.id} onSelect={() => void setEnabled(cashAccount, false)}>
+                    {t('row_switch_off')}
                   </DropdownMenuItem>
                 )}
                 <DropdownMenuItem onSelect={() => setRemoving({ id: cashAccountId, label: a.name })}>
@@ -257,8 +308,26 @@ export default function AccountsOverview({ autorun = false }: { autorun?: boolea
           </tbody>
         </table>
       </div>
-      <RemoveCashAccountDialog account={removing} onClose={() => setRemoving(null)} onRemoved={() => mutate()} />
-      <ChangeAccountLedgerDialog account={changing} onClose={() => setChanging(null)} onChanged={() => mutate()} />
+      {/* After the table: the switched-off accounts, turned back on or removed here. */}
+      {!isLoading && <SwitchedOffBankAccounts onChanged={() => mutate()} />}
+      {/* An archived account is switched off: both lists read again. */}
+      <RemoveCashAccountDialog account={removing} onClose={() => setRemoving(null)} onRemoved={refreshAll} />
+      <ChangeAccountLedgerDialog account={changing} onClose={() => setChanging(null)} onChanged={refreshAll} />
+      <RenameCashAccountDialog account={renaming} onClose={() => setRenaming(null)} onRenamed={refreshAll} />
+      <ConfirmDialog
+        open={primaryTarget !== null}
+        onOpenChange={(open) => {
+          if (!open) setPrimaryTarget(null)
+        }}
+        title={primaryTarget ? tRemove('per_account_make_primary_confirm_title', { account: cashAccountLabel(primaryTarget) }) : ''}
+        description={
+          primaryTarget ? tRemove('per_account_make_primary_confirm_body', { account: cashAccountLabel(primaryTarget) }) : undefined
+        }
+        confirmLabel={tRemove('per_account_make_primary')}
+        onConfirm={async () => {
+          if (primaryTarget) await makePrimary(primaryTarget)
+        }}
+      />
       {/* The binder the reconciliations feed, the way there the Avstämning list carried. */}
       {!isLoading && !error && accounts.length > 0 && (
         <Link href="/reports/bokslutsbilagor" className={cn(QUIET_LINK_CLASS, 'mt-4 inline-block')}>

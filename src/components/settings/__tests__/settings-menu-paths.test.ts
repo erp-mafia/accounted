@@ -30,10 +30,17 @@ const TEXTS: ReadonlyArray<readonly [string, string]> = [
   ['salary_agi.kvittens_scope_description', '/settings/skatteverket'],
   ['reconciliation.v2_verdict_no_skv_saldo', '/settings/skatteverket'],
   ['reconciliation.v2_verdict_skv_not_connected', '/settings/skatteverket'],
-  // Removing or turning a bank account back on: the bank account lists on Bokföring.
+  // Removing, renaming, switching on or off and making primary a bank
+  // account: its one home, Pengar → Konton och saldo.
+  ['settings_voucher_series.archive_offer_body', '/accounts'],
+  ['settings_voucher_series.per_account_help', '/accounts'],
+  ['settings_salary.paying_account_help', '/accounts'],
+  ['salary_payments.pays_from_help', '/accounts'],
+  ['settings_bank_payments.no_accounts_hint', '/accounts'],
+  // What the accounts page sends elsewhere: what an account prints and its series.
+  ['accounts_v2.help', '/settings/invoicing'],
   ['accounts_v2.help', '/settings/bookkeeping'],
-  ['settings_voucher_series.archive_offer_body', '/settings/bookkeeping'],
-  // The banks' ids for payment files: Kopplingar → Betalningar via banken.
+  // The banks' ids for payment files: Källor → Betalningar via banken.
   ['supplier_payment_files.debtor_missing_ids_link', '/settings/bank-payments'],
   ['salary_payments.missing_ids_link', '/settings/bank-payments'],
   ['salary_payments.steps_pain001_swedbank', '/settings/bank-payments'],

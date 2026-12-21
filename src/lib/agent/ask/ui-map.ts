@@ -31,6 +31,7 @@ import {
 import { navRollouts } from '@/lib/navigation/nav-rollouts'
 import { getBranding } from '@/lib/branding/service'
 import { ENABLED_EXTENSION_IDS } from '@/lib/extensions/_generated/enabled-extensions'
+import { BANK_ACCOUNTS_HOME_HREF } from '@/lib/cash-accounts/home'
 import { isEntityType } from '@/lib/company/entity-type'
 import type { Locale } from '@/i18n/config'
 import { createLogger } from '@/lib/logger'
@@ -366,6 +367,8 @@ export function menuTrail(route: string, input: UiMapInput): string[] | null {
 const SIDEBAR_PAGE_KEYWORDS: ReadonlyArray<{ href: string; keywordsKey: string }> = [
   { href: '/import', keywordsKey: 'keywords_import' },
   { href: '/export', keywordsKey: 'keywords_export' },
+  // The bank accounts' home: where the primary is changed and an account switched off.
+  { href: BANK_ACCOUNTS_HOME_HREF, keywordsKey: 'keywords_bank_accounts' },
 ]
 
 export interface RenderUiGroundingInput extends UiMapInput {

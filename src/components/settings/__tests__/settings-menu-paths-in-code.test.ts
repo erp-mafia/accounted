@@ -14,7 +14,7 @@
  * (or "Settings") and a separator, and checks it against the assistant's
  * menu trail for every settings page (ui-map.ts, from settings-sections.ts and
  * the rail's labels). A path is valid when it names a page: its group and row
- * (Inställningar → Försäljning → Fakturor), the row alone (Inställningar →
+ * (Inställningar → Försäljning och inköp → Fakturor), the row alone (Inställningar →
  * Fakturor), a group and row with the same name once (Inställningar →
  * Bokföring), and a row on Kopplingar after Kopplingar. What follows the page
  * (a field, a tab) is not checked. A renamed or moved page fails here instead

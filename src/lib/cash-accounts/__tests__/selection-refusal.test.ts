@@ -96,7 +96,7 @@ describe('namedSelectionRefusal', () => {
     const manual = namedSelectionRefusal('CASH_ACCOUNT_KEEPER_IDENTITY_CONFLICT',
       parsed({}, { ledger_account: '1930', name: 'Sparkonto', bank_name: null, connection_live: false }))
     expect(manual).toContain('Bokföringskonto 1930 tillhör redan bankkontot Sparkonto (••7466), ett annat bankkonto')
-    expect(manual).toContain('ta bort det under Inställningar > Bokföring')
+    expect(manual).toContain('ta bort det under Pengar > Konton och saldo')
   })
 
   it('names the unchecked account that keeps the ledger because of its history', () => {
