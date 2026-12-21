@@ -127,7 +127,7 @@ describe('findInSource', () => {
 
   it('flags labels set in tracked capitals, not an input that uppercases its value', () => {
     expect(rules(`const a = <h2 className="text-xs uppercase tracking-wider">Kund</h2>`)).toEqual(['small-caps-label'])
-    expect(rules(`const a = <span className="text-[11px] uppercase">Ny</span>`)).toEqual(['small-caps-label'])
+    expect(rules(`const a = <span className="text-[11px] uppercase">Ny</span>`)).toEqual(['eleven-px-off-tile', 'small-caps-label'])
     expect(rules(`const a = <input className="uppercase" />`)).toEqual([])
   })
 
@@ -250,6 +250,12 @@ describe('findInSource', () => {
     expect(rules(`const b = <div className="p-4 bg-muted/50 rounded-lg" />`)).toEqual(['filled-box'])
     expect(rules(`const c = <pre className="rounded-lg bg-muted p-4 font-mono text-xs" />`)).toEqual([])
     expect(rules(`const c = <span className="rounded-md bg-muted px-1.5 py-0.5 text-xs" />`)).toEqual([])
+  })
+
+  it('flags 11px text off a count or key tile', () => {
+    expect(rules(`const l = <span className="block text-[11px] text-muted-foreground" />`)).toEqual(['eleven-px-off-tile'])
+    expect(rules(`const t = <span className="flex h-5 w-5 items-center rounded-md text-[11px]" />`)).toEqual([])
+    expect(rules(`const p = <table className="text-sm print:text-[11px]" />`)).toEqual([])
   })
 
   it('reads class strings, not comments or import paths', () => {

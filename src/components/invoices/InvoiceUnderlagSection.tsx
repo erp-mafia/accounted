@@ -226,7 +226,7 @@ export function InvoiceUnderlagSection({
       }
       aside={
         rows.length > 0 ? (
-          <span className="text-[11px] tabular-nums text-muted-foreground">{t('count', { count: rows.length })}</span>
+          <span className="text-xs tabular-nums text-muted-foreground">{t('count', { count: rows.length })}</span>
         ) : undefined
       }
     >

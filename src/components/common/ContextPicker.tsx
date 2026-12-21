@@ -186,7 +186,7 @@ export function ContextPicker({
                     <span className="flex-shrink-0 text-right text-[12px] text-muted-foreground">
                       {item.annotation}
                       {item.annotationDetail && (
-                        <span className="block text-[11px] font-normal">{item.annotationDetail}</span>
+                        <span className="block text-xs font-normal">{item.annotationDetail}</span>
                       )}
                     </span>
                   )}

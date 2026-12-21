@@ -53,6 +53,9 @@
  *                           tiles and review headers drew their own card.
  *                           They sit flat, divided by a hairline. Code
  *                           blocks (font-mono) keep their fill.
+ *   eleven-px-off-tile      text-[11px] on anything but a count or key tile
+ *                           (a fixed h-N box) or print: labels, meta and
+ *                           step names drifted to 11px beside 12px ones.
  *   native-checkbox         an <input type="checkbox"> outside components/ui:
  *                           the browser's box beside the Checkbox primitive
  *                           (a 16px ink box) on the next form.
@@ -496,6 +499,9 @@ export function findInSource(file, text) {
     if ((ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) && !file.startsWith('components/ui/')) {
       const cls = node.attributes.properties.find((a) => ts.isJsxAttribute(a) && a.name.getText(sf) === 'className')?.initializer
       const flat = cls ? stringsIn(cls).join(' ') : ''
+      if (/(?:^|\s)text-\[11px\](?:\s|$)/.test(flat) && !/(?:^|\s)h-(?:4|4\.5|5|6)(?:\s|$)/.test(flat)) {
+        push(node, 'eleven-px-off-tile', tagName(node))
+      }
       if (
         /(?:^|\s)bg-muted(?:\/\d+)?(?:\s|$)/.test(flat) &&
         /(?:^|\s)rounded-(?:lg|xl)(?:\s|$)/.test(flat) &&
@@ -688,6 +694,7 @@ export const UI_UNIFORMITY_HINTS = {
   'hand-rolled-field': 'compose FIELD_CLASS (and FIELD_LINE_CLASS for one line) from components/ui/field-classes, or use Input / Textarea / Select',
   'state-icon-size': 'an icon is 16px in a row (h-4 w-4) and 20px in a state block (h-5 w-5); a deliberate larger mark is added to STATE_ICON_EXEMPT',
   'filled-box': 'no cards inside the panel: let the block sit flat, divided by border-t-hairline or border-b-hairline; a single object uses Card variant="object"',
+  'eleven-px-off-tile': 'labels and meta are text-xs (12px); text-[11px] belongs to a count or key tile (a fixed h-4 to h-6 box)',
   'native-checkbox': 'use <Checkbox> from components/ui/checkbox (checked may be \'indeterminate\'; onCheckedChange gives the value)',
   'radio-look': 'give a native radio h-4 w-4 shrink-0 accent-foreground, or sr-only when a card draws the choice',
   'button-icon-size': 'a button icon is h-4 w-4 (16px); only a chevron caret may be smaller',
