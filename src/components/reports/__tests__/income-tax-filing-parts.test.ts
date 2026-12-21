@@ -171,7 +171,7 @@ describe('the saved underlag', () => {
   it('says the same in English', () => {
     expect(panel({ upload: saved(), locale: 'en' }).text).toContain('The return is not filed until it is signed.')
     expect(panel({ upload: saved({ state: 'filed' }), status: FILED, locale: 'en' }).text).toContain(
-      'Skatteverket has received a signed return for the financial year.',
+      'Skatteverket has received a signed return for the fiscal year.',
     )
     expect(panel({ upload: saved({ state: 'unknown' }), status: DECIDED, locale: 'en' }).text).toContain('request for reassessment')
   })
