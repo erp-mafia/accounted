@@ -9,15 +9,15 @@ export const maxDuration = 300
 
 /**
  * GET /api/deadlines/status/cron: daily 06:00 UTC.
- * Raises the KU31 reminder for companies whose ledger pays a dividend in the
- * inkomstår to file, then updates deadline statuses across all companies. A
+ * Raises the KU31 reminder for companies whose ledger pays or decides a
+ * dividend in the inkomstår to file, then updates deadline statuses across all companies. A
  * failed KU31 step is logged and answered as null; the status update runs
  * regardless.
  */
 export const GET = withServiceCronContext('cron.deadlines_status', async (_request, ctx) => {
   const supabase = ctx.supabase
 
-  let ku31: { year: number; raised: number; moved: number; failed: number } | null = null
+  let ku31: { year: number; raised: number; reopened: number; moved: number; failed: number } | null = null
   try {
     ku31 = await raiseLedgerKu31Deadlines(supabase, todayIsoStockholm())
   } catch (error) {
@@ -31,6 +31,7 @@ export const GET = withServiceCronContext('cron.deadlines_status', async (_reque
     newlyOverdue: result.newlyOverdue,
     newlyActionNeeded: result.newlyActionNeeded,
     ku31RemindersRaised: ku31?.raised ?? null,
+    ku31RemindersReopened: ku31?.reopened ?? null,
     ku31RemindersMoved: ku31?.moved ?? null,
     ku31RemindersFailed: ku31?.failed ?? null,
   })

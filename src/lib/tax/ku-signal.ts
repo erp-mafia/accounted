@@ -136,15 +136,15 @@ export type KuSignalTrigger =
     }
 
 /**
- * The utdelning these lines paid out on 2898, or decided when they paid none,
- * less what the dividends of other years account for: the payout each one
- * names and the decision it names, up to its own amount, since one verifikat
- * can pay an old dividend and pay or decide this year's. One paid here but not
- * decided here came in with the opening balance, so what its payout took is
- * taken off that debt as well. The one rule behind the suggestion here and the
- * KU31 reminder (ku31YearHasDividend).
+ * What these lines paid out on 2898, what they decided on it, and the debt
+ * they began with (an opening balance passed in), each less what the dividends
+ * of other years account for: the payout each one names and the decision it
+ * names, up to its own amount, since one verifikat can pay an old dividend and
+ * pay or decide this year's. A decision accounts for no more than it credits
+ * 2898: what its dividend's payout here took beyond that came in with the
+ * opening balance, so it is taken off that debt as well.
  */
-export function ledgerDividendAmount(lines: readonly KuSignalLine[], otherYears: readonly OtherYearDividend[]): number {
+export function ledgerDividendParts(lines: readonly KuSignalLine[], otherYears: readonly OtherYearDividend[]): { paid: number; decided: number; carriedIn: number } {
   const paid = new Map<string, number>()
   const decided = new Map<string, number>()
   let carriedIn = 0
@@ -158,16 +158,27 @@ export function ledgerDividendAmount(lines: readonly KuSignalLine[], otherYears:
     decided.set(line.journal_entry_id, (decided.get(line.journal_entry_id) ?? 0) + line.credit_amount)
   }
   for (const { payout_entry_id, decision_entry_id, total_amount } of otherYears) {
-    const decidedHere = decision_entry_id !== null && decided.has(decision_entry_id)
-    if (decidedHere) decided.set(decision_entry_id, Math.max(0, decided.get(decision_entry_id)! - total_amount))
+    const credit = decision_entry_id === null ? 0 : (decided.get(decision_entry_id) ?? 0)
+    const decidedHere = Math.min(credit, total_amount)
+    if (decidedHere > 0) decided.set(decision_entry_id!, credit - decidedHere)
     if (payout_entry_id === null || !paid.has(payout_entry_id)) continue
     const debit = paid.get(payout_entry_id)!
     const own = Math.min(debit, total_amount)
     paid.set(payout_entry_id, debit - own)
-    if (!decidedHere) carriedIn -= own
+    carriedIn -= Math.max(0, own - decidedHere)
   }
-  const paidOut = sumOre([...paid.values()])
-  return paidOut > 0 ? paidOut : sumOre([...decided.values(), Math.max(0, carriedIn)])
+  return { paid: sumOre([...paid.values()]), decided: sumOre([...decided.values()]), carriedIn: Math.max(0, roundOre(carriedIn)) }
+}
+
+/**
+ * The utdelning these lines paid out on 2898, or decided when they paid none,
+ * less what the dividends of other years account for (ledgerDividendParts).
+ * The one rule behind the suggestion here and the KU31 reminder
+ * (ku31YearHasDividend).
+ */
+export function ledgerDividendAmount(lines: readonly KuSignalLine[], otherYears: readonly OtherYearDividend[]): number {
+  const { paid, decided, carriedIn } = ledgerDividendParts(lines, otherYears)
+  return paid > 0 ? paid : sumOre([decided, carriedIn])
 }
 
 /**
