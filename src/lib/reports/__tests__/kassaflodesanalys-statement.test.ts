@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import { k3BrPostForAccount } from '@/lib/bokslut/arsredovisning/k3-presentation'
 import { roundOre } from '@/lib/money'
 import { generateKassaflodesanalysWithStatement, type KassaflodesanalysOptions } from '../kassaflodesanalys'
 import {
@@ -662,6 +663,39 @@ describe('K3 chapter 7 statement', () => {
       expect(repaid.current.amounts).toMatchObject({ investering_materiella: 0, upptagna_lan: 0, amortering_lan: -50_000 })
     })
 
+    it('leaves them out of the parts of a line as well: an apportemission beside a sale', async () => {
+      const post = (account: string) => ({ 1310: 'AndelarKoncernforetag', 1350: 'AndraLangfristigaVardepappersinnehav' })[account.slice(0, 4)] ?? null
+      const holdings = lines(['1310', 200_000, 0], ['2091', 0, 200_000])
+      const sale = lines(['1930', 140_000, 0], ['1310', 0, 100_000], ['8020', 0, 40_000])
+      const paidFor = await statement([sale], holdings, { detailsByPost: post })
+      const result = await statement([sale, pair('1350', '2081', 60_000)], holdings, { detailsByPost: post })
+      expectConsistent(result.current)
+      expect(paidFor.current.details).toMatchObject({ avyttring_andelar_koncernforetag: 140_000 })
+      expect(result.current.details).toEqual(paidFor.current.details)
+    })
+
+    it.each([
+      ['1336', '8121', 'another holding fell: the payment may be for it', {}],
+      ['1310', '8121', 'another holding fell: the payment may be for it', {}],
+      ['1310', '8020', 'the holding the account names fell', { avyttring_andelar_koncernforetag: 25_000 }],
+    ])('remembers that %s left the books for a loan when a payment stands on %s alone: %s', async (sold, account, _why, parts) => {
+      const post = (of: string) => ({
+        1310: 'AndelarKoncernforetag',
+        1331: 'AndelarIntresseforetagGemensamtStyrdaForetag',
+        1336: 'AgarintressenOvrigaForetag',
+      })[of] ?? null
+      const holdings = lines(['1310', 200_000, 0], ['1331', 200_000, 0], ['1336', 200_000, 0], ['2091', 0, 600_000])
+      const { current } = await statement([pair('2350', sold, 100_000), pair('1930', account, 25_000)], holdings, { detailsByPost: post })
+      expectConsistent(current)
+      expect(current.amounts).toMatchObject({ investering_finansiella: 0, forsaljning_finansiella: 25_000 })
+      const { avyttring_andelar_koncernforetag, avyttring_andelar_intresseforetag } = current.details ?? {}
+      expect({ avyttring_andelar_koncernforetag, avyttring_andelar_intresseforetag }).toEqual({
+        avyttring_andelar_koncernforetag: undefined,
+        avyttring_andelar_intresseforetag: 'avyttring_andelar_koncernforetag' in parts ? 0 : undefined,
+        ...parts,
+      })
+    })
+
     it('does not count an IB verifikat the period does not point at as a transaction of the year', async () => {
       const entries = [lines(['1310', 50_000, 0], ['2081', 0, 25_000], ['2091', 0, 25_000]), pair('1930', '2350', 40_000), pair('1310', '1930', 30_000)]
       const report = await generateKassaflodesanalysWithStatement(
@@ -751,5 +785,44 @@ describe('K3 chapter 7 statement', () => {
       for (const account of result.current.unclassified_accounts) expect(account).toBe('9999')
       expect(result.current.amounts.ovriga_finansiella_poster).toBe(0)
     }
+  })
+})
+
+describe('the parts of its lines, on request', () => {
+  const detailsByPost = (account: string) => k3BrPostForAccount(account, 'aktiebolag')
+  const opening = lines(['1320', 500, 0], ['1930', 1_000, 0], ['2091', 0, 1_500])
+  const previous: PeriodFixture = { ...PREVIOUS, entries: [pair('1310', '1930', 40)], opening: pair('1930', '2091', 1_040) }
+  /** The verifikat read, by fiscal period: once per page of journal_entries. */
+  async function reportOf(entries: Entry[], options: KassaflodesanalysOptions) {
+    const client = makeClient([{ ...CURRENT, entries, opening }, previous])
+    const { statement } = await generateKassaflodesanalysWithStatement(client, 'company-1', CURRENT.id, options)
+    const read = vi.mocked(client.from).mock.calls.filter(([table]) => table === 'journal_entry_lines').length
+    return { statement, read }
+  }
+
+  it('come with both years, the lines as without them', async () => {
+    const entries = [pair('1310', '1930', 70), pair('1510', '3001', 20)]
+    const plain = await reportOf(entries, { includePreviousYear: true })
+    const split = await reportOf(entries, { includePreviousYear: true, detailsByPost })
+    expect(split.statement.current.details).toMatchObject({ forvarv_andelar_koncernforetag: -70, forandring_kundfordringar: -20 })
+    expect(split.statement.previous!.details).toMatchObject({ forvarv_andelar_koncernforetag: -40 })
+    expect(plain.statement.current).not.toHaveProperty('details')
+    expect(plain.statement.previous).not.toHaveProperty('details')
+    for (const year of ['current', 'previous'] as const) {
+      const { details: _details, ...lineAmounts } = split.statement[year]!
+      expect(lineAmounts).toEqual(plain.statement[year])
+    }
+    // No result on a holding: no verifikat read for the parts.
+    expect(split.read).toBe(plain.read)
+  })
+
+  it.each(['8230', '8220'])('read the verifikat when only a part needs them, for a result on %s', async (result) => {
+    // Neither account names lån till koncernföretag alone; the verifikat does.
+    const entries = [lines(['1930', 110, 0], ['1320', 0, 100], [result, 0, 10])]
+    const plain = await reportOf(entries, {})
+    const split = await reportOf(entries, { detailsByPost })
+    expect(split.statement.current.details).toMatchObject({ amorteringar_koncernforetag: 110, avyttring_ovriga_finansiella: 0 })
+    expect(split.statement.current.amounts).toEqual(plain.statement.current.amounts)
+    expect([plain.read, split.read]).toEqual([0, 1])
   })
 })

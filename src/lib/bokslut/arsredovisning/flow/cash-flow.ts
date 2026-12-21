@@ -6,9 +6,9 @@ import type { StatementRow } from '../types'
 /**
  * The kassaflödesanalys as the Balansräkning step shows it: the rows the
  * document prints (cashFlowRowPrinted, as the PDF and the iXBRL file), with
- * the heading of each part before its rows. A part's subtotal and total
- * read as totals; årets kassaflöde and likvida medel at the year's end close
- * the statement.
+ * the heading of each section before its rows. A section's subtotal and total,
+ * and a line under its own parts, read as totals; årets kassaflöde and likvida
+ * medel at the year's end close the statement.
  */
 export function cashFlowStatementRows(cashFlow: Pick<K3CashFlowInput, 'rows'>): StatementRow[] {
   const printed = cashFlow.rows.filter(cashFlowRowPrinted)
@@ -19,7 +19,7 @@ export function cashFlowStatementRows(cashFlow: Pick<K3CashFlowInput, 'rows'>): 
       label: row.label,
       current: row.current,
       previous: row.previous,
-      ...(row.kind === 'line' ? {} : { is_total: true }),
+      ...((row.kind === 'line' && !row.detailRows) || row.kind === 'detail' ? {} : { is_total: true }),
       indent: row.section === 'likvida_medel' ? 0 : 1,
     }
     return heading ? [{ label: heading, current: null, previous: null, is_heading: true, indent: 0 }, line] : [line]

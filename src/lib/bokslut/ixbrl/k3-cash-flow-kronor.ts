@@ -26,20 +26,28 @@
  *     value that is not a cash flow. So the printed statement always ties.
  *     A year that does not reconcile, or whose difference is more than
  *     rounding can explain, is left unadjusted, so the difference shows;
- *   - subtotals and totals are the sums of the printed lines.
+ *   - subtotals and totals are the sums of the printed lines;
+ *   - the parts of a line (KASSAFLODESANALYS_DETAILS) follow it: rounded, then
+ *     brought to the line's printed figure by the same rule, so they add up
+ *     to it. The line never moves for its parts.
  */
 
 import { roundOre } from '@/lib/money'
-import { KASSAFLODESANALYS_LAYOUT } from '@/lib/reports/kassaflodesanalys-layout'
+import { KASSAFLODESANALYS_DETAILS, KASSAFLODESANALYS_LAYOUT } from '@/lib/reports/kassaflodesanalys-layout'
 import { roundWhole } from './whole-kronor'
 
 /** One year of a chapter 7 statement, as far as the rounding reads it. */
 export interface CashFlowYearAmounts {
   amounts: Record<string, number>
+  /** The parts of the lines that were split; absent in a statement stored before they existed. */
+  details?: Partial<Record<string, number>>
   reconciliation: { is_reconciled: boolean }
 }
 
-/** The whole-kronor statement, per line key (KASSAFLODESANALYS_LAYOUT). */
+/**
+ * The whole-kronor statement, per line key (KASSAFLODESANALYS_LAYOUT) and per
+ * part of a line that was split (KASSAFLODESANALYS_DETAILS).
+ */
 export interface CashFlowKronor {
   current: Record<string, number>
   previous: Record<string, number> | null
@@ -69,6 +77,35 @@ const RESIDUAL_KEY = 'justeringar_ej_kassaflode'
  */
 const ROUNDING_BOUND = (LINE_KEYS.length + 3) / 2 + RESULT_ANCHOR_TOLERANCE
 
+/**
+ * Move `diff` a krona at a time to the amounts with öre in `keys`, the one the
+ * krona brings closest to its exact amount first, and only where it still
+ * prints within a krona of it. Answers what none of them could take.
+ */
+function placeKronor(diff: number, keys: readonly string[], out: Record<string, number>, exact: (key: string) => number): number {
+  const withOre = keys.filter((key) => exact(key) !== roundWhole(exact(key)))
+  while (diff !== 0) {
+    const step = Math.sign(diff)
+    // How far the krona's direction is from the printed figure to the
+    // exact one: above zero, the movement was rounded the other way and
+    // prints within a krona of its exact amount after taking it.
+    const gap = (key: string) => roundOre(step * (exact(key) - out[key]))
+    // The largest gap first; ties go to the larger movement, then to the
+    // earlier one in the statement.
+    let best: string | null = null
+    for (const key of withOre) {
+      if (gap(key) <= 0) continue
+      if (best === null || gap(key) > gap(best) || (gap(key) === gap(best) && Math.abs(exact(key)) > Math.abs(exact(best)))) {
+        best = key
+      }
+    }
+    if (best === null) break
+    out[best] += step
+    diff -= step
+  }
+  return diff
+}
+
 function wholeYear(year: CashFlowYearAmounts, rorelseresultat: number | null): Record<string, number> {
   const exact = (key: string) => roundOre(year.amounts[key] ?? 0)
   const out: Record<string, number> = {}
@@ -83,31 +120,11 @@ function wholeYear(year: CashFlowYearAmounts, rorelseresultat: number | null): R
   const ib = roundWhole(exact('likvida_medel_ib'))
   const ub = roundWhole(exact('likvida_medel_ub'))
 
-  let diff = ub - ib - MOVEMENT_KEYS.reduce((sum, key) => sum + out[key], 0)
+  const diff = ub - ib - MOVEMENT_KEYS.reduce((sum, key) => sum + out[key], 0)
   if (year.reconciliation.is_reconciled && Math.abs(diff) <= ROUNDING_BOUND) {
-    const withOre = MOVEMENT_KEYS.filter(
-      (key) => exact(key) !== roundWhole(exact(key)) && !(anchored && key === 'rorelseresultat'),
-    )
-    while (diff !== 0) {
-      const step = Math.sign(diff)
-      // How far the krona's direction is from the printed figure to the
-      // exact one: above zero, the movement was rounded the other way and
-      // prints within a krona of its exact amount after taking it.
-      const gap = (key: string) => roundOre(step * (exact(key) - out[key]))
-      // The largest gap first; ties go to the larger movement, then to the
-      // earlier one in the statement.
-      let best: string | null = null
-      for (const key of withOre) {
-        if (gap(key) <= 0) continue
-        if (best === null || gap(key) > gap(best) || (gap(key) === gap(best) && Math.abs(exact(key)) > Math.abs(exact(best)))) {
-          best = key
-        }
-      }
-      if (best === null) break
-      out[best] += step
-      diff -= step
-    }
-    out[RESIDUAL_KEY] += diff
+    const movements = MOVEMENT_KEYS.filter((key) => !(anchored && key === 'rorelseresultat'))
+    const rest = placeKronor(diff, movements, out, exact)
+    out[RESIDUAL_KEY] += rest
   }
 
   // Subtotals and totals from the printed lines: a subtotal carries on into
@@ -129,6 +146,14 @@ function wholeYear(year: CashFlowYearAmounts, rorelseresultat: number | null): R
   out.arets_kassaflode = sectionTotals.reduce((sum, amount) => sum + amount, 0)
   out.likvida_medel_ib = ib
   out.likvida_medel_ub = ub
+  // The parts, to the printed figure of the line they are parts of.
+  const exactDetail = (key: string) => roundOre(year.details?.[key] ?? 0)
+  for (const group of new Set(KASSAFLODESANALYS_DETAILS.map((row) => row.group))) {
+    const parts = KASSAFLODESANALYS_DETAILS.filter((row) => row.group === group && year.details?.[row.key] !== undefined).map((row) => row.key)
+    if (parts.length === 0) continue
+    for (const key of parts) out[key] = roundWhole(exactDetail(key))
+    placeKronor(out[group] - parts.reduce((sum, key) => sum + out[key], 0), parts, out, exactDetail)
+  }
   // A negative zero prints as "-0".
   for (const key of Object.keys(out)) if (out[key] === 0) out[key] = 0
   return out

@@ -171,7 +171,7 @@ function renderCashFlow(
     // A statement without a comparative year leaves the column empty, the
     // result line included.
     const previous = row.previous === null ? null : rrTotal ? input.totals[rrTotal].previous : row.previous
-    if (!cashFlowRowPrinted({ alwaysShow: row.alwaysShow, current, previous })) continue
+    if (!cashFlowRowPrinted({ alwaysShow: row.alwaysShow, current, previous, detailRows: row.detailRows })) continue
     if (row.section !== lastSection) {
       const title = SECTION_TITLES[row.section]
       if (title) rows.push(el('tr', { class: 'section' }, el('th', { colspan: '3' }, escapeText(title))))
@@ -191,11 +191,13 @@ function renderCashFlow(
       const fact = row.concept ? flowFact(writer, registry, row.concept, contextRef, amount) : null
       return fact ?? signedSek(amount)
     }
+    // A line under its parts is their sum, inside the section.
+    const item = row.kind === 'line' || row.kind === 'detail'
     rows.push(
       el(
         'tr',
-        { class: row.kind === 'line' ? null : row.kind === 'subtotal' ? 'subtotal' : 'total' },
-        el('th', { scope: 'row', class: row.kind === 'line' ? 'indent' : null }, escapeText(row.label)) +
+        { class: row.detailRows ? 'subtotal' : item ? null : row.kind === 'subtotal' ? 'subtotal' : 'total' },
+        el('th', { scope: 'row', class: item ? 'indent' : null }, escapeText(row.label)) +
           el('td', { class: 'num' }, cell(current, contexts.current)) +
           el('td', { class: 'num' }, ctx.period1 ? cell(previous, contexts.previous) : ''),
       ),

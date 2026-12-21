@@ -3,6 +3,7 @@ import { roundOre } from '@/lib/money'
 import { isAccumulatedContraAccount } from '@/lib/bookkeeping/accumulated-contra-accounts'
 import { isAretsResultatAccount } from '@/lib/bookkeeping/bas-data/result-accounts'
 import { isCashFlowTaxBridgeAccount } from './cash-flow-tax'
+import { needsDetailEvidence, splitFinancialAssets, splitWorkingCapital, type BalanceSheetPostOf } from './kassaflodesanalys-details'
 
 /**
  * Kassaflödesanalys laid out to K3 chapter 7 (BFNAR 2012:1 as amended by
@@ -64,6 +65,7 @@ import { isCashFlowTaxBridgeAccount } from './cash-flow-tax'
  */
 
 import type {
+  KassaflodesanalysDetails,
   KassaflodesanalysJusteringar,
   KassaflodesanalysYear,
   LikvidaMedelComposition,
@@ -567,6 +569,17 @@ export interface BuildKassaflodesanalysYearInput {
    */
   vouchers: readonly VoucherMovements[] | null
   definition: LikvidaMedelDefinition
+  /**
+   * Also split the lines KASSAFLODESANALYS_DETAILS names into their parts.
+   * `vouchers` is the evidence for the parts alone, read when
+   * `needsDetailVouchers` says so and the lines needed none, and
+   * `withoutPayment` the verifikat the year opens with (splitWithoutPayment).
+   */
+  details?: {
+    postOf: BalanceSheetPostOf
+    vouchers: readonly VoucherMovements[] | null
+    withoutPayment?: readonly VoucherMovements[]
+  }
 }
 
 /**
@@ -602,12 +615,33 @@ export function needsVoucherEvidence(
   return [...directions.values()].some((seen) => seen.debit && seen.credit)
 }
 
+/**
+ * Whether splitting the lines into their parts takes the year's verifikat: a
+ * result on finansiella anläggningstillgångar was booked, even if to zero.
+ * The lines themselves do not need them, so their own evidence
+ * (needsVoucherEvidence) is not changed by it.
+ */
+export function needsDetailVouchers(rows: readonly TrialBalanceRow[], definition: LikvidaMedelDefinition): boolean {
+  return needsDetailEvidence(
+    rows
+      .filter((row) => ((row.period_debit || 0) !== 0 || (row.period_credit || 0) !== 0)
+        && classify(row.account_number, definition).bucket === 'finansiella')
+      .map((row) => row.account_number),
+  )
+}
+
 export function buildKassaflodesanalysYear(input: BuildKassaflodesanalysYearInput): KassaflodesanalysYear {
   const { rows, tax, vouchers, definition } = input
 
   // Cash contribution per bucket: the negated debit-side change.
   const cashIn = new Map<Bucket, number>()
   const add = (bucket: Bucket, amount: number) => cashIn.set(bucket, (cashIn.get(bucket) ?? 0) + amount)
+  // The same per account, for the parts of a line (details).
+  const accountCashIn = new Map<string, number>()
+  const addAccount = (account: string, bucket: Bucket, amount: number) => {
+    add(bucket, amount)
+    accountCashIn.set(account, (accountCashIn.get(account) ?? 0) + amount)
+  }
   const justeringar: KassaflodesanalysJusteringar = {
     avskrivningar_nedskrivningar: 0,
     realisationsresultat: 0,
@@ -628,7 +662,7 @@ export function buildKassaflodesanalysYear(input: BuildKassaflodesanalysYearInpu
     const contribution = -debitSideDelta(row)
     const { bucket, transfer } = classification
     if (bucket === 'likvida_medel') continue
-    add(bucket, contribution)
+    addAccount(account, bucket, contribution)
 
     if (transfer) {
       // The expense reduced rörelseresultat without consuming cash (or the
@@ -650,6 +684,7 @@ export function buildKassaflodesanalysYear(input: BuildKassaflodesanalysYearInpu
   // ─── Per-voucher evidence ────────────────────────────────────────────
   let kursdifferens = 0
   const acquisitions = new Map<Kind, number>()
+  let unpaid: ReadonlyMap<string, number> = new Map()
   let loanInflow = 0
   let loanOutflow = 0
   if (vouchers) {
@@ -686,14 +721,14 @@ export function buildKassaflodesanalysYear(input: BuildKassaflodesanalysYearInpu
           kursdifferens += fx
           const { bucket } = bucketOf.get(account) ?? classify(account, definition)
           if (bucket === 'rorelseresultat') justeringar.orealiserade_kursdifferenser -= fx
-          else add(bucket, -fx)
+          else addAccount(account, bucket, -fx)
         }
       }
     }
     // A koncernbidrag still owed at the end of the year leaves the statement
     // with its claim. The evidence above counted the claim's side as a loan
     // taken or repaid, or as an acquisition: it leaves those too.
-    const unpaid = unpaidKoncernbidrag(
+    unpaid = unpaidKoncernbidrag(
       vouchers,
       rows,
       (account) => isLikvidaMedel(account, definition),
@@ -701,7 +736,7 @@ export function buildKassaflodesanalysYear(input: BuildKassaflodesanalysYearInpu
     )
     for (const [account, amount] of unpaid) {
       const { bucket } = bucketOf.get(account) ?? classify(account, definition)
-      add(bucket, amount)
+      addAccount(account, bucket, amount)
       if (bucket === 'lan') {
         if (amount < 0) loanInflow += amount
         else loanOutflow += amount
@@ -768,6 +803,29 @@ export function buildKassaflodesanalysYear(input: BuildKassaflodesanalysYearInpu
       + finansiella.investering + finansiella.forsaljning + kortfristigaPlaceringar,
   )
 
+  // ─── The parts of the lines ──────────────────────────────────────────
+  const inBucket = (bucket: Bucket) =>
+    new Map([...accountCashIn].filter(([account]) => (bucketOf.get(account) ?? classify(account, definition)).bucket === bucket))
+  const details: KassaflodesanalysDetails | undefined = input.details && {
+    ...splitWorkingCapital({
+      postOf: input.details.postOf,
+      receivables: { total: forandringRorelsefordringar, accounts: inBucket('rorelsefordringar') },
+      payables: { total: forandringRorelseskulder, accounts: inBucket('rorelseskulder') },
+      vouchers,
+    }),
+    ...splitFinancialAssets({
+      postOf: input.details.postOf,
+      investering: finansiella.investering,
+      forsaljning: finansiella.forsaljning,
+      accounts: inBucket('finansiella'),
+      isCost: isCostAccount,
+      periodDebits: new Map(rows.map((row) => [row.account_number, row.period_debit || 0])),
+      vouchers: vouchers ?? input.details.vouchers,
+      withoutPayment: input.details.withoutPayment ?? [],
+      unpaid,
+    }),
+  }
+
   // ─── Finansieringsverksamheten ───────────────────────────────────────
   const loans = grossSplit(sum('lan'), loanInflow, loanOutflow)
   const checkrakningskredit = ore(sum('checkrakningskredit'))
@@ -831,6 +889,7 @@ export function buildKassaflodesanalysYear(input: BuildKassaflodesanalysYearInpu
       kursdifferens_likvida_medel: kursdifferensLine,
       likvida_medel_ub: ub.total,
     },
+    ...(details ? { details } : {}),
     justeringar: {
       avskrivningar_nedskrivningar: ore(justeringar.avskrivningar_nedskrivningar),
       realisationsresultat: ore(justeringar.realisationsresultat),

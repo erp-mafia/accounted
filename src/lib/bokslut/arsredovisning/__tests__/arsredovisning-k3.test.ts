@@ -787,7 +787,15 @@ describe('buildArsredovisningData: K3', () => {
     expect(data.kassaflodesanalys?.statement.current.amounts.arets_kassaflode).toBe(300_000)
     expect(data.kassaflodesanalys?.statement.current.reconciliation.is_reconciled).toBe(true)
     // The previous year is asked for, to stand beside the year when there is one.
-    expect(mockedKassaflode).toHaveBeenCalledWith(supabase, 'co1', 'fp1', { includePreviousYear: true })
+    expect(mockedKassaflode).toHaveBeenCalledWith(supabase, 'co1', 'fp1', {
+      includePreviousYear: true,
+      detailsByPost: expect.any(Function),
+    })
+    // The parts of its lines are told apart by the posts of the K3 balansräkning.
+    const { detailsByPost } = mockedKassaflode.mock.calls[0][3]!
+    expect(['1510', '1310', '2440', '1370'].map((account) => detailsByPost!(account))).toEqual([
+      'Kundfordringar', 'AndelarKoncernforetag', 'Leverantorsskulder', 'UppskjutenSkattefordran',
+    ])
   })
 
   it('carries the statement in whole kronor, as the PDF and the iXBRL file print it', async () => {

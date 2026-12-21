@@ -207,14 +207,15 @@ function CashFlowTable({ rows, hasPrevious }: { rows: K3CashFlowRow[]; hasPrevio
         const heading =
           index === 0 || printed[index - 1].section !== row.section ? KASSAFLODESANALYS_SECTION_HEADINGS[row.section] : null
         const style =
-          row.kind === 'total' ? styles.tableRowTotal : row.kind === 'subtotal' ? styles.tableRowSubtotal : styles.tableRow
+          row.kind === 'total' ? styles.tableRowTotal : row.kind === 'subtotal' || row.detailRows ? styles.tableRowSubtotal : styles.tableRow
+        const item = row.kind === 'line' || row.kind === 'detail'
         return (
           <View key={row.key} wrap={false}>
             {heading && (
               <Text style={{ fontFamily: 'Helvetica-Bold', marginTop: 8, marginBottom: 2 }}>{heading}</Text>
             )}
             <View style={style}>
-              <Text style={row.kind === 'line' && row.section !== 'likvida_medel' ? styles.colLabelIndent : styles.colLabel}>
+              <Text style={item && row.section !== 'likvida_medel' ? styles.colLabelIndent : styles.colLabel}>
                 {row.label}
               </Text>
               <Text style={styles.colAmount}>{fmt(row.current)}</Text>

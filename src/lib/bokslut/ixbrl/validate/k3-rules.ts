@@ -11,10 +11,11 @@
  *   - The kassaflödesanalys ties: likvida medel at the start, plus årets
  *     kassaflöde and the kursdifferens, equals likvida medel at the end; the
  *     comparative year's closing equals this year's opening (the two are the
- *     same fact, LikvidaMedel at the same date). Each section's lines add up
- *     to its subtotal and total, the three totals to årets kassaflöde, and
- *     the result line it starts from is the RR's (the document tags the RR
- *     figure there, so a different figure would leave the column unbalanced).
+ *     same fact, LikvidaMedel at the same date). The parts of a line add up
+ *     to it, each section's lines to its subtotal and total, the three
+ *     totals to årets kassaflöde, and the result line it starts from is the
+ *     RR's (the document tags the RR figure there, so a different figure
+ *     would leave the column unbalanced).
  *   - Required facts: a redovisningsprinciper note (K3 8.3) and a
  *     medelantal anställda note (ÅRL 5 kap. 20 §).
  *   - Every sum of the resultaträkning and balansräkning adds up the rows
@@ -51,17 +52,33 @@ const YEAR_LABEL = { current: 'räkenskapsåret', previous: 'jämförelseåret' 
  * The statement's arithmetic, per year: within each operating, investing
  * and financing section the lines add up to the subtotal and the total
  * (a subtotal carries on into the lines after it), and the three totals
- * add up to årets kassaflöde.
+ * add up to årets kassaflöde. The parts of a line add up to it: the document
+ * tags both, the line's concept as the sum of theirs.
  */
 function cashFlowSumIssues(cashFlow: K3CashFlowInput, field: 'current' | 'previous'): PreflightIssue[] {
   const issues: PreflightIssue[] = []
   const sectionTotals: number[] = []
   let running = 0
+  let parts = 0
   for (const row of cashFlow.rows) {
     if (row.section === 'likvida_medel') continue
     const amount = row[field] ?? 0
+    if (row.kind === 'detail') {
+      parts += amount
+      continue
+    }
     if (row.kind === 'line') {
       running += amount
+      if (row.detailRows && parts !== amount) {
+        issues.push(
+          issue(
+            'ACC-K3-KFA-SUM',
+            'error',
+            `Kassaflödesanalysen (${YEAR_LABEL[field]}): delposterna till "${row.label}" summerar till ${kr(parts)}, inte ${kr(amount)}.`,
+          ),
+        )
+      }
+      parts = 0
       continue
     }
     if (running !== amount) {
