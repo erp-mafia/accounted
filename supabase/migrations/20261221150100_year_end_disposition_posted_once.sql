@@ -13,26 +13,26 @@
 -- (uq_year_end_corporate_tax_per_period).
 --
 -- The route now names what each disposition was computed from: its source_id
--- is a name-based uuid of the fiscal year and the number of dispositions so
--- named (year_end verifikat with a source_id other than the year itself),
--- posted or stornoed, the year held when the request read it, taken before
--- the computation. Every disposition posted moves that number on, so a
--- request computed after it names another source. Two requests that read the
--- same dispositions name the same one, also when another year_end verifikat
--- (an avskrivning, say) posted between the reads. The count and the lookup
--- below read the source_id, never the description, which an inline rättelse
--- may change.
+-- is a name-based uuid of the fiscal year and the latest disposition so named
+-- (a year_end verifikat with a source_id other than the year itself), posted
+-- or stornoed, when the request read it, taken before the computation. Every
+-- disposition posted becomes the latest, so a request computed after it
+-- names another source. Two requests that read the same dispositions name
+-- the same one, also when another year_end verifikat (an avskrivning, say)
+-- posted between the reads. The route and the lookup below read the
+-- source_id, never the description, which an inline rättelse may change.
 --
 -- refuse_second_year_end_disposition: the step that posts a year_end
 -- verifikat named "Bokslutsdisposition: ..." with a source_id other than the
 -- year itself (draft to posted, inside commit_journal_entry) is refused while
--- another year_end verifikat with the same source_id is posted in the year:
--- PT409
--- YEAR_END_DISPOSITION_ALREADY_POSTED, the id of the one posted in DETAIL.
+-- another year_end verifikat with the same source_id is posted or stornoed in
+-- the year: PT409 YEAR_END_DISPOSITION_ALREADY_POSTED, the id of the one posted in DETAIL.
 -- Read under the company row lock commit_journal_entry takes first, so the
 -- second of two postings reads the first once it has committed. A refused
 -- posting draws no voucher number; the engine cancels its draft. A stornoed
--- disposition (status reversed) is not counted. Bolagsskatt keeps the fiscal
+-- disposition (status reversed) still holds its source: a request computed
+-- before it was posted and stornoed is stale and is refused, while one
+-- computed after names another source. Bolagsskatt keeps the fiscal
 -- year as its source_id and its own index (uq_year_end_corporate_tax_per_period),
 -- and the kontantmetod cut-off names the year too: neither is read here.
 -- Dispositions posted before this migration have no source_id and are not
@@ -59,7 +59,7 @@ BEGIN
      AND je.fiscal_period_id = NEW.fiscal_period_id
      AND je.source_type = 'year_end'
      AND je.source_id = NEW.source_id
-     AND je.status = 'posted'
+     AND je.status IN ('posted', 'reversed')
      AND je.id <> NEW.id
    ORDER BY je.voucher_number, je.id
    LIMIT 1;
@@ -73,7 +73,7 @@ END;
 $$;
 
 COMMENT ON FUNCTION public.refuse_second_year_end_disposition() IS
-  'BEFORE UPDATE trigger on journal_entries: a year_end verifikat named "Bokslutsdisposition: ..." is not posted while another one with the same source_id (the ledger it was computed from) is posted in the fiscal year (PT409 YEAR_END_DISPOSITION_ALREADY_POSTED, the posted one in DETAIL). Read under the company row lock, so two requests computed from the same ledger post one.';
+  'BEFORE UPDATE trigger on journal_entries: a year_end verifikat named "Bokslutsdisposition: ..." is not posted while another one with the same source_id (the ledger it was computed from) is posted or stornoed in the fiscal year (PT409 YEAR_END_DISPOSITION_ALREADY_POSTED, the posted one in DETAIL). Read under the company row lock, so two requests computed from the same ledger post one.';
 
 REVOKE ALL ON FUNCTION public.refuse_second_year_end_disposition() FROM PUBLIC, anon, authenticated;
 

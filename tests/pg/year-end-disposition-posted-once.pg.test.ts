@@ -11,13 +11,14 @@ import { seedCompany } from './fixtures'
  * POST bokslutsdispositioner reads the year's ledger, computes a disposition
  * and posts it, in requests of their own, so two requests at once each posted
  * it. The route now gives each disposition a source_id named after the year
- * and the number of year_end verifikat it held when it was read, and
+ * and its latest disposition when it was read, and
  * refuse_second_year_end_disposition refuses the posting of a year_end
  * verifikat named "Bokslutsdisposition: ..." while another with the same
- * source_id is posted in the year (PT409 YEAR_END_DISPOSITION_ALREADY_POSTED),
- * read under the company row lock every commit takes first. A refused commit
- * draws no voucher number. Another source, no source (what production posts
- * before the route change) and a stornoed disposition are not refused.
+ * source_id is posted or stornoed in the year (PT409
+ * YEAR_END_DISPOSITION_ALREADY_POSTED), read under the company row lock every
+ * commit takes first. A refused commit draws no voucher number. Another
+ * source and no source (what production posts before the route change) are
+ * not refused.
  */
 
 type Seed = Awaited<ReturnType<typeof seedCompany>>
@@ -25,7 +26,7 @@ type Seed = Awaited<ReturnType<typeof seedCompany>>
 const BALANSDAG = '2026-12-31'
 const SLP = 'Bokslutsdisposition: Särskild löneskatt på pensionskostnader (24,26 %)'
 const AVSATTNING = 'Bokslutsdisposition: Avsättning till periodiseringsfond 2026'
-/** The source the route names from the year and the number of its year_end verifikat. */
+/** The source the route names from the year and the dispositions it holds. */
 const SOURCE = randomUUID()
 
 async function insertDraft(
@@ -235,13 +236,21 @@ describe('refuse_second_year_end_disposition: a bokslutsdisposition, posted once
     }
   })
 
-  it('a stornoed disposition is not counted: the same source posts again', async () => {
+  it('a stornoed disposition still holds its source: a request computed before it is refused, one computed after posts', async () => {
     const seed = await seedCompany()
+    // B computed from the ledger before A posted, and waits to commit.
+    const stale = await insertDraft(seed)
     const first = await postedDisposition(seed)
     await storno(seed, first)
+    // C computed after the storno names another source and posts.
+    const fresh = await postedDisposition(seed, { sourceId: randomUUID() })
 
-    const again = await postedDisposition(seed)
-    expect(await entryState(again)).toMatchObject({ status: 'posted' })
+    expect(await refusal(commit(getPool(), seed, stale))).toEqual({
+      code: 'PT409',
+      message: 'YEAR_END_DISPOSITION_ALREADY_POSTED',
+      detail: first,
+    })
+    expect(await entryState(fresh)).toMatchObject({ status: 'posted' })
   })
 
   it('still refuses the same source once the posted one is renamed by an inline rättelse', async () => {

@@ -132,13 +132,16 @@ function periodClient(period: unknown, error: unknown = null, entityType = 'akti
     select: vi.fn(),
     eq: vi.fn(),
     single: vi.fn().mockResolvedValue({ data: period, error }),
-    // The year's dispositions counted before one is computed.
+    // The year's dispositions, read before one is computed.
     in: vi.fn(),
-    neq: vi.fn().mockResolvedValue({ count: 0, error: null }),
+    neq: vi.fn(),
+    // The year's dispositions, read before one is computed: none.
+    order: vi.fn().mockResolvedValue({ data: [], error: null }),
   }
   builder.select.mockReturnValue(builder)
   builder.eq.mockReturnValue(builder)
   builder.in.mockReturnValue(builder)
+  builder.neq.mockReturnValue(builder)
   const companyBuilder = {
     select: vi.fn(),
     eq: vi.fn(),

@@ -6,8 +6,8 @@
  * (migration 20261221150100) two requests that read the ledger before either
  * posted each posted the disposition: the periodiseringsfond provisioned
  * twice, the särskild löneskatt booked twice. Now each names what it was
- * computed from (source_id: the year and the number of dispositions it
- * held), and the second is refused where it posts, with nothing posted and
+ * computed from (source_id: the year and the dispositions it held), and
+ * the second is refused where it posts, with nothing posted and
  * no voucher number drawn. A disposition computed after another was posted
  * names another source and posts.
  *
