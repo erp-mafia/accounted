@@ -1,13 +1,13 @@
 'use client'
 
 import { useState } from 'react'
+import { useTranslations } from 'next-intl'
 import { Card, CardContent, CardHeader, CardDescription } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Label } from '@/components/ui/label'
+import { ImportMappingPreview } from '@/components/import/ImportMappingPreview'
 import type { DetectedColumns, BalanceColumnLayout } from '@/lib/import/opening-balance/types'
-import { cn } from '@/lib/utils'
-import { VTD_CLASS, VTH_CLASS } from '@/components/ui/dry-table'
 
 interface OpeningBalanceColumnMappingStepProps {
   headers: string[]
@@ -43,9 +43,10 @@ export default function OpeningBalanceColumnMappingStep({
     detectedColumns.credit_col,
   )
 
+  const t = useTranslations('import')
   const columnOptions = headers.map((h, i) => ({
     value: String(i),
-    label: `${i + 1}: ${h || '(tom)'}`,
+    label: `${i + 1}: ${h || t('mapping_empty_header')}`,
   }))
 
   const canContinue =
@@ -68,21 +69,20 @@ export default function OpeningBalanceColumnMappingStep({
     <Card>
       <CardHeader>
         <CardDescription>
-          Vi kunde inte automatiskt identifiera alla kolumner. Ange vilka kolumner
-          som innehåller kontonummer och belopp.
+          {t('ob_mapping_intro')}
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-6">
         {/* Layout toggle */}
         <div className="space-y-2">
-          <Label>Beloppslayout</Label>
+          <Label>{t('ob_mapping_layout')}</Label>
           <Select value={layout} onValueChange={(v) => setLayout(v as BalanceColumnLayout)}>
             <SelectTrigger>
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="net">Nettobelopp (en kolumn)</SelectItem>
-              <SelectItem value="debit_credit">Debet &amp; kredit (två kolumner)</SelectItem>
+              <SelectItem value="net">{t('ob_mapping_layout_net')}</SelectItem>
+              <SelectItem value="debit_credit">{t('ob_mapping_layout_debit_credit')}</SelectItem>
             </SelectContent>
           </Select>
         </div>
@@ -90,13 +90,13 @@ export default function OpeningBalanceColumnMappingStep({
         {/* Required mappings */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div className="space-y-2">
-            <Label>Kontonummer *</Label>
+            <Label>{t('ob_mapping_account_number')} *</Label>
             <Select
               value={String(accountNumberCol)}
               onValueChange={(v) => setAccountNumberCol(Number(v))}
             >
               <SelectTrigger>
-                <SelectValue placeholder="Välj kolumn" />
+                <SelectValue placeholder={t('mapping_choose_column')} />
               </SelectTrigger>
               <SelectContent>
                 {columnOptions.map((opt) => (
@@ -109,16 +109,16 @@ export default function OpeningBalanceColumnMappingStep({
           </div>
 
           <div className="space-y-2">
-            <Label>Kontonamn</Label>
+            <Label>{t('ob_mapping_account_name')}</Label>
             <Select
               value={accountNameCol !== null ? String(accountNameCol) : 'none'}
               onValueChange={(v) => setAccountNameCol(v === 'none' ? null : Number(v))}
             >
               <SelectTrigger>
-                <SelectValue placeholder="Välj kolumn" />
+                <SelectValue placeholder={t('mapping_choose_column')} />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="none">(ingen)</SelectItem>
+                <SelectItem value="none">{t('mapping_none')}</SelectItem>
                 {columnOptions.map((opt) => (
                   <SelectItem key={opt.value} value={opt.value}>
                     {opt.label}
@@ -130,13 +130,13 @@ export default function OpeningBalanceColumnMappingStep({
 
           {layout === 'net' && (
             <div className="space-y-2">
-              <Label>Saldo/Belopp *</Label>
+              <Label>{t('ob_mapping_balance')} *</Label>
               <Select
                 value={balanceCol !== null ? String(balanceCol) : ''}
                 onValueChange={(v) => setBalanceCol(Number(v))}
               >
                 <SelectTrigger>
-                  <SelectValue placeholder="Välj kolumn" />
+                  <SelectValue placeholder={t('mapping_choose_column')} />
                 </SelectTrigger>
                 <SelectContent>
                   {columnOptions.map((opt) => (
@@ -152,13 +152,13 @@ export default function OpeningBalanceColumnMappingStep({
           {layout === 'debit_credit' && (
             <>
               <div className="space-y-2">
-                <Label>Debet *</Label>
+                <Label>{t('ob_mapping_debit')} *</Label>
                 <Select
                   value={debitCol !== null ? String(debitCol) : ''}
                   onValueChange={(v) => setDebitCol(Number(v))}
                 >
                   <SelectTrigger>
-                    <SelectValue placeholder="Välj kolumn" />
+                    <SelectValue placeholder={t('mapping_choose_column')} />
                   </SelectTrigger>
                   <SelectContent>
                     {columnOptions.map((opt) => (
@@ -171,13 +171,13 @@ export default function OpeningBalanceColumnMappingStep({
               </div>
 
               <div className="space-y-2">
-                <Label>Kredit *</Label>
+                <Label>{t('ob_mapping_credit')} *</Label>
                 <Select
                   value={creditCol !== null ? String(creditCol) : ''}
                   onValueChange={(v) => setCreditCol(Number(v))}
                 >
                   <SelectTrigger>
-                    <SelectValue placeholder="Välj kolumn" />
+                    <SelectValue placeholder={t('mapping_choose_column')} />
                   </SelectTrigger>
                   <SelectContent>
                     {columnOptions.map((opt) => (
@@ -193,44 +193,15 @@ export default function OpeningBalanceColumnMappingStep({
         </div>
 
         {/* Preview */}
-        {previewRows.length > 0 && (
-          <div className="space-y-2">
-            <Label className="text-muted-foreground">Förhandsgranskning (5 första raderna)</Label>
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr>
-                    {headers.map((h, i) => (
-                      /* data-ph-mask: CSV headers are user data */
-                      <th key={i} data-ph-mask="" className={cn(VTH_CLASS, 'whitespace-nowrap')}>
-                        {h || `Kolumn ${i + 1}`}
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {previewRows.slice(0, 5).map((row, ri) => (
-                    <tr key={ri}>
-                      {row.map((cell, ci) => (
-                        <td key={ci} className={cn(VTD_CLASS, 'whitespace-nowrap tabular-nums')}>
-                          {cell}
-                        </td>
-                      ))}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        )}
+        <ImportMappingPreview headers={headers} rows={previewRows} numericCells />
 
         {/* Actions */}
         <div className="flex justify-between">
           <Button variant="ghost" onClick={onBack}>
-            Tillbaka
+            {t('mapping_back')}
           </Button>
           <Button onClick={handleConfirm} disabled={!canContinue}>
-            Fortsätt
+            {t('mapping_continue')}
           </Button>
         </div>
       </CardContent>
