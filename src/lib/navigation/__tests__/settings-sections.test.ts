@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import {
+  byraSettingsEntry,
   BYRA_SETTINGS_GROUP_ORDER,
   BYRA_SETTINGS_HREF,
   BYRA_SIGNUP_ACCESS_HREF,
@@ -134,6 +135,30 @@ describe('visibleSettingsSections', () => {
     }
     // Koppla en agent (Agenter) opens the API section; the Inställningar sidebar leaves it to that area.
     expect([...SETTINGS_SECTIONS_IN_AGENTS].every((id) => sections.has(id))).toBe(true)
+  })
+})
+
+describe('byraSettingsEntry: the way from inside a company to the byrå\'s own settings', () => {
+  it('is one row in the byrå\'s group for every byrå team member inside a company', () => {
+    for (const byraRole of ['owner', 'admin', 'member'] as const) {
+      expect(byraSettingsEntry({ byraScope: false, byraRole })).toEqual({
+        id: 'byra-settings',
+        href: '/settings/team?ctx=byra',
+        group: 'byra',
+      })
+    }
+  })
+
+  it('is not there in byrå scope, outside a byrå, or for the invoicing-only role', () => {
+    expect(byraSettingsEntry({ byraScope: true, byraRole: 'owner' })).toBeNull()
+    expect(byraSettingsEntry({ byraScope: false, byraRole: null })).toBeNull()
+    expect(byraSettingsEntry({ byraScope: false, byraRole: 'owner', role: 'invoicer' })).toBeNull()
+  })
+
+  it('is never a section of the company, so the assistant\'s map of the company does not list it', () => {
+    const scope = { hasCompany: true, byraScope: false, byraRole: 'owner' as const, byraBillingOpen: true, hasMcpExtension: true }
+    expect(ids(scope)).not.toContain('byra-settings')
+    expect(SETTINGS_GROUP_ORDER.at(-1)).toBe('byra')
   })
 })
 

@@ -116,6 +116,20 @@ export function settingsMessageKey(id: string): string {
 }
 
 /**
+ * The way from inside a company to the byrå's own settings: one row, under
+ * the byrå's name, at the end of a byrå team member's settings rail, opening
+ * byrå scope at its first section. Null in byrå scope (the byrå's sections
+ * are listed there) and for everyone outside a byrå. It is not a section of
+ * the company's settings, so visibleSettingsSections never lists it and the
+ * assistant's UI map, which speaks for the open company, never offers it.
+ */
+export function byraSettingsEntry(scope: Pick<SettingsSectionScope, 'byraScope' | 'byraRole' | 'role'>): SettingsSection | null {
+  if (scope.byraScope || scope.byraRole === null) return null
+  if (!settingsOpenForRole(scope.role, BYRA_SETTINGS_HREF)) return null
+  return { id: 'byra-settings', href: BYRA_SETTINGS_HREF, group: 'byra' }
+}
+
+/**
  * Single source of truth for the settings sections, their conditional
  * visibility, and their grouping. The rail (useSettingsNavItems) labels them
  * with its translations; the assistant's UI map does the same on the server.

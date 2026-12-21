@@ -9,6 +9,7 @@ import {
   BanknotesIcon,
   BellIcon,
   BookOpenIcon,
+  BriefcaseIcon,
   BuildingOfficeIcon,
   CalendarIcon,
   CheckCircleIcon,
@@ -81,6 +82,8 @@ const SECTION_ICON: Readonly<Record<string, Icon>> = {
   brand: TagIcon,
   'byra-templates': Square2StackIcon,
   'byra-billing': CreditCardIcon,
+  // From inside a client: the way to the byrå's own settings.
+  'byra-settings': BriefcaseIcon,
   help: QuestionMarkCircleIcon,
 }
 
@@ -122,7 +125,7 @@ export function SettingsRail({ display }: SettingsRailProps) {
   // along or the rail would snap back to the full company section list.
   // Search links that leave settings (/import) never take it.
   const withCtx = (href: string) =>
-    searchParams.get('ctx') === 'byra' && href.startsWith('/settings/') ? `${href}?ctx=byra` : href
+    searchParams.get('ctx') === 'byra' && href.startsWith('/settings/') && !href.includes('?') ? `${href}?ctx=byra` : href
 
   if (display === 'select') {
     // The picker names the page as the top bar does. Koppla en agent belongs

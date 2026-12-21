@@ -8,6 +8,7 @@ import { ADD_COMPANY_HREF } from '@/components/settings/company-deletion'
 import { BANK_ACCOUNTS_HOME_HREF } from '@/lib/cash-accounts/home'
 import {
   SETTINGS_SECTIONS_IN_AGENTS,
+  byraSettingsEntry,
   settingsMessageKey,
   settingsGroupOrder,
   settingsOpenForRole,
@@ -99,9 +100,16 @@ export function useSettingsNavItems(): {
   // Hjälp och ordlista (/help) is a page of its own, open to everyone like the
   // page: a quiet last row of the Du group, on the rail and in the picker.
   const help: SettingsNavItem = { id: 'help', href: '/help', group: 'account', label: t('help'), keywords: t('keywords_help') }
+  // Inside a company, a byrå team member's settings end with the way to the
+  // byrå's own: one row under the byrå's name (byraSettingsEntry). On the
+  // rail and in the phone's picker, never a section of the company.
+  const byraEntry = byraSettingsEntry({ byraScope, byraRole: byraTeam?.role ?? null, role })
+  const byraRow: SettingsNavItem[] = byraEntry
+    ? [{ ...byraEntry, label: t('byra_settings'), keywords: t('keywords_byra_settings') }]
+    : []
   // The invoicing-only role is listed nothing that would bounce it to Fakturor.
   const open = (item: SettingsNavItem) => settingsOpenForRole(role, item.href)
-  const items = [...sections.filter((section) => !elsewhere(section)), help].filter(open)
+  const items = [...sections.filter((section) => !elsewhere(section)), help, ...byraRow].filter(open)
 
   // Pages outside settings that people look for in settings: import and
   // export live under Bokföring (the same page also takes bank files and
@@ -151,5 +159,5 @@ export function useSettingsNavItems(): {
       items: list.filter((i) => i.group === key),
     })).filter((g) => g.items.length > 0)
 
-  return { items, groups: grouped(items), allGroups: grouped([...sections, help].filter(open)), searchLinks }
+  return { items, groups: grouped(items), allGroups: grouped([...sections, help, ...byraRow].filter(open)), searchLinks }
 }
