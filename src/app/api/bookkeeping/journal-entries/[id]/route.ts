@@ -3,6 +3,7 @@ import { eventBus } from '@/lib/events/bus'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { createLogger } from '@/lib/logger'
 import {
+  assertPaymentStornoTakesBackItsOwn,
   isCustomerPaymentSourceType,
   loadPaymentEntryLinks,
   syncInvoiceStatusFromPaymentEntry,
@@ -77,7 +78,7 @@ export const DELETE = withRouteContext<{ params: Promise<{ id: string }> }>(
   // or the document re-anchoring that hang on them.
   const { data: entryBefore, error: entryBeforeError } = await supabase
     .from('journal_entries')
-    .select('id, source_type, source_id, import_batch_id, reverses_id')
+    .select('id, status, source_type, source_id, import_batch_id, reverses_id')
     .eq('id', id)
     .eq('company_id', companyId)
     .maybeSingle()
@@ -93,6 +94,22 @@ export const DELETE = withRouteContext<{ params: Promise<{ id: string }> }>(
       requestId,
       details: { entry_id: id },
     })
+  }
+
+  // A posted payment verifikat no payment row names, on an invoice that came
+  // from another system with a paid amount no row records: what it put on the
+  // invoice cannot be told from the migrated payment, so neither the sync
+  // below nor delete_last_voucher can take back the right amount. Refused
+  // before anything is deleted, with the storno's own check and answer
+  // (assertPaymentStornoTakesBackItsOwn): linked to the invoice first, the
+  // verifikat has a row, and both take back exactly that. A read that fails
+  // stops the delete too.
+  if (entryBefore?.status === 'posted') {
+    try {
+      await assertPaymentStornoTakesBackItsOwn(supabase, companyId, entryBefore)
+    } catch (refusal) {
+      return errorResponse(refusal, log, { requestId })
+    }
   }
 
   const customerPaymentEntry =

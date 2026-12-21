@@ -772,6 +772,7 @@ import { generateSIEExport } from '@/lib/reports/sie-export'
 import { generateFullArchive, estimateArchiveSize } from '@/lib/reports/full-archive-export'
 import { ArchiveTooLargeError } from '@/lib/reports/archive-folder'
 import { CannotReverseStornoError, CorrectionChainTooDeepError, MeaninglessCorrectionError } from '@/lib/bookkeeping/errors'
+import { assertPaymentStornoTakesBackItsOwn } from '@/lib/bookkeeping/payment-sync'
 import { correctionChainDepth, CORRECTION_CHAIN_GUARD_DEPTH } from '@/lib/core/bookkeeping/correction-chain'
 import { voucherOwnerOrNull } from '@/lib/core/bookkeeping/voucher-owner'
 import { negatesOriginal } from '@/lib/core/bookkeeping/correction-shape'
@@ -974,7 +975,7 @@ import { getUserCompanies } from '@/lib/company/context'
 import { CURRENCIES, INVOICE_QR_MODES, SUPPLIER_INVOICE_REVERSE_CHARGE_KINDS } from '@/types'
 import { InvoiceDeliveryAddressSchema, type InvoiceDeliveryAddress } from '@/lib/invoices/delivery-address'
 import type { Transaction, TransactionCategory, EntityType, VatTreatment, CategorizationTemplate, MappingRule, Invoice, InvoiceQrMode, Currency, Customer, PendingOperation, YearEndBlockerCode, SalesOrder, SalesOrderItem, SalesOrderStatus } from '@/types'
-import type { ArticleType, InvoiceExtractionResult, SupplierInvoiceReverseChargeKind } from '@/types'
+import type { ArticleType, InvoiceExtractionResult, JournalEntrySourceType, SupplierInvoiceReverseChargeKind } from '@/types'
 import { isMatchableInvoiceStatus, isMatchableSupplierInvoiceStatus } from '@/lib/bookkeeping/matchable-statuses'
 import { creditNoteRefusal } from '@/lib/invoices/credit-invoice'
 import { readCreditDeductionNotice } from '@/lib/invoices/credit-deduction-notice'
@@ -30636,6 +30637,16 @@ export const tools: McpTool[] = [
           throw new CorrectionChainTooDeepError(chain.depth, chain.rootVoucher)
         }
       }
+
+      // The storno's refusal of a payment verifikat no payment row names, on
+      // an invoice migrated with a paid amount no row records (the payment
+      // reversal hook runs it at approval): refused here with the same error,
+      // so nothing is staged that the approval refuses.
+      await assertPaymentStornoTakesBackItsOwn(supabase, companyId, {
+        id: original.id,
+        source_type: original.source_type as JournalEntrySourceType,
+        source_id: original.source_id,
+      })
 
       const originalLines =
         (await withAllLines(supabase, original, 'account_number, debit_amount, credit_amount, line_description')).lines || []

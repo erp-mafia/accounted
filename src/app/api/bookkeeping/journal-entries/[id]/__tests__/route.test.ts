@@ -32,6 +32,7 @@ vi.mock('@/lib/events/bus', () => ({
 // is the contract under test. Only the I/O is mocked.
 vi.mock('@/lib/bookkeeping/payment-sync', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/bookkeeping/payment-sync')>()),
+  assertPaymentStornoTakesBackItsOwn: vi.fn().mockResolvedValue(undefined),
   loadPaymentEntryLinks: vi.fn().mockResolvedValue(null),
   syncInvoiceStatusFromPaymentEntry: vi.fn().mockResolvedValue(undefined),
 }))
@@ -54,7 +55,12 @@ vi.mock('@/lib/core/documents/supplier-invoice-underlag', () => ({
 
 import { reanchorOrphanedSupplierInvoiceDocuments } from '@/lib/core/documents/supplier-invoice-underlag'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
-import { loadPaymentEntryLinks, syncInvoiceStatusFromPaymentEntry } from '@/lib/bookkeeping/payment-sync'
+import {
+  assertPaymentStornoTakesBackItsOwn,
+  loadPaymentEntryLinks,
+  syncInvoiceStatusFromPaymentEntry,
+} from '@/lib/bookkeeping/payment-sync'
+import { UnexplainedPaidStornoError } from '@/lib/bookkeeping/errors'
 
 import { DELETE } from '../route'
 
@@ -146,6 +152,54 @@ describe('DELETE /api/bookkeeping/journal-entries/[id]', () => {
     expect(status).toBe(200)
     expect(loadPaymentEntryLinks).not.toHaveBeenCalled()
     expect(syncInvoiceStatusFromPaymentEntry).not.toHaveBeenCalled()
+  })
+
+  // A posted payment verifikat whose share of a migrated invoice's paid amount
+  // cannot be told (assertPaymentStornoTakesBackItsOwn, the storno's own
+  // check): refused with its answer before the RPC deletes anything.
+  it.each([
+    ['a customer payment', 'invoice_paid', 'customer'],
+    ['a supplier cash payment', 'supplier_invoice_cash_payment', 'supplier'],
+  ] as const)('refuses %s the storno would refuse, before the RPC', async (_label, sourceType, kind) => {
+    vi.mocked(assertPaymentStornoTakesBackItsOwn).mockRejectedValueOnce(new UnexplainedPaidStornoError('inv-1', 'F-7', kind))
+    enqueue({ data: { id: 'je-1', status: 'posted', source_type: sourceType, source_id: 'inv-1' } })
+
+    const { status, body } = await parseJsonResponse<{ error: { code: string; details: unknown } }>(await run())
+
+    expect(status).toBe(409)
+    expect(body.error).toMatchObject({
+      code: 'PAYMENT_STORNO_UNEXPLAINED_PAID',
+      details: { invoiceId: 'inv-1', invoiceNumber: 'F-7', invoiceKind: kind },
+    })
+    expect(assertPaymentStornoTakesBackItsOwn).toHaveBeenCalledWith(
+      expect.anything(),
+      'company-1',
+      expect.objectContaining({ id: 'je-1', source_type: sourceType, source_id: 'inv-1' }),
+    )
+    expect(mockSupabase.rpc).not.toHaveBeenCalled()
+    expect(syncInvoiceStatusFromPaymentEntry).not.toHaveBeenCalled()
+  })
+
+  it('stops the delete when the check cannot read the invoice', async () => {
+    vi.mocked(assertPaymentStornoTakesBackItsOwn).mockRejectedValueOnce(new Error('payment storno: invoice lookup failed: boom'))
+    enqueue({ data: { id: 'je-1', status: 'posted', source_type: 'invoice_paid', source_id: 'inv-1' } })
+
+    const { status } = await parseJsonResponse(await run())
+
+    expect(status).toBe(500)
+    expect(mockSupabase.rpc).not.toHaveBeenCalled()
+  })
+
+  // A draft never changed an invoice, and is deleted whatever links it.
+  it('does not ask the check for a draft', async () => {
+    enqueue({ data: { id: 'je-1', status: 'draft', source_type: 'invoice_paid', source_id: 'inv-1' } })
+    enqueue({ data: [] })
+    enqueue({ data: { deleted: true, voucher_series: 'A', voucher_number: 3, was_draft: true } })
+
+    const { status } = await parseJsonResponse(await run())
+
+    expect(status).toBe(200)
+    expect(assertPaymentStornoTakesBackItsOwn).not.toHaveBeenCalled()
   })
 
   // The RPC refuses BEFORE deleting when the utlägg carries payout state. Its
