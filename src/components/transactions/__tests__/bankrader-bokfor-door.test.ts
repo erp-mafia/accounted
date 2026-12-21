@@ -46,8 +46,8 @@ describe('Bankrader Bokför with the booking screen', () => {
     )
   })
 
-  it("opens the Alla view's Bokför on the booking screen too, the picker only without the switch", () => {
-    expect(HISTORY_SRC).toContain('onClick={() => (onOpenBookingScreen ?? onOpenCategoryDialog)(transaction)}')
+  it("opens the Alla view's Bokför on the booking screen too, the picker only without the switch, a repayment in its own dialog", () => {
+    expect(HISTORY_SRC).toContain('onClick={() => (repaymentLabel ? onOpenMatchDialog : (onOpenBookingScreen ?? onOpenCategoryDialog))(transaction)}')
     expect(HISTORY_SRC).toContain('onOpenBookingScreen={onOpenBookingScreen}')
     const alla = PAGE_SRC.slice(PAGE_SRC.indexOf('<TransactionHistoryList'))
     expect(alla.slice(0, alla.indexOf('/>'))).toContain('onOpenBookingScreen={bookingScreen ? openRowOnBookingScreen : undefined}')
