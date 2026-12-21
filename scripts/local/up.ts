@@ -28,6 +28,10 @@
  *   npm run local:up
  *   npm run local:up -- --sim    also builds the simulated company (tests/sim)
  *                                and logs in to it: three years of books
+ *   npm run local:up -- --no-app the stack and the seed without the dev server,
+ *                                for a caller that runs its own build of the
+ *                                app against it (the API load test in CI,
+ *                                scripts/perf/load)
  */
 import { spawn, spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
@@ -233,6 +237,7 @@ async function startDevServer(port: number, appUrl: string): Promise<number> {
 async function main(): Promise<void> {
   if (!fs.existsSync(path.join(repoRoot, 'supabase', 'migrations'))) fail('run from the repository root')
   const withSimulatedCompany = process.argv.includes('--sim')
+  const withoutApp = process.argv.includes('--no-app')
   refuseForeignEnvFile()
   const projectId = projectIdFor(repoRoot)
 
@@ -290,7 +295,8 @@ async function main(): Promise<void> {
         buildSimulatedCompany(supabaseUrl, serviceRoleKey, seeded.userId, personnummerKey),
       )
     : seeded.companyId
-  const devPid = await timed('dev server', () => startDevServer(ports.app, appUrl))
+  // 0: no dev server to stop (stopDevServer skips it).
+  const devPid = withoutApp ? 0 : await timed('dev server', () => startDevServer(ports.app, appUrl))
 
   writeState(repoRoot, {
     projectId,
