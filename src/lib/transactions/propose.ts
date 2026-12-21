@@ -552,7 +552,8 @@ function clearingKnows(txId: string, transfer: BookingProposal, clearings: Reado
  * answer, Kvittojakten's worklist (lib/receipt-hunt/agent-worklist.ts), which
  * then tells an agent to book the row as a transfer instead of searching the
  * mail for a receipt that does not exist. A row that is no longer open is
- * not asked about. Throws on a failed read of the rows or the transfers.
+ * not asked about. Throws on a failed read of the rows, the transfers or a
+ * clearing check (strict, on either row): an unchecked pair is no answer.
  */
 export async function proposeOwnTransfers(
   supabase: SupabaseClient,
@@ -568,10 +569,10 @@ export async function proposeOwnTransfers(
   if (read.data.length === 0) return out
   let topologyRead: Promise<CounterLegTopology | null> | undefined
   const readTopology = () => (topologyRead ??= loadCounterLegTopology(supabase, companyId))
-  const clearingsOf = (rows: readonly Transaction[]) => proposeClearings(supabase, companyId, rows, CLEARING_PROPOSERS, log)
+  const clearingsOf = (rows: readonly Transaction[]) =>
+    proposeClearings(supabase, companyId, rows, CLEARING_PROPOSERS, log, { strict: true })
   const [clearings, transfers] = await Promise.all([
-    // Best effort, as in proposeForTransactions.
-    clearingsOf(read.data).catch(() => new Map<string, BookingProposal>()),
+    clearingsOf(read.data),
     loadOwnTransferProposals(supabase, companyId, read.data, { readTopology, clearingsOf }),
   ])
   for (const [txId, transfer] of transfers) {

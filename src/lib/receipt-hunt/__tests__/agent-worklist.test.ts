@@ -439,6 +439,24 @@ describe('resolveAgentWorklist', () => {
       expect(items[1].next_step).toMatch(/Stripe/)
     })
 
+    it('keeps the errand of a row whose words name a seller, whatever came in on another account', async () => {
+      // An equal amount the same day can be chance. A vendor portal or a
+      // restaurant in the row's words says it is a purchase.
+      const workspace = { ...sorter, id: 'tx-workspace', description: 'Google Workspace' }
+      const lunch = { ...sorter, id: 'tx-lunch', description: 'Restaurang Exempel', amount: -612 }
+      mockFetchPurchases.mockResolvedValue([sorter, workspace, lunch])
+      const ownTransfersOf = vi.fn(async (ids: readonly string[]) => new Map(ids.map((id) => [id, PAIR])))
+      const supabase = mockSupabase(fixture(), { ok: true, total_count: 0, verifikat: [] })
+
+      const { items } = await resolveAgentWorklist(supabase, 'co-1', { ownTransfersOf })
+      const item = (id: string) => items.find((i) => i.transaction_id === id)!
+
+      expect(ownTransfersOf).toHaveBeenCalledWith(['tx-sorter'])
+      expect(item('tx-sorter')).toMatchObject({ mail_searchable: false })
+      expect(item('tx-workspace')).toMatchObject({ mail_searchable: true, portal: { vendor: 'Google Workspace' } })
+      expect(item('tx-lunch')).toMatchObject({ mail_searchable: true, tip_possible: true })
+    })
+
     it('leaves the page as it was when the transfers cannot be read', async () => {
       mockFetchPurchases.mockResolvedValue([sorter])
       const ownTransfersOf = vi.fn(async () => {

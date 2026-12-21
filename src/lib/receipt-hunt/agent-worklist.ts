@@ -125,17 +125,26 @@ export function unbookedTransferStep(pair: OwnTransferPair): string {
 }
 
 /**
+ * The row asked about as a transfer: unbooked, sent to the mail, and its words
+ * name no seller. A vendor portal or a restaurant in them says it is a
+ * purchase, whatever amount came in on another own account that day.
+ */
+function mayBeUnbookedTransfer(item: AgentWorklistItem): item is AgentWorklistItem & { transaction_id: string } {
+  return item.kind === 'transaction' && item.mail_searchable && !item.portal && !item.tip_possible && Boolean(item.transaction_id)
+}
+
+/**
  * The page's unbooked rows that would send the agent to the mail, read again
  * as transfers where the booking pairs them (OwnTransfersOf). Only those: a
- * row already off the mail search keeps its own errand. Best effort: a failed
- * read leaves the page as it was.
+ * row already off the mail search, or one whose words name a seller, keeps
+ * its own errand. Best effort: a failed read leaves the page as it was.
  */
 async function withUnbookedTransfers(
   items: AgentWorklistItem[],
   ownTransfersOf: OwnTransfersOf | undefined,
   companyId: string,
 ): Promise<AgentWorklistItem[]> {
-  const asked = items.flatMap((i) => (i.kind === 'transaction' && i.mail_searchable && i.transaction_id ? [i.transaction_id] : []))
+  const asked = items.filter(mayBeUnbookedTransfer).map((i) => i.transaction_id)
   if (!ownTransfersOf || asked.length === 0) return items
   let pairs: ReadonlyMap<string, OwnTransferPair>
   try {
@@ -148,10 +157,8 @@ async function withUnbookedTransfers(
     return items
   }
   return items.map((item) => {
-    const pair = item.kind === 'transaction' && item.mail_searchable && item.transaction_id ? pairs.get(item.transaction_id) : undefined
-    return pair
-      ? { ...item, mail_searchable: false, portal: null, tip_possible: false, next_step: unbookedTransferStep(pair) }
-      : item
+    const pair = mayBeUnbookedTransfer(item) ? pairs.get(item.transaction_id) : undefined
+    return pair ? { ...item, mail_searchable: false, next_step: unbookedTransferStep(pair) } : item
   })
 }
 

@@ -95,6 +95,16 @@ describe('proposeOwnTransfers', () => {
     expect([...pairs.keys()]).toEqual(['tx-out'])
   })
 
+  it('throws when a clearing check fails, never answering "transfer" for money it may know', async () => {
+    // Money in is what a clearing may know: the 537,73 kr on 1940.
+    const { supabase } = createTableMockSupabase({ open_bank_rows: { data: [in1940], error: null } })
+    loadTransfers.mockResolvedValue(new Map([['tx-in', transferOf(in1940, out1930)]]))
+    clearingPropose.mockRejectedValue(new Error('webshop payouts read failed'))
+
+    await expect(proposeOwnTransfers(supabase as never, COMPANY_ID, ['tx-in'])).rejects.toThrow('webshop payouts read failed')
+    expect(clearingPropose).toHaveBeenCalled()
+  })
+
   it('throws on a failed read of the rows, never answering "no transfer"', async () => {
     const { supabase } = createTableMockSupabase({ open_bank_rows: { data: null, error: { message: 'boom' } } })
     await expect(proposeOwnTransfers(supabase as never, COMPANY_ID, ['tx-out'])).rejects.toThrow('open rows read failed: boom')
