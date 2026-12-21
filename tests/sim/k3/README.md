@@ -14,6 +14,12 @@ What the books hold, all in `generate.ts`:
   the transition, then one the bokslut books each year;
 - the company's own development, capitalised from 2024, with its fond för
   utvecklingsutgifter;
+- an instrument bought in 2024 and sold in 2025 with a gain, and shares in
+  another company, a third of them sold in 2025;
+- the land written up in 2025, with its uppskjuten skatt and uppskrivningsfond:
+  the company states the amount in the anläggningsnot;
+- the bank loan as an agreement and its fastighetsinteckning as a ställd
+  säkerhet, both in the register the note reads;
 - a board of two, and a revisor.
 
 ## Build it and write the files
@@ -27,7 +33,8 @@ npm run sim:build -- --k3 --files   # the files again, from the company already 
 `TOOL_PG_REST_URL` and `TOOL_PG_DATABASE_URL` point it at another database on
 this machine. The files land in `.local/sim-k3/files/`, which is never
 committed: the signed årsredovisning of each K3 year as `.xhtml` (iXBRL) and
-`.pdf`. K3 is switched on for this company alone, in that process.
+`.pdf`. K3 is switched on for this company alone, and the register of avtal och
+säkerheter for every company, in that process.
 
 Bolagsverket's test bench takes only a company registered in its accept
 environment. Give that company here, never in the repository:
