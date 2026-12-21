@@ -1,5 +1,6 @@
 'use client'
 
+import { useTranslations } from 'next-intl'
 import { useState, useCallback, useMemo } from 'react'
 import Link from 'next/link'
 import { ChevronDownIcon, ChevronRightIcon, ExclamationCircleIcon } from '@/components/icons'
@@ -95,13 +96,14 @@ function RowExpansionToggle({
   onToggle: () => void
   rowId: string
 }) {
+  const t = useTranslations('reports')
   return (
     <button
       type="button"
       onClick={onToggle}
       aria-expanded={expanded}
       aria-controls={`expansion-${rowId}`}
-      aria-label={expanded ? 'Dölj verifikat' : 'Visa verifikat'}
+      aria-label={expanded ? t('row_hide_vouchers') : t('row_show_vouchers')}
       className="inline-flex h-6 w-6 items-center justify-center rounded-sm text-muted-foreground hover:text-foreground hover:bg-secondary/60 transition-colors"
     >
       {expanded ? (
@@ -148,6 +150,7 @@ function ExpansionContent({
   error: string | null
   lines: ReportSourceLine[] | null
 }) {
+  const t = useTranslations('reports')
   if (loading) {
     return (
       <div className="px-4 py-3 space-y-2">
@@ -170,7 +173,7 @@ function ExpansionContent({
   if (!lines || lines.length === 0) {
     return (
       <div className="px-4 py-3 text-sm text-muted-foreground">
-        Inga underliggande verifikat.
+        {t('row_no_vouchers')}
       </div>
     )
   }

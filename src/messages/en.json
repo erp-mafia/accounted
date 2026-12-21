@@ -71,7 +71,19 @@
     "date_open_calendar": "Open the calendar",
     "date_invalid": "Type the date as YYYY-MM-DD.",
     "date_too_early": "{date} at the earliest.",
-    "date_too_late": "{date} at the latest."
+    "date_too_late": "{date} at the latest.",
+    "confirm": "Confirm",
+    "upgrade": "Upgrade",
+    "upgrade_note_default": "This feature needs a subscription.",
+    "upgrade_note_self_hosted": "This feature needs a connector key from Accounted (GNUBOK_CONNECTOR_KEY) or the instance's own API credentials for the service.",
+    "extension_empty_title": "No data yet",
+    "extension_empty_description": "Data will show here once it is available.",
+    "sandbox_banner": "Sandbox: AI and external services are off. Data is deleted after 24h.",
+    "sandbox_create_account": "Create an account",
+    "document_open_invalid_title": "Invalid document ID",
+    "document_open_invalid_description": "Try reloading the page or contact support.",
+    "document_open_failed_title": "Could not open the document",
+    "document_open_popup_blocked": "Allow pop-up windows for {app} in the browser and try again."
   },
   "nav": {
     "autogiro": "Autogiro",
@@ -13898,7 +13910,15 @@
     "bank_tx_picker_search": "Search by description…",
     "bank_tx_picker_loading": "Loading transactions",
     "bank_tx_picker_empty": "No uncategorised expense transactions found.",
-    "bank_tx_picker_no_match": "No transactions match \"{query}\"."
+    "bank_tx_picker_no_match": "No transactions match \"{query}\".",
+    "bank_file_confirm_importing_title": "Importing transactions…",
+    "bank_file_confirm_processing": "{count} transactions being processed",
+    "bank_file_confirm_title": "Confirm the import",
+    "bank_file_confirm_description": "Review the summary and import the transactions.",
+    "bank_file_confirm_account": "Bank account",
+    "bank_file_confirm_account_hint": "Choose which bank account the transactions are booked to.",
+    "bank_file_confirm_importing": "Importing…",
+    "bank_file_confirm_submit": "Import {count} {count, plural, =1 {transaction} other {transactions}}"
   },
   "bookkeeping": {
     "toast_post_failed": "Could not post",
@@ -15966,7 +15986,12 @@
     "view_does_not_balance": "Does not balance",
     "view_range": "{from} to {to}",
     "view_previous": "Previous",
-    "view_dimension_pnl_empty": "No income or expenses are tagged with a dimension in the chosen period."
+    "view_dimension_pnl_empty": "No income or expenses are tagged with a dimension in the chosen period.",
+    "chart_income": "Income",
+    "chart_expenses": "Expenses",
+    "row_hide_vouchers": "Hide vouchers",
+    "row_show_vouchers": "Show vouchers",
+    "row_no_vouchers": "No underlying vouchers."
   },
   "contract_revenue": {
     "title": "Work in progress",

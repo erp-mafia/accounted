@@ -160,9 +160,9 @@ export default function BankFileConfirmStep({
           <SpinnerIcon className="h-5 w-5 animate-spin text-muted-foreground" />
         </div>
         <div className="text-center space-y-2">
-          <p className="text-lg font-medium">Importerar transaktioner…</p>
+          <p className="text-lg font-medium">{t('bank_file_confirm_importing_title')}</p>
           <p className="text-sm text-muted-foreground">
-            {stats.parsed_rows} transaktioner bearbetas
+            {t('bank_file_confirm_processing', { count: stats.parsed_rows })}
           </p>
         </div>
         <Skeleton className="h-1 w-48 rounded-full" />
@@ -175,9 +175,9 @@ export default function BankFileConfirmStep({
       {/* Summary */}
       <Card>
         <CardHeader>
-          <CardTitle>Bekräfta import</CardTitle>
+          <CardTitle>{t('bank_file_confirm_title')}</CardTitle>
           <CardDescription>
-            Granska sammanfattningen och importera transaktionerna.
+            {t('bank_file_confirm_description')}
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-6">
@@ -186,12 +186,12 @@ export default function BankFileConfirmStep({
             <div>
               <div className="flex items-center gap-2 text-muted-foreground mb-1">
                 <DocumentTextIcon className="h-4 w-4" />
-                <span className="text-xs">Transaktioner</span>
+                <span className="text-xs">{t('bank_file_preview_transactions')}</span>
               </div>
               <p className="text-xl font-display tabular-nums">{stats.parsed_rows}</p>
               {stats.skipped_rows > 0 && (
                 <p className="text-xs text-muted-foreground mt-1">
-                  {stats.skipped_rows} rader hoppades över
+                  {t('bank_file_preview_skipped', { count: stats.skipped_rows })}
                 </p>
               )}
             </div>
@@ -199,16 +199,16 @@ export default function BankFileConfirmStep({
             <div>
               <div className="flex items-center gap-2 text-muted-foreground mb-1">
                 <CalendarIcon className="h-4 w-4" />
-                <span className="text-xs">Period</span>
+                <span className="text-xs">{t('bank_file_preview_period')}</span>
               </div>
               <p className="text-sm font-medium">
-                {date_from}: {date_to}
+                {t('bank_file_preview_range', { from: date_from || '-', to: date_to || '-' })}
               </p>
             </div>
 
             <div>
               <div className="flex items-center gap-2 text-muted-foreground mb-1">
-                <span className="text-xs">{card ? t('import_card_credits') : 'Inkomster'}</span>
+                <span className="text-xs">{card ? t('import_card_credits') : t('bank_file_preview_income')}</span>
               </div>
               {(currencyTotals.length ? currencyTotals : [{ currency: 'SEK', total_income: 0, total_expenses: 0 }]).map((row) => (
                 <p key={row.currency} className="text-xl font-display tabular-nums text-success">
@@ -219,7 +219,7 @@ export default function BankFileConfirmStep({
 
             <div>
               <div className="flex items-center gap-2 text-muted-foreground mb-1">
-                <span className="text-xs">{card ? t('import_card_charges') : 'Utgifter'}</span>
+                <span className="text-xs">{card ? t('import_card_charges') : t('bank_file_preview_expenses')}</span>
               </div>
               {(currencyTotals.length ? currencyTotals : [{ currency: 'SEK', total_income: 0, total_expenses: 0 }]).map((row) => (
                 <p key={row.currency} className="text-xl font-display tabular-nums">
@@ -290,7 +290,7 @@ export default function BankFileConfirmStep({
             <div className="space-y-2">
               <Label className="flex items-center gap-2">
                 <BuildingLibraryIcon className="h-4 w-4 text-muted-foreground" />
-                Bankkonto
+                {t('bank_file_confirm_account')}
               </Label>
               <Select value={selectedAccount} onValueChange={setSelectedAccount}>
                 <SelectTrigger className="w-full sm:w-72">
@@ -307,7 +307,7 @@ export default function BankFileConfirmStep({
                 </SelectContent>
               </Select>
               <p className="text-xs text-muted-foreground">
-                Välj vilket bankkonto transaktionerna ska bokföras mot.
+                {t('bank_file_confirm_account_hint')}
               </p>
             </div>
           )}
@@ -365,7 +365,7 @@ export default function BankFileConfirmStep({
       <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-between">
         <Button variant="outline" onClick={onBack} disabled={isLoading}>
           <ArrowLeftIcon className="h-4 w-4" />
-          Tillbaka
+          {t('bank_file_map_back')}
         </Button>
         <Button
           onClick={() => onExecute({
@@ -381,13 +381,13 @@ export default function BankFileConfirmStep({
           disabled={missingTarget}
         >
           {isLoading ? (
-            'Importerar…'
+            t('bank_file_confirm_importing')
           ) : (
             <>
               <PlayIcon className="h-4 w-4" />
               {card
                 ? t('import_card_submit', { count: stats.parsed_rows - duplicateCount, card: card.name, ledger: card.ledger_account })
-                : <>Importera {stats.parsed_rows - duplicateCount} transaktioner</>}
+                : t('bank_file_confirm_submit', { count: stats.parsed_rows - duplicateCount })}
             </>
           )}
         </Button>

@@ -71,7 +71,19 @@
     "date_open_calendar": "Öppna kalendern",
     "date_invalid": "Skriv datumet som ÅÅÅÅ-MM-DD.",
     "date_too_early": "Tidigast {date}.",
-    "date_too_late": "Senast {date}."
+    "date_too_late": "Senast {date}.",
+    "confirm": "Bekräfta",
+    "upgrade": "Uppgradera",
+    "upgrade_note_default": "Den här funktionen kräver ett abonnemang.",
+    "upgrade_note_self_hosted": "Den här funktionen kräver en connector-nyckel från Accounted (GNUBOK_CONNECTOR_KEY) eller instansens egna API-uppgifter för tjänsten.",
+    "extension_empty_title": "Ingen data ännu",
+    "extension_empty_description": "Data kommer att visas här när det finns tillgängligt.",
+    "sandbox_banner": "Sandlådemiljö: AI och externa tjänster är avstängda. Data raderas efter 24h.",
+    "sandbox_create_account": "Skapa konto",
+    "document_open_invalid_title": "Ogiltigt dokument-ID",
+    "document_open_invalid_description": "Försök ladda om sidan eller kontakta support.",
+    "document_open_failed_title": "Kunde inte öppna dokumentet",
+    "document_open_popup_blocked": "Tillåt popupfönster för {app} i webbläsaren och försök igen."
   },
   "nav": {
     "autogiro": "Autogiro",
@@ -13898,7 +13910,15 @@
     "bank_tx_picker_search": "Sök på beskrivning…",
     "bank_tx_picker_loading": "Laddar transaktioner",
     "bank_tx_picker_empty": "Inga okategoriserade utgifts­transaktioner hittades.",
-    "bank_tx_picker_no_match": "Inga transaktioner matchar \"{query}\"."
+    "bank_tx_picker_no_match": "Inga transaktioner matchar \"{query}\".",
+    "bank_file_confirm_importing_title": "Importerar transaktioner…",
+    "bank_file_confirm_processing": "{count} transaktioner bearbetas",
+    "bank_file_confirm_title": "Bekräfta import",
+    "bank_file_confirm_description": "Granska sammanfattningen och importera transaktionerna.",
+    "bank_file_confirm_account": "Bankkonto",
+    "bank_file_confirm_account_hint": "Välj vilket bankkonto transaktionerna ska bokföras mot.",
+    "bank_file_confirm_importing": "Importerar…",
+    "bank_file_confirm_submit": "Importera {count} transaktioner"
   },
   "bookkeeping": {
     "toast_post_failed": "Kunde inte bokföra",
@@ -15966,7 +15986,12 @@
     "view_does_not_balance": "Balanserar ej",
     "view_range": "{from} till {to}",
     "view_previous": "Föregående",
-    "view_dimension_pnl_empty": "Inga intäkter eller kostnader är taggade med en dimension i den valda perioden."
+    "view_dimension_pnl_empty": "Inga intäkter eller kostnader är taggade med en dimension i den valda perioden.",
+    "chart_income": "Intäkter",
+    "chart_expenses": "Kostnader",
+    "row_hide_vouchers": "Dölj verifikat",
+    "row_show_vouchers": "Visa verifikat",
+    "row_no_vouchers": "Inga underliggande verifikat."
   },
   "contract_revenue": {
     "title": "Pågående arbeten",

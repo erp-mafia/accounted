@@ -1,5 +1,6 @@
 'use client'
 
+import { useTranslations } from 'next-intl'
 import { useState, useCallback, useRef } from 'react'
 import {
   Dialog,
@@ -29,12 +30,13 @@ export function DestructiveConfirmDialog({
   onOpenChange,
   title,
   description,
-  confirmLabel = 'Bekräfta',
-  cancelLabel = 'Avbryt',
+  confirmLabel,
+  cancelLabel,
   variant = 'destructive',
   onConfirm,
   children,
 }: DestructiveConfirmDialogProps) {
+  const tCommon = useTranslations('common')
   const [isLoading, setIsLoading] = useState(false)
 
   const handleConfirm = async () => {
@@ -82,7 +84,7 @@ export function DestructiveConfirmDialog({
             onClick={() => onOpenChange(false)}
             disabled={isLoading}
           >
-            {cancelLabel}
+            {cancelLabel ?? tCommon('cancel')}
           </Button>
           {/* Warning-variant confirms use the default primary button: in
               chrome only --destructive survives as a colored action. */}
@@ -91,7 +93,7 @@ export function DestructiveConfirmDialog({
             onClick={handleConfirm}
             loading={isLoading}
           >
-            {confirmLabel}
+            {confirmLabel ?? tCommon('confirm')}
           </Button>
         </DialogFooter>
       </DialogContent>
